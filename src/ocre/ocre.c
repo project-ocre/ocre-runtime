@@ -85,6 +85,7 @@ static int populate_context_workdir(const char *working_directory)
 	containers_path = malloc(strlen(working_directory) + strlen("/containers") + 1);
 	if (!containers_path) {
 		LOG_ERR("Failed to allocate memory for container workdir path");
+		rc = -1;
 		goto finish;
 	}
 
@@ -98,7 +99,8 @@ static int populate_context_workdir(const char *working_directory)
 
 	images_path = malloc(strlen(working_directory) + strlen("/images") + 1);
 	if (!images_path) {
-		LOG_ERR("Failed to allocate memory for container workdir path");
+		LOG_ERR("Failed to allocate memory for images path");
+		rc = -1;
 		goto finish;
 	}
 
