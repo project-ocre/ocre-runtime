@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
@@ -29,6 +30,7 @@ LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
 
 struct runtime_node {
 	const struct ocre_runtime_vtable *runtime;
+	bool initialized;
 	struct runtime_node *next;
 };
 
@@ -374,6 +376,8 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 			return -1;
 		}
 
+		elt->initialized = true;
+
 		LOG_INF("Initialized '%s'", elt->runtime->runtime_name);
 	}
 
@@ -426,7 +430,7 @@ void ocre_deinitialize(void)
 
 	LL_FOREACH_SAFE(runtimes, r_elt, r_tmp)
 	{
-		if (r_elt->runtime->deinit && r_elt->runtime->deinit()) {
+		if (r_elt->initialized && r_elt->runtime->deinit && r_elt->runtime->deinit()) {
 			LOG_INF("Failed to deinitialize '%s'", r_elt->runtime->runtime_name);
 		}
 
