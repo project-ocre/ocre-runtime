@@ -258,6 +258,24 @@ void test_ocre_container_main_without_start(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+void test_ocre_container_filesystem_twice(void)
+{
+	const struct ocre_container_args args = {
+		.capabilities = (const char *[]){"filesystem", "filesystem", NULL},
+	};
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -275,5 +293,6 @@ int main(void)
 	RUN_TEST(test_ocre_container_stop_null);
 	RUN_TEST(test_ocre_container_stop_wamr);
 	RUN_TEST(test_ocre_container_main_without_start);
+	RUN_TEST(test_ocre_container_filesystem_twice);
 	return UNITY_END();
 }

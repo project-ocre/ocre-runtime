@@ -339,7 +339,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 		}
 #endif
 #if CONFIG_OCRE_FILESYSTEM
-		else if (!strcmp(*cap, "filesystem") && workdir) {
+		else if (!strcmp(*cap, "filesystem") && workdir && !context->dir_map_list) {
 			context->dir_map_list = malloc((context->dir_map_list_len + 2) * sizeof(char *));
 			if (!context->dir_map_list) {
 				LOG_ERR("Failed to allocate memory for dir_map_list");
