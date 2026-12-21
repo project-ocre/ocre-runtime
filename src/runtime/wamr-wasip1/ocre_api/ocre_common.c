@@ -182,8 +182,7 @@ int ocre_get_event(wasm_exec_env_t exec_env, uint32_t type_offset, uint32_t id_o
 
 int ocre_common_init(void)
 {
-	static bool initialized = false;
-	if (initialized) {
+	if (common_initialized) {
 		LOG_INF("Common system already initialized");
 		return 0;
 	}
@@ -221,7 +220,6 @@ int ocre_common_init(void)
 		LOG_INF("Started event thread %s", thread_name);
 	}
 #endif
-	initialized = true;
 	common_initialized = true;
 
 	LOG_INF("OCRE common initialized successfully");
@@ -230,6 +228,12 @@ int ocre_common_init(void)
 
 void ocre_common_shutdown(void)
 {
+	if (!common_initialized) {
+		return;
+	}
+
+	common_initialized = false;
+
 #if EVENT_THREAD_POOL_SIZE > 0
 	event_threads_exit = true;
 	for (int i = EVENT_THREAD_POOL_SIZE; i > 0; i--) {
@@ -240,9 +244,15 @@ void ocre_common_shutdown(void)
 	}
 #endif
 
+	ocre_event_queue_initialized = false;
 	core_eventq_destroy(&ocre_event_queue);
 
-	common_initialized = false;
+#ifndef __ZEPHYR__
+	pthread_mutex_destroy(&ocre_event_queue_lock.mutex);
+#endif
+
+	core_mutex_destroy(&registry_mutex);
+
 	LOG_INF("OCRE common shutdown successfully");
 }
 

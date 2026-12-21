@@ -12,6 +12,7 @@ list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "print_args.wasm"
     "cat.wasm"
+    "blinky.wasm"
 )
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
