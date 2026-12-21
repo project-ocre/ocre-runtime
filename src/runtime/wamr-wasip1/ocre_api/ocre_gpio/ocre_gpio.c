@@ -8,6 +8,9 @@
 // #include <ocre/ocre.h>
 // #include <ocre/api/ocre_common.h>
 // #include <ocre/ocre_gpio/ocre_gpio.h>
+#include <stdio.h>
+#include <string.h>
+
 #include <zephyr/logging/log.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
@@ -31,7 +34,7 @@ typedef struct {
 } gpio_pin_ocre;
 
 typedef struct {
-	const char *name;
+	char name[8]; /* A copy, because the container that used it first can be gone */
 	const struct device *port;
 	gpio_pin_t pin;
 	int port_idx;
@@ -559,7 +562,7 @@ static int resolve_gpio_alias(const char *name, int *port_idx, gpio_pin_t *pin)
 
 	// Cache the resolved alias
 	if (gpio_alias_count < CONFIG_OCRE_GPIO_MAX_PINS) {
-		gpio_aliases[gpio_alias_count].name = name;
+		snprintf(gpio_aliases[gpio_alias_count].name, sizeof(gpio_aliases[gpio_alias_count].name), "%s", name);
 		gpio_aliases[gpio_alias_count].port = spec->port;
 		gpio_aliases[gpio_alias_count].pin = spec->pin;
 		gpio_aliases[gpio_alias_count].port_idx = found_port_idx;
