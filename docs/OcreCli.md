@@ -71,7 +71,7 @@ Options:
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
 
@@ -95,7 +95,7 @@ Options:
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
 ### `container start`
 
@@ -105,7 +105,7 @@ Usage: `ocre container start CONTAINER`
 
 The container must be in CREATED or STOPPED status to be started.
 
-This succeeds as soon as the container is started. If the container cannot be executed after this, for example because the host directory of a mount does not exist, it exits with a non-zero exit code. Use `container wait` to get it.
+This succeeds as soon as the container is started. If the container cannot be executed after this, for example because the host directory of a mount does not exist, it exits with code 127. Use `container wait` to get it.
 
 ### `container kill`
 
@@ -121,7 +121,14 @@ Waits for a container to exit.
 
 Usage: `ocre container wait CONTAINER`
 
-Returns the exit code of the container once it has finished executing.
+Prints how the container ended, once it has finished executing:
+
+| Value | Meaning |
+|-------|---------|
+| 0 to 255 | The exit code of the container. |
+| 127 | The container could not be executed, for example because the host directory of a mount does not exist. |
+| 134 | The container was aborted by an error, such as an invalid memory access (128 + 6). |
+| 137 | The container was killed (128 + 9). |
 
 ### `container ps`
 

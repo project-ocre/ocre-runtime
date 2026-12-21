@@ -18,6 +18,15 @@ const struct ocre_container_args args = {
 		},
 };
 
+static void print_exit_status(const char *name, int status)
+{
+	if (OCRE_WIFSIGNALED(status)) {
+		fprintf(stderr, "%s terminated by signal %d\n", name, OCRE_WTERMSIG(status));
+	} else {
+		fprintf(stderr, "%s exited with code %d\n", name, OCRE_WEXITSTATUS(status));
+	}
+}
+
 int main(int argc, char *argv[])
 {
 	int rc;
@@ -85,7 +94,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	fprintf(stderr, "Container exited with status %d\n", status);
+	print_exit_status("Container", status);
 
 	rc = ocre_context_remove_container(ocre, blinky);
 	if (rc) {
@@ -143,7 +152,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	fprintf(stderr, "Subscriber exited with status %d\n", status);
+	print_exit_status("Subscriber", status);
 
 	rc = ocre_container_wait(publisher, &status);
 	if (rc) {
@@ -151,7 +160,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	fprintf(stderr, "Publisher exited with status %d\n", status);
+	print_exit_status("Publisher", status);
 
 	rc = ocre_context_remove_container(ocre, subscriber);
 	if (rc) {

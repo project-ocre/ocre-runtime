@@ -71,7 +71,7 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 14      | Kill container        | required |             | `result` is 0 on success                       |
 | 15      | Wait for container    | required |             | `result` is the exit status                    |
 
-The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`.
+The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`. The exit status must be read with the `OCRE_WIFEXITED()` family of macros from `ocre/container.h`.
 
 ### Create container
 

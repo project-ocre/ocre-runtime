@@ -18,14 +18,18 @@
  *
  *   config    The settings of the container. It is locked by the process of the container for as long as it exists, so
  *             this is also how to know if there is one. Without this file, it is not a container.
- *   status    Exit status of the last run, or -1 if it did not end properly. Missing if it was never started.
+ *   status    Exit status of the last run, in the format of ocre_container_wait(), or -1 if it did not end properly.
+ *             Missing if it was never started.
  *   ctl       Control socket of the process of the container
  *   log       Output of a detached container, since it was last started
  *   rootfs/   Root filesystem of the container. Only with the "filesystem" capability.
  */
 
-#define STORE_CONTROL_FILE "ctl"
-#define STORE_LOG_FILE	   "log"
+#define STORE_CONTROL_FILE   "ctl"
+#define STORE_LOG_FILE	     "log"
+
+/** Instead of the exit status, while the container runs. So also if its process crashed, or if the system restarted. */
+#define STORE_STATUS_UNKNOWN (-1)
 
 /** An open container. Both are file descriptors. */
 struct store_entry {

@@ -67,7 +67,7 @@ A signal acts on the process instead:
 
 - `SIGTERM`, for example when the system shuts down, kills the container, saves its exit status and exits. So does `SIGINT`.
 - `SIGHUP` opens the `log` file again, in case it was renamed.
-- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, with -1 as its exit status, and can be started again. It is not removed, even with `--rm`. It is the same if the process crashes, or if the system restarts.
+- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, as if it was killed (`ocre wait` prints 137), and can be started again. It is not removed, even with `--rm`. It is the same if the process crashes, or if the system restarts.
 
 The working directory cannot be in use by a daemon at the same time. The daemon does not see the containers of this program, but it does not remove them either.
 

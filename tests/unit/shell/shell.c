@@ -363,7 +363,7 @@ static void test_wait(void)
 	};
 
 	add_container("c", OCRE_CONTAINER_STATUS_CREATED);
-	fake.containers[0].exit_code = 42;
+	fake.containers[0].exit_code = OCRE_W_EXITCODE(42, 0);
 	ASSERT_REFUSED("wait c");
 
 	for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
@@ -371,6 +371,10 @@ static void test_wait(void)
 		ASSERT_ACCEPTED("wait c", "wait(c) ");
 		TEST_ASSERT_EQUAL_STRING("42\n", captured_stdout);
 	}
+
+	fake.containers[0].exit_code = OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL);
+	ASSERT_ACCEPTED("wait c", "wait(c) ");
+	TEST_ASSERT_EQUAL_STRING("137\n", captured_stdout);
 
 	fake.result = -1;
 	TEST_ASSERT_NOT_EQUAL(0, run("wait c"));
