@@ -229,7 +229,7 @@ error_runtime:
 
 error_sh_heap_buf:
 #if defined(CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL)
-	free(shared_heap_buf);
+	user_free(shared_heap_buf);
 	shared_heap_buf = NULL;
 #endif
 
@@ -243,7 +243,7 @@ static int runtime_deinit(void)
 	wasm_runtime_destroy();
 
 #ifdef CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL
-	free(shared_heap_buf);
+	user_free(shared_heap_buf);
 #endif
 
 	return 0;
