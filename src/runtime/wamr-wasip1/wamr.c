@@ -40,7 +40,8 @@ struct wamr_context {
 	size_t size;
 	char error_buf[128];
 	wasm_module_t module;
-	wasm_module_inst_t module_inst;
+	wasm_module_inst_t module_inst; /* NULL if it cannot be killed. Protected by the semaphore. */
+	sem_t sem_inst;			/* Used as a mutex, because these are scarce on Zephyr */
 	char **argv;
 	char **envp;
 	bool uses_ocre_api;
@@ -70,47 +71,29 @@ static bool main_returns_value(wasm_module_inst_t module_inst)
 	return false;
 }
 
+static void instance_lock(struct wamr_context *context)
+{
+	/* WAMR uses signals to interrupt blocking operations */
+
+	while (sem_wait(&context->sem_inst) && errno == EINTR) {
+	}
+}
+
+static void instance_unlock(struct wamr_context *context)
+{
+	if (sem_post(&context->sem_inst)) {
+		LOG_ERR("Failed to unlock instance: errno=%d", errno);
+	}
+}
+
 static int instance_execute(void *runtime_context, sem_t *sem)
 {
 	struct wamr_context *context = runtime_context;
 
-	context->module_inst =
+	wasm_module_inst_t module_inst =
 		wasm_runtime_instantiate(context->module, 8192, 8192, context->error_buf, sizeof(context->error_buf));
-	if (!context->module_inst) {
+	if (!module_inst) {
 		LOG_ERR("Failed to instantiate module: %s, for context %p", context->error_buf, context);
-		return -1;
-	}
-
-	if (context->uses_ocre_api) {
-		ocre_module_context_t *mod = ocre_register_module(context->module_inst);
-		wasm_runtime_set_custom_data(context->module_inst, mod);
-	}
-
-	if (context->uses_shared_heap) {
-		if (!wasm_runtime_attach_shared_heap(context->module_inst, _shared_heap)) {
-			LOG_ERR("Failed to attach shared heap");
-		}
-		LOG_INF("Shared heap capability enabled");
-	}
-
-	/* Clear any previous exceptions */
-
-	wasm_runtime_clear_exception(context->module_inst);
-
-	/* WAMR uses the execution environment to interrupt the container when it is killed. If it does not exist yet,
-	 * the container could run forever. So, create it now instead of when the main function is executed.
-	 */
-
-	if (!wasm_runtime_get_exec_env_singleton(context->module_inst)) {
-		LOG_ERR("Failed to create the execution environment");
-
-		if (context->uses_ocre_api) {
-			ocre_cleanup_module_resources(context->module_inst);
-			ocre_unregister_module(context->module_inst);
-		}
-
-		wasm_runtime_deinstantiate(context->module_inst);
-		context->module_inst = NULL;
 
 		/* Release the starting waiter, otherwise it would block forever */
 
@@ -120,6 +103,51 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 		return -1;
 	}
+
+	if (context->uses_ocre_api) {
+		ocre_module_context_t *mod = ocre_register_module(module_inst);
+		wasm_runtime_set_custom_data(module_inst, mod);
+	}
+
+	if (context->uses_shared_heap) {
+		if (!wasm_runtime_attach_shared_heap(module_inst, _shared_heap)) {
+			LOG_ERR("Failed to attach shared heap");
+		}
+		LOG_INF("Shared heap capability enabled");
+	}
+
+	/* Clear any previous exceptions */
+
+	wasm_runtime_clear_exception(module_inst);
+
+	/* WAMR uses the execution environment to interrupt the container when it is killed. If it does not exist yet,
+	 * the container could run forever. So, create it now instead of when the main function is executed.
+	 */
+
+	if (!wasm_runtime_get_exec_env_singleton(module_inst)) {
+		LOG_ERR("Failed to create the execution environment");
+
+		if (context->uses_ocre_api) {
+			ocre_cleanup_module_resources(module_inst);
+			ocre_unregister_module(module_inst);
+		}
+
+		wasm_runtime_deinstantiate(module_inst);
+
+		/* Release the starting waiter, otherwise it would block forever */
+
+		if (sem_post(sem)) {
+			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
+		}
+
+		return -1;
+	}
+
+	/* From now on, the instance can be killed */
+
+	instance_lock(context);
+	context->module_inst = module_inst;
+	instance_unlock(context);
 
 	/* Notify the starting waiter that we are ready
 	 * We should notify only after we are ready to process the kill call.
@@ -141,12 +169,12 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	/* Execute main function */
 
 	const char *exception = NULL;
-	bool success = wasm_application_execute_main(context->module_inst, 1, main_argv);
+	bool success = wasm_application_execute_main(module_inst, 1, main_argv);
 	if (!success) {
 		LOG_WRN("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
 
-		exception = wasm_runtime_get_exception(context->module_inst);
+		exception = wasm_runtime_get_exception(module_inst);
 		if (exception) {
 			LOG_ERR("Container %p exception: %s", context, exception);
 		}
@@ -154,27 +182,31 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	/* This also waits for the other threads of the container, which can still be using the resources below */
 
-	int exit_code = wasm_runtime_get_wasi_exit_code(context->module_inst);
+	int exit_code = wasm_runtime_get_wasi_exit_code(module_inst);
 
 	if (context->uses_ocre_api) {
 		/* Cleanup module resources if using Ocre API */
 
 		LOG_INF("Cleaning up module resources");
 
-		ocre_cleanup_module_resources(context->module_inst);
+		ocre_cleanup_module_resources(module_inst);
 
-		ocre_unregister_module(context->module_inst);
+		ocre_unregister_module(module_inst);
 	}
 
 	LOG_INF("Context %p completed successfully", context);
 
-	if (success && main_returns_value(context->module_inst)) {
+	if (success && main_returns_value(module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
 	}
 
-	wasm_runtime_deinstantiate(context->module_inst);
+	/* Do not allow it to be killed while it is being destroyed. If it is being killed right now, wait. */
 
+	instance_lock(context);
 	context->module_inst = NULL;
+	instance_unlock(context);
+
+	wasm_runtime_deinstantiate(module_inst);
 
 	return exit_code;
 }
@@ -294,6 +326,12 @@ static void *instance_create(const char *container_id, const char *img_path, con
 	}
 
 	memset(context, 0, sizeof(struct wamr_context));
+
+	if (sem_init(&context->sem_inst, 0, 1)) {
+		LOG_ERR("Failed to initialize instance semaphore: errno=%d", errno);
+		free(context);
+		return NULL;
+	}
 
 	/* For envp we can just keep a reference
 	 * as the container is guaranteed to only free it after our destruction
@@ -487,6 +525,8 @@ error:
 		}
 
 		free(context->argv);
+
+		sem_destroy(&context->sem_inst);
 	}
 
 	free(context);
@@ -502,9 +542,22 @@ static int instance_kill(void *runtime_context)
 		return -1;
 	}
 
-	wasm_runtime_terminate(context->module_inst);
+	/* The instance only exists while the main function of the container is running */
 
-	return 0;
+	int ret = -1;
+
+	instance_lock(context);
+
+	if (context->module_inst) {
+		wasm_runtime_terminate(context->module_inst);
+		ret = 0;
+	} else {
+		LOG_WRN("Context %p has no running instance", context);
+	}
+
+	instance_unlock(context);
+
+	return ret;
 }
 
 static int instance_destroy(void *runtime_context)
@@ -530,6 +583,8 @@ static int instance_destroy(void *runtime_context)
 
 	free(context->argv[0]);
 	free(context->argv);
+
+	sem_destroy(&context->sem_inst);
 
 	free(context);
 
