@@ -10,6 +10,9 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
+
+#include <sys/wait.h>
 
 #include <unistd.h>
 
@@ -358,6 +361,43 @@ static void test_auto_remove_detached_fails(void)
 
 /* Wait */
 
+/* The same status has to mean the same for us and for the system */
+static void test_exit_status_is_the_same_as_posix(void)
+{
+	for (int code = 0; code <= 255; code++) {
+		int status = OCRE_W_EXITCODE(code, 0);
+
+		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+		TEST_ASSERT_FALSE(OCRE_WIFSIGNALED(status));
+		TEST_ASSERT_EQUAL_INT(code, OCRE_WEXITSTATUS(status));
+
+		TEST_ASSERT_TRUE(WIFEXITED(status));
+		TEST_ASSERT_FALSE(WIFSIGNALED(status));
+		TEST_ASSERT_EQUAL_INT(code, WEXITSTATUS(status));
+	}
+
+	static const int signals[][2] = {{OCRE_SIGNAL_ABORT, SIGABRT}, {OCRE_SIGNAL_KILL, SIGKILL}};
+
+	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+		int status = OCRE_W_EXITCODE(0, signals[i][0]);
+
+		TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+		TEST_ASSERT_FALSE(OCRE_WIFEXITED(status));
+		TEST_ASSERT_EQUAL_INT(signals[i][1], OCRE_WTERMSIG(status));
+
+		TEST_ASSERT_TRUE(WIFSIGNALED(status));
+		TEST_ASSERT_FALSE(WIFEXITED(status));
+		TEST_ASSERT_EQUAL_INT(signals[i][1], WTERMSIG(status));
+	}
+
+	/* The other bits of the exit code are lost, and never become a signal */
+
+	TEST_ASSERT_EQUAL_INT(0, OCRE_W_EXITCODE(0, 0));
+	TEST_ASSERT_EQUAL_INT(255, OCRE_WEXITSTATUS(OCRE_W_EXITCODE(-1, 0)));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(OCRE_W_EXITCODE(-1, 0)));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(OCRE_W_EXITCODE(257, 0)));
+}
+
 static void test_wait_exit_codes(void)
 {
 	static const int codes[] = {0, 1, 42, 255, -1};
@@ -705,6 +745,7 @@ int main(void)
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);
 	RUN_TEST(test_auto_remove_detached_fails);
+	RUN_TEST(test_exit_status_is_the_same_as_posix);
 	RUN_TEST(test_wait_exit_codes);
 	RUN_TEST(test_wait_again_returns_the_same);
 	RUN_TEST(test_wait_before_start_fails);

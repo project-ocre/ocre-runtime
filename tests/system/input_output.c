@@ -439,7 +439,7 @@ static int run_isatty(int stdin_fd, int stdout_fd, int stderr_fd)
 		return -1;
 	}
 
-	return status;
+	return OCRE_WIFEXITED(status) ? OCRE_WEXITSTATUS(status) : -1;
 }
 
 /* The C library of the container writes each line immediately only if it is to a terminal */

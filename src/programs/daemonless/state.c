@@ -170,8 +170,8 @@ int state_write(const char *container_dir, int lock, const struct container_stat
 {
 	char buf[STATE_SIZE] = {0};
 
-	int len = snprintf(buf, sizeof(buf), "status=%d pid=%d exit_code=%d\n", (int)state->status, (int)state->pid,
-			   state->exit_code);
+	int len = snprintf(buf, sizeof(buf), "status=%d pid=%d exit_status=%d\n", (int)state->status, (int)state->pid,
+			   state->exit_status);
 
 	/* Always with the same size, so there is nothing left from the previous one. Nobody reads this without the
 	 * lock.
@@ -187,18 +187,18 @@ int state_write(const char *container_dir, int lock, const struct container_stat
 
 static int parse_state(int fd, struct container_state *state)
 {
-	int status, pid, exit_code;
+	int status, pid, exit_status;
 	char buf[STATE_SIZE + 1] = {0};
 
 	if (pread(fd, buf, STATE_SIZE, 0) <= 0 ||
-	    sscanf(buf, "status=%d pid=%d exit_code=%d", &status, &pid, &exit_code) != 3) {
+	    sscanf(buf, "status=%d pid=%d exit_status=%d", &status, &pid, &exit_status) != 3) {
 		return -1;
 	}
 
 	*state = (struct container_state){
 		.status = status,
 		.pid = pid,
-		.exit_code = exit_code,
+		.exit_status = exit_status,
 	};
 
 	return 0;
@@ -230,9 +230,12 @@ static int read_state_file(const char *container_dir, struct container_state *st
 static void fix_state(struct container_state *state)
 {
 	if (state->status == OCRE_CONTAINER_STATUS_RUNNING) {
-		/* Its process was killed, or the system has restarted */
+		/* Its process was killed, or the system has restarted. The container did not end by itself. */
 
-		*state = (struct container_state){.status = OCRE_CONTAINER_STATUS_STOPPED, .exit_code = -1};
+		*state = (struct container_state){
+			.status = OCRE_CONTAINER_STATUS_STOPPED,
+			.exit_status = OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL),
+		};
 	}
 }
 

@@ -51,7 +51,7 @@ What is left here by a process that did not exit cleanly is removed when a new c
 In the [daemonless](programs/daemonless.md) program on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
 
 - `config`: What was requested when the container was created: image, runtime, arguments, environment variables, capabilities and mounts. It is encoded in CBOR.
-- `state`: Status, PID of the process that runs the container, and exit code.
+- `state`: Status, PID of the process that runs the container, and exit status, in the same format as `ocre_container_wait()`.
 - `lock`: Locked for as long as the container runs. It has a copy of the state.
 - `ctl`: Control socket, only while the container runs. The `ocre` command uses it to kill the container, for example.
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.

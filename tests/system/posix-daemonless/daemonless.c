@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -276,7 +277,7 @@ void test_detached_outlives_command(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nid\tSTOPPED\t" SLEEP_IMAGE "\n", output);
@@ -293,6 +294,29 @@ void test_exit_code_is_kept(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -n id return1.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("1\n", output);
+}
+
+void test_cli_wait(void)
+{
+	static const struct {
+		const char *run;
+		const char *wait;
+	} commands[] = {
+		{"run -n c return0.wasm", "0\n"},
+		{"run -n c return1.wasm", "1\n"},
+		{"run -n c -v /does/not/exist:/mnt return0.wasm", "127\n"}, /* Not executed */
+		{"run -d -n c " SLEEP_IMAGE " >/dev/null && " OCRE_PATH " kill c", "137\n"},
+	};
+	char command[512];
+	char output[1024];
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		snprintf(command, sizeof(command),
+			 OCRE_PATH " %s >/dev/null 2>&1; " OCRE_PATH " wait c; " OCRE_PATH " rm c >/dev/null 2>&1",
+			 commands[i].run);
+		run(command, output, sizeof(output));
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(commands[i].wait, output, commands[i].run);
+	}
 }
 
 void test_configuration_is_kept(void)
@@ -508,7 +532,8 @@ void test_process_killed(void)
 
 	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(-1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
 
 	/* It can be used again, even if the old control socket is still there */
@@ -543,7 +568,8 @@ void test_start_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/removed.wasm"));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 }
 
 void test_invalid_configuration(void)
@@ -670,7 +696,7 @@ void test_terminate_process(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
 	read_file(WORKDIR "/containers/id/state", state, sizeof(state));
-	TEST_ASSERT_EQUAL_STRING("status=5 pid=0 exit_code=0\n", state);
+	TEST_ASSERT_EQUAL_STRING("status=5 pid=0 exit_status=9\n", state);
 	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/id/ctl", &st));
 }
 
@@ -698,7 +724,7 @@ void test_control_socket(void)
 
 	FILE *f = fopen(WORKDIR "/containers/id/state", "w");
 	TEST_ASSERT_NOT_NULL(f);
-	fprintf(f, "status=2 pid=1 exit_code=0\n");
+	fprintf(f, "status=2 pid=1 exit_status=0\n");
 	fclose(f);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
@@ -967,7 +993,7 @@ void test_cli_auto_remove(void)
 
 	TEST_ASSERT_EQUAL_INT(
 		0, run("(sleep 1; " OCRE_PATH " kill id > /dev/null) & " OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -1000,7 +1026,8 @@ void test_auto_remove_exit_code(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
 
 	close(in[0]);
@@ -1194,14 +1221,21 @@ void test_kill_with_blocked_output(void)
 {
 	char output[1024];
 
-	/* Nobody reads the output, but the pipe is open, so the container is blocked. The exit code is -1 if the
-	 * monitor gives up.
+	struct timespec start, end;
+
+	/* Nobody reads the output, but the pipe is open, so the container is blocked. Its process gives up 5 seconds
+	 * after the container is killed, and it must not have to.
 	 */
+
+	clock_gettime(CLOCK_MONOTONIC, &start);
 
 	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_PATH " run -n id cat.wasm) | (sleep 1; " OCRE_PATH
 				     " kill id > /dev/null; " TIMEOUT OCRE_PATH " wait id)",
 				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
+
+	clock_gettime(CLOCK_MONOTONIC, &end);
+	TEST_ASSERT_LESS_THAN_INT(5, (int)(end.tv_sec - start.tv_sec));
 }
 
 static int create_sleep_image(void)
@@ -1226,6 +1260,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_detached_outlives_command);
 	RUN_TEST(test_exit_code_is_kept);
+	RUN_TEST(test_cli_wait);
 	RUN_TEST(test_configuration_is_kept);
 	RUN_TEST(test_rootfs_is_kept);
 	RUN_TEST(test_detached_output_goes_to_the_log);

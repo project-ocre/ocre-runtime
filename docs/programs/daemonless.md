@@ -57,14 +57,14 @@ The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentati
 
 The containers are in the working directory, so all the `ocre` commands that use the same one see the same containers. They exist until they are removed with `ocre rm`, even if the system restarts. Use `ocre run --rm` for a container that is removed when it exits. Check [state information](../StateInformation.md) for the files.
 
-When a container starts, `ocre` forks a process that runs only this container. It exits when the container exits, and saves the exit code.
+When a container starts, `ocre` forks a process that runs only this container. It exits when the container exits, and saves the exit status.
 
 While the container runs, its process listens on a control socket, `containers/<name>/ctl` in the working directory. `ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` send a request to it, with the same protocol used by the [daemon](daemon.md). These commands act on the container, not on the process. Currently, WAMR can only kill a container. For the others, `ocre` says that it is not supported, and the container keeps running.
 
 A signal acts on the process instead:
 
 - `SIGTERM`, for example when the system shuts down, kills the container, saves its state and exits. So do `SIGINT`, `SIGHUP` and `SIGQUIT`, unless they were ignored when the container was started.
-- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, with -1 as its exit code, and can be started again. It is not removed, even with `--rm`. It is the same if the process crashes, or if the system restarts.
+- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, as if it was killed (`ocre wait` prints 137), and can be started again. It is not removed, even with `--rm`. It is the same if the process crashes, or if the system restarts.
 
 The path of a socket can only have up to 107 characters in Linux, so the length of the name of a container is limited. With `/var/lib/ocre` as the working directory, it can have up to 78 characters. It can have fewer if the path of the working directory is longer. If the name is too long, `ocre create` and `ocre run` fail, and say how long it can be. The path is used as it was specified in `-w`, so a relative one can help.
 

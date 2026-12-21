@@ -25,13 +25,54 @@
 #endif
 
 /**
+ * @name Exit status of a container
+ *
+ * The exit status given by ocre_container_wait() tells how the container ended. It has the same format as the one that
+ * waitpid() gives for a process on Linux, but these macros are available on all the platforms.
+ *
+ * If OCRE_WIFEXITED() is true, the container ended by itself, and OCRE_WEXITSTATUS() is its exit code.
+ *
+ * If OCRE_WIFSIGNALED() is true, the container was terminated, and OCRE_WTERMSIG() is the reason.
+ *
+ * One, and only one of them is true. The exit status is zero only if the container ended by itself with exit code 0.
+ *
+ * @{
+ */
+
+/** True if the container ended by itself */
+#define OCRE_WIFEXITED(status)	      (OCRE_WTERMSIG(status) == 0)
+
+/** The exit code of a container that ended by itself: from 0 to 255. As in POSIX, the other bits are lost. */
+#define OCRE_WEXITSTATUS(status)      (((status) >> 8) & 0xff)
+
+/** True if the container was terminated */
+#define OCRE_WIFSIGNALED(status)      (OCRE_WTERMSIG(status) != 0)
+
+/** The reason why the container was terminated. One of the OCRE_SIGNAL_* values. */
+#define OCRE_WTERMSIG(status)	      ((status) & 0x7f)
+
+/** Terminated because of an error, such as an invalid memory access. Same value as SIGABRT. */
+#define OCRE_SIGNAL_ABORT	      6
+
+/** Terminated by ocre_container_kill(). Same value as SIGKILL. */
+#define OCRE_SIGNAL_KILL	      9
+
+/** The exit code of a container that could not be executed. Same value as in the POSIX shell and posix_spawn(). */
+#define OCRE_EXIT_CODE_NOT_EXECUTED   127
+
+/** Make an exit status from an exit code and a signal. The signal is zero if it ended by itself. For the runtimes. */
+#define OCRE_W_EXITCODE(code, signal) ((((code) & 0xff) << 8) | ((signal) & 0x7f))
+
+/** @} */
+
+/**
  * @brief The possible status of a container
  *
  * This enum represents the possible status of a container. The container status are all side-effects from the
  * container's lifecycle.
  *
  * The status OCRE_CONTAINER_STATUS_EXITED is a transient status that indicates the container has exited but we did not
- * get the exit code yet. Upon calling ocre_container_wait(), the status will be updated to
+ * get the exit status yet. Upon calling ocre_container_wait(), the status will be updated to
  * OCRE_CONTAINER_STATUS_STOPPED in case it was OCRE_CONTAINER_STATUS_EXITED.
  */
 typedef enum {
@@ -39,7 +80,7 @@ typedef enum {
 	OCRE_CONTAINER_STATUS_CREATED,	   /**< Container has been created. */
 	OCRE_CONTAINER_STATUS_RUNNING,	   /**< Container is currently running. */
 	OCRE_CONTAINER_STATUS_PAUSED,	   /**< Container is currently paused. */
-	OCRE_CONTAINER_STATUS_EXITED,	   /**< Container has exited but we did not get the exit code yet. */
+	OCRE_CONTAINER_STATUS_EXITED,	   /**< Container has exited but we did not get the exit status yet. */
 	OCRE_CONTAINER_STATUS_STOPPED,	   /**< Container has been stopped. */
 	OCRE_CONTAINER_STATUS_ERROR,	   /**< An error occurred with the container. */
 } ocre_container_status_t;
@@ -64,8 +105,7 @@ struct ocre_container;
  * container on other states will result in error.
  *
  * The runtime engine prepares the container after it is started. If it fails, for example because the host directory of
- * a mount does not exist, this function still succeeds. Then the container exits with a non-zero exit status, without
- * being executed.
+ * a mount does not exist, this function still succeeds, and the container exits with OCRE_EXIT_CODE_NOT_EXECUTED.
  *
  * @param container A pointer to the container to start
  *
@@ -177,6 +217,9 @@ int ocre_container_kill(struct ocre_container *container);
  * If the container is RUNNING or PAUSED, waits for the container to exit.
  *
  * If the container is in other states, it will fail.
+ *
+ * The exit status tells how the container ended. Use OCRE_WIFEXITED(), OCRE_WEXITSTATUS(), OCRE_WIFSIGNALED() and
+ * OCRE_WTERMSIG() to read it.
  *
  * @param container A pointer to the container to wait for
  * @param[out] status A pointer to store the exit status of the container. Can be NULL

@@ -1261,7 +1261,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		return -1;
 	}
 
-	/* From here, it can be removed, and we still get its exit code */
+	/* From here, it can be removed, and we still get its exit status */
 
 	int lock = state_open_lock(container->dir);
 	if (lock < 0) {
@@ -1274,7 +1274,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 	}
 
 	if (status) {
-		*status = state.exit_code;
+		*status = state.exit_status;
 	}
 
 	ret = 0;

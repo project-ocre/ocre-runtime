@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <ocre/container.h>
 #include <ocre/runtime/vtable.h>
 
 #include <ocre/platform/config.h>
@@ -102,7 +103,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
 		}
 
-		return -1;
+		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
 	}
 
 	if (context->uses_ocre_api) {
@@ -204,15 +205,15 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	bool killed = context->killed;
 	instance_unlock(context);
 
-	/* There is no exit code if it was aborted by an exception. Being killed is also an exception. */
-
-	if (failed && !killed) {
-		exit_code = -1;
-	}
-
 	wasm_runtime_deinstantiate(module_inst);
 
-	return exit_code;
+	/* There is no exit code if it was aborted by an exception. Being killed is also an exception. */
+
+	if (failed) {
+		return OCRE_W_EXITCODE(0, killed ? OCRE_SIGNAL_KILL : OCRE_SIGNAL_ABORT);
+	}
+
+	return OCRE_W_EXITCODE(exit_code, 0);
 }
 
 static int instance_thread_execute(void *arg, sem_t *sem)

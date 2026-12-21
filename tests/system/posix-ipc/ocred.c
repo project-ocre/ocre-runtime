@@ -488,7 +488,33 @@ void test_exit_status(void)
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
+}
+
+void test_cli_wait(void)
+{
+	static const struct {
+		const char *run;
+		const char *wait;
+	} commands[] = {
+		{"run -n c return0.wasm", "0\n"},
+		{"run -n c return1.wasm", "1\n"},
+		{"run -n c blinky.wasm", "255\n"},				/* No ocre:api: main() returns -1 */
+		{"run -n c -v /does/not/exist:/mnt hello-world.wasm", "127\n"}, /* Not executed */
+		{"run -d -n c -k ocre:api blinky.wasm >/dev/null && " OCRE_CLI_PATH " kill c", "137\n"},
+	};
+	char command[512];
+	char output[1024];
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		snprintf(command, sizeof(command),
+			 OCRE_CLI_PATH " %s >/dev/null 2>&1; " OCRE_CLI_PATH " wait c; " OCRE_CLI_PATH
+				       " rm c >/dev/null 2>&1",
+			 commands[i].run);
+		run(command, output, sizeof(output));
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(commands[i].wait, output, commands[i].run);
+	}
 }
 
 void test_start_not_executed(void)
@@ -507,7 +533,8 @@ void test_start_not_executed(void)
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-		TEST_ASSERT_NOT_EQUAL_INT(0, status);
+		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+		TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
 		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	}
@@ -1569,7 +1596,7 @@ void test_cli_auto_remove(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run("(sleep 1; " OCRE_CLI_PATH " kill id > /dev/null) & " OCRE_CLI_PATH " wait id",
 				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -1602,7 +1629,8 @@ void test_auto_remove_exit_code(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
 
 	close(in[0]);
@@ -1796,6 +1824,7 @@ int main(void)
 	RUN_TEST(test_start_and_remove_while_running);
 	RUN_TEST(test_exit_status);
 	RUN_TEST(test_start_not_executed);
+	RUN_TEST(test_cli_wait);
 	RUN_TEST(test_multiple_waiters);
 	RUN_TEST(test_foreground_client_gone);
 	RUN_TEST(test_half_closed_client);

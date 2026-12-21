@@ -21,7 +21,7 @@
  *
  *   config    What was requested when the container was created. It never changes. It is encoded as the message that
  *             creates a container in the IPC protocol.
- *   state     Status, PID of the process of the container and exit code. Only written by who holds the lock.
+ *   state     Status, PID of the process of the container and exit status. Only written by who holds the lock.
  *   lock      Locked by the process of the container while it runs, or for a moment by who starts or removes it.
  *             It has a copy of the state for who waits for the container, because it could be removed as soon as
  *             it exits.
@@ -43,8 +43,8 @@
 
 struct container_state {
 	ocre_container_status_t status;
-	pid_t pid; /**< Process of the container. Zero if it is not running. */
-	int exit_code;
+	pid_t pid;	 /**< Process of the container. Zero if it is not running. */
+	int exit_status; /**< In the format of ocre_container_wait() */
 };
 
 /**
@@ -74,7 +74,8 @@ int state_write(const char *container_dir, int lock, const struct container_stat
 /**
  * @brief Get the current state of a container
  *
- * If its process did not exit cleanly, the container is stopped, with -1 as exit code.
+ * If its process did not exit cleanly, the container is stopped, and its exit status is the one of a killed
+ * container.
  */
 int state_read(const char *container_dir, struct container_state *state);
 

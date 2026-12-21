@@ -346,9 +346,10 @@ void test_ocre_context_create_no_ocre_api(void)
 
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
-	/* Check return status */
+	/* Check return status. It ends by itself, because its main() returns -1. */
 
-	TEST_ASSERT_EQUAL_INT(-1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(255, OCRE_WEXITSTATUS(status));
 
 	/* Cannot kill stopped container */
 
@@ -401,9 +402,9 @@ void test_ocre_context_create_kill_wait_remove(void)
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
 	/* Check return status */
-	// TODO: Maybe this should not be 0
 
-	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 
 	/* Remove the container */
 

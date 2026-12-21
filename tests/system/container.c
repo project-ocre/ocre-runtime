@@ -155,9 +155,10 @@ void test_ocre_container_kill(void)
 	int status;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
 
-	/* Return code should indicate killed */
-	// TODO: FIX!!!
-	TEST_ASSERT_EQUAL(0, status);
+	/* The exit status should indicate that it was killed */
+
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 
 	/* Get status */
 
@@ -261,6 +262,8 @@ void test_ocre_container_pause_unpause_wamr(void)
 
 	int status;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 }
 
 void test_ocre_container_stop_null(void)
@@ -290,6 +293,8 @@ void test_ocre_container_stop_wamr(void)
 
 	int status;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 }
 
 static struct ocre_container *create_from_bytes(const char *image, const uint8_t *data, size_t size,
@@ -331,7 +336,8 @@ void test_ocre_container_main_without_start(void)
 		int status = -1;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-		TEST_ASSERT_EQUAL_INT(42, status);
+		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+		TEST_ASSERT_EQUAL_INT(42, OCRE_WEXITSTATUS(status));
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -557,7 +563,7 @@ void test_ocre_container_volume(void)
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(first, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 
 	/* The volume is still there without the container, and the next one can use it. It cannot create the directory
 	 * again. */
@@ -569,7 +575,7 @@ void test_ocre_container_volume(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status));
-	TEST_ASSERT_EQUAL_INT(1 | 8, status);
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1 | 8, 0), status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
 	remove_mount_source(directory);
@@ -606,7 +612,8 @@ void test_ocre_container_filesystem_isolated(void)
 
 	int other_status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, &other_status));
-	TEST_ASSERT_EQUAL_HEX(0x1f, other_status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(other_status));
+	TEST_ASSERT_EQUAL_HEX(0x1f, OCRE_WEXITSTATUS(other_status));
 
 	char other_directory[256];
 	char path[320];
@@ -666,7 +673,8 @@ void test_ocre_container_mount(void)
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(strlen("/ocre-test-mount"), status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(strlen("/ocre-test-mount"), OCRE_WEXITSTATUS(status));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
@@ -824,8 +832,11 @@ void test_ocre_container_publish_out_of_bounds(void)
 	/* It should be aborted, without blocking the messaging for itself or for the next containers */
 
 	for (int i = 0; i < 2; i++) {
+		int status = 0;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+		TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
 	}
 }
 #endif
@@ -845,7 +856,27 @@ void test_ocre_container_trap(void)
 	int status = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_NOT_EQUAL_INT(0, status);
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_ocre_container_not_executed(void)
+{
+	/* The runtime prepares the container after it is started, so the start succeeds */
+
+	const struct ocre_container_args args = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	int status = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
@@ -892,6 +923,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);
 	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
+	RUN_TEST(test_ocre_container_not_executed);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
 	RUN_TEST(test_ocre_container_kill_right_after_start);

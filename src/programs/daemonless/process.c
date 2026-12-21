@@ -58,7 +58,7 @@ struct process {
 	struct ocre_container *container;
 	int exit_event;
 	bool exited;
-	int exit_code;
+	int exit_status;
 	int64_t kill_deadline;
 	struct ocre_output *output;
 	int output_event;
@@ -154,7 +154,7 @@ static void *wait_thread(void *arg)
 {
 	struct process *process = arg;
 
-	ocre_container_wait(process->container, &process->exit_code);
+	ocre_container_wait(process->container, &process->exit_status);
 	eventfd_write(process->exit_event, 1);
 
 	return NULL;
@@ -485,9 +485,9 @@ static void get_signals(sigset_t *mask)
 }
 
 /* We hold the lock until we exit, so nobody can use the container before this is done */
-static int finish(const struct process_params *params, int exit_code)
+static int finish(const struct process_params *params, int exit_status)
 {
-	const struct container_state state = {.status = OCRE_CONTAINER_STATUS_STOPPED, .exit_code = exit_code};
+	const struct container_state state = {.status = OCRE_CONTAINER_STATUS_STOPPED, .exit_status = exit_status};
 
 	/* Nobody can control it anymore */
 
@@ -576,11 +576,11 @@ int process_run(const struct process_params *params)
 		/* It is not possible to free the resources in use by the container. Leave it to the operating system.
 		 */
 
-		finish(params, -1);
+		finish(params, OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL));
 		_exit(1);
 	}
 
-	ret = finish(params, process.exit_code);
+	ret = finish(params, process.exit_status);
 
 	destroy(process.container);
 	close(signals);
