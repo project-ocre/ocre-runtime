@@ -230,9 +230,8 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 		.mounts = mounts,
 	};
 
-	struct ocre_container *container =
-		ocre_context_create_container(ctx, argv[optind], runtime, container_id, detached, &arguments,
-					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	struct ocre_container *container = ocre_context_create_container(ctx, argv[optind], runtime, container_id,
+									 detached, &arguments, -1, -1, -1);
 
 	if (!container) {
 		fprintf(stderr, "Failed to create container\n");

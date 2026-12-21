@@ -5,84 +5,94 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdio.h>
 #include <errno.h>
-#include <string.h>
-#include <unistd.h>
 #include <fcntl.h>
-#include <sys/wait.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#define BUF_SIZE 64
+#include "pid_file.h"
 
 static int pid_fd = -1;
+static const char *pid_path = NULL;
 
-void ocre_pid_file_release(void)
+/* Check if the file that we have locked is still the one in the path */
+static bool is_current(const char *path)
 {
-	/* TODO: should we release the flock? */
+	struct stat ours, current;
 
-	if (pid_fd >= 0) {
-		close(pid_fd);
-		pid_fd = -1;
-	}
+	return !fstat(pid_fd, &ours) && !lstat(path, &current) && ours.st_dev == current.st_dev &&
+	       ours.st_ino == current.st_ino;
 }
 
-int ocre_pid_file_manage(const char *pid_file)
+int pid_file_acquire(const char *path)
 {
-	int ret = -1;
+again:
+	/* Never follow a symbolic link, because the file is truncated */
 
-	pid_fd = open(pid_file, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
+	pid_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
 	if (pid_fd < 0) {
-		fprintf(stderr, "Failed to open PID file '%s': %s\n", pid_file, strerror(errno));
+		fprintf(stderr, "Failed to open PID file '%s': %s\n", path, strerror(errno));
 		return -1;
 	}
 
-	/* TODO: should we really set CLOEXEC? */
-
-	int flags = fcntl(pid_fd, F_GETFD);
-	if (flags < 0) {
-		fprintf(stderr, "Failed to get flags for PID file '%s': %s\n", pid_file, strerror(errno));
-		goto finish;
-	}
-
-	flags |= FD_CLOEXEC;
-
-	if (fcntl(pid_fd, F_SETFD, flags) < 0) {
-		fprintf(stderr, "Failed to set flags for PID file '%s': %s\n", pid_file, strerror(errno));
-		goto finish;
-	}
-
-	/* TODO: maybe check if the process is running? */
-
-	/* TODO: do we need the flock? */
-
-	struct flock fl = {
+	struct flock lock = {
 		.l_type = F_WRLCK,
 		.l_whence = SEEK_SET,
 		.l_start = 0,
 		.l_len = 0,
 	};
 
-	if (fcntl(pid_fd, F_WRLCK, &fl) < 0) {
-		fprintf(stderr, "Failed to lock PID file '%s': %s\n", pid_file, strerror(errno));
-		goto finish;
+	if (fcntl(pid_fd, F_SETLK, &lock) < 0) {
+		if (errno == EACCES || errno == EAGAIN) {
+			fprintf(stderr, "PID file '%s' is in use by another daemon\n", path);
+		} else {
+			fprintf(stderr, "Failed to lock PID file '%s': %s\n", path, strerror(errno));
+		}
+		goto error;
+	}
+
+	/* Another daemon could have removed it after we opened it. Then the lock does not protect anything. */
+
+	if (!is_current(path)) {
+		close(pid_fd);
+		goto again;
 	}
 
 	if (ftruncate(pid_fd, 0) < 0) {
-		fprintf(stderr, "Failed to truncate PID file '%s': %s\n", pid_file, strerror(errno));
-		goto finish;
+		fprintf(stderr, "Failed to truncate PID file '%s': %s\n", path, strerror(errno));
+		goto error;
 	}
 
-	char buf[BUF_SIZE];
-
-	snprintf(buf, BUF_SIZE, "%ld\n", (long)getpid());
-	if (write(pid_fd, buf, strlen(buf)) != (ssize_t)strlen(buf)) {
-		fprintf(stderr, "Failed to write PID file '%s': %s\n", pid_file, strerror(errno));
-		goto finish;
+	if (dprintf(pid_fd, "%ld\n", (long)getpid()) < 0) {
+		fprintf(stderr, "Failed to write PID file '%s': %s\n", path, strerror(errno));
+		goto error;
 	}
 
-	ret = 0;
+	pid_path = path;
 
-finish:
-	ocre_pid_file_release();
 	return 0;
+
+error:
+	close(pid_fd);
+	pid_fd = -1;
+
+	return -1;
+}
+
+void pid_file_release(void)
+{
+	if (pid_fd < 0) {
+		return;
+	}
+
+	/* Remove it before releasing the lock, so we never remove the file of another daemon */
+
+	unlink(pid_path);
+	close(pid_fd);
+
+	pid_fd = -1;
+	pid_path = NULL;
 }

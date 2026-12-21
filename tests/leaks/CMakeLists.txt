@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.20.0)
 set(CMAKE_C_COMPILER /usr/bin/clang)
 
 string(APPEND CMAKE_C_FLAGS
-    "-fsanitize=address"
+    " -fsanitize=address"
 )
 
 project(OcreLeaksCheckPosix LANGUAGES C)

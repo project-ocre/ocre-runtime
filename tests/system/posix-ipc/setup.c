@@ -5,71 +5,102 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <unistd.h>
-#include <spawn.h>
+#include <errno.h>
 #include <signal.h>
-#include <sys/types.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
-#include <sys/socket.h>
-#include <sys/un.h>
+#include <unistd.h>
 
+#include <unity.h>
+
+#include <ocre/ipc/transport.h>
+
+#include "daemon.h"
+
+#define POLL_INTERVAL_US 20000
+#define POLL_COUNT	 500 /* 10 seconds */
+
+extern char **environ;
+
+/* The tests are compiled with setUp and tearDown renamed to these */
 extern void test_setUp(void);
 extern void test_tearDown(void);
 
-static pid_t ocred_pid;
+pid_t daemon_pid = -1;
+char daemon_socket[64];
+char daemon_pid_file[64];
+
+pid_t daemon_spawn(const char *socket_path, const char *pid_file)
+{
+	pid_t pid;
+	char *argv[] = {OCRED_PATH, "-H", (char *)socket_path, "-P", (char *)pid_file, NULL};
+
+	int rc = posix_spawn(&pid, OCRED_PATH, NULL, NULL, argv, environ);
+	if (rc) {
+		fprintf(stderr, "Failed to start the daemon: %s\n", strerror(rc));
+		exit(1);
+	}
+
+	return pid;
+}
+
+void daemon_start(void)
+{
+	daemon_pid = daemon_spawn(daemon_socket, daemon_pid_file);
+
+	for (int i = 0; i < POLL_COUNT; i++) {
+		int s = ocre_ipc_connect(daemon_socket);
+		if (s >= 0) {
+			close(s);
+			return;
+		}
+
+		if (waitpid(daemon_pid, NULL, WNOHANG)) {
+			break;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	fprintf(stderr, "The daemon is not running\n");
+	exit(1);
+}
+
+int daemon_wait(pid_t pid)
+{
+	int status;
+
+	for (int i = 0; i < POLL_COUNT; i++) {
+		pid_t rc = waitpid(pid, &status, WNOHANG);
+		if (rc < 0 && errno != EINTR) {
+			return -1;
+		}
+
+		if (rc > 0) {
+			return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	kill(pid, SIGKILL);
+	waitpid(pid, NULL, 0);
+
+	return -1;
+}
 
 void setUp(void)
 {
+	/* Do not interfere with other daemons in this host */
 
-#if 1
-	if (chdir("ocre")) {
-		perror("chdir");
-	}
+	snprintf(daemon_socket, sizeof(daemon_socket), "/tmp/ocre-test-%d.sock", (int)getpid());
+	snprintf(daemon_pid_file, sizeof(daemon_pid_file), "/tmp/ocre-test-%d.pid", (int)getpid());
+	setenv("OCRE_SOCKET", daemon_socket, 1);
 
-	if (unlink("/tmp/ocre.sock") == -1) {
-		perror("setUp unlink");
-	}
-
-	char *argv[] = {"./src/samples/supervisor/posix/server/ocred", NULL};
-	char *envp[] = {NULL};
-	printf("will spawn ocred\n");
-	int rc = posix_spawnp(&ocred_pid, "./src/samples/supervisor/posix/server/ocred", NULL, NULL, argv, envp);
-	printf("spawned ocred PID %d\n", rc);
-
-	// try to connect to socket
-
-	int s;
-	if ((s = socket(AF_UNIX, SOCK_STREAM, 0)) == -1) {
-		perror("socket");
-		exit(1);
-	}
-	while (1) {
-		struct sockaddr_un remote = {
-			.sun_family = AF_UNIX,
-		};
-
-		strcpy(remote.sun_path, "/tmp/ocre.sock");
-		size_t len = strlen(remote.sun_path) + sizeof(remote.sun_family);
-		fprintf(stderr, "connecting to %s\n", remote.sun_path);
-		if (connect(s, (struct sockaddr *)&remote, len) == -1) {
-			perror("connect");
-			usleep(100000);
-			continue;
-		}
-
-		fprintf(stderr, "connected to %s\n", remote.sun_path);
-		break;
-	}
-
-	close(s);
-
-	if (chdir("..")) {
-		perror("chdir");
-	}
-#endif
-	// sleep(1);
+	daemon_start();
 
 	test_setUp();
 }
@@ -77,12 +108,13 @@ void setUp(void)
 void tearDown(void)
 {
 	test_tearDown();
-#if 1
-	printf("sending SIGTERM to ocred\n");
-	kill(ocred_pid, SIGTERM);
-	waitpid(ocred_pid, NULL, 0);
-	if (unlink("/tmp/ocre.sock") == -1) {
-		perror("tearDown unlink");
-	}
-#endif
+
+	/* The daemon must survive all the tests, and terminate cleanly. If it was built with the address sanitizer,
+	 * this also fails if it leaks.
+	 */
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, daemon_wait(daemon_pid), "The daemon did not exit cleanly");
+	TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, access(daemon_socket, F_OK), "The daemon did not remove its socket");
+	TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, access(daemon_pid_file, F_OK), "The daemon did not remove its PID file");
 }

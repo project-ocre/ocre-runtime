@@ -10,24 +10,16 @@ find_package(Threads)
 
 add_executable(ocred
     ocred.c
+    server.c
     handlers.c
-    waiters.c
-    runners.c
+    containers.c
     pid_file.c
-    ../zcbor_helpers.c
-    ../zcbor/src/zcbor_encode.c
-    ../zcbor/src/zcbor_decode.c
-    ../zcbor/src/zcbor_common.c
 )
 
 target_link_libraries(ocred
     PRIVATE
     OcreCore
+    OcreIpc
     uthash
     Threads::Threads
-)
-
-target_include_directories(ocred
-    PRIVATE
-    ../zcbor/include
 )
