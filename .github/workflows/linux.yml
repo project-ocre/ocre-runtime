@@ -40,6 +40,16 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Configure (unit tests IPC)
+        run: mkdir build && cd build && cmake ../tests/unit/posix-ipc
+
+      - name: Build and run (unit tests IPC)
+        working-directory: build
+        run: make run-unittests
+
+      - name: Delete build directory
+        run: rm -rf build
+
       - name: Configure (system tests)
         run: mkdir build && cd build && cmake ../tests/system/posix
 
@@ -62,6 +72,20 @@ jobs:
         run: make
 
       - name: Run (system tests IPC)
+        working-directory: build
+        run: make run-systests
+
+      - name: Delete build directory
+        run: rm -rf build
+
+      - name: Configure (system tests IPC with sanitizer)
+        run: mkdir build && cd build && cmake -DSANITIZER=ON ../tests/system/posix-ipc
+
+      - name: Build (system tests IPC with sanitizer)
+        working-directory: build
+        run: make
+
+      - name: Run (system tests IPC with sanitizer)
         working-directory: build
         run: make run-systests
 
