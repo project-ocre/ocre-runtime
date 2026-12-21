@@ -59,9 +59,10 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 			if (node->working_directory) {
 				rc = rm_rf(node->working_directory);
 				if (rc) {
-					LOG_ERR("Failed to remove container working directory '%s': rc=%d",
+					/* The container does not exist anymore, so we must not keep it in the list */
+
+					LOG_WRN("Failed to remove container working directory '%s': rc=%d",
 						node->working_directory, rc);
-					return -1;
 				}
 			}
 #endif
