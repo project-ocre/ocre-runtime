@@ -182,11 +182,29 @@ An Ocre container can be in one of the following states:
 - **Created**: The container has been created but not yet started.
 - **Running**: The container is currently running and executing.
 - **Paused**: The container has been paused and is not running.
-- **Exited**: The container has exited but the exit code has not been collected yet (transient; resolved by `ocre_container_wait()`).
-- **Stopped**: The container has been stopped and the exit code has been collected.
-- **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**.
+- **Exited**: The container has exited but the exit status has not been collected yet (transient; resolved by `ocre_container_wait()`).
+- **Stopped**: The container has been stopped and the exit status has been collected.
+- **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`.
 
 The runtime engine may not support all the operations. The built-in WAMR engine does not support `ocre_container_stop()`, `ocre_container_pause()` and `ocre_container_unpause()`, which always fail. Use `ocre_container_kill()` to end one of its containers.
+
+The exit status given by `ocre_container_wait()` tells how the container ended. It has the same format as the one of `waitpid()`, and it is read with similar macros, which are available on all the platforms:
+
+```c
+int status;
+
+if (ocre_container_wait(container, &status) == 0) {
+    if (OCRE_WIFEXITED(status)) {
+        /* It ended by itself */
+        printf("exit code %d\n", OCRE_WEXITSTATUS(status));
+    } else if (OCRE_WIFSIGNALED(status)) {
+        /* OCRE_SIGNAL_KILL if it was killed, OCRE_SIGNAL_ABORT if it was aborted by an error */
+        printf("terminated by signal %d\n", OCRE_WTERMSIG(status));
+    }
+}
+```
+
+As in POSIX, only the lowest 8 bits of the exit code are kept. A container that could not be executed exits with code 127 (`OCRE_EXIT_CODE_NOT_EXECUTED`).
 
 ```mermaid
 stateDiagram-v2

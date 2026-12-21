@@ -254,7 +254,7 @@ void test_detached_outlives_command(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nid\tSTOPPED\t" SLEEP_IMAGE "\n", output);
@@ -271,6 +271,29 @@ void test_exit_code_is_kept(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -n id return1.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("1\n", output);
+}
+
+void test_cli_wait(void)
+{
+	static const struct {
+		const char *run;
+		const char *wait;
+	} commands[] = {
+		{"run -n c return0.wasm", "0\n"},
+		{"run -n c return1.wasm", "1\n"},
+		{"run -n c -v /does/not/exist:/mnt return0.wasm", "127\n"}, /* Not executed */
+		{"run -d -n c " SLEEP_IMAGE " >/dev/null && " OCRE_PATH " kill c", "137\n"},
+	};
+	char command[512];
+	char output[1024];
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		snprintf(command, sizeof(command),
+			 OCRE_PATH " %s >/dev/null 2>&1; " OCRE_PATH " wait c; " OCRE_PATH " rm c >/dev/null 2>&1",
+			 commands[i].run);
+		run(command, output, sizeof(output));
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(commands[i].wait, output, commands[i].run);
+	}
 }
 
 void test_configuration_is_kept(void)
@@ -456,7 +479,8 @@ void test_process_killed(void)
 
 	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(-1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
 
 	/* It can be used again, even if the old control socket is still there */
@@ -487,7 +511,7 @@ void test_process_killed_while_waiting(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("-1\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 	TEST_ASSERT_EQUAL_INT(killer, waitpid(killer, NULL, 0));
 }
 
@@ -548,7 +572,8 @@ void test_start_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/removed.wasm"));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 }
 
 void test_invalid_configuration(void)
@@ -689,7 +714,7 @@ void test_terminate_process(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
 	read_file(WORKDIR "/containers/id/status", status, sizeof(status));
-	TEST_ASSERT_EQUAL_STRING("0\n", status);
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), atoi(status));
 	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/id/ctl", &st));
 }
 
@@ -1001,7 +1026,7 @@ void test_cli_auto_remove(void)
 
 	TEST_ASSERT_EQUAL_INT(
 		0, run("(sleep 1; " OCRE_PATH " kill id > /dev/null) & " OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -1034,7 +1059,8 @@ void test_auto_remove_exit_code(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
 
 	close(in[0]);
@@ -1111,6 +1137,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_detached_outlives_command);
 	RUN_TEST(test_exit_code_is_kept);
+	RUN_TEST(test_cli_wait);
 	RUN_TEST(test_configuration_is_kept);
 	RUN_TEST(test_rootfs_is_kept);
 	RUN_TEST(test_detached_output_goes_to_the_log);

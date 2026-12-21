@@ -34,14 +34,18 @@ int ocre_shell_cmd_container_wait(struct ocre_context *ctx, const char *argv0, i
 			return -1;
 		}
 
-		int return_code;
-		int rc = ocre_container_wait(container, &return_code);
+		int exit_status;
+		int rc = ocre_container_wait(container, &exit_status);
 		if (rc) {
 			fprintf(stderr, "Failed to wait for container '%s'\n", argv[1]);
 			return -1;
 		}
 
-		fprintf(stdout, "%d\n", return_code);
+		/* Same as the POSIX shell and other container engines: 128 + signal if it was terminated */
+
+		fprintf(stdout, "%d\n",
+			OCRE_WIFSIGNALED(exit_status) ? 128 + OCRE_WTERMSIG(exit_status)
+						      : OCRE_WEXITSTATUS(exit_status));
 
 		return rc;
 	} else {

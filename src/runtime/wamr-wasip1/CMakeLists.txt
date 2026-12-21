@@ -13,6 +13,8 @@ target_sources(OcreRuntimeWamr
 target_include_directories(OcreRuntimeWamr
     PUBLIC
     include
+    PRIVATE
+    ../../ocre/include
 )
 
 target_link_libraries(OcreRuntimeWamr

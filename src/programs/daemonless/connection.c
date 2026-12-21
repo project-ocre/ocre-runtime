@@ -317,7 +317,11 @@ static void serve(const struct connection *connection, const struct store_entry 
 			break;
 		case OCRE_IPC_CONTAINER_WAIT:
 			response->error = started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED;
-			response->result = exit_status;
+
+			/* It did not end by itself */
+
+			response->result = exit_status == STORE_STATUS_UNKNOWN ? OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)
+									       : exit_status;
 			break;
 		case OCRE_IPC_CONTAINER_GET_IMAGE:
 		case OCRE_IPC_CONTAINER_IS_DETACHED:

@@ -97,13 +97,17 @@ struct ocre_runtime_vtable {
 	 * @brief Thread execute function for the runtime.
 	 *
 	 * This function is called inside a thread when the container is started. It should execute
-	 * the container's main function, block and eventually return the exit code.
+	 * the container's main function, block and eventually return the exit status.
+	 *
+	 * The exit status must be made with OCRE_W_EXITCODE() of ocre/container.h, for example
+	 * OCRE_W_EXITCODE(exit_code, 0) if the container ended by itself, or
+	 * OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL) if it was killed.
 	 *
 	 * @param runtime_context Pointer to the runtime context returned by create
 	 * @param sem Pointer to the semaphore to post to when the instance is ready to
 	 * be killed
 	 *
-	 * @return status code of the execution: 0 on success, non-zero on failure
+	 * @return exit status of the container
 	 */
 
 	int (*thread_execute)(void *runtime_context, sem_t *sem);

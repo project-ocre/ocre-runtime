@@ -203,16 +203,16 @@ What is not supported fails, usually with `ENOSYS`.
 
 ## How a container ends
 
-`ocre wait` prints the exit code of the container:
+`ocre wait` prints how the container ended:
 
-| Reason | Exit code |
-|--------|-----------|
-| `main()` returns, or `exit()` | The value that the program gives |
-| Error, such as an invalid memory access or `abort()` | -1 |
-| The container could not be executed, for example because a mounted directory does not exist | -1 |
-| `ocre kill` | Usually 0 |
+| Reason | Value |
+|--------|-------|
+| `main()` returns, or `exit()` | The value that the program gives, from 0 to 255 |
+| The container could not be executed, for example because a mounted directory does not exist | 127 |
+| Error, such as an invalid memory access or `abort()` | 134 |
+| `ocre kill` | 137 |
 
-So the exit code does not say if a container was killed, and -1 can have more than one reason. The messages of Ocre say what happened.
+A program that returns one of the last three values cannot be distinguished from these cases. The messages of Ocre say what happened.
 
 There are no signals in WASI: a container that is killed cannot clean up. Write important data with `fsync()` as soon as possible.
 

@@ -156,7 +156,7 @@ static int run(const char *workdir, int client)
 
 	started_before = !ocre_store_read_status(&entry, &previous_status);
 
-	if (ocre_store_write_status(&entry, -1) || ocred_server_add_client(&server, client)) {
+	if (ocre_store_write_status(&entry, STORE_STATUS_UNKNOWN) || ocred_server_add_client(&server, client)) {
 		goto error;
 	}
 
