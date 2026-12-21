@@ -30,8 +30,6 @@ cd tests/system/posix/build
 
 Configure and build the cmake project. Note that `..` points to `tests/system/posix`:
 
-Alternatively, the IPC system tests can be build in the directory `tests/system/posix-ipc`. Note that only `test_context` and `test_container` are available in IPC mode.
-
 ```sh
 cmake ..
 make
@@ -64,13 +62,38 @@ The individual test binaries:
 - `test_ocre`
 - `test_context`
 - `test_container`
+- `test_input_output`
 
 Follow a similar pattern. `test_lib` is testing the general library initialization functions.
 `test_ocre` initializes the Ocre library, and tests the functionality of management of contexts.
 `test_context` instantiates a context and tests its functionality, creating and managing the lifetime of the containers.
 `test_container` tests the specific functionality of a specific container.
+`test_input_output` tests the redirection of the standard streams of the containers.
 
 Please, refer to their source code for more details.
+
+### Daemon and client
+
+The tests for the daemon of the [supervisor](../samples/supervisor.md) sample are in `tests/system/posix-ipc`. They are built and run in the same way, just replace the directory in the instructions above.
+
+`test_context`, `test_container` and `test_input_output` are the same as above, but use the client library instead of the Ocre Library. There is also `test_ocred`, which tests the behavior of the daemon and of the command line. A new daemon is started for each test case, and it has to exit cleanly in the end.
+
+To also check for memory errors and leaks in the daemon and in the client, configure it with:
+
+```sh
+cmake -DSANITIZER=ON ..
+```
+
+### Unit tests
+
+The encoding and decoding of the messages between the client and the daemon have unit tests, which do not need Ocre or the images:
+
+```sh
+mkdir tests/unit/posix-ipc/build
+cd tests/unit/posix-ipc/build
+cmake ..
+make run-unittests
+```
 
 ## Zephyr
 

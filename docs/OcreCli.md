@@ -9,7 +9,7 @@ The ocre command line interface (CLI) is a powerful tool for interacting with th
 
 It is designed to be familiar with docker command line, however there are some different options and behavior. And all the underlying mechanisms are simpler and different.
 
-Currently, it is only supported in Zephyr, and is used by the [supervisor](samples/supervisor.md) sample.
+It is used by the [supervisor](samples/supervisor.md) sample, on both Zephyr and Linux. In Linux, it needs the `ocred` daemon to be running.
 
 Below is a description of the available commands and options.
 
@@ -43,6 +43,8 @@ The current global options are defined:
 ```
   -v        Verbose mode
 ```
+
+In Linux, there is also `-H SOCKET_PATH`, which specifies the control socket of the daemon. It must come before all the other options. The `OCRE_SOCKET` environment variable has the same effect.
 
 ## Container Management
 
@@ -145,6 +147,8 @@ Downloads an image from a remote repository to the local storage.
 Usage: `ocre image pull URL [NAME]`
 
 Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
+
+This command is not supported in Linux yet.
 
 Currently, only http and https URLs are supported. If NAME is not provided, it will be extracted from the URL path if possible.
 
