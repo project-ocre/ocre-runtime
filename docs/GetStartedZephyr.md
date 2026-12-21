@@ -97,7 +97,7 @@ You can replace `native_sim/native/64` with any other supported board.
 Please refer to the board specific instructions for more details:
 
 - `native_sim`
-- `pico_plus2/rp2350b/m33`
+- `pico_plus2/rp2350b/m33_0`
 - `b_u585i_iot02a`
 
 You can replace `src/samples/supervisor` with any other supported sample.
