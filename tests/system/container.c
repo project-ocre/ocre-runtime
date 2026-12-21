@@ -5,8 +5,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -207,6 +210,54 @@ void test_ocre_container_stop_wamr(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
 }
 
+static struct ocre_container *create_from_bytes(const char *image, const uint8_t *data, size_t size,
+						const struct ocre_container_args *args)
+{
+	char path[256];
+
+	snprintf(path, sizeof(path), "%s/images/%s", ocre_context_get_working_directory(context), image);
+
+	/* The functions from stdio.h do not use the filesystem of Zephyr on native_sim */
+
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL(size, write(fd, data, size));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, image, NULL, NULL, true, args, -1, -1, -1);
+
+	/* It is already loaded */
+
+	unlink(path);
+
+	TEST_ASSERT_NOT_NULL(container);
+
+	return container;
+}
+
+void test_ocre_container_main_without_start(void)
+{
+	/* (module (memory (export "memory") 1) (func (export "main") (result i32) i32.const 42)) */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03, 0x02,
+		0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x11, 0x02, 0x06, 'm',	'e',  'm',  'o',  'r',	'y',
+		0x02, 0x00, 0x04, 'm',	'a',  'i',  'n',  0x00, 0x00, 0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b,
+	};
+
+	struct ocre_container *container = create_from_bytes("main.wasm", module, sizeof(module), NULL);
+
+	for (int i = 0; i < 2; i++) {
+		int status = -1;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(42, status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -223,5 +274,6 @@ int main(void)
 	RUN_TEST(test_ocre_container_pause_unpause_wamr);
 	RUN_TEST(test_ocre_container_stop_null);
 	RUN_TEST(test_ocre_container_stop_wamr);
+	RUN_TEST(test_ocre_container_main_without_start);
 	return UNITY_END();
 }
