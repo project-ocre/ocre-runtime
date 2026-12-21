@@ -101,6 +101,10 @@ int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **a
 	switch (argc) {
 		case 1: {
 			const char *working_directory = ocre_context_get_working_directory(ctx);
+			if (!working_directory) {
+				fprintf(stderr, "Failed to get the working directory\n");
+				return -1;
+			}
 
 			char *image_dir = malloc(strlen(working_directory) + strlen("/images") + 1);
 			if (!image_dir) {
@@ -124,6 +128,10 @@ int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **a
 		}
 		case 2: {
 			const char *working_directory = ocre_context_get_working_directory(ctx);
+			if (!working_directory) {
+				fprintf(stderr, "Failed to get the working directory\n");
+				return -1;
+			}
 
 			/* Check if the provided image ID is valid */
 

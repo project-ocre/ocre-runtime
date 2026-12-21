@@ -51,6 +51,7 @@ static int list_container(struct ocre_container *container)
 static int list_containers(struct ocre_context *ctx)
 {
 	int ret = -1;
+	int num_failed = 0;
 	int num_containers = ocre_context_get_container_count(ctx);
 	if (num_containers < 0) {
 		fprintf(stderr, "Failed to get number of containers\n");
@@ -73,14 +74,17 @@ static int list_containers(struct ocre_context *ctx)
 		goto finish;
 	}
 
+	/* A container can be removed by somebody else in the meantime. Do not let it prevent us from listing the
+	 * others. */
+
 	for (int i = 0; i < num_containers; i++) {
 		if (list_container(containers[i])) {
 			fprintf(stderr, "Failed to list container %d\n", i);
-			goto finish;
+			num_failed++;
 		}
 	}
 
-	ret = 0;
+	ret = num_failed ? -1 : 0;
 
 finish:
 	free(containers);
