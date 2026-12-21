@@ -98,6 +98,8 @@ Usage: `ocre container start CONTAINER`
 
 The container must be in CREATED or STOPPED status to be started.
 
+This succeeds as soon as the container is started. If the container cannot be executed after this, for example because the host directory of a mount does not exist, it exits with a non-zero exit code. Use `container wait` to get it.
+
 ### `container kill`
 
 Kills a container in the Ocre context.
