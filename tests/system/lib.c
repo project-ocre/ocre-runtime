@@ -138,8 +138,11 @@ void test_ocre_initialize_init_called(void)
 #define FAKE_EXIT_STATUS 3
 
 static sem_t fake_stop;
+
+#ifndef __ZEPHYR__
 static pthread_t fake_starter;
 static int fake_signal;
+#endif
 
 static void *fake_create(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
 			 const char **argv, const char **envp, const char **mounts, int stdin_fd, int stdout_fd,
@@ -155,6 +158,7 @@ static int fake_destroy(void *runtime_context)
 
 static int fake_thread_execute(void *runtime_context, sem_t *start_sem)
 {
+#ifndef __ZEPHYR__
 	if (fake_signal) {
 		/* Interrupt whoever is waiting for the container to start */
 
@@ -162,6 +166,7 @@ static int fake_thread_execute(void *runtime_context, sem_t *start_sem)
 		pthread_kill(fake_starter, fake_signal);
 		usleep(100000);
 	}
+#endif
 
 	sem_post(start_sem);
 
