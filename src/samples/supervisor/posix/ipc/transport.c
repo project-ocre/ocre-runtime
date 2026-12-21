@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +134,10 @@ ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, siz
 		return n;
 	}
 
+	/* The kernel closes the ones that do not fit in the control buffer */
+
+	bool too_many = msg.msg_flags & MSG_CTRUNC;
+
 	for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
 		if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS) {
 			continue;
@@ -148,8 +153,14 @@ ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, siz
 				fds[(*fd_count)++] = fd;
 			} else {
 				close(fd);
+				too_many = true;
 			}
 		}
+	}
+
+	if (too_many) {
+		errno = EPROTO;
+		return -1;
 	}
 
 	return n;

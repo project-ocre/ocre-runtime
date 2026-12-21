@@ -343,6 +343,12 @@ static void client_receive(struct server *server, struct client *client)
 		return;
 	}
 
+	if (n < 0 && errno == EPROTO) {
+		fprintf(stderr, "Got more than %d file descriptors\n", OCRE_IPC_STDIO_COUNT);
+		server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		return;
+	}
+
 	if (n <= 0) {
 		client_close(client);
 		return;

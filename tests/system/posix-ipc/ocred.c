@@ -229,6 +229,77 @@ void test_error_start_without_stdio(void)
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
 }
 
+/* ocre_ipc_send() refuses to send this many */
+static void send_with_fds(int s, const uint8_t *data, size_t len, int fd_count)
+{
+	union {
+		struct cmsghdr header;
+		char buffer[CMSG_SPACE(sizeof(int) * 16)];
+	} control;
+
+	TEST_ASSERT_LESS_OR_EQUAL_INT(16, fd_count);
+	memset(&control, 0, sizeof(control));
+
+	struct iovec iov = {.iov_base = (void *)data, .iov_len = len};
+	struct msghdr msg = {
+		.msg_iov = &iov,
+		.msg_iovlen = 1,
+		.msg_control = control.buffer,
+		.msg_controllen = CMSG_SPACE(sizeof(int) * fd_count),
+	};
+
+	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+	cmsg->cmsg_level = SOL_SOCKET;
+	cmsg->cmsg_type = SCM_RIGHTS;
+	cmsg->cmsg_len = CMSG_LEN(sizeof(int) * fd_count);
+
+	for (int i = 0; i < fd_count; i++) {
+		int fd = STDERR_FILENO;
+		memcpy(CMSG_DATA(cmsg) + i * sizeof(int), &fd, sizeof(int));
+	}
+
+	TEST_ASSERT_EQUAL_INT(len, sendmsg(s, &msg, 0));
+}
+
+void test_error_start_with_too_many_fds(void)
+{
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "id"};
+	uint8_t *frame;
+	size_t len;
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&request, &frame, &len));
+
+	/* All in the same message. More than 4, because one more can fit in the padding of the control buffer. */
+
+	for (int count = OCRE_IPC_STDIO_COUNT + 1; count <= 16; count++) {
+		int s = raw_connect();
+		send_with_fds(s, frame, len, count);
+
+		struct ocre_ipc_response response = raw_response(s);
+		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+	}
+
+	/* In different messages */
+
+	int s = raw_connect();
+	send_with_fds(s, frame, 1, 2);
+	usleep(POLL_INTERVAL_US);
+	send_with_fds(s, frame + 1, len - 1, 2);
+
+	struct ocre_ipc_response response = raw_response(s);
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+
+	free(frame);
+
+	/* It should never start */
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(container));
+}
+
 /* The memory is checked by the address sanitizer */
 void test_malformed_response(void)
 {
@@ -1111,6 +1182,7 @@ int main(void)
 	RUN_TEST(test_error_unknown_command);
 	RUN_TEST(test_error_version);
 	RUN_TEST(test_error_start_without_stdio);
+	RUN_TEST(test_error_start_with_too_many_fds);
 	RUN_TEST(test_malformed_response);
 	RUN_TEST(test_partial_request);
 	RUN_TEST(test_idle_client);
