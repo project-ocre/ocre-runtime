@@ -85,6 +85,11 @@ int ocre_download_file(const char *url, const char *filepath)
 	}
 
 	if (parsed_url.field_set & (1 << UF_PORT)) {
+		if (parsed_url.field_data[UF_PORT].len >= sizeof(port_str)) {
+			fprintf(stderr, "Invalid port in URL\n");
+			goto finish;
+		}
+
 		port = parsed_url.port;
 		memcpy(port_str, url + parsed_url.field_data[UF_PORT].off, parsed_url.field_data[UF_PORT].len);
 		port_str[parsed_url.field_data[UF_PORT].len] = '\0';
