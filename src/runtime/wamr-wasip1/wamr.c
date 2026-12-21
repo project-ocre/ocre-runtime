@@ -373,7 +373,6 @@ static void *instance_create(const char *container_id, const char *img_path, con
 			context->dir_map_list[context->dir_map_list_len] = malloc(strlen("/::") + strlen(workdir) + 1);
 			if (!context->dir_map_list[context->dir_map_list_len]) {
 				LOG_ERR("Failed to allocate memory for dir_map_list[0]");
-				free(context->dir_map_list);
 				goto error;
 			}
 
