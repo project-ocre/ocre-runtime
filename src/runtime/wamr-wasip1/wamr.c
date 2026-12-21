@@ -97,6 +97,30 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	wasm_runtime_clear_exception(context->module_inst);
 
+	/* WAMR uses the execution environment to interrupt the container when it is killed. If it does not exist yet,
+	 * the container could run forever. So, create it now instead of when the main function is executed.
+	 */
+
+	if (!wasm_runtime_get_exec_env_singleton(context->module_inst)) {
+		LOG_ERR("Failed to create the execution environment");
+
+		if (context->uses_ocre_api) {
+			ocre_cleanup_module_resources(context->module_inst);
+			ocre_unregister_module(context->module_inst);
+		}
+
+		wasm_runtime_deinstantiate(context->module_inst);
+		context->module_inst = NULL;
+
+		/* Release the starting waiter, otherwise it would block forever */
+
+		if (sem_post(sem)) {
+			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
+		}
+
+		return -1;
+	}
+
 	/* Notify the starting waiter that we are ready
 	 * We should notify only after we are ready to process the kill call.
 	 * In WAMR, this is managed by the exception message, so we are good if we just cleared the

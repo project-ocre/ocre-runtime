@@ -357,6 +357,35 @@ void test_ocre_container_mount(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
+
+void test_ocre_container_kill_right_after_start(void)
+{
+	/* (module (memory (export "memory") 1) (func (export "_start") (loop br 0))) */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+		0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 'm',
+		'e',  'm',  'o',  'r',	'y',  0x02, 0x00, 0x06, '_',  's',  't',  'a',	'r',  't',
+		0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
+	};
+
+	struct ocre_container *container = create_from_bytes("loop.wasm", module, sizeof(module), NULL);
+
+	for (int i = 0; i < 100; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+		/* Do not use ocre_container_wait(), because it would block forever if the kill was lost */
+
+		for (int j = 0; j < 500 && ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING; j++) {
+			usleep(10000);
+		}
+
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
 #endif
 
 void test_ocre_container_publish_out_of_bounds(void)
@@ -425,6 +454,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_filesystem_twice);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
+	RUN_TEST(test_ocre_container_kill_right_after_start);
 #endif
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
 	return UNITY_END();
