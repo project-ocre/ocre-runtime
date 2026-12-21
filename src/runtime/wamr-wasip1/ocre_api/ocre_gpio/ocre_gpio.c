@@ -49,7 +49,7 @@ static bool gpio_system_initialized = false;
 
 #define INIT_GPIO_PORT_NAMED(idx, label, name_str)                                                                     \
 	do {                                                                                                           \
-		if (DT_NODE_EXISTS(label)) {                                                                           \
+		if ((idx) < CONFIG_OCRE_GPIO_MAX_PORTS && DT_NODE_EXISTS(label)) {                                     \
 			gpio_ports[idx] = DEVICE_DT_GET(label);                                                        \
 			if (!device_is_ready(gpio_ports[idx])) {                                                       \
 				LOG_ERR("%s not ready", name_str);                                                     \
