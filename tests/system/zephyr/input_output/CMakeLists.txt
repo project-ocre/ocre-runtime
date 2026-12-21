@@ -25,9 +25,11 @@ add_library(Unity STATIC
 
 target_link_libraries(Unity PUBLIC zephyr_interface)
 
+target_compile_definitions(Unity PUBLIC UNITY_INCLUDE_CONFIG_H)
 
 target_include_directories(Unity PUBLIC
     ../../../../tests/Unity/src
+    ${CMAKE_CURRENT_LIST_DIR}
 )
 
 target_sources(app
