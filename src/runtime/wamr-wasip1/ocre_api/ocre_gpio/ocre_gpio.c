@@ -312,6 +312,13 @@ int ocre_gpio_wasm_init(wasm_exec_env_t exec_env)
 	return ocre_gpio_init();
 }
 
+/* These come from the container, so they can be anything */
+static bool is_valid_port_and_pin(int port, int pin)
+{
+	return port >= 0 && port < CONFIG_OCRE_GPIO_MAX_PORTS && pin >= 0 && pin < CONFIG_OCRE_GPIO_PINS_PER_PORT &&
+	       port_ready[port];
+}
+
 int ocre_gpio_wasm_configure(wasm_exec_env_t exec_env, int port, int pin, int direction)
 {
 	wasm_module_inst_t module_inst = wasm_runtime_get_module_inst(exec_env);
@@ -319,7 +326,7 @@ int ocre_gpio_wasm_configure(wasm_exec_env_t exec_env, int port, int pin, int di
 		LOG_ERR("No module instance for GPIO configuration");
 		return -EINVAL;
 	}
-	if (port >= CONFIG_OCRE_GPIO_MAX_PORTS || pin >= CONFIG_OCRE_GPIO_PINS_PER_PORT || !port_ready[port]) {
+	if (!is_valid_port_and_pin(port, pin)) {
 		LOG_ERR("Invalid port=%d, pin=%d, or port not ready", port, pin);
 		return -EINVAL;
 	}
@@ -337,8 +344,8 @@ int ocre_gpio_wasm_set(wasm_exec_env_t exec_env, int port, int pin, int state)
 {
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Setting GPIO: port=%d, pin=%d, global_pin=%d, state=%d", port, pin, global_pin, state);
-	if (!port_ready[port]) {
-		LOG_ERR("Port %d not ready", port);
+	if (!is_valid_port_and_pin(port, pin)) {
+		LOG_ERR("Invalid port=%d, pin=%d, or port not ready", port, pin);
 		return -EINVAL;
 	}
 	return ocre_gpio_pin_set(global_pin, state ? OCRE_GPIO_PIN_SET : OCRE_GPIO_PIN_RESET);
@@ -348,8 +355,8 @@ int ocre_gpio_wasm_get(wasm_exec_env_t exec_env, int port, int pin)
 {
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Getting GPIO: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
-	if (!port_ready[port]) {
-		LOG_ERR("Port %d not ready", port);
+	if (!is_valid_port_and_pin(port, pin)) {
+		LOG_ERR("Invalid port=%d, pin=%d, or port not ready", port, pin);
 		return -EINVAL;
 	}
 	return ocre_gpio_pin_get(global_pin);
@@ -359,8 +366,8 @@ int ocre_gpio_wasm_toggle(wasm_exec_env_t exec_env, int port, int pin)
 {
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Toggling GPIO: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
-	if (!port_ready[port]) {
-		LOG_ERR("Port %d not ready", port);
+	if (!is_valid_port_and_pin(port, pin)) {
+		LOG_ERR("Invalid port=%d, pin=%d, or port not ready", port, pin);
 		return -EINVAL;
 	}
 	return ocre_gpio_pin_toggle(global_pin);
@@ -370,7 +377,7 @@ int ocre_gpio_wasm_register_callback(wasm_exec_env_t exec_env, int port, int pin
 {
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Registering callback: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
-	if (global_pin >= CONFIG_OCRE_GPIO_MAX_PINS || !port_ready[port]) {
+	if (global_pin >= CONFIG_OCRE_GPIO_MAX_PINS || !is_valid_port_and_pin(port, pin)) {
 		LOG_ERR("Global pin %d exceeds max %d or port %d not ready", global_pin, CONFIG_OCRE_GPIO_MAX_PINS,
 			port);
 		return -EINVAL;
@@ -382,8 +389,8 @@ int ocre_gpio_wasm_unregister_callback(wasm_exec_env_t exec_env, int port, int p
 {
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Unregistering callback: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
-	if (!port_ready[port]) {
-		LOG_ERR("Port %d not ready", port);
+	if (!is_valid_port_and_pin(port, pin)) {
+		LOG_ERR("Invalid port=%d, pin=%d, or port not ready", port, pin);
 		return -EINVAL;
 	}
 	return ocre_gpio_unregister_callback(global_pin);
