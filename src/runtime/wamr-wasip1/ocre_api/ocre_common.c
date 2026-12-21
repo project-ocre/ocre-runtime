@@ -86,6 +86,16 @@ int ocre_get_event(wasm_exec_env_t exec_env, uint32_t type_offset, uint32_t id_o
 		return -EINVAL;
 	}
 
+	const uint32_t offsets[] = {type_offset,  id_offset,	port_offset,
+				    state_offset, extra_offset, payload_len_offset};
+
+	for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+		if (!wasm_runtime_validate_app_addr(module_inst, offsets[i], sizeof(uint32_t))) {
+			LOG_ERR("Invalid offsets provided");
+			return -EINVAL;
+		}
+	}
+
 	uint32_t *type_native = (uint32_t *)wasm_runtime_addr_app_to_native(module_inst, type_offset);
 	uint32_t *id_native = (uint32_t *)wasm_runtime_addr_app_to_native(module_inst, id_offset);
 	uint32_t *port_native = (uint32_t *)wasm_runtime_addr_app_to_native(module_inst, port_offset);
