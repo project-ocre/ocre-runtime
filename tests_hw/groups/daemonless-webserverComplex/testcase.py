@@ -11,7 +11,7 @@ import requests  # noqa: E402
 import testlib   # noqa: E402
 
 """
-This testcase is to be used following the flashing of the supervisor sample to a board with the webserver-complex container put up.
+This testcase is to be used following the flashing of the daemonless sample to a board with the webserver-complex container put up.
 
 The testcase forms a serial connection to the board, runs the hello-world container  
 and checks the string "powered by Ocre" appears in the output of the container. 

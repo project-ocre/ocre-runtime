@@ -203,7 +203,7 @@ stateDiagram-v2
 
 The Ocre Shell component provides the command-line interface for Ocre. It allows the user to interact with Ocre containers through a simple command-line interface familiar to Docker users.
 
-It is currently supported in Zephyr and is used by the [Supervisor sample](samples/supervisor.md).
+It is used by the [daemonless sample](samples/daemonless.md) on Zephyr and Linux, and by the [daemon sample](samples/daemon.md) on Linux.
 
 Refer to the [Ocre Shell](OcreCli.md) documentation for more details.
 

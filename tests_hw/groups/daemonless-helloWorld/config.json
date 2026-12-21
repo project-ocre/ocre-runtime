@@ -1,6 +1,6 @@
 {
-    "name": "Supervisor Sample - Hello World",
-    "description": "Test hello world container on within the supervisor sample",
+    "name": "Daemonless Sample - Hello World",
+    "description": "Test hello world container on within the daemonless sample",
     "setup": [
       {
         "name": "Start Hello-World Container",

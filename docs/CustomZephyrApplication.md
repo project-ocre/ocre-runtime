@@ -9,7 +9,7 @@ Ocre comes with a few samples to get you going fast:
 
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)
-- [`src/samples/supervisor/zephyr`](samples/supervisor.md)
+- [`src/samples/daemonless/zephyr`](samples/daemonless.md)
 
 However in most real-world scenarios, you will want to create your own application that controls Ocre.
 
@@ -43,7 +43,7 @@ And we can add include the Ocre Zephyr module in the build:
 export EXTRA_ZEPHYR_MODULES=~/zephyrproject/ocre-runtime
 ```
 
-Note that the ocre command line shell interface is not part of ocre-runtime, but part of the supervisor sample.
+Note that the ocre command line shell interface is not part of ocre-runtime, but part of the daemonless sample.
 
 You probably want your application to control Ocre, being able to `#include <ocre/ocre.h>` and make calls to its API, so you need to tell Zephyr build system to make Ocre Runtime available to your application:
 

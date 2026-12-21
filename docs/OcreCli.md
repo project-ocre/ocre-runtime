@@ -9,7 +9,7 @@ The ocre command line interface (CLI) is a powerful tool for interacting with th
 
 It is designed to be familiar with docker command line, however there are some different options and behavior. And all the underlying mechanisms are simpler and different.
 
-It is used by the [supervisor](samples/supervisor.md) sample, on both Zephyr and Linux. In Linux, it needs the `ocred` daemon to be running.
+It is used by the [daemonless](samples/daemonless.md) sample, on both Zephyr and Linux, and by the [daemon](samples/daemon.md) sample on Linux, where `ocre` needs the `ocred` daemon to be running.
 
 Below is a description of the available commands and options.
 

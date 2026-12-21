@@ -20,5 +20,5 @@ target_link_libraries(ocre_cli
     OcreClient
 )
 
-# The names of the targets are global, so another sample could not have one called ocre
+# The names of the targets are global, and the daemonless sample already has one called ocre
 set_target_properties(ocre_cli PROPERTIES OUTPUT_NAME ocre)
