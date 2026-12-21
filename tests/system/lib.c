@@ -331,6 +331,42 @@ void test_ocre_context_destroy_paused(void)
 	fake_teardown();
 }
 
+static int fake_deinit_count;
+
+static int fake_deinit(void)
+{
+	fake_deinit_count++;
+
+	return 0;
+}
+
+void test_ocre_initialize_vtable_init_err_no_deinit(void)
+{
+	/* Only the runtimes that were initialized should be deinitialized: not the one that fails or the ones after it
+	 */
+
+	const struct ocre_runtime_vtable first = {
+		.runtime_name = "first",
+		.init = dummy_runtime_init_ok,
+		.deinit = fake_deinit,
+	};
+	const struct ocre_runtime_vtable failing = {
+		.runtime_name = "failing",
+		.init = dummy_runtime_init_err,
+		.deinit = fake_deinit,
+	};
+	const struct ocre_runtime_vtable last = {
+		.runtime_name = "last",
+		.init = dummy_runtime_init_ok,
+		.deinit = fake_deinit,
+	};
+
+	fake_deinit_count = 0;
+	TEST_ASSERT_NOT_EQUAL_INT(
+		0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&first, &failing, &last, NULL}));
+	TEST_ASSERT_EQUAL_INT(1, fake_deinit_count);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -347,5 +383,6 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_wait_paused);
 	RUN_TEST(test_ocre_context_destroy_paused);
+	RUN_TEST(test_ocre_initialize_vtable_init_err_no_deinit);
 	return UNITY_END();
 }
