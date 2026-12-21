@@ -214,7 +214,7 @@ static int runtime_init(void)
 
 	if (!wasm_runtime_register_natives("env", ocre_api_table, ocre_api_table_size)) {
 		LOG_ERR("Failed to register the API's");
-		return -1;
+		goto error_runtime;
 	}
 
 	ocre_common_init();
