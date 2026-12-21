@@ -63,6 +63,10 @@ struct ocre_container;
  * Starts a container in the context. The container must be in the CREATED or STOPPED states. Calling this function on a
  * container on other states will result in error.
  *
+ * The runtime engine prepares the container after it is started. If it fails, for example because the host directory of
+ * a mount does not exist, this function still succeeds. Then the container exits with a non-zero exit status, without
+ * being executed.
+ *
  * @param container A pointer to the container to start
  *
  * @return Zero on success, non-zero on failure

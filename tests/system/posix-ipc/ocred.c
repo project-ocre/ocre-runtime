@@ -481,6 +481,28 @@ void test_exit_status(void)
 	TEST_ASSERT_EQUAL_INT(1, status);
 }
 
+void test_start_not_executed(void)
+{
+	/* It is accepted, and then it exits because the runtime cannot instantiate it */
+
+	const struct ocre_container_args args = {
+		.mounts = (const char *[]){"/does/not/exist:/does/not/exist", NULL},
+	};
+
+	for (int detached = 0; detached <= 1; detached++) {
+		int status = 0;
+
+		struct ocre_container *container =
+			ocre_context_create_container(context, "return0.wasm", NULL, NULL, detached, &args, -1, -1, -1);
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_NOT_EQUAL_INT(0, status);
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	}
+}
+
 void test_multiple_waiters(void)
 {
 	pid_t waiters[3];
@@ -1192,6 +1214,7 @@ int main(void)
 	RUN_TEST(test_many_containers);
 	RUN_TEST(test_start_and_remove_while_running);
 	RUN_TEST(test_exit_status);
+	RUN_TEST(test_start_not_executed);
 	RUN_TEST(test_multiple_waiters);
 	RUN_TEST(test_foreground_client_gone);
 	RUN_TEST(test_half_closed_client);
