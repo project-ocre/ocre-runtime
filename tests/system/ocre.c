@@ -96,6 +96,23 @@ void test_ocre_destroy_null_context(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_destroy_context(NULL));
 }
 
+void test_ocre_destroy_context_twice(void)
+{
+	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(main_ctx);
+
+	/* Only the first one should work */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
+
+	/* The failure should not prevent others from being created and destroyed */
+
+	main_ctx = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(main_ctx);
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -105,5 +122,6 @@ int main(void)
 	RUN_TEST(test_ocre_create_context_twice);
 	RUN_TEST(test_ocre_create_context_no_cleanup);
 	RUN_TEST(test_ocre_destroy_null_context);
+	RUN_TEST(test_ocre_destroy_context_twice);
 	return UNITY_END();
 }
