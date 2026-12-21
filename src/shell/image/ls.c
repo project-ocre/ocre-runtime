@@ -96,6 +96,8 @@ static int list_images(const char *path)
 /* cppcheck-suppress constParameterPointer */
 int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
+	int ret = 0;
+
 	switch (argc) {
 		case 1: {
 			const char *working_directory = ocre_context_get_working_directory(ctx);
@@ -113,6 +115,7 @@ int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **a
 
 			if (list_images(image_dir)) {
 				fprintf(stderr, "Failed to list images in directory '%s'\n", image_dir);
+				ret = -1;
 			}
 
 			free(image_dir);
@@ -146,6 +149,7 @@ int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **a
 
 			if (list_image(argv[1], image_path)) {
 				fprintf(stderr, "Failed to list image '%s'\n", image_path);
+				ret = -1;
 			}
 
 			free(image_path);
@@ -158,5 +162,5 @@ int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **a
 		}
 	}
 
-	return 0;
+	return ret;
 }

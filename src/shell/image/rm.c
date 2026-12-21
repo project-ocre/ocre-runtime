@@ -23,6 +23,8 @@ static int usage(const char *argv0)
 /* cppcheck-suppress constParameterPointer */
 int cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
+	int ret = 0;
+
 	if (argc == 2) {
 		/* Check if the provided image ID is valid */
 
@@ -50,6 +52,7 @@ int cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **a
 
 		if (remove(image_path)) {
 			fprintf(stderr, "Failed to remove image '%s'\n", image_path);
+			ret = -1;
 		}
 
 		free(image_path);
@@ -58,5 +61,5 @@ int cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **a
 		return usage(argv0);
 	}
 
-	return 0;
+	return ret;
 }
