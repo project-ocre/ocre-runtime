@@ -152,6 +152,10 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 		}
 	}
 
+	/* This also waits for the other threads of the container, which can still be using the resources below */
+
+	int exit_code = wasm_runtime_get_wasi_exit_code(context->module_inst);
+
 	if (context->uses_ocre_api) {
 		/* Cleanup module resources if using Ocre API */
 
@@ -163,8 +167,6 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	}
 
 	LOG_INF("Context %p completed successfully", context);
-
-	int exit_code = wasm_runtime_get_wasi_exit_code(context->module_inst);
 
 	if (success && main_returns_value(context->module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
