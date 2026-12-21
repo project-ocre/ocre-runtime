@@ -12,7 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "return0.wasm"
     "return1.wasm"
-    "sleep_5_return_0.wasm"
+    "sleep5_return0.wasm"
 )
 
 if (SANITIZER)
@@ -21,7 +21,7 @@ if (SANITIZER)
 )
 endif()
 
-project(OcreSystemTestPosixIPC)
+project(OcreSystemTestPosixIPC LANGUAGES C)
 
 add_subdirectory(../../.. ocre)
 
