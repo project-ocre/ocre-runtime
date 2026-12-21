@@ -292,10 +292,12 @@ int ocre_destroy_context(struct ocre_context *context)
 		return -1;
 	}
 
+	int ret = 0;
+
 	rc = ocre_destroy_context_locked(context);
 	if (rc) {
 		LOG_ERR("Failed to destroy context: rc=%d", rc);
-		return -1;
+		ret = -1;
 	}
 
 	rc = pthread_mutex_unlock(&contexts_mutex);
@@ -304,7 +306,7 @@ int ocre_destroy_context(struct ocre_context *context)
 		return -1;
 	}
 
-	return rc;
+	return ret;
 };
 
 int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
