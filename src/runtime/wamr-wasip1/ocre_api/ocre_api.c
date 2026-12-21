@@ -108,8 +108,8 @@ NativeSymbol ocre_api_table[] = {
 #endif
 // Container Messaging API
 #ifdef CONFIG_OCRE_CONTAINER_MESSAGING
-	{"ocre_publish_message", ocre_messaging_publish, "(***i)i", NULL},
-	{"ocre_subscribe_message", ocre_messaging_subscribe, "(*)i", NULL},
+	{"ocre_publish_message", ocre_messaging_publish, "($$*~)i", NULL},
+	{"ocre_subscribe_message", ocre_messaging_subscribe, "($)i", NULL},
 	{"ocre_messaging_free_module_event_data", ocre_messaging_free_module_event_data, "(iii)i", NULL},
 #endif
 // Sensor API
