@@ -12,14 +12,14 @@ target_sources(OcreIpc
     PRIVATE
     protocol.c
     transport.c
-    ../zcbor/src/zcbor_encode.c
-    ../zcbor/src/zcbor_decode.c
-    ../zcbor/src/zcbor_common.c
+    zcbor/src/zcbor_encode.c
+    zcbor/src/zcbor_decode.c
+    zcbor/src/zcbor_common.c
 )
 
 target_include_directories(OcreIpc
     PRIVATE
-    ../zcbor/include
+    zcbor/include
     PUBLIC
     include
 )
