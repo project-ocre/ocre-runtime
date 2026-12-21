@@ -38,8 +38,12 @@ config OCRE_STORAGE_PARTITION
 
 if OCRE_STORAGE_PARTITION
 
+DT_COMPAT_OCRE_MAPPED_PARTITION := zephyr,mapped-partition
+
     config OCRE_STORAGE_PARTITION_ADDR
     hex "User data partition address"
+    # The address of a mapped partition already includes the address of the flash
+    default "$(dt_nodelabel_reg_addr_hex,storage_partition)" if $(dt_nodelabel_has_compat,storage_partition,$(DT_COMPAT_OCRE_MAPPED_PARTITION))
     default "$(add_hex,$(dt_node_reg_addr_hex,$(dt_node_parent,$(dt_node_parent,$(dt_nodelabel_path,storage_partition)))),$(dt_nodelabel_reg_addr_hex,storage_partition))"
     help
         littlefs user data partition address.
