@@ -73,6 +73,60 @@ void test_ocre_container_output_stdout(void)
 	ocre_container_wait(container, NULL);
 
 	ocre_context_remove_container(context, container);
+	close(stdout_pair[1]);
+}
+
+void test_ocre_container_large_output(void)
+{
+	/* This does not fit in the buffer of the socket pair on Zephyr, so the container has to write it in pieces */
+
+	char arg[301];
+	memset(arg, 'x', sizeof(arg) - 1);
+	arg[sizeof(arg) - 1] = '\0';
+
+	const struct ocre_container_args args = {.argv = (const char *[]){arg, "end", NULL}};
+
+	int stdout_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
+					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* Everything from the second line until the end of the third one */
+
+	char buf[400];
+	size_t len = 0;
+	int lines = 0;
+
+	while (lines < 3) {
+		char c;
+		TEST_ASSERT_EQUAL_INT(1, read(stdout_pair[0], &c, 1));
+
+		if (lines > 0) {
+			TEST_ASSERT_LESS_THAN_size_t(sizeof(buf) - 1, len);
+			buf[len++] = c;
+		}
+
+		if (c == '\n') {
+			lines++;
+		}
+	}
+
+	buf[len] = '\0';
+
+	char expected[400];
+	snprintf(expected, sizeof(expected), "argv[1]=%s\nargv[2]=end\n", arg);
+
+	TEST_ASSERT_EQUAL_STRING(expected, buf);
+
+	ocre_container_wait(container, NULL);
+	ocre_context_remove_container(context, container);
+
+	close(stdout_pair[0]);
+	close(stdout_pair[1]);
 }
 
 void test_ocre_container_input_stdin_output_stdout(void)
@@ -104,6 +158,8 @@ void test_ocre_container_input_stdin_output_stdout(void)
 	ocre_container_wait(container, NULL);
 
 	ocre_context_remove_container(context, container);
+	close(stdin_pair[1]);
+	close(stdout_pair[1]);
 }
 
 void test_ocre_container_input_stdin_output_stderr(void)
@@ -143,12 +199,15 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	ocre_container_wait(container, NULL);
 
 	ocre_context_remove_container(context, container);
+	close(stdin_pair[1]);
+	close(stderr_pair[1]);
 }
 
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_ocre_container_output_stdout);
+	RUN_TEST(test_ocre_container_large_output);
 	RUN_TEST(test_ocre_container_input_stdin_output_stdout);
 	RUN_TEST(test_ocre_container_input_stdin_output_stderr);
 	return UNITY_END();
