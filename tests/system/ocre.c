@@ -5,7 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include <unity.h>
 #include <ocre/ocre.h>
@@ -113,6 +115,25 @@ void test_ocre_destroy_context_twice(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
 }
 
+void test_ocre_create_context_inside_file(void)
+{
+	/* A working directory that cannot be created, because its parent is not a directory */
+
+	const char *const file = OCRE_TEST_OTHER_CONTEXT_PATH ".file";
+
+	/* The functions from stdio.h do not use the filesystem of Zephyr on native_sim */
+
+	int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+
+	struct ocre_context *inside_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH ".file/context");
+
+	TEST_ASSERT_EQUAL_INT(0, unlink(file));
+
+	TEST_ASSERT_NULL(inside_ctx);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -123,5 +144,6 @@ int main(void)
 	RUN_TEST(test_ocre_create_context_no_cleanup);
 	RUN_TEST(test_ocre_destroy_null_context);
 	RUN_TEST(test_ocre_destroy_context_twice);
+	RUN_TEST(test_ocre_create_context_inside_file);
 	return UNITY_END();
 }

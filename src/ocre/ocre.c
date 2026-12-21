@@ -60,7 +60,10 @@ static int create_dir_if_not_exists(const char *path)
 	} else if (!rc && !S_ISDIR(st.st_mode)) {
 		LOG_ERR("Path '%s' is not a directory", path);
 		return -1;
-	} else if (!rc && S_ISDIR(st.st_mode)) {
+	} else if (rc) {
+		LOG_ERR("Failed to check directory '%s': errno=%d", path, errno);
+		return -1;
+	} else {
 		LOG_INF("Directory '%s' already exists", path);
 	}
 
