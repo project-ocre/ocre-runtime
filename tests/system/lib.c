@@ -319,6 +319,18 @@ void test_ocre_container_wait_restarted(void)
 
 #endif /* __ZEPHYR__ */
 
+void test_ocre_context_destroy_paused(void)
+{
+	struct ocre_container *container = fake_setup();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	/* The container should be terminated, and nobody should use the context after this */
+
+	fake_teardown();
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -334,5 +346,6 @@ int main(void)
 	RUN_TEST(test_ocre_container_wait_restarted);
 #endif
 	RUN_TEST(test_ocre_container_wait_paused);
+	RUN_TEST(test_ocre_context_destroy_paused);
 	return UNITY_END();
 }

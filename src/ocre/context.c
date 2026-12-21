@@ -146,6 +146,17 @@ int ocre_context_destroy(struct ocre_context *context)
 
 	LL_FOREACH(context->containers, node)
 	{
+		/* Only running containers can be killed */
+
+		if (ocre_container_get_status(node->container) == OCRE_CONTAINER_STATUS_PAUSED) {
+			/* Otherwise, we would wait forever for it to exit */
+
+			if (ocre_container_unpause(node->container)) {
+				LOG_ERR("Failed to unpause container '%s'", ocre_container_get_id(node->container));
+				return -1;
+			}
+		}
+
 		ocre_container_kill(node->container);
 	}
 
