@@ -110,7 +110,8 @@ int ocre_is_valid_id(const char *id)
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *const runtime, const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments)
+						     const struct ocre_container_args *arguments, int stdin_fd,
+						     int stdout_fd, int stderr_fd)
 {
 	int rc;
 

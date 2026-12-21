@@ -136,7 +136,7 @@ static int handle_context_create_container(struct ocre_context *ctx, zcbor_state
 	/* Call the actual function */
 	struct ocre_container *container = ocre_context_create_container(
 		ctx, image_nil ? NULL : image, runtime_nil ? NULL : runtime, container_id_nil ? NULL : container_name,
-		detached, args_nil ? NULL : &args);
+		detached, args_nil ? NULL : &args, -1, -1, -1);
 
 	/* Free allocated string arrays */
 	if (!args_nil) {
