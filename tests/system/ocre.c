@@ -134,6 +134,27 @@ void test_ocre_create_context_inside_file(void)
 	TEST_ASSERT_NULL(inside_ctx);
 }
 
+#ifndef __ZEPHYR__
+void test_ocre_create_context_locked(void)
+{
+	/* The working directory is locked, so the same directory with another name is refused too */
+
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	TEST_ASSERT_NOT_NULL(other_ctx);
+
+	TEST_ASSERT_NULL(ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/."));
+
+	/* The lock is released with the context */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
+
+	other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/.");
+	TEST_ASSERT_NOT_NULL(other_ctx);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -145,5 +166,8 @@ int main(void)
 	RUN_TEST(test_ocre_destroy_null_context);
 	RUN_TEST(test_ocre_destroy_context_twice);
 	RUN_TEST(test_ocre_create_context_inside_file);
+#ifndef __ZEPHYR__
+	RUN_TEST(test_ocre_create_context_locked);
+#endif
 	return UNITY_END();
 }

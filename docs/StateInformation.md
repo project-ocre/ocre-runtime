@@ -23,6 +23,8 @@ The structure of this directory is described below. Currently it holds two direc
 `images`
 `containers`
 
+On Linux, it also holds a `.lock` file. Only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. For example, two `ocred` daemons cannot use the same directory. The lock is released when the context is destroyed or the process exits.
+
 ### `images`
 
 This directory holds the images available for local execution.

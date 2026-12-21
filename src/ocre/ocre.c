@@ -18,6 +18,7 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/lock.h>
 #include <ocre/platform/log.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
@@ -37,6 +38,7 @@ struct runtime_node {
 struct context_node {
 	struct ocre_context *context;
 	char *working_directory;
+	int lock;
 	struct context_node *next;
 };
 
@@ -194,6 +196,7 @@ static int ocre_destroy_context_locked(struct ocre_context *context)
 
 			LL_DELETE(contexts, node);
 
+			ocre_unlock_directory(node->lock);
 			free(node->working_directory);
 			free(node);
 
@@ -237,6 +240,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	}
 
 	memset(add, 0, sizeof(struct context_node));
+	add->lock = -1;
 
 	add->working_directory = strdup(workdir);
 	if (!add->working_directory) {
@@ -249,6 +253,19 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	rc = populate_context_workdir(add->working_directory);
 	if (rc) {
 		LOG_ERR("Failed to populate Ocre working directory: rc=%d", rc);
+		goto error;
+	}
+
+	/* Another process could be running containers from this directory: do not touch them */
+
+	add->lock = ocre_lock_directory(add->working_directory);
+	if (add->lock < 0) {
+		if (errno == EBUSY) {
+			LOG_ERR("Working directory '%s' is in use by another process", add->working_directory);
+		} else {
+			LOG_ERR("Failed to lock working directory '%s': errno=%d", add->working_directory, errno);
+		}
+
 		goto error;
 	}
 
@@ -270,6 +287,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 error:
 	if (add) {
+		ocre_unlock_directory(add->lock);
 		free(add->working_directory);
 	}
 
