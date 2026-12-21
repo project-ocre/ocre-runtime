@@ -42,7 +42,8 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
 /**
  * @brief Receive available bytes and file descriptors
  *
- * The received file descriptors are appended to the fds array. If there are too many, they are closed.
+ * The received file descriptors are appended to the fds array. If there are too many, the extra ones are
+ * closed and it fails with EPROTO. The ones in the array must be closed by the caller, even if it fails.
  *
  * @param socket The socket
  * @param buffer Where to store the received bytes
@@ -50,7 +51,7 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
  * @param fds Array of OCRE_IPC_STDIO_COUNT elements
  * @param[in,out] fd_count Number of file descriptors in the array
  *
- * @return Same as recv()
+ * @return Same as recv(). If there are too many file descriptors, negative, and errno is EPROTO.
  */
 ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, size_t *fd_count);
 
