@@ -204,6 +204,73 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	close(stderr_pair[1]);
 }
 
+void test_ocre_container_kill_reading(void)
+{
+	int stdin_pair[2];
+	int stdout_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdin_pair));
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+	struct ocre_container *container = ocre_context_create_container(
+		context, "cat.wasm", "wamr/wasip1", NULL, true, NULL, stdin_pair[1], stdout_pair[1], STDERR_FILENO);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* After we get this back, the container only waits for more input */
+
+	char c = 'x';
+	TEST_ASSERT_EQUAL_INT(1, write(stdin_pair[0], &c, 1));
+	TEST_ASSERT_EQUAL_INT(1, read(stdout_pair[0], &c, 1));
+	usleep(100 * 1000);
+
+	/* It must stop even if we keep the other end of its input open */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+
+	ocre_context_remove_container(context, container);
+
+	close(stdin_pair[0]);
+	close(stdin_pair[1]);
+	close(stdout_pair[0]);
+	close(stdout_pair[1]);
+}
+
+void test_ocre_container_kill_writing(void)
+{
+	char arg[301];
+	memset(arg, 'x', sizeof(arg) - 1);
+	arg[sizeof(arg) - 1] = '\0';
+
+	const struct ocre_container_args args = {.argv = (const char *[]){arg, NULL}};
+
+	int stdout_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
+					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* On Zephyr, the output does not fit in the buffer of the socket pair. The container blocks, because we do
+	 * not read the rest. On other platforms it fits, so the container may stop by itself before we kill it. */
+
+	char c;
+	TEST_ASSERT_EQUAL_INT(1, read(stdout_pair[0], &c, 1));
+	usleep(100 * 1000);
+
+	ocre_container_kill(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+
+	ocre_context_remove_container(context, container);
+
+	close(stdout_pair[0]);
+	close(stdout_pair[1]);
+}
+
 /* setUp() and tearDown() initialize and deinitialize Ocre for each test. This one must not be the first, so that we
  * also check that the timers still work after Ocre is initialized again. */
 void test_ocre_container_timer_events(void)
@@ -251,6 +318,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_large_output);
 	RUN_TEST(test_ocre_container_input_stdin_output_stdout);
 	RUN_TEST(test_ocre_container_input_stdin_output_stderr);
+	RUN_TEST(test_ocre_container_kill_reading);
+	RUN_TEST(test_ocre_container_kill_writing);
 	RUN_TEST(test_ocre_container_timer_events);
 	return UNITY_END();
 }

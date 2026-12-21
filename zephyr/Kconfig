@@ -15,6 +15,7 @@ config OCRE
     select FILE_SYSTEM
     select FILE_SYSTEM_LITTLEFS
     select NETWORKING
+    select ZVFS_EVENTFD
   help
 	  Enable the Project Ocre runtime.
 
@@ -25,6 +26,16 @@ config OCRE_DEFAULT_WORKING_DIRECTORY
     default "/lfs/ocre"
     help
         Default working directory for OCRE.
+
+# WAMR uses one eventfd for each container thread that is blocked, to be able to kill it
+
+config ZVFS_EVENTFD_ADD_SIZE_OCRE
+	int "Number of eventfds used by OCRE"
+	default POSIX_THREAD_THREADS_MAX
+
+config ZVFS_OPEN_ADD_SIZE_OCRE
+	int "Number of file descriptors used by OCRE"
+	default ZVFS_EVENTFD_ADD_SIZE_OCRE
 
 # Default minimum system heap required by OCRE
 config HEAP_MEM_POOL_ADD_SIZE_OCRE
