@@ -1,6 +1,6 @@
 {
-    "name": "Supervisor Sample - Webserver Complex",
-    "description": "Test webserver complex container on the supervisor sample",
+    "name": "Daemonless Sample - Webserver Complex",
+    "description": "Test webserver complex container on the daemonless sample",
     "setup": [
       {
         "name": "Create Webserver Complex Container",

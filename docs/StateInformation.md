@@ -29,7 +29,7 @@ On Linux, it also holds a `.lock` file. Only one process at a time can create a 
 
 This directory holds the images available for local execution.
 
-In the [Supervisor sample](samples/supervisor.md), this is managed by [Ocre CLI](OcreCli.md). The user can add or remove files in this directory but they must be careful to avoid race conditions.
+In the [daemonless](samples/daemonless.md) and [daemon](samples/daemon.md) samples, this is managed by [Ocre CLI](OcreCli.md). The user can add or remove files in this directory but they must be careful to avoid race conditions.
 
 ### `containers`
 

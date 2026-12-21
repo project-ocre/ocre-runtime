@@ -5,14 +5,14 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-project (ocre_cmd LANGUAGES C)
+project (ocre_daemonless LANGUAGES C)
 
-add_executable(ocre_cmd
+add_executable(ocre
     ocre.c
     download_file.c
 )
 
-target_link_libraries(ocre_cmd
+target_link_libraries(ocre
     PUBLIC
     OcreCore
     OcreShell
@@ -20,4 +20,4 @@ target_link_libraries(ocre_cmd
 
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
-target_link_libraries(ocre_cmd PRIVATE Threads::Threads)
+target_link_libraries(ocre PRIVATE Threads::Threads)

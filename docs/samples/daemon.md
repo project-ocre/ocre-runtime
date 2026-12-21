@@ -1,0 +1,96 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Daemon
+
+In this sample, the `ocred` daemon runs the containers, and the `ocre` command line controls it through a UNIX domain socket. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) sample.
+
+The command line of the daemonless sample is a different program with the same name and the same commands.
+
+## Building
+
+Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
+tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md) guide.
+
+The daemon is part of the main library build. From the root of the repository, or from anywhere else, create a build directory:
+
+```sh
+mkdir build
+cd build
+```
+
+Configure and build. Make sure `..` points to the root of the ocre-runtime source tree:
+
+```sh
+cmake ..
+make
+```
+
+## Running
+
+Run the daemon:
+
+```sh
+./src/samples/daemon/posix/server/ocred
+```
+
+Note that this command should be run from the build directory
+(i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`),
+unless another working directory is specified with the `-w` option.
+
+On another terminal, run the client:
+
+```sh
+./src/samples/daemon/posix/ocre ps
+```
+
+The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/samples/daemon/posix/ocre`.
+The exception is `ocre pull`, which is not supported in Linux yet. Copy the images to the `images` subdirectory of the working directory instead.
+
+To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers. If they do not exit in 5 seconds, the daemon exits anyway.
+
+## Daemon options
+
+- `-v`: Enable verbose logging.
+- `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
+- `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`.
+- `-P PID_FILE`: Path of the PID file. The default is `ocre.pid` in the current directory.
+
+The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, specify different paths with all three options: `-w`, `-H`, and `-P`.
+
+The client only trusts a daemon that is run by the same user or by root.
+
+If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come first, or from the `OCRE_SOCKET` environment variable:
+
+```sh
+./src/samples/daemon/posix/ocre -H /run/ocre.sock ps
+OCRE_SOCKET=/run/ocre.sock ./src/samples/daemon/posix/ocre ps
+```
+
+Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon can connect to it.
+
+## Input and output of the containers
+
+The standard input, output and error of a container that is not detached are the ones of the client that starts it. So it is possible to use pipes and redirections:
+
+```sh
+echo hello | ./src/samples/daemon/posix/ocre run cat.wasm > output.txt
+```
+
+If this client is interrupted, for example with Ctrl-C, the container is killed.
+
+The output of a detached container goes to the output of the daemon, and it has no input.
+
+## Client library
+
+The client is built with the `OcreClient` library, which implements the same API as the Ocre Library, but forwards everything to the daemon. The differences are:
+
+- `ocre_initialize()` ignores the custom runtimes, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
+- `ocre_destroy_context()` does not remove the containers. They are kept in the daemon until they are removed or the daemon exits.
+- `ocre_context_create_container()` accepts file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
+
+## Protocol
+
+The messages between the client and the daemon are described in the [daemon protocol](../DaemonProtocol.md). The client and the daemon must be from the same version. Otherwise, the requests are refused.

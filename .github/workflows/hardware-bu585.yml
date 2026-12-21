@@ -137,8 +137,8 @@ jobs:
         run: |
           cat /tmp/demo.log
 
-  build-flash-supervisor-set-1:
-    name: Build and Flash Supervisor with Image Set 1
+  build-flash-daemonless-set-1:
+    name: Build and Flash Daemonless with Image Set 1
     needs: [setup-local-runner, demo-test]
     runs-on: zephyr-xlarge-runner
     container:
@@ -167,30 +167,30 @@ jobs:
           west init -l ocre-runtime
           west update
 
-      - name: Build and Flash Supervisor
+      - name: Build and Flash Daemonless
         run: |
           . /opt/zephyr-venv/bin/activate
-          west build -p always -b b_u585i_iot02a --shield wiznet_w5500 ocre-runtime/src/samples/supervisor/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;webserver-complex.wasm"
+          west build -p always -b b_u585i_iot02a --shield wiznet_w5500 ocre-runtime/src/samples/daemonless/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;webserver-complex.wasm"
           west flash --extload=/usr/local/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/ExternalLoader/MX25LM51245G_STM32U585I-IOT02A.stldr --hex-file build/zephyr/merged.hex
 
-  supervisor-test-set-1:
-    name: Supervisor Test Set 1
-    needs: build-flash-supervisor-set-1
+  daemonless-test-set-1:
+    name: Daemonless Test Set 1
+    needs: build-flash-daemonless-set-1
     runs-on: zephyr-xlarge-runner
 
     strategy:
       matrix:
         test:
           - name: Hello-World
-            group: supervisor-helloWorld
+            group: daemonless-helloWorld
           - name: Webserver-Complex
-            group: supervisor-webserverComplex
+            group: daemonless-webserverComplex
 
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-      - name: Supervisor ${{ matrix.test.name }} Testcase
+      - name: Daemonless ${{ matrix.test.name }} Testcase
         run: |
           cd tests_hw && bash beginTests.sh ${{ matrix.test.group }}
 

@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon protocol
 
-This is how a client talks to the [daemon](samples/supervisor.md). You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](samples/supervisor.md#client-library) instead.
+This is how a client talks to the [daemon](samples/daemon.md). You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](samples/daemon.md#client-library) instead.
 
-The code is in `src/samples/supervisor/posix/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
+The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
 
 ## Connection
 

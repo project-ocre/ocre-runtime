@@ -44,8 +44,8 @@ add_subdirectory(src/ipc)
 add_subdirectory(src/samples/mini/posix)
 add_subdirectory(src/samples/demo/posix)
 
-# supervisor
-add_subdirectory(src/samples/supervisor/posix)
+# the containers run in the ocred daemon, controlled by the ocre command line
+add_subdirectory(src/samples/daemon/posix)
 
-# this sample is useful for static code analysis on POSIX
-add_subdirectory(src/samples/static_checks/posix)
+# the containers run in the ocre command itself
+add_subdirectory(src/samples/daemonless/posix)

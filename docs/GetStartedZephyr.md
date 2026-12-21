@@ -10,7 +10,7 @@ detailed explanation for each sample:
 
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)
-- [`src/samples/supervisor/zephyr`](samples/supervisor.md)
+- [`src/samples/daemonless/zephyr`](samples/daemonless.md)
 
 Refer to the [Zephyr build system](BuildSystemZephyr.md) documentation for more information.
 
@@ -86,7 +86,7 @@ Proceed to the general instructions for Zephyr development below.
 Build a sample:
 
 ```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/supervisor/zephyr
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/daemonless/zephyr
 ```
 
 Make sure you are in a directory inside the Zephyr workspace and the path to the Ocre sample is correct.
@@ -100,12 +100,12 @@ Please refer to the board specific instructions for more details:
 - `pico_plus2/rp2350b/m33_0`
 - `b_u585i_iot02a`
 
-You can replace `src/samples/supervisor` with any other supported sample.
+You can replace `src/samples/daemonless` with any other supported sample.
 Please refer to the sample specific instructions for more details:
 
 - `src/samples/mini/zephyr`
 - `src/samples/demo/zephyr`
-- `src/samples/supervisor/zephyr`
+- `src/samples/daemonless/zephyr`
 
 For the `native_sim` targets, run the sample as:
 

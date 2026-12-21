@@ -115,7 +115,7 @@ Connect the board and flash the application:
 west flash
 ```
 
-Alternatively, you can try the `demo` or `supervisor` samples.
+Alternatively, you can try the `demo` or `daemonless` samples.
 
 ### Full Zephyr build from scratch
 
@@ -191,13 +191,13 @@ The officially supported sample applications are listed below:
 | ------------ | ---------------------------------------------------------- |
 | `mini`       | A simple "Hello World" application using minimal resources |
 | `demo`       | A more featured sample application                         |
-| `supervisor` | Interactive shell control                                  |
+| `daemonless` | Interactive shell control                                  |
 
 The intended usage of the samples are:
 
 - Use the `mini` sample to see how Ocre can work on your board.
 - Use the `demo` sample to test some more Ocre features.
-- Use the `supervisor` sample to have full interactive control from the shell command line.
+- Use the `daemonless` sample to have full interactive control from the shell command line.
 
 ## Linux
 

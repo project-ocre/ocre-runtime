@@ -113,7 +113,7 @@ which should not erase the storage partition.
 If you monitor the UART or console from your Zephyr board, you should get the execution output.
 
 If it is not possible to flash the storage_partition with west, as a workaround,
-it is possible to use the [Supervisor] with `ocre pull` to populate the images
+it is possible to use the [daemonless](daemonless.md) sample with `ocre pull` to populate the images
 directory, and then flash just this demo with the command above.
 
 ## Customization

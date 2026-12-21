@@ -74,7 +74,7 @@ Please, refer to their source code for more details.
 
 ### Daemon and client
 
-The tests for the daemon of the [supervisor](../samples/supervisor.md) sample are in `tests/system/posix-ipc`. They are built and run in the same way, just replace the directory in the instructions above.
+The tests for the daemon of the [daemon](../samples/daemon.md) sample are in `tests/system/posix-ipc`. They are built and run in the same way, just replace the directory in the instructions above.
 
 `test_context`, `test_container` and `test_input_output` are the same as above, but use the client library instead of the Ocre Library. There is also `test_ocred`, which tests the behavior of the daemon and of the command line. A new daemon is started for each test case, and it has to exit cleanly in the end.
 
