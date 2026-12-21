@@ -142,8 +142,8 @@ void test_ocre_container_large_output(void)
 
 	TEST_ASSERT_EQUAL_STRING(expected, buf);
 
-	ocre_container_wait(container, NULL);
-	ocre_context_remove_container(context, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 	close(stdout_pair[0]);
 	close(stdout_pair[1]);
@@ -244,7 +244,7 @@ void test_ocre_container_kill_reading(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
-	ocre_context_remove_container(context, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 	close(stdin_pair[0]);
 	close(stdin_pair[1]);
@@ -263,24 +263,35 @@ void test_ocre_container_kill_writing(void)
 	int stdout_pair[2];
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
+#ifndef __ZEPHYR__
+	/* On Zephyr, the output does not fit in the buffer of the socket pair. On other platforms it is larger, so
+	 * leave no room in it. The container blocks, because we do not read anything. */
+
+	while (send(stdout_pair[1], arg, sizeof(arg), MSG_DONTWAIT) > 0) {
+	}
+	while (send(stdout_pair[1], arg, 1, MSG_DONTWAIT) > 0) {
+	}
+#endif
+
 	struct ocre_container *container =
 		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
 					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	/* On Zephyr, the output does not fit in the buffer of the socket pair. The container blocks, because we do
-	 * not read the rest. On other platforms it fits, so the container may stop by itself before we kill it. */
-
+#ifdef __ZEPHYR__
 	char c;
 	TEST_ASSERT_EQUAL_INT(1, read(stdout_pair[0], &c, 1));
-	usleep(100 * 1000);
+#endif
 
-	ocre_container_kill(container);
+	usleep(100 * 1000);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
-	ocre_context_remove_container(context, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 	close(stdout_pair[0]);
 	close(stdout_pair[1]);
@@ -317,8 +328,8 @@ void test_ocre_container_timer_events(void)
 	}
 
 	ocre_container_kill(container);
-	ocre_container_wait(container, NULL);
-	ocre_context_remove_container(context, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 	close(stdout_pair[0]);
 	close(stdout_pair[1]);
