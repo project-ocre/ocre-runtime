@@ -5,7 +5,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include <unity.h>
 #include <ocre/ocre.h>
@@ -127,6 +132,116 @@ void test_ocre_initialize_init_called(void)
 	TEST_FAIL();
 }
 
+/* A runtime with containers that run until they are killed, and that can be paused */
+
+#define FAKE_EXIT_STATUS 3
+
+static sem_t fake_stop;
+static pthread_t fake_starter;
+static int fake_signal;
+
+static void *fake_create(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
+			 const char **argv, const char **envp, const char **mounts, int stdin_fd, int stdout_fd,
+			 int stderr_fd)
+{
+	return &fake_stop;
+}
+
+static int fake_destroy(void *runtime_context)
+{
+	return 0;
+}
+
+static int fake_thread_execute(void *runtime_context, sem_t *start_sem)
+{
+	if (fake_signal) {
+		/* Interrupt whoever is waiting for the container to start */
+
+		usleep(100000);
+		pthread_kill(fake_starter, fake_signal);
+		usleep(100000);
+	}
+
+	sem_post(start_sem);
+
+	while (sem_wait(&fake_stop) && errno == EINTR) {
+	}
+
+	return FAKE_EXIT_STATUS;
+}
+
+static int fake_kill(void *runtime_context)
+{
+	return sem_post(&fake_stop);
+}
+
+static int fake_pause(void *runtime_context)
+{
+	return 0;
+}
+
+static const struct ocre_runtime_vtable fake_runtime = {
+	.runtime_name = "fake",
+	.create = fake_create,
+	.destroy = fake_destroy,
+	.thread_execute = fake_thread_execute,
+	.kill = fake_kill,
+	.pause = fake_pause,
+	.unpause = fake_pause,
+};
+
+static struct ocre_context *fake_context;
+
+static struct ocre_container *fake_setup(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&fake_stop, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&fake_runtime, NULL}));
+
+	fake_context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(fake_context);
+
+	struct ocre_container *container =
+		ocre_context_create_container(fake_context, "image", "fake", "id", true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	return container;
+}
+
+static void fake_teardown(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake_context));
+	ocre_deinitialize();
+	sem_destroy(&fake_stop);
+}
+
+#ifndef __ZEPHYR__
+
+static void fake_signal_handler(int sig)
+{
+}
+
+void test_ocre_container_start_interrupted(void)
+{
+	struct ocre_container *container = fake_setup();
+
+	/* No SA_RESTART, so blocking functions fail with EINTR */
+
+	const struct sigaction action = {.sa_handler = fake_signal_handler};
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGUSR2, &action, NULL));
+
+	fake_starter = pthread_self();
+	fake_signal = SIGUSR2;
+	int rc = ocre_container_start(container);
+	fake_signal = 0;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	fake_teardown();
+}
+
+#endif /* __ZEPHYR__ */
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -137,5 +252,8 @@ int main(void)
 	RUN_TEST(test_ocre_initialize_vtable_init_err);
 	RUN_TEST(test_ocre_initialize_duplicate);
 	RUN_TEST(test_ocre_initialize_init_called);
+#ifndef __ZEPHYR__
+	RUN_TEST(test_ocre_container_start_interrupted);
+#endif
 	return UNITY_END();
 }
