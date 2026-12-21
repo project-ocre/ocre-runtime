@@ -206,6 +206,27 @@ finish:
 	return ret;
 }
 
+/* The default socket is in a directory where any user can create files. Whoever listens there gets our files, and tells
+ * us where the images are. So only trust our own user and root.
+ */
+static int check_daemon_user(int s)
+{
+	struct ucred peer;
+	socklen_t len = sizeof(peer);
+
+	if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
+		fprintf(stderr, "Failed to get the user of the daemon: %s\n", strerror(errno));
+		return -1;
+	}
+
+	if (peer.uid != 0 && peer.uid != geteuid()) {
+		fprintf(stderr, "The daemon is run by another user (%ld)\n", (long)peer.uid);
+		return -1;
+	}
+
+	return 0;
+}
+
 int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
 		  struct ocre_ipc_response *response)
 {
@@ -224,6 +245,10 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 	int s = ocre_ipc_connect(path);
 	if (s < 0) {
 		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(errno));
+		goto finish;
+	}
+
+	if (check_daemon_user(s)) {
 		goto finish;
 	}
 

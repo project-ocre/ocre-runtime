@@ -1,0 +1,1156 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define _GNU_SOURCE
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pty.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include <ocre/ocre.h>
+#include <ocre/ipc/transport.h>
+
+#include "daemon.h"
+
+/* Tests for the daemon and the client command line, that do not make sense for the Ocre Library */
+
+#define POLL_INTERVAL_US 20000
+#define POLL_COUNT	 500 /* 10 seconds */
+
+extern char **environ;
+
+static struct ocre_context *context;
+
+static const struct ocre_container_args blinky_args = {
+	.capabilities = (const char *[]){"ocre:api", NULL},
+};
+
+void setUp(void)
+{
+	context = ocre_create_context(NULL);
+}
+
+void tearDown(void)
+{
+	ocre_destroy_context(context);
+}
+
+/* Helpers */
+
+static int raw_connect(void)
+{
+	int s = ocre_ipc_connect(daemon_socket);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+
+	/* A missing response should fail the test instead of blocking it */
+
+	const struct timeval timeout = {.tv_sec = 5};
+	TEST_ASSERT_EQUAL_INT(0, setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)));
+
+	return s;
+}
+
+/* Receive a response and close the socket */
+static struct ocre_ipc_response raw_response(int s)
+{
+	uint8_t buffer[4096];
+	size_t received = 0;
+	size_t offset, len;
+	struct ocre_ipc_response response;
+
+	while (ocre_ipc_frame_decode(buffer, received, &offset, &len) == 0) {
+		ssize_t n = recv(s, buffer + received, sizeof(buffer) - received, 0);
+		TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, n, "No response");
+		received += n;
+	}
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_decode(buffer + offset, len, &response));
+
+	/* The daemon should close it after the response */
+
+	TEST_ASSERT_EQUAL_INT(0, recv(s, buffer, sizeof(buffer), 0));
+	close(s);
+
+	return response;
+}
+
+static void assert_raw_error(const uint8_t *data, size_t len, uint32_t error)
+{
+	int s = raw_connect();
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, data, len, NULL, 0));
+
+	struct ocre_ipc_response response = raw_response(s);
+	TEST_ASSERT_EQUAL_UINT32(error, response.error);
+	ocre_ipc_response_clear(&response);
+}
+
+/* Run a shell command, and get its output. The output only ends when nothing else holds the pipe. */
+static int run(const char *command, char *output, size_t size)
+{
+	size_t len = 0;
+
+	FILE *f = popen(command, "r");
+	TEST_ASSERT_NOT_NULL(f);
+
+	while (len < size - 1) {
+		size_t n = fread(output + len, 1, size - 1 - len, f);
+		if (n == 0) {
+			break;
+		}
+		len += n;
+	}
+
+	output[len] = '\0';
+
+	int status = pclose(f);
+
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static pid_t spawn_cli(char *const argv[])
+{
+	pid_t pid;
+	TEST_ASSERT_EQUAL_INT(0, posix_spawn(&pid, OCRE_CLI_PATH, NULL, NULL, argv, environ));
+
+	return pid;
+}
+
+static struct ocre_container *wait_for_status(const char *id, ocre_container_status_t status)
+{
+	for (int i = 0; i < POLL_COUNT; i++) {
+		struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+		if (container && ocre_container_get_status(container) == status) {
+			return container;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_FAIL_MESSAGE("Timeout waiting for the container status");
+
+	return NULL;
+}
+
+static struct ocre_container *start_blinky(const char *id)
+{
+	struct ocre_container *container =
+		ocre_context_create_container(context, "blinky.wasm", NULL, id, true, &blinky_args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	return container;
+}
+
+static int count_daemon_fds(void)
+{
+	char path[64];
+	int count = 0;
+
+	snprintf(path, sizeof(path), "/proc/%d/fd", (int)daemon_pid);
+
+	DIR *d = opendir(path);
+	TEST_ASSERT_NOT_NULL(d);
+
+	while (readdir(d)) {
+		count++;
+	}
+
+	closedir(d);
+
+	return count;
+}
+
+/* Protocol */
+
+void test_error_not_found(void)
+{
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_KILL, .id = "does-not-exist"};
+	struct ocre_ipc_response response;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_call(daemon_socket, &request, NULL, 0, &response));
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
+}
+
+void test_error_malformed(void)
+{
+	const uint8_t not_a_frame[] = {0xff};
+	const uint8_t garbage[] = {0x43, 0x01, 0x02, 0x03};
+	const uint8_t empty[] = {0x40};
+	const uint8_t trailing[] = {0x45, 0x9f, OCRE_IPC_VERSION, 0x04, 0xf6, 0xff, 0x00};
+
+	assert_raw_error(not_a_frame, sizeof(not_a_frame), OCRE_IPC_ERROR_MALFORMED);
+	assert_raw_error(garbage, sizeof(garbage), OCRE_IPC_ERROR_MALFORMED);
+	assert_raw_error(empty, sizeof(empty), OCRE_IPC_ERROR_MALFORMED);
+	assert_raw_error(trailing, sizeof(trailing), OCRE_IPC_ERROR_MALFORMED);
+}
+
+void test_error_unknown_command(void)
+{
+	const uint8_t frame[] = {0x46, 0x9f, OCRE_IPC_VERSION, 0x18, 0x63, 0xf6, 0xff};
+
+	assert_raw_error(frame, sizeof(frame), OCRE_IPC_ERROR_COMMAND);
+}
+
+void test_error_version(void)
+{
+	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION + 1, 0x04, 0xf6, 0xff};
+
+	assert_raw_error(frame, sizeof(frame), OCRE_IPC_ERROR_VERSION);
+}
+
+void test_error_start_without_stdio(void)
+{
+	TEST_ASSERT_NOT_NULL(
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, NULL, -1, -1, -1));
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "id"};
+	struct ocre_ipc_response response;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_call(daemon_socket, &request, NULL, 0, &response));
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+}
+
+/* The memory is checked by the address sanitizer */
+void test_malformed_response(void)
+{
+	char path[80];
+	struct sockaddr_un address;
+	uint8_t *frame;
+	size_t len;
+
+	const struct ocre_ipc_response response = {.command = OCRE_IPC_GET_WORKING_DIRECTORY, .string = "directory"};
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
+
+	/* Break only the end, so the string is still valid */
+
+	frame[len - 1] = 0;
+
+	snprintf(path, sizeof(path), "%s.fake", daemon_socket);
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(path, &address));
+
+	int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, listener);
+	TEST_ASSERT_EQUAL_INT(0, bind(listener, (struct sockaddr *)&address, sizeof(address)));
+	TEST_ASSERT_EQUAL_INT(0, listen(listener, 1));
+
+	pid_t pid = fork();
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
+
+	if (pid == 0) {
+		uint8_t request[256];
+
+		int s = accept(listener, NULL, NULL);
+		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, frame, len, NULL, 0);
+		_exit(ok ? 0 : 1);
+	}
+
+	setenv("OCRE_SOCKET", path, 1);
+
+	struct ocre_context *fake = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(fake);
+	TEST_ASSERT_NULL(ocre_context_get_working_directory(fake));
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake));
+
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(pid));
+
+	close(listener);
+	unlink(path);
+	free(frame);
+}
+
+void test_partial_request(void)
+{
+	/* One byte at a time */
+
+	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
+
+	int s = raw_connect();
+
+	for (size_t i = 0; i < sizeof(frame); i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, &frame[i], 1, NULL, 0));
+		usleep(POLL_INTERVAL_US);
+	}
+
+	struct ocre_ipc_response response = raw_response(s);
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+	TEST_ASSERT_EQUAL_INT32(0, response.result);
+}
+
+void test_idle_client(void)
+{
+	/* These should not prevent others from being served */
+
+	int idle = raw_connect();
+	int incomplete = raw_connect();
+	const uint8_t frame[] = {0x45, 0x9f};
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(incomplete, frame, sizeof(frame), NULL, 0));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+
+	close(idle);
+	close(incomplete);
+}
+
+void test_client_gone_before_response(void)
+{
+	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
+
+	for (int i = 0; i < 100; i++) {
+		int s = raw_connect();
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, frame, sizeof(frame), NULL, 0));
+		close(s);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_many_clients(void)
+{
+	/* More than the daemon handles at the same time. The others have to wait for their turn. */
+
+	int sockets[200];
+	const int count = sizeof(sockets) / sizeof(sockets[0]);
+
+	/* The backlog is limited, so connect() blocks until the daemon accepts some. So, send the requests right away.
+	 */
+
+	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
+
+	for (int i = 0; i < count; i++) {
+		sockets[i] = raw_connect();
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[i], frame, sizeof(frame), NULL, 0));
+	}
+
+	for (int i = 0; i < count; i++) {
+		struct ocre_ipc_response response = raw_response(sockets[i]);
+		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+	}
+}
+
+/* Containers */
+
+void test_long_id(void)
+{
+	char id[201];
+	memset(id, 'a', sizeof(id) - 1);
+	id[sizeof(id) - 1] = '\0';
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", NULL, id, false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_STRING(id, ocre_container_get_id(container));
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, id));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_many_containers(void)
+{
+	struct ocre_container *containers[100];
+	struct ocre_container *list[101];
+
+	for (int i = 0; i < 100; i++) {
+		containers[i] =
+			ocre_context_create_container(context, "return0.wasm", NULL, NULL, false, NULL, -1, -1, -1);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(100, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(10, ocre_context_get_containers(context, list, 10));
+	TEST_ASSERT_EQUAL_INT(100, ocre_context_get_containers(context, list, 101));
+
+	for (int i = 0; i < 100; i++) {
+		TEST_ASSERT_EQUAL_PTR(containers[i], list[i]);
+	}
+}
+
+void test_start_and_remove_while_running(void)
+{
+	struct ocre_container *container = start_blinky("blinky");
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	/* It is still fine */
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_exit_status(void)
+{
+	int status = -1;
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return1.wasm", NULL, NULL, false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(1, status);
+}
+
+void test_multiple_waiters(void)
+{
+	pid_t waiters[3];
+	struct ocre_container *container = start_blinky("blinky");
+
+	for (int i = 0; i < 3; i++) {
+		waiters[i] = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "blinky", NULL});
+	}
+
+	/* One of them gives up. It should not affect anybody else. */
+
+	usleep(300000);
+	kill(waiters[0], SIGKILL);
+	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(waiters[0]));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(waiters[1]));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(waiters[2]));
+}
+
+void test_foreground_client_gone(void)
+{
+	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "run", "-n", "fg", "-k", "ocre:api", "blinky.wasm", NULL});
+
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
+
+	kill(cli, SIGKILL);
+	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(cli));
+
+	/* It should be killed */
+
+	struct ocre_container *container = wait_for_status("fg", OCRE_CONTAINER_STATUS_STOPPED);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+static int raw_request(const struct ocre_ipc_request *request)
+{
+	uint8_t *frame;
+	size_t len;
+
+	int s = raw_connect();
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(request, &frame, &len));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, frame, len, NULL, 0));
+	free(frame);
+
+	return s;
+}
+
+void test_half_closed_client(void)
+{
+	/* The client will not send anything else, but it still wants the response */
+
+	struct ocre_container *container = start_blinky("blinky");
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+	int s = raw_request(&request);
+	TEST_ASSERT_EQUAL_INT(0, shutdown(s, SHUT_WR));
+
+	usleep(300000);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+	struct ocre_ipc_response response = raw_response(s);
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+}
+
+void test_many_waiters(void)
+{
+	/* These should not prevent somebody from killing the container */
+
+	int sockets[200];
+	const int count = sizeof(sockets) / sizeof(sockets[0]);
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+
+	struct ocre_container *container = start_blinky("blinky");
+
+	for (int i = 0; i < count; i++) {
+		sockets[i] = raw_request(&request);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+	for (int i = 0; i < count; i++) {
+		struct ocre_ipc_response response = raw_response(sockets[i]);
+		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+	}
+}
+
+void test_too_many_waiters(void)
+{
+	/* The daemon must keep some file descriptors to accept the request to kill the container */
+
+	int sockets[60];
+	int refused = 0;
+	const int count = sizeof(sockets) / sizeof(sockets[0]);
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+
+	struct rlimit limit;
+	TEST_ASSERT_EQUAL_INT(0, prlimit(daemon_pid, RLIMIT_NOFILE, NULL, &limit));
+	limit.rlim_cur = 64;
+	TEST_ASSERT_EQUAL_INT(0, prlimit(daemon_pid, RLIMIT_NOFILE, &limit, NULL));
+
+	struct ocre_container *container = start_blinky("blinky");
+
+	for (int i = 0; i < count; i++) {
+		sockets[i] = raw_request(&request);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+	for (int i = 0; i < count; i++) {
+		struct ocre_ipc_response response = raw_response(sockets[i]);
+		refused += response.error != OCRE_IPC_OK;
+	}
+
+	TEST_ASSERT_EQUAL_INT(count - 32, refused);
+}
+
+void test_remove_without_working_directory(void)
+{
+	/* The daemon must forget the container, even if there is nothing to be cleaned */
+
+	char path[1024];
+	const struct ocre_container_args args = {.capabilities = (const char *[]){"filesystem", NULL}};
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	snprintf(path, sizeof(path), "%s/containers/id", ocre_context_get_working_directory(context));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "id"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_remove_from_another_context(void)
+{
+	struct ocre_context *other = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(other);
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(other, container));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+
+	/* Each context has its own handle */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(other, ocre_context_get_container_by_id(other, "id")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+}
+
+void test_container_replaced_by_another_client(void)
+{
+	char output[1024];
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	const char *old_image = ocre_container_get_image(container);
+	TEST_ASSERT_EQUAL_STRING("return0.wasm", old_image);
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm id", output, sizeof(output)));
+	TEST_ASSERT_NULL(ocre_container_get_image(container));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " create -n id return1.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("return1.wasm", ocre_container_get_image(container));
+
+	/* It is valid until the handle is destroyed */
+
+	TEST_ASSERT_EQUAL_STRING("return0.wasm", old_image);
+}
+
+void test_no_leaked_fds(void)
+{
+	int before = count_daemon_fds();
+
+	for (int i = 0; i < 10; i++) {
+		struct ocre_container *container =
+			ocre_context_create_container(context, "return0.wasm", NULL, NULL, false, NULL, -1, -1, -1);
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "does-not-exist"));
+		close(raw_connect());
+	}
+
+	/* The daemon handles the disconnections asynchronously, so it can take a while to close the last ones */
+
+	for (int i = 0; i < POLL_COUNT && count_daemon_fds() > before; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_LESS_OR_EQUAL_INT(before, count_daemon_fds());
+}
+
+/* Arguments and standard streams */
+
+void test_arguments(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " run print_args.wasm one '' 'with space' four", output, sizeof(output)));
+
+	TEST_ASSERT_NOT_NULL(strstr(output, "argv[1]=one\nargv[2]=\nargv[3]=with space\nargv[4]=four\n"));
+}
+
+void test_large_arguments(void)
+{
+	/* This does not fit in a single packet of 4 kB. It might also not fit in the pipe, so the container must be
+	 * detached to read its output while it runs.
+	 */
+
+	static char large[20001];
+	static char output[25000];
+
+	memset(large, 'x', sizeof(large) - 1);
+
+	const struct ocre_container_args args = {.argv = (const char *[]){large, "end", NULL}};
+
+	int fds[2];
+	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "print_args.wasm", NULL, NULL, true, &args, -1, fds[1], -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	close(fds[1]);
+
+	size_t len = 0;
+	ssize_t n;
+	while ((n = read(fds[0], output + len, sizeof(output) - 1 - len)) > 0) {
+		len += n;
+	}
+	close(fds[0]);
+
+	const char *line = strstr(output, "argv[1]=");
+	TEST_ASSERT_NOT_NULL(line);
+	TEST_ASSERT_EQUAL_MEMORY(large, line + strlen("argv[1]="), sizeof(large) - 1);
+	TEST_ASSERT_NOT_NULL(strstr(output, "argv[2]=end\n"));
+}
+
+void test_too_large_arguments(void)
+{
+	static char large[OCRE_IPC_MESSAGE_MAX + 1];
+	memset(large, 'x', sizeof(large) - 1);
+
+	const struct ocre_container_args args = {.argv = (const char *[]){large, NULL}};
+
+	TEST_ASSERT_NULL(
+		ocre_context_create_container(context, "print_args.wasm", NULL, NULL, false, &args, -1, -1, -1));
+}
+
+void test_foreground_stdio(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run("echo Zirigdum | " OCRE_CLI_PATH " run cat.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("Zirigdum\n", output);
+}
+
+void test_start_stdio(void)
+{
+	/* The output goes to whoever starts the container, not to who created it */
+
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " create -n id print_args.wasm x", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("id\n", output);
+
+	/* Also check that it can be done again */
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
+		TEST_ASSERT_NOT_NULL(strstr(output, "argv[1]=x\n"));
+	}
+}
+
+void test_detached_stdio(void)
+{
+	/* If the container held the pipe, this would block forever */
+
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0,
+			      run(OCRE_CLI_PATH " run -d -n blinky -k ocre:api blinky.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("blinky\n", output);
+
+	wait_for_status("blinky", OCRE_CONTAINER_STATUS_RUNNING);
+}
+
+void test_detached_explicit_stdin(void)
+{
+	/* A detached container has no input, unless told otherwise. Also if it is the standard input of the client. */
+
+	int in[2], out[2];
+	char output[16] = {0};
+	size_t len = 0;
+	ssize_t n;
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(in));
+	TEST_ASSERT_EQUAL_INT(0, pipe(out));
+	TEST_ASSERT_EQUAL_INT(5, write(in[1], "hello", 5));
+	close(in[1]);
+
+	int saved_stdin = dup(STDIN_FILENO);
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(in[0], STDIN_FILENO));
+	close(in[0]);
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", NULL, NULL, true, NULL, STDIN_FILENO, out[1], -1);
+	int rc = ocre_container_start(container);
+
+	dup2(saved_stdin, STDIN_FILENO);
+	close(saved_stdin);
+	close(out[1]);
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+
+	while ((n = read(out[0], output + len, sizeof(output) - 1 - len)) > 0) {
+		len += n;
+	}
+	close(out[0]);
+
+	TEST_ASSERT_EQUAL_STRING("hello", output);
+}
+
+void test_kill_blocked_on_stdin(void)
+{
+	int fds[2];
+	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", NULL, "stdin", true, NULL, fds[0], -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* Give it some time to get to read() */
+
+	usleep(300000);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+
+	close(fds[0]);
+	close(fds[1]);
+}
+
+void test_closed_stdout(void)
+{
+	/* The reader of the pipe is gone. The daemon should not get a SIGPIPE. */
+
+	int fds[2];
+	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+	close(fds[0]);
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "print_args.wasm", NULL, NULL, false, NULL, -1, fds[1], -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	close(fds[1]);
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+}
+
+/* Command line */
+
+void test_cli_socket_option(void)
+{
+	char command[256];
+	char output[1024];
+
+	snprintf(command, sizeof(command), "OCRE_SOCKET=/does/not/exist " OCRE_CLI_PATH " -H %s ps", daemon_socket);
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " -H /does/not/exist ps", output, sizeof(output)));
+}
+
+void test_cli_without_daemon(void)
+{
+	/* They must fail, but not crash. The shell reports a crash as 128 or more, so use it to get the status. */
+
+	const char *const commands[] = {
+		"ps",	   "images", "image ls x", "image rm x", "pull http://x/y", "create x.wasm", "run x.wasm",
+		"start x", "wait x", "kill x",	   "rm x"};
+	char command[256];
+	char output[1024];
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		snprintf(command, sizeof(command), OCRE_CLI_PATH " -H /does/not/exist %s; echo $?", commands[i]);
+		run(command, output, sizeof(output));
+
+		/* The status can come after some output. A negative return value from main() becomes 255. */
+
+		const char *status = strrchr(output, '\n');
+		TEST_ASSERT_NOT_NULL(status);
+		while (status > output && status[-1] != '\n') {
+			status--;
+		}
+		TEST_ASSERT_TRUE_MESSAGE(atoi(status) == 1 || atoi(status) == 255, commands[i]);
+	}
+}
+
+void test_cli_images_from_another_directory(void)
+{
+	char cwd[512];
+	char command[1024];
+	char output[4096];
+
+	TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+
+	snprintf(command, sizeof(command), "cd / && '%s/%s' images", cwd, OCRE_CLI_PATH);
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "return0.wasm"));
+}
+
+void test_cli_pull_not_supported(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_NOT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " pull http://127.0.0.1/does-not-exist.wasm", output, sizeof(output)));
+}
+
+void test_second_daemon_same_socket(void)
+{
+	char pid_file[80];
+	snprintf(pid_file, sizeof(pid_file), "%s.2", daemon_pid_file);
+
+	TEST_ASSERT_EQUAL_INT(1, daemon_wait(daemon_spawn(daemon_socket, pid_file)));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_second_daemon_same_pid_file(void)
+{
+	char socket_path[80];
+	snprintf(socket_path, sizeof(socket_path), "%s.2", daemon_socket);
+
+	TEST_ASSERT_EQUAL_INT(1, daemon_wait(daemon_spawn(socket_path, daemon_pid_file)));
+	TEST_ASSERT_LESS_THAN_INT(0, access(socket_path, F_OK));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+
+	/* The file still belongs to the first one */
+
+	char buffer[32] = {0};
+	int fd = open(daemon_pid_file, O_RDONLY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_GREATER_THAN_INT(0, read(fd, buffer, sizeof(buffer) - 1));
+	close(fd);
+	TEST_ASSERT_EQUAL_INT((int)daemon_pid, atoi(buffer));
+}
+
+void test_daemon_does_not_overwrite_files(void)
+{
+	char path[80];
+	char pid_file[80];
+	snprintf(path, sizeof(path), "%s.file", daemon_socket);
+	snprintf(pid_file, sizeof(pid_file), "%s.2", daemon_pid_file);
+
+	int fd = open(path, O_CREAT | O_WRONLY, 0600);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	close(fd);
+
+	int status = daemon_wait(daemon_spawn(path, pid_file));
+	int rc = unlink(path);
+
+	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_EQUAL_INT(0, rc);
+}
+
+void test_daemon_of_another_user(void)
+{
+	if (geteuid() != 0) {
+		TEST_IGNORE_MESSAGE("Only root can create a socket of another user");
+	}
+
+	char path[80];
+	int ready[2];
+	snprintf(path, sizeof(path), "%s.other", daemon_socket);
+	unlink(path);
+	TEST_ASSERT_EQUAL_INT(0, pipe(ready));
+
+	pid_t pid = fork();
+	if (!pid) {
+		/* Fails if it receives anything */
+
+		struct sockaddr_un address;
+		char buffer[1];
+		int s = socket(AF_UNIX, SOCK_STREAM, 0);
+
+		alarm(10);
+
+		if (setuid(65534) || ocre_ipc_address(path, &address) ||
+		    bind(s, (struct sockaddr *)&address, sizeof(address)) || listen(s, 1) ||
+		    write(ready[1], "", 1) != 1) {
+			_exit(2);
+		}
+
+		int client = accept(s, NULL, NULL);
+		_exit(client < 0 || recv(client, buffer, sizeof(buffer), 0) > 0 ? 1 : 0);
+	}
+
+	char byte;
+	close(ready[1]);
+	TEST_ASSERT_EQUAL_INT(1, read(ready[0], &byte, 1));
+	close(ready[0]);
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINER_COUNT};
+	struct ocre_ipc_response response;
+	int rc = ocre_ipc_call(path, &request, NULL, 0, &response);
+	int status = daemon_wait(pid);
+	unlink(path);
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(0, status);
+}
+
+void test_pid_file_symbolic_link(void)
+{
+	char socket_path[80];
+	char pid_file[80];
+	char target[80];
+	char content[16] = {0};
+
+	snprintf(socket_path, sizeof(socket_path), "%s.2", daemon_socket);
+	snprintf(pid_file, sizeof(pid_file), "%s.2", daemon_pid_file);
+	snprintf(target, sizeof(target), "%s.target", daemon_pid_file);
+	unlink(pid_file);
+
+	int fd = open(target, O_CREAT | O_TRUNC | O_RDWR, 0600);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(9, write(fd, "important", 9));
+	TEST_ASSERT_EQUAL_INT(0, symlink(target, pid_file));
+
+	int status = daemon_wait(daemon_spawn(socket_path, pid_file));
+	ssize_t len = pread(fd, content, sizeof(content) - 1, 0);
+
+	close(fd);
+	unlink(pid_file);
+	unlink(target);
+
+	TEST_ASSERT_EQUAL_INT(1, status);
+	TEST_ASSERT_EQUAL_INT(9, len);
+	TEST_ASSERT_EQUAL_STRING("important", content);
+}
+
+void test_daemon_without_stdio(void)
+{
+	char command[512];
+	char output[1024];
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	snprintf(command, sizeof(command), "exec " OCRED_PATH " -H %s -P %s <&- >&- 2>&-", daemon_socket,
+		 daemon_pid_file);
+	TEST_ASSERT_EQUAL_INT(
+		0, posix_spawn(&daemon_pid, "/bin/sh", NULL, NULL, (char *[]){"sh", "-c", command, NULL}, environ));
+
+	for (int i = 0; i < POLL_COUNT && access(daemon_socket, F_OK); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	/* It must not have opened its own files there */
+
+	for (int i = 0; i < 3; i++) {
+		char target[128] = {0};
+		snprintf(command, sizeof(command), "/proc/%d/fd/%d", (int)daemon_pid, i);
+		TEST_ASSERT_GREATER_THAN_INT(0, readlink(command, target, sizeof(target) - 1));
+		TEST_ASSERT_EQUAL_STRING("/dev/null", target);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run return0.wasm", output, sizeof(output)));
+}
+
+/* As in "ocred &" followed by "ocre run", typed in the same terminal */
+void test_background_daemon_same_terminal(void)
+{
+	char command[1024];
+	char output[4096];
+	size_t len = 0;
+	int terminal;
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	snprintf(command, sizeof(command),
+		 "set -m; " OCRED_PATH " -H %s -P %s & "
+		 "while ! " OCRE_CLI_PATH " ps > /dev/null 2>&1; do sleep 0.1; done; "
+		 "echo ready; " OCRE_CLI_PATH " run cat.wasm; echo exit=$?; kill %%1; wait",
+		 daemon_socket, daemon_pid_file);
+
+	pid_t pid = forkpty(&terminal, NULL, NULL, NULL);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
+
+	if (!pid) {
+		alarm(20);
+		execl("/bin/sh", "sh", "-c", command, NULL);
+		_exit(127);
+	}
+
+	bool typed = false;
+	ssize_t n;
+
+	while (len < sizeof(output) - 1 && (n = read(terminal, output + len, sizeof(output) - 1 - len)) > 0) {
+		len += n;
+		output[len] = '\0';
+
+		if (!typed && strstr(output, "ready")) {
+			/* The end of the file is Ctrl-D */
+
+			TEST_ASSERT_EQUAL_INT(7, write(terminal, "typed\n\004", 7));
+			typed = true;
+		}
+	}
+
+	close(terminal);
+	daemon_wait(pid);
+	daemon_start();
+
+	/* The first one is the echo of the terminal */
+
+	const char *echo = strstr(output, "typed");
+	TEST_ASSERT_NOT_NULL(echo);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(echo + 1, "typed"), output);
+	TEST_ASSERT_NOT_NULL(strstr(output, "exit=0"));
+}
+
+void test_daemon_restart_after_crash(void)
+{
+	kill(daemon_pid, SIGKILL);
+	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(daemon_pid));
+
+	/* The socket and the PID file are still there */
+
+	TEST_ASSERT_EQUAL_INT(0, access(daemon_socket, F_OK));
+	TEST_ASSERT_EQUAL_INT(0, access(daemon_pid_file, F_OK));
+
+	daemon_start();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_socket_permissions(void)
+{
+	struct stat st;
+
+	TEST_ASSERT_EQUAL_INT(0, stat(daemon_socket, &st));
+	TEST_ASSERT_EQUAL_HEX32(0600, st.st_mode & 0777);
+}
+
+void test_terminate_while_running(void)
+{
+	/* Do not use more than one blinky, because they share the timer ID */
+
+	int fds[2];
+	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+
+	start_blinky("timer");
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", NULL, "stdin", true, NULL, fds[0], -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "run", "-n", "sleep", "sleep5_return0.wasm", NULL});
+
+	wait_for_status("timer", OCRE_CONTAINER_STATUS_RUNNING);
+	wait_for_status("stdin", OCRE_CONTAINER_STATUS_RUNNING);
+	wait_for_status("sleep", OCRE_CONTAINER_STATUS_RUNNING);
+
+	/* The foreground client must be released as well */
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, daemon_wait(cli));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	/* tearDown() needs one */
+
+	daemon_start();
+
+	close(fds[0]);
+	close(fds[1]);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_error_not_found);
+	RUN_TEST(test_error_malformed);
+	RUN_TEST(test_error_unknown_command);
+	RUN_TEST(test_error_version);
+	RUN_TEST(test_error_start_without_stdio);
+	RUN_TEST(test_malformed_response);
+	RUN_TEST(test_partial_request);
+	RUN_TEST(test_idle_client);
+	RUN_TEST(test_client_gone_before_response);
+	RUN_TEST(test_many_clients);
+	RUN_TEST(test_long_id);
+	RUN_TEST(test_many_containers);
+	RUN_TEST(test_start_and_remove_while_running);
+	RUN_TEST(test_exit_status);
+	RUN_TEST(test_multiple_waiters);
+	RUN_TEST(test_foreground_client_gone);
+	RUN_TEST(test_half_closed_client);
+	RUN_TEST(test_many_waiters);
+	RUN_TEST(test_too_many_waiters);
+	RUN_TEST(test_remove_without_working_directory);
+	RUN_TEST(test_remove_from_another_context);
+	RUN_TEST(test_container_replaced_by_another_client);
+	RUN_TEST(test_no_leaked_fds);
+	RUN_TEST(test_arguments);
+	RUN_TEST(test_large_arguments);
+	RUN_TEST(test_too_large_arguments);
+	RUN_TEST(test_foreground_stdio);
+	RUN_TEST(test_start_stdio);
+	RUN_TEST(test_detached_stdio);
+	RUN_TEST(test_detached_explicit_stdin);
+	RUN_TEST(test_kill_blocked_on_stdin);
+	RUN_TEST(test_closed_stdout);
+	RUN_TEST(test_cli_socket_option);
+	RUN_TEST(test_cli_without_daemon);
+	RUN_TEST(test_cli_images_from_another_directory);
+	RUN_TEST(test_cli_pull_not_supported);
+	RUN_TEST(test_second_daemon_same_socket);
+	RUN_TEST(test_second_daemon_same_pid_file);
+	RUN_TEST(test_daemon_does_not_overwrite_files);
+	RUN_TEST(test_daemon_of_another_user);
+	RUN_TEST(test_pid_file_symbolic_link);
+	RUN_TEST(test_daemon_without_stdio);
+	RUN_TEST(test_background_daemon_same_terminal);
+	RUN_TEST(test_daemon_restart_after_crash);
+	RUN_TEST(test_socket_permissions);
+	RUN_TEST(test_terminate_while_running);
+	return UNITY_END();
+}

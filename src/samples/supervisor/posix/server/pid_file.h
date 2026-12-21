@@ -5,4 +5,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-int ocre_pid_file_manage(const char *pid_file);
+#ifndef OCRED_PID_FILE_H
+#define OCRED_PID_FILE_H
+
+/**
+ * @brief Create, lock, and write the PID file
+ *
+ * The file is kept open and locked until pid_file_release() or until the process ends. So, this fails if there is
+ * another process using it.
+ *
+ * @return 0 on success
+ */
+int pid_file_acquire(const char *path);
+
+/**
+ * @brief Remove the PID file and release the lock
+ */
+void pid_file_release(void);
+
+#endif /* OCRED_PID_FILE_H */

@@ -9,7 +9,7 @@ set(CMAKE_C_COMPILER /usr/bin/clang)
 
 # These tests decode malformed input, so always run them with the sanitizers
 string(APPEND CMAKE_C_FLAGS
-    "-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+    " -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 )
 
 project(OcreUnitTestPosixIPC LANGUAGES C)

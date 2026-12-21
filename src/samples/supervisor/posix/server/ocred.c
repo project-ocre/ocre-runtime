@@ -5,52 +5,31 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _GNU_SOURCE
+
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <sys/un.h>
-#include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
-#include <stdbool.h>
-#include <stdint.h>
-
-#include <zcbor_decode.h>
-#include <zcbor_encode.h>
-#include <zcbor_common.h>
 
 #include <ocre/ocre.h>
+#include <ocre/ipc/transport.h>
 
-#include "../zcbor_helpers.h"
-#include "waiters.h"
-#include "handlers.h"
 #include "pid_file.h"
+#include "server.h"
 
-#define DEFAULT_PID_FILE   "ocre.pid"
-
-#define SOCK_PATH	   "/tmp/ocre.sock"
-#define RX_BUFFER_SIZE	   2048
-#define TX_BUFFER_SIZE	   2048
-#define STRING_BUFFER_SIZE 256
-#define MAX_CONTAINERS	   64
-#define MAX_STRING_ARRAY   32
-
-/* Global ocre context for the server */
-static struct ocre_context *ctx = NULL;
-
-static int s = -1;
-static bool should_exit = false;
+#define DEFAULT_PID_FILE "ocre.pid"
 
 static void terminate(int signum)
 {
-	fprintf(stderr, "Received signal %d\n", signum);
-	should_exit = true;
-	if (s != -1) {
-		fprintf(stderr, "Closing socket\n");
-		close(s);
-	}
+	(void)signum;
+
+	server_stop();
 }
 
 static int usage(const char *argv0)
@@ -60,221 +39,220 @@ static int usage(const char *argv0)
 	fprintf(stderr, "\nOptions:\n");
 	fprintf(stderr, "  -v                       Enable verbose logging\n");
 	fprintf(stderr, "  -w WORKDIR               Specifies a working directory\n");
-	fprintf(stderr, "  -H LISTEN_ADDR           Specifies a socket to listen on\n");
-	fprintf(stderr, "  -P PID_FILE              Use a PID file (default: " DEFAULT_PID_FILE ")\n");
+	fprintf(stderr, "  -H SOCKET_PATH           Listen on this UNIX domain socket (default: %s)\n",
+		OCRE_IPC_DEFAULT_SOCKET_PATH);
+	fprintf(stderr, "  -P PID_FILE              Use a PID file (default: %s)\n", DEFAULT_PID_FILE);
 	fprintf(stderr, "  -h                       Display this help message\n");
-	fprintf(stderr, "\nOption '-H' can currently be supplied a single time and takes the format:\n");
-	fprintf(stderr, "  SOCKET_PATH              UNIX domain socket path\n");
-	// fprintf(stderr, "\nOption '-H' can be supplied multiple times and take the format:\n");
-	// fprintf(stderr, "  fd://SOCKET_PATH         UNIX domain socket path\n");
-	// fprintf(stderr, "  tcp://HOST:PORT          TCP socket path\n");
-	// fprintf(stderr, "  fd://                    Socket activation mode\n");
-	return -1;
+
+	return 1;
+}
+
+/* Set an option that takes an argument and can be supplied only once */
+static int set_option(const char **option, const char *name)
+{
+	if (*option) {
+		fprintf(stderr, "%s can be set only once\n\n", name);
+		return -1;
+	}
+
+	if (optarg[0] == '\0') {
+		fprintf(stderr, "%s cannot be empty\n\n", name);
+		return -1;
+	}
+
+	*option = optarg;
+
+	return 0;
+}
+
+/* If the standard streams are closed, the next files that we open would take their place, and get our messages and the
+ * output of the containers.
+ */
+static int reserve_stdio(void)
+{
+	int fd;
+
+	do {
+		fd = open("/dev/null", O_RDWR);
+		if (fd < 0) {
+			return -1;
+		}
+	} while (fd <= STDERR_FILENO);
+
+	return close(fd);
+}
+
+/* The containers can use the terminal of the clients. If it is also our controlling terminal, and we are in the
+ * background, we are not allowed to read from it.
+ */
+static void leave_terminal(void)
+{
+	/* If we lead the session, this would terminate it. But then no client can share our terminal. */
+
+	if (getsid(0) == getpid()) {
+		return;
+	}
+
+	int fd = open("/dev/tty", O_RDWR | O_CLOEXEC);
+	if (fd >= 0) {
+		ioctl(fd, TIOCNOTTY);
+		close(fd);
+	}
+}
+
+static void setup_signals(void)
+{
+	/* The second signal is not handled, so it is always possible to interrupt the shutdown */
+
+	struct sigaction action = {
+		.sa_handler = terminate,
+		.sa_flags = SA_RESETHAND,
+	};
+
+	sigaction(SIGTERM, &action, NULL);
+	sigaction(SIGINT, &action, NULL);
+
+	/* The clients, and the pipes they give to the containers, can be closed at any time */
+
+	signal(SIGPIPE, SIG_IGN);
+
+	/* The containers can use the terminal of the clients. Do not stop the daemon if it was started in the
+	 * background of the same terminal.
+	 */
+
+	signal(SIGTTIN, SIG_IGN);
+	signal(SIGTTOU, SIG_IGN);
 }
 
 int main(int argc, char *argv[])
 {
+	int ret = 1;
 	int opt;
-	char *workdir = NULL;
-	char *pid_file = NULL;
-	char *ctrl_path = NULL;
-	bool verbose = false;
+	const char *workdir = NULL;
+	const char *pid_file = NULL;
+	const char *socket_path = NULL;
 
-	while ((opt = getopt(argc, argv, "+hw:vH:P:")) != -1) {
+	struct server server = {
+		.listener = -1,
+		.mutex = PTHREAD_MUTEX_INITIALIZER,
+		.wake = {-1, -1},
+	};
+
+	while ((opt = getopt(argc, argv, "+hvw:H:P:")) != -1) {
+		int rc = 0;
+
 		switch (opt) {
-			case 'v': {
-				if (verbose) {
-					fprintf(stderr, "'-v' can be set only once\n\n");
-					return usage(argv[0]);
-					return -1;
-				}
-
-				verbose = true;
-				continue;
-			}
-			case 'w': {
-				if (workdir) {
-					fprintf(stderr, "Workdir can be set only once\n\n");
-					usage(argv[0]);
-					return -1;
-				}
-
-				if (!optarg) {
-					fprintf(stderr, "Invalid workdir\n\n");
-					usage(argv[0]);
-					return -1;
-				}
-
-				workdir = optarg;
-				continue;
-			}
-			case 'H': {
-				if (ctrl_path) {
-					fprintf(stderr, "Control socket can be set only once\n\n");
-					usage(argv[0]);
-					return -1;
-				}
-
-				if (optarg) {
-					fprintf(stderr, "Invalid control socket\n\n");
-					return -1;
-				}
-
-				ctrl_path = optarg;
-				continue;
-			}
-			case 'P': {
-				if (pid_file) {
-					fprintf(stderr, "PID file can be set only once\n\n");
-					usage(argv[0]);
-					return -1;
-				}
-
-				if (optarg) {
-					fprintf(stderr, "Invalid PID file\n\n");
-					usage(argv[0]);
-					return -1;
-				}
-
-				pid_file = optarg;
-				continue;
-			}
-			case 'h': {
+			case 'v':
+				server.verbose = true;
+				break;
+			case 'w':
+				rc = set_option(&workdir, "Working directory");
+				break;
+			case 'H':
+				rc = set_option(&socket_path, "Control socket");
+				break;
+			case 'P':
+				rc = set_option(&pid_file, "PID file");
+				break;
+			case 'h':
 				usage(argv[0]);
 				return 0;
-			}
-			case '?': {
-				fprintf(stderr, "Invalid option: '%c'\n", optopt);
-				usage(argv[0]);
-				return -1;
-			}
+			default:
+				rc = -1;
+				break;
 		}
+
+		if (rc) {
+			return usage(argv[0]);
+		}
+	}
+
+	if (optind < argc) {
+		fprintf(stderr, "Unexpected argument '%s'\n\n", argv[optind]);
+		return usage(argv[0]);
 	}
 
 	if (!pid_file) {
-		fprintf(stderr, "Using default PID file '%s'\n", DEFAULT_PID_FILE);
 		pid_file = DEFAULT_PID_FILE;
 	}
 
-	if (!ctrl_path) {
-		fprintf(stderr, "Using default control socket path '%s'\n", SOCK_PATH);
-		ctrl_path = SOCK_PATH;
+	if (!socket_path) {
+		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
 	}
 
-	if (ocre_pid_file_manage(pid_file)) {
-		fprintf(stderr, "Failed to manage PID file '%s'\n", pid_file);
-		exit(1);
-	};
+	if (reserve_stdio()) {
+		return 1;
+	}
 
-	int rc = ocre_initialize(NULL);
-	if (rc < 0) {
+	setup_signals();
+	leave_terminal();
+
+	if (pid_file_acquire(pid_file)) {
+		return 1;
+	}
+
+	if (pipe2(server.wake, O_CLOEXEC | O_NONBLOCK)) {
+		perror("pipe2");
+		goto finish_pid_file;
+	}
+
+	/* Do this before touching the working directory, as it could be in use by another daemon */
+
+	if (server_listen(&server, socket_path)) {
+		goto finish_pipe;
+	}
+
+	if (ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to initialize runtimes\n");
-		return 1;
+		goto finish_socket;
 	}
 
-	ctx = ocre_create_context(workdir);
-	if (!ctx) {
+	server.context = ocre_create_context(workdir);
+	if (!server.context) {
 		fprintf(stderr, "Failed to create ocre context\n");
-		return 1;
-	}
-	struct sockaddr_un remote, local = {
-					   .sun_family = AF_UNIX,
-				   };
-	int s2;
-	uint8_t rx_buf[RX_BUFFER_SIZE];
-	uint8_t tx_buf[TX_BUFFER_SIZE];
-
-	if ((s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) == -1) {
-		perror("socket");
-		return 1;
+		goto finish_ocre;
 	}
 
-	if (strlen(ctrl_path) > sizeof(local.sun_path) - 1) {
-		fprintf(stderr, "Control path too long\n");
-		return 1;
+	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
+
+	server_run(&server);
+
+	fprintf(stderr, "Ocre daemon stopping\n");
+
+	if (containers_running(&server)) {
+		/* It is not possible to free the resources in use by the containers. Leave it to the operating system.
+		 */
+
+		fprintf(stderr, "Some containers did not exit\n");
+		unlink(socket_path);
+		pid_file_release();
+		_exit(1);
 	}
 
-	strcpy(local.sun_path, ctrl_path);
-	size_t len = strlen(local.sun_path) + sizeof(local.sun_family);
-
-	unlink(local.sun_path);
-	if (bind(s, (struct sockaddr *)&local, len) == -1) {
-		fprintf(stderr, "Failed to bind socket '%s'\n", local.sun_path);
-		perror("bind");
-		exit(1);
+	while (server.containers) {
+		if (container_remove(&server, server.containers)) {
+			fprintf(stderr, "Failed to remove container\n");
+			break;
+		}
 	}
 
-	/* Install signal handler */
+	ret = 0;
 
-	struct sigaction action;
-	memset(&action, 0, sizeof(action));
-	action.sa_handler = terminate;
-	sigaction(SIGTERM, &action, NULL);
-	sigaction(SIGINT, &action, NULL);
+	ocre_destroy_context(server.context);
 
-	if (listen(s, 5) == -1) {
-		perror("listen");
-		exit(1);
-	}
+finish_ocre:
+	ocre_deinitialize();
 
-	fprintf(stderr, "Ocre daemon started, listening on %s\n", SOCK_PATH);
+finish_socket:
+	unlink(socket_path);
+	close(server.listener);
 
-	for (;;) {
+finish_pipe:
+	close(server.wake[0]);
+	close(server.wake[1]);
 
-		if (should_exit) {
-			close(s);
-			exit(1);
-		}
+finish_pid_file:
+	pid_file_release();
 
-		int n;
-		fprintf(stderr, "Waiting for a connection...\n");
-		socklen_t slen = sizeof(remote);
-		if ((s2 = accept(s, (struct sockaddr *)&remote, &slen)) == -1) {
-			perror("accept");
-			continue;
-		}
-
-		fprintf(stderr, "Connected.\n");
-
-		/* TODO: poll on multiple listeners */
-
-		// do {
-		//
-		/* TODO: handle partial reads */
-
-		n = recv(s2, rx_buf, sizeof(rx_buf), 0);
-		if (n <= 0) {
-			if (n < 0)
-				perror("recv");
-			else
-				fprintf(stderr, "Client disconnected\n");
-			continue;
-		}
-
-		/* Process the request and generate response */
-		int response_len = process_request(ctx, s2, rx_buf, n, tx_buf, sizeof(tx_buf));
-
-		if (response_len == 0) {
-			continue;
-		}
-
-		if (response_len < 0) {
-			fprintf(stderr, "Failed to process request\n");
-			continue;
-		}
-
-		if (response_len > 0) {
-			if (send(s2, tx_buf, response_len, 0) < 0) {
-				perror("send");
-				break;
-			}
-
-			fprintf(stderr, "Response sent (%d bytes)\n", response_len);
-		}
-		// } while (1);
-
-		close(s2);
-	}
-
-	return 0;
+	return ret;
 }

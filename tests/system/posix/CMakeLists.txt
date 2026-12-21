@@ -5,7 +5,7 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# set(CMAKE_C_COMPILER /usr/bin/clang)
+set(CMAKE_C_COMPILER /usr/bin/clang)
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "return0.wasm"
@@ -17,7 +17,7 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
 
 if (SANITIZER)
     string(APPEND CMAKE_C_FLAGS
-        "-fsanitize=address"
+        " -fsanitize=address"
 )
 endif()
 
@@ -59,9 +59,10 @@ foreach(test ${OCRE_TESTS})
         Unity
     )
 
+    # All of them use the same working directory, so only one can run at a time
     add_custom_command(
         OUTPUT test_${test}.log
-        COMMAND cd ocre && LLVM_PROFILE_FILE=../test_${test}.profraw ../test_${test} > ../test_${test}.log
+        COMMAND cd ocre && LLVM_PROFILE_FILE=../test_${test}.profraw flock -o ../test.lock ../test_${test} > ../test_${test}.log
         COMMAND rm -f test_${test}.testpass test_${test}.testfail
         COMMAND sh -c "[ \"$(tail -1 test_${test}.log)\" = \"OK\" ] && cp test_${test}.log test_${test}.testpass || cp test_${test}.log test_${test}.testfail"
         DEPENDS
