@@ -87,10 +87,16 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 		LOG_WRN("Failed to signal start semaphore: rc=%d", rc);
 	}
 
+	/* If the module does not have a _start function, WAMR writes the value returned by main at the address of argv,
+	 * over the first pointer. So, it cannot be the argv of the context.
+	 */
+
+	char *main_argv[] = {context->argv[0]};
+
 	/* Execute main function */
 
 	const char *exception = NULL;
-	if (!wasm_application_execute_main(context->module_inst, 1, context->argv)) {
+	if (!wasm_application_execute_main(context->module_inst, 1, main_argv)) {
 		LOG_WRN("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
 
@@ -113,6 +119,10 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	LOG_INF("Context %p completed successfully", context);
 
 	int exit_code = wasm_runtime_get_wasi_exit_code(context->module_inst);
+
+	if (main_argv[0] != context->argv[0]) {
+		memcpy(&exit_code, main_argv, sizeof(exit_code));
+	}
 
 	wasm_runtime_deinstantiate(context->module_inst);
 
