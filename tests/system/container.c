@@ -115,6 +115,24 @@ void test_ocre_container_kill(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
 }
 
+void test_ocre_container_start_running(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+
+	/* It is already running, so it cannot be started again */
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(blinky));
+
+	/* The running container should not be affected */
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, NULL));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+}
+
 void test_ocre_container_destroy(void)
 {
 	/* Start blinky */
@@ -392,6 +410,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_status);
 	RUN_TEST(test_ocre_container_restart);
 	RUN_TEST(test_ocre_container_kill);
+	RUN_TEST(test_ocre_container_start_running);
 	RUN_TEST(test_ocre_container_destroy);
 	RUN_TEST(test_ocre_container_get_image_null);
 	RUN_TEST(test_ocre_container_get_image_blinky);

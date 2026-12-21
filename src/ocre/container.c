@@ -377,19 +377,19 @@ int ocre_container_start(struct ocre_container *container)
 	rc = pthread_mutex_lock(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to lock mutex: rc=%d", rc);
-		goto error_status;
+		return -1;
 	}
 
 	ocre_container_status_t status = ocre_container_status_locked(container);
 	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_STOPPED) {
 		LOG_ERR("Container '%s' is not ready to run", container->id);
-		goto error_mutex;
+		goto unlock_mutex;
 	}
 
 	rc = pthread_attr_init(&container->attr);
 	if (rc) {
 		LOG_ERR("Failed to initialize pthread attribute: rc=%d", rc);
-		goto error_mutex;
+		goto error_status;
 	}
 
 	struct container_thread_params *params;
@@ -417,13 +417,13 @@ int ocre_container_start(struct ocre_container *container)
 	rc = pthread_mutex_unlock(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
-		goto error_status;
+		return -1;
 	}
 
 	rc = sem_wait(&container->sem_start);
 	if (rc) {
 		LOG_ERR("Failed to wait on start semaphore: rc=%d", rc);
-		goto error_status;
+		return -1;
 	}
 
 	LOG_INF("Started container '%s' on runtime '%s'", container->id, container->runtime->runtime_name);
@@ -448,15 +448,17 @@ error_attr:
 		LOG_ERR("Failed to destroy thread attributes: rc=%d", rc);
 	}
 
-error_mutex:
+error_status:
+	/* Only for a container that is not running, otherwise it could be removed while in use */
+
+	LOG_INF("Setting container '%s' status to ERROR", container->id);
+	container->status = OCRE_CONTAINER_STATUS_ERROR;
+
+unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
 	}
-
-error_status:
-	LOG_INF("Setting container '%s' status to ERROR", container->id);
-	container->status = OCRE_CONTAINER_STATUS_ERROR;
 
 	return -1;
 }
