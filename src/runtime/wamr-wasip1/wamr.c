@@ -48,6 +48,7 @@ struct wamr_context {
 	bool uses_shared_heap;
 	char **dir_map_list;
 	size_t dir_map_list_len;
+	bool killed; /* Protected by the semaphore */
 };
 
 /* Check if WAMR wrote the value returned by the main function at the address of argv. It only does this if the module
@@ -147,6 +148,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	instance_lock(context);
 	context->module_inst = module_inst;
+	context->killed = false;
 	instance_unlock(context);
 
 	/* Notify the starting waiter that we are ready
@@ -168,16 +170,11 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	/* Execute main function */
 
-	const char *exception = NULL;
-	bool success = wasm_application_execute_main(module_inst, 1, main_argv);
-	if (!success) {
-		LOG_WRN("Main function returned error in context %p exception: %s", context,
+	bool failed = !wasm_application_execute_main(module_inst, 1, main_argv);
+	if (failed) {
+		const char *exception = wasm_runtime_get_exception(module_inst);
+		LOG_ERR("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
-
-		exception = wasm_runtime_get_exception(module_inst);
-		if (exception) {
-			LOG_ERR("Container %p exception: %s", context, exception);
-		}
 	}
 
 	/* This also waits for the other threads of the container, which can still be using the resources below */
@@ -196,7 +193,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	LOG_INF("Context %p completed successfully", context);
 
-	if (success && main_returns_value(module_inst)) {
+	if (!failed && main_returns_value(module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
 	}
 
@@ -204,7 +201,14 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	instance_lock(context);
 	context->module_inst = NULL;
+	bool killed = context->killed;
 	instance_unlock(context);
+
+	/* There is no exit code if it was aborted by an exception. Being killed is also an exception. */
+
+	if (failed && !killed) {
+		exit_code = -1;
+	}
 
 	wasm_runtime_deinstantiate(module_inst);
 
@@ -550,6 +554,7 @@ static int instance_kill(void *runtime_context)
 
 	if (context->module_inst) {
 		wasm_runtime_terminate(context->module_inst);
+		context->killed = true;
 		ret = 0;
 	} else {
 		LOG_WRN("Context %p has no running instance", context);
