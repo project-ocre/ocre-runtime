@@ -349,7 +349,7 @@ int ocre_container_destroy(struct ocre_container *container)
 		return -1;
 	}
 
-	ocre_container_status_t status = ocre_container_status_locked(container);
+	ocre_container_status_t status = ocre_container_get_status(container);
 	if (status != OCRE_CONTAINER_STATUS_STOPPED && status != OCRE_CONTAINER_STATUS_CREATED &&
 	    status != OCRE_CONTAINER_STATUS_ERROR) {
 		LOG_ERR("Cannot remove container '%s' because it is in use", container->id);
