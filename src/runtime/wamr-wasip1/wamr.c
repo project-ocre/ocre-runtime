@@ -369,7 +369,11 @@ static void *instance_create(const char *container_id, const char *img_path, con
 	/* Add the mounts to the directory map list */
 
 	for (const char **mount = mounts; mount && *mount; mount++) {
-		/* Need to insert the extra ':' */
+		const char *colon = strchr(*mount, ':');
+		if (!colon) {
+			LOG_ERR("Invalid mount format: %s", *mount);
+			goto error;
+		}
 
 		new_dir_map_list = realloc(context->dir_map_list, (context->dir_map_list_len + 2) * sizeof(char *));
 		if (!new_dir_map_list) {
@@ -379,27 +383,18 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 		context->dir_map_list = new_dir_map_list;
 
+		/* Need the extra ':' */
+
 		context->dir_map_list[context->dir_map_list_len] = malloc(strlen(*mount) + 2);
 		if (!context->dir_map_list[context->dir_map_list_len]) {
 			LOG_ERR("Failed to allocate memory for dir_map_list[%zu]", context->dir_map_list_len);
 			goto error;
 		}
 
-		const char *src_colon = strchr(*mount, ':');
-		if (!src_colon) {
-			LOG_ERR("Invalid mount format: %s", *mount);
-			goto error;
-		}
+		/* A mount is <host>:<container>, but WAMR expects <container>::<host> */
 
-		strcpy(context->dir_map_list[context->dir_map_list_len], *mount);
-
-		char *dst_colon = strchr(context->dir_map_list[context->dir_map_list_len], ':');
-		if (!dst_colon) {
-			LOG_ERR("Invalid mount format: %s", *mount);
-			goto error;
-		}
-
-		sprintf(dst_colon + 1, ":%s", src_colon + 1);
+		sprintf(context->dir_map_list[context->dir_map_list_len], "%s::%.*s", colon + 1, (int)(colon - *mount),
+			*mount);
 
 		LOG_INF("Enabled mount: %s", context->dir_map_list[context->dir_map_list_len]);
 
