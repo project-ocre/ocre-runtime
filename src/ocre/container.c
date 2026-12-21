@@ -420,9 +420,14 @@ int ocre_container_start(struct ocre_container *container)
 		return -1;
 	}
 
-	rc = sem_wait(&container->sem_start);
+	/* The container is already running, so we cannot give up if a signal interrupts us */
+
+	do {
+		rc = sem_wait(&container->sem_start);
+	} while (rc && errno == EINTR);
+
 	if (rc) {
-		LOG_ERR("Failed to wait on start semaphore: rc=%d", rc);
+		LOG_ERR("Failed to wait on start semaphore: rc=%d, errno=%d", rc, errno);
 		return -1;
 	}
 
