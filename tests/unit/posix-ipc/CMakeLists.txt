@@ -16,7 +16,7 @@ project(OcreUnitTestPosixIPC LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 
-add_subdirectory(../../../src/samples/supervisor/posix/ipc OcreIpc)
+add_subdirectory(../../../src/ipc OcreIpc)
 
 add_library(Unity STATIC
     ../../Unity/src/unity.c

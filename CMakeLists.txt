@@ -37,6 +37,9 @@ add_subdirectory(src/platform/posix)
 # platform
 add_subdirectory(src/shell)
 
+# communication between Ocre processes
+add_subdirectory(src/ipc)
+
 # samples
 add_subdirectory(src/samples/mini/posix)
 add_subdirectory(src/samples/demo/posix)
