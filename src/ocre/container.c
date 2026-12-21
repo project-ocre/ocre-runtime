@@ -13,6 +13,8 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <uthash/utlist.h>
+
 #include <ocre/ocre.h>
 #include <ocre/platform/log.h>
 #include <ocre/runtime/vtable.h>
@@ -22,6 +24,15 @@
 #include "util/string_array.h"
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
+
+/* In the stack of the thread that waits, until the container exits. The container can be started again before that
+ * thread runs, so each one has its own copy of the exit code.
+ */
+struct waiter {
+	int exit_code;
+	bool exited;
+	struct waiter *next;
+};
 
 struct ocre_container {
 	char *id;
@@ -39,6 +50,7 @@ struct ocre_container {
 	char **argv;
 	char **envp;
 	int exit_code;
+	struct waiter *waiting; /* Threads in ocre_container_wait() */
 };
 
 struct container_thread_params {
@@ -71,6 +83,14 @@ static void *container_thread(void *arg)
 
 	container->status = OCRE_CONTAINER_STATUS_EXITED;
 	container->exit_code = result;
+
+	struct waiter *waiter;
+	LL_FOREACH(container->waiting, waiter)
+	{
+		waiter->exit_code = result;
+		waiter->exited = true;
+	}
+	container->waiting = NULL;
 
 	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
 
@@ -670,16 +690,27 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		return -1;
 	}
 
-	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_CREATED) {
+	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_CREATED ||
+	    container->status == OCRE_CONTAINER_STATUS_ERROR) {
 		ret = -1;
 		goto unlock_mutex;
 	}
 
-	if (container->status == OCRE_CONTAINER_STATUS_RUNNING) {
+	/* If it exits, somebody else could start it again before we get the mutex. So, the status is not enough. */
+
+	struct waiter waiter = {.exit_code = container->exit_code, .exited = true};
+
+	if (container->status == OCRE_CONTAINER_STATUS_RUNNING || container->status == OCRE_CONTAINER_STATUS_PAUSED) {
+		waiter.exited = false;
+		LL_PREPEND(container->waiting, &waiter);
+	}
+
+	while (!waiter.exited) {
 		LOG_INF("Container '%s' is running", container->id);
 		rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
 		if (rc) {
 			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
+			LL_DELETE(container->waiting, &waiter);
 			goto unlock_mutex;
 		}
 	}
@@ -694,11 +725,9 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 	ret = 0;
 
-	if (container->status == OCRE_CONTAINER_STATUS_STOPPED) {
-		LOG_INF("Container '%s' was stopped", container->id);
-		if (status) {
-			*status = container->exit_code;
-		}
+	LOG_INF("Container '%s' was stopped", container->id);
+	if (status) {
+		*status = waiter.exit_code;
 	}
 
 unlock_mutex:

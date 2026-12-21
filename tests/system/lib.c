@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -242,6 +243,82 @@ void test_ocre_container_start_interrupted(void)
 
 #endif /* __ZEPHYR__ */
 
+static void *fake_wait(void *arg)
+{
+	/* A negative number in case it fails, or if there is no exit status */
+
+	int status = -1;
+
+	if (ocre_container_wait(arg, &status)) {
+		status = -2;
+	}
+
+	return (void *)(intptr_t)status;
+}
+
+void test_ocre_container_wait_paused(void)
+{
+	pthread_t waiter;
+	void *status;
+	struct ocre_container *container = fake_setup();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	/* It should wait until the container is unpaused and exits */
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiter, NULL, fake_wait, container));
+	usleep(100000);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(waiter, &status));
+	TEST_ASSERT_EQUAL_INT(FAKE_EXIT_STATUS, (int)(intptr_t)status);
+
+	fake_teardown();
+}
+
+#ifndef __ZEPHYR__
+
+void test_ocre_container_wait_restarted(void)
+{
+	pthread_t waiters[4];
+	struct ocre_container *container = fake_setup();
+
+	/* All of them should get an exit status, even if somebody starts the container again right after it exits */
+
+	for (int i = 0; i < 100; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		for (int j = 0; j < 4; j++) {
+			TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiters[j], NULL, fake_wait, container));
+		}
+
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+		while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+		for (int j = 0; j < 4; j++) {
+			void *status;
+			TEST_ASSERT_EQUAL_INT(0, pthread_join(waiters[j], &status));
+			TEST_ASSERT_EQUAL_INT(FAKE_EXIT_STATUS, (int)(intptr_t)status);
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	}
+
+	fake_teardown();
+}
+
+#endif /* __ZEPHYR__ */
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -254,6 +331,8 @@ int main(void)
 	RUN_TEST(test_ocre_initialize_init_called);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_start_interrupted);
+	RUN_TEST(test_ocre_container_wait_restarted);
 #endif
+	RUN_TEST(test_ocre_container_wait_paused);
 	return UNITY_END();
 }
