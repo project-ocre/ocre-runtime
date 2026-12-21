@@ -37,6 +37,10 @@ int cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **a
 		}
 
 		const char *working_directory = ocre_context_get_working_directory(ctx);
+		if (!working_directory) {
+			fprintf(stderr, "Failed to get the working directory\n");
+			return -1;
+		}
 
 		char *image_path = malloc(strlen(working_directory) + strlen("/images") + strlen(argv[1]) + 2);
 		if (!image_path) {
