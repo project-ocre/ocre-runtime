@@ -183,13 +183,28 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 		}
 	}
 
-	environment = realloc(environment, sizeof(char *) * (environment_count + 1));
+	const char **terminated_environment = realloc(environment, sizeof(char *) * (environment_count + 1));
+	if (!terminated_environment) {
+		goto cleanup;
+	}
+
+	environment = terminated_environment;
 	environment[environment_count++] = NULL;
 
-	capabilities = realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
+	const char **terminated_capabilities = realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
+	if (!terminated_capabilities) {
+		goto cleanup;
+	}
+
+	capabilities = terminated_capabilities;
 	capabilities[capabilities_count++] = NULL;
 
-	mounts = realloc(mounts, sizeof(char *) * (mounts_count + 1));
+	const char **terminated_mounts = realloc(mounts, sizeof(char *) * (mounts_count + 1));
+	if (!terminated_mounts) {
+		goto cleanup;
+	}
+
+	mounts = terminated_mounts;
 	mounts[mounts_count++] = NULL;
 
 	if (optind >= argc) {
