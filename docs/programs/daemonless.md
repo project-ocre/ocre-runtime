@@ -74,4 +74,6 @@ The working directory cannot be in use by a daemon at the same time. The daemon 
 
 The standard input, output and error of a container that is not detached are the ones of the command that starts it. If this command is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the container starts, and removed with the container.
+A detached container has no input.
+
+The output of every container, detached or not, is also saved. Use `ocre logs` to see it, and `ocre logs -f` to follow it. Many programs only write their output in large blocks, unless they flush it. Then it arrives late, both here and in the logs.

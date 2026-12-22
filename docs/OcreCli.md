@@ -125,6 +125,22 @@ Usage: `ocre container wait CONTAINER`
 
 Returns the exit code of the container once it has finished executing.
 
+### `container logs`
+
+Shows the output of a container since it was last started.
+
+Usage: `ocre container logs [options] CONTAINER`
+
+Options:
+
+```
+  -f                       Follows the output until the container exits
+```
+
+The standard output and the standard error of the container are written to the ones of this command. Only the end of a large output is kept, up to about 1 MB.
+
+This command is not supported in Zephyr, where the output of the containers goes to the console.
+
 ### `container ps`
 
 Lists containers in the Ocre context.
@@ -203,6 +219,7 @@ The following shortcut commands are available for convenience:
 - `start` → `container start` - Start a container
 - `wait` → `container wait` - Wait for a container to exit
 - `kill` → `container kill` - Kill a container
+- `logs` → `container logs` - Show the output of a container
 - `rm` → `container rm` - Remove a container
 
 ### Image Shortcuts

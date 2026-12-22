@@ -28,7 +28,7 @@ target_sources(OcreDaemonless
 # The process of a container runs it with the code of the library. But backend.c has functions with the same names, which
 # are the ones for the user, so these two files use other names for them.
 set(OCRE_CONTAINER_FUNCTIONS
-    start get_status get_id get_image is_detached pause unpause stop kill wait
+    start get_status get_id get_image is_detached pause unpause stop kill wait logs
 )
 list(TRANSFORM OCRE_CONTAINER_FUNCTIONS REPLACE "(.+)" "ocre_container_\\1=process_container_\\1")
 
@@ -39,6 +39,7 @@ set_source_files_properties(process.c ../../ocre/container.c PROPERTIES
 target_link_libraries(OcreDaemonless
     PRIVATE
     OcreIpc
+    OcreOutput
     OcrePlatform
     OcreRuntimeWamr
     uthash

@@ -13,9 +13,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <uthash/utlist.h>
+
+#include "../../../ocre/util/rm_rf.h"
 
 #include "server.h"
 
@@ -45,6 +48,31 @@ static void reset_stdio(struct container *container)
 	}
 
 	close(null_fd);
+}
+
+/* Get the directory for the log of a container. It only exists if the container has a root filesystem or a log. */
+static char *get_directory(const struct server *server, const char *id)
+{
+	char *dir;
+
+	return asprintf(&dir, "%s/containers/%s", ocre_context_get_working_directory(server->context), id) < 0 ? NULL
+													       : dir;
+}
+
+/* The containers of the daemonless program are kept in the same place */
+static bool is_other_container(const char *dir)
+{
+	char *config;
+
+	if (asprintf(&config, "%s/config", dir) < 0) {
+		return true;
+	}
+
+	bool exists = !access(config, F_OK);
+
+	free(config);
+
+	return exists;
 }
 
 struct container *container_create(struct server *server, const struct ocre_ipc_request *request)
@@ -90,11 +118,20 @@ struct container *container_create(struct server *server, const struct ocre_ipc_
 		goto error;
 	}
 
+	container->dir = get_directory(server, ocre_container_get_id(container->handle));
+	if (!container->dir || is_other_container(container->dir)) {
+		fprintf(stderr, "The directory of container '%s' is already in use\n",
+			ocre_container_get_id(container->handle));
+		ocre_context_remove_container(server->context, container->handle);
+		goto error;
+	}
+
 	LL_APPEND(server->containers, container);
 
 	return container;
 
 error:
+	free(container->dir);
 	close_stdio(container);
 	free(container);
 
@@ -137,6 +174,49 @@ static void report(struct container *container, bool exited, int start_result, i
 	}
 }
 
+/* Wait until all the output of the container is copied */
+static void finish_output(struct container *container)
+{
+	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+	/* These are the only copies of the pipes, so this tells that there is nothing else. If this fails, close them,
+	 * as it is worse to wait forever.
+	 */
+
+	for (int i = STDOUT_FILENO; i <= STDERR_FILENO; i++) {
+		if (null_fd < 0 || dup3(null_fd, container->stdio[i], O_CLOEXEC) < 0) {
+			perror("Failed to close the output of the container");
+			close(container->stdio[i]);
+		}
+	}
+
+	if (null_fd >= 0) {
+		close(null_fd);
+	}
+
+	ocre_output_wait(container->output);
+
+	pthread_mutex_lock(&container->server->mutex);
+
+	struct ocre_output *output = container->output;
+	container->output = NULL;
+
+	pthread_mutex_unlock(&container->server->mutex);
+
+	ocre_output_free(output);
+}
+
+void container_abandon_output(struct container *container)
+{
+	pthread_mutex_lock(&container->server->mutex);
+
+	if (container->output) {
+		ocre_output_do_not_wait(container->output);
+	}
+
+	pthread_mutex_unlock(&container->server->mutex);
+}
+
 static void *monitor_thread(void *arg)
 {
 	struct container *container = arg;
@@ -162,6 +242,8 @@ static void *monitor_thread(void *arg)
 		} while (ocre_container_get_status(container->handle) == OCRE_CONTAINER_STATUS_RUNNING);
 	}
 
+	finish_output(container);
+
 	report(container, true, start_result, exit_status);
 
 	return NULL;
@@ -169,29 +251,59 @@ static void *monitor_thread(void *arg)
 
 static int set_stdio(struct container *container, const int *fds, const bool *explicit_stdio)
 {
+	int targets[2];
+	int pipes[2];
+	int ret = 0;
 	bool detached = ocre_container_is_detached(container->handle);
 
-	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		int fd = fds[i];
+	/* A detached container should not hold the terminal or the pipes of the client that started it. So, unless told
+	 * otherwise, it has no input, and its output only goes to the log.
+	 */
 
-		/* A detached container should not hold the terminal or the pipes of the client that started it. So,
-		 * unless told otherwise, its output goes to the output of the daemon, and it has no input.
-		 */
+	if ((!detached || explicit_stdio[STDIN_FILENO]) &&
+	    dup3(fds[STDIN_FILENO], container->stdio[STDIN_FILENO], O_CLOEXEC) < 0) {
+		perror("dup3");
+		return -1;
+	}
 
-		if (detached && !explicit_stdio[i]) {
-			if (i == STDIN_FILENO) {
-				continue;
-			}
-			fd = i;
+	/* What was explicitly set is used directly */
+
+	for (int i = 0; i < 2; i++) {
+		int stream = STDOUT_FILENO + i;
+
+		targets[i] = explicit_stdio[stream] ? OCRE_OUTPUT_IGNORED
+			     : detached		    ? OCRE_OUTPUT_LOG_ONLY
+						    : fds[stream];
+	}
+
+	if (mkdir(container->dir, 0755) && errno != EEXIST) {
+		fprintf(stderr, "Failed to create '%s': %s\n", container->dir, strerror(errno));
+		return -1;
+	}
+
+	container->output = ocre_output_start(container->dir, targets, pipes, -1);
+	if (!container->output) {
+		return -1;
+	}
+
+	for (int i = 0; i < 2; i++) {
+		int stream = STDOUT_FILENO + i;
+
+		if (dup3(pipes[i] < 0 ? fds[stream] : pipes[i], container->stdio[stream], O_CLOEXEC) < 0) {
+			perror("dup3");
+			ret = -1;
 		}
 
-		if (dup3(fd, container->stdio[i], O_CLOEXEC) < 0) {
-			perror("dup3");
-			return -1;
+		if (pipes[i] >= 0) {
+			close(pipes[i]);
 		}
 	}
 
-	return 0;
+	if (ret) {
+		finish_output(container);
+	}
+
+	return ret;
 }
 
 int container_start(struct server *server, struct container *container, const int *fds, const bool *explicit_stdio)
@@ -216,6 +328,7 @@ int container_start(struct server *server, struct container *container, const in
 	int rc = pthread_create(&container->monitor, NULL, monitor_thread, container);
 	if (rc) {
 		fprintf(stderr, "Failed to create thread: %s\n", strerror(rc));
+		finish_output(container);
 		reset_stdio(container);
 		return -1;
 	}
@@ -239,7 +352,14 @@ int container_remove(struct server *server, struct container *container)
 
 	LL_DELETE(server->containers, container);
 
+	/* The library only removes it if there is a root filesystem */
+
+	if (!access(container->dir, F_OK) && rm_rf(container->dir)) {
+		fprintf(stderr, "Failed to remove '%s'\n", container->dir);
+	}
+
 	close_stdio(container);
+	free(container->dir);
 	free(container);
 
 	return 0;
@@ -324,6 +444,7 @@ bool containers_kill_pending(struct server *server)
 		 */
 
 		ocre_container_kill(container->handle);
+		container_abandon_output(container);
 		pending = true;
 	}
 

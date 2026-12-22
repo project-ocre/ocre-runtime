@@ -33,6 +33,8 @@ struct process_params {
 	const char *volumes_dir;  /**< Directory of the named volumes */
 	const char *control_path; /**< Path of the control socket */
 	const struct ocre_ipc_request *config;
+	bool keep_stdout; /**< Keep the standard output in the log */
+	bool keep_stderr; /**< Keep the standard error in the log */
 };
 
 /**

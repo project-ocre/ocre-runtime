@@ -28,6 +28,7 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/output.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/lock.h>
 
@@ -793,28 +794,11 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 static int open_stream(const struct ocre_container *container, bool detached, int stream)
 {
 	/* A detached container should not hold the terminal or the pipes of who started it. So, unless told otherwise,
-	 * its output goes to a file, and it has no input.
+	 * it has no input, and its output only goes to the log.
 	 */
 
 	if (detached && container->stdio[stream] == stream) {
-		if (stream == STDIN_FILENO) {
-			return open("/dev/null", O_RDONLY | O_CLOEXEC);
-		}
-
-		char *path = state_path(container->dir, STATE_LOG_FILE);
-		if (!path) {
-			return -1;
-		}
-
-		/* Both streams use the same file, so they must always append. The first one removes the old contents.
-		 */
-
-		int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (stream == STDOUT_FILENO ? O_TRUNC : 0),
-			      0600);
-
-		free(path);
-
-		return fd;
+		return open("/dev/null", O_RDWR | O_CLOEXEC);
 	}
 
 	int fd = fcntl(container->stdio[stream], F_DUPFD_CLOEXEC, 0);
@@ -995,6 +979,11 @@ static int start_process(const struct ocre_container *container, int lock, const
 			.volumes_dir = container->context->volumes_dir,
 			.control_path = control_path,
 			.config = config,
+
+			/* The user wants the output to go directly to the file descriptors that were explicitly set */
+
+			.keep_stdout = container->stdio[STDOUT_FILENO] == STDOUT_FILENO,
+			.keep_stderr = container->stdio[STDERR_FILENO] == STDERR_FILENO,
 		};
 
 		/* This end belongs to the parent, so we know when it exits */
@@ -1294,4 +1283,18 @@ finish:
 	close(lock);
 
 	return ret;
+}
+
+static bool is_running(void *arg)
+{
+	return ocre_container_get_status(arg) == OCRE_CONTAINER_STATUS_RUNNING;
+}
+
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	if (!container || !container_exists(container->context, container->id, NULL)) {
+		return -1;
+	}
+
+	return ocre_output_print(container->dir, follow, stdout_fd, stderr_fd, is_running, container);
 }

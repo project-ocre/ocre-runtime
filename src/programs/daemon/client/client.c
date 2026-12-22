@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _GNU_SOURCE
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -16,6 +18,7 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/output.h>
 #include <ocre/ipc/transport.h>
 
 /*
@@ -538,6 +541,40 @@ int ocre_container_stop(struct ocre_container *container)
 int ocre_container_kill(struct ocre_container *container)
 {
 	return container ? call_simple(container->context, OCRE_IPC_CONTAINER_KILL, container, -1) : -1;
+}
+
+static bool is_running(void *arg)
+{
+	struct ocre_container *container = arg;
+
+	/* It could be gone, if it is automatically removed. This is not an error. */
+
+	return ocre_context_get_container_by_id(container->context, container->id) &&
+	       ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING;
+}
+
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	char *dir;
+
+	if (!container || !ocre_context_get_container_by_id(container->context, container->id)) {
+		return -1;
+	}
+
+	/* The client is always in the same host as the daemon, so it can read the log by itself. Then a slow client
+	 * does not disturb the daemon.
+	 */
+
+	const char *workdir = ocre_context_get_working_directory(container->context);
+	if (!workdir || asprintf(&dir, "%s/containers/%s", workdir, container->id) < 0) {
+		return -1;
+	}
+
+	int rc = ocre_output_print(dir, follow, stdout_fd, stderr_fd, is_running, container);
+
+	free(dir);
+
+	return rc;
 }
 
 int ocre_container_wait(struct ocre_container *container, int *status)

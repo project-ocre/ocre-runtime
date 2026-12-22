@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include <ocre/ocre.h>
+#include <ocre/output.h>
 #include <ocre/ipc/protocol.h>
 
 /*
@@ -78,6 +79,11 @@ struct container {
 
 	/** Reported by the monitor thread. Protected by the server mutex. */
 	struct container_event event;
+
+	char *dir; /**< Directory of the log */
+
+	/** Copies the output to the log. NULL if not running. Protected by the server mutex. */
+	struct ocre_output *output;
 
 	struct container *next;
 };
@@ -160,6 +166,11 @@ struct container *container_find(struct server *server, const char *id);
  * @return 0 if the container is starting, negative on failure
  */
 int container_start(struct server *server, struct container *container, const int *fds, const bool *explicit_stdio);
+
+/**
+ * @brief Do not wait anymore for who receives the output of a container that should exit
+ */
+void container_abandon_output(struct container *container);
 
 /**
  * @brief Remove a container that is not running

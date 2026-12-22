@@ -1,0 +1,26 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+cmake_minimum_required(VERSION 3.20.0)
+
+set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads)
+
+add_library(OcreOutput STATIC)
+
+target_sources(OcreOutput
+    PRIVATE
+    output.c
+)
+
+target_include_directories(OcreOutput
+    PUBLIC
+    include
+)
+
+target_link_libraries(OcreOutput
+    PRIVATE
+    Threads::Threads
+)

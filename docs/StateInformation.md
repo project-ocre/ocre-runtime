@@ -42,6 +42,8 @@ This is used to provide a non-volatile storage to the container. It gets removed
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
 
+On Linux, the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs also have the output of the container since it was last started here, in the `log` and `log.old` files. It is not plain text: use `ocre logs` to read it. So, in these programs, the subdirectory can exist even without the `filesystem` capability.
+
 What is left here by a process that did not exit cleanly is removed when a new context is created.
 
 #### Daemonless on Linux
@@ -52,7 +54,6 @@ In the [daemonless](programs/daemonless.md) program on Linux, there is a subdire
 - `state`: Status, PID of the process that runs the container, and exit code.
 - `lock`: Locked for as long as the container runs. It has a copy of the state.
 - `ctl`: Control socket, only while the container runs. The `ocre` command uses it to kill the container, for example.
-- `log`: Output of a detached container since it was last started.
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.

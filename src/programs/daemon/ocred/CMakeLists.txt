@@ -21,6 +21,7 @@ target_link_libraries(ocred
     PRIVATE
     OcreCore
     OcreIpc
+    OcreOutput
     uthash
     Threads::Threads
 )

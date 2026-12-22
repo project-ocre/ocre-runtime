@@ -180,6 +180,9 @@ static void handle_container_request(struct server *server, struct client *clien
 			break;
 		case OCRE_IPC_CONTAINER_KILL:
 			result = ocre_container_kill(container->handle);
+			if (!result) {
+				container_abandon_output(container);
+			}
 			break;
 		default:
 			server_respond_result(server, client, request->command, OCRE_IPC_ERROR_COMMAND, 0);

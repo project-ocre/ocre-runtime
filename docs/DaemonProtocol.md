@@ -73,6 +73,8 @@ All the parameters of the command are mandatory, and there cannot be any other.
 
 The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`.
 
+There is no command for the logs. The client reads them from the working directory. Check [state information](StateInformation.md).
+
 ### Create container
 
 | Parameter    | Type                   | Description                                        |
@@ -98,9 +100,9 @@ What the daemon does with each file descriptor:
 
 | Boolean | Container    | Input          | Output and error                                        |
 | ------- | ------------ | -------------- | ------------------------------------------------------- |
-| true    | any          | Used directly  | Used directly                                           |
-| false   | not detached | Used directly  | Used directly                                           |
-| false   | detached     | Ignored        | Ignored. The output goes to the output of the daemon    |
+| true    | any          | Used directly  | Used directly. Not in the log                           |
+| false   | not detached | Used directly  | The daemon copies the output to it and to the log       |
+| false   | detached     | Ignored        | Ignored. The output only goes to the log                |
 
 When the response is sent depends on the container:
 

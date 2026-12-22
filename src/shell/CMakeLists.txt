@@ -19,6 +19,7 @@ target_sources(OcreShell
     container.c
     container/create.c
     container/kill.c
+    container/logs.c
     container/pause.c
     container/ps.c
     container/rm.c

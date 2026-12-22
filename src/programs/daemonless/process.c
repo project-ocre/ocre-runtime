@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -23,6 +24,7 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/output.h>
 #include <ocre/platform/log.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
@@ -55,8 +57,12 @@ struct process {
 	const char *id;
 	struct ocre_container *container;
 	int exit_event;
+	bool exited;
 	int exit_code;
 	int64_t kill_deadline;
+	struct ocre_output *output;
+	int output_event;
+	int targets[2]; /* The original standard output and error, while there are pipes in their place */
 	struct client client;
 };
 
@@ -97,7 +103,7 @@ static struct ocre_container *create(const struct process_params *params)
 		return NULL;
 	}
 
-	/* The standard error is the one of the container, so only use it for errors */
+	/* The standard error is also the one of the container, so only use it for errors */
 
 	__ocre_log_level = 1;
 
@@ -193,7 +199,11 @@ static int kill_container(struct process *process)
 		process->kill_deadline = now_ms() + KILL_TIMEOUT_MS;
 	}
 
-	return ocre_container_kill(process->container);
+	/* The user does not want to wait for a slow reader anymore */
+
+	ocre_output_do_not_wait(process->output);
+
+	return process->exited ? 0 : ocre_container_kill(process->container);
 }
 
 /* Returns the result. If the runtime cannot do it, the message says so to who has asked for it. */
@@ -293,11 +303,13 @@ static void handle_client(struct process *process)
 	close_client(client);
 }
 
-/* Returns zero when the container exits, or negative if it does not exit after it is killed */
-static int run(struct process *process, int signals, int parent)
+/* Serve the control socket until something happens.
+ * Returns zero after the event, or negative if it does not happen after the container is killed.
+ */
+static int run_until(int event, struct process *process, int signals, int parent)
 {
 	enum {
-		EXIT_EVENT,
+		EVENT,
 		SIGNALS,
 		PARENT,
 		CONTROL,
@@ -308,7 +320,7 @@ static int run(struct process *process, int signals, int parent)
 	int64_t next_kill = NO_DEADLINE;
 
 	struct pollfd fds[COUNT] = {
-		[EXIT_EVENT] = {.fd = process->exit_event, .events = POLLIN},
+		[EVENT] = {.fd = event, .events = POLLIN},
 		[SIGNALS] = {.fd = signals, .events = POLLIN},
 		[PARENT] = {.fd = parent}, /* Only the hang up. Ignored if negative. */
 		[CONTROL] = {.events = POLLIN},
@@ -336,7 +348,7 @@ static int run(struct process *process, int signals, int parent)
 		}
 
 		if (rc > 0) {
-			if (fds[EXIT_EVENT].revents) {
+			if (fds[EVENT].revents) {
 				return 0;
 			}
 
@@ -380,6 +392,67 @@ static int run(struct process *process, int signals, int parent)
 			next_kill = now + KILL_RETRY_INTERVAL_MS;
 		}
 	}
+}
+
+/* From now on, what we and the container write goes to the log */
+static int start_output(struct process *process, const struct process_params *params)
+{
+	const bool keep[2] = {params->keep_stdout, params->keep_stderr};
+	int targets[2];
+	int pipes[2];
+
+	for (int i = 0; i < 2; i++) {
+		int fd = STDOUT_FILENO + i;
+
+		process->targets[i] = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+		if (!keep[i]) {
+			targets[i] = OCRE_OUTPUT_IGNORED;
+		} else {
+			targets[i] = params->config->detached ? OCRE_OUTPUT_LOG_ONLY : fd;
+		}
+	}
+
+	process->output = ocre_output_start(params->container_dir, targets, pipes, process->output_event);
+	if (!process->output) {
+		return -1;
+	}
+
+	for (int i = 0; i < 2; i++) {
+		if (pipes[i] >= 0) {
+			dup2(pipes[i], STDOUT_FILENO + i);
+			close(pipes[i]);
+		}
+	}
+
+	return 0;
+}
+
+/* Wait until everything that was written is in the log and, unless we are interrupted, was received by the user */
+static int finish_output(struct process *process, int signals, int parent)
+{
+	if (!process->output) {
+		return 0;
+	}
+
+	/* This closes the last copies of the pipes */
+
+	for (int i = 0; i < 2; i++) {
+		dup2(process->targets[i], STDOUT_FILENO + i);
+		close(process->targets[i]);
+	}
+
+	process->exited = true;
+	process->kill_deadline = NO_DEADLINE;
+
+	if (run_until(process->output_event, process, signals, parent)) {
+		return -1;
+	}
+
+	ocre_output_wait(process->output);
+	ocre_output_free(process->output);
+	process->output = NULL;
+
+	return 0;
 }
 
 static void tell_parent(int result)
@@ -435,6 +508,7 @@ int process_run(const struct process_params *params)
 	struct process process = {
 		.id = params->id,
 		.exit_event = eventfd(0, EFD_CLOEXEC),
+		.output_event = eventfd(0, EFD_CLOEXEC),
 		.kill_deadline = NO_DEADLINE,
 		.client = {.fd = -1},
 	};
@@ -446,8 +520,12 @@ int process_run(const struct process_params *params)
 
 	signals = signalfd(-1, &mask, SFD_CLOEXEC);
 
-	if (process.exit_event < 0 || signals < 0) {
+	if (process.exit_event < 0 || process.output_event < 0 || signals < 0) {
 		perror("Failed to prepare the process of the container");
+		goto error;
+	}
+
+	if (start_output(&process, params)) {
 		goto error;
 	}
 
@@ -484,7 +562,13 @@ int process_run(const struct process_params *params)
 		close(PROCESS_PARENT_FD);
 	}
 
-	rc = run(&process, signals, detached ? -1 : PROCESS_PARENT_FD);
+	int parent = detached ? -1 : PROCESS_PARENT_FD;
+
+	rc = run_until(process.exit_event, &process, signals, parent);
+	if (!rc) {
+		pthread_join(thread, NULL);
+		rc = finish_output(&process, signals, parent);
+	}
 
 	close_client(&process.client);
 
@@ -496,12 +580,11 @@ int process_run(const struct process_params *params)
 		_exit(1);
 	}
 
-	pthread_join(thread, NULL);
-
 	ret = finish(params, process.exit_code);
 
 	destroy(process.container);
 	close(signals);
+	close(process.output_event);
 	close(process.exit_event);
 
 	return ret;
@@ -510,6 +593,9 @@ error_destroy:
 	destroy(process.container);
 
 error:
+	finish_output(&process, signals, PROCESS_PARENT_FD);
+	close_client(&process.client);
+
 	/* The parent restores the state */
 
 	tell_parent(-1);

@@ -183,6 +183,13 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 	return change("wait", container);
 }
 
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	record("logs(%s follow=%d fds=%d,%d) ", container->id, follow, stdout_fd, stderr_fd);
+
+	return fake.result;
+}
+
 ocre_container_status_t ocre_container_get_status(struct ocre_container *container)
 {
 	return container->status;

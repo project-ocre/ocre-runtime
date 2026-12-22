@@ -40,6 +40,9 @@ add_subdirectory(src/shell)
 # communication between Ocre processes
 add_subdirectory(src/ipc)
 
+# output and logs of the containers
+add_subdirectory(src/output)
+
 # samples
 add_subdirectory(src/samples/mini/posix)
 add_subdirectory(src/samples/demo/posix)

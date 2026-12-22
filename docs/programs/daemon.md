@@ -85,7 +85,9 @@ echo hello | ./src/programs/daemon/ocre run cat.wasm > output.txt
 
 If this client is interrupted, for example with Ctrl-C, the container is killed.
 
-The output of a detached container goes to the output of the daemon, and it has no input.
+A detached container has no input.
+
+The daemon also saves the output of every container, detached or not. Use `ocre_cli logs` to see it, and `ocre_cli logs -f` to follow it. Many programs only write their output in large blocks, unless they flush it. Then it arrives late, both here and in the logs.
 
 ## Client library
 
@@ -94,7 +96,8 @@ The client is built with the `OcreClient` library, which implements the same API
 - `ocre_initialize()` ignores the custom runtimes, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
 - `ocre_destroy_context()` does not remove the containers. They are kept in the daemon until they are removed or the daemon exits.
 - `ocre_context_create_container()` can automatically remove detached containers. The pointer to a container that was removed can still be used, but all the operations on it fail.
-- `ocre_context_create_container()` accepts file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
+- `ocre_context_create_container()` accepts file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers, and what is written to them is not in the logs.
+- `ocre_container_logs()` reads the logs from the working directory of the daemon, so the client needs to have access to it.
 
 ## Protocol
 

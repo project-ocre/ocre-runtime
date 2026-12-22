@@ -21,6 +21,7 @@
 #include "volume.h"
 #include "container.h"
 #include "container/kill.h"
+#include "container/logs.h"
 #include "container/pause.h"
 #include "container/ps.h"
 #include "container/rm.h"
@@ -61,6 +62,7 @@ static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, ch
 	fprintf(stderr, "  start     container start\n");
 	// fprintf(stderr, "  stop      container stop\n");
 	fprintf(stderr, "  wait      container wait\n");
+	fprintf(stderr, "  logs      container logs\n");
 	fprintf(stderr, "  kill      container kill\n");
 	// fprintf(stderr, "  pause     container pause\n");
 	// fprintf(stderr, "  unpause   container unpause\n");
@@ -85,6 +87,7 @@ static const struct ocre_command commands[] = {
 	{"stop", cmd_container_stop},
 	{"kill", cmd_container_kill},
 	{"wait", cmd_container_wait},
+	{"logs", cmd_container_logs},
 	{"pause", cmd_container_pause},
 	{"unpause", cmd_container_unpause},
 	{"rm", cmd_container_rm},

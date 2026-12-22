@@ -26,7 +26,7 @@
  *             It has a copy of the state for who waits for the container, because it could be removed as soon as
  *             it exits.
  *   ctl       Control socket of a running container. It uses the IPC protocol, and is served by its process.
- *   log       Output of a detached container, since it was last started
+ *   log       Output of the container since it was last started. Check ocre/output.h.
  *   rootfs/   Root filesystem of the container. Only with the "filesystem" capability.
  *
  * The names starting with '.' are not containers. They are directories being created or removed.
@@ -38,7 +38,6 @@
 #define STATE_CONFIG_FILE  "config"
 #define STATE_FILE	   "state"
 #define STATE_LOCK_FILE	   "lock"
-#define STATE_LOG_FILE	   "log"
 #define STATE_CONTROL_FILE "ctl"
 #define STATE_ROOTFS_DIR   "rootfs"
 

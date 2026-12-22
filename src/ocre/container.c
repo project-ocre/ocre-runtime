@@ -870,3 +870,19 @@ bool ocre_container_is_detached(struct ocre_container *container)
 
 	return container->detached;
 }
+
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	(void)follow;
+	(void)stdout_fd;
+	(void)stderr_fd;
+
+	if (!container) {
+		LOG_ERR("Invalid container");
+		return -1;
+	}
+
+	LOG_ERR("Container '%s' does not support logs", container->id);
+
+	return -1;
+}
