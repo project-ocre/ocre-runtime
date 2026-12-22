@@ -527,6 +527,30 @@ static void test_remove_from_another_context_fails(void)
 	ASSERT_STATUS(CREATED, container);
 }
 
+static void test_destroy_with_container_that_cannot_resume(void)
+{
+	tmp_mkdir("other");
+	struct ocre_context *other = ocre_create_context(tmp_path("other"));
+	TEST_ASSERT_NOT_NULL(other);
+
+	struct ocre_container *container =
+		ocre_context_create_container(other, "image.wasm", NULL, "c", true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	/* It must not wait forever for the container */
+
+	fake.unpause_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_destroy_context(other));
+	ASSERT_STATUS(PAUSED, container);
+
+	/* The context is still valid */
+
+	fake.unpause_result = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+}
+
 /* The files stay there until the container is removed, also if it is started again */
 static void test_filesystem_lifetime(void)
 {
@@ -645,6 +669,7 @@ int main(void)
 	RUN_TEST(test_remove_exited);
 	RUN_TEST(test_remove_running_or_paused_fails);
 	RUN_TEST(test_remove_from_another_context_fails);
+	RUN_TEST(test_destroy_with_container_that_cannot_resume);
 	RUN_TEST(test_filesystem_lifetime);
 	RUN_TEST(test_remove_if_the_files_are_gone);
 	RUN_TEST(test_concurrent_create_same_id);
