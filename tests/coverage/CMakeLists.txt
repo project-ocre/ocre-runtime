@@ -71,6 +71,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     posix-ipc/test_protocol
     posix-ipc/test_transport
     posix-ipc/test_pid_file
+    posix-output/test_output
 )
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
