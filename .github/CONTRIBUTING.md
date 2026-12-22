@@ -88,6 +88,8 @@ We do our best to process them quickly. When creating your PR, please tag releva
 maintainers from our [CODEOWNERS](https://github.com/project-ocre/ocre-runtime/blob/main/.github/CODEOWNERS) file.
 If your pull request is not accepted on the first try, don't get discouraged!
 
+To choose which tests to run before a pull request, check [Tests](../docs/tests/README.md).
+
 ### Commit Messages
 
 Each commit message includes a subject and a body, separated by an empty line.
