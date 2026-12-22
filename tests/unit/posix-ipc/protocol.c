@@ -13,6 +13,8 @@
 
 #include <ocre/ipc/protocol.h>
 
+#include "fail_alloc.h"
+
 static uint8_t *frame;
 static size_t frame_len;
 static struct ocre_ipc_request request;
@@ -237,6 +239,44 @@ void test_request_create_full(void)
 	assert_equal_strings(in.mounts, request.mounts);
 }
 
+/* Fail each of the allocations until there is nothing else to fail. The sanitizer checks that nothing is leaked. */
+void test_request_without_memory(void)
+{
+	const struct ocre_ipc_request in = {
+		.command = OCRE_IPC_CREATE_CONTAINER,
+		.id = "id",
+		.image = "image.wasm",
+		.argv = (char *[]){"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", NULL},
+		.envp = (char *[]){"A=B", NULL},
+	};
+	size_t offset, len;
+	int n;
+
+	fail_alloc_start(1);
+	enum ocre_ipc_error error = ocre_ipc_request_encode(&in, &frame, &frame_len);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NO_MEMORY, error);
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
+	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
+
+	for (n = 1;; n++) {
+		fail_alloc_start(n);
+		error = ocre_ipc_request_decode(frame + offset, len, &request);
+
+		if (!fail_alloc_stop()) {
+			break;
+		}
+
+		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NO_MEMORY, error);
+		ocre_ipc_request_clear(&request);
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(10, n);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, error);
+	assert_equal_strings(in.argv, request.argv);
+}
+
 void test_request_get_containers(void)
 {
 	const struct ocre_ipc_request in = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = 12345};
@@ -424,6 +464,7 @@ int main(void)
 	RUN_TEST(test_request_id_commands);
 	RUN_TEST(test_request_create_minimal);
 	RUN_TEST(test_request_create_full);
+	RUN_TEST(test_request_without_memory);
 	RUN_TEST(test_request_get_containers);
 	RUN_TEST(test_request_start);
 	RUN_TEST(test_request_size_limit);
