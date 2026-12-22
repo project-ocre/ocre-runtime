@@ -17,7 +17,7 @@
 
 #define LOCK_FILE "/.lock"
 
-int ocre_platform_lock_directory(const char *path)
+int ocre_platform_lock_directory(const char *path, bool shared)
 {
 	int fd;
 	int saved_errno;
@@ -41,7 +41,7 @@ int ocre_platform_lock_directory(const char *path)
 	/* flock() locks belong to the open file, so a second open of the same directory conflicts, even in this process
 	 */
 
-	if (flock(fd, LOCK_EX | LOCK_NB)) {
+	if (flock(fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB)) {
 		saved_errno = errno == EWOULDBLOCK ? EBUSY : errno;
 		close(fd);
 		errno = saved_errno;

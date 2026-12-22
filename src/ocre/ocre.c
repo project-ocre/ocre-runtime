@@ -23,6 +23,7 @@
 #include <ocre/runtime/wamr/wasip1.h>
 
 #include "context.h"
+#include "ocre.h"
 #include "util/rm_rf.h"
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
@@ -122,6 +123,33 @@ finish:
 }
 
 #if CONFIG_OCRE_FILESYSTEM
+/* The daemonless program on Linux saves the settings of its containers, so they stay in the context until the user
+ * removes them. Anything else is left from a process that did not exit cleanly.
+ */
+static bool is_saved_container(const char *name, const char *path)
+{
+	struct stat st;
+	char *config_path;
+	bool ret;
+
+	if (name[0] == '.') {
+		return false;
+	}
+
+	config_path = malloc(strlen(path) + strlen("/" OCRE_CONTAINER_CONFIG_FILE) + 1);
+	if (!config_path) {
+		return true;
+	}
+
+	sprintf(config_path, "%s/" OCRE_CONTAINER_CONFIG_FILE, path);
+
+	ret = !stat(config_path, &st);
+
+	free(config_path);
+
+	return ret;
+}
+
 static int delete_container_workdirs(const char *working_directory)
 {
 	int ret = -1;
@@ -156,6 +184,11 @@ static int delete_container_workdirs(const char *working_directory)
 		strcpy(container_workdir_path, containers_path);
 		strcat(container_workdir_path, "/");
 		strcat(container_workdir_path, dir->d_name);
+
+		if (is_saved_container(dir->d_name, container_workdir_path)) {
+			free(container_workdir_path);
+			continue;
+		}
 
 		if (ocre_util_rm_rf(container_workdir_path)) {
 			fprintf(stderr, "Failed to remove container workdir '%s'\n", container_workdir_path);
@@ -258,7 +291,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	/* Another process could be running containers from this directory: do not touch them */
 
-	add->lock = ocre_platform_lock_directory(add->working_directory);
+	add->lock = ocre_platform_lock_directory(add->working_directory, false);
 	if (add->lock < 0) {
 		if (errno == EBUSY) {
 			LOG_ERR("Working directory '%s' is in use by another process", add->working_directory);
