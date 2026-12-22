@@ -32,6 +32,10 @@
 
 #include "daemon.h"
 
+#include "../apps/image.h"
+#include "../apps/sleep_wasm.h"
+#include "../memory.h"
+
 /* Tests for the daemon and the client command line, that do not make sense for the Ocre Library */
 
 #define POLL_INTERVAL_US 20000
@@ -717,6 +721,41 @@ void test_no_leaked_fds(void)
 
 	TEST_ASSERT_LESS_OR_EQUAL_INT(before, after);
 }
+
+#ifndef OCRE_TEST_SANITIZER
+/* Each container adds less than 0.4 MB, and more than 8 MB if its stack has the default size of the system */
+void test_memory_of_containers(void)
+{
+	struct ocre_container *containers[8];
+	const int count = sizeof(containers) / sizeof(containers[0]);
+
+	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
+
+	for (int i = 0; i < count; i++) {
+		containers[i] =
+			ocre_context_create_container(context, "sleep.wasm", NULL, NULL, true, NULL, -1, -1, -1);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+	}
+
+	int before = anonymous_memory_kb(daemon_pid);
+
+	for (int i = 0; i < count; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+	}
+
+	int after = anonymous_memory_kb(daemon_pid);
+
+	for (int i = 0; i < count; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i], NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+	}
+
+	remove_image(context, "sleep.wasm");
+
+	TEST_ASSERT_LESS_THAN_INT(count * 1024, after - before);
+}
+#endif
 
 /* Arguments and standard streams */
 
@@ -1471,6 +1510,9 @@ int main(void)
 	RUN_TEST(test_remove_from_another_context);
 	RUN_TEST(test_container_replaced_by_another_client);
 	RUN_TEST(test_no_leaked_fds);
+#ifndef OCRE_TEST_SANITIZER
+	RUN_TEST(test_memory_of_containers);
+#endif
 	RUN_TEST(test_arguments);
 	RUN_TEST(test_large_arguments);
 	RUN_TEST(test_too_large_arguments);

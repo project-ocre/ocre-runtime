@@ -11,6 +11,8 @@
 #include <pthread.h>
 #include <sched.h>
 
+#include <unistd.h>
+
 #include "ocre_fixture.h"
 
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg);
@@ -18,7 +20,8 @@ int __real_pthread_join(pthread_t thread, void **result);
 int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
 
 static bool pthread_create_fails = false;
-static int threads = 0; /**< Created and not joined yet */
+static int threads = 0;	      /**< Created and not joined yet */
+static size_t stack_size = 0; /**< Of the last thread that was created with attributes */
 static __thread int spurious_wakeups = 0;
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg)
@@ -28,6 +31,10 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 	}
 
 	__atomic_add_fetch(&threads, 1, __ATOMIC_SEQ_CST);
+
+	if (attr) {
+		pthread_attr_getstacksize(attr, &stack_size);
+	}
 
 	return __real_pthread_create(thread, attr, func, arg);
 }
@@ -56,6 +63,7 @@ void setUp(void)
 	pthread_create_fails = false;
 	spurious_wakeups = 0;
 	threads = 0;
+	stack_size = 0;
 	ocre_fixture_set_up();
 }
 
@@ -111,6 +119,16 @@ static void test_start_detached(void)
 	ASSERT_EXIT_CODE(3, container);
 	ASSERT_STATUS(STOPPED, container);
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
+}
+
+/* The runtime uses all of the stack, so the default of the system would be a waste */
+static void test_start_limits_the_stack(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	TEST_ASSERT_EQUAL_UINT64(256 * 1024 + 4 * sysconf(_SC_PAGESIZE), stack_size);
+
+	finish_container(container, fake_last());
 }
 
 static void test_start_foreground_returns_after_exit(void)
@@ -583,6 +601,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_created_container_does_not_run);
 	RUN_TEST(test_start_detached);
+	RUN_TEST(test_start_limits_the_stack);
 	RUN_TEST(test_start_foreground_returns_after_exit);
 	RUN_TEST(test_start_foreground_that_exits_at_once);
 	RUN_TEST(test_start_returns_only_when_ready);
