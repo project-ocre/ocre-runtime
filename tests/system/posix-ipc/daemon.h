@@ -11,7 +11,7 @@
 #include <sys/types.h>
 
 /* These must be run from the build directory of Ocre */
-#define OCRED_PATH    "./src/samples/daemon/posix/server/ocred"
+#define OCRED_PATH    "./src/samples/daemon/posix/ocred/ocred"
 #define OCRE_CLI_PATH "./src/samples/daemon/posix/ocre"
 
 /* The daemon started by setUp() for each test. Check setup.c. */

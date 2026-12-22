@@ -33,7 +33,7 @@ make
 Run the daemon:
 
 ```sh
-./src/samples/daemon/posix/server/ocred
+./src/samples/daemon/posix/ocred/ocred
 ```
 
 Note that this command should be run from the build directory
