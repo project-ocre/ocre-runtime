@@ -30,6 +30,7 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
 
+#include "../../unit/common/http_server.h"
 #include "daemon.h"
 
 /* Tests for the daemon and the client command line, that do not make sense for the Ocre Library */
@@ -1019,12 +1020,49 @@ void test_cli_image_not_found(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to remove image"));
 }
 
-void test_cli_pull_not_supported(void)
-{
-	char output[1024];
+/* (module (memory (export "memory") 1) (func (export "main") (result i32) i32.const 42)) */
+static const unsigned char return42_image[] = {
+	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03, 0x02,
+	0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x11, 0x02, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
+	0x02, 0x00, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, 0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b,
+};
 
-	TEST_ASSERT_NOT_EQUAL_INT(
-		0, run(OCRE_CLI_PATH " pull http://127.0.0.1/does-not-exist.wasm", output, sizeof(output)));
+void test_cli_pull(void)
+{
+	char output[4096];
+	char command[256];
+
+	int port = http_server_start(return42_image, sizeof(return42_image));
+
+	unlink("./src/ocre/var/lib/ocre/images/file.wasm");
+	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/file.wasm", port);
+	int first = run(command, output, sizeof(output));
+
+	/* The second one is another name for the same image */
+
+	char second_output[256];
+	unlink("./src/ocre/var/lib/ocre/images/other.wasm");
+	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/file.wasm other.wasm", port);
+	int second = run(command, second_output, sizeof(second_output));
+
+	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/missing.wasm", port);
+	int missing = run(command, second_output + 128, sizeof(second_output) - 128);
+
+	http_server_stop();
+
+	TEST_ASSERT_EQUAL_INT(0, first);
+	TEST_ASSERT_EQUAL_STRING("file.wasm\n", output);
+	TEST_ASSERT_EQUAL_INT(0, second);
+	TEST_ASSERT_EQUAL_STRING("other.wasm\n", second_output);
+	TEST_ASSERT_NOT_EQUAL_INT(0, missing);
+	TEST_ASSERT_NOT_EQUAL_INT(0, access("./src/ocre/var/lib/ocre/images/missing.wasm", F_OK));
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -n pulled file.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " wait pulled", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("42\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm pulled", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm file.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm other.wasm", output, sizeof(output)));
 }
 
 void test_second_daemon_same_socket(void)
@@ -1565,7 +1603,7 @@ int main(void)
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_cli_image_not_found);
-	RUN_TEST(test_cli_pull_not_supported);
+	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_second_daemon_same_socket);
 	RUN_TEST(test_second_daemon_same_pid_file);
 	RUN_TEST(test_daemon_does_not_overwrite_files);

@@ -80,6 +80,10 @@ foreach(source ${OCRE_TESTS})
     )
 endforeach()
 
+target_sources(test_ocred PRIVATE
+    ../../unit/common/http_server.c
+)
+
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS

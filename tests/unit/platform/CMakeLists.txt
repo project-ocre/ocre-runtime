@@ -19,3 +19,10 @@ foreach(implementation file_mmap file_alloc_read file_alloc_fread)
         ../../../src/platform/posix/include
     )
 endforeach()
+
+ocre_add_unit_test(download
+    SOURCES
+        download.c
+    LIBRARIES
+        OcrePlatformDownload
+)
