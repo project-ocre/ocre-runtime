@@ -9,6 +9,8 @@ list(APPEND ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_LIST_DIR}/../../../..)
 
 list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
+include(../qemu.cmake)
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project (ocre_system_test_lib)

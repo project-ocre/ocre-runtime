@@ -101,6 +101,20 @@ The last lines of the output will be something like:
 OK
 ```
 
+### QEMU and real boards
+
+The same tests also run on an emulated Arm Cortex-M33 in QEMU:
+
+```sh
+west build -p always -b mps2/an521/cpu0 tests/system/zephyr/context
+west build -t run
+```
+
+The flash is simulated in RAM, and it is lost when QEMU exits. To exit from QEMU, press `Ctrl-a` and then `x`.
+
+They can also be built for the `b_u585i_iot02a` board. As with the demo sample, flash `build/zephyr/merged.hex`, which has the
+program and the images, and read the result on the serial port.
+
 ### Details
 
 Each test must be run individually. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
