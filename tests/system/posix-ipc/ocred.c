@@ -1068,6 +1068,26 @@ void test_cli_image_not_found(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to remove image"));
 }
 
+void test_cli_volumes(void)
+{
+	char output[4096];
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " run -n volumes -v cli-volume:/data hello-world.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm volumes", output, sizeof(output)));
+
+	/* It is still there without the container */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume ls", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "\ncli-volume\n"));
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume rm cli-volume", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume ls", output, sizeof(output)));
+	TEST_ASSERT_NULL(strstr(output, "cli-volume"));
+	TEST_ASSERT_NOT_EQUAL(0, run(OCRE_CLI_PATH " volume rm cli-volume 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "does not exist"));
+}
+
 /* (module (memory (export "memory") 1) (func (export "main") (result i32) i32.const 42)) */
 static const unsigned char return42_image[] = {
 	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03, 0x02,
@@ -1655,6 +1675,7 @@ int main(void)
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_cli_image_not_found);
+	RUN_TEST(test_cli_volumes);
 	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_second_daemon_same_socket);
 	RUN_TEST(test_second_daemon_same_pid_file);

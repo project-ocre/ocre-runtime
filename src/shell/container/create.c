@@ -125,22 +125,33 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 			case 'v': {
 
 				/* Check mounts parameters of format <source>:<destination>
+				 * Source should be absolute path or the name of a volume
 				 * Destination should be absolute path
 				 * We do not like anything to be mounted at '/'
 				 * We handle '/' with the 'filesystem' capability.
 				 */
-
-				if (optarg[0] != '/') {
-					fprintf(stderr, "Invalid mount format: '%s': source must be absolute path\n",
-						optarg);
-					goto cleanup;
-				}
 
 				char *dst = strchr(optarg, ':');
 				if (!dst) {
 					fprintf(stderr, "Invalid mount format: '%s': must be <source>:<destination>\n",
 						optarg);
 					goto cleanup;
+				}
+
+				if (optarg[0] != '/') {
+					/* Only while checking the name */
+
+					*dst = '\0';
+					int valid = ocre_is_valid_name(optarg);
+					*dst = ':';
+
+					if (!valid) {
+						fprintf(stderr,
+							"Invalid mount format: '%s': source must be absolute path or "
+							"the name of a volume\n",
+							optarg);
+						goto cleanup;
+					}
 				}
 
 				dst++;

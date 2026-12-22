@@ -99,20 +99,20 @@ With `filesystem`:
 - The files are kept when the container exits, and are there when it starts again.
 - They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, for example because the daemon exits, all its containers are removed. The [daemonless](programs/daemonless.md) program keeps them until `ocre rm`.
 
-To keep files longer, or to share them, use a mount: `-v /data/shared:/data`.
+To keep files longer, or to share them, use a mount: a directory of the host with `-v /data/shared:/data`, or a [volume](OcreCli.md#volume-management) with `-v my-data:/data`.
 
-- The source is a directory of the host. A single file cannot be mounted.
-- Both paths must be absolute, and the destination cannot be `/`.
+- The source is a directory of the host, with an absolute path, or the name of a volume. A single file cannot be mounted.
+- The destination must be an absolute path, and cannot be `/`.
 - A mount can always be written. There are no read-only mounts.
 - Mounts do not need the `filesystem` capability.
-- The same directory can be mounted in more than one container. This is the simplest way for containers to exchange data.
-- If the directory does not exist, the container starts, but exits at once with an error.
+- The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange data.
+- If the directory does not exist, the container starts, but exits at once with an error. A volume is created if it does not exist.
 
 A container cannot leave these directories, not even with `..` or a symbolic link.
 
 ### Files on Zephyr
 
-Mounts use the paths of the Zephyr file system, such as `/lfs/data:/data`.
+Mounts of a directory use the paths of the Zephyr file system, such as `/lfs/data:/data`.
 
 **On Zephyr, only one directory works at a time, for all the containers together.** All of them use the one that was opened last. So:
 

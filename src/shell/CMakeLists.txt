@@ -15,6 +15,7 @@ target_sources(OcreShell
     image/pull.c
     image/sha256_file.c
     image/rm.c
+    volume.c
     container.c
     container/create.c
     container/kill.c
@@ -26,6 +27,12 @@ target_sources(OcreShell
     container/unpause.c
     container/wait.c
     sha256/sha256.c
+    ../ocre/util/rm_rf.c
+)
+
+target_link_libraries(OcreShell
+    PRIVATE
+    OcrePlatform
 )
 
 target_include_directories(OcreShell

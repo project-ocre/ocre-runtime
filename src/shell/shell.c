@@ -18,6 +18,7 @@
 #include "image.h"
 #include "image/ls.h"
 #include "image/pull.h"
+#include "volume.h"
 #include "container.h"
 #include "container/kill.h"
 #include "container/pause.h"
@@ -50,6 +51,7 @@ static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, ch
 	fprintf(stderr, "  help      Display this help message\n");
 	fprintf(stderr, "  version   Display version information\n");
 	fprintf(stderr, "  image     Image manipulation commands\n");
+	fprintf(stderr, "  volume    Volume management commands\n");
 	fprintf(stderr, "  container Container management commands\n");
 
 	fprintf(stderr, "\nShortcut Commands:\n");
@@ -73,6 +75,7 @@ static const struct ocre_command commands[] = {
 	{"help", print_usage},
 	{"version", print_version},
 	{"image", cmd_image},
+	{"volume", cmd_volume},
 	{"container", cmd_container},
 	/* container shortcuts */
 	{"ps", cmd_container_ps},

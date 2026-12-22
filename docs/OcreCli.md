@@ -63,6 +63,7 @@ Options:
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime to use
+  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -73,7 +74,7 @@ Options '-v', '-e', and '-k' can be supplied multiple times.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
-Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
+Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
 
 ### `container run`
 
@@ -87,6 +88,7 @@ Options:
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime to use
+  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -167,6 +169,28 @@ Usage: `ocre image rm IMAGE`
 
 Warning: This command does not check if the image is currently in use by containers.
 
+## Volume Management
+
+A volume is a directory managed by Ocre, to keep files that must outlive a container or that more than one container uses. It is created by the first container that mounts it, and it is only removed with `volume rm`:
+
+```sh
+ocre run -v my-data:/data image.wasm
+```
+
+### `volume ls`
+
+Lists the volumes.
+
+Usage: `ocre volume ls`
+
+### `volume rm`
+
+Removes a volume and all the files in it.
+
+Usage: `ocre volume rm VOLUME`
+
+Warning: This command does not check if the volume is currently in use by containers.
+
 ## Shortcuts
 
 The following shortcut commands are available for convenience:
@@ -188,7 +212,7 @@ The following shortcut commands are available for convenience:
 
 ## ID Validation
 
-Both container and image IDs must follow specific naming conventions:
+Container and image IDs, and the names of volumes, must follow specific naming conventions:
 
 - Valid characters are lowercase alphanumeric [a-z0-9] plus underscore (\_), hyphen (-), and dot (.)
 - Cannot start with a dot (.)
