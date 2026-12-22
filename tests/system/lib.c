@@ -50,30 +50,54 @@ void test_ocre_initialize_arr_null(void)
 	ocre_deinitialize();
 }
 
+static int init_count;
+static int deinit_count;
+
 static int dummy_runtime_init_ok(void)
 {
+	init_count++;
+
+	return 0;
+}
+
+static int dummy_runtime_deinit(void)
+{
+	deinit_count++;
+
 	return 0;
 }
 
 const struct ocre_runtime_vtable test_runtime_ok = {
 	.runtime_name = "test",
 	.init = dummy_runtime_init_ok,
+	.deinit = dummy_runtime_deinit,
 };
 
 void test_ocre_initialize_vtable_init_ok(void)
 {
 	/* Initialize ocre with a good vtable should call init on the runtime */
 
+	init_count = 0;
+	deinit_count = 0;
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){
 					 &test_runtime_ok,
 					 NULL,
 				 }));
 
+	TEST_ASSERT_EQUAL_INT(1, init_count);
+	TEST_ASSERT_EQUAL_INT(0, deinit_count);
+
 	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(1, init_count);
+	TEST_ASSERT_EQUAL_INT(1, deinit_count);
 }
 
 static int dummy_runtime_init_err(void)
 {
+	init_count++;
+
 	return -1;
 }
 
@@ -86,10 +110,14 @@ void test_ocre_initialize_vtable_init_err(void)
 {
 	/* Initialize ocre with a good vtable should call init on the runtime but it fails */
 
+	init_count = 0;
+
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){
 					     &test_runtime_err,
 					     NULL,
 				     }));
+
+	TEST_ASSERT_EQUAL_INT(1, init_count);
 }
 
 void test_ocre_initialize_duplicate(void)
@@ -103,34 +131,30 @@ void test_ocre_initialize_duplicate(void)
 				     }));
 }
 
-static int dummy_runtime_init_func(void)
-{
-	/* We just deinit here and pass the test */
-
-	ocre_deinitialize();
-
-	TEST_PASS();
-
-	return 0;
-}
-
 const struct ocre_runtime_vtable dummy_runtime = {
 	.runtime_name = "dummy",
-	.init = dummy_runtime_init_func,
+	.init = dummy_runtime_init_ok,
+	.deinit = dummy_runtime_deinit,
 };
 
 void test_ocre_initialize_init_called(void)
 {
-	/* Initialize ocre with two runtimes with the same name should fail */
+	/* Initialize ocre with two different runtimes should call init on both */
 
-	ocre_initialize((const struct ocre_runtime_vtable *const[]){
-		&dummy_runtime,
-		NULL,
-	});
+	init_count = 0;
+	deinit_count = 0;
 
-	/* If we reach here, we failed to run the init function */
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){
+					 &test_runtime_ok,
+					 &dummy_runtime,
+					 NULL,
+				 }));
 
-	TEST_FAIL();
+	TEST_ASSERT_EQUAL_INT(2, init_count);
+
+	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(2, deinit_count);
 }
 
 /* A runtime with containers that run until they are killed, and that can be paused */
