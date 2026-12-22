@@ -26,6 +26,7 @@ The programs for Linux:
 ## I want to run my own container
 
 - [Create and run a custom container](CreateAndRunCustomContainer.md)
+- [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
 - [Ocre CLI](OcreCli.md): all the commands and options
 
 ## I want to use Ocre in my application
