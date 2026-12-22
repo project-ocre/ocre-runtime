@@ -29,7 +29,8 @@ shift 2
 # In seconds. A test that hangs should fail instead of blocking the CI.
 TIMEOUT="${OCRE_TEST_TIMEOUT:-300}"
 
-rm -f "$NAME.testpass" "$NAME.testfail"
+# Also the coverage of the previous run, because each process creates its own file
+rm -f "$NAME.testpass" "$NAME.testfail" "$NAME".*.profraw
 
 # The tests in the same directory also share the working directory of Ocre, and only one context can use it at a time.
 # So never run two of them at the same time, even with "make -j".
