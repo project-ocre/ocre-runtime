@@ -29,25 +29,41 @@ void setUp(void)
 			},
 	};
 
-	ocre_initialize(NULL);
+	context = NULL;
+	hello_world = NULL;
+	blinky = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
 
 	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, NULL,
 						    STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	blinky = ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, &args, STDIN_FILENO,
 					       STDOUT_FILENO, STDERR_FILENO);
+	TEST_ASSERT_NOT_NULL(hello_world);
+	TEST_ASSERT_NOT_NULL(blinky);
 }
 
 void tearDown(void)
 {
+	/* These fail if the container is not running, which is fine */
+
 	ocre_container_kill(hello_world);
 	ocre_container_kill(blinky);
 	ocre_container_wait(hello_world, NULL);
 	ocre_container_wait(blinky, NULL);
-	ocre_context_remove_container(context, hello_world);
-	ocre_context_remove_container(context, blinky);
-	ocre_destroy_context(context);
+
+	/* A test can remove a container by itself, and set it to NULL */
+
+	int rc_hello_world = hello_world ? ocre_context_remove_container(context, hello_world) : 0;
+	int rc_blinky = blinky ? ocre_context_remove_container(context, blinky) : 0;
+	int rc_context = ocre_destroy_context(context);
 	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, rc_hello_world);
+	TEST_ASSERT_EQUAL_INT(0, rc_blinky);
+	TEST_ASSERT_EQUAL_INT(0, rc_context);
 }
 
 void test_ocre_container_status_null(void)
@@ -79,14 +95,18 @@ void test_ocre_container_restart(void)
 
 	/* Run hello_world */
 
+	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
 
 	/* Run again */
 
+	status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
 }
 
@@ -140,6 +160,21 @@ void test_ocre_container_destroy(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
 
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+
+	/* It is not possible to remove it while it is running */
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
+
+	/* But it is after it stops */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
+	blinky = NULL;
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 }
 
 void test_ocre_container_get_image_null(void)

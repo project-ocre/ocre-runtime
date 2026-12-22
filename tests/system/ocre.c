@@ -14,7 +14,7 @@
 
 void setUp(void)
 {
-	ocre_initialize(NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 }
 
 void tearDown(void)
