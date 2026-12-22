@@ -986,6 +986,25 @@ void test_cli_verbose(void)
 	TEST_ASSERT_NULL(strstr(output, "<inf>"));
 }
 
+void test_cli_volumes(void)
+{
+	char output[4096];
+
+	TEST_ASSERT_EQUAL_INT(0,
+			      run(OCRE_PATH " run --rm -v cli-volume:/data hello-world.wasm", output, sizeof(output)));
+
+	/* It is still there without the container */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " volume ls", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "\ncli-volume\n"));
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " volume rm cli-volume", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " volume ls", output, sizeof(output)));
+	TEST_ASSERT_NULL(strstr(output, "cli-volume"));
+	TEST_ASSERT_NOT_EQUAL(0, run(OCRE_PATH " volume rm cli-volume 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "does not exist"));
+}
+
 void test_cli_version(void)
 {
 	char output[1024];
@@ -1327,6 +1346,7 @@ int main(void)
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_cli_verbose);
+	RUN_TEST(test_cli_volumes);
 	RUN_TEST(test_cli_version);
 	RUN_TEST(test_working_directory_option);
 	RUN_TEST(test_cli_auto_remove);
