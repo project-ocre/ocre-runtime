@@ -112,6 +112,13 @@ west build -t run
 
 The flash is simulated in RAM, and it is lost when QEMU exits. To exit from QEMU, press `Ctrl-a` and then `x`.
 
+Zephyr does not exit when the tests finish. To stop automatically, in QEMU or in `native_sim`, use this instead of
+`west build -t run`. It fails if a test fails, or if the tests do not finish in 60 seconds:
+
+```sh
+tests/system/zephyr/run.py
+```
+
 They can also be built for the `b_u585i_iot02a` board. As with the demo sample, flash `build/zephyr/merged.hex`, which has the
 program and the images, and read the result on the serial port.
 
