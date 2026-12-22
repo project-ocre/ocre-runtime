@@ -37,6 +37,7 @@ If a test fails, its output is printed and the command fails. The logs are in th
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
 | `tests/unit/platform` | POSIX platform. All the implementations of `ocre_load_file()` run the same tests. | |
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, and the PID file | |
+| `tests/unit/posix-output` | Output of the containers: logs and terminals | |
 | `tests/unit/common` | Helpers for the tests | |
 
 The fake runtime is in `tests/unit/ocre/fake_runtime.c`. It runs no code: a container just waits until the test tells it to exit. It also checks that Ocre calls the runtime in the order described in `ocre/runtime/vtable.h`.
