@@ -48,6 +48,7 @@ static const struct ocre_container_args blinky_args = {
 void setUp(void)
 {
 	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
 }
 
 void tearDown(void)
@@ -76,14 +77,16 @@ static struct ocre_ipc_response raw_response(int s)
 	uint8_t buffer[4096];
 	size_t received = 0;
 	size_t offset, len;
+	int complete;
 	struct ocre_ipc_response response;
 
-	while (ocre_ipc_frame_decode(buffer, received, &offset, &len) == 0) {
+	while ((complete = ocre_ipc_frame_decode(buffer, received, &offset, &len)) == 0) {
 		ssize_t n = recv(s, buffer + received, sizeof(buffer) - received, 0);
 		TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, n, "No response");
 		received += n;
 	}
 
+	TEST_ASSERT_EQUAL_INT(1, complete);
 	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_decode(buffer + offset, len, &response));
 
 	/* The daemon should close it after the response */
