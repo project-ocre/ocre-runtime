@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +70,20 @@ void daemon_start(void)
 	exit(1);
 }
 
+/* If a test or its tearDown() failed, the daemon can still be there. It must not serve the next test, or outlive us. */
+static void kill_leftover_daemon(void)
+{
+	if (daemon_pid > 0 && waitpid(daemon_pid, NULL, WNOHANG) == 0) {
+		kill(daemon_pid, SIGKILL);
+		waitpid(daemon_pid, NULL, 0);
+	}
+
+	daemon_pid = -1;
+
+	unlink(daemon_socket);
+	unlink(daemon_pid_file);
+}
+
 int daemon_wait(pid_t pid)
 {
 	int status;
@@ -100,6 +115,13 @@ void setUp(void)
 	snprintf(daemon_pid_file, sizeof(daemon_pid_file), "/tmp/ocre-test-%d.pid", (int)getpid());
 	setenv("OCRE_SOCKET", daemon_socket, 1);
 
+	static bool registered = false;
+	if (!registered) {
+		atexit(kill_leftover_daemon);
+		registered = true;
+	}
+
+	kill_leftover_daemon();
 	daemon_start();
 
 	test_setUp();
