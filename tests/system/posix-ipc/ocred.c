@@ -723,6 +723,13 @@ void test_no_leaked_fds(void)
 }
 
 #ifndef OCRE_TEST_SANITIZER
+/* It is about 0.3 MB, and more than 8 MB if the runtime uses the whole stack of the main thread */
+void test_memory_without_containers(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	TEST_ASSERT_LESS_THAN_INT(4 * 1024, anonymous_memory_kb(daemon_pid));
+}
+
 /* Each container adds less than 0.4 MB, and more than 8 MB if its stack has the default size of the system */
 void test_memory_of_containers(void)
 {
@@ -1589,6 +1596,7 @@ int main(void)
 	RUN_TEST(test_container_replaced_by_another_client);
 	RUN_TEST(test_no_leaked_fds);
 #ifndef OCRE_TEST_SANITIZER
+	RUN_TEST(test_memory_without_containers);
 	RUN_TEST(test_memory_of_containers);
 #endif
 	RUN_TEST(test_arguments);
