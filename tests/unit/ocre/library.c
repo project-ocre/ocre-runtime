@@ -273,6 +273,30 @@ static void test_context_removes_old_containers(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
+/* These are used without a daemon, by other processes. See docs/programs/daemonless.md. */
+static void test_context_keeps_containers_of_the_daemonless_sample(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+
+	tmp_mkdir("containers/other");
+	tmp_mkdir("containers/other/rootfs");
+	tmp_write("containers/other/config", "x", 1);
+	tmp_write("containers/other/rootfs/file", "x", 1);
+	tmp_mkdir("containers/old");
+	tmp_mkdir("containers/old/rootfs");
+
+	context = ocre_create_context(tmp_dir);
+	TEST_ASSERT_NOT_NULL(context);
+	TEST_ASSERT_TRUE(tmp_exists("containers/other/config"));
+	TEST_ASSERT_TRUE(tmp_exists("containers/other/rootfs/file"));
+	TEST_ASSERT_FALSE(tmp_exists("containers/old"));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	TEST_ASSERT_TRUE(tmp_exists("containers/other/rootfs/file"));
+	context = ocre_create_context(tmp_dir);
+	TEST_ASSERT_NOT_NULL(context);
+}
+
 static void test_context_same_directory_fails(void)
 {
 	create_container("c");
@@ -419,6 +443,7 @@ int main(void)
 	RUN_TEST(test_context_creates_directories);
 	RUN_TEST(test_context_default_directory);
 	RUN_TEST(test_context_removes_old_containers);
+	RUN_TEST(test_context_keeps_containers_of_the_daemonless_sample);
 	RUN_TEST(test_context_same_directory_fails);
 	RUN_TEST(test_context_invalid_directory_fails);
 	RUN_TEST(test_contexts_are_independent);
