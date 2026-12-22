@@ -1,0 +1,99 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef OCRE_TEST_FAKE_RUNTIME_H
+#define OCRE_TEST_FAKE_RUNTIME_H
+
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdbool.h>
+
+#include <ocre/runtime/vtable.h>
+
+#define FAKE_CONTAINERS 256
+#define FAKE_STRING	256
+
+/**
+ * A runtime that runs no code. Each container just waits until the test calls fake_exit(), or until it is killed.
+ *
+ * It checks that Ocre calls it in the way that is described in <ocre/runtime/vtable.h>.
+ */
+
+/** One for each call to create(). They are valid until the next fake_runtime_reset(). */
+struct fake_container {
+	/* What create() got. The paths are copies, and the arrays are the original pointers. */
+	const struct ocre_runtime_vtable *runtime;
+	char id[FAKE_STRING];
+	char image_path[FAKE_STRING];
+	char workdir[FAKE_STRING];
+	bool has_workdir;
+	const char **argv;
+	const char **envp;
+	char mounts[FAKE_STRING];	/**< All the mounts, separated by spaces */
+	char capabilities[FAKE_STRING]; /**< All the capabilities, separated by spaces */
+	int fds[3];
+
+	/* Number of calls */
+	int executed;
+	int stopped;
+	int killed;
+	int paused;
+	int unpaused;
+	int destroyed;
+
+	/* What it is doing now */
+	bool executing;
+	bool exit_requested;
+	int exit_code;
+};
+
+/** What the fake should do. Everything is zero after fake_runtime_reset(). */
+struct fake_runtime {
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+
+	bool create_fails;
+	bool exit_at_once; /**< The containers exit with exit_code, without waiting for fake_exit() */
+	bool never_ready;  /**< The containers start, but do not post to the semaphore until this is false */
+	int exit_code;	   /**< Used by exit_at_once and by kill() */
+	int init_result;   /**< Returned by init(). There is one more below for each of the others. */
+	int deinit_result;
+	int stop_result;
+	int kill_result;
+	int pause_result;
+	int unpause_result;
+
+	int init_count;
+	int deinit_count;
+
+	struct fake_container containers[FAKE_CONTAINERS];
+	int count;
+
+	/** The first call that was not allowed by the interface. NULL if everything is fine. */
+	const char *misuse;
+};
+
+extern struct fake_runtime fake;
+
+/** Same as the default one, which is "wamr/wasip1", but does not support stop, pause and unpause */
+extern const struct ocre_runtime_vtable fake_minimal_vtable;
+
+void fake_runtime_reset(void);
+
+/** @brief Last created container */
+struct fake_container *fake_last(void);
+
+/** @brief Make a container exit */
+void fake_exit(struct fake_container *container, int exit_code);
+
+/** @brief Let the containers post to the semaphore. Check never_ready. */
+void fake_set_ready(void);
+
+/** @brief Wait until the container is executing for the nth time */
+void fake_wait_executing(struct fake_container *container, int n);
+
+#endif /* OCRE_TEST_FAKE_RUNTIME_H */

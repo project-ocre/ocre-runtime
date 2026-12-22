@@ -1,0 +1,58 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The Ocre Library always registers the WAMR runtime. Replace it by a fake, so the tests control what the containers do.
+add_library(OcreRuntimeWamr STATIC
+    fake_runtime.c
+)
+
+target_include_directories(OcreRuntimeWamr PUBLIC
+    .
+    ../../../src/runtime/wamr-wasip1/include
+)
+
+target_link_libraries(OcreRuntimeWamr PUBLIC
+    OcreRuntime
+    Threads::Threads
+)
+
+add_subdirectory(../../../src/ocre OcreCore)
+
+add_library(OcreTestLibrary STATIC
+    ocre_fixture.c
+)
+
+target_link_libraries(OcreTestLibrary PUBLIC
+    OcreCore
+    OcreRuntimeWamr
+    OcreTestCommon
+)
+
+ocre_add_unit_test(library
+    SOURCES library.c
+    LIBRARIES OcreTestLibrary OcrePlatform
+)
+
+ocre_add_unit_test(context
+    SOURCES context.c
+    LIBRARIES OcreTestLibrary
+    WRAP rand pthread_mutex_init pthread_cond_init sem_init
+)
+
+ocre_add_unit_test(container
+    SOURCES container.c
+    LIBRARIES OcreTestLibrary
+    WRAP pthread_create pthread_join pthread_cond_wait
+)
+
+# These are not a part of the public interface
+ocre_add_unit_test(util
+    SOURCES util.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_util PRIVATE
+    ../../../src/ocre
+)

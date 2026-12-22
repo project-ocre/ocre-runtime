@@ -1,0 +1,581 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Life cycle of a container, as defined in <ocre/container.h> and docs/Design.md */
+
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+
+#include "ocre_fixture.h"
+
+int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg);
+int __real_pthread_join(pthread_t thread, void **result);
+int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
+
+static bool pthread_create_fails = false;
+static int threads = 0; /**< Created and not joined yet */
+static __thread int spurious_wakeups = 0;
+
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg)
+{
+	if (pthread_create_fails) {
+		return EAGAIN;
+	}
+
+	__atomic_add_fetch(&threads, 1, __ATOMIC_SEQ_CST);
+
+	return __real_pthread_create(thread, attr, func, arg);
+}
+
+int __wrap_pthread_join(pthread_t thread, void **result)
+{
+	__atomic_sub_fetch(&threads, 1, __ATOMIC_SEQ_CST);
+
+	return __real_pthread_join(thread, result);
+}
+
+int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
+{
+	/* POSIX allows it to return at any time */
+
+	if (spurious_wakeups > 0) {
+		spurious_wakeups--;
+		return 0;
+	}
+
+	return __real_pthread_cond_wait(cond, mutex);
+}
+
+void setUp(void)
+{
+	pthread_create_fails = false;
+	spurious_wakeups = 0;
+	threads = 0;
+	ocre_fixture_set_up();
+}
+
+void tearDown(void)
+{
+	pthread_create_fails = false;
+	ocre_fixture_tear_down();
+
+	/* The stack of a thread is only released after somebody joins it */
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, threads, "Threads were leaked");
+}
+
+/* Create a detached container on the runtime that does not support stop, pause and unpause */
+static struct ocre_container *start_minimal_container(void)
+{
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", "fake/minimal", "c", true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	return container;
+}
+
+static struct ocre_container *create_foreground_container(void)
+{
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	return container;
+}
+
+/* Start */
+
+static void test_created_container_does_not_run(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	ASSERT_STATUS(CREATED, container);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
+}
+
+static void test_start_detached(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
+
+	fake_exit(fake_last(), 3);
+	ASSERT_EXIT_CODE(3, container);
+	ASSERT_STATUS(STOPPED, container);
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
+}
+
+static void test_start_foreground_returns_after_exit(void)
+{
+	struct ocre_container *container = create_foreground_container();
+	struct worker start;
+
+	worker_start(&start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&start));
+
+	fake_exit(fake_last(), 7);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+
+	ASSERT_STATUS(STOPPED, container);
+	ASSERT_EXIT_CODE(7, container);
+}
+
+static void test_start_foreground_that_exits_at_once(void)
+{
+	struct ocre_container *container = create_foreground_container();
+
+	fake.exit_at_once = true;
+	fake.exit_code = 9;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	ASSERT_STATUS(STOPPED, container);
+	ASSERT_EXIT_CODE(9, container);
+}
+
+/* The semaphore in thread_execute() tells when the container is ready to be killed */
+static void test_start_returns_only_when_ready(void)
+{
+	struct ocre_container *container = create_container("c");
+	struct worker start;
+
+	fake.never_ready = true;
+
+	worker_start(&start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	bool blocked = worker_wait_blocked(&start);
+
+	fake_set_ready();
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+	TEST_ASSERT_TRUE(blocked);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+}
+
+static void test_start_again(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	for (int i = 1; i <= 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		ASSERT_STATUS(RUNNING, container);
+		TEST_ASSERT_EQUAL_INT(i, fake_last()->executed);
+
+		fake_exit(fake_last(), 10 + i);
+		ASSERT_EXIT_CODE(10 + i, container);
+		ASSERT_STATUS(STOPPED, container);
+	}
+
+	/* It is still the same instance */
+
+	TEST_ASSERT_EQUAL_INT(1, fake.count);
+}
+
+static void test_start_again_without_wait(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	fake.exit_at_once = true;
+
+	for (int i = 1; i <= 20; i++) {
+		fake.exit_code = i;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		while (ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING) {
+			sched_yield();
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(20, fake_last()->executed);
+	ASSERT_EXIT_CODE(20, container);
+}
+
+static void test_start_running_fails(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	int result = ocre_container_start(container);
+	int executed = f->executed;
+
+	/* The status is not checked here: it is wrong until the container exits */
+
+	fake_exit(f, 0);
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
+		sched_yield();
+	}
+
+	TEST_ASSERT_NOT_EQUAL(0, result);
+	TEST_ASSERT_EQUAL_INT(1, executed);
+}
+
+static void test_start_without_threads_fails(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	pthread_create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	pthread_create_fails = false;
+
+	ASSERT_STATUS(ERROR, container);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+static void test_start_without_memory_fails(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	fail_alloc_start(1);
+	int result = ocre_container_start(container);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	TEST_ASSERT_NOT_EQUAL(0, result);
+	ASSERT_STATUS(ERROR, container);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* Wait */
+
+static void test_wait_exit_codes(void)
+{
+	static const int codes[] = {0, 1, 42, 255, -1};
+
+	struct ocre_container *container = create_container("c");
+
+	for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		fake_exit(fake_last(), codes[i]);
+		ASSERT_EXIT_CODE(codes[i], container);
+	}
+}
+
+static void test_wait_again_returns_the_same(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	fake_exit(fake_last(), 5);
+	ASSERT_EXIT_CODE(5, container);
+	ASSERT_EXIT_CODE(5, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+}
+
+static void test_wait_before_start_fails(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+	ASSERT_STATUS(CREATED, container);
+}
+
+static void test_wait_many(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct worker workers[8];
+
+	for (int i = 0; i < 8; i++) {
+		worker_start(&workers[i], wait_worker, container);
+	}
+
+	for (int i = 0; i < 8; i++) {
+		TEST_ASSERT_TRUE(worker_wait_blocked(&workers[i]));
+	}
+
+	fake_exit(fake_last(), 21);
+
+	for (int i = 0; i < 8; i++) {
+		TEST_ASSERT_EQUAL_INT(21, worker_join(&workers[i]));
+	}
+
+	ASSERT_STATUS(STOPPED, container);
+}
+
+static int spurious_wait_worker(void *container)
+{
+	spurious_wakeups = 1;
+
+	return wait_worker(container);
+}
+
+static void test_wait_ignores_spurious_wakeups(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct worker wait;
+
+	worker_start(&wait, spurious_wait_worker, container);
+	worker_wait_blocked(&wait);
+
+	fake_exit(fake_last(), 6);
+	int result = worker_join(&wait);
+	ASSERT_EXIT_CODE(6, container);
+
+	TEST_ASSERT_EQUAL_INT(6, result);
+}
+
+/* Kill */
+
+static void test_kill(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct worker wait;
+
+	fake.exit_code = 77;
+
+	worker_start(&wait, wait_worker, container);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&wait));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->killed);
+	TEST_ASSERT_EQUAL_INT(77, worker_join(&wait));
+	ASSERT_STATUS(STOPPED, container);
+
+	/* It can be started again */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	finish_container(container, fake_last());
+}
+
+static void test_kill_foreground(void)
+{
+	struct ocre_container *container = create_foreground_container();
+	struct worker start;
+
+	worker_start(&start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&start));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+	ASSERT_STATUS(STOPPED, container);
+}
+
+static void test_kill_reports_failure(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	fake.kill_result = -5;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	ASSERT_STATUS(RUNNING, container);
+	fake.kill_result = 0;
+
+	finish_container(container, fake_last());
+}
+
+/* Send kill while the container is exiting by itself */
+static void test_kill_race_with_exit(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	for (int i = 0; i < 300; i++) {
+		struct worker wait;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		worker_start(&wait, wait_worker, container);
+		fake_exit(fake_last(), 0);
+		ocre_container_kill(container);
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&wait));
+		ASSERT_STATUS(STOPPED, container);
+	}
+
+	TEST_ASSERT_EQUAL_INT(300, fake_last()->executed);
+}
+
+/* Stop, pause and unpause */
+
+static void test_stop(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->stopped);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->killed);
+
+	/* It decides to exit */
+
+	fake_exit(fake_last(), 2);
+	ASSERT_EXIT_CODE(2, container);
+	ASSERT_STATUS(STOPPED, container);
+}
+
+static void test_stop_reports_failure(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	fake.stop_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, fake_last());
+}
+
+static void test_pause_and_unpause(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	for (int i = 1; i <= 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+		ASSERT_STATUS(PAUSED, container);
+		TEST_ASSERT_EQUAL_INT(i, f->paused);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
+		ASSERT_STATUS(RUNNING, container);
+		TEST_ASSERT_EQUAL_INT(i, f->unpaused);
+	}
+
+	finish_container(container, f);
+}
+
+static void test_pause_failure_keeps_it_running(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	fake.pause_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, fake_last());
+}
+
+static void test_unpause_failure_keeps_it_paused(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	fake.unpause_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+	ASSERT_STATUS(PAUSED, container);
+
+	fake.unpause_result = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
+	finish_container(container, fake_last());
+}
+
+static void test_not_supported_by_the_runtime(void)
+{
+	struct ocre_container *container = start_minimal_container();
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+	ASSERT_STATUS(RUNNING, container);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+}
+
+/* Wrong states */
+
+static void assert_only_start_is_allowed(struct ocre_container *container, ocre_container_status_t status)
+{
+	const struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+
+	/* The runtime should not even be called */
+
+	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed + f->paused + f->unpaused);
+	TEST_ASSERT_EQUAL_INT(status, ocre_container_get_status(container));
+}
+
+static void test_signals_before_start_fail(void)
+{
+	assert_only_start_is_allowed(create_container("c"), OCRE_CONTAINER_STATUS_CREATED);
+}
+
+static void test_signals_after_exit_fail(void)
+{
+	struct ocre_container *container = start_container("c");
+	finish_container(container, fake_last());
+
+	assert_only_start_is_allowed(container, OCRE_CONTAINER_STATUS_STOPPED);
+}
+
+static void test_signals_while_paused(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	/* All of these need a running container */
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(1, f->paused);
+	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed);
+	ASSERT_STATUS(PAUSED, container);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+	TEST_ASSERT_EQUAL_INT(1, f->unpaused);
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+}
+
+static void test_null_container(void)
+{
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(NULL, NULL));
+	TEST_ASSERT_NULL(ocre_container_get_id(NULL));
+	TEST_ASSERT_NULL(ocre_container_get_image(NULL));
+	TEST_ASSERT_FALSE(ocre_container_is_detached(NULL));
+	ASSERT_STATUS(UNKNOWN, NULL);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_created_container_does_not_run);
+	RUN_TEST(test_start_detached);
+	RUN_TEST(test_start_foreground_returns_after_exit);
+	RUN_TEST(test_start_foreground_that_exits_at_once);
+	RUN_TEST(test_start_returns_only_when_ready);
+	RUN_TEST(test_start_again);
+	RUN_TEST(test_start_again_without_wait);
+	RUN_TEST(test_start_running_fails);
+	RUN_TEST(test_start_without_threads_fails);
+	RUN_TEST(test_start_without_memory_fails);
+	RUN_TEST(test_wait_exit_codes);
+	RUN_TEST(test_wait_again_returns_the_same);
+	RUN_TEST(test_wait_before_start_fails);
+	RUN_TEST(test_wait_many);
+	RUN_TEST(test_wait_ignores_spurious_wakeups);
+	RUN_TEST(test_kill);
+	RUN_TEST(test_kill_foreground);
+	RUN_TEST(test_kill_reports_failure);
+	RUN_TEST(test_kill_race_with_exit);
+	RUN_TEST(test_stop);
+	RUN_TEST(test_stop_reports_failure);
+	RUN_TEST(test_pause_and_unpause);
+	RUN_TEST(test_pause_failure_keeps_it_running);
+	RUN_TEST(test_unpause_failure_keeps_it_paused);
+	RUN_TEST(test_not_supported_by_the_runtime);
+	RUN_TEST(test_signals_before_start_fail);
+	RUN_TEST(test_signals_after_exit_fail);
+	RUN_TEST(test_signals_while_paused);
+	RUN_TEST(test_null_container);
+	return UNITY_END();
+}
