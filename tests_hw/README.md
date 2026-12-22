@@ -20,6 +20,8 @@ Test cases are the individual tests, and are literally a python or bash script (
 some arbitrary code according to the test plan, and then exits / returns an exit code of 0 on success and 1 on
 failure.
 
+These tests are currently disabled in CI, because the runner with the board is offline.
+
 # Adding Test Groups, Test Suites, and Test Cases
 
 To add a test group, you must create a new directory under the /tests_hw/groups/ dir, named after the new test group. Then,

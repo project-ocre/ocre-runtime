@@ -32,10 +32,10 @@ Ocre supports a range of features depending on the platform. The table below sum
 | Sensors             |                 ❌                  |  ❌   |
 | Networking          |                 ✅                  |  ✅   |
 | Filesystem          |                 ✅                  |  ✅   |
-| Interactive Shell   |                 ✅                  |  ❌   |
+| Command Line        |                 ✅                  |  ✅   |
 
-- **Zephyr**: All the features above except sensors, including the shell. GPIO needs `CONFIG_OCRE_GPIO=y`, and does not exist in `native_sim`.
-- **Linux**: Core runtime and multiple I/O features. Hardware and shell features are not available.
+- **Zephyr**: All the features above except sensors, including the command line, in the Zephyr shell. GPIO needs `CONFIG_OCRE_GPIO=y`, and does not exist in `native_sim`.
+- **Linux**: Core runtime and multiple I/O features. Hardware features are not available. The command line works [with](docs/programs/daemon.md) or [without](docs/programs/daemonless.md) a daemon.
 
 ---
 
