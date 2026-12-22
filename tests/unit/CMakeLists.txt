@@ -98,8 +98,10 @@ add_subdirectory(../../src/uthash uthash)
 add_subdirectory(../../src/common OcreCommon)
 add_subdirectory(../../src/platform/posix OcrePlatform)
 add_subdirectory(../../src/runtime OcreRuntime)
+add_subdirectory(../../src/shell OcreShell)
 
 add_subdirectory(ocre)
+add_subdirectory(shell)
 add_subdirectory(platform)
 add_subdirectory(posix-ipc)
 

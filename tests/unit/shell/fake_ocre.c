@@ -1,0 +1,219 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "fake_ocre.h"
+
+struct fake_ocre fake;
+
+static int context_address;
+struct ocre_context *const fake_context = (struct ocre_context *)&context_address;
+
+void fake_ocre_reset(void)
+{
+	memset(&fake, 0, sizeof(fake));
+}
+
+static void record(const char *fmt, ...)
+{
+	size_t len = strlen(fake.calls);
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(fake.calls + len, sizeof(fake.calls) - len, fmt, args);
+	va_end(args);
+}
+
+static void check_context(const struct ocre_context *context)
+{
+	if (context != fake_context) {
+		record("WRONG_CONTEXT ");
+	}
+}
+
+static void record_strings(const char *name, const char **strings)
+{
+	record(" %s=[", name);
+
+	for (size_t i = 0; strings && strings[i]; i++) {
+		record("%s%s", i ? "|" : "", strings[i]);
+	}
+
+	record("]");
+}
+
+/* Context */
+
+struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
+						     const char *const runtime, const char *container_id, bool detached,
+						     const struct ocre_container_args *arguments, int stdin_fd,
+						     int stdout_fd, int stderr_fd)
+{
+	check_context(context);
+
+	record("create(%s runtime=%s id=%s detached=%d fds=%d,%d,%d", image, runtime ? runtime : "-",
+	       container_id ? container_id : "-", detached, stdin_fd, stdout_fd, stderr_fd);
+	record_strings("argv", arguments ? arguments->argv : NULL);
+	record_strings("envp", arguments ? arguments->envp : NULL);
+	record_strings("capabilities", arguments ? arguments->capabilities : NULL);
+	record_strings("mounts", arguments ? arguments->mounts : NULL);
+	record(") ");
+
+	if (fake.create_fails) {
+		return NULL;
+	}
+
+	/* The strings of the command line are valid until the end of the test */
+
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		if (!fake.containers[i].id) {
+			fake.containers[i].id = container_id ? container_id : "random";
+			fake.containers[i].image = image;
+			fake.containers[i].status = OCRE_CONTAINER_STATUS_CREATED;
+			return &fake.containers[i];
+		}
+	}
+
+	return NULL;
+}
+
+struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
+{
+	check_context(context);
+
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		if (fake.containers[i].id && !strcmp(fake.containers[i].id, id)) {
+			return &fake.containers[i];
+		}
+	}
+
+	return NULL;
+}
+
+int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
+{
+	check_context(context);
+	record("remove(%s) ", container->id);
+
+	return fake.result;
+}
+
+int ocre_context_get_container_count(struct ocre_context *context)
+{
+	int count = 0;
+
+	check_context(context);
+
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		count += fake.containers[i].id != NULL;
+	}
+
+	return fake.list_fails ? -1 : count;
+}
+
+int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size)
+{
+	int count = 0;
+
+	check_context(context);
+
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS && count < max_size; i++) {
+		if (fake.containers[i].id) {
+			containers[count++] = &fake.containers[i];
+		}
+	}
+
+	return fake.list_fails ? -1 : count;
+}
+
+const char *ocre_context_get_working_directory(const struct ocre_context *context)
+{
+	check_context(context);
+
+	return fake.working_directory;
+}
+
+/* Container */
+
+static int change(const char *name, const struct ocre_container *container)
+{
+	record("%s(%s) ", name, container->id);
+
+	return fake.result;
+}
+
+int ocre_container_start(struct ocre_container *container)
+{
+	return change("start", container);
+}
+
+int ocre_container_stop(struct ocre_container *container)
+{
+	return change("stop", container);
+}
+
+int ocre_container_kill(struct ocre_container *container)
+{
+	return change("kill", container);
+}
+
+int ocre_container_pause(struct ocre_container *container)
+{
+	return change("pause", container);
+}
+
+int ocre_container_unpause(struct ocre_container *container)
+{
+	return change("unpause", container);
+}
+
+int ocre_container_wait(struct ocre_container *container, int *status)
+{
+	if (!fake.result && status) {
+		*status = container->exit_code;
+	}
+
+	return change("wait", container);
+}
+
+ocre_container_status_t ocre_container_get_status(struct ocre_container *container)
+{
+	return container->status;
+}
+
+const char *ocre_container_get_id(const struct ocre_container *container)
+{
+	return container->id;
+}
+
+const char *ocre_container_get_image(const struct ocre_container *container)
+{
+	return container->image;
+}
+
+/* Provided by the application */
+
+int ocre_download_file(const char *url, const char *filepath)
+{
+	record("download(%s) ", url);
+
+	if (fake.download_fails) {
+		return -1;
+	}
+
+	FILE *f = fopen(filepath, "wb");
+	if (!f) {
+		return -1;
+	}
+
+	fputs("abc", f);
+
+	return fclose(f);
+}
