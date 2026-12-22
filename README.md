@@ -256,6 +256,7 @@ Distributed under the Apache License 2.0. See [LICENSE](https://github.com/proje
 
 ## More Info
 
+- **[Documentation index](docs/README.md)**: All the documents in this repository, by what you want to do.
 - **[Website](https://lfedge.org/projects/ocre/)**: For a high-level overview of the Ocre project, and its goals, visit our website.
 - **[Docs](https://docs.project-ocre.org/)**: For more detailed information about the Ocre runtime, visit Ocre docs.
 - **[Wiki](https://lf-edge.atlassian.net/wiki/spaces/OCRE/overview?homepageId=14909442)**: For a full project overview, FAQs, project roadmap, and governance information, visit the Ocre Wiki.
