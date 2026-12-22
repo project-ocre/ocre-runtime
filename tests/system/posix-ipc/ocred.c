@@ -1102,6 +1102,16 @@ static bool file_contains(const char *path, const char *text)
 	return strstr(content, text) != NULL;
 }
 
+/* The daemon accepts connections a bit before it writes that it is started */
+static bool wait_for_text(const char *path, const char *text)
+{
+	for (int i = 0; i < POLL_COUNT && !file_contains(path, text); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	return file_contains(path, text);
+}
+
 void test_daemon_log_file(void)
 {
 	char path[80];
@@ -1120,7 +1130,7 @@ void test_daemon_log_file(void)
 	daemon_log_file = path;
 	daemon_start();
 
-	TEST_ASSERT_TRUE(file_contains(path, "Ocre daemon started"));
+	TEST_ASSERT_TRUE(wait_for_text(path, "Ocre daemon started"));
 	TEST_ASSERT_FALSE(file_contains(path, "Response:"));
 	TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
 	TEST_ASSERT_EQUAL_HEX(0600, st.st_mode & 0777);
