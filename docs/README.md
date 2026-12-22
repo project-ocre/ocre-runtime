@@ -1,0 +1,46 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Ocre documentation
+
+## I want to try Ocre
+
+- [Get started with Linux](GetStartedLinux.md)
+- [Get started with Zephyr](GetStartedZephyr.md)
+- [Devcontainers](Devcontainers.md): an environment with all the tools already installed
+- [Native build](NativeBuild.md): how to install the tools yourself
+
+The samples:
+
+- [mini](samples/mini.md): runs a single container
+- [demo](samples/demo.md): runs a few containers, one after the other
+- [daemonless](samples/daemonless.md): the `ocre` command line, on Linux and Zephyr
+- [daemon](samples/daemon.md): a daemon and its command line, on Linux
+
+## I want to run my own container
+
+- [Create and run a custom container](CreateAndRunCustomContainer.md)
+- [Ocre CLI](OcreCli.md): all the commands and options
+
+## I want to use Ocre in my application
+
+- [Linux application](EmbeddingOcre.md)
+- [Zephyr application](CustomZephyrApplication.md)
+- [Design](Design.md): the components of Ocre, and the life cycle of a container
+- [State information](StateInformation.md): the files that Ocre keeps, and where
+
+## I want to use my own board
+
+- [Add a Zephyr board](AddZephyrBoard.md)
+- Boards with their own page: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md) and [native_sim](boards/zephyr/native_sim.md)
+
+## I want to change Ocre
+
+- [Contributing](../.github/CONTRIBUTING.md)
+- Build system: [Linux](BuildSystemLinux.md) and [Zephyr](BuildSystemZephyr.md)
+- Tests: [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [coverage](tests/CoverageReports.md) and [hardware](../tests_hw/README.md)
+- [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md)
+- [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
+- [Versioning](Versioning.md)

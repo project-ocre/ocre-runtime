@@ -8,8 +8,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 The samples we currently provide for Linux are the following. Check their specific instruction for
 detailed explanation for each sample:
 
-- [`src/samples/mini/linux`](samples/mini.md)
-- [`src/samples/demo/linux`](samples/demo.md)
+- [`src/samples/mini/posix`](samples/mini.md)
+- [`src/samples/demo/posix`](samples/demo.md)
 
 To manage containers from the command line, there are these programs:
 
@@ -22,10 +22,9 @@ We also provide tests. Please refer to their specific instructions for detailed 
 - [`tests/unit`: Unit tests](tests/UnitTests.md)
 - [`tests/leaks`: Memory leak checks](tests/LeakChecks.md)
 
-We can also generate source code coverage reports and render the documentation:
+We can also generate source code coverage reports:
 
 - [`tests/coverage`: Source code coverage reports](tests/CoverageReports.md)
-- [`docs`: Render documentation](RenderDocs.md)
 
 ## Set up instructions
 
@@ -42,13 +41,12 @@ If you prefer to use native builds, you need:
 - CMake 3.20.0 or higher
 - A C99 compatible compiler (GCC or Clang recommended)
 
-To run the leak checks, `clang-18` is required. To build the Doxygen documentation, `doxygen`, and for the
-automatic formatting, `clang-format` is required.
+To run the leak checks, `clang-18` is required, and for the automatic formatting, `clang-format`.
 
 Install everything in Ubuntu 24.04 with:
 
 ```sh
-sudo apt install git cmake build-essential clang-18 doxygen clang-format
+sudo apt install git cmake build-essential clang-18 clang-format
 ```
 
 ## General instructions
@@ -60,7 +58,6 @@ The build system is based on cmake. There are several "entry points" to the buil
 - `/tests/unit`: Unit Tests
 - `/tests/leaks`: Memory Leak Checks
 - `/tests/coverage`: Source code coverage generation
-- `/docs`: Documentation
 
 The building of Ocre with the main entry point `/` is described below. The building of the other entry points is described on each of their documentation pages, linked above.
 
@@ -95,6 +92,6 @@ To run the `demo` sample, from the `build` directory, execute:
 ```
 
 The working directory should be the `build` directory. `ocre_demo` requires the state information files in
-`./var/lib/ocre`.
+`./src/ocre/var/lib/ocre`.
 
 For more information about the `demo` sample, refer to the [demo sample documentation](samples/demo.md).

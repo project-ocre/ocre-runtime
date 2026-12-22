@@ -166,7 +166,7 @@ Whenever a context is destroyed, all running containers are killed, all containe
 
 #### Container
 
-An Ocre container (`ocre_container`) is a lightweight, isolated process running on a runtime engine. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
+An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
 
 `ocre_container_args` carries:
 
@@ -182,7 +182,9 @@ An Ocre container can be in one of the following states:
 - **Paused**: The container has been paused and is not running.
 - **Exited**: The container has exited but the exit code has not been collected yet (transient; resolved by `ocre_container_wait()`).
 - **Stopped**: The container has been stopped and the exit code has been collected.
-- **Error**: The container has encountered an error and is no longer available.
+- **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**.
+
+The runtime engine may not support all the operations. The built-in WAMR engine does not support `ocre_container_stop()`, `ocre_container_pause()` and `ocre_container_unpause()`, which always fail. Use `ocre_container_kill()` to end one of its containers.
 
 ```mermaid
 stateDiagram-v2
@@ -190,10 +192,13 @@ stateDiagram-v2
     Created --> Running : ocre_container_start()
     Running --> Paused : ocre_container_pause()
     Paused --> Running : ocre_container_unpause()
-    Running --> Stopped : ocre_container_stop()
-    Running --> Exited : natural exit
+    Running --> Exited : natural exit or runtime error
+    Running --> Exited : ocre_container_kill()
+    Running --> Exited : ocre_container_stop()
     Exited --> Stopped : ocre_container_wait()
-    Running --> Error : runtime error
+    Created --> Error : failed to start
+    Stopped --> Error : failed to start
+    Created --> [*] : ocre_context_remove_container()
     Stopped --> Running : ocre_container_start()
     Stopped --> [*] : ocre_context_remove_container()
     Error --> [*] : ocre_context_remove_container()

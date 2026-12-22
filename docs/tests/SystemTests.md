@@ -62,9 +62,12 @@ A test program that does not finish in 300 seconds fails. Set the `OCRE_TEST_TIM
 
 The test programs share the same Ocre working directory, so `make` never runs two of them at the same time.
 
-You can also run the individual test executable binaries `test_*` in the build directory.
+You can also run the individual test executable binaries `test_*`. Run them from the `ocre` subdirectory of the build directory, because they look for the images in `./src/ocre/var/lib/ocre/images/`:
 
-Note that the tests must be run from the build directory, because they look for images in the current working directory + `./ocre/src/ocre/var/lib/ocre/images/`.
+```sh
+cd ocre
+../test_lib
+```
 
 ### Details
 
@@ -106,12 +109,13 @@ To build the Zephyr system tests for the `native_sim_64` board:
 west build -p always -b native_sim/native/64 tests/system/zephyr/context
 ```
 
-Replace `context` with `container`, `lib`, or `ocre` to build different tests:
+Replace `context` with `container`, `input_output`, `lib`, or `ocre` to build different tests:
 
 - `tests/system/zephyr/lib` - Tests the general library initialization functions
 - `tests/system/zephyr/ocre` - Tests the Ocre library and management of contexts
 - `tests/system/zephyr/context` - Tests context functionality, creating and managing the lifetime of containers
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
+- `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 
 To run the test:
 

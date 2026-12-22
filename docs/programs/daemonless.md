@@ -22,7 +22,7 @@ make
 ./src/programs/daemonless/ocre ps
 ```
 
-Each `ocre` command creates its own Ocre context and exits when it is done. The state is not shared between commands yet: containers only exist while the command that created them runs, so `ocre run` works, but a detached container ends with the command. Sharing the state through the working directory, like Podman does, is in progress.
+Each `ocre` command creates its own Ocre context and exits when it is done. The state is not shared between commands: containers only exist while the command that created them runs, so `ocre run` works, but a detached container ends with the command.
 
 To keep containers running in the background, use the [daemon](daemon.md).
 

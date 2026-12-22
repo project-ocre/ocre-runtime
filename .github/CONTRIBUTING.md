@@ -11,7 +11,7 @@ that benefit the community at large, not just code contributions:
 
 * Providing user feedback
 * Share your use cases
-* Evangeline or collaborate with related products and technologies
+* Evangelize or collaborate with related products and technologies
 * Maintaining our wiki
 * Improving documentation
 * Contribute test scenarios and test code
@@ -85,7 +85,7 @@ that may be out of scope for the project.
 Not sure if that typo is worth a pull request? Found a bug and know how to fix
 it? Do it! We will appreciate it. We are always thrilled to receive pull requests.
 We do our best to process them quickly. When creating your PR, please tag relevant
-maintainers from our [MAINTAINERS.md](https://github.com/project-ocre/ocre-runtime/blob/main/MAINTAINERS.md) file.
+maintainers from our [CODEOWNERS](https://github.com/project-ocre/ocre-runtime/blob/main/.github/CODEOWNERS) file.
 If your pull request is not accepted on the first try, don't get discouraged!
 
 ### Commit Messages
@@ -128,11 +128,11 @@ suggested modifications and push additional commits to your feature branch. Post
 a comment after pushing. New commits show up in the pull request automatically,
 but the reviewers are notified only when you comment.
 
-Pull requests must be cleanly rebased on top of master without multiple branches
+Pull requests must be cleanly rebased on top of main without multiple branches
 mixed into the PR.
 
-**Git tip**: If your PR no longer merges cleanly, use `rebase master` in your
-feature branch to update your pull request rather than `merge master`.
+**Git tip**: If your PR no longer merges cleanly, use `rebase main` in your
+feature branch to update your pull request rather than `merge main`.
 
 Before you make a pull request, squash your commits into logical units of work
 using `git rebase -i` and `git push -f`. A logical unit of work is a consistent

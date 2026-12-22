@@ -7,31 +7,24 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This sample is a complete firmware for Zephyr, and a starting point for your own. The containers run in it, and are managed with the `ocre` command of the Zephyr shell, described in the [Ocre CLI](../OcreCli.md) documentation.
 
-It preloads the following images, but does not start them:
-
-- `blinky.wasm`
-- `filesystem-full.wasm`
-- `filesystem.wasm`
-- `hello-world.wasm`
-- `publisher.wasm`
-- `subscriber.wasm`
-- `webserver-complex.wasm`
-- `webserver.wasm`
+No image is preloaded by default. Choose them [when you build it](#building).
 
 On Linux, use the [daemon](../programs/daemon.md) or the [daemonless](../programs/daemonless.md) program instead.
 
 ## Building
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
-tools for Linux described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
+tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 
 Build the firmware image with:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
 ```
+
+`OCRE_SDK_PRELOADED_IMAGES` is the list of images from ocre-sdk to preload. Without it, there are none. Check [Customization](#customization) for more options.
 
 You can also replace `b_u585i_iot02a` with another board.
 

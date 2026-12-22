@@ -65,7 +65,7 @@ Note that this command should be run from the build directory
 ### Zephyr
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
-tools for Linux described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
+tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 

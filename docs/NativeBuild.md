@@ -34,12 +34,12 @@ Download a WASI-P1 compatible WASI-SDK from [the WASI SDK releases page](https:/
 
 This is usually installed under `/opt/wasi-sdk` for default easy usage without the need to set environment variables.
 
-Download, unpack and install WASI SDK. Note that these are Linux binary packages. Make sure you replace `amd_64` with `arm64` in case your host is ARM64 based:
+Download, unpack and install WASI SDK. Note that these are Linux binary packages. Make sure you replace `x86_64` with `arm64` in case your host is ARM64 based:
 
 ```sh
-wget https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-29/wasi-sdk-29.0-amd_64-linux.tar.gz
-tar -xzf wasi-sdk-29.0-amd_64-linux.tar.gz
-sudo mv wasi-sdk-29.0-amd_64-linux /opt/wasi-sdk
+wget https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-29/wasi-sdk-29.0-x86_64-linux.tar.gz
+tar -xzf wasi-sdk-29.0-x86_64-linux.tar.gz
+sudo mv wasi-sdk-29.0-x86_64-linux /opt/wasi-sdk
 ```
 
 You can check that WASI SDK is properly installed by checking the WASI clang version:
@@ -91,7 +91,7 @@ Create a virtual environment:
 
 ```sh
 python3 -m venv .venv
-source venv/bin/activate
+source .venv/bin/activate
 ```
 
 Install `west`:

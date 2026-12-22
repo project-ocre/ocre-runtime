@@ -11,10 +11,10 @@ The state information directory holds non-volatile data used by an Ocre context.
 
 It can be customized by passing a different workspace directory to the `ocre_create_context` function is called.
 
-When this function is called with `NULL` workspace, or when Ocre is installed as a system service in Linux or in zephyr, by default, it is defined as:
+When this function is called with `NULL` workspace, the default is:
 
 - Zephyr: `/lfs/ocre`
-- Linux: `/var/lib/ocre`
+- Linux: `src/ocre/var/lib/ocre`, relative to the current directory
 
 ## Structure
 

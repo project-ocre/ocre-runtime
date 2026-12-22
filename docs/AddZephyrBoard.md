@@ -10,7 +10,7 @@ This document will guide you through the process of adding support for Zephyr bo
 We assume the board is already supported by Zephyr and that you have a working Zephyr build environment set up,
 and that you can build at least the hello-world zephyr application.
 
-For more information, check the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/4.3.0/develop/getting_started/index.html) and if your board is not currently supported by Zephyr, check Zehyr's [Board Porting Guide](https://docs.zephyrproject.org/latest/hardware/porting/board_porting.html).
+For more information, check the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) and if your board is not currently supported by Zephyr, check Zehyr's [Board Porting Guide](https://docs.zephyrproject.org/latest/hardware/porting/board_porting.html).
 
 We also assume you are familiar with the instructions in the [Get Started with Zephyr](GetStartedZephyr.md) document.
 
@@ -22,7 +22,7 @@ Zephyr's WAMR integration supports many different architectures, including ARM C
 
 ### Memory
 
-Ocre runtime itself requires very little RAM memory to work (about 16KB). Containers, on the other hand might require much more memory depending on the application.
+Ocre runtime itself requires little RAM memory to work. By default, it adds 32KB to the system heap of Zephyr, and it also needs memory for the stacks and for `malloc(3)`. Containers, on the other hand might require much more memory depending on the application.
 
 In some systems, there is an external PSRAM chip with some extra RAM memory mapped to the system's address space. This provides usually a lot more memory than the internal RAM (commonly 8MB, but can do more when there will be PSRAM chips available), however this memory is slow compared to the internal RAM and usually cannot be used for drivers or special functionality (i.e. atomic variables, etc.).
 
@@ -43,9 +43,8 @@ For more information, check Zephyr's [Memory Heap](https://docs.zephyrproject.or
 
 ### Storage
 
-Ocre runtime uses a filesystem to store container images and container filesystems and volumes.
-This information is referred as the "State Information". In Linux, this is usually stored in `/var/lib/ocre`,
-however in Zephyr, we store it in `/lfs/ocre`.
+Ocre runtime uses a filesystem to store container images and container filesystems.
+This information is referred as the "State Information". In Zephyr, we store it in `/lfs/ocre`.
 
 For this reason, we require that a filesystem be mounted in `/lfs` with enough space to store images and directories. This is the standard mount point for littlefs
 partitions in Zephyr for most boards, however, Ocre Runtime will make use of fstab functionality to automatically mount the `storage_partition` in `/lfs`.
@@ -92,7 +91,7 @@ Any network configuration and management is out of scope for Ocre runtime.
 
 ## Board-specific configuration and overlay files
 
-We aim to provide at least the tree samples for each board. Check their documentation for their specific usage and requirements:
+We aim to provide at least the three samples for each board. Check their documentation for their specific usage and requirements:
 
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)

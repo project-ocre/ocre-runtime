@@ -33,7 +33,7 @@ modules. If you are looking for developing Zephyr or other custom applications, 
 set up a standard Zephyr West project, described below.
 
 Zephyr and its modules will be checked alongside ocre-runtime repository. In the devcontainer, this is
-`/workspace/zephyr`, `/workspace/modules` and so on. In the host, we recommend ocre-runtime to be checked-out in a subdirectory of a workspace, for example:
+`/workspaces/zephyr`, `/workspaces/modules` and so on. In the host, we recommend ocre-runtime to be checked-out in a subdirectory of a workspace, for example:
 
 ```sh
 mkdir ~/zephyrproject
@@ -69,7 +69,7 @@ The base instructions are based on [Getting Started Guide](https://docs.zephyrpr
 ```sh
 mkdir ~/zephyrproject
 cd ~/zephyrproject
-west init --mr v4.3.0
+west init --mr v4.5.1
 west update
 ```
 

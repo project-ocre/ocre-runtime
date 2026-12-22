@@ -13,4 +13,4 @@ Please DO NOT file a public issue, instead send your report privately to Ocre-TS
 
 ## Security Overview
 
-The main Ocre repo's [CONTRIBUTING.md](https://github.com/project-ocre/ocre-runtime/blob/master/CONTRIBUTING.md) has additional information about contributions and security approaches.
+[CONTRIBUTING.md](https://github.com/project-ocre/ocre-runtime/blob/main/.github/CONTRIBUTING.md) has additional information about contributions.
