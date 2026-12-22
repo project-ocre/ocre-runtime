@@ -12,6 +12,7 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ocre_fixture.h"
@@ -244,6 +245,30 @@ static void test_create_same_id_keeps_files(void)
 
 	TEST_ASSERT_NULL(create_with_filesystem("same"));
 	TEST_ASSERT_TRUE(tmp_exists("containers/same/file"));
+}
+
+/* A reset leaves the directories of the containers, and the generator of random numbers starts again */
+static void test_create_random_id_ignores_old_directories(void)
+{
+	char old_id[16];
+	char old_file[64];
+
+	srand(1);
+	struct ocre_container *container = create_with_filesystem(NULL);
+	TEST_ASSERT_NOT_NULL(container);
+	snprintf(old_id, sizeof(old_id), "%s", ocre_container_get_id(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	snprintf(old_file, sizeof(old_file), "containers/%s", old_id);
+	tmp_mkdir(old_file);
+	snprintf(old_file, sizeof(old_file), "containers/%s/file", old_id);
+	tmp_write(old_file, "x", 1);
+
+	srand(1);
+	container = create_with_filesystem(NULL);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_TRUE(strcmp(old_id, ocre_container_get_id(container)) != 0);
+	TEST_ASSERT_TRUE(tmp_exists(old_file));
 }
 
 static void test_create_failure_in_the_runtime(void)
@@ -606,6 +631,7 @@ int main(void)
 	RUN_TEST(test_create_rejects_invalid_mounts);
 	RUN_TEST(test_create_same_id_fails);
 	RUN_TEST(test_create_same_id_keeps_files);
+	RUN_TEST(test_create_random_id_ignores_old_directories);
 	RUN_TEST(test_create_failure_in_the_runtime);
 	RUN_TEST(test_create_without_memory);
 	RUN_TEST(test_create_without_system_resources);
