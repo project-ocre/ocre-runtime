@@ -185,7 +185,6 @@ The same image runs on Linux and on Zephyr, but Zephyr does not have everything:
 | Feature | On Zephyr |
 |---------|-----------|
 | `time()`, `clock_gettime()` | Count from the start of the board, so they do not give the date. If the timer of the board only has 32 bits, they also go back to 0 when it overflows |
-| `O_EXCL` and `O_TRUNC` in `open()` | Ignored: an existing file is opened as it is. So `fopen()` with `"w"` does not empty the file. Use `ftruncate()`, or remove the file first |
 | Links and symbolic links | Not supported |
 | Time of a file, `utimensat()`, `futimens()` | Not supported |
 | `posix_fallocate()`, `posix_fadvise()` | Not supported |

@@ -571,11 +571,22 @@ void test_ocre_container_volume(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
 	host_check_content(directory, "out.txt", "pong");
 
+	/* The application truncates this file, so nothing of the old content can be left */
+
+	char path[320];
+	snprintf(path, sizeof(path), "%s/out.txt", directory);
+
+	int fd = open(path, O_WRONLY | O_TRUNC);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(11, write(fd, "old content", 11));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+
 	struct ocre_container *second = create_from_bytes("files2.wasm", files_wasm, sizeof(files_wasm), &args);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1 | 8, 0), status);
+	host_check_content(directory, "out.txt", "pong");
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
 	remove_mount_source(directory);
