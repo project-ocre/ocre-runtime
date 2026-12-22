@@ -302,6 +302,39 @@ static void test_wait_many(void)
 	ASSERT_STATUS(STOPPED, container);
 }
 
+/* All of them should get an exit code, even if somebody starts the container again right after it exits */
+static void test_wait_many_and_start_again(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	fake.exit_code = 3;
+
+	for (int i = 0; i < 100; i++) {
+		struct worker workers[4];
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		for (int j = 0; j < 4; j++) {
+			worker_start(&workers[j], wait_worker, container);
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+		while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
+			sched_yield();
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+
+		for (int j = 0; j < 4; j++) {
+			TEST_ASSERT_EQUAL_INT(3, worker_join(&workers[j]));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	}
+}
+
 static int spurious_wait_worker(void *container)
 {
 	spurious_wakeups = 1;
@@ -562,6 +595,7 @@ int main(void)
 	RUN_TEST(test_wait_again_returns_the_same);
 	RUN_TEST(test_wait_before_start_fails);
 	RUN_TEST(test_wait_many);
+	RUN_TEST(test_wait_many_and_start_again);
 	RUN_TEST(test_wait_ignores_spurious_wakeups);
 	RUN_TEST(test_kill);
 	RUN_TEST(test_kill_foreground);
