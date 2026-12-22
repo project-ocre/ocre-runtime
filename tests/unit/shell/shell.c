@@ -20,7 +20,6 @@
 #include "fail_alloc.h"
 #include "fake_ocre.h"
 #include "files.h"
-#include "known_bug.h"
 
 #define SHA256_OF_ABC "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -144,8 +143,6 @@ static void test_invalid_commands(void)
 
 static void test_invalid_container_command(void)
 {
-	KNOWN_BUG("'ocre container nothing' returns 0, unlike 'ocre nothing' and 'ocre image nothing'");
-
 	ASSERT_REFUSED("container nothing");
 }
 
@@ -599,8 +596,6 @@ static void test_image_pull_does_not_overwrite(void)
 
 static void test_image_pull_existing_fails(void)
 {
-	KNOWN_BUG("'ocre image pull' returns 0 if the image already exists");
-
 	tmp_write("images/a", "original", 8);
 
 	ASSERT_REFUSED("pull http://host/a");
