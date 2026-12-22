@@ -938,6 +938,17 @@ void test_cli_images_from_another_directory(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "return0.wasm"));
 }
 
+void test_cli_image_not_found(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls missing.wasm 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to list image"));
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm missing.wasm 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to remove image"));
+}
+
 void test_cli_pull_not_supported(void)
 {
 	char output[1024];
@@ -1274,6 +1285,7 @@ int main(void)
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
+	RUN_TEST(test_cli_image_not_found);
 	RUN_TEST(test_cli_pull_not_supported);
 	RUN_TEST(test_second_daemon_same_socket);
 	RUN_TEST(test_second_daemon_same_pid_file);
