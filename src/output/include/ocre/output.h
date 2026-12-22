@@ -16,6 +16,9 @@
  * Who runs the container gives it a pipe for each of its output streams. A thread copies everything to a log in the
  * directory of the container and, if there is one, to the actual file, like the terminal of the user.
  *
+ * It is a pseudo-terminal instead of a pipe if the actual file is a terminal, or if there is only the log. Then the
+ * programs write each line immediately, instead of when they have a large block or exit.
+ *
  * The log is in the files "log" and, when this one is full, "log.old". So it keeps the end of the output, up to twice
  * the size of a file. It has a sequence of records: the number of the stream (1 or 2) and the length of the data, both
  * as 32-bit integers in the byte order of the host, and then the data.

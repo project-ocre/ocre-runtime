@@ -76,4 +76,4 @@ The standard input, output and error of a container that is not detached are the
 
 A detached container has no input.
 
-The output of every container, detached or not, is also saved. Use `ocre logs` to see it, and `ocre logs -f` to follow it. Many programs only write their output in large blocks, unless they flush it. Then it arrives late, both here and in the logs.
+The output of every container, detached or not, is also saved. Use `ocre logs` to see it, and `ocre logs -f` to follow it. The container writes to a terminal if the command has one, or if it is detached, so most programs write each line immediately. If the output is redirected to a file or to a pipe, they usually write it in large blocks.

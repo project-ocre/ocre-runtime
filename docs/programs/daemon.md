@@ -87,7 +87,7 @@ If this client is interrupted, for example with Ctrl-C, the container is killed.
 
 A detached container has no input.
 
-The daemon also saves the output of every container, detached or not. Use `ocre_cli logs` to see it, and `ocre_cli logs -f` to follow it. Many programs only write their output in large blocks, unless they flush it. Then it arrives late, both here and in the logs.
+The daemon also saves the output of every container, detached or not. Use `ocre logs` to see it, and `ocre logs -f` to follow it. The container writes to a terminal if the client has one, or if it is detached, so most programs write each line immediately. If the output is redirected to a file or to a pipe, they usually write it in large blocks.
 
 ## Client library
 

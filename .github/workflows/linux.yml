@@ -50,6 +50,16 @@ jobs:
       - name: Delete build directory
         run: rm -rf build
 
+      - name: Configure (unit tests output)
+        run: mkdir build && cd build && cmake ../tests/unit/posix-output
+
+      - name: Build and run (unit tests output)
+        working-directory: build
+        run: make run-unittests
+
+      - name: Delete build directory
+        run: rm -rf build
+
       - name: Configure (system tests)
         run: mkdir build && cd build && cmake ../tests/system/posix
 

@@ -19,6 +19,7 @@
 #include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <ocre/output.h>
@@ -211,6 +212,63 @@ static void output_free(struct ocre_output *output)
 	free(output);
 }
 
+/* Create a pseudo-terminal. Like in a pipe, the first is the end to be read. */
+static int open_terminal(int ends[2])
+{
+	char name[64];
+	struct termios attributes;
+
+	ends[0] = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+	if (ends[0] < 0) {
+		return -1;
+	}
+
+	if (grantpt(ends[0]) || unlockpt(ends[0]) || ptsname_r(ends[0], name, sizeof(name))) {
+		goto error;
+	}
+
+	ends[1] = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	if (ends[1] < 0) {
+		goto error;
+	}
+
+	/* Do not change what the container writes. The actual terminal does it. */
+
+	if (tcgetattr(ends[1], &attributes)) {
+		goto error_end;
+	}
+
+	cfmakeraw(&attributes);
+
+	if (tcsetattr(ends[1], TCSANOW, &attributes)) {
+		goto error_end;
+	}
+
+	return 0;
+
+error_end:
+	close(ends[1]);
+
+error:
+	close(ends[0]);
+
+	return -1;
+}
+
+/* The programs usually write their output immediately only if it goes to a terminal */
+static int open_ends(int target, int ends[2])
+{
+	bool terminal = target == OCRE_OUTPUT_LOG_ONLY || isatty(target);
+
+	/* The output is delayed without a terminal, but it is better than nothing */
+
+	if (terminal && !open_terminal(ends)) {
+		return 0;
+	}
+
+	return pipe2(ends, O_CLOEXEC);
+}
+
 struct ocre_output *ocre_output_start(const char *dir, const int targets[2], int pipes[2], int event_fd)
 {
 	pthread_attr_t attr;
@@ -253,7 +311,7 @@ struct ocre_output *ocre_output_start(const char *dir, const int targets[2], int
 			continue;
 		}
 
-		if (pipe2(ends, O_CLOEXEC)) {
+		if (open_ends(targets[i], ends)) {
 			goto error;
 		}
 
