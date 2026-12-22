@@ -68,5 +68,7 @@ int cmd_container(struct ocre_context *ctx, const char *argv0, int argc, char **
 
 	fprintf(stderr, "Invalid command: '%s container %s'\n\n", argv0, argv[1]);
 
-	return print_usage(ctx, argv0, argc, argv);
+	print_usage(ctx, argv0, argc, argv);
+
+	return -1;
 }

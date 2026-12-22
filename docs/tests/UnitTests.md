@@ -53,11 +53,11 @@ Test what the headers and the documentation define, and not how it is implemente
 
 A test that fails because of a bug that is not fixed yet starts with `KNOWN_BUG()`. It is reported as ignored, with the reason. Remove this line when the bug is fixed.
 
-To reproduce the bug, run the test anyway:
+To reproduce the bug, run the test anyway. For example, for `test_name` in `test_shell`:
 
 ```sh
 cd shell
-OCRE_TEST_KNOWN_BUG=test_invalid_container_command ./test_shell
+OCRE_TEST_KNOWN_BUG=test_name ./test_shell
 ```
 
 Some of these tests crash or never finish.
