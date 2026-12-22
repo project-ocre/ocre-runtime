@@ -12,7 +12,7 @@
 
 /* These must be run from the build directory of Ocre */
 #define OCRED_PATH    "./src/samples/supervisor/posix/server/ocred"
-#define OCRE_CLI_PATH "./src/samples/supervisor/posix/ocre_cli"
+#define OCRE_CLI_PATH "./src/samples/supervisor/posix/ocre"
 
 /* The daemon started by setUp() for each test. Check setup.c. */
 extern pid_t daemon_pid;
