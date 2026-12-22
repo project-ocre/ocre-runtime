@@ -1073,6 +1073,124 @@ void test_daemon_does_not_overwrite_files(void)
 	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
+/* Something that the daemon complains about */
+static void send_garbage(void)
+{
+	char buffer[64];
+	int s = raw_connect();
+
+	TEST_ASSERT_EQUAL_INT(8, send(s, "\xff\xff\xff\xff\xff\xff\xff\xff", 8, MSG_NOSIGNAL));
+
+	while (recv(s, buffer, sizeof(buffer), 0) > 0) {
+	}
+
+	close(s);
+}
+
+static bool file_contains(const char *path, const char *text)
+{
+	static char content[65536];
+
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return false;
+	}
+
+	content[fread(content, 1, sizeof(content) - 1, f)] = '\0';
+	fclose(f);
+
+	return strstr(content, text) != NULL;
+}
+
+void test_daemon_log_file(void)
+{
+	char path[80];
+	char old_path[80];
+	struct stat st;
+	int status;
+
+	snprintf(path, sizeof(path), "%s.log", daemon_socket);
+	snprintf(old_path, sizeof(old_path), "%s.log.1", daemon_socket);
+	unlink(path);
+	unlink(old_path);
+
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	daemon_log_file = path;
+	daemon_start();
+
+	TEST_ASSERT_TRUE(file_contains(path, "Ocre daemon started"));
+	TEST_ASSERT_FALSE(file_contains(path, "Response:"));
+	TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+	TEST_ASSERT_EQUAL_HEX(0600, st.st_mode & 0777);
+
+	/* It sleeps while the file is replaced */
+
+	struct ocre_container *container = ocre_context_create_container(context, "sleep5_return0.wasm", "wamr/wasip1",
+									 NULL, true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	TEST_ASSERT_EQUAL_INT(0, rename(path, old_path));
+
+	for (int i = 0; i < 5; i++) {
+		TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGHUP));
+		usleep(POLL_INTERVAL_US);
+	}
+
+	for (int i = 0; i < POLL_COUNT && access(path, F_OK); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	send_garbage();
+	TEST_ASSERT_TRUE(file_contains(path, "Response:"));
+	TEST_ASSERT_FALSE(file_contains(path, "Ocre daemon started"));
+	TEST_ASSERT_FALSE(file_contains(old_path, "Response:"));
+
+	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	/* If it is not possible to create the new file, the old one is still used */
+
+	TEST_ASSERT_EQUAL_INT(0, unlink(path));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0700));
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGHUP));
+	send_garbage();
+	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
+
+	/* A new daemon does not erase the messages of the previous one */
+
+	TEST_ASSERT_EQUAL_INT(0, rename(old_path, path));
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	FILE *f = fopen(path, "a");
+	TEST_ASSERT_NOT_NULL(f);
+	fputs("previous daemon\n", f);
+	fclose(f);
+
+	daemon_start();
+	TEST_ASSERT_TRUE(file_contains(path, "previous daemon\n"));
+	TEST_ASSERT_EQUAL_INT(0, unlink(path));
+}
+
+void test_daemon_invalid_log_file(void)
+{
+	char socket_path[80];
+	char pid_file[80];
+
+	snprintf(socket_path, sizeof(socket_path), "%s.2", daemon_socket);
+	snprintf(pid_file, sizeof(pid_file), "%s.2", daemon_pid_file);
+
+	daemon_log_file = "/does-not-exist/ocre.log";
+	TEST_ASSERT_EQUAL_INT(1, daemon_wait(daemon_spawn(socket_path, pid_file)));
+	TEST_ASSERT_LESS_THAN_INT(0, access(socket_path, F_OK));
+	TEST_ASSERT_LESS_THAN_INT(0, access(pid_file, F_OK));
+}
+
 void test_daemon_of_another_user(void)
 {
 	if (geteuid() != 0) {
@@ -1363,6 +1481,8 @@ int main(void)
 	RUN_TEST(test_second_daemon_same_socket);
 	RUN_TEST(test_second_daemon_same_pid_file);
 	RUN_TEST(test_daemon_does_not_overwrite_files);
+	RUN_TEST(test_daemon_log_file);
+	RUN_TEST(test_daemon_invalid_log_file);
 	RUN_TEST(test_daemon_of_another_user);
 	RUN_TEST(test_pid_file_symbolic_link);
 	RUN_TEST(test_daemon_without_stdio);

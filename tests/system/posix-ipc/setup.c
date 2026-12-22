@@ -33,11 +33,17 @@ extern void test_tearDown(void);
 pid_t daemon_pid = -1;
 char daemon_socket[64];
 char daemon_pid_file[64];
+const char *daemon_log_file;
 
 pid_t daemon_spawn(const char *socket_path, const char *pid_file)
 {
 	pid_t pid;
-	char *argv[] = {OCRED_PATH, "-H", (char *)socket_path, "-P", (char *)pid_file, NULL};
+	char *argv[] = {OCRED_PATH, "-H", (char *)socket_path, "-P", (char *)pid_file, NULL, NULL, NULL};
+
+	if (daemon_log_file) {
+		argv[5] = "-l";
+		argv[6] = (char *)daemon_log_file;
+	}
 
 	int rc = posix_spawn(&pid, OCRED_PATH, NULL, NULL, argv, environ);
 	if (rc) {
@@ -120,6 +126,8 @@ void setUp(void)
 		atexit(kill_leftover_daemon);
 		registered = true;
 	}
+
+	daemon_log_file = NULL;
 
 	kill_leftover_daemon();
 	daemon_start();

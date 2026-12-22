@@ -20,6 +20,7 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
 
+#include "log_file.h"
 #include "pid_file.h"
 #include "server.h"
 
@@ -42,6 +43,7 @@ static int usage(const char *argv0)
 	fprintf(stderr, "  -H SOCKET_PATH           Listen on this UNIX domain socket (default: %s)\n",
 		OCRE_IPC_DEFAULT_SOCKET_PATH);
 	fprintf(stderr, "  -P PID_FILE              Use a PID file (default: %s)\n", DEFAULT_PID_FILE);
+	fprintf(stderr, "  -l LOG_FILE              Append the messages of the daemon to this file\n");
 	fprintf(stderr, "  -h                       Display this help message\n");
 
 	return 1;
@@ -130,6 +132,8 @@ int main(int argc, char *argv[])
 	int opt;
 	const char *workdir = NULL;
 	const char *pid_file = NULL;
+	const char *log_file = NULL;
+	sigset_t wait_mask;
 	const char *socket_path = NULL;
 
 	struct server server = {
@@ -138,7 +142,7 @@ int main(int argc, char *argv[])
 		.wake = {-1, -1},
 	};
 
-	while ((opt = getopt(argc, argv, "+hvw:H:P:")) != -1) {
+	while ((opt = getopt(argc, argv, "+hvw:H:P:l:")) != -1) {
 		int rc = 0;
 
 		switch (opt) {
@@ -153,6 +157,9 @@ int main(int argc, char *argv[])
 				break;
 			case 'P':
 				rc = set_option(&pid_file, "PID file");
+				break;
+			case 'l':
+				rc = set_option(&log_file, "Log file");
 				break;
 			case 'h':
 				usage(argv[0]);
@@ -187,6 +194,14 @@ int main(int argc, char *argv[])
 	setup_signals();
 	leave_terminal();
 
+	if (log_file) {
+		if (log_file_open(log_file, &wait_mask)) {
+			return 1;
+		}
+
+		server.wait_mask = &wait_mask;
+	}
+
 	if (pid_file_acquire(pid_file)) {
 		return 1;
 	}
@@ -212,6 +227,8 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "Failed to create ocre context\n");
 		goto finish_ocre;
 	}
+
+	log_file_start();
 
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
 

@@ -57,6 +57,11 @@ To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the r
 - `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
 - `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`.
 - `-P PID_FILE`: Path of the PID file. The default is `ocre.pid` in the current directory.
+- `-l LOG_FILE`: Append the messages of the daemon to this file. By default, they go to the standard error. If the daemon does not start, the reason is still in the standard error.
+
+To rotate the log file, rename it and send a `SIGHUP` to the daemon, which then creates a new one. This does not disturb the containers. Without the `-l` option, `SIGHUP` terminates the daemon.
+
+The output of the containers is not in this file. Check [below](#input-and-output-of-the-containers).
 
 The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, specify different paths with all three options: `-w`, `-H`, and `-P`.
 

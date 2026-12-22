@@ -13,6 +13,7 @@ add_executable(ocred
     server.c
     handlers.c
     containers.c
+    log_file.c
     pid_file.c
 )
 
