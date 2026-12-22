@@ -72,8 +72,8 @@ void tearDown(void)
 /* Create a detached container on the runtime that does not support stop, pause and unpause */
 static struct ocre_container *start_minimal_container(void)
 {
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", "fake/minimal", "c", true, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "fake/minimal", "c",
+									 true, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -83,7 +83,7 @@ static struct ocre_container *start_minimal_container(void)
 static struct ocre_container *create_foreground_container(void)
 {
 	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", false, NULL, -1, -1, -1);
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -245,6 +245,97 @@ static void test_start_without_memory_fails(void)
 	ASSERT_STATUS(ERROR, container);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* Automatic removal */
+
+static struct ocre_container *create_auto_remove(void)
+{
+	const char *capabilities[] = {"filesystem", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, true, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_TRUE(tmp_exists("containers/c"));
+
+	return container;
+}
+
+static void assert_removed(void)
+{
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "c"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
+	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
+}
+
+static void test_auto_remove(void)
+{
+	struct ocre_container *container = create_auto_remove();
+	struct worker start;
+
+	worker_start(&start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&start));
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c"));
+
+	fake_exit(fake_last(), 7);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+	assert_removed();
+
+	/* The ID can be used again */
+
+	create_container("c");
+}
+
+/* Who is already waiting still gets the exit code */
+static void test_auto_remove_with_waiters(void)
+{
+	struct ocre_container *container = create_auto_remove();
+	struct worker start;
+	struct worker workers[4];
+
+	worker_start(&start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&start));
+
+	for (int i = 0; i < 4; i++) {
+		worker_start(&workers[i], wait_worker, container);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		TEST_ASSERT_TRUE(worker_wait_blocked(&workers[i]));
+	}
+
+	fake_exit(fake_last(), 21);
+
+	for (int i = 0; i < 4; i++) {
+		TEST_ASSERT_EQUAL_INT(21, worker_join(&workers[i]));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+	assert_removed();
+}
+
+/* Nobody else would remove it if it does not start */
+static void test_auto_remove_start_failure(void)
+{
+	struct ocre_container *container = create_auto_remove();
+
+	pthread_create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	pthread_create_fails = false;
+
+	assert_removed();
+}
+
+/* The user would never know if the pointer is still valid */
+static void test_auto_remove_detached_fails(void)
+{
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", NULL, "c", true, true, NULL, -1, -1, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(0, fake.count);
 }
 
 /* Wait */
@@ -591,6 +682,10 @@ int main(void)
 	RUN_TEST(test_start_running_fails);
 	RUN_TEST(test_start_without_threads_fails);
 	RUN_TEST(test_start_without_memory_fails);
+	RUN_TEST(test_auto_remove);
+	RUN_TEST(test_auto_remove_with_waiters);
+	RUN_TEST(test_auto_remove_start_failure);
+	RUN_TEST(test_auto_remove_detached_fails);
 	RUN_TEST(test_wait_exit_codes);
 	RUN_TEST(test_wait_again_returns_the_same);
 	RUN_TEST(test_wait_before_start_fails);

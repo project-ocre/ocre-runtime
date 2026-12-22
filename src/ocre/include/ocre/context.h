@@ -128,6 +128,10 @@ struct ocre_container_args {
  * to autoatically determine the best runtime for the image.
  * @param container_id The ID to assign to the container. Can be NULL, in which case a random ID will be generated
  * @param detached Whether the container should be detached (run in the background) or not
+ * @param auto_remove Whether the container should be removed when it exits, or if it fails to start. With this, the
+ * returned pointer is not valid anymore after ocre_container_start() returns. It is not supported for detached
+ * containers, because it would not be possible to know until when the pointer is valid. Then, wait for the container
+ * and use ocre_context_remove_container() instead.
  * @param arguments The container arguments to pass to the container. Can be NULL
  * @param stdin_fd The file descriptor to use for stdin. Can be -1 to use the default (STDIN_FILENO)
  * @param stdout_fd The file descriptor to use for stdout. Can be -1 to use the default (STDOUT_FILENO)
@@ -137,8 +141,8 @@ struct ocre_container_args {
  */
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *const runtime, const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments, int stdin_fd,
-						     int stdout_fd, int stderr_fd);
+						     bool auto_remove, const struct ocre_container_args *arguments,
+						     int stdin_fd, int stdout_fd, int stderr_fd);
 
 /**
  * @brief Get a container by its ID

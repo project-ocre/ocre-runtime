@@ -115,7 +115,7 @@ int main() {
 	}
 
 	struct ocre_container *hello =
-		ocre_context_create_container(ocre, "hello.wasm", "wamr/wasip1", NULL, false, NULL);
+		ocre_context_create_container(ocre, "hello.wasm", "wamr/wasip1", NULL, false, false, NULL, -1, -1, -1);
 
 	if (!hello) {
 		fprintf(stderr, "Failed to create container\n");

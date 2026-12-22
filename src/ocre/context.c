@@ -189,8 +189,8 @@ int ocre_context_destroy(struct ocre_context *context)
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *const runtime, const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments, int stdin_fd,
-						     int stdout_fd, int stderr_fd)
+						     bool auto_remove, const struct ocre_container_args *arguments,
+						     int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	const char *computed_container_id = NULL;
 	struct ocre_container *container = NULL;
@@ -220,6 +220,13 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		LOG_ERR("Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
 			"cannot start with '.'",
 			image);
+		return NULL;
+	}
+
+	/* The container would be freed at any time, while the user still has a pointer to it */
+
+	if (detached && auto_remove) {
+		LOG_ERR("It is not possible to automatically remove a detached container");
 		return NULL;
 	}
 
@@ -302,6 +309,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;
+	}
+
+	if (auto_remove) {
+		ocre_container_set_auto_remove(container, context);
 	}
 
 	/* Add the container to the context */

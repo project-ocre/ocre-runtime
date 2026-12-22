@@ -97,7 +97,7 @@ With `filesystem`:
 - `/` is a directory that belongs to this container only. It is empty when the container is created: files cannot be packed in the image.
 - It is also the current directory, so relative paths work.
 - The files are kept when the container exits, and are there when it starts again.
-- They are deleted when the container is removed. When a context of the Ocre Library is destroyed, for example because the daemon exits, all its containers are removed.
+- They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, for example because the daemon exits, all its containers are removed.
 
 To keep files longer, or to share them, use a mount: `-v /data/shared:/data`.
 

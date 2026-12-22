@@ -70,8 +70,9 @@ struct container {
 	 */
 	int stdio[OCRE_IPC_STDIO_COUNT];
 
-	bool running;	/**< The monitor thread exists */
-	bool must_kill; /**< It should not be running anymore. Keep trying to kill it until it exits. */
+	bool running;	  /**< The monitor thread exists */
+	bool auto_remove; /**< Remove it when it exits, or if it fails to start */
+	bool must_kill;	  /**< It should not be running anymore. Keep trying to kill it until it exits. */
 	pthread_t monitor;
 	struct server *server;
 

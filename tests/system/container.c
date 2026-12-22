@@ -43,10 +43,10 @@ void setUp(void)
 	context = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
-	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, NULL,
-						    STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-	blinky = ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, &args, STDIN_FILENO,
-					       STDOUT_FILENO, STDERR_FILENO);
+	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, false,
+						    NULL, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	blinky = ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
+					       STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(hello_world);
 	TEST_ASSERT_NOT_NULL(blinky);
 }
@@ -284,7 +284,7 @@ static struct ocre_container *create_from_bytes(const char *image, const uint8_t
 	TEST_ASSERT_EQUAL_INT(0, close(fd));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, NULL, true, args, -1, -1, -1);
+		ocre_context_create_container(context, image, NULL, NULL, true, false, args, -1, -1, -1);
 
 	/* It is already loaded */
 
@@ -348,7 +348,7 @@ void test_ocre_container_filesystem_twice(void)
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, false, &args, -1, -1, -1);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, false, false, &args, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
 	int status = -1;
@@ -518,7 +518,7 @@ static struct ocre_container *create_with_filesystem(const char *image, const ch
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, NULL, true, &args, -1, -1, -1);
+		ocre_context_create_container(context, image, NULL, NULL, true, false, &args, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;

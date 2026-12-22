@@ -71,7 +71,7 @@ void test_ocre_container_output_stdout(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
+		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, false, &args,
 					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -113,7 +113,7 @@ void test_ocre_container_large_output(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
+		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, false, &args,
 					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -159,8 +159,9 @@ void test_ocre_container_input_stdin_output_stdout(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdin_pair));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", "wamr/wasip1", NULL, true, NULL, stdin_pair[1], stdout_pair[1], STDERR_FILENO);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", "wamr/wasip1", NULL, true, false, NULL,
+					      stdin_pair[1], stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -198,8 +199,9 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdin_pair));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stderr_pair));
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", "wamr/wasip1", NULL, true, &args, stdin_pair[1], STDOUT_FILENO, stderr_pair[1]);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", "wamr/wasip1", NULL, true, false, &args,
+					      stdin_pair[1], STDOUT_FILENO, stderr_pair[1]);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -229,8 +231,9 @@ void test_ocre_container_kill_reading(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdin_pair));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", "wamr/wasip1", NULL, true, NULL, stdin_pair[1], stdout_pair[1], STDERR_FILENO);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", "wamr/wasip1", NULL, true, false, NULL,
+					      stdin_pair[1], stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -277,7 +280,7 @@ void test_ocre_container_kill_writing(void)
 #endif
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, &args,
+		ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1", NULL, true, false, &args,
 					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -309,8 +312,9 @@ void test_ocre_container_timer_events(void)
 	int stdout_pair[2];
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "blinky.wasm", "wamr/wasip1", NULL, true, &args, STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
+					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -353,8 +357,9 @@ void test_ocre_container_environment(void)
 	write_image(context, "environ.wasm", environ_wasm, sizeof(environ_wasm));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "environ.wasm", "wamr/wasip1", NULL, true, &args, STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "environ.wasm", "wamr/wasip1", NULL, true, false, &args,
+					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
@@ -386,7 +391,7 @@ void test_ocre_container_invalid_image(void)
 		write_image(context, "invalid.wasm", images[i].data, images[i].size);
 
 		struct ocre_container *container = ocre_context_create_container(context, "invalid.wasm", "wamr/wasip1",
-										 "id", true, NULL, -1, -1, -1);
+										 "id", true, false, NULL, -1, -1, -1);
 		if (container) {
 			TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -399,8 +404,8 @@ void test_ocre_container_invalid_image(void)
 
 	/* The next one is not affected */
 
-	struct ocre_container *container =
-		ocre_context_create_container(context, "return0.wasm", "wamr/wasip1", "id", true, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", "wamr/wasip1", "id",
+									 true, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));

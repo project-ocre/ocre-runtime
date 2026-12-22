@@ -63,9 +63,12 @@ Options:
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
+  --rm                     Removes the container when it exits
 ```
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
+
+With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. Only the [daemon](programs/daemon.md) supports `--rm` together with `-d`.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
 
@@ -84,9 +87,12 @@ Options:
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
+  --rm                     Removes the container when it exits
 ```
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
+
+With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. Only the [daemon](programs/daemon.md) supports `--rm` together with `-d`.
 
 ### `container start`
 

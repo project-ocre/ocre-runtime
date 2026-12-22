@@ -85,7 +85,7 @@ void tearDown(void)
 
 static struct ocre_container *create_with_args(const char *id, const struct ocre_container_args *args)
 {
-	return ocre_context_create_container(context, "image.wasm", NULL, id, true, args, -1, -1, -1);
+	return ocre_context_create_container(context, "image.wasm", NULL, id, true, false, args, -1, -1, -1);
 }
 
 static struct ocre_container *create_with_filesystem(const char *id)
@@ -106,7 +106,7 @@ static void assert_count(int expected)
 static void test_create_defaults(void)
 {
 	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "my-id", false, NULL, -1, -1, -1);
+		ocre_context_create_container(context, "image.wasm", NULL, "my-id", false, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
 	const struct fake_container *f = fake_last();
@@ -141,7 +141,7 @@ static void test_create_with_everything(void)
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "a_b-c.0", "wamr/wasip1", "id", true, &args, 10, 11, 12);
+		ocre_context_create_container(context, "a_b-c.0", "wamr/wasip1", "id", true, false, &args, 10, 11, 12);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_TRUE(ocre_container_is_detached(container));
 
@@ -175,14 +175,15 @@ static void test_create_with_everything(void)
 static void test_create_uses_the_runtime_by_name(void)
 {
 	TEST_ASSERT_NOT_NULL(
-		ocre_context_create_container(context, "image", "fake/minimal", "a", true, NULL, -1, -1, -1));
+		ocre_context_create_container(context, "image", "fake/minimal", "a", true, false, NULL, -1, -1, -1));
 	TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, fake_last()->runtime);
 
 	TEST_ASSERT_NOT_NULL(create_container("b"));
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", fake_last()->runtime->runtime_name);
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "image", "fake/none", "c", true, NULL, -1, -1, -1));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "image", "", "c", true, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(
+		ocre_context_create_container(context, "image", "fake/none", "c", true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image", "", "c", true, false, NULL, -1, -1, -1));
 	assert_count(2);
 }
 
@@ -195,11 +196,12 @@ static void test_create_rejects_invalid_names(void)
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		TEST_ASSERT_NULL_MESSAGE(create_with_args(names[i], NULL), names[i]);
 		TEST_ASSERT_NULL_MESSAGE(
-			ocre_context_create_container(context, names[i], NULL, "id", true, NULL, -1, -1, -1), names[i]);
+			ocre_context_create_container(context, names[i], NULL, "id", true, false, NULL, -1, -1, -1),
+			names[i]);
 	}
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, NULL, NULL, "id", true, NULL, -1, -1, -1));
-	TEST_ASSERT_NULL(ocre_context_create_container(NULL, "image", NULL, "id", true, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, NULL, NULL, "id", true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(NULL, "image", NULL, "id", true, false, NULL, -1, -1, -1));
 
 	assert_count(0);
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
@@ -534,7 +536,7 @@ static void test_destroy_with_container_that_cannot_resume(void)
 	TEST_ASSERT_NOT_NULL(other);
 
 	struct ocre_container *container =
-		ocre_context_create_container(other, "image.wasm", NULL, "c", true, NULL, -1, -1, -1);
+		ocre_context_create_container(other, "image.wasm", NULL, "c", true, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));

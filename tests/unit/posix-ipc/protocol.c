@@ -209,6 +209,7 @@ void test_request_create_minimal(void)
 	TEST_ASSERT_EQUAL_STRING("image.wasm", request.image);
 	TEST_ASSERT_NULL(request.runtime);
 	TEST_ASSERT_FALSE(request.detached);
+	TEST_ASSERT_FALSE(request.auto_remove);
 	TEST_ASSERT_NULL(request.argv);
 	TEST_ASSERT_NULL(request.envp);
 	TEST_ASSERT_NULL(request.capabilities);
@@ -223,6 +224,7 @@ void test_request_create_full(void)
 		.image = "image.wasm",
 		.runtime = "wamr/wasip1",
 		.detached = true,
+		.auto_remove = true,
 		.argv = (char *[]){"a", "", "c", "d", "e", "f", "g", "h", "i", "j", NULL},
 		.envp = (char *[]){"A=B", NULL},
 		.capabilities = (char *[]){NULL},
@@ -233,6 +235,7 @@ void test_request_create_full(void)
 	TEST_ASSERT_EQUAL_STRING("id", request.id);
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", request.runtime);
 	TEST_ASSERT_TRUE(request.detached);
+	TEST_ASSERT_TRUE(request.auto_remove);
 	assert_equal_strings(in.argv, request.argv);
 	assert_equal_strings(in.envp, request.envp);
 	assert_equal_strings(in.capabilities, request.capabilities);

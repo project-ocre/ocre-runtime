@@ -53,13 +53,13 @@ static void record_strings(const char *name, const char **strings)
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *const runtime, const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments, int stdin_fd,
-						     int stdout_fd, int stderr_fd)
+						     bool auto_remove, const struct ocre_container_args *arguments,
+						     int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	check_context(context);
 
-	record("create(%s runtime=%s id=%s detached=%d fds=%d,%d,%d", image, runtime ? runtime : "-",
-	       container_id ? container_id : "-", detached, stdin_fd, stdout_fd, stderr_fd);
+	record("create(%s runtime=%s id=%s detached=%d%s fds=%d,%d,%d", image, runtime ? runtime : "-",
+	       container_id ? container_id : "-", detached, auto_remove ? " rm" : "", stdin_fd, stdout_fd, stderr_fd);
 	record_strings("argv", arguments ? arguments->argv : NULL);
 	record_strings("envp", arguments ? arguments->envp : NULL);
 	record_strings("capabilities", arguments ? arguments->capabilities : NULL);

@@ -165,8 +165,8 @@ static void test_create_defaults(void)
 static void test_create_all_options(void)
 {
 	ASSERT_ACCEPTED("container create -d -n my-id -r some/runtime -v /a:/b -v /c/d:/e/f -k networking -k ocre:api "
-			"-e A=1 -e B= image.wasm one two",
-			"create(image.wasm runtime=some/runtime id=my-id detached=1 fds=-1,-1,-1 argv=[one|two] "
+			"-e A=1 -e B= --rm image.wasm one two",
+			"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
 			"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|/c/d:/e/f]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
@@ -174,11 +174,11 @@ static void test_create_all_options(void)
 /* Everything after the image is for the container, also if it looks like an option */
 static void test_create_arguments_of_the_container(void)
 {
-	const char *const args[] = {"create", "image", "-d", "-n", "x", "--", "", "with space", "-e", NULL};
+	const char *const args[] = {"create", "image", "-d", "-n", "x", "--", "", "with space", "-e", "--rm", NULL};
 
 	TEST_ASSERT_EQUAL_INT(0, run_args(args));
 	TEST_ASSERT_EQUAL_STRING("create(image runtime=- id=- detached=0 fds=-1,-1,-1 "
-				 "argv=[-d|-n|x|--||with space|-e] envp=[] capabilities=[] mounts=[]) ",
+				 "argv=[-d|-n|x|--||with space|-e|--rm] envp=[] capabilities=[] mounts=[]) ",
 				 fake.calls);
 }
 
@@ -212,8 +212,11 @@ static void test_create_invalid_options(void)
 		"-d -d image",
 		"-n a -n b image",
 		"-r a -r b image",
+		"--rm --rm image",
 		/* Unknown */
 		"-x image",
+		"--unknown image",
+		"--rm=1 image",
 		/* Names */
 		"-n .a image",
 		"-n A image",
@@ -260,6 +263,10 @@ static void test_run(void)
 		"create(image runtime=- id=c detached=1 fds=-1,-1,-1 argv=[a] envp=[] capabilities=[] mounts=[]) "
 		"start(c) ");
 	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
+
+	fake_ocre_reset();
+	ASSERT_ACCEPTED("run --rm image", "create(image runtime=- id=- detached=0 rm fds=-1,-1,-1 argv=[] envp=[] "
+					  "capabilities=[] mounts=[]) start(random) ");
 }
 
 static void test_run_failure(void)

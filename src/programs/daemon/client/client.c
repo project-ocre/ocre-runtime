@@ -233,8 +233,8 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *const runtime, const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments, int stdin_fd,
-						     int stdout_fd, int stderr_fd)
+						     bool auto_remove, const struct ocre_container_args *arguments,
+						     int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	struct ocre_ipc_response response;
 
@@ -250,6 +250,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.image = (char *)image,
 		.runtime = (char *)runtime,
 		.detached = detached,
+		.auto_remove = auto_remove,
 		.argv = arguments ? (char **)arguments->argv : NULL,
 		.envp = arguments ? (char **)arguments->envp : NULL,
 		.capabilities = arguments ? (char **)arguments->capabilities : NULL,
