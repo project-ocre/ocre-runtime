@@ -683,6 +683,10 @@ void test_container_replaced_by_another_client(void)
 
 void test_no_leaked_fds(void)
 {
+	/* The daemon accepts clients before it opens everything. After it serves one, it is ready. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+
 	int before = count_daemon_fds();
 
 	for (int i = 0; i < 10; i++) {
@@ -695,13 +699,19 @@ void test_no_leaked_fds(void)
 		close(raw_connect());
 	}
 
-	/* The daemon handles the disconnections asynchronously, so it can take a while to close the last ones */
+	/* The daemon handles the connections asynchronously, so it can take a while to close the last ones. Do not
+	 * count again after this, because it could be accepting the last one only now. A leak is there in all the
+	 * iterations.
+	 */
 
-	for (int i = 0; i < POLL_COUNT && count_daemon_fds() > before; i++) {
+	int after = count_daemon_fds();
+
+	for (int i = 0; i < POLL_COUNT && after > before; i++) {
 		usleep(POLL_INTERVAL_US);
+		after = count_daemon_fds();
 	}
 
-	TEST_ASSERT_LESS_OR_EQUAL_INT(before, count_daemon_fds());
+	TEST_ASSERT_LESS_OR_EQUAL_INT(before, after);
 }
 
 /* Arguments and standard streams */
