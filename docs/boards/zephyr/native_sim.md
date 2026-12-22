@@ -15,13 +15,13 @@ Both **native_sim/native/64** (64-bit) and **native_sim** (32-bit) variants are 
 
 - **mini**
 - **demo**
-- **daemonless**
+- **firmware**
 
 **Note:** The 32-bit variant requires `gcc-multilib` to be installed on your host machine (see [Prerequisites](#prerequisites)) if you are running on a 64-bit system.
 
 ## Networking
 
-For the **daemonless** sample, native_sim board supports two distinct networking modes, configurable at build time:
+For the **firmware** sample, native_sim board supports two distinct networking modes, configurable at build time:
 
 ### 1. TAP Network Interface (Default)
 
@@ -68,7 +68,7 @@ sudo apt install gcc-multilib
 To build native_sim with TAP networking:
 
 ```bash
-west build -p always -b native_sim/native/64 src/samples/daemonless/zephyr/
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/
 ```
 
 Alternatively, the `native_sim` board could be used for supported 32-bit platforms.
@@ -78,7 +78,7 @@ Alternatively, the `native_sim` board could be used for supported 32-bit platfor
 To build native_sim with Native Sockets (NSOS):
 
 ```bash
-west build -p always -b native_sim/native/64 src/samples/daemonless/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
 ```
 
 Alternatively, the `native_sim` board could be used for supported 32-bit platforms.
@@ -167,7 +167,7 @@ storage:    16 MB (for container images)
 
 - [Zephyr Native Simulator Documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html)
 - [Zephyr Networking Documentation](https://docs.zephyrproject.org/latest/connectivity/networking/index.html)
-- [Daemonless Sample Documentation](../../samples/daemonless.md)
+- [Firmware Sample Documentation](../../samples/firmware.md)
 
 See the main documentation for:
 

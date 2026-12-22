@@ -90,7 +90,7 @@ Start with [Getting Started with Zephyr](../../GetStartedZephyr.md) to get a wor
 For development or testing without networking:
 
 ```bash
-west build -p always -b b_u585i_iot02a src/samples/daemonless/zephyr/
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/
 ```
 
 ### Building with ENC28J60 Ethernet Shield
@@ -98,7 +98,7 @@ west build -p always -b b_u585i_iot02a src/samples/daemonless/zephyr/
 To build with the ENC28J60 shield:
 
 ```bash
-west build -p always -b b_u585i_iot02a --shield enc28j60 src/samples/daemonless/zephyr/
+west build -p always -b b_u585i_iot02a --shield enc28j60 src/samples/firmware/zephyr/
 ```
 
 Replace `enc28j60` with `wiznet_w5500` if WIZnet W5500 ethernet shield is used.
@@ -256,7 +256,7 @@ IPv4 unicast addresses (1):
 
 - [Zephyr B-U585I-IOT02A Documentation](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html)
 - [Board Schematics and Datasheet](https://www.st.com/en/evaluation-tools/b-u585i-iot02a.html) (available from ST)
-- [Daemonless Sample Documentation](../../samples/daemonless.md)
+- [Firmware Sample Documentation](../../samples/firmware.md)
 
 See the main documentation for:
 

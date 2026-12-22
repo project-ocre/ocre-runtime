@@ -170,7 +170,7 @@ jobs:
       - name: Build and Flash Daemonless
         run: |
           . /opt/zephyr-venv/bin/activate
-          west build -p always -b b_u585i_iot02a --shield wiznet_w5500 ocre-runtime/src/samples/daemonless/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;webserver-complex.wasm"
+          west build -p always -b b_u585i_iot02a --shield wiznet_w5500 ocre-runtime/src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;webserver-complex.wasm"
           west flash --extload=/usr/local/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/ExternalLoader/MX25LM51245G_STM32U585I-IOT02A.stldr --hex-file build/zephyr/merged.hex
 
   daemonless-test-set-1:

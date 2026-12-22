@@ -1,6 +1,6 @@
 {
-    "name": "Daemonless Sample - Webserver Complex",
-    "description": "Test webserver complex container on the daemonless sample",
+    "name": "Firmware Sample - Webserver Complex",
+    "description": "Test webserver complex container on the firmware sample",
     "setup": [
       {
         "name": "Create Webserver Complex Container",

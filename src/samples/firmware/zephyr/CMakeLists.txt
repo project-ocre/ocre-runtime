@@ -19,7 +19,7 @@ list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
-project (ocre_sample_daemonless)
+project (ocre_sample_firmware)
 
 target_sources(app
     PRIVATE

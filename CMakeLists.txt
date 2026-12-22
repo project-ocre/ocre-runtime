@@ -44,8 +44,10 @@ add_subdirectory(src/ipc)
 add_subdirectory(src/samples/mini/posix)
 add_subdirectory(src/samples/demo/posix)
 
+# programs
+
 # the containers run in the ocred daemon, controlled by the ocre command line
-add_subdirectory(src/samples/daemon/posix)
+add_subdirectory(src/programs/daemon)
 
 # the containers run in the ocre command itself
-add_subdirectory(src/samples/daemonless/posix)
+add_subdirectory(src/programs/daemonless)
