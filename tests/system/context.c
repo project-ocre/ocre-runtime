@@ -15,14 +15,19 @@ struct ocre_context *context;
 
 void setUp(void)
 {
-	ocre_initialize(NULL);
+	context = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
 }
 
 void tearDown(void)
 {
-	ocre_destroy_context(context);
+	int rc = ocre_destroy_context(context);
 	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
 void test_ocre_context_initialized(void)
@@ -224,6 +229,12 @@ void test_ocre_context_create_start_container_filesystem(void)
 	/* Start the container */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* It only succeeds if it was able to use the filesystem */
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
 	/* Remove the container */
 
@@ -495,6 +506,7 @@ void test_ocre_context_get_containers_ok(void)
 	/* There must be one container */
 
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_EQUAL_PTR(container1, containers[0]);
 
 	/* Create another valid container */
 
@@ -506,10 +518,15 @@ void test_ocre_context_get_containers_ok(void)
 	/* There must be two containers */
 
 	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_TRUE((containers[0] == container1 && containers[1] == container2) ||
+			 (containers[0] == container2 && containers[1] == container1));
 
-	/* We request only one */
+	/* We request only one. It must not write more than that. */
 
+	containers[1] = NULL;
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 1));
+	TEST_ASSERT_TRUE(containers[0] == container1 || containers[0] == container2);
+	TEST_ASSERT_NULL(containers[1]);
 
 	/* We request zero */
 
@@ -522,12 +539,13 @@ void test_ocre_context_get_containers_ok(void)
 	/* There must be one container */
 
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_EQUAL_PTR(container2, containers[0]);
 
 	/* Remove the container */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container2));
 
-	/* There must be one container */
+	/* There must be zero containers */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, containers, 2));
 }
