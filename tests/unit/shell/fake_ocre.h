@@ -1,0 +1,45 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef OCRE_TEST_FAKE_OCRE_H
+#define OCRE_TEST_FAKE_OCRE_H
+
+#include <stdbool.h>
+
+#include <ocre/ocre.h>
+
+#define FAKE_OCRE_CONTAINERS 4
+
+struct ocre_container {
+	const char *id; /**< NULL if there is no such container */
+	const char *image;
+	ocre_container_status_t status;
+	int exit_code;
+};
+
+/** What the shell sees through the public functions of the Ocre Library */
+struct fake_ocre {
+	struct ocre_container containers[FAKE_OCRE_CONTAINERS];
+	const char *working_directory;
+
+	int result; /**< Returned by the functions that change something. Zero is success. */
+	bool create_fails;
+	bool list_fails;
+	bool download_fails;
+
+	/** Everything that was called to change something, for example "create(...) start(id) " */
+	char calls[4096];
+};
+
+extern struct fake_ocre fake;
+
+/** Any address is fine. The shell can only pass it to the Ocre Library. */
+extern struct ocre_context *const fake_context;
+
+void fake_ocre_reset(void);
+
+#endif /* OCRE_TEST_FAKE_OCRE_H */

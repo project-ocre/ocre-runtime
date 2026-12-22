@@ -1,0 +1,675 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Commands of the shell, as defined in docs/OcreCli.md. The messages for humans are not checked. */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include <ocre/shell/shell.h>
+
+#include "capture.h"
+#include "fail_alloc.h"
+#include "fake_ocre.h"
+#include "files.h"
+#include "known_bug.h"
+
+#define SHA256_OF_ABC "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+void setUp(void)
+{
+	fake_ocre_reset();
+	tmp_dir_create();
+	tmp_mkdir("images");
+	fake.working_directory = tmp_dir;
+}
+
+void tearDown(void)
+{
+	fail_alloc_stop();
+	tmp_dir_remove();
+}
+
+/* Run with separate arguments. The strings are never modified, so it is fine to remove the const. */
+static int run_args(const char *const *args)
+{
+	char *argv[32] = {"ocre"};
+	int argc = 1;
+
+	while (args[argc - 1]) {
+		argv[argc] = (char *)args[argc - 1];
+		argc++;
+	}
+
+	/* The same as in a new process. In Zephyr, the shell also does this before each command. */
+
+	optind = 0;
+	opterr = 0;
+
+	capture_start();
+	int result = ocre_shell(fake_context, argc, argv);
+	capture_stop();
+
+	return result;
+}
+
+/* Run with the arguments separated by spaces */
+static int run(const char *command)
+{
+	static char buffer[1024];
+	const char *args[31] = {NULL};
+	int count = 0;
+
+	snprintf(buffer, sizeof(buffer), "%s", command);
+
+	for (char *arg = strtok(buffer, " "); arg; arg = strtok(NULL, " ")) {
+		args[count++] = arg;
+	}
+
+	fake.calls[0] = '\0';
+
+	return run_args(args);
+}
+
+static void add_container(const char *id, ocre_container_status_t status)
+{
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		if (!fake.containers[i].id) {
+			fake.containers[i].id = id;
+			fake.containers[i].image = "image.wasm";
+			fake.containers[i].status = status;
+			return;
+		}
+	}
+
+	TEST_FAIL_MESSAGE("Too many containers");
+}
+
+/* It should fail without changing anything. There should be a message, but not in the standard output. */
+#define ASSERT_REFUSED(command)                                                                                        \
+	do {                                                                                                           \
+		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, run(command), command);                                               \
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", fake.calls, command);                                             \
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, command);                                        \
+		TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', captured_stderr[0], command);                                      \
+	} while (0)
+
+#define ASSERT_ACCEPTED(command, expected_calls)                                                                       \
+	do {                                                                                                           \
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(command), command);                                               \
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(expected_calls, fake.calls, command);                                 \
+	} while (0)
+
+/* General */
+
+static void test_version(void)
+{
+	ASSERT_ACCEPTED("version", "");
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.version));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.commit_id));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_info));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_date));
+}
+
+/* The exit status is not defined, so it is not checked */
+static void test_help(void)
+{
+	static const char *const commands[] = {"help", "container help", "image help"};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		run(commands[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Usage: ocre"), commands[i]);
+		TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	}
+}
+
+static void test_invalid_commands(void)
+{
+	ASSERT_REFUSED("");
+	ASSERT_REFUSED("nothing");
+	ASSERT_REFUSED("-x ps");
+	ASSERT_REFUSED("-v");
+	ASSERT_REFUSED("-v -v ps");
+	ASSERT_REFUSED("image");
+	ASSERT_REFUSED("image nothing");
+}
+
+static void test_invalid_container_command(void)
+{
+	KNOWN_BUG("'ocre container nothing' returns 0, unlike 'ocre nothing' and 'ocre image nothing'");
+
+	ASSERT_REFUSED("container nothing");
+}
+
+static void test_verbose(void)
+{
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+	ASSERT_ACCEPTED("-v kill c", "kill(c) ");
+}
+
+/* Create and run */
+
+#define DEFAULTS "detached=0 fds=-1,-1,-1 argv=[] envp=[] capabilities=[] mounts=[]"
+
+static void test_create_defaults(void)
+{
+	ASSERT_ACCEPTED("create image.wasm", "create(image.wasm runtime=- id=- " DEFAULTS ") ");
+	TEST_ASSERT_EQUAL_STRING("random\n", captured_stdout);
+}
+
+static void test_create_all_options(void)
+{
+	ASSERT_ACCEPTED("container create -d -n my-id -r some/runtime -v /a:/b -v /c/d:/e/f -k networking -k ocre:api "
+			"-e A=1 -e B= image.wasm one two",
+			"create(image.wasm runtime=some/runtime id=my-id detached=1 fds=-1,-1,-1 argv=[one|two] "
+			"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|/c/d:/e/f]) ");
+	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
+}
+
+/* Everything after the image is for the container, also if it looks like an option */
+static void test_create_arguments_of_the_container(void)
+{
+	const char *const args[] = {"create", "image", "-d", "-n", "x", "--", "", "with space", "-e", NULL};
+
+	TEST_ASSERT_EQUAL_INT(0, run_args(args));
+	TEST_ASSERT_EQUAL_STRING("create(image runtime=- id=- detached=0 fds=-1,-1,-1 "
+				 "argv=[-d|-n|x|--||with space|-e] envp=[] capabilities=[] mounts=[]) ",
+				 fake.calls);
+}
+
+static void test_create_many_values(void)
+{
+	const char *args[31] = {"create"};
+	int count = 1;
+
+	for (int i = 0; i < 13; i++) {
+		args[count++] = "-e";
+		args[count++] = "V=1";
+	}
+	args[count] = "image";
+
+	TEST_ASSERT_EQUAL_INT(0, run_args(args));
+	TEST_ASSERT_NOT_NULL(
+		strstr(fake.calls, "envp=[V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1|V=1] capabilities=[]"));
+}
+
+static void test_create_invalid_options(void)
+{
+	static const char *const options[] = {
+		/* No image */
+		"",
+		"-d",
+		"-n id",
+		/* No value */
+		"-n",
+		"-e",
+		/* Only once */
+		"-d -d image",
+		"-n a -n b image",
+		"-r a -r b image",
+		/* Unknown */
+		"-x image",
+		/* Names */
+		"-n .a image",
+		"-n A image",
+		"-n a/b image",
+		"Image",
+		"../image",
+		/* Mounts */
+		"-v volume:/a image",
+		"-v /a image",
+		"-v /a:b image",
+		"-v /a:/ image",
+		"-v /a: image",
+		"-v :/a image",
+	};
+
+	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+		char command[128];
+
+		snprintf(command, sizeof(command), "create %s", options[i]);
+		ASSERT_REFUSED(command);
+
+		snprintf(command, sizeof(command), "run %s", options[i]);
+		ASSERT_REFUSED(command);
+	}
+}
+
+static void test_create_failure(void)
+{
+	fake.create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, run("create image"));
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+	TEST_ASSERT_NOT_EQUAL(0, run("run image"));
+	TEST_ASSERT_NULL(strstr(fake.calls, "start"));
+}
+
+static void test_run(void)
+{
+	ASSERT_ACCEPTED("run image", "create(image runtime=- id=- " DEFAULTS ") start(random) ");
+
+	fake_ocre_reset();
+	ASSERT_ACCEPTED(
+		"container run -d -n c image a",
+		"create(image runtime=- id=c detached=1 fds=-1,-1,-1 argv=[a] envp=[] capabilities=[] mounts=[]) "
+		"start(c) ");
+	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
+}
+
+static void test_run_failure(void)
+{
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("run image"));
+	TEST_ASSERT_NOT_NULL(strstr(fake.calls, "start(random)"));
+}
+
+/* Commands with one container */
+
+static const struct {
+	const char *command;
+	const char *call;
+	bool allowed[7]; /**< For each status */
+} container_commands[] = {
+	/*                       UNKNOWN CREATED RUNNING PAUSED EXITED STOPPED ERROR */
+	{"start", "start(c) ", {false, true, false, false, false, true, false}},
+	{"kill", "kill(c) ", {false, false, true, false, false, false, false}},
+	{"rm", "remove(c) ", {false, true, false, false, false, true, true}},
+	{"stop", "stop(c) ", {false, false, true, false, false, false, false}},
+	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},
+	{"unpause", "unpause(c) ", {false, false, false, true, false, false, false}},
+};
+
+#define CONTAINER_COMMANDS (sizeof(container_commands) / sizeof(container_commands[0]))
+
+static void test_container_commands_in_each_status(void)
+{
+	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
+
+	for (size_t i = 0; i < CONTAINER_COMMANDS; i++) {
+		for (int status = 0; status < 7; status++) {
+			char command[64];
+
+			fake.containers[0].status = status;
+			snprintf(command, sizeof(command), "container %s c", container_commands[i].command);
+
+			if (container_commands[i].allowed[status]) {
+				ASSERT_ACCEPTED(command, container_commands[i].call);
+				TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
+			} else {
+				ASSERT_REFUSED(command);
+			}
+		}
+	}
+}
+
+static void test_container_commands_report_failure(void)
+{
+	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
+	fake.result = -1;
+
+	for (size_t i = 0; i < CONTAINER_COMMANDS; i++) {
+		for (int status = 0; status < 7; status++) {
+			char command[64];
+
+			fake.containers[0].status = status;
+			snprintf(command, sizeof(command), "container %s c", container_commands[i].command);
+			TEST_ASSERT_NOT_EQUAL_MESSAGE(0, run(command), command);
+		}
+	}
+}
+
+static void test_container_commands_wrong_arguments(void)
+{
+	static const char *const commands[] = {"start", "kill", "rm", "stop", "pause", "unpause", "wait"};
+
+	/* This status is not enough for all of them, but they have to fail before */
+
+	add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		char command[64];
+
+		ASSERT_REFUSED(commands[i]);
+		snprintf(command, sizeof(command), "%s c c", commands[i]);
+		ASSERT_REFUSED(command);
+		snprintf(command, sizeof(command), "%s missing", commands[i]);
+		ASSERT_REFUSED(command);
+	}
+
+	ASSERT_REFUSED("ps c c");
+	ASSERT_REFUSED("ps missing");
+}
+
+static void test_wait(void)
+{
+	static const ocre_container_status_t statuses[] = {
+		OCRE_CONTAINER_STATUS_RUNNING,
+		OCRE_CONTAINER_STATUS_PAUSED,
+		OCRE_CONTAINER_STATUS_EXITED,
+		OCRE_CONTAINER_STATUS_STOPPED,
+	};
+
+	add_container("c", OCRE_CONTAINER_STATUS_CREATED);
+	fake.containers[0].exit_code = 42;
+	ASSERT_REFUSED("wait c");
+
+	for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		fake.containers[0].status = statuses[i];
+		ASSERT_ACCEPTED("wait c", "wait(c) ");
+		TEST_ASSERT_EQUAL_STRING("42\n", captured_stdout);
+	}
+
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("wait c"));
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+}
+
+/* The shortcuts have to do the same as the complete commands */
+static void test_shortcuts(void)
+{
+	static const struct {
+		const char *shortcut;
+		const char *command;
+		ocre_container_status_t status;
+	} shortcuts[] = {
+		{"ps", "container ps", OCRE_CONTAINER_STATUS_RUNNING},
+		{"ps c", "container ps c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"create -n x image", "container create -n x image", OCRE_CONTAINER_STATUS_RUNNING},
+		{"run -d -n x image", "container run -d -n x image", OCRE_CONTAINER_STATUS_RUNNING},
+		{"start c", "container start c", OCRE_CONTAINER_STATUS_CREATED},
+		{"wait c", "container wait c", OCRE_CONTAINER_STATUS_STOPPED},
+		{"kill c", "container kill c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"rm c", "container rm c", OCRE_CONTAINER_STATUS_STOPPED},
+		{"images", "image ls", OCRE_CONTAINER_STATUS_STOPPED},
+	};
+
+	tmp_write("images/image.wasm", "abc", 3);
+
+	for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++) {
+		char calls[1024];
+		char output[1024];
+
+		for (int j = 0; j < 2; j++) {
+			fake_ocre_reset();
+			fake.working_directory = tmp_dir;
+			add_container("c", shortcuts[i].status);
+
+			TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(j ? shortcuts[i].command : shortcuts[i].shortcut),
+						      shortcuts[i].shortcut);
+
+			if (j == 0) {
+				snprintf(calls, sizeof(calls), "%s", fake.calls);
+				snprintf(output, sizeof(output), "%s", captured_stdout);
+			}
+		}
+
+		TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', output[0], shortcuts[i].shortcut);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(calls, fake.calls, shortcuts[i].shortcut);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(output, captured_stdout, shortcuts[i].shortcut);
+	}
+}
+
+/* List containers */
+
+/* Check that there is a line with all of these */
+static bool has_line(const char *a, const char *b, const char *c)
+{
+	char output[4096];
+
+	snprintf(output, sizeof(output), "%s", captured_stdout);
+
+	for (const char *line = strtok(output, "\n"); line; line = strtok(NULL, "\n")) {
+		if (strstr(line, a) && strstr(line, b) && strstr(line, c)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static int count_lines(void)
+{
+	int count = 0;
+
+	for (const char *p = captured_stdout; *p; p++) {
+		count += *p == '\n';
+	}
+
+	return count;
+}
+
+static void test_ps(void)
+{
+	ASSERT_ACCEPTED("ps", "");
+	TEST_ASSERT_EQUAL_INT(1, count_lines());
+
+	add_container("first", OCRE_CONTAINER_STATUS_CREATED);
+	add_container("second", OCRE_CONTAINER_STATUS_RUNNING);
+	fake.containers[1].image = "other.wasm";
+
+	ASSERT_ACCEPTED("ps", "");
+	TEST_ASSERT_EQUAL_INT(3, count_lines());
+	TEST_ASSERT_TRUE(has_line("first", "CREATED", "image.wasm"));
+	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "other.wasm"));
+
+	ASSERT_ACCEPTED("ps second", "");
+	TEST_ASSERT_EQUAL_INT(2, count_lines());
+	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "other.wasm"));
+}
+
+static void test_ps_statuses(void)
+{
+	static const char *const names[] = {NULL, "CREATED", "RUNNING", "PAUSED", "EXITED", "STOPPED", "ERROR"};
+
+	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
+
+	for (int status = 1; status < 7; status++) {
+		fake.containers[0].status = status;
+		ASSERT_ACCEPTED("ps c", "");
+		TEST_ASSERT_TRUE_MESSAGE(has_line("c", names[status], "image.wasm"), names[status]);
+	}
+}
+
+static void test_ps_failures(void)
+{
+	/* This one was removed in the meantime. The others should still be there. */
+
+	add_container("first", OCRE_CONTAINER_STATUS_UNKNOWN);
+	add_container("second", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
+	TEST_ASSERT_FALSE(has_line("first", "", ""));
+	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "image.wasm"));
+
+	fake.list_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
+	fake.list_fails = false;
+
+	fail_alloc_start(1);
+	int result = run("ps");
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_NOT_EQUAL(0, result);
+}
+
+/* Images */
+
+static void test_image_ls(void)
+{
+	tmp_write("images/abc.wasm", "abc", 3);
+	tmp_write("images/x", "x", 1);
+	tmp_mkdir("images/directory");
+
+	ASSERT_ACCEPTED("image ls", "");
+	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
+	TEST_ASSERT_TRUE(has_line("\t1\t", "x", ""));
+	TEST_ASSERT_NULL(strstr(captured_stdout, "directory"));
+	TEST_ASSERT_EQUAL_INT(3, count_lines());
+
+	ASSERT_ACCEPTED("image ls abc.wasm", "");
+	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
+	TEST_ASSERT_EQUAL_INT(2, count_lines());
+}
+
+/* Files of 'a' with sizes close to the limits of the blocks and of the buffer. From sha256sum. */
+static void test_image_ls_digests(void)
+{
+	static const struct {
+		size_t size;
+		const char *digest;
+	} files[] = {
+		{55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"},
+		{56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"},
+		{63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"},
+		{64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"},
+		{65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"},
+		{1023, "bc21b2851f3c650542fbce4c20c876064383e1c8ea1a5a385cea362df74e7f40"},
+		{1024, "2edc986847e209b4016e141a6dc8716d3207350f416969382d431539bf292e4a"},
+		{1025, "4a82297889eb505cf6b5cbdf69977afab4632d6557539782f657bd7dc78091a5"},
+	};
+	char data[1025];
+
+	memset(data, 'a', sizeof(data));
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		tmp_write("images/file", data, files[i].size);
+		ASSERT_ACCEPTED("image ls file", "");
+		TEST_ASSERT_TRUE_MESSAGE(has_line(files[i].digest, "file", ""), files[i].digest);
+	}
+}
+
+static void test_image_wrong_arguments(void)
+{
+	tmp_write("file", "abc", 3);
+
+	ASSERT_REFUSED("image ls a b");
+	ASSERT_REFUSED("image ls ../file");
+	ASSERT_REFUSED("image rm");
+	ASSERT_REFUSED("image rm a b");
+	ASSERT_REFUSED("image rm ../file");
+	ASSERT_REFUSED("image pull");
+	TEST_ASSERT_TRUE(tmp_exists("file"));
+
+	/* The daemon stopped */
+
+	fake.working_directory = NULL;
+	ASSERT_REFUSED("image ls");
+	ASSERT_REFUSED("image ls a");
+	ASSERT_REFUSED("image rm a");
+	ASSERT_REFUSED("image pull http://host/a");
+}
+
+static void test_image_rm(void)
+{
+	tmp_write("images/a", "abc", 3);
+	tmp_write("images/b", "abc", 3);
+
+	ASSERT_ACCEPTED("image rm a", "");
+	TEST_ASSERT_FALSE(tmp_exists("images/a"));
+	TEST_ASSERT_TRUE(tmp_exists("images/b"));
+}
+
+static void test_image_pull(void)
+{
+	ASSERT_ACCEPTED("image pull http://host/path/a.wasm", "download(http://host/path/a.wasm) ");
+	TEST_ASSERT_EQUAL_STRING("a.wasm\n", captured_stdout);
+	TEST_ASSERT_TRUE(tmp_exists("images/a.wasm"));
+
+	ASSERT_ACCEPTED("pull http://host/path/a.wasm b.wasm", "download(http://host/path/a.wasm) ");
+	TEST_ASSERT_EQUAL_STRING("b.wasm\n", captured_stdout);
+	TEST_ASSERT_TRUE(tmp_exists("images/b.wasm"));
+}
+
+static void test_image_pull_does_not_overwrite(void)
+{
+	tmp_write("images/a", "original", 8);
+
+	run("pull http://host/a");
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	run("pull http://host/b a");
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+}
+
+static void test_image_pull_existing_fails(void)
+{
+	KNOWN_BUG("'ocre image pull' returns 0 if the image already exists");
+
+	tmp_write("images/a", "original", 8);
+
+	ASSERT_REFUSED("pull http://host/a");
+	ASSERT_REFUSED("pull http://host/b a");
+}
+
+static void test_image_pull_errors(void)
+{
+	/* No valid name */
+
+	ASSERT_REFUSED("pull a");
+	ASSERT_REFUSED("pull http://host/");
+	ASSERT_REFUSED("pull http://host/A");
+	ASSERT_REFUSED("pull http://host/a ../a");
+
+	fake.download_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/new"));
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+}
+
+static void test_image_without_memory(void)
+{
+	static const char *const commands[] = {"image ls", "image ls a", "image rm a", "pull http://host/b"};
+
+	tmp_write("images/a", "abc", 3);
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		fail_alloc_start(1);
+		int result = run(commands[i]);
+		TEST_ASSERT_TRUE_MESSAGE(fail_alloc_stop(), commands[i]);
+		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, commands[i]);
+		TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	}
+
+	TEST_ASSERT_TRUE(tmp_exists("images/a"));
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_version);
+	RUN_TEST(test_help);
+	RUN_TEST(test_invalid_commands);
+	RUN_TEST(test_invalid_container_command);
+	RUN_TEST(test_verbose);
+	RUN_TEST(test_create_defaults);
+	RUN_TEST(test_create_all_options);
+	RUN_TEST(test_create_arguments_of_the_container);
+	RUN_TEST(test_create_many_values);
+	RUN_TEST(test_create_invalid_options);
+	RUN_TEST(test_create_failure);
+	RUN_TEST(test_run);
+	RUN_TEST(test_run_failure);
+	RUN_TEST(test_container_commands_in_each_status);
+	RUN_TEST(test_container_commands_report_failure);
+	RUN_TEST(test_container_commands_wrong_arguments);
+	RUN_TEST(test_wait);
+	RUN_TEST(test_shortcuts);
+	RUN_TEST(test_ps);
+	RUN_TEST(test_ps_statuses);
+	RUN_TEST(test_ps_failures);
+	RUN_TEST(test_image_ls);
+	RUN_TEST(test_image_ls_digests);
+	RUN_TEST(test_image_wrong_arguments);
+	RUN_TEST(test_image_rm);
+	RUN_TEST(test_image_pull);
+	RUN_TEST(test_image_pull_does_not_overwrite);
+	RUN_TEST(test_image_pull_existing_fails);
+	RUN_TEST(test_image_pull_errors);
+	RUN_TEST(test_image_without_memory);
+	return UNITY_END();
+}
