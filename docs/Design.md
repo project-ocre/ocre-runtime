@@ -174,7 +174,7 @@ An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated
 
 - `argv` — command-line arguments passed to the container entry point
 - `envp` — environment variables (in `VAR=value` form)
-- `capabilities` — feature flags (e.g. `"filesystem"`, `"networking"`, `"ocre:api"`)
+- `capabilities` — feature flags (e.g. `"filesystem"`, `"networking"`, `"ocre:api"`). Without `"ocre:api"`, the functions for timers, messages and GPIO return `-EPERM`
 - `mounts` — virtual mount points in `source:destination` form
 
 An Ocre container can be in one of the following states:

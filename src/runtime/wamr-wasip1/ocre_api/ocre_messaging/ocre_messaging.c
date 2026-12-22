@@ -85,6 +85,10 @@ void ocre_messaging_cleanup_container(wasm_module_inst_t module_inst)
 /* Subscribe to a topic */
 int ocre_messaging_subscribe(wasm_exec_env_t exec_env, void *topic)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!messaging_system_initialized) {
 		ocre_messaging_init();
 	}
@@ -143,6 +147,10 @@ int ocre_messaging_subscribe(wasm_exec_env_t exec_env, void *topic)
 /* Publish a message */
 int ocre_messaging_publish(wasm_exec_env_t exec_env, void *topic, void *content_type, void *payload, int payload_len)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!messaging_system_initialized) {
 		ocre_messaging_init();
 	}
@@ -262,6 +270,10 @@ int ocre_messaging_publish(wasm_exec_env_t exec_env, void *topic, void *content_
 int ocre_messaging_free_module_event_data(wasm_exec_env_t exec_env, uint32_t topic_offset, uint32_t content_offset,
 					  uint32_t payload_offset)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module_inst = wasm_runtime_get_module_inst(exec_env);
 	if (!module_inst) {
 		LOG_ERR("Cannot find module_inst for free event data");

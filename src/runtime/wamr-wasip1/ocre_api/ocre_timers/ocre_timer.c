@@ -59,6 +59,10 @@ void ocre_timer_init(void)
 
 int ocre_timer_create(wasm_exec_env_t exec_env, int id)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module = wasm_runtime_get_module_inst(exec_env);
 	if (!module || id <= 0 || id > CONFIG_OCRE_MAX_TIMERS) {
 		LOG_ERR("Invalid module %p or timer ID %d (max: %d)", (void *)module, id, CONFIG_OCRE_MAX_TIMERS);
@@ -89,6 +93,10 @@ int ocre_timer_create(wasm_exec_env_t exec_env, int id)
 
 int ocre_timer_delete(wasm_exec_env_t exec_env, ocre_timer_t id)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module = wasm_runtime_get_module_inst(exec_env);
 	if (!module || id <= 0 || id > CONFIG_OCRE_MAX_TIMERS) {
 		LOG_ERR("Invalid module %p or timer ID %d", (void *)module, id);
@@ -117,6 +125,10 @@ int ocre_timer_delete(wasm_exec_env_t exec_env, ocre_timer_t id)
 
 int ocre_timer_start(wasm_exec_env_t exec_env, ocre_timer_t id, int interval, int is_periodic)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module = wasm_runtime_get_module_inst(exec_env);
 	if (!module || id <= 0 || id > CONFIG_OCRE_MAX_TIMERS) {
 		LOG_ERR("Invalid module %p or timer ID %d", (void *)module, id);
@@ -153,6 +165,10 @@ int ocre_timer_start(wasm_exec_env_t exec_env, ocre_timer_t id, int interval, in
 
 int ocre_timer_stop(wasm_exec_env_t exec_env, ocre_timer_t id)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module = wasm_runtime_get_module_inst(exec_env);
 	if (!module || id <= 0 || id > CONFIG_OCRE_MAX_TIMERS) {
 		LOG_ERR("Invalid module %p or timer ID %d", (void *)module, id);
@@ -175,6 +191,10 @@ int ocre_timer_stop(wasm_exec_env_t exec_env, ocre_timer_t id)
 
 int ocre_timer_get_remaining(wasm_exec_env_t exec_env, ocre_timer_t id)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module = wasm_runtime_get_module_inst(exec_env);
 	if (!module || id <= 0 || id > CONFIG_OCRE_MAX_TIMERS) {
 		LOG_ERR("Invalid module %p or timer ID %d", (void *)module, id);

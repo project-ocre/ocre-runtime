@@ -312,6 +312,10 @@ void ocre_gpio_set_dispatcher(wasm_exec_env_t exec_env)
 
 int ocre_gpio_wasm_init(wasm_exec_env_t exec_env)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	return ocre_gpio_init();
 }
 
@@ -324,6 +328,10 @@ static bool is_valid_port_and_pin(int port, int pin)
 
 int ocre_gpio_wasm_configure(wasm_exec_env_t exec_env, int port, int pin, int direction)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module_inst = wasm_runtime_get_module_inst(exec_env);
 	if (!module_inst) {
 		LOG_ERR("No module instance for GPIO configuration");
@@ -345,6 +353,10 @@ int ocre_gpio_wasm_configure(wasm_exec_env_t exec_env, int port, int pin, int di
 
 int ocre_gpio_wasm_set(wasm_exec_env_t exec_env, int port, int pin, int state)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Setting GPIO: port=%d, pin=%d, global_pin=%d, state=%d", port, pin, global_pin, state);
 	if (!is_valid_port_and_pin(port, pin)) {
@@ -356,6 +368,10 @@ int ocre_gpio_wasm_set(wasm_exec_env_t exec_env, int port, int pin, int state)
 
 int ocre_gpio_wasm_get(wasm_exec_env_t exec_env, int port, int pin)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Getting GPIO: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
 	if (!is_valid_port_and_pin(port, pin)) {
@@ -367,6 +383,10 @@ int ocre_gpio_wasm_get(wasm_exec_env_t exec_env, int port, int pin)
 
 int ocre_gpio_wasm_toggle(wasm_exec_env_t exec_env, int port, int pin)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Toggling GPIO: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
 	if (!is_valid_port_and_pin(port, pin)) {
@@ -378,6 +398,10 @@ int ocre_gpio_wasm_toggle(wasm_exec_env_t exec_env, int port, int pin)
 
 int ocre_gpio_wasm_register_callback(wasm_exec_env_t exec_env, int port, int pin)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Registering callback: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
 	if (global_pin >= CONFIG_OCRE_GPIO_MAX_PINS || !is_valid_port_and_pin(port, pin)) {
@@ -390,6 +414,10 @@ int ocre_gpio_wasm_register_callback(wasm_exec_env_t exec_env, int port, int pin
 
 int ocre_gpio_wasm_unregister_callback(wasm_exec_env_t exec_env, int port, int pin)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	int global_pin = port * CONFIG_OCRE_GPIO_PINS_PER_PORT + pin;
 	LOG_INF("Unregistering callback: port=%d, pin=%d, global_pin=%d", port, pin, global_pin);
 	if (!is_valid_port_and_pin(port, pin)) {
@@ -651,6 +679,10 @@ ocre_gpio_pin_state_t ocre_gpio_get_by_name(const char *name)
 
 int ocre_gpio_wasm_configure_by_name(wasm_exec_env_t exec_env, const char *name, int direction)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;
@@ -668,6 +700,10 @@ int ocre_gpio_wasm_configure_by_name(wasm_exec_env_t exec_env, const char *name,
 
 int ocre_gpio_wasm_set_by_name(wasm_exec_env_t exec_env, const char *name, int state)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;
@@ -679,6 +715,10 @@ int ocre_gpio_wasm_set_by_name(wasm_exec_env_t exec_env, const char *name, int s
 
 int ocre_gpio_wasm_get_by_name(wasm_exec_env_t exec_env, const char *name)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;
@@ -690,6 +730,10 @@ int ocre_gpio_wasm_get_by_name(wasm_exec_env_t exec_env, const char *name)
 
 int ocre_gpio_wasm_toggle_by_name(wasm_exec_env_t exec_env, const char *name)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;
@@ -701,6 +745,10 @@ int ocre_gpio_wasm_toggle_by_name(wasm_exec_env_t exec_env, const char *name)
 
 int ocre_gpio_wasm_register_callback_by_name(wasm_exec_env_t exec_env, const char *name)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;
@@ -726,6 +774,10 @@ int ocre_gpio_wasm_register_callback_by_name(wasm_exec_env_t exec_env, const cha
 
 int ocre_gpio_wasm_unregister_callback_by_name(wasm_exec_env_t exec_env, const char *name)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!name) {
 		LOG_ERR("Invalid name parameter");
 		return -EINVAL;

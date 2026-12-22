@@ -131,6 +131,17 @@ void ocre_unregister_module(wasm_module_inst_t module_inst);
 ocre_module_context_t *ocre_get_module_context(wasm_module_inst_t module_inst);
 
 /**
+ * @brief Check if a container can use the functions of the Ocre API.
+ *
+ * All the containers are linked to these functions, but only the ones with the "ocre:api" capability are registered,
+ * and only the resources of those are released when they exit.
+ *
+ * @param exec_env WASM execution environment.
+ * @return true if the container has the "ocre:api" capability.
+ */
+bool ocre_api_is_allowed(wasm_exec_env_t exec_env);
+
+/**
  * @brief Register an event dispatcher for a specific resource type.
  *
  * @param exec_env WASM execution environment.

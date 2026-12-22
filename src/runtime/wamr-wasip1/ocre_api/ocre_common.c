@@ -80,6 +80,10 @@ static void event_thread_fn(void *arg1)
 int ocre_get_event(wasm_exec_env_t exec_env, uint32_t type_offset, uint32_t id_offset, uint32_t port_offset,
 		   uint32_t state_offset, uint32_t extra_offset, uint32_t payload_len_offset)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	wasm_module_inst_t module_inst = wasm_runtime_get_module_inst(exec_env);
 	if (!module_inst) {
 		LOG_ERR("No module instance for exec_env\n");
@@ -329,8 +333,23 @@ ocre_module_context_t *ocre_get_module_context(wasm_module_inst_t module_inst)
 	return ret;
 }
 
+bool ocre_api_is_allowed(wasm_exec_env_t exec_env)
+{
+	if (wasm_runtime_get_custom_data(wasm_runtime_get_module_inst(exec_env))) {
+		return true;
+	}
+
+	LOG_ERR("The container needs the 'ocre:api' capability to use this function");
+
+	return false;
+}
+
 int ocre_register_dispatcher(wasm_exec_env_t exec_env, ocre_resource_type_t type, const char *function_name)
 {
+	if (!ocre_api_is_allowed(exec_env)) {
+		return -EPERM;
+	}
+
 	if (!exec_env || !function_name || type >= OCRE_RESOURCE_TYPE_COUNT) {
 		LOG_ERR("Invalid dispatcher params: exec_env=%p, type=%d, func=%s", (void *)exec_env, type,
 			function_name ? function_name : "null");

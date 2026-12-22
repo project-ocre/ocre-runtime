@@ -17,6 +17,7 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/api_wasm.h"
 #include "apps/files_wasm.h"
 #ifndef __ZEPHYR__
 #include "apps/image.h"
@@ -805,6 +806,20 @@ void test_ocre_container_resolve_name(void)
 }
 #endif
 
+#if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_TIMER)
+void test_ocre_container_api_without_capability(void)
+{
+	struct ocre_container *container = create_from_bytes("api.wasm", api_wasm, sizeof(api_wasm), NULL);
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+#endif
+
 #ifndef OCRE_TEST_NO_OCRE_API
 void test_ocre_container_publish_out_of_bounds(void)
 {
@@ -941,6 +956,9 @@ int main(void)
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);
+#endif
+#if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_TIMER)
+	RUN_TEST(test_ocre_container_api_without_capability);
 #endif
 #ifndef OCRE_TEST_NO_OCRE_API
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
