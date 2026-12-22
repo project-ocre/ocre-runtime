@@ -15,6 +15,9 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/environ_wasm.h"
+#include "apps/image.h"
+
 #define ARG_TEST_STRING "Zirigdum!"
 
 struct ocre_context *context;
@@ -337,6 +340,72 @@ void test_ocre_container_timer_events(void)
 	TEST_ASSERT_TRUE(blinked);
 }
 
+void test_ocre_container_environment(void)
+{
+	static const char expected[] = "A=1\0EMPTY=\0WITH_SPACE=a = b";
+	const struct ocre_container_args args = {
+		.envp = (const char *[]){"A=1", "EMPTY=", "WITH_SPACE=a = b", NULL},
+	};
+	char output[sizeof(expected)];
+	int stdout_pair[2];
+	int status = -1;
+
+	write_image(context, "environ.wasm", environ_wasm, sizeof(environ_wasm));
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+	struct ocre_container *container = ocre_context_create_container(
+		context, "environ.wasm", "wamr/wasip1", NULL, true, &args, STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	read_exactly(stdout_pair[0], output, sizeof(output));
+	TEST_ASSERT_EQUAL_MEMORY(expected, output, sizeof(expected));
+
+	/* There is nothing else, not even the variables of Ocre itself */
+
+	struct pollfd pfd = {.fd = stdout_pair[0], .events = POLLIN};
+	TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "environ.wasm");
+	close_pair(stdout_pair);
+}
+
+void test_ocre_container_invalid_image(void)
+{
+	static const uint8_t truncated[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0e};
+	static const uint8_t text[] = "This is not WebAssembly";
+	static const struct {
+		const uint8_t *data;
+		size_t size;
+	} images[] = {{text, sizeof(text)}, {truncated, sizeof(truncated)}};
+
+	for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); i++) {
+		write_image(context, "invalid.wasm", images[i].data, images[i].size);
+
+		struct ocre_container *container = ocre_context_create_container(context, "invalid.wasm", "wamr/wasip1",
+										 "id", true, NULL, -1, -1, -1);
+		if (container) {
+			TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	}
+
+	remove_image(context, "invalid.wasm");
+
+	/* The next one is not affected */
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return0.wasm", "wamr/wasip1", "id", true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -347,5 +416,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_kill_reading);
 	RUN_TEST(test_ocre_container_kill_writing);
 	RUN_TEST(test_ocre_container_timer_events);
+	RUN_TEST(test_ocre_container_environment);
+	RUN_TEST(test_ocre_container_invalid_image);
 	return UNITY_END();
 }
