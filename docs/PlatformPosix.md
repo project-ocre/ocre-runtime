@@ -13,6 +13,14 @@ WAMR has built-in support for most POSIX operating systems, including Linux. The
 
 Check [WAMR porting guide](https://github.com/bytecodealliance/wasm-micro-runtime/blob/main/doc/port_wamr.md) for more information about WAMR platform requirements.
 
+## stack of the containers
+
+WAMR writes to the whole stack of each thread that runs a container, to be sure that it is available. So all of it is really used, and it matters that it is not larger than needed: with the usual default of 8 MB, each container would use 8 MB more.
+
+`CONFIG_OCRE_CONTAINER_STACK_SIZE`, in `config.h`, sets the size of these stacks. It is 256 KB, and 4 more pages that cannot be used because they detect when the stack is full. The comment there tells how much was measured. If it is not defined, the containers have the default size of the system.
+
+The calls inside of an interpreted container do not use this stack, but the 8 KB operand stack of WAMR. The ones of a container compiled ahead of time do. In both cases, a container with too many nested calls is aborted, and its exit status is not zero.
+
 ## container loading
 
 For loading the container into the memory, we use `mmap(2)` by default. This is the recommended way as this can provide XIP functionality.
