@@ -49,6 +49,27 @@ struct wamr_context {
 	size_t dir_map_list_len;
 };
 
+/* Check if WAMR wrote the value returned by the main function at the address of argv. It only does this if the module
+ * does not have a _start function. The names are the ones that WAMR looks for, in the same order.
+ */
+static bool main_returns_value(wasm_module_inst_t module_inst)
+{
+	static const char *const names[] = {"main", "__main_argc_argv", "_main"};
+
+	if (wasm_runtime_lookup_wasi_start_function(module_inst)) {
+		return false;
+	}
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		wasm_function_inst_t func = wasm_runtime_lookup_function(module_inst, names[i]);
+		if (func) {
+			return wasm_func_get_result_count(func, module_inst) > 0;
+		}
+	}
+
+	return false;
+}
+
 static int instance_execute(void *runtime_context, sem_t *sem)
 {
 	struct wamr_context *context = runtime_context;
@@ -96,7 +117,8 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	/* Execute main function */
 
 	const char *exception = NULL;
-	if (!wasm_application_execute_main(context->module_inst, 1, main_argv)) {
+	bool success = wasm_application_execute_main(context->module_inst, 1, main_argv);
+	if (!success) {
 		LOG_WRN("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
 
@@ -120,7 +142,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	int exit_code = wasm_runtime_get_wasi_exit_code(context->module_inst);
 
-	if (main_argv[0] != context->argv[0]) {
+	if (success && main_returns_value(context->module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
 	}
 

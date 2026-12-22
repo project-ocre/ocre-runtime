@@ -258,6 +258,30 @@ void test_ocre_container_main_without_start(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+void test_ocre_container_main_without_result(void)
+{
+	/* (module (memory (export "memory") 1) (func (export "main"))) */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02,
+		0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x11, 0x02, 0x06, 'm',	'e',  'm',  'o',  'r',
+		'y',  0x02, 0x00, 0x04, 'm',  'a',  'i',  'n',	0x00, 0x00, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+	};
+
+	struct ocre_container *container = create_from_bytes("main.wasm", module, sizeof(module), NULL);
+
+	/* The second time makes sure that the arguments of the container are not modified */
+
+	for (int i = 0; i < 2; i++) {
+		int status = -1;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 void test_ocre_container_filesystem_twice(void)
 {
 	const struct ocre_container_args args = {
@@ -378,6 +402,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_stop_null);
 	RUN_TEST(test_ocre_container_stop_wamr);
 	RUN_TEST(test_ocre_container_main_without_start);
+	RUN_TEST(test_ocre_container_main_without_result);
 	RUN_TEST(test_ocre_container_filesystem_twice);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
