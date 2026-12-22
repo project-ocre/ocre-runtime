@@ -228,6 +228,58 @@ static int instance_thread_execute(void *arg, sem_t *sem)
 	return ret;
 }
 
+#ifdef CONFIG_OCRE_CONTAINER_STACK_SIZE
+static void *full_init_thread(void *arg)
+{
+	if (!wasm_runtime_full_init(arg)) {
+		return NULL;
+	}
+
+	/* Only release what WAMR keeps for the current thread */
+
+	wasm_runtime_destroy_thread_env();
+
+	return arg;
+}
+
+/* WAMR prepares the current thread to run containers, which writes to its whole stack. The one of the main thread is
+ * usually 8 MB, and it never runs a container. So, use a temporary thread instead.
+ */
+static bool full_init(RuntimeInitArgs *init_args)
+{
+	pthread_t thread;
+	pthread_attr_t attr;
+	void *result = NULL;
+
+	int rc = pthread_attr_init(&attr);
+	if (rc) {
+		LOG_ERR("Failed to initialize pthread attribute: rc=%d", rc);
+		return false;
+	}
+
+	rc = pthread_attr_setstacksize(&attr, CONFIG_OCRE_CONTAINER_STACK_SIZE);
+	if (!rc) {
+		rc = pthread_create(&thread, &attr, full_init_thread, init_args);
+	}
+
+	pthread_attr_destroy(&attr);
+
+	if (rc) {
+		LOG_ERR("Failed to create thread: rc=%d", rc);
+		return false;
+	}
+
+	pthread_join(thread, &result);
+
+	return result != NULL;
+}
+#else
+static bool full_init(RuntimeInitArgs *init_args)
+{
+	return wasm_runtime_full_init(init_args);
+}
+#endif
+
 static int runtime_init(void)
 {
 #if defined(CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL)
@@ -253,7 +305,7 @@ static int runtime_init(void)
 	// init_args.n_native_symbols = ocre_api_table_size;
 	// init_args.native_symbols = ocre_api_table;
 
-	if (!wasm_runtime_full_init(&init_args)) {
+	if (!full_init(&init_args)) {
 		LOG_ERR("Failed to initialize the WAMR runtime");
 		goto error_sh_heap_buf;
 	}
