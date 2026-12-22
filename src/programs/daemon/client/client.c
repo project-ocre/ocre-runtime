@@ -139,7 +139,23 @@ int ocre_destroy_context(struct ocre_context *context)
 static int call_with_fds(const struct ocre_context *context, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response)
 {
-	if (ocre_ipc_call(context->socket_path, request, fds, fd_count, response)) {
+	/* Set by the -v option of the command line */
+
+	const char *env = getenv("OCRE_VERBOSE");
+	bool verbose = env && env[0] != '\0';
+
+	if (verbose) {
+		fprintf(stderr, "Request to '%s': %s (id=%s)\n", context->socket_path,
+			ocre_ipc_strcommand(request->command), request->id ? request->id : "none");
+	}
+
+	int rc = ocre_ipc_call(context->socket_path, request, fds, fd_count, response);
+
+	if (verbose && !rc) {
+		fprintf(stderr, "Response: %s (result=%d)\n", ocre_ipc_strerror(response->error), response->result);
+	}
+
+	if (rc) {
 		/* It can be partially filled */
 
 		ocre_ipc_response_clear(response);

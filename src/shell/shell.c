@@ -32,6 +32,7 @@
 #include "container/create.h"
 
 static const char *shell_mode;
+static void (*verbose_callback)(void);
 
 static int print_version(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
@@ -106,6 +107,11 @@ void ocre_shell_set_mode(const char *mode)
 	shell_mode = mode;
 }
 
+void ocre_shell_set_verbose_callback(void (*callback)(void))
+{
+	verbose_callback = callback;
+}
+
 int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
 {
 	int opt;
@@ -135,6 +141,10 @@ int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
 
 	if (verbose) {
 		fprintf(stderr, "Using context: %p\n", ctx);
+
+		if (verbose_callback) {
+			verbose_callback();
+		}
 	}
 
 	int save_optind = optind;

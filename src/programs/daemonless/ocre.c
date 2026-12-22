@@ -5,12 +5,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <ocre/ocre.h>
 
 #include <ocre/shell/shell.h>
+
+/* The process of the container inherits this, and prints the messages of the runtime */
+static void enable_verbose(void)
+{
+	setenv("OCRE_VERBOSE", "1", 1);
+}
 
 int main(int argc, char *argv[])
 {
@@ -43,6 +52,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	ocre_shell_set_verbose_callback(enable_verbose);
 	ocre_shell_set_mode("daemonless");
 
 	int rc = ocre_shell(context, argc, argv);

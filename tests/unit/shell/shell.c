@@ -166,6 +166,32 @@ static void test_verbose(void)
 	ASSERT_ACCEPTED("-v kill c", "kill(c) ");
 }
 
+static int verbose_calls;
+
+static void count_verbose(void)
+{
+	/* It must be before the command */
+
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	verbose_calls++;
+}
+
+static void test_verbose_callback(void)
+{
+	verbose_calls = 0;
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+	ocre_shell_set_verbose_callback(count_verbose);
+
+	ASSERT_ACCEPTED("kill c", "kill(c) ");
+	TEST_ASSERT_EQUAL_INT(0, verbose_calls);
+
+	fake.calls[0] = '\0';
+	ASSERT_ACCEPTED("-v kill c", "kill(c) ");
+	TEST_ASSERT_EQUAL_INT(1, verbose_calls);
+
+	ocre_shell_set_verbose_callback(NULL);
+}
+
 /* Create and run */
 
 #define DEFAULTS "detached=0 fds=-1,-1,-1 argv=[] envp=[] capabilities=[] mounts=[]"
@@ -777,6 +803,7 @@ int main(void)
 	RUN_TEST(test_invalid_commands);
 	RUN_TEST(test_invalid_container_command);
 	RUN_TEST(test_verbose);
+	RUN_TEST(test_verbose_callback);
 	RUN_TEST(test_create_defaults);
 	RUN_TEST(test_create_all_options);
 	RUN_TEST(test_create_arguments_of_the_container);

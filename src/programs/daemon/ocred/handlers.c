@@ -195,7 +195,8 @@ static void handle_container_request(struct server *server, struct client *clien
 void handle_request(struct server *server, struct client *client, const struct ocre_ipc_request *request)
 {
 	if (server->verbose) {
-		fprintf(stderr, "Request: command=%u id=%s\n", request->command, request->id ? request->id : "(none)");
+		fprintf(stderr, "Request: %s (id=%s)\n", ocre_ipc_strcommand(request->command),
+			request->id ? request->id : "none");
 	}
 
 	switch (request->command) {

@@ -103,9 +103,12 @@ static struct ocre_container *create(const struct process_params *params)
 		return NULL;
 	}
 
-	/* The standard error is also the one of the container, so only use it for errors */
+	/* The standard error is also the one of the container, so only use it for errors, unless the user wants more */
 
-	__ocre_log_level = 1;
+	const char *verbose = getenv("OCRE_VERBOSE");
+	if (!verbose || verbose[0] == '\0') {
+		__ocre_log_level = 1;
+	}
 
 	/* Our own messages can also go to a closed pipe */
 

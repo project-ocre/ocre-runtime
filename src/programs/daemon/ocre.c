@@ -14,6 +14,12 @@
 
 #include <ocre/shell/shell.h>
 
+/* The client library prints the messages that it exchanges with the daemon */
+static void enable_verbose(void)
+{
+	setenv("OCRE_VERBOSE", "1", 1);
+}
+
 int main(int argc, char *argv[])
 {
 	/* This option only makes sense for the client, so the shell does not know about it */
@@ -49,6 +55,7 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
+	ocre_shell_set_verbose_callback(enable_verbose);
 	ocre_shell_set_mode("daemon");
 
 	int ret = ocre_shell(context, argc, argv);

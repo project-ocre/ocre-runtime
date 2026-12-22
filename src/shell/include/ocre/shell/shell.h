@@ -17,4 +17,11 @@
  */
 void ocre_shell_set_mode(const char *mode);
 
+/**
+ * @brief Set what to do if the user asks for the verbose mode
+ *
+ * @param callback Called before the command is executed, if the option -v is used. Can be NULL.
+ */
+void ocre_shell_set_verbose_callback(void (*callback)(void));
+
 int ocre_shell(struct ocre_context *ctx, int argc, char *argv[]);

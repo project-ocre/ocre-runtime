@@ -446,6 +446,8 @@ void test_response_error(void)
 	round_trip_response(&in);
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
 	TEST_ASSERT_EQUAL_STRING("container not found", ocre_ipc_strerror(response.error));
+	TEST_ASSERT_EQUAL_STRING("wait", ocre_ipc_strcommand(OCRE_IPC_CONTAINER_WAIT));
+	TEST_ASSERT_EQUAL_STRING("unknown command", ocre_ipc_strcommand(1000));
 }
 
 void test_response_malformed(void)

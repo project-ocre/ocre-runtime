@@ -1104,6 +1104,18 @@ void test_cli_image_not_found(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to remove image"));
 }
 
+void test_cli_verbose(void)
+{
+	char output[4096];
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " -v ps 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "': get container count (id=none)\n"));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Response: success (result="));
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NULL(strstr(output, "Response:"));
+}
+
 void test_cli_volumes(void)
 {
 	char output[4096];
@@ -1863,6 +1875,7 @@ int main(void)
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_cli_image_not_found);
+	RUN_TEST(test_cli_verbose);
 	RUN_TEST(test_cli_volumes);
 	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_second_daemon_same_socket);

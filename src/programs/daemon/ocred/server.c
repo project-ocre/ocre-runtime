@@ -248,7 +248,7 @@ static void client_send(struct client *client)
 void server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response)
 {
 	if (server->verbose || response->error) {
-		fprintf(stderr, "Response: command=%u error=%u (%s) result=%d\n", response->command, response->error,
+		fprintf(stderr, "Response: %s: %s (result=%d)\n", ocre_ipc_strcommand(response->command),
 			ocre_ipc_strerror(response->error), response->result);
 	}
 

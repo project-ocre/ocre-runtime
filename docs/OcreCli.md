@@ -45,6 +45,13 @@ The current global options are defined:
   -v        Verbose mode
 ```
 
+In Linux, the verbose mode prints to the standard error:
+
+- In the [daemon](programs/daemon.md), the requests to the daemon and its responses. For the messages of the runtime, check the log of the daemon.
+- In the [daemonless](programs/daemonless.md) program, the messages of the runtime when a container is created or started. They are mixed with the standard error of the container, so they are also in its logs.
+
+The `OCRE_VERBOSE` environment variable, set to anything that is not empty, has the same effect. In Zephyr, the messages of the runtime depend on the configuration of the logging subsystem instead.
+
 In Linux, there is one more option, which must come before all the others:
 
 - `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.
