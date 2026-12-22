@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pty.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -1149,6 +1150,33 @@ void test_background_daemon_same_terminal(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "exit=0"));
 }
 
+void test_image_is_not_a_file(void)
+{
+	/* If the daemon tried to open it, it would block, and also all the other clients */
+
+	const char *path = "./src/ocre/var/lib/ocre/images/fifo.wasm";
+	unlink(path);
+	TEST_ASSERT_EQUAL_INT(0, mkfifo(path, 0600));
+
+	int s = raw_connect();
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CREATE_CONTAINER, .image = "fifo.wasm"};
+	uint8_t *frame;
+	size_t len;
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&request, &frame, &len));
+	int rc = ocre_ipc_send(s, frame, len, NULL, 0);
+	free(frame);
+
+	struct pollfd pfd = {.fd = s, .events = POLLIN};
+	int answered = poll(&pfd, 1, 5000);
+	unlink(path);
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(1, answered);
+
+	struct ocre_ipc_response response = raw_response(s);
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
+}
+
 void test_daemon_restart_after_crash(void)
 {
 	kill(daemon_pid, SIGKILL);
@@ -1254,6 +1282,7 @@ int main(void)
 	RUN_TEST(test_pid_file_symbolic_link);
 	RUN_TEST(test_daemon_without_stdio);
 	RUN_TEST(test_background_daemon_same_terminal);
+	RUN_TEST(test_image_is_not_a_file);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_socket_permissions);
 	RUN_TEST(test_terminate_while_running);
