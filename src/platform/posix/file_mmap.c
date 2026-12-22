@@ -30,6 +30,15 @@ void *ocre_load_file(const char *path, size_t *size)
 		goto error_errno;
 	}
 
+	/* Opening a FIFO would block until somebody writes to it */
+
+	struct stat finfo;
+	if (!stat(path, &finfo) && !S_ISREG(finfo.st_mode)) {
+		LOG_ERR("'%s' is not a regular file", path);
+		save_errno = EINVAL;
+		goto error_errno;
+	}
+
 	FILE *fp = fopen(path, "rb");
 	if (!fp) {
 		save_errno = errno;
@@ -44,7 +53,6 @@ void *ocre_load_file(const char *path, size_t *size)
 		goto error_close;
 	}
 
-	struct stat finfo;
 	int rc = fstat(fd, &finfo);
 	if (rc < 0) {
 		save_errno = errno;
