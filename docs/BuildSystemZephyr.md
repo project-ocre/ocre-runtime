@@ -46,7 +46,7 @@ This is the recommended way to work with the [Devcontainers](./Devcontainers.md)
 If the Ocre runtime source code is not checked out, you use a remote path to check out the Ocre West Project:
 
 ```sh
-west init https://github.com/project-ocre/ocre-runtime.git
+west init -m https://github.com/project-ocre/ocre-runtime.git
 ```
 
 This will create a `.west` directory in the current directory, and when `west update` is run, Ocre, Zephyr and its modules will be checked out in the current directory.
@@ -55,6 +55,12 @@ With this project initialized, the following command is to actually check out al
 
 ```sh
 west update
+```
+
+This does not check out the submodules of Ocre. If they are missing, run this in the ocre-runtime directory:
+
+```sh
+git submodule update --init --recursive
 ```
 
 And then you can proceed to building one of the sample applications below.
@@ -103,7 +109,7 @@ They are described in the `zephyr/Kconfig` file in this repository.
 The easiest way to configure them is to first build one of the Ocre sample applications, and then do:
 
 ```sh
-west built -t menuconfig
+west build -t menuconfig
 ```
 
 Then navigate to Zephyr -> Modules -> Ocre and look for their help pages.
@@ -114,7 +120,7 @@ The Kconfig system is also used to extract the variables `CONFIG_OCRE_STORAGE_PA
 
 Some relevant build-time variables are described below:
 
-- `OCRE_INPUT_FILE_NAME`: Absolute path to the container file to be executed by the mini sample application.
+- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
@@ -130,4 +136,6 @@ The `fstab.overlay` file is included by appending to the list `EXTRA_DTC_OVERLAY
 
 #### merged.hex
 
-On platforms that support, if the storage partition related variables are set (potentially to their auto-detected values) in Kconfig, and when the flash programmer runner supports it, it is possible to flash the generated `merged.hex` file which includes the Zephyr application and the storage partition.
+With `CONFIG_OCRE_MERGE_HEX=y`, the build generates a `merged.hex` file, which includes the Zephyr application and the storage partition. It can be flashed if the flash programmer runner supports it.
+
+This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a`, but not for `pico_plus2`. It uses the storage partition variables described above, which are usually detected automatically.

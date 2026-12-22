@@ -103,6 +103,14 @@ west build -p always -b b_u585i_iot02a --shield enc28j60 src/samples/firmware/ze
 
 Replace `enc28j60` with `wiznet_w5500` if WIZnet W5500 ethernet shield is used.
 
+### Preloading Images
+
+The commands above do not preload any image. Add the ones you need, for example:
+
+```bash
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+```
+
 ### AoT
 
 For building AoT files use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler) with following configuration:
@@ -125,7 +133,7 @@ CONFIG_OCRE_WAMR_AOT=y
 
 ### First Flash (with Preloaded Images)
 
-To flash the application and preloaded container images in the storage partition:
+To flash the application and the storage partition, with the [preloaded images](#preloading-images) if you chose any:
 
 ```bash
 west flash --hex-file build/zephyr/merged.hex
@@ -134,7 +142,7 @@ west flash --hex-file build/zephyr/merged.hex
 This writes both:
 
 - Application code to internal flash (2 MB)
-- 16MB of storage partition to external flash (64 MB total) with preloaded WASM images
+- 16MB of storage partition to external flash (64 MB total)
 
 **Time**: May take 1-2 minutes depending on image size.
 

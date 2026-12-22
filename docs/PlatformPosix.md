@@ -38,4 +38,4 @@ This file, in the platform is required to define the following macro:
 
 - `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is set to `src/ocre/var/lib/ocre`, since we currently do not build a production build.
 
-All Ocre specific optionals are enabled. Since in Linux the memory impact of these features are negligible, we enable them by default.
+The other options are also defined in this file. Since in Linux the memory impact of these features is negligible, everything that works on Linux is enabled. GPIO and sensors are not.

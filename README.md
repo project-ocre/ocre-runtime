@@ -27,14 +27,14 @@ Ocre supports a range of features depending on the platform. The table below sum
 | ------------------- | :---------------------------------: | :---: |
 | Ocre Runtime        |                 ✅                  |  ✅   |
 | Container Messaging |                 ✅                  |  ✅   |
-| GPIO                |                 ✅                  |  ❌   |
+| GPIO                |   Only on boards, off by default    |  ❌   |
 | Timers              |                 ✅                  |  ✅   |
-| Sensors             |                 ✅                  |  ❌   |
+| Sensors             |                 ❌                  |  ❌   |
 | Networking          |                 ✅                  |  ✅   |
 | Filesystem          |                 ✅                  |  ✅   |
 | Interactive Shell   |                 ✅                  |  ❌   |
 
-- **Zephyr**: Full feature set, including hardware integration and shell.
+- **Zephyr**: All the features above except sensors, including the shell. GPIO needs `CONFIG_OCRE_GPIO=y`, and does not exist in `native_sim`.
 - **Linux**: Core runtime and multiple I/O features. Hardware and shell features are not available.
 
 ---
@@ -55,7 +55,7 @@ More boards are supported in Ocre with a full West Project, however, our optiona
 
 ### Quick Zephyr build with our West project
 
-This will very quickly build the images for one of the officially supported boards. Open a terminal in Ubuntu 22.04 or newer and run:
+This will very quickly build the images for one of the officially supported boards. Open a terminal in Ubuntu 24.04 or newer and run:
 
 Install Ubuntu dependencies:
 
@@ -70,7 +70,7 @@ sudo apt install --no-install-recommends git cmake ninja-build gperf \
 Install [WASI-SDK](https://github.com/WebAssembly/wasi-sdk/releases):
 
 ```sh
-mkdir /opt/wasi-sdk && \
+sudo mkdir -p /opt/wasi-sdk && \
     curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-29/wasi-sdk-29.0-$(uname -m | sed s/aarch64/arm64/)-linux.tar.gz | \
         sudo tar zxvf - --strip-components=1 -C /opt/wasi-sdk
 ```
@@ -81,7 +81,7 @@ Create Zephyr project directory, venv and install python dependencies:
 mkdir ~/zephyrproject
 python3 -m venv ~/zephyrproject/.venv
 source ~/zephyrproject/.venv/bin/activate
-pip install littlefs-python
+pip install west littlefs-python
 ```
 
 Zephyr workspace initialization:
@@ -90,6 +90,7 @@ Zephyr workspace initialization:
 cd ~/zephyrproject
 west init -m https://github.com/project-ocre/ocre-runtime.git
 west update
+git -C ocre-runtime submodule update --init --recursive
 west zephyr-export
 ```
 
@@ -160,12 +161,13 @@ This will very quickly build the images for one of the officially supported boar
 
 Build and open the 'zephyr' devcontainer of this repository.
 
-Open a terminal in the devcontainer and run:
+Open a terminal in the devcontainer, in the root of this repository, and run:
 
 ```sh
-west init .
+git submodule update --init --recursive
+west init -l .
 west update
-west build -p always -b <board> ocre-runtime/src/samples/<sample>/zephyr
+west build -p always -b <board> src/samples/<sample>/zephyr
 ```
 
 The build artifacts are in the `build/zephyr` directory. You might need to set-up some docker mounts and permissions for flashing the board.
@@ -207,9 +209,9 @@ We also provide a devcontainer for Linux. This is the recommended way to get sta
 
 ### Prerequisites
 
-- Ubuntu 22.04 or later
-- CMake > 3.20
-- git > 2.28
+- Ubuntu 24.04 or later
+- CMake 3.20 or later
+- git 2.43 or later
 - A working C compiler (gcc or clang)
 - [WASI-SDK](https://github.com/WebAssembly/wasi-sdk/releases) installed under `/opt/wasi-sdk`
 
@@ -240,10 +242,10 @@ cmake ..
 make
 ```
 
-The relevant binaries are stored in `build/src/samples/mini/posix` and `build/src/samples/demo/posix`. You can run them directly:
+The relevant binaries are stored in `src/samples/mini/posix` and `src/samples/demo/posix`, inside `build`. Run them from the `build` directory, because this is where they look for the images:
 
 ```sh
-./build/src/samples/mini/posix/mini
+./src/samples/mini/posix/ocre_mini
 ```
 
 ## License

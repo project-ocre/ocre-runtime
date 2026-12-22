@@ -38,12 +38,12 @@ These options should not be changed by the user and the defaults should be used.
 
 Some relevant build-time variables are described below:
 
-- `OCRE_INPUT_FILE_NAME`: Absolute path to the container file to be executed by the mini sample application.
+- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
 ### State information directory
 
-In Linux, the [state information](StateInformation.md) is usually stored by default in `/var/run/ocre` if Ocre is installed as a system service. For tests, these are usually stored relative to the build directory.
+In Linux, the [state information](StateInformation.md) is stored by default in `src/ocre/var/lib/ocre`, relative to the current directory. This is where the build puts the images, inside the build directory.
 
 Whenever an Ocre context is created, the workspace directory will be created and used as the state information directory.

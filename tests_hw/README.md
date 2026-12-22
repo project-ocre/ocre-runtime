@@ -22,9 +22,9 @@ failure.
 
 # Adding Test Groups, Test Suites, and Test Cases
 
-To add a test group, you must create a new directory under the /tests/ dir, named after the new test group. Then,
+To add a test group, you must create a new directory under the /tests_hw/groups/ dir, named after the new test group. Then,
 add a config.json file in the directory according to the format given below. Finally, add a step to the
-/.github/workflows/tests.yml file which runs the beginTests.sh against your new test group.
+/.github/workflows/hardware-bu585.yml file which runs the beginTests.sh against your new test group.
 
 To add a new testcase, the only requirement is that the testcase script file be placed under a testgroup dir, and
 that it exits with 0 on success and 1 on failure.

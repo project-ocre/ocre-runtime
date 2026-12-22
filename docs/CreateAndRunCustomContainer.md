@@ -11,7 +11,7 @@ We will build the container using ocre-sdk and then use ocre-runtime to deploy i
 
 ## Set up
 
-The [Devcontainer](Devcontainer.md) provides the easiest and most convenient way to set up your development environment.
+The [Devcontainer](Devcontainers.md) provides the easiest and most convenient way to set up your development environment.
 
 It is also possible to configure the build environment as described in [Get started with Linux](GetStartedLinux.md) and [Get started with Zephyr](GetStartedZephyr.md).
 
@@ -38,6 +38,7 @@ For this guide, we will just use the `filesystem` sample from ocre-sdk:
 ```sh
 cd ocre-sdk/generic/filesystem
 mkdir build
+cd build
 cmake ..
 make
 ```
@@ -73,7 +74,7 @@ For Linux build we can add custom images also, from `ocre-runtime` repository ro
 ```sh
 mkdir build
 cd build
-cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.wasm
+cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/generic/filesystem/build/filesystem.wasm
 make
 ```
 

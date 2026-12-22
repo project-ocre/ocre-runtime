@@ -5,10 +5,12 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # mini sample
 
-This sample will create `hello-world.wasm` from the state information directory (`/lfs/ocre/images/hellow-world.wasm` if it does not exist. Then it will execute this container, which prints a nice ASCII art.
+This sample will create the image `sample.wasm` in the state information directory (`/lfs/ocre/images/sample.wasm` in Zephyr) if it does not exist. Then it will execute this container, which prints a nice ASCII art.
+
+If the file already exists, it is not replaced. So, to run a different container, delete the old file first.
 
 It does not require the preloading of any other containers in the state information
-directory because the hello-world.wasm container is hardcoded.
+directory because the container, which is `hello-world.wasm` by default, is hardcoded.
 
 It is possible to customize what container is hardcoded and created. Check the [Zephyr build system](../BuildSystemZephyr.md) document for more information.
 
@@ -23,7 +25,7 @@ tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md)
 
 In Linux, the mini sample is part of the main library build.
 
-From the root of the repository, or from anywhere else, reate build directory:
+From the root of the repository, or from anywhere else, create build directory:
 
 ```sh
 mkdir build
@@ -51,12 +53,12 @@ Run the mini sample:
 ```
 
 Note that this command should be run from the build directory
-(i.e. the directory that contains `./src/ocre/var/lib/`).
+(i.e. the directory that contains `./src/ocre/var/lib/ocre/images/`).
 
 ### Zephyr
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
-tools for Linux described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
+tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 
@@ -78,18 +80,18 @@ If you monitor the UART or console from your Zephyr board, you should get the ex
 
 ## Customization
 
-It is possible to customize the container executed by mini sample through the `OCRE_INPUT_FILE_NAME` variable.
+It is possible to customize the container executed by mini sample through the `OCRE_INPUT_FILE` variable.
 
 For Zephyr:
 
 ```sh
-west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE_NAME=/absolute/path/to/my_container.wasm
+west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE=/absolute/path/to/my_container.wasm
 ```
 
 For Linux:
 
 ```sh
-cmake .. -DOCRE_INPUT_FILE_NAME=/absolute/path/to/my_container.wasm
+cmake .. -DOCRE_INPUT_FILE=/absolute/path/to/my_container.wasm
 ```
 
 Note that the path to the container file must be absolute.

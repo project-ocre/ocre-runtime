@@ -60,7 +60,6 @@ Options:
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime to use
-  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -82,7 +81,6 @@ Options:
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime to use
-  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -192,13 +190,13 @@ Both container and image IDs must follow specific naming conventions:
 
 ```sh
 # Pull an image
-ocre pull http://example.com/myimage.tar myimage
+ocre pull http://example.com/hello-world.wasm hello-world.wasm
 
 # List images
 ocre images
 
 # Create and run a container
-ocre run -d -n mycontainer -e ENV_VAR=value myimage /bin/sh
+ocre run -d -n mycontainer -e ENV_VAR=value hello-world.wasm
 
 # List containers
 ocre ps

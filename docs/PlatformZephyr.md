@@ -15,7 +15,7 @@ Check [WAMR porting guide](https://github.com/bytecodealliance/wasm-micro-runtim
 
 ## container loading
 
-For loading the container into the memory, we use `open(2)`, `malloc(3)` and `read(2)`. Zephyr does not support `mmap(2)` and file streams are currently broken in Zephyr 4.3.0.
+For loading the container into the memory, we use `open(2)`, `malloc(3)` and `read(2)`. Zephyr does not support `mmap(2)`, and file streams were broken in Zephyr 4.3.0. This was not checked again in newer versions.
 
 Check the files in `src/platform/posix/file_alloc_read.c` for implementation.
 
@@ -23,7 +23,7 @@ Check the files in `src/platform/posix/file_alloc_read.c` for implementation.
 
 If `CONFIG_SHARED_MULTI_HEAP` is disabled, there is no tiered memory API, these are implemented as `malloc(3)`, `realloc(3)` and `free(3)`.
 
-If `CONFIG_SHARED_MULTI_HEAP` is enabled, then these are implemented as `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL` and `shared_multi_heap_free()`.
+If `CONFIG_SHARED_MULTI_HEAP` is enabled, then these are implemented as `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL` and `shared_multi_heap_free()`. In this case, `user_realloc()` is not implemented: it always returns `NULL`.
 
 Check Zephyr's [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation or [Adding a Zephyr board](AddZephyrBoard.md) documentation for more details about shared multi heap.
 

@@ -134,7 +134,7 @@ int main() {
 
 This code will create a new Ocre context with `/tmp/ocre` as the working directory, and then will start a container with the image `hello.wasm`, which we will copy from Ocre SDK.
 
-To use your own container image, please refer to the [Create and Run custom containers](CreateAndRunCustomContainers.md) documentation.
+To use your own container image, please refer to the [Create and Run custom containers](CreateAndRunCustomContainer.md) documentation.
 
 We can now proceed with the build process by running `make`, possibly in the build directory.
 
@@ -144,7 +144,7 @@ You can use the following commands from the build directory:
 
 ```sh
 mkdir -p /tmp/ocre/images
-cp ./ocre-runtime/src/ocre/OcreSampleContainers/build/hello-world.wasm /tmp/ocre/images/hello.wasm
+cp ./ocre-runtime/src/ocre/OcreSampleContainers/build/dist/hello-world.wasm /tmp/ocre/images/hello.wasm
 ```
 
 Note that we "renamed" the `hello-world.wasm` file to `hello.wasm` for simplicity.
