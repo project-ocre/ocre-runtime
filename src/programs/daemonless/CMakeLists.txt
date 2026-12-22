@@ -9,7 +9,6 @@ project (ocre_daemonless LANGUAGES C)
 
 add_executable(ocre
     ocre.c
-    download_file.c
 )
 
 target_link_libraries(ocre

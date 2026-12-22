@@ -11,11 +11,10 @@
 #include <sys/stat.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/download.h>
 
 #include "../command.h"
 #include "sha256_file.h"
-
-extern int ocre_download_file(const char *url, const char *filepath);
 
 static int usage(const char *argv0)
 {

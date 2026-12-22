@@ -20,6 +20,8 @@
 #include <zephyr/net/http/client.h>
 #include <zephyr/net/http/status.h>
 
+#include <ocre/platform/download.h>
+
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
 static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)

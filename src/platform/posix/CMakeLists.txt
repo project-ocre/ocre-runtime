@@ -26,3 +26,16 @@ target_link_libraries(OcrePlatform
     PRIVATE
     OcrePlatformBase
 )
+
+# Separate, because only the shell needs it
+add_library(OcrePlatformDownload)
+
+target_sources(OcrePlatformDownload
+    PRIVATE
+    download.c
+)
+
+target_link_libraries(OcrePlatformDownload
+    PUBLIC
+    OcrePlatformBase
+)

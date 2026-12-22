@@ -9,3 +9,8 @@ target_include_directories(OcrePlatform
     PUBLIC
     include
 )
+
+target_include_directories(OcrePlatformBase
+    INTERFACE
+    include
+)

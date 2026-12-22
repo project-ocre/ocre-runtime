@@ -5,9 +5,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdio.h>
+
+#include <ocre/platform/download.h>
+
 int ocre_download_file(const char *url, const char *filepath)
 {
-	/* Not implemented */
+	(void)url;
+	(void)filepath;
+
+	fprintf(stderr, "Downloading images is not supported on this platform\n");
 
 	return -1;
 }
