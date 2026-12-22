@@ -10,6 +10,7 @@
 
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -83,6 +84,7 @@ struct container {
 struct server {
 	struct ocre_context *context;
 	bool verbose;
+	const sigset_t *wait_mask; /**< Signals blocked while waiting. NULL to not change them. */
 
 	int listener;
 	int64_t accept_after; /**< Do not accept new clients before this */

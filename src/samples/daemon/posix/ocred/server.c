@@ -518,15 +518,16 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 
 	pfds[1] = (struct pollfd){.fd = accepting ? server->listener : -1, .events = POLLIN};
 
-	int timeout = -1;
-	if (wakeup != INT64_MAX) {
-		timeout = wakeup > now ? (int)(wakeup - now) : 0;
+	struct timespec timeout = {0};
+	if (wakeup != INT64_MAX && wakeup > now) {
+		timeout.tv_sec = (wakeup - now) / 1000;
+		timeout.tv_nsec = (wakeup - now) % 1000 * 1000000;
 	}
 
-	int rc = poll(pfds, count, timeout);
+	int rc = ppoll(pfds, count, wakeup != INT64_MAX ? &timeout : NULL, server->wait_mask);
 	if (rc < 0) {
 		if (errno != EINTR) {
-			perror("poll");
+			perror("ppoll");
 		}
 		return;
 	}

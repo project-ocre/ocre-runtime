@@ -19,6 +19,9 @@ extern pid_t daemon_pid;
 extern char daemon_socket[];
 extern char daemon_pid_file[];
 
+/* If set, the next daemons use this log file. It is reset by setUp(). */
+extern const char *daemon_log_file;
+
 /**
  * @brief Start a daemon, without waiting for it to be ready
  */
