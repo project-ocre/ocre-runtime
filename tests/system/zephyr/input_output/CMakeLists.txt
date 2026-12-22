@@ -13,6 +13,7 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "print_args.wasm"
     "cat.wasm"
     "blinky.wasm"
+    "return0.wasm"
 )
 
 include(../qemu.cmake)
