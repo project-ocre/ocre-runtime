@@ -39,7 +39,9 @@ target_compile_definitions(Unity PUBLIC
 )
 
 add_library(OcreTestCommon STATIC
+    common/capture.c
     common/files.c
+    common/http_server.c
     common/worker.c
 )
 
