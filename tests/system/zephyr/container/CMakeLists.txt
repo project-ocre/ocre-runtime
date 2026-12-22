@@ -17,6 +17,8 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "blinky.wasm"
 )
 
+include(../qemu.cmake)
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project (ocre_system_test_container)
