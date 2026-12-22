@@ -170,7 +170,7 @@ On Zephyr, growing the memory needs a new block for the new size while the old o
 |-------|-------|
 | Depth of the function calls | The stack of the interpreter has 8 KB, and this cannot be configured. In a test on 64-bit Linux, a small recursive function failed after about 90 nested calls. Avoid recursion |
 | Threads | 4 for each container, plus the main one. On Zephyr, 4 for all the containers together, with a stack of 4 KB each |
-| Open files and directories | On Zephyr, a few for all the containers together. On Linux, the limit of the process |
+| Open files and directories | On Zephyr, a few for all the containers together. Check [the limits](ZephyrConfiguration.md#limits). On Linux, the limit of the process |
 | CPU time, memory of the host, storage | No limit |
 
 A container that exceeds the depth is aborted with the message `wasm operand stack overflow`.

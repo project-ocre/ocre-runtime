@@ -1,0 +1,199 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Configuration for Zephyr
+
+This document explains how to choose the configuration of an application that uses Ocre on Zephyr: which options to enable, how much memory is needed, and what to do if something fails.
+
+To add Ocre to an application, check [Custom Zephyr Application](CustomZephyrApplication.md). To support a new board, check [Adding support for Zephyr boards](AddZephyrBoard.md).
+
+## Start from this
+
+These are the options of the `mini` sample, in `prj.conf`. They are enough to run one simple container:
+
+```
+CONFIG_OCRE=y
+
+# Ocre and the containers need more stack than the default of Zephyr
+CONFIG_MAIN_STACK_SIZE=8192
+CONFIG_DYNAMIC_THREAD_STACK_SIZE=8192
+
+# Files, and entries for poll()
+CONFIG_ZVFS_OPEN_MAX=10
+CONFIG_ZVFS_POLL_MAX=11
+
+# The same as cache-size in fstab.overlay
+CONFIG_FS_LITTLEFS_CACHE_SIZE=256
+
+CONFIG_LOG=y
+CONFIG_LOG_MODE_MINIMAL=y
+```
+
+Also add a [storage partition](#storage). Then enable the features that your containers need. For more than one container, increase the [limits](#limits).
+
+If you call the Ocre Library from another thread, and not from `main()`, give the 8 KB of stack to that thread. For example, for commands in the Zephyr shell, set `CONFIG_SHELL_STACK_SIZE=8192`.
+
+## Features
+
+By default, containers can only compute and write to the console. Everything else is disabled. **If a container asks for a capability that is not enabled here, it is ignored without an error.**
+
+| Option | What it enables | Capability of the container |
+|--------|-----------------|-----------------------------|
+| `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
+| `CONFIG_OCRE_NETWORKING` | Sockets. Also enables IPv4, IPv6, TCP and UDP in Zephyr | `networking` |
+| `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
+| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
+| `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell | None |
+
+[Writing containers](WritingContainers.md#capabilities) explains what each capability gives.
+
+`CONFIG_OCRE_SHELL` does not add the command to the Zephyr shell. Copy `shell.c` from the [firmware](samples/firmware.md) sample for this.
+
+`CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_CONTAINER_MESSAGING` and `CONFIG_OCRE_SENSORS` belong to the `ocre:api` capability, which is deprecated.
+
+### Networking
+
+`CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
+
+### AOT
+
+On Arm boards, AOT images also need changes in the memory protection unit and the floating point unit. Check [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md#aot).
+
+### Shared heap
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL` | Yes | Allocate the shared memory in RAM |
+| `CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL` | No | Use an existing address, such as the registers of a device |
+| `CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS` | 0 | The address, for `BUF_PHYSICAL` |
+| `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |
+
+With `BUF_PHYSICAL`, every container with the `ocre:shared_heap` capability can read and write the devices at that address. Use it only with containers that you trust.
+
+### Logs
+
+| Option | Default | Values |
+|--------|---------|--------|
+| `CONFIG_OCRE_LOG_LEVEL_*` | The default of Zephyr | `OFF`, `ERR`, `WRN`, `INF` or `DBG` |
+| `CONFIG_OCRE_WAMR_LOG_LEVEL` | 2 | 0 (fatal) to 4 (verbose), for the runtime engine |
+
+## Memory
+
+Three areas of memory are used:
+
+| Area | Used for | How to change its size |
+|------|----------|------------------------|
+| C library heap (`malloc()`) | Ocre. Also the images and the containers, if `CONFIG_SHARED_MULTI_HEAP` is not enabled | `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE`. With -1, the default for most boards, it is all the RAM that is not used by something else |
+| External RAM | The images and the containers, if `CONFIG_SHARED_MULTI_HEAP=y` | It depends on the board |
+| System heap of Zephyr | The stacks of the containers | `CONFIG_HEAP_MEM_POOL_SIZE`. Ocre asks for at least 32 KB |
+
+### How much is needed
+
+These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an Arm Cortex-M33 in QEMU, without external RAM. The statistics of the heaps were enabled with `CONFIG_SYS_HEAP_RUNTIME_STATS`:
+
+| What | Memory | Area |
+|------|--------|------|
+| Ocre, with one context and no containers | 1.8 KB | C library heap |
+| Each container that was created | About 3 to 4 times the size of the image file. For example, 54 KB for an image of 17 KB, and 125 KB for one of 37 KB | C library heap |
+| Each container that is running, in addition | The memory of the container, plus about 18 KB | C library heap |
+| Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
+
+The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
+
+To reduce the memory of a container, check [Writing containers](WritingContainers.md#memory).
+
+To these numbers, add the static memory of the firmware. After the build, `west build` prints it. For `b_u585i_iot02a`, in bytes:
+
+| Sample | Flash | RAM |
+|--------|-------|-----|
+| `mini` | 275116 | 89904 |
+| `demo` | 313340 | 94976 |
+| `firmware` | 602192 | 144068 |
+
+The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
+
+### External RAM
+
+With `CONFIG_SHARED_MULTI_HEAP=y`, the images and the memory of the containers are always allocated in the external RAM (`SMH_REG_ATTR_EXTERNAL`). Ocre never uses the internal RAM for them in this case.
+
+Something has to add the external RAM to the shared multi heap when the board starts. Some drivers of Zephyr do it, such as `CONFIG_MEMC_STM32_OSPI_PSRAM` for the `b_u585i_iot02a` board. If nobody does it, Ocre cannot start, and the firmware can crash in `ocre_initialize()`. In this case, disable `CONFIG_SHARED_MULTI_HEAP`.
+
+### Stacks
+
+`CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](WritingContainers.md#limits), but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.
+
+In the measurement above, a simple container used 2 KB of the 8 KB. To check yours, enable `CONFIG_THREAD_ANALYZER` and `CONFIG_THREAD_NAME`.
+
+## Limits
+
+Zephyr allocates many things at build time, so there is a maximum for each of them. These are for all the containers together:
+
+| Option | Default | Needed |
+|--------|---------|--------|
+| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre, with one context, plus the ones of your application. So the default is only enough for one container |
+| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre |
+| `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
+| `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount |
+| `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one |
+| `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
+| `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
+
+For example, this was enough to run 8 containers at the same time, in the same test:
+
+```
+CONFIG_POSIX_THREAD_THREADS_MAX=10
+CONFIG_MAX_PTHREAD_MUTEX_COUNT=12
+CONFIG_MAX_PTHREAD_COND_COUNT=10
+CONFIG_HEAP_MEM_POOL_SIZE=73728
+```
+
+`CONFIG_ZVFS_OPEN_MAX` is both the limit of the containers and a request to Zephyr. If it is less than what all the modules need, the build prints a warning, and Zephyr uses the larger number. This also happens with the samples of Ocre. But the limit for the files of the containers does not change.
+
+## Storage
+
+The images and the files of the containers are in the working directory, which is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` (`/lfs/ocre`) if the application gives `NULL` to `ocre_create_context()`. The parent directory has to exist, so a file system must be mounted in `/lfs`.
+
+1. Define a partition with the label `storage_partition` in the devicetree. Many boards already have it. If not, or to change its size, use an overlay. There are examples in the `boards` directory of the samples.
+
+2. Mount it when the board starts. Copy `fstab.overlay` from one of the samples to your application, and add it in `CMakeLists.txt`, before `find_package(Zephyr)`:
+
+   ```cmake
+   list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
+   ```
+
+littlefs formats the partition if it is empty.
+
+With `CONFIG_OCRE_MERGE_HEX=y`, the build also makes the content of this partition, with the container images that you choose with the [build-time variables](BuildSystemZephyr.md#build-time-variables). For `native_sim`, it always does. These options describe it:
+
+| Option | Default |
+|--------|---------|
+| `CONFIG_OCRE_STORAGE_PARTITION` | Yes, if `storage_partition` exists |
+| `CONFIG_OCRE_STORAGE_PARTITION_ADDR` | From the devicetree |
+| `CONFIG_OCRE_STORAGE_PARTITION_SIZE` | From the devicetree |
+| `CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE` | From the devicetree, or 4 KB |
+| `CONFIG_OCRE_MERGE_HEX` | No. If enabled, `merged.hex` has both the firmware and the partition |
+
+Only change the first ones if the values from the devicetree are not correct. The address must be the one that the processor uses to read the flash. Otherwise, `merged.hex` writes the images in the wrong place.
+
+[Build System Zephyr](BuildSystemZephyr.md#storage-partition) has more information about the build, and [State Information](StateInformation.md) about the files.
+
+## If something fails
+
+| Problem | Possible reason |
+|---------|-----------------|
+| Crash in `ocre_initialize()` | `CONFIG_SHARED_MULTI_HEAP=y`, but there is no external RAM. Or the stack of the thread is too small |
+| `ocre_create_context()` fails | The file system is not mounted, or the parent of the working directory does not exist |
+| `Failed to initialize mutex: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` |
+| `Failed to initialize stop conditional variable: rc=12` | Increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
+| `Failed to create thread: rc=11` | Increase `CONFIG_POSIX_THREAD_THREADS_MAX` |
+| `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
+| `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist |
+| The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
+| Files are in the wrong directory | Only [one directory at a time](WritingContainers.md#files-on-zephyr) works |
+| Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
+| There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |
+
+For more details, set `CONFIG_OCRE_LOG_LEVEL_DBG=y` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.

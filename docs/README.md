@@ -33,6 +33,7 @@ The programs for Linux:
 
 - [Linux application](EmbeddingOcre.md)
 - [Zephyr application](CustomZephyrApplication.md)
+- [Configuration for Zephyr](ZephyrConfiguration.md): the options, the memory, and what to do if something fails
 - [Design](Design.md): the components of Ocre, and the life cycle of a container
 - [State information](StateInformation.md): the files that Ocre keeps, and where
 
