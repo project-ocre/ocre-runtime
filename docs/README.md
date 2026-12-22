@@ -16,8 +16,12 @@ The samples:
 
 - [mini](samples/mini.md): runs a single container
 - [demo](samples/demo.md): runs a few containers, one after the other
-- [daemonless](samples/daemonless.md): the `ocre` command line, on Linux and Zephyr
-- [daemon](samples/daemon.md): a daemon and its command line, on Linux
+- [firmware](samples/firmware.md): the `ocre` command line in the Zephyr shell
+
+The programs for Linux:
+
+- [daemonless](programs/daemonless.md): the `ocre` command line, without a daemon
+- [daemon](programs/daemon.md): the `ocred` daemon, and its `ocre` command line
 
 ## I want to run my own container
 
