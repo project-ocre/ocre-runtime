@@ -8,17 +8,24 @@
 #ifndef OCRE_PLATFORM_LOCK_H
 #define OCRE_PLATFORM_LOCK_H
 
+#include <stdbool.h>
+
 /**
  * @brief Lock a working directory for this process
  *
- * Only one process can use a working directory at a time. The lock is released by ocre_unlock_directory(), or when
- * the process exits. On systems with a single process, such as Zephyr, this does nothing.
+ * A context keeps its containers in memory, so no other process can use its working directory: the lock is exclusive.
+ * The processes that keep the state of the containers in the working directory itself can use it at the same time, with
+ * a shared lock.
+ *
+ * The lock is released by ocre_unlock_directory(), or when the process exits. On systems with a single process, such as
+ * Zephyr, this does nothing.
  *
  * @param path Path of the directory
+ * @param shared Allow other processes to lock the directory too, if their locks are also shared
  * @return A handle to pass to ocre_unlock_directory() on success, -1 on error. errno is EBUSY if another process
- * holds the lock.
+ * holds a lock that is not compatible.
  */
-int ocre_lock_directory(const char *path);
+int ocre_lock_directory(const char *path, bool shared);
 
 /**
  * @brief Release the lock taken by ocre_lock_directory()
