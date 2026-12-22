@@ -1,0 +1,109 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+cmake_minimum_required(VERSION 3.20.0)
+
+set(CMAKE_C_COMPILER /usr/bin/clang)
+
+# Only disabled by the coverage reports
+option(SANITIZER "Build the tests with the address and undefined behavior sanitizers" ON)
+
+if (SANITIZER)
+    string(APPEND CMAKE_C_FLAGS
+        " -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+    )
+endif()
+
+project(OcreUnitTests LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+
+set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
+
+# Unity and the helpers shared by all the tests
+
+add_library(Unity STATIC
+    ../Unity/src/unity.c
+)
+
+target_include_directories(Unity PUBLIC
+    ../Unity/src
+)
+
+# Do not lose the results of the previous tests if one of them crashes or hangs
+target_compile_definitions(Unity PUBLIC
+    UNITY_USE_FLUSH_STDOUT
+)
+
+add_library(OcreTestCommon STATIC
+    common/files.c
+    common/worker.c
+)
+
+target_include_directories(OcreTestCommon PUBLIC
+    common
+)
+
+target_link_libraries(OcreTestCommon PUBLIC
+    Unity
+    Threads::Threads
+)
+
+# Add a test program, and run it as a part of run-unittests
+#
+# ocre_add_unit_test(NAME SOURCES source... [LIBRARIES library...] [WRAP function...])
+#
+# WRAP replaces functions of the C library by __wrap_function(), including in the code under test
+function(ocre_add_unit_test name)
+    cmake_parse_arguments(TEST "" "" "SOURCES;LIBRARIES;WRAP" ${ARGN})
+
+    add_executable(test_${name}
+        ${TEST_SOURCES}
+        ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/common/fail_alloc.c
+    )
+
+    target_link_libraries(test_${name}
+        ${TEST_LIBRARIES}
+        OcreTestCommon
+        Threads::Threads
+    )
+
+    foreach(function malloc calloc realloc strdup ${TEST_WRAP})
+        target_link_options(test_${name} PRIVATE -Wl,--wrap=${function})
+    endforeach()
+
+    add_custom_command(
+        OUTPUT test_${name}.testpass
+        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${name}.%p.profraw
+            sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh test_${name} . ./test_${name}
+        DEPENDS
+            test_${name}
+        VERBATIM
+    )
+
+    # The working directory of each test is its build directory, so each of these needs its own rule
+    add_custom_target(run-test_${name}
+        DEPENDS test_${name}.testpass
+    )
+
+    set_property(GLOBAL APPEND PROPERTY OCRE_UNIT_TESTS run-test_${name})
+endfunction()
+
+# Code under test. None of these needs the WebAssembly runtime.
+
+add_subdirectory(../../src/uthash uthash)
+add_subdirectory(../../src/common OcreCommon)
+add_subdirectory(../../src/platform/posix OcrePlatform)
+add_subdirectory(../../src/runtime OcreRuntime)
+
+add_subdirectory(posix-ipc)
+
+get_property(OCRE_UNIT_TESTS GLOBAL PROPERTY OCRE_UNIT_TESTS)
+
+add_custom_target(run-unittests
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/ ""
+    DEPENDS ${OCRE_UNIT_TESTS}
+)
