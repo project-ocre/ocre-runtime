@@ -19,6 +19,7 @@
 
 #include "apps/api_wasm.h"
 #include "apps/files_wasm.h"
+#include "apps/listen_wasm.h"
 #ifndef __ZEPHYR__
 #include "apps/image.h"
 #include "apps/sockets_wasm.h"
@@ -820,6 +821,35 @@ void test_ocre_container_api_without_capability(void)
 }
 #endif
 
+#if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_NETWORKING)
+void test_ocre_container_listen(void)
+{
+	const struct {
+		const char **capabilities;
+		int exit_code;
+	} cases[] = {
+		{NULL, 2}, /* __WASI_EACCES */
+		{(const char *[]){"filesystem", NULL}, 2},
+		{(const char *[]){"networking", NULL}, 0},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct ocre_container_args args = {.capabilities = cases[i].capabilities};
+
+		created_images[0][0] = '\0'; /* It is always the same image */
+
+		struct ocre_container *container =
+			create_from_bytes("listen.wasm", listen_wasm, sizeof(listen_wasm), &args);
+		int status = -1;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(cases[i].exit_code, 0), status);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	}
+}
+#endif
+
 #ifndef OCRE_TEST_NO_OCRE_API
 void test_ocre_container_publish_out_of_bounds(void)
 {
@@ -959,6 +989,9 @@ int main(void)
 #endif
 #if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_TIMER)
 	RUN_TEST(test_ocre_container_api_without_capability);
+#endif
+#if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_NETWORKING)
+	RUN_TEST(test_ocre_container_listen);
 #endif
 #ifndef OCRE_TEST_NO_OCRE_API
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
