@@ -33,6 +33,11 @@ target_include_directories(Unity PUBLIC
     ../../Unity/src
 )
 
+# Do not lose the results of the previous tests if one of them crashes or hangs
+target_compile_definitions(Unity PUBLIC
+    UNITY_USE_FLUSH_STDOUT
+)
+
 list(APPEND OCRE_TESTS
     lib
     ocre
@@ -59,12 +64,10 @@ foreach(test ${OCRE_TESTS})
         Unity
     )
 
-    # All of them use the same working directory, so only one can run at a time
     add_custom_command(
-        OUTPUT test_${test}.log
-        COMMAND cd ocre && LLVM_PROFILE_FILE=../test_${test}.profraw flock -o ../test.lock ../test_${test} > ../test_${test}.log
-        COMMAND rm -f test_${test}.testpass test_${test}.testfail
-        COMMAND sh -c "[ \"$(tail -1 test_${test}.log)\" = \"OK\" ] && cp test_${test}.log test_${test}.testpass || cp test_${test}.log test_${test}.testfail"
+        OUTPUT test_${test}.testpass
+        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=../test_${test}.profraw
+            sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}
         VERBATIM
@@ -74,9 +77,9 @@ endforeach()
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS
-        test_lib.log
-        test_ocre.log
-        test_context.log
-        test_container.log
-        test_input_output.log
+        test_lib.testpass
+        test_ocre.testpass
+        test_context.testpass
+        test_container.testpass
+        test_input_output.testpass
 )

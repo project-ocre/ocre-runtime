@@ -1,0 +1,60 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Run a Unity test program and keep its output, also when it fails.
+#
+# Usage: run_test.sh NAME DIRECTORY COMMAND [ARG...]
+#
+# Runs COMMAND in DIRECTORY, and creates these files in the current directory:
+#
+#   NAME.log       standard output
+#   NAME.err       standard error: messages from Ocre, and reports from the sanitizers
+#   NAME.testpass  copy of the log, only if it passed
+#   NAME.testfail  copy of the log, only if it failed
+#
+# Fails if the command fails, does not finish in time, or does not report success in the last line.
+
+if [ $# -lt 3 ]; then
+    echo "Usage: $0 NAME DIRECTORY COMMAND [ARG...]"
+    exit 2
+fi
+
+NAME="$1"
+DIRECTORY="$2"
+shift 2
+
+# In seconds. A test that hangs should fail instead of blocking the CI.
+TIMEOUT="${OCRE_TEST_TIMEOUT:-300}"
+
+rm -f "$NAME.testpass" "$NAME.testfail"
+
+# The tests in the same directory also share the working directory of Ocre, and only one context can use it at a time.
+# So never run two of them at the same time, even with "make -j".
+exec 9> "$DIRECTORY/run_test.lock"
+flock 9
+
+(cd "$DIRECTORY" && exec timeout -k 10 "$TIMEOUT" "$@") < /dev/null > "$NAME.log" 2> "$NAME.err" 9>&-
+STATUS=$?
+
+if [ $STATUS -eq 0 ] && [ "$(tail -n 1 "$NAME.log")" = "OK" ]; then
+    cp "$NAME.log" "$NAME.testpass"
+    exit 0
+fi
+
+cp "$NAME.log" "$NAME.testfail"
+
+echo "===== $NAME: standard error ====="
+cat "$NAME.err"
+echo "===== $NAME: standard output ====="
+cat "$NAME.log"
+
+if [ $STATUS -eq 124 ] || [ $STATUS -eq 137 ]; then
+    echo "===== $NAME did not finish in $TIMEOUT seconds ====="
+fi
+
+echo "===== $NAME FAILED with status $STATUS. The output is in $(pwd)/$NAME.log and $NAME.err ====="
+
+exit 1
