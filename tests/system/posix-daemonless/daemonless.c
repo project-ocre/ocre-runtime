@@ -25,6 +25,8 @@
 
 #include <ocre/ocre.h>
 
+#include "../apps/image.h"
+#include "../apps/isatty_wasm.h"
 #include "../apps/sleep_wasm.h"
 #include "../memory.h"
 
@@ -1053,6 +1055,39 @@ void test_auto_remove_failures(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
 }
 
+/* The C library of the container writes each line immediately only if it is to a terminal */
+void test_cli_terminal(void)
+{
+	char output[1024];
+
+	write_image(context, "isatty.wasm", isatty_wasm, sizeof(isatty_wasm));
+
+	/* In the background, the output goes to a new terminal, so that the logs have each line immediately. The
+	 * input is /dev/null, which is not a terminal.
+	 */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -d -n id isatty.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("6\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+
+	/* In the foreground, it is the same as for the command */
+
+	TEST_ASSERT_EQUAL_INT(0, run("true | " OCRE_PATH " run -n id isatty.wasm 2>&1 | cat", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("0\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+
+	/* script(1) runs the command in a new terminal */
+
+	TEST_ASSERT_EQUAL_INT(0, run("script -qec '" OCRE_PATH " run -n id isatty.wasm' /dev/null < /dev/null", output,
+				     sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("7\n", output);
+
+	remove_image(context, "isatty.wasm");
+}
+
 void test_logs(void)
 {
 	char output[2048];
@@ -1222,6 +1257,7 @@ int main(void)
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
+	RUN_TEST(test_cli_terminal);
 	RUN_TEST(test_logs);
 	RUN_TEST(test_logs_streams);
 	RUN_TEST(test_logs_follow);

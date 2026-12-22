@@ -9,14 +9,23 @@
 #include <string.h>
 
 #include <poll.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifndef __ZEPHYR__
+#include <pty.h>
+#endif
 
 #include <unity.h>
 #include <ocre/ocre.h>
 
 #include "apps/environ_wasm.h"
 #include "apps/image.h"
+
+#ifndef __ZEPHYR__
+#include "apps/isatty_wasm.h"
+#endif
 
 #define ARG_TEST_STRING "Zirigdum!"
 
@@ -413,6 +422,116 @@ void test_ocre_container_invalid_image(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 }
 
+#ifndef __ZEPHYR__
+/* Run a container that tells which of its standard streams are terminals, as a mask of file descriptors. This does not
+ * assert, because it is also used while the standard streams of the test are replaced. A detached container would not
+ * use the ones of this process.
+ */
+static int run_isatty(int stdin_fd, int stdout_fd, int stderr_fd)
+{
+	int status = -1;
+
+	struct ocre_container *container = ocre_context_create_container(
+		context, "isatty.wasm", "wamr/wasip1", NULL, false, false, NULL, stdin_fd, stdout_fd, stderr_fd);
+
+	if (!container || ocre_container_start(container) || ocre_container_wait(container, &status) ||
+	    ocre_context_remove_container(context, container)) {
+		return -1;
+	}
+
+	return status;
+}
+
+/* The C library of the container writes each line immediately only if it is to a terminal */
+void test_ocre_container_terminal(void)
+{
+	int terminal[2];
+	int pipe_fds[2];
+
+	TEST_ASSERT_EQUAL_INT(0, openpty(&terminal[0], &terminal[1], NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(0, pipe(pipe_fds));
+
+	write_image(context, "isatty.wasm", isatty_wasm, sizeof(isatty_wasm));
+
+	TEST_ASSERT_EQUAL_HEX(0x7, run_isatty(terminal[1], terminal[1], terminal[1]));
+	TEST_ASSERT_EQUAL_HEX(0x0, run_isatty(pipe_fds[0], pipe_fds[1], pipe_fds[1]));
+
+	/* Each one is independent */
+
+	TEST_ASSERT_EQUAL_HEX(0x1, run_isatty(terminal[1], pipe_fds[1], pipe_fds[1]));
+	TEST_ASSERT_EQUAL_HEX(0x2, run_isatty(pipe_fds[0], terminal[1], pipe_fds[1]));
+	TEST_ASSERT_EQUAL_HEX(0x4, run_isatty(pipe_fds[0], pipe_fds[1], terminal[1]));
+
+	remove_image(context, "isatty.wasm");
+
+	close_pair(terminal);
+	close_pair(pipe_fds);
+}
+
+/* WAMR handles the file descriptors 0, 1 and 2 in a different way. Run the container with the ones of this process,
+ * after replacing them.
+ */
+static int run_isatty_own(int new_fd)
+{
+	int saved[3];
+
+	write_image(context, "isatty.wasm", isatty_wasm, sizeof(isatty_wasm));
+
+	fflush(stdout);
+	fflush(stderr);
+
+	for (int fd = 0; fd < 3; fd++) {
+		saved[fd] = dup(fd);
+		TEST_ASSERT_GREATER_THAN_INT(2, saved[fd]);
+	}
+
+	for (int fd = 0; fd < 3; fd++) {
+		dup2(new_fd, fd);
+	}
+
+	int result = run_isatty(STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+
+	fflush(stdout);
+	fflush(stderr);
+
+	for (int fd = 0; fd < 3; fd++) {
+		dup2(saved[fd], fd);
+		close(saved[fd]);
+	}
+
+	remove_image(context, "isatty.wasm");
+
+	return result;
+}
+
+void test_ocre_container_own_terminal(void)
+{
+	int terminal[2];
+
+	TEST_ASSERT_EQUAL_INT(0, openpty(&terminal[0], &terminal[1], NULL, NULL, NULL));
+
+	/* Nobody reads what is logged there, so it must not block */
+
+	TEST_ASSERT_EQUAL_INT(0, fcntl(terminal[1], F_SETFL, O_RDWR | O_NONBLOCK));
+
+	TEST_ASSERT_EQUAL_HEX(0x7, run_isatty_own(terminal[1]));
+
+	close_pair(terminal);
+}
+
+/* It is a character device, like a terminal */
+void test_ocre_container_own_null(void)
+{
+	int null_fd = open("/dev/null", O_RDWR);
+
+	TEST_ASSERT_GREATER_THAN_INT(2, null_fd);
+
+	TEST_ASSERT_EQUAL_HEX(0x0, run_isatty_own(null_fd));
+
+	close(null_fd);
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -427,5 +546,10 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);
+#ifndef __ZEPHYR__
+	RUN_TEST(test_ocre_container_terminal);
+	RUN_TEST(test_ocre_container_own_terminal);
+	RUN_TEST(test_ocre_container_own_null);
+#endif
 	return UNITY_END();
 }
