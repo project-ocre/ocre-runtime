@@ -24,7 +24,7 @@ If we are checking out the Ocre repository, we also need Git to clone Ocre Runti
 
 ```sh
 sudo apt update -y
-sudo apt install -y apt install build-essential git cmake clang wget
+sudo apt install -y build-essential git cmake clang wget
 ```
 
 ### WASI-SDK
