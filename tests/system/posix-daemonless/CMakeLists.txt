@@ -71,7 +71,7 @@ foreach(source ${OCRE_TESTS})
     # With %m, all the processes of a program merge their profiles into one file.
     add_custom_command(
         OUTPUT test_${test}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=../test_${test}.%m.profraw
+        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${test}.%m.profraw
             sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}
@@ -82,7 +82,7 @@ foreach(source ${OCRE_TESTS})
 endforeach()
 
 add_custom_target(run-systests
-    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS
         test_context.testpass
         test_container.testpass

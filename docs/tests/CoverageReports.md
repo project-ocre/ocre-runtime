@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 # Source code test coverage reports
 
 The source code coverage report generation coverage mapping features provided in clang
-to build an instrumented version of Ocre and execute the [System Tests](SystemTests.md), including the ones of the daemon, and the [Unit Tests](UnitTests.md).
+to build an instrumented version of Ocre and execute the [System Tests](SystemTests.md), including the ones of the daemon and of the daemonless program, and the [Unit Tests](UnitTests.md).
 
 Currently, these are only available for the POSIX platform.
 

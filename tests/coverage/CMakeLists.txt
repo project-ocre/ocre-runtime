@@ -50,6 +50,14 @@ add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests
     ocre/src/programs/daemon/ocre
 )
 
+add_coverage_tests(OcreSystemTestsDaemonless system/posix-daemonless run-systests
+    test_context
+    test_container
+    test_input_output
+    test_daemonless
+    ocre/src/programs/daemonless/ocre
+)
+
 add_coverage_tests(OcreUnitTests unit run-unittests
     ocre/test_library
     ocre/test_context
