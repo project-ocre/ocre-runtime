@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon
 
-In this sample, the `ocred` daemon runs the containers, and the `ocre` command line controls it through a UNIX domain socket. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) sample.
+The `ocred` daemon runs the containers, and the `ocre` command line controls it through a UNIX domain socket. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
 
-The command line of the daemonless sample is a different program with the same name and the same commands.
+The command line without a daemon is a different program with the same name and the same commands.
 
 ## Building
 
@@ -33,7 +33,7 @@ make
 Run the daemon:
 
 ```sh
-./src/samples/daemon/posix/ocred/ocred
+./src/programs/daemon/ocred/ocred
 ```
 
 Note that this command should be run from the build directory
@@ -43,10 +43,10 @@ unless another working directory is specified with the `-w` option.
 On another terminal, run the client:
 
 ```sh
-./src/samples/daemon/posix/ocre ps
+./src/programs/daemon/ocre ps
 ```
 
-The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/samples/daemon/posix/ocre`.
+The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemon/ocre`.
 The exception is `ocre pull`, which is not supported in Linux yet. Copy the images to the `images` subdirectory of the working directory instead.
 
 To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers. If they do not exit in 5 seconds, the daemon exits anyway.
@@ -70,8 +70,8 @@ The client only trusts a daemon that is run by the same user or by root.
 If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come first, or from the `OCRE_SOCKET` environment variable:
 
 ```sh
-./src/samples/daemon/posix/ocre -H /run/ocre.sock ps
-OCRE_SOCKET=/run/ocre.sock ./src/samples/daemon/posix/ocre ps
+./src/programs/daemon/ocre -H /run/ocre.sock ps
+OCRE_SOCKET=/run/ocre.sock ./src/programs/daemon/ocre ps
 ```
 
 Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon can connect to it.
@@ -81,7 +81,7 @@ Whoever can connect to the control socket can run containers and mount directori
 The standard input, output and error of a container that is not detached are the ones of the client that starts it. So it is possible to use pipes and redirections:
 
 ```sh
-echo hello | ./src/samples/daemon/posix/ocre run cat.wasm > output.txt
+echo hello | ./src/programs/daemon/ocre run cat.wasm > output.txt
 ```
 
 If this client is interrupted, for example with Ctrl-C, the container is killed.

@@ -1,6 +1,6 @@
 {
-    "name": "Daemonless Sample - Hello World",
-    "description": "Test hello world container on within the daemonless sample",
+    "name": "Firmware Sample - Hello World",
+    "description": "Test hello world container on within the firmware sample",
     "setup": [
       {
         "name": "Start Hello-World Container",

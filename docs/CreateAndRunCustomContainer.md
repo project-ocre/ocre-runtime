@@ -54,12 +54,12 @@ These methods are described in the following sections.
 
 ### Preloaded images
 
-When we build the Ocre Runtime [daemonless sample](samples/daemonless.md), we can provide extra images to be preloaded in the `merged.hex` binary on supported boards, using the `OCRE_PRELOADED_IMAGES` cmake variable.
+When we build the Ocre Runtime [firmware sample](samples/firmware.md), we can provide extra images to be preloaded in the `merged.hex` binary on supported boards, using the `OCRE_PRELOADED_IMAGES` cmake variable.
 
-For example, when we build the daemonless sample for Zephyr, we can do (from ocre-runtime root):
+For example, when we build the firmware sample for Zephyr, we can do (from ocre-runtime root):
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/daemonless/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.wasm
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.wasm
 ```
 
 Make sure to flash the `merged.hex` to the board, which includes the storage partition:
@@ -77,11 +77,11 @@ cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesy
 make
 ```
 
-And this will build the daemonless sample with the custom filesystem container preloaded.
+And this will build the firmware sample with the custom filesystem container preloaded.
 
 ### ocre image pull
 
-If we already have the daemonless sample running on the board, connected to a network, we can run a web server on the host, and use Ocre to pull the image into the board.
+If we already have the firmware sample running on the board, connected to a network, we can run a web server on the host, and use Ocre to pull the image into the board.
 
 To do this, in the "container build directory" (i.e. the directory which contains `filesystem.wasm`), run:
 
@@ -113,4 +113,4 @@ And we can start the container. Note that the `filesystem.wasm` sample container
 ocre run -k filesystem filesystem.wasm
 ```
 
-Check the [daemonless sample](samples/daemonless.md) documentation for more information.
+Check the [firmware sample](samples/firmware.md) documentation for more information.

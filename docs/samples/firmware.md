@@ -3,9 +3,9 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-# Daemonless
+# Firmware
 
-In this sample, Ocre runs inside the `ocre` command line itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation.
+This sample is a complete firmware for Zephyr, and a starting point for your own. The containers run in it, and are managed with the `ocre` command of the Zephyr shell, described in the [Ocre CLI](../OcreCli.md) documentation.
 
 It preloads the following images, but does not start them:
 
@@ -18,13 +18,9 @@ It preloads the following images, but does not start them:
 - `webserver-complex.wasm`
 - `webserver.wasm`
 
-On Zephyr, `ocre` is a command of the Zephyr shell, and the containers run in the firmware.
+On Linux, use the [daemon](../programs/daemon.md) or the [daemonless](../programs/daemonless.md) program instead.
 
-On Linux, `ocre` is a program. To run the containers in a daemon instead, check the [daemon](daemon.md) sample.
-
-## Building and running on Zephyr
-
-### Building
+## Building
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
 tools for Linux described in the [Get Started with Zephyr](../GetStartedZephyr.md) guide.
@@ -34,12 +30,12 @@ You should have done at least the `west init` and `west update` commands to proc
 Build the firmware image with:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/daemonless/zephyr/
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/
 ```
 
 You can also replace `b_u585i_iot02a` with another board.
 
-### Flashing
+## Flashing
 
 This sample will load the container images from the state information directory,
 which in Zephyr is `/lfs/ocre` by default. This directory could have a `images`
@@ -77,23 +73,6 @@ If you monitor the UART or console from your Zephyr board, you should get the ex
 If it is not possible to flash the storage_partition with west, as a workaround,
 it is possible to use `ocre pull` to populate the images
 directory, and then flash just this demo with the command above.
-
-## Building and running on Linux
-
-Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
-tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md) guide.
-
-The sample is part of the main library build. From a build directory:
-
-```sh
-cmake ..
-make
-./src/samples/daemonless/posix/ocre ps
-```
-
-Each `ocre` command creates its own Ocre context and exits when it is done. The state is not shared between commands yet: containers only exist while the command that created them runs, so `ocre run` works, but a detached container ends with the command. Sharing the state through the working directory, like Podman does, is in progress.
-
-To keep containers running in the background on Linux, use the [daemon](daemon.md) sample.
 
 ## Using the ocre command
 
@@ -167,14 +146,14 @@ It is possible to customize the preloaded containers in the [state information](
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
-Note that for `OCRE_PRELOADED_IMAGES` the path to the container files must be absolute. And `OCRE_SDK_PRELOADED_IMAGES` list targets for the ocre-sdk build that should be added to the state information directory. Both variables can be included. For example, on Zephyr, we could do:
+Note that for `OCRE_PRELOADED_IMAGES` the path to the container files must be absolute. And `OCRE_SDK_PRELOADED_IMAGES` list targets for the ocre-sdk build that should be added to the state information directory. Both variables can be included. For example, we could do:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/daemonless/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=webserver.wasm;filesystem.wasm" "-DOCRE_PRELOADED_IMAGES=/absolute/path/to/image1.wasm;/absolute/path/to/image2.wasm"
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=webserver.wasm;filesystem.wasm" "-DOCRE_PRELOADED_IMAGES=/absolute/path/to/image1.wasm;/absolute/path/to/image2.wasm"
 ```
 
 Note the `--` is required for west to pass these arguments to CMake and the `"` are required because we have `;` in the lists.
 
 And these containers will be added to the state information directory.
 
-For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation.
+For more information about build customization, please refer to the [Zephyr Build System](../BuildSystemZephyr.md) documentation.

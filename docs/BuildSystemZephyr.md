@@ -20,7 +20,7 @@ We provide several points of integration with Zephyr:
 - Ocre Sample Applications
   - mini
   - demo
-  - daemonless
+  - firmware
 
 The general usage of these points of integration are described below.
 

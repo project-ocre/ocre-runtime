@@ -72,7 +72,7 @@ In most platforms, the `storage_partition` is in a flash controller that maps th
         ranges = <0x0 0x70000000 DT_SIZE_M(64)>; /* Ext Flash mem-mapped to 0x70000000 */
 ```
 
-As the comment reads, in this chip, the external flash is mapped to the address `0x70000000` in the SoC. This information allows us to build a unified firmware image `merged.hex` which includes the firmware (Zephyr + Application + Ocre Runtime) and the storage partition. This is useful in case we want to preload containers in ocre (used in the [demo](samples/demo.md) and [daemonless](samples/daemonless.md)).
+As the comment reads, in this chip, the external flash is mapped to the address `0x70000000` in the SoC. This information allows us to build a unified firmware image `merged.hex` which includes the firmware (Zephyr + Application + Ocre Runtime) and the storage partition. This is useful in case we want to preload containers in ocre (used in the [demo](samples/demo.md) and [firmware](samples/firmware.md)).
 
 Even in platforms in which the partition lies in external flash, sometimes it is possible to flash both flash chips with a single `west flash` command. This is the case for `STM32CubeProgrammer` on `b_u585i_iot02a`.
 
@@ -84,7 +84,7 @@ For more information, check [State Information](StateInformation.md).
 
 ### Network
 
-Ocre does not require networking to run. However, it is recommended to have a network interface for running networked containers and pulling new images from a remote server, through the use of the `ocre image pull` command from the [daemonless](samples/daemonless.md) sample.
+Ocre does not require networking to run. However, it is recommended to have a network interface for running networked containers and pulling new images from a remote server, through the use of the `ocre image pull` command from the [firmware](samples/firmware.md) sample.
 
 Ocre does not interfere in the network stack or the connection manager. It does not wait the network to be ready before starting up.
 
@@ -96,7 +96,7 @@ We aim to provide at least the tree samples for each board. Check their document
 
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)
-- [`src/samples/daemonless/zephyr`](samples/daemonless.md)
+- [`src/samples/firmware/zephyr`](samples/firmware.md)
 
 Some of these samples might require special configuration for your board. These are added to the overlay files in the samples directories.
 

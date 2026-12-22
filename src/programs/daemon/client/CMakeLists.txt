@@ -17,8 +17,8 @@ target_sources(OcreClient
 
 target_include_directories(OcreClient
     PUBLIC
-    ../../../../ocre/include
-    ../../../../runtime/include
+    ../../../ocre/include
+    ../../../runtime/include
 )
 
 target_link_libraries(OcreClient

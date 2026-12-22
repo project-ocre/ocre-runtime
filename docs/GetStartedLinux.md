@@ -11,6 +11,11 @@ detailed explanation for each sample:
 - [`src/samples/mini/linux`](samples/mini.md)
 - [`src/samples/demo/linux`](samples/demo.md)
 
+To manage containers from the command line, there are these programs:
+
+- [`src/programs/daemon`](programs/daemon.md): the `ocred` daemon, and the `ocre` command line that controls it
+- [`src/programs/daemonless`](programs/daemonless.md): the `ocre` command line, without a daemon
+
 We also provide tests. Please refer to their specific instructions for detailed explanation:
 
 - [`tests/system`: System tests](tests/SystemTests.md)
