@@ -41,6 +41,24 @@ config ZVFS_OPEN_ADD_SIZE_OCRE
 config HEAP_MEM_POOL_ADD_SIZE_OCRE
 	def_int 32768 # 32KB
 
+config OCRE_RP2350_PSRAM
+	bool "Use the external RAM of the RP2350 for the containers"
+	default y if BOARD_PICO_PLUS2
+	depends on SOC_SERIES_RP2350 && SHARED_MULTI_HEAP
+	select PICOSDK_USE_FLASH
+	select PICOSDK_USE_GPIO
+	help
+	  Start the external RAM that is connected to the RP2350, and add it to
+	  the shared heap. Zephyr does not have a driver for it.
+
+config OCRE_RP2350_PSRAM_CS_GPIO
+	int "GPIO of the chip select of the external RAM"
+	default 47
+	range 0 47
+	depends on OCRE_RP2350_PSRAM
+	help
+	  The RP2350 can use the GPIOs 0, 8, 19 and 47 for this.
+
 comment "Storage partition"
 
 config OCRE_STORAGE_PARTITION

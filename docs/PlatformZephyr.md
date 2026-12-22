@@ -25,6 +25,10 @@ If `CONFIG_SHARED_MULTI_HEAP` is disabled, there is no tiered memory API, these 
 
 If `CONFIG_SHARED_MULTI_HEAP` is enabled, then these are implemented as `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL` and `shared_multi_heap_free()`.
 
+Something needs to initialize this heap and add memory to it, which usually is the Zephyr driver of the external RAM. Do not enable `CONFIG_SHARED_MULTI_HEAP` without it, because Ocre crashes when it starts.
+
+Zephyr does not have a driver for the external RAM of the RP2350, like the one in the Pimoroni Pico Plus 2. For these boards, Ocre has its own code, which is enabled with `CONFIG_OCRE_RP2350_PSRAM`. The chip select is in the GPIO `CONFIG_OCRE_RP2350_PSRAM_CS_GPIO`, and the size is detected. On the Pico Plus 2, it is enough to enable `CONFIG_SHARED_MULTI_HEAP`.
+
 Check Zephyr's [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation or [Adding a Zephyr board](AddZephyrBoard.md) documentation for more details about shared multi heap.
 
 ## logging
