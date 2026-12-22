@@ -928,6 +928,48 @@ void test_cli_not_supported_by_the_runtime(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
+void test_daemon_invalid_options(void)
+{
+	static const char *const options[] = {
+		"-x", "argument", "-H", "-H ''", "-w ''", "-P ''", "-w a -w b", "-H a -H b", "-P a -P b",
+	};
+	char command[256];
+	char output[4096];
+
+	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+		snprintf(command, sizeof(command), "timeout 5 " OCRED_PATH " %s 2>&1; echo status=$?", options[i]);
+		run(command, output, sizeof(output));
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "Usage: "), options[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "status=1\n"), options[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRED_PATH " -h 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Usage: "));
+}
+
+/* Another daemon can run at the same time in another directory */
+void test_daemon_working_directory_option(void)
+{
+	char output[4096];
+
+	start_blinky("id");
+
+	/* The command prints the header even if it fails, so wait first until the daemon is ready */
+
+	TEST_ASSERT_EQUAL_INT(0, run("rm -rf ./other && mkdir ./other && { " OCRED_PATH
+				     " -v -w ./other -H ./other.sock -P ./other.pid > /dev/null 2>&1 & pid=$!; "
+				     "for i in $(seq 100); do " OCRE_CLI_PATH
+				     " -H ./other.sock ps > /dev/null 2>&1 && break; "
+				     "sleep 0.1; done; " OCRE_CLI_PATH " -H ./other.sock ps; kill $pid; wait $pid; }",
+				     output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
+	TEST_ASSERT_EQUAL_INT(0, access("./other/images", F_OK));
+	TEST_ASSERT_LESS_THAN_INT(0, access("./other.sock", F_OK));
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING,
+			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id")));
+}
+
 void test_cli_without_daemon(void)
 {
 	/* They must fail, but not crash. The shell reports a crash as 128 or more, so use it to get the status. */
@@ -1312,6 +1354,8 @@ int main(void)
 	RUN_TEST(test_closed_stdout);
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
+	RUN_TEST(test_daemon_invalid_options);
+	RUN_TEST(test_daemon_working_directory_option);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_cli_image_not_found);
