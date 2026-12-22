@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,6 +15,11 @@
 
 #include <unity.h>
 #include <ocre/ocre.h>
+
+#ifndef __ZEPHYR__
+#include "apps/files_wasm.h"
+#include "apps/image.h"
+#endif
 
 struct ocre_context *context;
 struct ocre_container *hello_world;
@@ -503,6 +509,84 @@ void test_open_files_at_the_same_time(void)
 	}
 }
 
+#ifndef __ZEPHYR__
+static struct ocre_container *create_with_filesystem(const char *image, const char **argv)
+{
+	const struct ocre_container_args args = {
+		.capabilities = (const char *[]){"filesystem", NULL},
+		.argv = argv,
+	};
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, image, NULL, NULL, true, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	return container;
+}
+
+static void rootfs_path(char *out, size_t size, const struct ocre_container *container, const char *file)
+{
+	int len = snprintf(out, size, "%s/containers/%s/%s", ocre_context_get_working_directory(context),
+			   ocre_container_get_id(container), file);
+
+	TEST_ASSERT_LESS_THAN_INT((int)size, len);
+}
+
+static bool rootfs_exists(const struct ocre_container *container, const char *file)
+{
+	char path[256];
+
+	rootfs_path(path, sizeof(path), container, file);
+
+	return access(path, F_OK) == 0;
+}
+
+void test_ocre_container_filesystem_isolated(void)
+{
+	write_image(context, "files.wasm", files_wasm, sizeof(files_wasm));
+
+	/* The first one is running when the second one starts, and waits for go.txt in its own directory, which is
+	 * written after the second one has run. Then it writes late.txt. Each one must only see its own directory. */
+
+	struct ocre_container *late = create_with_filesystem("files.wasm", (const char *[]){"late", NULL});
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(late));
+
+	for (int i = 0; i < 500 && !rootfs_exists(late, "ready.txt"); i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_TRUE(rootfs_exists(late, "ready.txt"));
+
+	/* This one reports a failure, because there is nothing mounted at /data. Only its root directory matters. */
+
+	struct ocre_container *other = create_with_filesystem("files.wasm", NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, NULL));
+
+	char path[256];
+	rootfs_path(path, sizeof(path), late, "go.txt");
+
+	FILE *f = fopen(path, "w");
+	TEST_ASSERT_NOT_NULL(f);
+	fputs("go", f);
+	TEST_ASSERT_EQUAL_INT(0, fclose(f));
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(late, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	TEST_ASSERT_TRUE(rootfs_exists(other, "root.txt"));
+	TEST_ASSERT_TRUE(rootfs_exists(late, "late.txt"));
+	TEST_ASSERT_FALSE(rootfs_exists(late, "root.txt"));
+	TEST_ASSERT_FALSE(rootfs_exists(other, "late.txt"));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, late));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
+
+	remove_image(context, "files.wasm");
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -530,5 +614,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
 	RUN_TEST(test_ocre_container_trap);
 	RUN_TEST(test_open_files_at_the_same_time);
+#ifndef __ZEPHYR__
+	RUN_TEST(test_ocre_container_filesystem_isolated);
+#endif
 	return UNITY_END();
 }
