@@ -450,6 +450,24 @@ void test_ocre_container_trap(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* On Zephyr, this depends on the memory reserved for the cache of the files */
+void test_open_files_at_the_same_time(void)
+{
+	char path[4][256];
+	int fd[4];
+
+	for (int i = 0; i < 4; i++) {
+		snprintf(path[i], sizeof(path[i]), "%s/images/file%d", ocre_context_get_working_directory(context), i);
+		fd[i] = open(path[i], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd[i]);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		TEST_ASSERT_EQUAL_INT(0, close(fd[i]));
+		TEST_ASSERT_EQUAL_INT(0, unlink(path[i]));
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -476,5 +494,6 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
 	RUN_TEST(test_ocre_container_trap);
+	RUN_TEST(test_open_files_at_the_same_time);
 	return UNITY_END();
 }
