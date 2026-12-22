@@ -632,7 +632,7 @@ static struct ocre_container *create_with_filesystem(const char *image, const ch
 
 static void rootfs_path(char *out, size_t size, const struct ocre_container *container, const char *file)
 {
-	int len = snprintf(out, size, "%s/containers/%s/%s", ocre_context_get_working_directory(context),
+	int len = snprintf(out, size, "%s/containers/%s/rootfs/%s", ocre_context_get_working_directory(context),
 			   ocre_container_get_id(container), file);
 
 	TEST_ASSERT_LESS_THAN_INT((int)size, len);

@@ -156,8 +156,8 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", f->runtime->runtime_name);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("images/a_b-c.0"), f->image_path);
 	TEST_ASSERT_TRUE(f->has_workdir);
-	TEST_ASSERT_EQUAL_STRING(tmp_path("containers/id"), f->workdir);
-	TEST_ASSERT_TRUE(tmp_exists("containers/id"));
+	TEST_ASSERT_EQUAL_STRING(tmp_path("containers/id/rootfs"), f->workdir);
+	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem ocre:api", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("/dev:/dev /tmp:/a/b", f->mounts);
 	TEST_ASSERT_EQUAL_STRING("arg 1", f->argv[0]);
@@ -243,10 +243,10 @@ static void test_create_same_id_fails(void)
 static void test_create_same_id_keeps_files(void)
 {
 	TEST_ASSERT_NOT_NULL(create_with_filesystem("same"));
-	tmp_write("containers/same/file", "x", 1);
+	tmp_write("containers/same/rootfs/file", "x", 1);
 
 	TEST_ASSERT_NULL(create_with_filesystem("same"));
-	TEST_ASSERT_TRUE(tmp_exists("containers/same/file"));
+	TEST_ASSERT_TRUE(tmp_exists("containers/same/rootfs/file"));
 }
 
 /* A reset leaves the directories of the containers, and the generator of random numbers starts again */
@@ -559,13 +559,13 @@ static void test_filesystem_lifetime(void)
 	struct ocre_container *container = create_with_filesystem("c");
 	TEST_ASSERT_NOT_NULL(container);
 
-	tmp_mkdir("containers/c/dir");
-	tmp_write("containers/c/dir/file", "x", 1);
+	tmp_mkdir("containers/c/rootfs/dir");
+	tmp_write("containers/c/rootfs/dir/file", "x", 1);
 
 	for (int i = 0; i < 2; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		finish_container(container, fake_last());
-		TEST_ASSERT_TRUE(tmp_exists("containers/c/dir/file"));
+		TEST_ASSERT_TRUE(tmp_exists("containers/c/rootfs/dir/file"));
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -578,6 +578,7 @@ static void test_remove_if_the_files_are_gone(void)
 	struct ocre_container *container = create_with_filesystem("c");
 	TEST_ASSERT_NOT_NULL(container);
 
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("containers/c/rootfs")));
 	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("containers/c")));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	assert_count(0);
