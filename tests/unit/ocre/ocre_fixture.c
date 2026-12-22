@@ -43,7 +43,7 @@ void ocre_fixture_tear_down(void)
 struct ocre_container *create_container(const char *id)
 {
 	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, id, true, NULL, -1, -1, -1);
+		ocre_context_create_container(context, "image.wasm", NULL, id, true, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;

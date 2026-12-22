@@ -58,7 +58,7 @@ foreach(source ${OCRE_TESTS})
 
     # setup.c needs to start and stop the daemon around each test
     set_source_files_properties(${source} PROPERTIES COMPILE_DEFINITIONS
-        "setUp=test_setUp;tearDown=test_tearDown"
+        "setUp=test_setUp;tearDown=test_tearDown;OCRE_TEST_CONTAINER_HANDLES"
     )
 
     target_link_libraries(test_${test}

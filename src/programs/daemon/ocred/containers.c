@@ -56,6 +56,7 @@ struct container *container_create(struct server *server, const struct ocre_ipc_
 	}
 
 	container->server = server;
+	container->auto_remove = request->auto_remove;
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		container->stdio[i] = -1;
@@ -80,9 +81,11 @@ struct container *container_create(struct server *server, const struct ocre_ipc_
 		.mounts = (const char **)request->mounts,
 	};
 
-	container->handle = ocre_context_create_container(server->context, request->image, request->runtime,
-							  request->id, request->detached, &args, container->stdio[0],
-							  container->stdio[1], container->stdio[2]);
+	/* We are the ones that remove it, because we still need the handle when it exits */
+
+	container->handle = ocre_context_create_container(
+		server->context, request->image, request->runtime, request->id, request->detached, false, &args,
+		container->stdio[0], container->stdio[1], container->stdio[2]);
 	if (!container->handle) {
 		goto error;
 	}
@@ -266,9 +269,9 @@ static void notify_clients(struct server *server, const struct container *contai
 
 void containers_process_events(struct server *server)
 {
-	struct container *container;
+	struct container *container, *tmp;
 
-	LL_FOREACH(server->containers, container)
+	LL_FOREACH_SAFE(server->containers, container, tmp)
 	{
 		if (!container->running) {
 			continue;
@@ -295,6 +298,12 @@ void containers_process_events(struct server *server)
 
 		if (event.started) {
 			notify_clients(server, container, &event);
+		}
+
+		/* No client is waiting for it anymore, and their next requests are only handled after this */
+
+		if (event.exited && container->auto_remove && container_remove(server, container)) {
+			fprintf(stderr, "Failed to automatically remove container\n");
 		}
 	}
 }

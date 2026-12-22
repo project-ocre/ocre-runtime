@@ -85,6 +85,7 @@ struct ocre_ipc_request {
 	char *image;
 	char *runtime;
 	bool detached;
+	bool auto_remove;
 	char **argv;
 	char **envp;
 	char **capabilities;

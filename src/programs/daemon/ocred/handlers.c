@@ -94,6 +94,10 @@ static void handle_start(struct server *server, struct client *client, struct co
 
 	int rc = container_start(server, container, client->fds, request->explicit_stdio);
 	if (rc) {
+		if (container->auto_remove && !container->running) {
+			container_remove(server, container);
+		}
+
 		server_respond_result(server, client, request->command, OCRE_IPC_OK, rc);
 		return;
 	}

@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <getopt.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +16,15 @@
 
 #include "../command.h"
 
-extern char *optarg;
-extern int optind, opterr, optopt;
+/* Options without a short form. These cannot be valid characters. */
+enum {
+	OPTION_RM = 256,
+};
+
+static const struct option long_options[] = {
+	{"rm", no_argument, NULL, OPTION_RM},
+	{NULL, 0, NULL, 0},
+};
 
 static int usage(const char *argv0, const char *cmd)
 {
@@ -34,6 +42,7 @@ static int usage(const char *argv0, const char *cmd)
 	fprintf(stderr, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
 	fprintf(stderr, "  -k CAPABILITY            Adds a capability to the container\n");
 	fprintf(stderr, "  -e VAR=VALUE             Sets an environment variable in the container\n");
+	fprintf(stderr, "  --rm                     Removes the container when it exits\n");
 	fprintf(stderr, "\nOptions '-v' and '-e' and '-k' can be supplied multiple times.\n");
 
 	return -1;
@@ -49,6 +58,7 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 	}
 
 	bool detached = false;
+	bool auto_remove = false;
 	const char *runtime = NULL;
 	const char *container_id = NULL;
 	const char **capabilities = NULL;
@@ -60,7 +70,7 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 	size_t mounts_count = 0;
 
 	int opt;
-	while ((opt = getopt(argc, argv, "+de:k:n:r:v:")) != -1) {
+	while ((opt = getopt_long(argc, argv, "+de:k:n:r:v:", long_options, NULL)) != -1) {
 		switch (opt) {
 			case 'd': {
 				if (detached) {
@@ -70,6 +80,16 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 				}
 
 				detached = true;
+				continue;
+			}
+			case OPTION_RM: {
+				if (auto_remove) {
+					fprintf(stderr, "Automatic removal can be set only once\n\n");
+					usage(argv0, argv[0]);
+					goto cleanup;
+				}
+
+				auto_remove = true;
 				continue;
 			}
 			case 'n': {
@@ -172,12 +192,14 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 				environment[environment_count++] = optarg;
 				continue;
 			}
-			case '?': {
-				fprintf(stderr, "Invalid option '-%c'\n", optopt);
-				goto cleanup;
-			}
 			default: {
-				fprintf(stderr, "Invalid option '-%c'\n", optopt);
+				/* There is no character for the long options */
+
+				if (optopt > 0 && optopt < OPTION_RM) {
+					fprintf(stderr, "Invalid option '-%c'\n", optopt);
+				} else {
+					fprintf(stderr, "Invalid option '%s'\n", argv[optind - 1]);
+				}
 				goto cleanup;
 			}
 		}
@@ -231,7 +253,7 @@ int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int ar
 	};
 
 	struct ocre_container *container = ocre_context_create_container(ctx, argv[optind], runtime, container_id,
-									 detached, &arguments, -1, -1, -1);
+									 detached, auto_remove, &arguments, -1, -1, -1);
 
 	if (!container) {
 		fprintf(stderr, "Failed to create container\n");

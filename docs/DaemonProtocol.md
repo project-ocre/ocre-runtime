@@ -78,6 +78,7 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | image        | string or nil          | Name of the image. It fails if it is nil           |
 | runtime      | string or nil          | Name of the runtime, or nil for the default        |
 | detached     | bool                   | The start command does not wait for the exit       |
+| auto_remove  | bool                   | Remove the container when it exits, or if it fails to start |
 | argv         | list of strings or nil | Arguments, without the name of the program         |
 | envp         | list of strings or nil | Environment variables, as `NAME=value`             |
 | capabilities | list of strings or nil | Capabilities                                       |
@@ -107,6 +108,8 @@ When the response is sent depends on the container:
 ### Wait for container
 
 The response is only sent when the container exits. If it is not running, it is sent immediately. More than one client can wait for the same container. If the client disconnects, nothing happens to the container.
+
+If the container is removed automatically, the wait command must be sent before it exits.
 
 ## Responses
 
@@ -145,7 +148,7 @@ The daemon only accepts requests with its own version of the protocol, and there
 `ocre create -n hello -e A=1 hello-world.wasm` sends this request:
 
 ```text
-58 29                                               frame: 41 bytes
+58 2a                                               frame: 42 bytes
 9f                                                  list, indefinite length
    01                                               version 1
    01                                               command 1, create container
@@ -153,6 +156,7 @@ The daemon only accepts requests with its own version of the protocol, and there
    70 68 65 6c 6c 6f 2d 77 6f 72 6c 64 2e 77 61 73 6d   image "hello-world.wasm"
    f6                                               runtime nil
    f4                                               detached false
+   f4                                               auto_remove false
    9f ff                                            argv, empty
    9f 63 41 3d 31 ff                                envp, "A=1"
    9f ff                                            capabilities, empty
