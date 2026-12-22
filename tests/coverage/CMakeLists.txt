@@ -46,7 +46,7 @@ add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests
     test_container
     test_input_output
     test_ocred
-    ocre/src/samples/daemon/posix/server/ocred
+    ocre/src/samples/daemon/posix/ocred/ocred
     ocre/src/samples/daemon/posix/ocre
 )
 

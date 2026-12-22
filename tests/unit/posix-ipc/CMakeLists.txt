@@ -19,9 +19,9 @@ ocre_add_unit_test(transport
 ocre_add_unit_test(pid_file
     SOURCES
         pid_file.c
-        ../../../src/samples/daemon/posix/server/pid_file.c
+        ../../../src/samples/daemon/posix/ocred/pid_file.c
 )
 
 target_include_directories(test_pid_file PRIVATE
-    ../../../src/samples/daemon/posix/server
+    ../../../src/samples/daemon/posix/ocred
 )
