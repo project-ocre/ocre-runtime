@@ -165,7 +165,7 @@ The client is built with the `OcreClient` library, which implements the same API
 
 ### Protocol
 
-The messages between the client and the daemon are encoded in CBOR, and described in `src/samples/supervisor/posix/ipc/include/ocre/ipc/protocol.h`. The client and the daemon must be from the same version. Otherwise, the requests are refused.
+The messages between the client and the daemon are described in the [daemon protocol](../DaemonProtocol.md). The client and the daemon must be from the same version. Otherwise, the requests are refused.
 
 ## Using ocre-cli (shell)
 
