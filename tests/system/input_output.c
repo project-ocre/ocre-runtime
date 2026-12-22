@@ -21,14 +21,37 @@ struct ocre_context *context;
 
 void setUp(void)
 {
-	ocre_initialize(NULL);
+	context = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
 }
 
 void tearDown(void)
 {
-	ocre_destroy_context(context);
+	int rc = ocre_destroy_context(context);
 	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+}
+
+/* A single read() is allowed to return only a part of the output */
+static void read_exactly(int fd, char *buf, size_t len)
+{
+	size_t received = 0;
+
+	while (received < len) {
+		ssize_t n = read(fd, buf + received, len - received);
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		received += n;
+	}
+}
+
+static void close_pair(int pair[2])
+{
+	TEST_ASSERT_EQUAL_INT(0, close(pair[0]));
+	TEST_ASSERT_EQUAL_INT(0, close(pair[1]));
 }
 
 void test_ocre_container_output_stdout(void)
@@ -50,31 +73,27 @@ void test_ocre_container_output_stdout(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	ocre_container_wait(container, NULL);
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
-	/* Skip to newline */
+	/* The first line has the name of the program */
 
 	char c;
 	do {
-		size_t n = read(stdout_pair[0], &c, 1);
-		TEST_ASSERT_EQUAL_size_t(1, n);
+		read_exactly(stdout_pair[0], &c, 1);
 	} while (c != '\n');
 
-	char buf[19]; /* "argv[1]=Zirigdum!\n" */
+	char buf[sizeof("argv[1]=" ARG_TEST_STRING "\n")];
 	memset(buf, 0, sizeof(buf));
 
-	ssize_t n = read(stdout_pair[0], buf, sizeof(buf) - 1);
-
-	TEST_ASSERT_EQUAL_size_t(sizeof(buf) - 1, n);
+	read_exactly(stdout_pair[0], buf, sizeof(buf) - 1);
 
 	TEST_ASSERT_EQUAL_STRING("argv[1]=" ARG_TEST_STRING "\n", buf);
 
-	ocre_container_kill(container);
-	close(stdout_pair[0]);
-	ocre_container_wait(container, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
-	ocre_context_remove_container(context, container);
-	close(stdout_pair[1]);
+	close_pair(stdout_pair);
 }
 
 void test_ocre_container_large_output(void)
@@ -145,22 +164,20 @@ void test_ocre_container_input_stdin_output_stdout(void)
 	char buf[1000];
 	memset(buf, 0, sizeof(buf));
 
-	ssize_t nwrite = write(stdin_pair[0], ARG_TEST_STRING "\n", strlen(ARG_TEST_STRING) + 1);
+	const size_t len = strlen(ARG_TEST_STRING "\n");
+	TEST_ASSERT_EQUAL_INT(len, write(stdin_pair[0], ARG_TEST_STRING "\n", len));
 
-	ssize_t nread = read(stdout_pair[0], buf, nwrite);
-
-	TEST_ASSERT_EQUAL(nwrite, nread);
+	read_exactly(stdout_pair[0], buf, len);
 
 	TEST_ASSERT_EQUAL_STRING(ARG_TEST_STRING "\n", buf);
 
-	ocre_container_kill(container);
-	close(stdin_pair[0]);
-	close(stdout_pair[0]);
-	ocre_container_wait(container, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
-	ocre_context_remove_container(context, container);
-	close(stdin_pair[1]);
-	close(stdout_pair[1]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	close_pair(stdin_pair);
+	close_pair(stdout_pair);
 }
 
 void test_ocre_container_input_stdin_output_stderr(void)
@@ -186,22 +203,20 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	char buf[1000];
 	memset(buf, 0, sizeof(buf));
 
-	ssize_t nwrite = write(stdin_pair[0], ARG_TEST_STRING "\n", strlen(ARG_TEST_STRING) + 1);
+	const size_t len = strlen(ARG_TEST_STRING "\n");
+	TEST_ASSERT_EQUAL_INT(len, write(stdin_pair[0], ARG_TEST_STRING "\n", len));
 
-	ssize_t nread = read(stderr_pair[0], buf, nwrite);
-
-	TEST_ASSERT_EQUAL(nwrite, nread);
+	read_exactly(stderr_pair[0], buf, len);
 
 	TEST_ASSERT_EQUAL_STRING(ARG_TEST_STRING "\n", buf);
 
-	ocre_container_kill(container);
-	close(stdin_pair[0]);
-	close(stderr_pair[0]);
-	ocre_container_wait(container, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
-	ocre_context_remove_container(context, container);
-	close(stdin_pair[1]);
-	close(stderr_pair[1]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	close_pair(stdin_pair);
+	close_pair(stderr_pair);
 }
 
 void test_ocre_container_kill_reading(void)
