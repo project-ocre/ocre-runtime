@@ -1,0 +1,598 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Sockets of the IPC, as defined in <ocre/ipc/transport.h> */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include <ocre/ipc/transport.h>
+
+#include "files.h"
+#include "worker.h"
+
+/* The kernel can be interrupted by a signal, or handle less than what we asked for */
+
+ssize_t __real_sendmsg(int s, const struct msghdr *msg, int flags);
+ssize_t __real_recvmsg(int s, struct msghdr *msg, int flags);
+
+static int interrupts = 0;
+static size_t max_chunk = 0;
+static int sendmsg_with_control = 0;
+
+static struct iovec limit(const struct iovec *iov)
+{
+	struct iovec ret = *iov;
+
+	if (max_chunk && ret.iov_len > max_chunk) {
+		ret.iov_len = max_chunk;
+	}
+
+	return ret;
+}
+
+ssize_t __wrap_sendmsg(int s, const struct msghdr *msg, int flags)
+{
+	if (interrupts) {
+		interrupts--;
+		errno = EINTR;
+		return -1;
+	}
+
+	struct msghdr copy = *msg;
+	struct iovec iov = limit(msg->msg_iov);
+	copy.msg_iov = &iov;
+	sendmsg_with_control += msg->msg_controllen > 0;
+
+	return __real_sendmsg(s, &copy, flags);
+}
+
+ssize_t __wrap_recvmsg(int s, struct msghdr *msg, int flags)
+{
+	if (interrupts) {
+		interrupts--;
+		errno = EINTR;
+		return -1;
+	}
+
+	return __real_recvmsg(s, msg, flags);
+}
+
+static int sockets[2];
+static int fds_before;
+
+static void close_socket(int i)
+{
+	if (sockets[i] >= 0) {
+		close(sockets[i]);
+		sockets[i] = -1;
+	}
+}
+
+void setUp(void)
+{
+	interrupts = 0;
+	max_chunk = 0;
+	sendmsg_with_control = 0;
+	fds_before = count_open_fds();
+	tmp_dir_create();
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
+}
+
+void tearDown(void)
+{
+	close_socket(0);
+	close_socket(1);
+	tmp_dir_remove();
+	TEST_ASSERT_EQUAL_INT_MESSAGE(fds_before, count_open_fds(), "File descriptors were leaked");
+}
+
+/* Check that both descriptors are the same open file, and close the received one */
+static void check_and_close_fd(int sent, int received)
+{
+	struct stat st_sent, st_received;
+
+	TEST_ASSERT_NOT_EQUAL(sent, received);
+	TEST_ASSERT_EQUAL_INT(0, fstat(sent, &st_sent));
+	TEST_ASSERT_EQUAL_INT(0, fstat(received, &st_received));
+	TEST_ASSERT_TRUE(st_sent.st_ino == st_received.st_ino && st_sent.st_dev == st_received.st_dev);
+	TEST_ASSERT_TRUE(fcntl(received, F_GETFD) & FD_CLOEXEC);
+	close(received);
+}
+
+static void open_files(int *fds, int count)
+{
+	for (int i = 0; i < count; i++) {
+		char name[2] = {(char)('a' + i), '\0'};
+
+		tmp_write(name, name, 1);
+		fds[i] = open(tmp_path(name), O_RDONLY);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fds[i]);
+	}
+}
+
+static void close_files(const int *fds, int count)
+{
+	for (int i = 0; i < count; i++) {
+		close(fds[i]);
+	}
+}
+
+/* Send and receive */
+
+static void test_send_and_receive(void)
+{
+	uint8_t buffer[16];
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(5, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
+	TEST_ASSERT_EQUAL_size_t(0, fd_count);
+}
+
+static void test_receive_in_parts(void)
+{
+	uint8_t buffer[16];
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(2, ocre_ipc_receive(sockets[1], buffer, 2, fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(3, ocre_ipc_receive(sockets[1], buffer + 2, sizeof(buffer) - 2, fds, &fd_count));
+	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
+}
+
+static void test_send_fds(void)
+{
+	int sent[OCRE_IPC_STDIO_COUNT];
+
+	open_files(sent, OCRE_IPC_STDIO_COUNT);
+
+	for (size_t count = 0; count <= OCRE_IPC_STDIO_COUNT; count++) {
+		uint8_t buffer[4];
+		int received[OCRE_IPC_STDIO_COUNT];
+		size_t fd_count = 0;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, sent, count));
+		TEST_ASSERT_EQUAL_INT(1, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+		TEST_ASSERT_EQUAL_size_t(count, fd_count);
+
+		for (size_t i = 0; i < count; i++) {
+			check_and_close_fd(sent[i], received[i]);
+		}
+	}
+
+	close_files(sent, OCRE_IPC_STDIO_COUNT);
+}
+
+static void test_send_too_many_fds_fails(void)
+{
+	const int fds[OCRE_IPC_STDIO_COUNT + 1] = {0, 1, 2, 2};
+	uint8_t buffer[4];
+
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, fds, OCRE_IPC_STDIO_COUNT + 1));
+	TEST_ASSERT_NOT_EQUAL(0, errno);
+	TEST_ASSERT_EQUAL_INT(-1, recv(sockets[1], buffer, sizeof(buffer), MSG_DONTWAIT));
+}
+
+/* The peer can send more than one message with descriptors */
+static void test_receive_too_many_fds(void)
+{
+	int sent[OCRE_IPC_STDIO_COUNT];
+	int received[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+	uint8_t buffer[4];
+
+	open_files(sent, OCRE_IPC_STDIO_COUNT);
+
+	/* 2, then 3 more. Only 1 of these fits. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, sent, 2));
+	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+	TEST_ASSERT_EQUAL_size_t(2, fd_count);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"y", 1, sent, 3));
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+	TEST_ASSERT_EQUAL_INT(EPROTO, errno);
+
+	/* The caller has to close the ones that it got */
+
+	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_STDIO_COUNT, fd_count);
+
+	check_and_close_fd(sent[0], received[0]);
+	check_and_close_fd(sent[1], received[1]);
+	check_and_close_fd(sent[0], received[2]);
+	close_files(sent, OCRE_IPC_STDIO_COUNT);
+
+	/* tearDown() checks that the others were closed */
+}
+
+struct transfer {
+	int fd;
+	const uint8_t *data;
+	size_t len;
+	const int *fds;
+	size_t fd_count;
+};
+
+static int send_worker(void *arg)
+{
+	const struct transfer *t = arg;
+
+	return ocre_ipc_send(t->fd, t->data, t->len, t->fds, t->fd_count);
+}
+
+/* It does not fit in the buffer of the socket, so it has to block and continue later */
+static void check_large_send(size_t size)
+{
+	uint8_t *data = malloc(size);
+	uint8_t *received = malloc(size);
+	int sent_fd, received_fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+	size_t total = 0;
+
+	TEST_ASSERT_NOT_NULL(data);
+	TEST_ASSERT_NOT_NULL(received);
+
+	for (size_t i = 0; i < size; i++) {
+		data[i] = (uint8_t)(i * 7 + i / 253);
+	}
+
+	open_files(&sent_fd, 1);
+
+	struct transfer t = {.fd = sockets[0], .data = data, .len = size, .fds = &sent_fd, .fd_count = 1};
+	struct worker sender;
+	worker_start(&sender, send_worker, &t);
+
+	while (total < size) {
+		ssize_t n = ocre_ipc_receive(sockets[1], received + total, size - total, received_fds, &fd_count);
+		if (n <= 0) {
+			break;
+		}
+		total += n;
+	}
+
+	close_socket(1);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&sender));
+	TEST_ASSERT_EQUAL_size_t(size, total);
+	TEST_ASSERT_EQUAL_INT(0, memcmp(data, received, size));
+
+	/* Only along with the first byte */
+
+	TEST_ASSERT_EQUAL_size_t(1, fd_count);
+	TEST_ASSERT_EQUAL_INT(1, sendmsg_with_control);
+	check_and_close_fd(sent_fd, received_fds[0]);
+
+	close(sent_fd);
+	free(data);
+	free(received);
+}
+
+static void test_send_more_than_the_socket_buffer(void)
+{
+	check_large_send(3 * 1024 * 1024);
+}
+
+static void test_send_in_small_parts(void)
+{
+	max_chunk = 3;
+	check_large_send(1000);
+}
+
+static void test_interrupted_by_signals(void)
+{
+	uint8_t buffer[16];
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+
+	interrupts = 3;
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, interrupts);
+
+	interrupts = 3;
+	TEST_ASSERT_EQUAL_INT(5, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, interrupts);
+	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
+}
+
+static void test_closed_by_the_peer(void)
+{
+	uint8_t buffer[16];
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+
+	/* What was sent before is still there, and then the end */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"bye", 3, NULL, 0));
+	close_socket(0);
+	TEST_ASSERT_EQUAL_INT(3, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+
+	/* This must fail, and not kill the process with a SIGPIPE */
+
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_send(sockets[1], (const uint8_t *)"x", 1, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+}
+
+static void test_receive_error(void)
+{
+	uint8_t buffer[16];
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count = 0;
+
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_receive(-1, buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(EBADF, errno);
+	TEST_ASSERT_EQUAL_size_t(0, fd_count);
+}
+
+/* Address and connection */
+
+static void test_address(void)
+{
+	struct sockaddr_un address;
+	char longest[sizeof(address.sun_path)];
+	char too_long[sizeof(address.sun_path) + 1];
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address("/tmp/x.sock", &address));
+	TEST_ASSERT_EQUAL_INT(AF_UNIX, address.sun_family);
+	TEST_ASSERT_EQUAL_STRING("/tmp/x.sock", address.sun_path);
+
+	memset(longest, 'a', sizeof(longest));
+	longest[sizeof(longest) - 1] = '\0';
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(longest, &address));
+	TEST_ASSERT_EQUAL_STRING(longest, address.sun_path);
+
+	memset(too_long, 'a', sizeof(too_long));
+	too_long[sizeof(too_long) - 1] = '\0';
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address(too_long, &address));
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address("", &address));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address(NULL, &address));
+}
+
+static int listen_at(const char *path)
+{
+	struct sockaddr_un address;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(path, &address));
+
+	int s = socket(AF_UNIX, SOCK_STREAM, 0);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+	TEST_ASSERT_EQUAL_INT(0, bind(s, (struct sockaddr *)&address, sizeof(address)));
+	TEST_ASSERT_EQUAL_INT(0, listen(s, 1));
+
+	return s;
+}
+
+static void test_connect_errors(void)
+{
+	char too_long[200];
+
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(tmp_path("missing")));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+
+	/* The daemon crashed, and the socket is still there */
+
+	close(listen_at(tmp_path("socket")));
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(tmp_path("socket")));
+	TEST_ASSERT_EQUAL_INT(ECONNREFUSED, errno);
+
+	memset(too_long, 'a', sizeof(too_long));
+	too_long[sizeof(too_long) - 1] = '\0';
+	errno = 0;
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(too_long));
+	TEST_ASSERT_NOT_EQUAL(0, errno);
+}
+
+/* Complete call. This is a daemon that serves only one request. */
+
+struct daemon {
+	int listener;
+	const uint8_t *answer; /**< NULL to close the connection without an answer */
+	size_t answer_len;
+
+	enum ocre_ipc_error error;
+	struct ocre_ipc_request request;
+	int fds[OCRE_IPC_STDIO_COUNT];
+	size_t fd_count;
+};
+
+static int daemon_worker(void *arg)
+{
+	struct daemon *d = arg;
+	static uint8_t buffer[OCRE_IPC_FRAME_MAX];
+	size_t received = 0;
+	size_t offset, len;
+
+	int s = accept(d->listener, NULL, NULL);
+	if (s < 0) {
+		return -1;
+	}
+
+	while (ocre_ipc_frame_decode(buffer, received, &offset, &len) == 0) {
+		ssize_t n = ocre_ipc_receive(s, buffer + received, sizeof(buffer) - received, d->fds, &d->fd_count);
+		if (n <= 0) {
+			close(s);
+			return -1;
+		}
+		received += n;
+	}
+
+	d->error = ocre_ipc_request_decode(buffer + offset, len, &d->request);
+
+	/* One byte at a time, so the client has to put it together */
+
+	for (size_t i = 0; i < d->answer_len; i++) {
+		if (send(s, d->answer + i, 1, MSG_NOSIGNAL) != 1) {
+			break;
+		}
+	}
+
+	close(s);
+
+	return 0;
+}
+
+static int call(const uint8_t *answer, size_t answer_len, const int *fds, size_t fd_count, struct daemon *d,
+		struct ocre_ipc_response *response)
+{
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "my-id"};
+	struct worker server;
+
+	memset(d, 0, sizeof(*d));
+	d->listener = listen_at(tmp_path("socket"));
+	d->answer = answer;
+	d->answer_len = answer_len;
+
+	worker_start(&server, daemon_worker, d);
+	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, fd_count, response);
+	int server_result = worker_join(&server);
+	close(d->listener);
+	unlink(tmp_path("socket"));
+
+	TEST_ASSERT_EQUAL_INT(0, server_result);
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, d->error);
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_CONTAINER_START, d->request.command);
+	TEST_ASSERT_EQUAL_STRING("my-id", d->request.id);
+	ocre_ipc_request_clear(&d->request);
+
+	return result;
+}
+
+static void test_call(void)
+{
+	const struct ocre_ipc_response answer = {
+		.command = OCRE_IPC_CONTAINER_START, .result = -7, .string = "some text"};
+	struct ocre_ipc_response response;
+	struct daemon d;
+	uint8_t *frame;
+	size_t len;
+	int sent[2];
+
+	open_files(sent, 2);
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, ocre_ipc_response_encode(&answer, &frame, &len));
+
+	TEST_ASSERT_EQUAL_INT(0, call(frame, len, sent, 2, &d, &response));
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+	TEST_ASSERT_EQUAL_INT32(-7, response.result);
+	TEST_ASSERT_EQUAL_STRING("some text", response.string);
+	ocre_ipc_response_clear(&response);
+
+	TEST_ASSERT_EQUAL_size_t(2, d.fd_count);
+	check_and_close_fd(sent[0], d.fds[0]);
+	check_and_close_fd(sent[1], d.fds[1]);
+
+	close_files(sent, 2);
+	free(frame);
+}
+
+static void test_call_receives_an_error(void)
+{
+	const struct ocre_ipc_response answer = {.command = OCRE_IPC_CONTAINER_START,
+						 .error = OCRE_IPC_ERROR_NOT_FOUND};
+	struct ocre_ipc_response response;
+	struct daemon d;
+	uint8_t *frame;
+	size_t len;
+
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, ocre_ipc_response_encode(&answer, &frame, &len));
+	TEST_ASSERT_EQUAL_INT(0, call(frame, len, NULL, 0, &d, &response));
+	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
+	ocre_ipc_response_clear(&response);
+	free(frame);
+}
+
+static void test_call_invalid_answers(void)
+{
+	static const uint8_t not_a_frame[] = {0xff, 0xff};
+	static const uint8_t not_a_response[] = {0x43, 0x01, 0x02, 0x03};
+	static const uint8_t incomplete[] = {0x58, 0x20, 0x01};
+
+	static const struct {
+		const uint8_t *data;
+		size_t len;
+	} answers[] = {
+		{NULL, 0},
+		{not_a_frame, sizeof(not_a_frame)},
+		{not_a_response, sizeof(not_a_response)},
+		{incomplete, sizeof(incomplete)},
+	};
+
+	for (size_t i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
+		struct ocre_ipc_response response;
+		struct daemon d;
+
+		TEST_ASSERT_LESS_THAN_INT(0, call(answers[i].data, answers[i].len, NULL, 0, &d, &response));
+		ocre_ipc_response_clear(&response);
+	}
+}
+
+static void test_call_cannot_be_sent(void)
+{
+	struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "my-id"};
+	struct ocre_ipc_response response;
+
+	/* Nobody is listening */
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, 0, &response));
+	ocre_ipc_response_clear(&response);
+
+	/* Too large for a frame */
+
+	request.id = malloc(OCRE_IPC_MESSAGE_MAX + 1);
+	TEST_ASSERT_NOT_NULL(request.id);
+	memset(request.id, 'a', OCRE_IPC_MESSAGE_MAX);
+	request.id[OCRE_IPC_MESSAGE_MAX] = '\0';
+
+	int listener = listen_at(tmp_path("socket"));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, 0, &response));
+	ocre_ipc_response_clear(&response);
+
+	close(listener);
+	free(request.id);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_send_and_receive);
+	RUN_TEST(test_receive_in_parts);
+	RUN_TEST(test_send_fds);
+	RUN_TEST(test_send_too_many_fds_fails);
+	RUN_TEST(test_receive_too_many_fds);
+	RUN_TEST(test_send_more_than_the_socket_buffer);
+	RUN_TEST(test_send_in_small_parts);
+	RUN_TEST(test_interrupted_by_signals);
+	RUN_TEST(test_closed_by_the_peer);
+	RUN_TEST(test_receive_error);
+	RUN_TEST(test_address);
+	RUN_TEST(test_connect_errors);
+	RUN_TEST(test_call);
+	RUN_TEST(test_call_receives_an_error);
+	RUN_TEST(test_call_invalid_answers);
+	RUN_TEST(test_call_cannot_be_sent);
+	return UNITY_END();
+}

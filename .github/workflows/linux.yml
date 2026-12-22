@@ -40,10 +40,10 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Configure (unit tests IPC)
-        run: mkdir build && cd build && cmake ../tests/unit/posix-ipc
+      - name: Configure (unit tests)
+        run: mkdir build && cd build && cmake ../tests/unit
 
-      - name: Build and run (unit tests IPC)
+      - name: Build and run (unit tests)
         working-directory: build
         run: make run-unittests
 
