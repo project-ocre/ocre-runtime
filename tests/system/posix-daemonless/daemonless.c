@@ -30,6 +30,7 @@
 #include "../apps/isatty_wasm.h"
 #include "../apps/sleep_wasm.h"
 #include "../memory.h"
+#include "../../unit/common/http_server.h"
 
 /* Tests for the daemonless library and command line, that do not make sense for the Ocre Library */
 
@@ -957,6 +958,23 @@ void test_cli_not_supported_by_the_runtime(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
+void test_cli_pull(void)
+{
+	char output[1024];
+	char command[256];
+
+	int port = http_server_start(sleep_wasm, sizeof(sleep_wasm));
+
+	snprintf(command, sizeof(command), OCRE_PATH " pull http://127.0.0.1:%d/file.wasm", port);
+	int rc = run(command, output, sizeof(output));
+
+	http_server_stop();
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_STRING("file.wasm\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " image rm file.wasm", output, sizeof(output)));
+}
+
 void test_cli_verbose(void)
 {
 	char output[8192];
@@ -1307,6 +1325,7 @@ int main(void)
 	RUN_TEST(test_concurrent_start_and_remove);
 	RUN_TEST(test_daemon_in_the_same_directory);
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
+	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_cli_verbose);
 	RUN_TEST(test_cli_version);
 	RUN_TEST(test_working_directory_option);
