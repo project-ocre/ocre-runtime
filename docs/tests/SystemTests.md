@@ -15,6 +15,8 @@ However, these are also sometimes reused for memory [leak checks](LeakChecks.md)
 In these cases, Ocre needs to be built with instrumentation so it is not testing the release build.
 For more information on those, refer to their specific documentation.
 
+To test a component without the others, check the [Unit Tests](UnitTests.md).
+
 These tests are configured in the CI workflows as a quality gate. All PRs must pass all of them.
 
 ## Linux
@@ -50,6 +52,16 @@ OVERALL UNITY TEST SUMMARY
 51 TOTAL TESTS 0 TOTAL FAILURES 0 IGNORED
 ```
 
+If a test fails, its output is printed and the command fails. For each test program, there are also these files in the build directory:
+
+- `test_*.log`: results of the tests, and the output of the containers
+- `test_*.err`: messages from Ocre
+- `test_*.testpass` or `test_*.testfail`: copy of the results, depending on the result. These are used for the summary.
+
+A test program that does not finish in 300 seconds fails. Set the `OCRE_TEST_TIMEOUT` environment variable to change this.
+
+The test programs share the same Ocre working directory, so `make` never runs two of them at the same time.
+
 You can also run the individual test executable binaries `test_*` in the build directory.
 
 Note that the tests must be run from the build directory, because they look for images in the current working directory + `./ocre/src/ocre/var/lib/ocre/images/`.
@@ -82,17 +94,6 @@ To also check for memory errors and leaks in the daemon and in the client, confi
 
 ```sh
 cmake -DSANITIZER=ON ..
-```
-
-### Unit tests
-
-The encoding and decoding of the messages between the client and the daemon have unit tests, which do not need Ocre or the images:
-
-```sh
-mkdir tests/unit/posix-ipc/build
-cd tests/unit/posix-ipc/build
-cmake ..
-make run-unittests
 ```
 
 ## Zephyr
