@@ -14,6 +14,7 @@ detailed explanation for each sample:
 We also provide tests. Please refer to their specific instructions for detailed explanation:
 
 - [`tests/system`: System tests](tests/SystemTests.md)
+- [`tests/unit`: Unit tests](tests/UnitTests.md)
 - [`tests/leaks`: Memory leak checks](tests/LeakChecks.md)
 
 We can also generate source code coverage reports and render the documentation:
@@ -51,6 +52,7 @@ The build system is based on cmake. There are several "entry points" to the buil
 
 - `/`: Main Ocre Library and samples
 - `/tests/system/posix`: POSIX System Tests
+- `/tests/unit`: Unit Tests
 - `/tests/leaks`: Memory Leak Checks
 - `/tests/coverage`: Source code coverage generation
 - `/docs`: Documentation
