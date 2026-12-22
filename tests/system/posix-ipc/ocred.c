@@ -903,6 +903,31 @@ void test_cli_socket_option(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " -H /does/not/exist ps", output, sizeof(output)));
 }
 
+/* WAMR cannot do these. They must fail, and the container must keep running. */
+void test_cli_not_supported_by_the_runtime(void)
+{
+	static const char *const commands[] = {"container stop id", "container pause id", "stop id", "pause id",
+					       "container unpause id"};
+	char command[256];
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " container run -d -n id -k ocre:api blinky.wasm", output, sizeof(output)));
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		snprintf(command, sizeof(command), OCRE_CLI_PATH " %s 2>/dev/null", commands[i]);
+		TEST_ASSERT_NOT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), commands[i]);
+
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container ps id", output, sizeof(output)));
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "id\tRUNNING\tblinky.wasm\n"), commands[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container kill id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container rm id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
 void test_cli_without_daemon(void)
 {
 	/* They must fail, but not crash. The shell reports a crash as 128 or more, so use it to get the status. */
@@ -1286,6 +1311,7 @@ int main(void)
 	RUN_TEST(test_kill_blocked_on_stdin);
 	RUN_TEST(test_closed_stdout);
 	RUN_TEST(test_cli_socket_option);
+	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_cli_image_not_found);
