@@ -30,6 +30,7 @@ Usage: `ocre version`
 Displays:
 
 - Ocre version
+- Mode: `daemon` or `daemonless`, depending on the sample. On Linux, both have a command line called `ocre`.
 - Commit ID
 - Build information
 - Build date

@@ -968,6 +968,14 @@ void test_closed_stdout(void)
 
 /* Command line */
 
+void test_cli_version(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " version", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "\nMode: daemon\n"), output);
+}
+
 void test_cli_socket_option(void)
 {
 	char command[256];
@@ -1847,6 +1855,7 @@ int main(void)
 	RUN_TEST(test_detached_explicit_stdin);
 	RUN_TEST(test_kill_blocked_on_stdin);
 	RUN_TEST(test_closed_stdout);
+	RUN_TEST(test_cli_version);
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_daemon_invalid_options);

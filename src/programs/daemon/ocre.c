@@ -49,6 +49,8 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
+	ocre_shell_set_mode("daemon");
+
 	int ret = ocre_shell(context, argc, argv);
 
 	ocre_destroy_context(context);

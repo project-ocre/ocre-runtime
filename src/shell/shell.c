@@ -31,9 +31,14 @@
 #include "container/wait.h"
 #include "container/create.h"
 
+static const char *shell_mode;
+
 static int print_version(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	fprintf(stdout, "Ocre version: %s\n", ocre_build_configuration.version);
+	if (shell_mode) {
+		fprintf(stdout, "Mode: %s\n", shell_mode);
+	}
 	fprintf(stdout, "Commit ID: %s\n", ocre_build_configuration.commit_id);
 	fprintf(stdout, "Build information: %s\n", ocre_build_configuration.build_info);
 	fprintf(stdout, "Build date: %s\n", ocre_build_configuration.build_date);
@@ -95,6 +100,11 @@ static const struct ocre_command commands[] = {
 	{"images", cmd_image_ls},
 	{"pull", cmd_image_pull},
 };
+
+void ocre_shell_set_mode(const char *mode)
+{
+	shell_mode = mode;
+}
 
 int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
 {

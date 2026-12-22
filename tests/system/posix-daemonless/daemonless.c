@@ -957,6 +957,14 @@ void test_cli_not_supported_by_the_runtime(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
+void test_cli_version(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " version", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "\nMode: daemonless\n"), output);
+}
+
 void test_working_directory_option(void)
 {
 	char output[1024];
@@ -1288,6 +1296,7 @@ int main(void)
 	RUN_TEST(test_concurrent_start_and_remove);
 	RUN_TEST(test_daemon_in_the_same_directory);
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
+	RUN_TEST(test_cli_version);
 	RUN_TEST(test_working_directory_option);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);

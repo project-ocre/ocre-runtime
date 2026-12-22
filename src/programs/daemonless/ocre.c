@@ -43,6 +43,8 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	ocre_shell_set_mode("daemonless");
+
 	int rc = ocre_shell(context, argc, argv);
 
 	/* The containers are still in the working directory, and the detached ones are still running */

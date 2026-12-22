@@ -112,10 +112,22 @@ static void add_container(const char *id, ocre_container_status_t status)
 static void test_version(void)
 {
 	ASSERT_ACCEPTED("version", "");
+	TEST_ASSERT_NULL(strstr(captured_stdout, "Mode:"));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.version));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.commit_id));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_info));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_date));
+}
+
+static void test_version_mode(void)
+{
+	ocre_shell_set_mode("example");
+	ASSERT_ACCEPTED("version", "");
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, "Mode: example\n"));
+
+	ocre_shell_set_mode(NULL);
+	ASSERT_ACCEPTED("version", "");
+	TEST_ASSERT_NULL(strstr(captured_stdout, "Mode:"));
 }
 
 /* The exit status is not defined, so it is not checked */
@@ -760,6 +772,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_version);
+	RUN_TEST(test_version_mode);
 	RUN_TEST(test_help);
 	RUN_TEST(test_invalid_commands);
 	RUN_TEST(test_invalid_container_command);

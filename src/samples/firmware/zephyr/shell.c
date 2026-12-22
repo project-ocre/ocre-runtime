@@ -17,6 +17,8 @@ extern struct ocre_context *ocre_global_context;
 
 static int cmd_ocre_shell(const struct shell *sh, size_t argc, char **argv)
 {
+	ocre_shell_set_mode("daemonless");
+
 	return ocre_shell(ocre_global_context, argc, argv);
 }
 
