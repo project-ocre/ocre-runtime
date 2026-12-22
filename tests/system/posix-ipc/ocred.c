@@ -642,7 +642,9 @@ void test_remove_without_working_directory(void)
 		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, &args, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
-	snprintf(path, sizeof(path), "%s/containers/id", ocre_context_get_working_directory(context));
+	snprintf(path, sizeof(path), "%s/containers/id/rootfs", ocre_context_get_working_directory(context));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
+	*strrchr(path, '/') = '\0';
 	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));

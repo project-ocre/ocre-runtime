@@ -26,6 +26,9 @@
 
 #define RANDOM_ID_LEN 8
 
+/* The root filesystem of a container, in its directory */
+#define ROOTFS_DIR    "/rootfs"
+
 LOG_MODULE_REGISTER(context, CONFIG_OCRE_LOG_LEVEL);
 
 struct ocre_context {
@@ -196,6 +199,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	struct ocre_container *container = NULL;
 	struct container_node *node = NULL;
 	char *container_workdir = NULL;
+	char *container_rootfs = NULL;
 	char *image_path = NULL;
 	char random_id[RANDOM_ID_LEN];
 	int rc;
@@ -296,7 +300,28 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 		rc = mkdir(container_workdir, 0755);
 		if (rc) {
-			LOG_ERR("Failed to create working directory '%s': rc=%d", container_workdir, rc);
+			LOG_ERR("Failed to create working directory '%s': errno=%d", container_workdir, errno);
+
+			/* If it already exists, it is not ours, so do not remove it */
+
+			free(container_workdir);
+			container_workdir = NULL;
+			goto error;
+		}
+
+		/* The container only has access to a subdirectory, so there is room for its metadata */
+
+		container_rootfs = malloc(strlen(container_workdir) + strlen(ROOTFS_DIR) + 1);
+		if (!container_rootfs) {
+			LOG_ERR("Failed to allocate memory for root filesystem path");
+			goto error;
+		}
+
+		sprintf(container_rootfs, "%s" ROOTFS_DIR, container_workdir);
+
+		rc = mkdir(container_rootfs, 0755);
+		if (rc) {
+			LOG_ERR("Failed to create root filesystem '%s': errno=%d", container_rootfs, errno);
 			goto error;
 		}
 	}
@@ -304,7 +329,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_workdir, runtime, computed_container_id, detached,
+	container = ocre_container_create(image_path, container_rootfs, runtime, computed_container_id, detached,
 					  arguments, stdin_fd, stdout_fd, stderr_fd);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
@@ -340,6 +365,7 @@ error:
 
 success:
 	free(image_path);
+	free(container_rootfs);
 
 	rc = pthread_mutex_unlock(&context->mutex);
 	if (rc) {

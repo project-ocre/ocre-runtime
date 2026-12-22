@@ -33,7 +33,7 @@ In the [firmware](samples/firmware.md) sample, and in the [daemon](programs/daem
 
 ### `containers`
 
-Holds one subdirectory named after the container id, for each of the created containers with the `filesystem` runtime engine capability. In this case, the container subdirectory here will be mounted as the root filesystem inside the container.
+Holds one subdirectory named after the container id, for each of the created containers with the `filesystem` runtime engine capability. The `rootfs` directory inside it is mounted as the root filesystem of the container.
 
 This is used to provide a non-volatile storage to the container. It gets removed when the container is removed (but not on container restart).
 
