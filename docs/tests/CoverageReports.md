@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 # Source code test coverage reports
 
 The source code coverage report generation coverage mapping features provided in clang
-to build an instrumented version of Ocre and execute the [System Tests](SystemTests.md).
+to build an instrumented version of Ocre and execute the [System Tests](SystemTests.md), including the ones of the daemon, and the [Unit Tests](UnitTests.md).
 
 Currently, these are only available for the POSIX platform.
 
@@ -25,7 +25,6 @@ Configure the cmake project. Note that `..` points to `tests/coverage` in the Oc
 
 ```sh
 cmake ..
-make
 ```
 
 To build, run the tests and generate the report:
@@ -34,4 +33,10 @@ To build, run the tests and generate the report:
 make
 ```
 
-If the command was successful, the coverage report is inside `report` in the `build` directory.
+If the command was successful, the coverage report is inside `coverage` in the `build` directory.
+
+To get a summary with the coverage of each file in `report.md`, execute:
+
+```sh
+make report.md
+```

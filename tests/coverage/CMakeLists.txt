@@ -5,63 +5,94 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-set(CMAKE_C_COMPILER /usr/bin/clang)
+project(OcreTestSourceCoverage LANGUAGES NONE)
 
-set(CMAKE_C_FLAGS
-    "-fprofile-instr-generate -fcoverage-mapping"
+find_program(LLVM_PROFDATA NAMES llvm-profdata REQUIRED)
+find_program(LLVM_COV NAMES llvm-cov REQUIRED)
+
+set(COVERAGE_C_FLAGS "-fprofile-instr-generate -fcoverage-mapping")
+
+# Each group of tests is a separate build, because all of them build Ocre in their own way
+#
+# add_coverage_tests(NAME DIRECTORY TARGET PROGRAM...)
+#
+# PROGRAM is a binary that contains the code to be reported, relative to the build directory
+function(add_coverage_tests name directory target)
+    add_custom_target(${name}
+        COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_LIST_DIR}/../${directory} -B ${name}
+            -DCMAKE_C_FLAGS=${COVERAGE_C_FLAGS} -DSANITIZER=OFF
+        COMMAND $(MAKE) -C ${name}
+        COMMAND $(MAKE) -C ${name} ${target}
+        VERBATIM
+    )
+
+    foreach(program ${ARGN})
+        set_property(GLOBAL APPEND PROPERTY OCRE_COVERAGE_OBJECTS --object=${name}/${program})
+    endforeach()
+
+    set_property(GLOBAL APPEND PROPERTY OCRE_COVERAGE_TESTS ${name})
+endfunction()
+
+add_coverage_tests(OcreSystemTests system/posix run-systests
+    test_lib
+    test_ocre
+    test_context
+    test_container
+    test_input_output
 )
 
-project(OcreTestSourceCoverage LANGUAGES C)
+add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests
+    test_context
+    test_container
+    test_input_output
+    test_ocred
+    ocre/src/samples/daemon/posix/server/ocred
+    ocre/src/samples/daemon/posix/ocre
+)
 
-add_subdirectory(../system/posix OcreSystemTests)
+add_coverage_tests(OcreUnitTests unit run-unittests
+    ocre/test_library
+    ocre/test_context
+    ocre/test_container
+    ocre/test_util
+    shell/test_shell
+    platform/test_file_mmap
+    platform/test_file_alloc_read
+    platform/test_file_alloc_fread
+    posix-ipc/test_protocol
+    posix-ipc/test_transport
+    posix-ipc/test_pid_file
+)
 
+get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
+get_property(OCRE_COVERAGE_OBJECTS GLOBAL PROPERTY OCRE_COVERAGE_OBJECTS)
+
+# Third-party code is not interesting, and the Ocre API has no tests of its own
+list(APPEND OCRE_COVERAGE_ARGS
+    -instr-profile=default.profdata
+    -ignore-filename-regex=/\(zcbor|uthash|ocre_api\)/
+    ${OCRE_COVERAGE_OBJECTS}
+    --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
+)
+
+# Each process creates its own file, including the daemon and the command line
 add_custom_target(default.profdata
-    COMMAND llvm-profdata merge -sparse
-    OcreSystemTests/test_lib.profraw
-    OcreSystemTests/test_ocre.profraw
-    OcreSystemTests/test_context.profraw
-    OcreSystemTests/test_container.profraw
-    -o default.profdata
-    DEPENDS
-    OcreSystemTests/test_lib.profraw
-    OcreSystemTests/test_ocre.profraw
-    OcreSystemTests/test_context.profraw
-    OcreSystemTests/test_container.profraw
-    run-systests
+    COMMAND find ${OCRE_COVERAGE_TESTS} -name "*.profraw" > profraw.txt
+    COMMAND ${LLVM_PROFDATA} merge -sparse -f profraw.txt -o default.profdata
+    DEPENDS ${OCRE_COVERAGE_TESTS}
+    VERBATIM
 )
 
 add_custom_target(coverage ALL
-    COMMAND llvm-cov show
-        -format=html -output-dir=coverage
-        -instr-profile=default.profdata
-        --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
-        --object=OcreSystemTests/test_lib
-        --object=OcreSystemTests/test_ocre
-        --object=OcreSystemTests/test_context
-        --object=OcreSystemTests/test_container
-    DEPENDS
-        OcreSystemTests/test_lib
-        OcreSystemTests/test_ocre
-        OcreSystemTests/test_context
-        OcreSystemTests/test_container
-        default.profdata
+    COMMAND ${LLVM_COV} show -format=html -output-dir=coverage -show-branches=count ${OCRE_COVERAGE_ARGS}
+    DEPENDS default.profdata
+    VERBATIM
 )
 
 add_custom_target(report.md
-    COMMAND echo '```' > report.md
-    COMMAND llvm-cov report
-        -instr-profile=default.profdata
-        --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
-        --object=OcreSystemTests/test_lib
-        --object=OcreSystemTests/test_ocre
-        --object=OcreSystemTests/test_context
-        --object=OcreSystemTests/test_container
-        >> report.md
-    COMMAND echo '```' >> report.md
-    DEPENDS
-        OcreSystemTests/test_lib
-        OcreSystemTests/test_ocre
-        OcreSystemTests/test_context
-        OcreSystemTests/test_container
-        default.profdata
+    COMMAND echo "```" > report.md
+    COMMAND ${LLVM_COV} report ${OCRE_COVERAGE_ARGS} >> report.md
+    COMMAND echo "```" >> report.md
+    DEPENDS default.profdata
+    VERBATIM
 )
