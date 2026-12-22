@@ -114,4 +114,4 @@ And we can start the container. Note that the `filesystem.wasm` sample container
 ocre run -k filesystem filesystem.wasm
 ```
 
-Check the [firmware sample](samples/firmware.md) documentation for more information.
+Check the [firmware sample](samples/firmware.md) documentation for more information. To write your own container, check [Writing containers](WritingContainers.md).
