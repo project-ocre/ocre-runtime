@@ -85,13 +85,16 @@ def main():
         process.wait()
 
     if not result:
-        reason = f"did not finish in {args.timeout:g} seconds" if timed_out else "stopped before the end"
-        print(f"\nERROR: the tests {reason}")
+        if timed_out:
+            print(f"\nERROR: no result after {args.timeout:g} seconds")
+        else:
+            print("\nERROR: the tests stopped before the end")
         return 1
 
     total, failures = int(result[1]), int(result[2])
-    print(f"\n{'ERROR' if failures or not total else 'OK'}: {total} tests, {failures} failures")
-    return 1 if failures or not total else 0
+    status = "OK" if total and not failures else "ERROR"
+    print(f"\n{status}: {total} tests, {failures} failures")
+    return 0 if status == "OK" else 1
 
 
 if __name__ == "__main__":
