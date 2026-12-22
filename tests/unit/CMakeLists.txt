@@ -106,6 +106,7 @@ add_subdirectory(ocre)
 add_subdirectory(shell)
 add_subdirectory(platform)
 add_subdirectory(posix-ipc)
+add_subdirectory(posix-output)
 
 get_property(OCRE_UNIT_TESTS GLOBAL PROPERTY OCRE_UNIT_TESTS)
 
