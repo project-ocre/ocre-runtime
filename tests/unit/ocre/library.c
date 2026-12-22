@@ -1,0 +1,429 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Initialization, runtimes and contexts, as defined in <ocre/library.h> and <ocre/runtime/vtable.h> */
+
+#include <stdio.h>
+#include <string.h>
+
+#include <ocre/platform/config.h>
+#include <ocre/runtime/wamr/wasip1.h>
+
+#include "ocre_fixture.h"
+
+/* An additional runtime that counts the calls. The containers are not used. */
+
+static int extra_init_count;
+static int extra_deinit_count;
+
+static int extra_init(void)
+{
+	extra_init_count++;
+	return 0;
+}
+
+static int extra_deinit(void)
+{
+	extra_deinit_count++;
+	return 0;
+}
+
+static const struct ocre_runtime_vtable extra_vtable = {
+	.runtime_name = "fake/extra",
+	.init = extra_init,
+	.deinit = extra_deinit,
+};
+
+static const struct ocre_runtime_vtable same_name_vtable = {
+	.runtime_name = "fake/extra",
+	.init = extra_init,
+	.deinit = extra_deinit,
+};
+
+static const struct ocre_runtime_vtable default_name_vtable = {
+	.runtime_name = "wamr/wasip1",
+	.init = extra_init,
+	.deinit = extra_deinit,
+};
+
+void setUp(void)
+{
+	extra_init_count = 0;
+	extra_deinit_count = 0;
+	ocre_fixture_set_up();
+}
+
+void tearDown(void)
+{
+	ocre_fixture_tear_down();
+	TEST_ASSERT_EQUAL_INT(extra_init_count, extra_deinit_count);
+}
+
+/* Undo the initialization of setUp() */
+static void deinitialize(void)
+{
+	ocre_deinitialize();
+	context = NULL;
+	fake_runtime_reset();
+}
+
+/* Initialize */
+
+static void test_initialize_default_runtime(void)
+{
+	deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+	TEST_ASSERT_EQUAL_INT(1, fake.init_count);
+	TEST_ASSERT_EQUAL_INT(0, fake.deinit_count);
+
+	ocre_deinitialize();
+	TEST_ASSERT_EQUAL_INT(1, fake.init_count);
+	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
+}
+
+static void test_initialize_additional_runtimes(void)
+{
+	const struct ocre_runtime_vtable *const runtimes[] = {&extra_vtable, &fake_minimal_vtable, NULL};
+
+	deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
+	TEST_ASSERT_EQUAL_INT(1, fake.init_count);
+	TEST_ASSERT_EQUAL_INT(1, extra_init_count);
+	TEST_ASSERT_EQUAL_INT(0, extra_deinit_count);
+
+	ocre_deinitialize();
+	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
+	TEST_ASSERT_EQUAL_INT(1, extra_deinit_count);
+}
+
+static void test_initialize_again(void)
+{
+	deinitialize();
+
+	for (int i = 1; i <= 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+		TEST_ASSERT_EQUAL_INT(i, fake.init_count);
+
+		context = ocre_create_context(tmp_dir);
+		TEST_ASSERT_NOT_NULL(context);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+		start_container("c");
+
+		ocre_deinitialize();
+		TEST_ASSERT_EQUAL_INT(i, fake.deinit_count);
+	}
+}
+
+static void test_initialize_repeated_name_fails(void)
+{
+	const struct ocre_runtime_vtable *const same_name[] = {&extra_vtable, &same_name_vtable, NULL};
+	const struct ocre_runtime_vtable *const same_vtable[] = {&extra_vtable, &extra_vtable, NULL};
+	const struct ocre_runtime_vtable *const default_name[] = {&default_name_vtable, NULL};
+
+	deinitialize();
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_initialize(same_name));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_initialize(same_vtable));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_initialize(default_name));
+
+	/* Nothing can stay initialized */
+
+	TEST_ASSERT_EQUAL_INT(fake.init_count, fake.deinit_count);
+	TEST_ASSERT_EQUAL_INT(extra_init_count, extra_deinit_count);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+}
+
+static void test_initialize_failure_in_a_runtime(void)
+{
+	deinitialize();
+
+	fake.init_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_initialize(NULL));
+	fake.init_result = 0;
+
+	/* It can be fixed later */
+
+	fake_runtime_reset();
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+}
+
+static void test_initialize_without_memory(void)
+{
+	const struct ocre_runtime_vtable *const runtimes[] = {&extra_vtable, &fake_minimal_vtable, NULL};
+
+	deinitialize();
+
+	for (int n = 1;; n++) {
+		fail_alloc_start(n);
+		int result = ocre_initialize(runtimes);
+
+		if (!fail_alloc_stop()) {
+			TEST_ASSERT_EQUAL_INT(0, result);
+			TEST_ASSERT_GREATER_THAN_INT(3, n);
+			break;
+		}
+
+		TEST_ASSERT_NOT_EQUAL(0, result);
+		TEST_ASSERT_EQUAL_INT(0, fake.init_count);
+		TEST_ASSERT_EQUAL_INT(0, extra_init_count);
+	}
+}
+
+static void test_deinitialize_ignores_errors(void)
+{
+	const struct ocre_runtime_vtable *const runtimes[] = {&extra_vtable, NULL};
+
+	deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
+	fake.deinit_result = -1;
+	ocre_deinitialize();
+	fake.deinit_result = 0;
+
+	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
+	TEST_ASSERT_EQUAL_INT(1, extra_deinit_count);
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+}
+
+static void test_deinitialize_destroys_everything(void)
+{
+	tmp_mkdir("other");
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other")));
+
+	create_container("created");
+	start_container("running");
+	const struct fake_container *running = fake_last();
+
+	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(1, running->killed);
+	TEST_ASSERT_EQUAL_INT(2, fake.count);
+	TEST_ASSERT_EQUAL_INT(1, fake.containers[0].destroyed);
+	TEST_ASSERT_EQUAL_INT(1, fake.containers[1].destroyed);
+
+	/* The working directories are not in use anymore */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_dir));
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other")));
+}
+
+/* Contexts */
+
+static void test_context_creates_directories(void)
+{
+	struct ocre_context *other = ocre_create_context(tmp_path("new"));
+	TEST_ASSERT_NOT_NULL(other);
+
+	TEST_ASSERT_EQUAL_STRING(tmp_path("new"), ocre_context_get_working_directory(other));
+	TEST_ASSERT_TRUE(tmp_exists("new/images"));
+	TEST_ASSERT_TRUE(tmp_exists("new/containers"));
+}
+
+static void test_context_default_directory(void)
+{
+	char old_directory[4096];
+	char path[256] = "";
+	char directory[] = CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY;
+
+	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
+	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
+
+	for (const char *name = strtok(directory, "/"); name; name = strtok(NULL, "/")) {
+		snprintf(path + strlen(path), sizeof(path) - strlen(path), "%s%s", path[0] ? "/" : "", name);
+		tmp_mkdir(path);
+	}
+
+	const struct ocre_context *other = ocre_create_context(NULL);
+	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
+
+	TEST_ASSERT_NOT_NULL(other);
+	TEST_ASSERT_EQUAL_STRING(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY, ocre_context_get_working_directory(other));
+
+	strcat(path, "/containers");
+	TEST_ASSERT_TRUE(tmp_exists(path));
+}
+
+/* Containers do not survive a restart, but images do */
+static void test_context_removes_old_containers(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+
+	tmp_mkdir("containers/old");
+	tmp_mkdir("containers/old/dir");
+	tmp_write("containers/old/dir/file", "x", 1);
+	tmp_write("containers/file", "x", 1);
+	tmp_write("images/image.wasm", "x", 1);
+	tmp_write("something", "x", 1);
+
+	context = ocre_create_context(tmp_dir);
+	TEST_ASSERT_NOT_NULL(context);
+
+	TEST_ASSERT_FALSE(tmp_exists("containers/old"));
+	TEST_ASSERT_FALSE(tmp_exists("containers/file"));
+	TEST_ASSERT_TRUE(tmp_exists("images/image.wasm"));
+	TEST_ASSERT_TRUE(tmp_exists("something"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+static void test_context_same_directory_fails(void)
+{
+	create_container("c");
+
+	TEST_ASSERT_NULL(ocre_create_context(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+
+	/* Destroy and try again */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	context = ocre_create_context(tmp_dir);
+	TEST_ASSERT_NOT_NULL(context);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+static void test_context_invalid_directory_fails(void)
+{
+	tmp_write("file", "x", 1);
+	tmp_mkdir("a");
+	tmp_write("a/containers", "x", 1);
+	tmp_mkdir("b");
+	tmp_write("b/images", "x", 1);
+
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("file")));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("a")));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("b")));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("missing/dir")));
+	TEST_ASSERT_NULL(ocre_create_context(""));
+}
+
+static void test_contexts_are_independent(void)
+{
+	tmp_mkdir("other");
+	struct ocre_context *other = ocre_create_context(tmp_path("other"));
+	TEST_ASSERT_NOT_NULL(other);
+	TEST_ASSERT_NOT_EQUAL(context, other);
+
+	struct ocre_container *first = start_container("same");
+	struct fake_container *f_first = fake_last();
+
+	struct ocre_container *second =
+		ocre_context_create_container(other, "image.wasm", NULL, "same", true, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(second);
+	TEST_ASSERT_EQUAL_STRING(tmp_path("other/images/image.wasm"), fake_last()->image_path);
+
+	TEST_ASSERT_EQUAL_PTR(first, ocre_context_get_container_by_id(context, "same"));
+	TEST_ASSERT_EQUAL_PTR(second, ocre_context_get_container_by_id(other, "same"));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(other));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+	ASSERT_STATUS(RUNNING, first);
+	TEST_ASSERT_EQUAL_INT(0, f_first->killed);
+
+	finish_container(first, f_first);
+}
+
+static void test_destroy_context_with_containers(void)
+{
+	create_container("created");
+	start_container("running1");
+	start_container("running2");
+	struct ocre_container *stopped = start_container("stopped");
+	finish_container(stopped, fake_last());
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+
+	TEST_ASSERT_EQUAL_INT(4, fake.count);
+	TEST_ASSERT_EQUAL_INT(0, fake.containers[0].killed);
+	TEST_ASSERT_EQUAL_INT(1, fake.containers[1].killed);
+	TEST_ASSERT_EQUAL_INT(1, fake.containers[2].killed);
+	TEST_ASSERT_EQUAL_INT(0, fake.containers[3].killed);
+
+	for (int i = 0; i < fake.count; i++) {
+		TEST_ASSERT_EQUAL_INT(1, fake.containers[i].destroyed);
+	}
+}
+
+static void test_destroy_context_removes_files(void)
+{
+	const char *capabilities[] = {"filesystem", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image", NULL, "c", true, &args, -1, -1, -1));
+	TEST_ASSERT_TRUE(tmp_exists("containers/c"));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
+	TEST_ASSERT_TRUE(tmp_exists("images"));
+}
+
+static void test_destroy_context_null_fails(void)
+{
+	TEST_ASSERT_NOT_EQUAL(0, ocre_destroy_context(NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+}
+
+static int context_worker(void *arg)
+{
+	const char *directory = tmp_path(arg);
+
+	for (int i = 0; i < 25; i++) {
+		struct ocre_context *other = ocre_create_context(directory);
+		if (!other || strcmp(ocre_context_get_working_directory(other), directory)) {
+			return -1;
+		}
+
+		struct ocre_container *container =
+			ocre_context_create_container(other, "image", NULL, "c", true, NULL, -1, -1, -1);
+		if (!container || ocre_container_start(container) || ocre_destroy_context(other)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static void test_contexts_in_threads(void)
+{
+	static const char *const names[] = {"a", "b", "c", "d"};
+	struct worker workers[4];
+
+	for (int i = 0; i < 4; i++) {
+		worker_start(&workers[i], context_worker, (void *)names[i]);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i]));
+	}
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_initialize_default_runtime);
+	RUN_TEST(test_initialize_additional_runtimes);
+	RUN_TEST(test_initialize_again);
+	RUN_TEST(test_initialize_repeated_name_fails);
+	RUN_TEST(test_initialize_failure_in_a_runtime);
+	RUN_TEST(test_initialize_without_memory);
+	RUN_TEST(test_deinitialize_ignores_errors);
+	RUN_TEST(test_deinitialize_destroys_everything);
+	RUN_TEST(test_context_creates_directories);
+	RUN_TEST(test_context_default_directory);
+	RUN_TEST(test_context_removes_old_containers);
+	RUN_TEST(test_context_same_directory_fails);
+	RUN_TEST(test_context_invalid_directory_fails);
+	RUN_TEST(test_contexts_are_independent);
+	RUN_TEST(test_destroy_context_with_containers);
+	RUN_TEST(test_destroy_context_removes_files);
+	RUN_TEST(test_destroy_context_null_fails);
+	RUN_TEST(test_contexts_in_threads);
+	return UNITY_END();
+}

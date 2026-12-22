@@ -99,6 +99,7 @@ add_subdirectory(../../src/common OcreCommon)
 add_subdirectory(../../src/platform/posix OcrePlatform)
 add_subdirectory(../../src/runtime OcreRuntime)
 
+add_subdirectory(ocre)
 add_subdirectory(platform)
 add_subdirectory(posix-ipc)
 
