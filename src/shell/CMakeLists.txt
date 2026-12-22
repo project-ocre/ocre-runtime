@@ -36,3 +36,9 @@ target_include_directories(OcreShell
     PUBLIC
     include
 )
+
+# To download images
+target_link_libraries(OcreShell
+    PRIVATE
+    OcrePlatformDownload
+)

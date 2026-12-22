@@ -28,3 +28,22 @@ target_link_libraries(OcrePlatform
 
 # Ensure generated headers are ready before compiling
 add_dependencies(OcrePlatform zephyr_generated_headers)
+
+# Separate, because only the shell needs it, and enables the HTTP client of Zephyr
+if(CONFIG_OCRE_SHELL)
+    add_library(OcrePlatformDownload)
+
+    target_sources(OcrePlatformDownload
+        PRIVATE
+        download.c
+    )
+
+    target_link_libraries(OcrePlatformDownload
+        PUBLIC
+        OcrePlatformBase
+        PRIVATE
+        zephyr_interface
+    )
+
+    add_dependencies(OcrePlatformDownload zephyr_generated_headers)
+endif()

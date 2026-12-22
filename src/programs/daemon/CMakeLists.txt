@@ -11,7 +11,6 @@ add_subdirectory(client)
 
 add_executable(ocre_cli
     ocre.c
-    download.c
 )
 
 target_link_libraries(ocre_cli
