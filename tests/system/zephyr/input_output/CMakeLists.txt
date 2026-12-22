@@ -19,18 +19,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project (ocre_system_test_container)
 
-add_library(Unity STATIC
-    ../../../../tests/Unity/src/unity.c
-)
-
-target_link_libraries(Unity PUBLIC zephyr_interface)
-
-target_compile_definitions(Unity PUBLIC UNITY_INCLUDE_CONFIG_H)
-
-target_include_directories(Unity PUBLIC
-    ../../../../tests/Unity/src
-    ${CMAKE_CURRENT_LIST_DIR}
-)
+include(../unity.cmake)
 
 target_sources(app
     PRIVATE
