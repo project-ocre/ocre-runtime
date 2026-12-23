@@ -8,6 +8,8 @@
 #ifndef OCRE_PLATFORM_POSIX_H
 #define OCRE_PLATFORM_POSIX_H
 
+#include <unistd.h>
+
 #define CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY	"src/ocre/var/lib/ocre"
 
 #define CONFIG_OCRE_WAMR_INTERPRETER		1
@@ -24,5 +26,16 @@
 #define CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL	1
 #define CONFIG_OCRE_SHARED_HEAP_BUF_SIZE	131072
 #define CONFIG_OCRE_WAMR_LOG_LEVEL		2
+
+/* Stack of the thread of each container. WAMR writes to all of it when the container starts, so all of it is really
+ * used, and the usual default of 8 MB is a waste.
+ *
+ * The code of the container does not need it if it is interpreted, but the functions of the host that it calls do. The
+ * deepest one is the resolution of a name with the mDNS plugin of the C library: 97 KB, or 159 KB in a debug build. The
+ * containers that are compiled ahead of time also have their own calls in it.
+ *
+ * The last pages cannot be used: WAMR protects 3 to detect when the stack is full, and the C library another one.
+ */
+#define CONFIG_OCRE_CONTAINER_STACK_SIZE	(256 * 1024 + 4 * (size_t)sysconf(_SC_PAGESIZE))
 
 #endif /* OCRE_PLATFORM_POSIX_H */

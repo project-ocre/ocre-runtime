@@ -16,6 +16,7 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 #include <ocre/runtime/vtable.h>
 
@@ -437,6 +438,14 @@ static int start_container(struct ocre_container *container, bool *in_use)
 		LOG_ERR("Failed to initialize pthread attribute: rc=%d", rc);
 		goto error_status;
 	}
+
+#ifdef CONFIG_OCRE_CONTAINER_STACK_SIZE
+	rc = pthread_attr_setstacksize(&container->attr, CONFIG_OCRE_CONTAINER_STACK_SIZE);
+	if (rc) {
+		LOG_ERR("Failed to set the stack size: rc=%d", rc);
+		goto error_attr;
+	}
+#endif
 
 	struct container_thread_params *params;
 	params = malloc(sizeof(struct container_thread_params));
