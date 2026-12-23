@@ -741,7 +741,7 @@ void test_memory_of_containers(void)
 
 	for (int i = 0; i < count; i++) {
 		containers[i] =
-			ocre_context_create_container(context, "sleep.wasm", NULL, NULL, true, NULL, -1, -1, -1);
+			ocre_context_create_container(context, "sleep.wasm", NULL, NULL, true, false, NULL, -1, -1, -1);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 	}
 
