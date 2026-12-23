@@ -221,7 +221,7 @@ You can get this easily on a new Ubuntu by running:
 
 ```sh
 sudo apt update
-sudo apt install -y cmake git build-essential
+sudo apt install -y cmake git build-essential libcurl4-openssl-dev
 ```
 
 Or you can use the devcontainer, which already has everything preinstalled.

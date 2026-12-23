@@ -43,7 +43,7 @@ And we can add include the Ocre Zephyr module in the build:
 export EXTRA_ZEPHYR_MODULES=~/zephyrproject/ocre-runtime
 ```
 
-The `ocre` command line is also part of the module: enable it with `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`. But the code that adds the command to the Zephyr shell, and the one that downloads images, are in the firmware sample (`src/samples/firmware/zephyr`).
+The `ocre` command line is also part of the module: enable it with `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`. But the code that adds the command to the Zephyr shell is in the firmware sample (`src/samples/firmware/zephyr`).
 
 You probably want your application to control Ocre, being able to `#include <ocre/ocre.h>` and make calls to its API, so you need to tell Zephyr build system to make Ocre Runtime available to your application:
 

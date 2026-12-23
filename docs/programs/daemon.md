@@ -47,7 +47,6 @@ On another terminal, run the client:
 ```
 
 The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemon/ocre`.
-The exception is `ocre pull`, which is not supported in Linux yet. Copy the images to the `images` subdirectory of the working directory instead.
 
 To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers. If they do not exit in 5 seconds, the daemon exits anyway.
 

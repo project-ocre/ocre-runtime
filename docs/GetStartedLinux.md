@@ -46,7 +46,7 @@ To run the leak checks, `clang-18` is required, and for the automatic formatting
 Install everything in Ubuntu 24.04 with:
 
 ```sh
-sudo apt install git cmake build-essential clang-18 clang-format
+sudo apt install git cmake build-essential clang-18 clang-format libcurl4-openssl-dev
 ```
 
 ## General instructions

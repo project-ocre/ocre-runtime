@@ -13,9 +13,7 @@
  *
  * If it fails, the reason is in the standard error, and there is no file.
  *
- * This is not supported on Linux yet, so it always fails there.
- *
- * @param url Only http is supported
+ * @param url Zephyr only supports http, Linux also https
  * @param filepath Path of the file to create
  *
  * @return 0 on success, negative on failure

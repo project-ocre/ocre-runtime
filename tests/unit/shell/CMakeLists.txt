@@ -7,7 +7,6 @@ ocre_add_unit_test(shell
     SOURCES
         shell.c
         fake_ocre.c
-        capture.c
     LIBRARIES
         OcreShell
         OcreRuntime

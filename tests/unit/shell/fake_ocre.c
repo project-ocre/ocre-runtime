@@ -198,7 +198,7 @@ const char *ocre_container_get_image(const struct ocre_container *container)
 	return container->image;
 }
 
-/* Provided by the application */
+/* Used instead of the one of the platform */
 
 int ocre_download_file(const char *url, const char *filepath)
 {

@@ -27,7 +27,9 @@ target_link_libraries(OcrePlatform
     OcrePlatformBase
 )
 
-# Separate, because only the shell needs it
+# Separate, because only the shell needs it. So the Ocre Library does not depend on libcurl.
+find_package(CURL REQUIRED)
+
 add_library(OcrePlatformDownload)
 
 target_sources(OcrePlatformDownload
@@ -38,4 +40,6 @@ target_sources(OcrePlatformDownload
 target_link_libraries(OcrePlatformDownload
     PUBLIC
     OcrePlatformBase
+    PRIVATE
+    CURL::libcurl
 )
