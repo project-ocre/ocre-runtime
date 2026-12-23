@@ -23,7 +23,9 @@ The structure of this directory is described below. Currently it holds two direc
 `images`
 `containers`
 
-On Linux, it also holds a `.lock` file. Only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. For example, two `ocred` daemons cannot use the same directory. The lock is released when the context is destroyed or the process exits.
+On Linux, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
+
+The exception is the [daemonless](programs/daemonless.md) program on Linux, which keeps everything about the containers in this directory. So any number of `ocre` commands and containers can use it at the same time, but not together with a context of another process, like the `ocred` daemon.
 
 ### `images`
 
@@ -38,3 +40,18 @@ Holds one subdirectory named after the container id, for each of the created con
 This is used to provide a non-volatile storage to the container. It gets removed when the container is removed (but not on container restart).
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
+
+What is left here by a process that did not exit cleanly is removed when a new context is created.
+
+#### Daemonless on Linux
+
+In the [daemonless](programs/daemonless.md) program on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
+
+- `config`: What was requested when the container was created: image, runtime, arguments, environment variables, capabilities and mounts. It is encoded in CBOR.
+- `state`: Status, PID of the process that runs the container, and exit code.
+- `lock`: Locked for as long as the container runs. It has a copy of the state.
+- `ctl`: Control socket, only while the container runs. The `ocre` command uses it to kill the container, for example.
+- `log`: Output of a detached container since it was last started.
+- `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
+
+The container can only access `rootfs`.

@@ -92,6 +92,34 @@ jobs:
       - name: Delete build directory
         run: rm -rf build
 
+      - name: Configure (system tests daemonless)
+        run: mkdir build && cd build && cmake ../tests/system/posix-daemonless
+
+      - name: Build (system tests daemonless)
+        working-directory: build
+        run: make
+
+      - name: Run (system tests daemonless)
+        working-directory: build
+        run: make run-systests
+
+      - name: Delete build directory
+        run: rm -rf build
+
+      - name: Configure (system tests daemonless with sanitizer)
+        run: mkdir build && cd build && cmake -DSANITIZER=ON ../tests/system/posix-daemonless
+
+      - name: Build (system tests daemonless with sanitizer)
+        working-directory: build
+        run: make
+
+      - name: Run (system tests daemonless with sanitizer)
+        working-directory: build
+        run: make run-systests
+
+      - name: Delete build directory
+        run: rm -rf build
+
       - name: Configure (leak checks)
         run: mkdir build && cd build && cmake ../tests/leaks
 

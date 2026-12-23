@@ -56,6 +56,22 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
 ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, size_t *fd_count);
 
 /**
+ * @brief Send a request to a connected socket and wait for the response
+ *
+ * It fails if the other end is not run by the same user or root.
+ *
+ * @param socket The socket. It is not closed.
+ * @param request The request
+ * @param fds File descriptors to be sent along. Can be NULL.
+ * @param fd_count Number of file descriptors to be sent
+ * @param[out] response The response. Should be cleared with ocre_ipc_response_clear(), even on failure.
+ *
+ * @return 0 if a response was received, even if it reports an error. Negative otherwise.
+ */
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+		      struct ocre_ipc_response *response);
+
+/**
  * @brief Send a request to the daemon and wait for the response
  *
  * @param path Path of the control socket

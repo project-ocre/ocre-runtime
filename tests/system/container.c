@@ -22,16 +22,30 @@
 #include "apps/sockets_wasm.h"
 #endif
 
+/* A container that only exits when it is killed. Without ocre:api, there is only one that takes longer than the tests.
+ */
+#ifdef OCRE_TEST_NO_OCRE_API
+#define LONG_RUNNING_IMAGE  "sleep5_return0.wasm"
+#define OCRE_API_CAPABILITY NULL
+#else
+#define LONG_RUNNING_IMAGE  "blinky.wasm"
+#define OCRE_API_CAPABILITY "ocre:api"
+#endif
+
 struct ocre_context *context;
 struct ocre_container *hello_world;
 struct ocre_container *blinky;
+
+/* The images written by the test. They are removed at the end of it, because without a daemon the image is only loaded
+ * when the container starts. */
+static char created_images[2][256];
 
 void setUp(void)
 {
 	const struct ocre_container_args args = {
 		.capabilities =
 			(const char *[]){
-				"ocre:api",
+				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
@@ -46,7 +60,7 @@ void setUp(void)
 
 	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, false,
 						    NULL, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-	blinky = ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
+	blinky = ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", NULL, true, false, &args,
 					       STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(hello_world);
 	TEST_ASSERT_NOT_NULL(blinky);
@@ -67,6 +81,13 @@ void tearDown(void)
 	int rc_blinky = blinky ? ocre_context_remove_container(context, blinky) : 0;
 	int rc_context = ocre_destroy_context(context);
 	ocre_deinitialize();
+
+	for (size_t i = 0; i < sizeof(created_images) / sizeof(created_images[0]); i++) {
+		if (created_images[i][0]) {
+			unlink(created_images[i]);
+			created_images[i][0] = '\0';
+		}
+	}
 
 	TEST_ASSERT_EQUAL_INT(0, rc_hello_world);
 	TEST_ASSERT_EQUAL_INT(0, rc_blinky);
@@ -191,7 +212,7 @@ void test_ocre_container_get_image_null(void)
 
 void test_ocre_container_get_image_blinky(void)
 {
-	TEST_ASSERT_EQUAL_STRING("blinky.wasm", ocre_container_get_image(blinky));
+	TEST_ASSERT_EQUAL_STRING(LONG_RUNNING_IMAGE, ocre_container_get_image(blinky));
 }
 
 void test_ocre_container_get_id_null(void)
@@ -273,9 +294,10 @@ void test_ocre_container_stop_wamr(void)
 static struct ocre_container *create_from_bytes(const char *image, const uint8_t *data, size_t size,
 						const struct ocre_container_args *args)
 {
-	char path[256];
+	char *path = created_images[created_images[0][0] ? 1 : 0];
 
-	snprintf(path, sizeof(path), "%s/images/%s", ocre_context_get_working_directory(context), image);
+	TEST_ASSERT_EQUAL_INT_MESSAGE('\0', path[0], "Too many images in the same test");
+	snprintf(path, sizeof(created_images[0]), "%s/images/%s", ocre_context_get_working_directory(context), image);
 
 	/* The functions from stdio.h do not use the filesystem of Zephyr on native_sim */
 
@@ -286,10 +308,6 @@ static struct ocre_container *create_from_bytes(const char *image, const uint8_t
 
 	struct ocre_container *container =
 		ocre_context_create_container(context, image, NULL, NULL, true, false, args, -1, -1, -1);
-
-	/* It is already loaded */
-
-	unlink(path);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -535,6 +553,7 @@ void test_ocre_container_resolve_name(void)
 }
 #endif
 
+#ifndef OCRE_TEST_NO_OCRE_API
 void test_ocre_container_publish_out_of_bounds(void)
 {
 	/* The payload starts 16 bytes before the end of the memory of the container, but it is larger:
@@ -576,6 +595,7 @@ void test_ocre_container_publish_out_of_bounds(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 	}
 }
+#endif
 
 void test_ocre_container_trap(void)
 {
@@ -720,7 +740,9 @@ int main(void)
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);
 #endif
+#ifndef OCRE_TEST_NO_OCRE_API
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
+#endif
 	RUN_TEST(test_ocre_container_trap);
 	RUN_TEST(test_open_files_at_the_same_time);
 #ifndef __ZEPHYR__

@@ -6,35 +6,49 @@
  */
 
 #include <stdio.h>
-#include <unistd.h>
+#include <string.h>
+
 #include <ocre/ocre.h>
 
 #include <ocre/shell/shell.h>
 
-/* keep a reference to the single instance of the runtime */
-
-struct ocre_context *ocre_global_context = NULL;
-
 int main(int argc, char *argv[])
 {
-	/* Initialize Ocre */
+	const char *workdir = NULL;
+
+	/* The shell does not know about this option, because it uses an existing context */
+
+	if (argc > 1 && !strcmp(argv[1], "-w")) {
+		if (argc < 3 || argv[2][0] == '\0') {
+			fprintf(stderr, "Usage: %s [-w WORKDIR] [-v] <COMMAND>\n", argv[0]);
+			return 1;
+		}
+
+		workdir = argv[2];
+
+		argv[2] = argv[0];
+		argv += 2;
+		argc -= 2;
+	}
 
 	if (ocre_initialize(NULL)) {
-		return -1;
+		fprintf(stderr, "Failed to initialize Ocre\n");
+		return 1;
 	}
 
-	fprintf(stderr, "Initialized Ocre\n");
-
-	/* Create a context */
-
-	ocre_global_context = ocre_create_context(NULL);
-	if (!ocre_global_context) {
+	struct ocre_context *context = ocre_create_context(workdir);
+	if (!context) {
 		fprintf(stderr, "Failed to create Ocre context\n");
 		ocre_deinitialize();
-		return -1;
+		return 1;
 	}
 
-	fprintf(stderr, "Created Ocre context: %p\n", ocre_global_context);
+	int rc = ocre_shell(context, argc, argv);
 
-	return ocre_shell(ocre_global_context, argc, argv);
+	/* The containers are still in the working directory, and the detached ones are still running */
+
+	ocre_destroy_context(context);
+	ocre_deinitialize();
+
+	return rc ? 1 : 0;
 }

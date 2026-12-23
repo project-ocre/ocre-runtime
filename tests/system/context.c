@@ -12,6 +12,16 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+/* A container that only exits when it is killed. Without ocre:api, there is only one that takes longer than the tests.
+ */
+#ifdef OCRE_TEST_NO_OCRE_API
+#define LONG_RUNNING_IMAGE  "sleep5_return0.wasm"
+#define OCRE_API_CAPABILITY NULL
+#else
+#define LONG_RUNNING_IMAGE  "blinky.wasm"
+#define OCRE_API_CAPABILITY "ocre:api"
+#endif
+
 struct ocre_context *context;
 
 void setUp(void)
@@ -216,7 +226,7 @@ void test_ocre_context_create_start_container_filesystem(void)
 		.capabilities =
 			(const char *[]){
 				"filesystem",
-				"ocre:api",
+				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
@@ -354,7 +364,7 @@ void test_ocre_context_create_kill_wait_remove(void)
 	const struct ocre_container_args args = {
 		.capabilities =
 			(const char *[]){
-				"ocre:api",
+				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
@@ -362,7 +372,7 @@ void test_ocre_context_create_kill_wait_remove(void)
 	/* Create a valid container and have ocre:api*/
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
+		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", NULL, true, false, &args,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -629,13 +639,13 @@ void test_ocre_context_auto_remove_detached(void)
 	const struct ocre_container_args args = {
 		.capabilities =
 			(const char *[]){
-				"ocre:api",
+				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", "auto", true, true, &args,
+		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", "auto", true, true, &args,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 
 #ifdef OCRE_TEST_CONTAINER_HANDLES
@@ -696,13 +706,13 @@ void test_ocre_context_auto_remove_while_waiting(void)
 	const struct ocre_container_args args = {
 		.capabilities =
 			(const char *[]){
-				"ocre:api",
+				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", "auto", false, true, &args,
+		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", "auto", false, true, &args,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiter, NULL, wait_thread, container));

@@ -34,7 +34,7 @@ const char *ocre_ipc_strerror(uint32_t error)
 		case OCRE_IPC_ERROR_MALFORMED:
 			return "malformed message";
 		case OCRE_IPC_ERROR_VERSION:
-			return "client and daemon use different protocol versions";
+			return "the other side uses another version of the protocol";
 		case OCRE_IPC_ERROR_COMMAND:
 			return "unknown command";
 		case OCRE_IPC_ERROR_NOT_FOUND:

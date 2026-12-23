@@ -159,14 +159,16 @@ An Ocre context (`ocre_context`) manages a collection of containers within a wor
 ```
 <workdir>/
 ├── images/       # WASM image files available for execution
-└── containers/   # Per-container persistent storage (when "filesystem" capability is enabled)
+└── containers/
+    └── <id>/
+        └── rootfs/   # Per-container persistent storage (when "filesystem" capability is enabled)
 ```
 
 Whenever a context is destroyed, all running containers are killed, all containers are waited on, and then all containers are removed. See [State Information](StateInformation.md) for more details.
 
 #### Container
 
-An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
+An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. The exception is the [daemonless](programs/daemonless.md) program on Linux, which runs each container in its own process. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
 
 `ocre_container_args` carries:
 
