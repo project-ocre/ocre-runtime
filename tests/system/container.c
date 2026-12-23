@@ -19,6 +19,7 @@
 #ifndef __ZEPHYR__
 #include "apps/files_wasm.h"
 #include "apps/image.h"
+#include "apps/sockets_wasm.h"
 #endif
 
 struct ocre_context *context;
@@ -360,6 +361,26 @@ void test_ocre_container_filesystem_twice(void)
 }
 
 #ifndef __ZEPHYR__
+void test_ocre_container_closed_connection(void)
+{
+	/* It writes to sockets that are not connected. This only fails there: a signal must not end this process, or
+	 * the daemon.
+	 */
+
+	const struct ocre_container_args args = {
+		.capabilities = (const char *[]){"filesystem", "networking", NULL},
+	};
+
+	struct ocre_container *container = create_from_bytes("sockets.wasm", sockets_wasm, sizeof(sockets_wasm), &args);
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 void test_ocre_container_mount(void)
 {
 	/* Exits with the length of the name of the first directory that is available to the container:
@@ -697,6 +718,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_kill_right_after_start);
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_resolve_name);
+	RUN_TEST(test_ocre_container_closed_connection);
 #endif
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
 	RUN_TEST(test_ocre_container_trap);
