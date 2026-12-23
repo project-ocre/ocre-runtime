@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
@@ -67,6 +68,15 @@ static void *container_thread(void *arg)
 	int rc;
 	struct container_thread_params *params = arg;
 	struct ocre_container *container = params->container;
+
+	/* Writing to a closed connection or pipe only fails with EPIPE in this thread, and in the ones that the
+	 * container creates. Otherwise, the signal would end the whole process.
+	 */
+
+	sigset_t signals;
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &signals, NULL);
 
 	/* Run the container */
 
