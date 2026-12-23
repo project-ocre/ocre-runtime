@@ -18,12 +18,10 @@
 #include <ocre/ocre.h>
 
 #include "apps/api_wasm.h"
+#include "apps/escape_wasm.h"
 #include "apps/files_wasm.h"
 #include "apps/listen_wasm.h"
-#ifndef __ZEPHYR__
-#include "apps/image.h"
 #include "apps/sockets_wasm.h"
-#endif
 
 /* A container that only exits when it is killed. Without ocre:api, there is only one that takes longer than the tests.
  */
@@ -651,6 +649,103 @@ void test_ocre_container_filesystem_isolated(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
 }
 
+/* Runs one of the images that try to do something that is not allowed, and tell with their exit code what went wrong */
+
+static void run_attack(const char *image, const uint8_t *data, size_t size, const char **capabilities)
+{
+	const struct ocre_container_args args = {.capabilities = capabilities};
+	struct ocre_container *container = create_from_bytes(image, data, size, &args);
+
+	/* Next to the root directory of the container */
+
+	char own[256];
+	char directory[256];
+	container_directory(own, sizeof(own), container);
+	strcpy(directory, own);
+	*strrchr(directory, '/') = '\0';
+
+	char path[320];
+	snprintf(path, sizeof(path), "%s/outside.txt", directory);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(6, write(fd, "secret", 6));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(0, OCRE_WEXITSTATUS(status));
+
+	host_check_content(directory, "outside.txt", "secret");
+	TEST_ASSERT_FALSE(host_exists(directory, "new"));
+	TEST_ASSERT_FALSE(host_exists(own, "stolen"));
+	TEST_ASSERT_EQUAL_INT(0, unlink(path));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_ocre_container_stays_in_its_directory(void)
+{
+	run_attack("escape.wasm", escape_wasm, sizeof(escape_wasm), (const char *[]){"filesystem", NULL});
+}
+
+#if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_NETWORKING)
+void test_ocre_container_sockets_are_not_files(void)
+{
+	run_attack("sockets.wasm", sockets_wasm, sizeof(sockets_wasm),
+		   (const char *[]){"filesystem", "networking", NULL});
+}
+#endif
+
+void test_ocre_container_corrupted_heap(void)
+{
+	/* Overwrites all its memory before the main function is called. This includes the metadata of the heap that the
+	 * runtime puts there, and uses for the arguments of main:
+	 *
+	 * (module
+	 *   (memory (export "memory") 1)
+	 *   (start 0)
+	 *   (func
+	 *     (local i32)
+	 *     (loop
+	 *       (i32.store (local.get 0) (i32.const -1))
+	 *       (br_if 0
+	 *         (i32.lt_u
+	 *           (local.tee 0 (i32.add (local.get 0) (i32.const 4)))
+	 *           (i32.shl (memory.size) (i32.const 16))))))
+	 *   (func (export "main") (param i32 i32) (result i32) (i32.const 0)))
+	 */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0a, 0x02, 0x60, 0x00, 0x00, 0x60,
+		0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x03, 0x03, 0x02, 0x00, 0x01, 0x05, 0x03, 0x01, 0x00, 0x01,
+		0x07, 0x11, 0x02, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x04, 0x6d, 0x61,
+		0x69, 0x6e, 0x00, 0x01, 0x08, 0x01, 0x00, 0x0a, 0x24, 0x02, 0x1d, 0x01, 0x01, 0x7f, 0x03,
+		0x40, 0x20, 0x00, 0x41, 0x7f, 0x36, 0x02, 0x00, 0x20, 0x00, 0x41, 0x04, 0x6a, 0x22, 0x00,
+		0x3f, 0x00, 0x41, 0x10, 0x74, 0x49, 0x0d, 0x00, 0x0b, 0x0b, 0x04, 0x00, 0x41, 0x00, 0x0b,
+	};
+
+	struct ocre_container *container = create_from_bytes("heap.wasm", module, sizeof(module), NULL);
+
+	/* It is aborted, and nothing happens to the others, which can be in the same process */
+
+	for (int i = 0; i < 2; i++) {
+		int status = 0;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+		TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
+	}
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 #ifndef __ZEPHYR__
 void test_ocre_container_mount(void)
 {
@@ -828,9 +923,16 @@ void test_ocre_container_listen(void)
 		const char **capabilities;
 		int exit_code;
 	} cases[] = {
+#ifdef __ZEPHYR__
+		/* A socket that is not bound can never listen there: __WASI_EINVAL */
+		{NULL, 28},
+		{(const char *[]){"filesystem", NULL}, 28},
+		{(const char *[]){"networking", NULL}, 28},
+#else
 		{NULL, 2}, /* __WASI_EACCES */
 		{(const char *[]){"filesystem", NULL}, 2},
 		{(const char *[]){"networking", NULL}, 0},
+#endif
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -979,6 +1081,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);
 	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
+	RUN_TEST(test_ocre_container_stays_in_its_directory);
+	RUN_TEST(test_ocre_container_corrupted_heap);
 	RUN_TEST(test_ocre_container_not_executed);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
@@ -992,6 +1096,7 @@ int main(void)
 #endif
 #if !defined(__ZEPHYR__) || defined(CONFIG_OCRE_NETWORKING)
 	RUN_TEST(test_ocre_container_listen);
+	RUN_TEST(test_ocre_container_sockets_are_not_files);
 #endif
 #ifndef OCRE_TEST_NO_OCRE_API
 	RUN_TEST(test_ocre_container_publish_out_of_bounds);
