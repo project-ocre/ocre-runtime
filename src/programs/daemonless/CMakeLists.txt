@@ -22,6 +22,7 @@ target_sources(OcreDaemonless
     ../../ocre/util/names.c
     ../../ocre/util/rm_rf.c
     ../../ocre/util/string_array.c
+    ../../ocre/util/volumes.c
 )
 
 # The process of a container runs it with the code of the library. But backend.c has functions with the same names, which

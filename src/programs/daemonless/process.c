@@ -113,9 +113,9 @@ static struct ocre_container *create(const struct process_params *params)
 
 	/* Always detached, because we have other things to do while it runs */
 
-	struct ocre_container *container =
-		ocre_container_create(params->image_path, access(rootfs, F_OK) ? NULL : rootfs, config->runtime,
-				      params->id, true, &arguments, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	struct ocre_container *container = ocre_container_create(
+		params->image_path, access(rootfs, F_OK) ? NULL : rootfs, params->volumes_dir, config->runtime,
+		params->id, true, &arguments, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 
 	free(rootfs);
 

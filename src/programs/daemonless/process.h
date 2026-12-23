@@ -30,6 +30,7 @@ struct process_params {
 	const char *id;
 	const char *image_path;
 	const char *container_dir;
+	const char *volumes_dir;  /**< Directory of the named volumes */
 	const char *control_path; /**< Path of the control socket */
 	const struct ocre_ipc_request *config;
 };

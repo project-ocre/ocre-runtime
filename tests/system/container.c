@@ -399,6 +399,87 @@ void test_ocre_container_closed_connection(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* A path in the working directory of the context. Mounts need an absolute one. */
+
+static void working_path(char *out, size_t size, const char *path)
+{
+	const char *working_directory = ocre_context_get_working_directory(context);
+	char cwd[192] = "";
+
+	if (working_directory[0] != '/') {
+		TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd) - 1));
+		strcat(cwd, "/");
+	}
+
+	TEST_ASSERT_LESS_THAN_INT((int)size, snprintf(out, size, "%s%s/%s", cwd, working_directory, path));
+}
+
+static void host_check_content(const char *directory, const char *file, const char *content)
+{
+	char path[320];
+	char buffer[16] = {0};
+
+	snprintf(path, sizeof(path), "%s/%s", directory, file);
+
+	int fd = open(path, O_RDONLY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(strlen(content), read(fd, buffer, sizeof(buffer) - 1));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+	TEST_ASSERT_EQUAL_STRING(content, buffer);
+}
+
+static void remove_mount_source(const char *directory)
+{
+	static const char *const files[] = {"in.txt", "out.txt", "root.txt", "f.txt", "sub/f.txt"};
+	char path[320];
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", directory, files[i]);
+		unlink(path);
+	}
+
+	snprintf(path, sizeof(path), "%s/sub", directory);
+	rmdir(path);
+	rmdir(directory);
+}
+
+void test_ocre_container_volume(void)
+{
+	char directory[256];
+
+	working_path(directory, sizeof(directory), "volumes/test-volume");
+
+	/* Left by a test that failed */
+
+	remove_mount_source(directory);
+
+	const struct ocre_container_args args = {.mounts = (const char *[]){"test-volume:/data", NULL}};
+
+	struct ocre_container *first = create_from_bytes("files.wasm", files_wasm, sizeof(files_wasm), &args);
+
+	/* The volume is new, so there is no in.txt in it (see apps/files.c) */
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(first, &status));
+	TEST_ASSERT_EQUAL_INT(1, status);
+
+	/* The volume is still there without the container, and the next one can use it. It cannot create the directory
+	 * again. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
+	host_check_content(directory, "out.txt", "pong");
+
+	struct ocre_container *second = create_from_bytes("files2.wasm", files_wasm, sizeof(files_wasm), &args);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status));
+	TEST_ASSERT_EQUAL_INT(1 | 8, status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
+	remove_mount_source(directory);
+}
+
 void test_ocre_container_mount(void)
 {
 	/* Exits with the length of the name of the first directory that is available to the container:
@@ -735,6 +816,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_filesystem_twice);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
+	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_kill_right_after_start);
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_resolve_name);

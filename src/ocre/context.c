@@ -30,6 +30,9 @@
 /* The root filesystem of a container, in its directory */
 #define ROOTFS_DIR    "/rootfs"
 
+/* The named volumes, in the working directory */
+#define VOLUMES_DIR   "/volumes"
+
 LOG_MODULE_REGISTER(context, CONFIG_OCRE_LOG_LEVEL);
 
 struct ocre_context {
@@ -202,6 +205,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
 	char *image_path = NULL;
+	char *volumes_dir = NULL;
 	char random_id[RANDOM_ID_LEN];
 	int rc;
 
@@ -269,6 +273,14 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	// TODO: check if image exists
 
+	volumes_dir = malloc(strlen(context->working_directory) + strlen(VOLUMES_DIR) + 1);
+	if (!volumes_dir) {
+		LOG_ERR("Failed to allocate memory for volumes path");
+		goto error;
+	}
+
+	sprintf(volumes_dir, "%s" VOLUMES_DIR, context->working_directory);
+
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
@@ -316,8 +328,8 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, runtime, computed_container_id, detached,
-					  arguments, stdin_fd, stdout_fd, stderr_fd);
+	container = ocre_container_create(image_path, container_rootfs, volumes_dir, runtime, computed_container_id,
+					  detached, arguments, stdin_fd, stdout_fd, stderr_fd);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;
@@ -352,6 +364,7 @@ error:
 
 success:
 	free(image_path);
+	free(volumes_dir);
 	free(container_rootfs);
 
 	rc = pthread_mutex_unlock(&context->mutex);

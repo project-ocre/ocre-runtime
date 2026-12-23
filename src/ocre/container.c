@@ -24,6 +24,7 @@
 #include "ocre.h"
 #include "container.h"
 #include "util/string_array.h"
+#include "util/volumes.h"
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
@@ -177,14 +178,51 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 	return default_runtime;
 }
 
-struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *runtime,
-					     const char *container_id, bool detached,
+/* The format is <source>:<destination>. The source is an absolute path or the name of a volume. */
+static bool is_valid_mount(const char *mount)
+{
+	const char *colon = strchr(mount, ':');
+	if (!colon) {
+		LOG_ERR("Invalid mount format: '%s': must be <source>:<destination>", mount);
+		return false;
+	}
+
+	if (mount[0] != '/') {
+		char *name = strndup(mount, colon - mount);
+		bool valid = ocre_is_valid_name(name);
+
+		free(name);
+
+		if (!valid) {
+			LOG_ERR("Invalid mount format: '%s': source must be an absolute path or the name of a volume",
+				mount);
+			return false;
+		}
+	}
+
+	if (colon[1] != '/') {
+		LOG_ERR("Invalid mount format: '%s': destination must be absolute path", mount);
+		return false;
+	}
+
+	/* We do not like anything to be mounted at '/'. We handle it with the 'filesystem' capability. */
+
+	if (colon[2] == '\0') {
+		LOG_ERR("Invalid mount format: '%s': destination must not be '/'", mount);
+		return false;
+	}
+
+	return true;
+}
+
+struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *volumes_dir,
+					     const char *runtime, const char *container_id, bool detached,
 					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
 					     int stderr_fd)
 {
 	int rc;
 	const char **capabilities = NULL;
-	const char **mounts = NULL;
+	char **mounts = NULL;
 
 	if (stdin_fd < 0) {
 		stdin_fd = STDIN_FILENO;
@@ -206,40 +244,9 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		LOG_INF("Selected runtime engine: %s", runtime);
 	}
 
-	/* Check mounts parameters of format <source>:<destination>
-	 * Destination should be absolute path
-	 * We do not like anything to be mounted at '/'
-	 * We handle '/' with the 'filesystem' capability.
-	 */
-
-	if (arguments && arguments->mounts) {
-		const char **mount = arguments->mounts;
-
-		while (*mount) {
-			if (*mount[0] != '/') {
-				LOG_ERR("Invalid mount format: '%s': source must be absolute path", *mount);
-				return NULL;
-			}
-
-			char *dst = strchr(*mount, ':');
-			if (!dst) {
-				LOG_ERR("Invalid mount format: '%s': must be <source>:<destination>", *mount);
-				return NULL;
-			}
-
-			dst++;
-
-			if (dst[0] != '/') {
-				LOG_ERR("Invalid mount format: '%s': destination must be absolute path", *mount);
-				return NULL;
-			}
-
-			if (dst[1] == '\0') {
-				LOG_ERR("Invalid mount format: '%s': destination must not be '/'", *mount);
-				return NULL;
-			}
-
-			mount++;
+	for (const char **mount = arguments ? arguments->mounts : NULL; mount && *mount; mount++) {
+		if (!is_valid_mount(*mount)) {
+			return NULL;
 		}
 	}
 
@@ -277,7 +284,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	if (arguments) {
 		capabilities = arguments->capabilities;
-		mounts = arguments->mounts;
 
 		container->argv = string_array_deep_dup(arguments->argv);
 		container->envp = string_array_deep_dup(arguments->envp);
@@ -311,9 +317,21 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		goto error_mutex;
 	}
 
+	/* The last thing that can fail before the runtime, because the volumes are not removed on failure */
+
+	if (arguments && arguments->mounts) {
+		mounts = volumes_resolve(volumes_dir, arguments->mounts);
+		if (!mounts) {
+			goto error_cond;
+		}
+	}
+
 	container->runtime_context = container->runtime->create(
 		container_id, img_path, workdir, capabilities, (const char **)container->argv,
-		(const char **)container->envp, mounts, stdin_fd, stdout_fd, stderr_fd);
+		(const char **)container->envp, (const char **)mounts, stdin_fd, stdout_fd, stderr_fd);
+
+	string_array_free(mounts);
+
 	if (!container->runtime_context) {
 		LOG_ERR("Failed to create container");
 		goto error_cond;

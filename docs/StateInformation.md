@@ -18,10 +18,11 @@ When this function is called with `NULL` workspace, the default is:
 
 ## Structure
 
-The structure of this directory is described below. Currently it holds two directories:
+The structure of this directory is described below. Currently it holds these directories:
 
-`images`
-`containers`
+- `images`
+- `containers`
+- `volumes`, once there is a volume
 
 On Linux, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
 
@@ -55,3 +56,9 @@ In the [daemonless](programs/daemonless.md) program on Linux, there is a subdire
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.
+
+### `volumes`
+
+Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. More than one container can use the same volume, also at the same time.
+
+Ocre never removes a volume by itself. To remove one, delete its directory when no container uses it.

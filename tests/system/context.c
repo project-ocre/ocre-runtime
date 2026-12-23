@@ -117,7 +117,7 @@ void test_ocre_context_create_container_bad_mounts(void)
 	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", NULL, false, false,
 						       &bad_mounts, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO));
 
-	bad_mounts.mounts = (const char *[]){"no_abs_path:/hello", NULL};
+	bad_mounts.mounts = (const char *[]){"./no_abs_path:/hello", NULL};
 
 	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", NULL, false, false,
 						       &bad_mounts, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO));

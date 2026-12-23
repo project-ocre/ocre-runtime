@@ -76,6 +76,7 @@ struct ocre_context {
 	char *working_directory;
 	char *absolute_directory;
 	char *images_dir;
+	char *volumes_dir;
 	char *containers_dir;
 	int lock;
 	struct ocre_container *containers;
@@ -113,6 +114,7 @@ static void free_context(struct ocre_context *context)
 	free(context->working_directory);
 	free(context->absolute_directory);
 	free(context->images_dir);
+	free(context->volumes_dir);
 	free(context->containers_dir);
 	free(context);
 }
@@ -144,9 +146,10 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	}
 
 	context->images_dir = state_path(context->absolute_directory, "images");
+	context->volumes_dir = state_path(context->absolute_directory, "volumes");
 	context->containers_dir = state_path(context->absolute_directory, CONTAINERS_DIR);
-	if (!context->images_dir || !context->containers_dir || create_directory(context->images_dir) ||
-	    create_directory(context->containers_dir)) {
+	if (!context->images_dir || !context->volumes_dir || !context->containers_dir ||
+	    create_directory(context->images_dir) || create_directory(context->containers_dir)) {
 		goto error;
 	}
 
@@ -364,6 +367,7 @@ static int check_container(const struct ocre_context *context, const char *dir, 
 			.id = strrchr(dir, '/') + 1,
 			.image_path = image_path,
 			.container_dir = dir,
+			.volumes_dir = context->volumes_dir,
 			.config = config,
 		};
 
@@ -988,6 +992,7 @@ static int start_process(const struct ocre_container *container, int lock, const
 			.id = container->id,
 			.image_path = image_path,
 			.container_dir = container->dir,
+			.volumes_dir = container->context->volumes_dir,
 			.control_path = control_path,
 			.config = config,
 		};
