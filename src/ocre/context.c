@@ -20,6 +20,7 @@
 #include <ocre/platform/log.h>
 
 #include "container.h"
+#include "util/names.h"
 #include "util/rm_rf.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
@@ -209,21 +210,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		return NULL;
 	}
 
-	/* Check if the provided container ID is valid */
-
-	if (container_id && !ocre_is_valid_name(container_id)) {
-		LOG_ERR("Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'",
-			container_id);
-		return NULL;
-	}
-
-	/* Check if the provided image ID is valid */
-
-	if (!image || !ocre_is_valid_name(image)) {
-		LOG_ERR("Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'",
-			image);
+	if (ocre_util_check_names(image, container_id)) {
 		return NULL;
 	}
 
