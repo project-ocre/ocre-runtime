@@ -10,6 +10,7 @@ target_sources(OcreCore
     container.c
     context.c
     ocre.c
+    util/names.c
     util/rm_rf.c
     util/string_array.c
     util/unique_random_id.c
