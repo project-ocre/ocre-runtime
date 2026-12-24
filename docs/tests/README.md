@@ -112,26 +112,7 @@ For a new file, copy the license from another file of the same type.
 
 ## What CI runs
 
-CI runs for each pull request and for each commit in `main`. The first step builds the Devcontainers again if their files changed, because the others run inside them. Everything is in `.github/workflows`:
-
-| Workflow | What it does |
-|----------|--------------|
-| `formatting-checks.yml` | All the scripts of the table above |
-| `docs.yml` | [Renders the documentation](../RenderDocs.md). It does not use the Devcontainers |
-| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini`, `custom-runtime` and `demo` samples |
-| `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
-| `zephyr-systests.yml` | System tests on `native_sim/native/64` and on `mps2/an521/cpu0`, in QEMU |
-
-All the steps of `linux.yml` are in one job, so the first failure hides the results of the next steps.
-
-The results are in the page of the run, in GitHub:
-
-- The log of each step has the output of the tests that failed.
-- The `ocre-coverage` artifact is the coverage report, in HTML. The summary is also written as a comment in the pull request, if its branch is in the main repository and not in a fork.
-- The `ocre-docs` artifact is the rendered documentation.
-- The `ocre-zephyr-*` artifacts are the firmware of the samples.
-
-No test runs on real hardware, because the runner for the `b_u585i_iot02a` board is offline. If your change depends on hardware, tell in the pull request on which board you tested it.
+CI runs all of this for each pull request, except for the tests on real hardware. Check [GitHub Workflows](../GithubWorkflows.md) for the details, and for where the results are.
 
 ## Add a test
 
