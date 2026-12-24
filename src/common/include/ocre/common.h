@@ -40,4 +40,16 @@ extern const struct ocre_config ocre_build_configuration;
  */
 int ocre_is_valid_name(const char *id);
 
+/**
+ * @brief Check if a mount is valid
+ * @memberof ocre_context
+ *
+ * A valid mount is "<source>:<destination>". Both are absolute paths, and the destination is not "/".
+ *
+ * @param mount The mount to check. Must not be NULL.
+ *
+ * @return NULL if it is valid, or a constant string that says what is wrong
+ */
+const char *ocre_check_mount(const char *mount);
+
 #endif /* OCRE_COMMON_H */

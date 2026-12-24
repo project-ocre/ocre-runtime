@@ -146,42 +146,9 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			case 'v': {
-
-				/* Check mounts parameters of format <source>:<destination>
-				 * Destination should be absolute path
-				 * We do not like anything to be mounted at '/'
-				 * We handle '/' with the 'filesystem' capability.
-				 */
-
-				if (optarg[0] != '/') {
-					ocre_shell_message(session,
-							   "Invalid mount format: '%s': source must be absolute path\n",
-							   optarg);
-					goto cleanup;
-				}
-
-				char *dst = strchr(optarg, ':');
-				if (!dst) {
-					ocre_shell_message(
-						session, "Invalid mount format: '%s': must be <source>:<destination>\n",
-						optarg);
-					goto cleanup;
-				}
-
-				dst++;
-
-				if (dst[0] != '/') {
-					ocre_shell_message(
-						session,
-						"Invalid mount format: '%s': destination must be absolute path\n",
-						optarg);
-					goto cleanup;
-				}
-
-				if (dst[1] == '\0') {
-					ocre_shell_message(session,
-							   "Invalid mount format: '%s': destination must not be '/'\n",
-							   optarg);
+				const char *error = ocre_check_mount(optarg);
+				if (error) {
+					ocre_shell_message(session, "Invalid mount format: '%s': %s\n", optarg, error);
 					goto cleanup;
 				}
 
