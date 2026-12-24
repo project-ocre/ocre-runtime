@@ -239,6 +239,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.runtime = (char *)runtime,
 		.detached = detached,
 		.auto_remove = auto_remove,
+		.restart = arguments ? (char *)arguments->restart : NULL,
 		.argv = arguments ? (char **)arguments->argv : NULL,
 		.envp = arguments ? (char **)arguments->envp : NULL,
 		.capabilities = arguments ? (char **)arguments->capabilities : NULL,

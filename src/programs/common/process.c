@@ -160,8 +160,6 @@ static int run(const char *workdir, int client)
 	snprintf(control, sizeof(control), "/proc/self/fd/%d/" STORE_CONTROL_FILE, entry.dir);
 	snprintf(log, sizeof(log), "/proc/self/fd/%d/" STORE_LOG_FILE, entry.dir);
 
-	unlinkat(entry.dir, STORE_LOG_FILE, 0);
-
 	if (!load(workdir) || ocred_server_listen(&server, control) || ocred_log_file_open(log, &wait_mask)) {
 		goto error;
 	}
@@ -243,25 +241,33 @@ static pid_t flush_and_fork(void)
 	return pid;
 }
 
-pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *locked_entry, int client)
+pid_t ocre_process_fork(const int *keep, int count)
 {
 	pid_t pid = flush_and_fork();
+	if (!pid) {
+		close_others(keep, count);
+
+		/* The signals of the terminal are for who started us */
+
+		setsid();
+	}
+
+	return pid;
+}
+
+pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *locked_entry, int client)
+{
+	const int keep[] = {locked_entry->dir, locked_entry->config, client};
+
+	/* If who started the container exits, the server kills the container, unless it is detached */
+
+	pid_t pid = ocre_process_fork(keep, sizeof(keep) / sizeof(keep[0]));
 	if (pid) {
 		return pid;
 	}
 
-	const int keep[] = {locked_entry->dir, locked_entry->config, client};
-
-	close_others(keep, sizeof(keep) / sizeof(keep[0]));
-
 	entry = *locked_entry;
 	container_id = id;
-
-	/* The signals of the terminal are for who started the container. If it exits, the server kills the container,
-	 * unless it is detached.
-	 */
-
-	setsid();
 
 	exit(run(workdir, client));
 }

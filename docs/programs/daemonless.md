@@ -62,8 +62,14 @@ The working directory cannot be in use by a daemon at the same time. But the dae
 
 If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies.
 
+### Restart policy
+
+If a container has a [restart policy](../OcreCli.md#container-create), `ocre start` leaves another process running, the supervisor. It waits until the process of the container ends, for whatever reason, and starts the container again if the policy says so. It does not have the runtime engine, so it is small, and it cannot crash together with the container.
+
+`ocre kill` and `ocre rm` also end the supervisor, at the latest one second later. If the supervisor itself is killed, the container keeps running, but does not start again.
+
 ### Input and output of the containers
 
 The standard input, output and error of a container that is not detached are the ones of the command that starts it. If this command is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the container starts, and removed with the container.
+A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the user starts the container, and removed with the container.

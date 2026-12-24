@@ -86,6 +86,7 @@ struct ocre_ipc_request {
 	char *runtime;
 	bool detached;
 	bool auto_remove;
+	char *restart;
 	char **argv;
 	char **envp;
 	char **capabilities;

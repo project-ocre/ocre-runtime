@@ -64,6 +64,11 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	record_strings("envp", arguments ? arguments->envp : NULL);
 	record_strings("capabilities", arguments ? arguments->capabilities : NULL);
 	record_strings("mounts", arguments ? arguments->mounts : NULL);
+
+	if (arguments && arguments->restart) {
+		record(" restart=%s", arguments->restart);
+	}
+
 	record(") ");
 
 	if (fake.create_fails) {

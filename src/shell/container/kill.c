@@ -28,16 +28,19 @@ int ocre_shell_cmd_container_kill(struct ocre_context *ctx, const char *argv0, i
 			return -1;
 		}
 
-		if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
+		/* A stopped container can be about to start again, if it has a restart policy */
+
+		ocre_container_status_t status = ocre_container_get_status(container);
+
+		if ((status != OCRE_CONTAINER_STATUS_RUNNING && status != OCRE_CONTAINER_STATUS_STOPPED) ||
+		    ocre_container_kill(container)) {
 			fprintf(stderr, "Container '%s' is not running\n", argv[1]);
 			return -1;
 		}
 
-		int rc = ocre_container_kill(container);
-
 		fprintf(stdout, "%s\n", argv[1]);
 
-		return rc;
+		return 0;
 	} else {
 		fprintf(stderr, "'%s container kill' requires exactly one argument\n\n", argv0);
 		return usage(argv0);

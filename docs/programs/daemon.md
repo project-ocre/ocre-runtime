@@ -68,8 +68,10 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 | ------------ | --------------------------- |
 | The process of a container crashes | Only this one ends. `ocre ps` shows it as stopped. |
 | The daemon crashes | They keep running. The next daemon controls them. |
-| The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed |
+| The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed, and do not start again |
 | The system restarts | They are shown as stopped, and can be started again |
+
+A container with a [restart policy](../OcreCli.md#container-create) has a [supervisor](daemonless.md#restart-policy), which is a process of its own. So it also starts again if the daemon has crashed.
 
 The `ocre:api` capability is refused, because it needs all the containers to be in the same process. The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
@@ -108,7 +110,7 @@ echo hello | ./src/programs/daemon/ocre run cat.wasm > output.txt
 
 If this client is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the container starts, and removed with the container.
+A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the user starts the container, and removed with the container.
 
 ## Client library
 

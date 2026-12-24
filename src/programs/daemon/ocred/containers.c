@@ -117,6 +117,7 @@ struct ocre_container_config ocred_get_config(const struct ocre_ipc_request *req
 		.runtime = request->runtime,
 		.detached = request->detached,
 		.auto_remove = request->auto_remove,
+		.restart = request->restart,
 		.argv = request->argv,
 		.envp = request->envp,
 		.capabilities = request->capabilities,

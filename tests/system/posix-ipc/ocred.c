@@ -1537,6 +1537,66 @@ void test_image_is_not_a_file(void)
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
 }
 
+/* Wait until the container has started at least this many times. It writes a line in each one. */
+static bool wait_for_runs(int count)
+{
+	char output[1024];
+
+	for (int i = 0; i < POLL_COUNT; i++) {
+		TEST_ASSERT_EQUAL_INT(
+			0, run("grep -c marker " WORKDIR "/containers/id/log || true", output, sizeof(output)));
+		if (atoi(output) >= count) {
+			return true;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	return false;
+}
+
+void test_restart_policy(void)
+{
+	int status;
+	char output[1024];
+	char command[256];
+
+	snprintf(command, sizeof(command),
+		 OCRE_CLI_PATH " run -d -n id --restart unless-stopped print_args.wasm marker");
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_TRUE(wait_for_runs(3));
+
+	/* The containers start again even if there is no daemon */
+
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGKILL));
+	TEST_ASSERT_EQUAL_INT(daemon_pid, waitpid(daemon_pid, &status, 0));
+	TEST_ASSERT_TRUE(wait_for_runs(5));
+
+	/* The next daemon can stop them */
+
+	daemon_start();
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " kill id", output, sizeof(output)));
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/id/restart", F_OK));
+
+	/* When the daemon is stopped, nothing starts again, but it is known that the user wants it */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
+	TEST_ASSERT_TRUE(wait_for_runs(3));
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	TEST_ASSERT_EQUAL_INT(0, run("wc -c < " WORKDIR "/containers/id/restart", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, atoi(output));
+	TEST_ASSERT_EQUAL_INT(0, run("cat " WORKDIR "/containers/id/log", output, sizeof(output)));
+
+	size_t len = strlen(output);
+
+	usleep(2500000);
+	TEST_ASSERT_EQUAL_INT(0, run("cat " WORKDIR "/containers/id/log", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_size_t(len, strlen(output));
+
+	daemon_start();
+}
+
 void test_daemon_restart_after_crash(void)
 {
 	int status = -1;
@@ -1822,6 +1882,7 @@ int main(void)
 	RUN_TEST(test_daemon_without_stdio);
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
+	RUN_TEST(test_restart_policy);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);
 	RUN_TEST(test_leftovers_are_removed);

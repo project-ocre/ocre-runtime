@@ -26,6 +26,7 @@ static const struct ocre_container_config full = {
 	.runtime = "wamr/wasip1",
 	.detached = true,
 	.auto_remove = true,
+	.restart = "on-failure:3",
 	.argv = (char *[]){"a", "", "two\nlines", NULL},
 	.envp = (char *[]){"A=B=C", NULL},
 	.capabilities = (char *[]){"filesystem", "networking", NULL},
@@ -37,6 +38,7 @@ static const char full_encoded[] = "image=image.wasm\0"
 				   "runtime=wamr/wasip1\0"
 				   "detached=1\0"
 				   "auto_remove=1\0"
+				   "restart=on-failure:3\0"
 				   "arg=a\0"
 				   "arg=\0"
 				   "arg=two\nlines\0"
@@ -101,6 +103,7 @@ static void test_decode(void)
 	TEST_ASSERT_EQUAL_STRING(full.runtime, config.runtime);
 	TEST_ASSERT_TRUE(config.detached);
 	TEST_ASSERT_TRUE(config.auto_remove);
+	TEST_ASSERT_EQUAL_STRING(full.restart, config.restart);
 	assert_equal_arrays(full.argv, config.argv);
 	assert_equal_arrays(full.envp, config.envp);
 	assert_equal_arrays(full.capabilities, config.capabilities);
@@ -120,6 +123,7 @@ static void test_defaults(void)
 	TEST_ASSERT_NULL(config.runtime);
 	TEST_ASSERT_FALSE(config.detached);
 	TEST_ASSERT_FALSE(config.auto_remove);
+	TEST_ASSERT_NULL(config.restart);
 	TEST_ASSERT_NULL(config.argv);
 }
 

@@ -1050,6 +1050,174 @@ void test_shared_heap_of_each_working_directory(void)
 	remove_image(context, "shared_heap.wasm");
 }
 
+/* Count the lines with this text in the log of the container */
+static int count_in_log(const char *text)
+{
+	int count = 0;
+	static char log[65536];
+
+	read_file(WORKDIR "/containers/id/log", log, sizeof(log));
+
+	for (const char *s = log; (s = strstr(s, text)); s++) {
+		count++;
+	}
+
+	return count;
+}
+
+static bool wait_for_log(const char *text, int count)
+{
+	for (int i = 0; i < POLL_COUNT; i++) {
+		if (count_in_log(text) >= count) {
+			return true;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	return false;
+}
+
+/* Wait until there is no supervisor that can start the container again */
+static bool wait_until_given_up(void)
+{
+	for (int i = 0; i < POLL_COUNT; i++) {
+		if (access(WORKDIR "/containers/id/restart", F_OK)) {
+			return true;
+		}
+
+		usleep(POLL_INTERVAL_US);
+	}
+
+	return false;
+}
+
+void test_restart_always(void)
+{
+	int count;
+	char output[1024];
+
+	/* The supervisor does not keep the output of the command open */
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_PATH " run -d -n id --restart always print_args.wasm marker", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("id\n", output);
+
+	/* The log has the output of all the runs */
+
+	TEST_ASSERT_TRUE(wait_for_log("marker", 4));
+
+	/* It is probably waiting to start again */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+	count = count_in_log("marker");
+	usleep(2500000);
+	TEST_ASSERT_EQUAL_INT(count, count_in_log("marker"));
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_PATH " kill id 2>/dev/null", output, sizeof(output)));
+
+	/* The user can start it again, and the log starts from the beginning */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " start id", output, sizeof(output)));
+	TEST_ASSERT_LESS_THAN_INT(count, count_in_log("marker"));
+	TEST_ASSERT_TRUE(wait_for_log("marker", 3));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+}
+
+void test_restart_on_failure(void)
+{
+	int status;
+	const struct ocre_container_args args = {.restart = "on-failure:2"};
+
+	/* It fails three times */
+
+	struct ocre_container *container = create("return1.wasm", "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, access(WORKDIR "/containers/id/restart", F_OK));
+	TEST_ASSERT_TRUE(wait_until_given_up());
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	/* This is not a failure */
+
+	container = create("return0.wasm", "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_TRUE(wait_until_given_up());
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+}
+
+void test_restart_after_crash(void)
+{
+	const struct ocre_container_args args = {.restart = "on-failure"};
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	for (int i = 0; i < 3; i++) {
+		pid_t pid = get_process("id");
+
+		TEST_ASSERT_EQUAL_INT(0, kill(pid, SIGKILL));
+
+		/* There are at least 100 ms before it starts again */
+
+		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING));
+		TEST_ASSERT_NOT_EQUAL_INT(pid, get_process("id"));
+	}
+
+	/* This is what the user wants, even if it is a failure */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	usleep(1000000);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+}
+
+void test_restart_removed_while_waiting(void)
+{
+	const struct ocre_container_args args = {.restart = "always"};
+
+	struct ocre_container *container = create("return0.wasm", "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* It cannot be removed in the moments when it is running */
+
+	bool removed = false;
+
+	for (int i = 0; i < POLL_COUNT && !removed; i++) {
+		removed = !ocre_context_remove_container(context, container);
+	}
+
+	TEST_ASSERT_TRUE(removed);
+	usleep(1000000);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/id", F_OK));
+}
+
+void test_restart_invalid(void)
+{
+	static const char *const invalid[] = {
+		"-d --restart sometimes",
+		"-d --restart on-failure:x",
+		"--restart always",
+		"-d --rm --restart always",
+	};
+	char command[256];
+	char output[1024];
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		snprintf(command, sizeof(command), OCRE_PATH " create %s return0.wasm 2>/dev/null", invalid[i]);
+		TEST_ASSERT_NOT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), invalid[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " create --rm --restart no return0.wasm", output, sizeof(output)));
+}
+
 void test_cli_auto_remove(void)
 {
 	char output[1024];
@@ -1215,6 +1383,11 @@ int main(void)
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_working_directory_option);
 	RUN_TEST(test_shared_heap_of_each_working_directory);
+	RUN_TEST(test_restart_always);
+	RUN_TEST(test_restart_on_failure);
+	RUN_TEST(test_restart_after_crash);
+	RUN_TEST(test_restart_removed_while_waiting);
+	RUN_TEST(test_restart_invalid);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);

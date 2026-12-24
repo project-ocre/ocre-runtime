@@ -213,6 +213,8 @@ static void test_create_invalid_options(void)
 		"-n a -n b image",
 		"-r a -r b image",
 		"--rm --rm image",
+		"--restart always --restart always image",
+		"--restart",
 		/* Unknown */
 		"-x image",
 		"--unknown image",
@@ -265,6 +267,9 @@ static void test_run(void)
 	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
 
 	fake_ocre_reset();
+	ASSERT_ACCEPTED("create -d --restart on-failure:3 image",
+			"create(image runtime=- id=- detached=1 fds=-1,-1,-1 argv=[] envp=[] "
+			"capabilities=[] mounts=[] restart=on-failure:3) ");
 	ASSERT_ACCEPTED("run --rm image", "create(image runtime=- id=- detached=0 rm fds=-1,-1,-1 argv=[] envp=[] "
 					  "capabilities=[] mounts=[]) start(random) ");
 }
@@ -285,7 +290,7 @@ static const struct {
 } container_commands[] = {
 	/*                       UNKNOWN CREATED RUNNING PAUSED EXITED STOPPED ERROR */
 	{"start", "start(c) ", {false, true, false, false, false, true, false}},
-	{"kill", "kill(c) ", {false, false, true, false, false, false, false}},
+	{"kill", "kill(c) ", {false, false, true, false, false, true, false}},
 	{"rm", "remove(c) ", {false, true, false, false, false, true, true}},
 	{"stop", "stop(c) ", {false, false, true, false, false, false, false}},
 	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},

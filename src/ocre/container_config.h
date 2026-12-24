@@ -20,6 +20,7 @@ struct ocre_container_config {
 	char *runtime;
 	bool detached;
 	bool auto_remove;
+	char *restart;
 	char **argv;
 	char **envp;
 	char **capabilities;

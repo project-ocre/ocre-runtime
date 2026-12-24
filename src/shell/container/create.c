@@ -19,10 +19,12 @@
 /* Options without a short form. These cannot be valid characters. */
 enum {
 	OPTION_RM = 256,
+	OPTION_RESTART,
 };
 
 static const struct option long_options[] = {
 	{"rm", no_argument, NULL, OPTION_RM},
+	{"restart", required_argument, NULL, OPTION_RESTART},
 	{NULL, 0, NULL, 0},
 };
 
@@ -43,6 +45,8 @@ static int usage(const char *argv0, const char *cmd)
 	fprintf(stderr, "  -k CAPABILITY            Adds a capability to the container\n");
 	fprintf(stderr, "  -e VAR=VALUE             Sets an environment variable in the container\n");
 	fprintf(stderr, "  --rm                     Removes the container when it exits\n");
+	fprintf(stderr, "  --restart POLICY         Starts the container again when it exits: no (default),\n");
+	fprintf(stderr, "                           on-failure[:MAX_RETRIES], always or unless-stopped\n");
 	fprintf(stderr, "\nOptions '-v' and '-e' and '-k' can be supplied multiple times.\n");
 
 	return -1;
@@ -59,6 +63,7 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 
 	bool detached = false;
 	bool auto_remove = false;
+	const char *restart = NULL;
 	const char *runtime = NULL;
 	const char *container_id = NULL;
 	const char **capabilities = NULL;
@@ -90,6 +95,16 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 				}
 
 				auto_remove = true;
+				continue;
+			}
+			case OPTION_RESTART: {
+				if (restart) {
+					fprintf(stderr, "Restart policy can be set only once\n\n");
+					usage(argv0, argv[0]);
+					goto cleanup;
+				}
+
+				restart = optarg;
 				continue;
 			}
 			case 'n': {
@@ -250,6 +265,7 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 		.capabilities = capabilities,
 		.envp = environment,
 		.mounts = mounts,
+		.restart = restart,
 	};
 
 	struct ocre_container *container = ocre_context_create_container(ctx, argv[optind], runtime, container_id,
