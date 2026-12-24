@@ -6,6 +6,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct ocre_context;
 struct ocre_container;
@@ -16,7 +17,10 @@ struct ocre_container_config;
  * accesses it.
  */
 
-struct ocre_context *ocre_context_create(const char *workdir);
+/* shared_heap is the memory for the ocre:shared_heap capability, with shared_heap_size bytes. The
+ * context does not free it. If it is NULL, the context allocates it when a container needs it.
+ */
+struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size);
 
 /* Kills and removes all the containers, and closes the context */
 int ocre_context_destroy(struct ocre_context *context);

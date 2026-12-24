@@ -25,6 +25,8 @@
 
 #include <ocre/ocre.h>
 
+#include "../apps/image.h"
+#include "../apps/shared_heap_wasm.h"
 #include "../apps/sleep_wasm.h"
 #include "../memory.h"
 
@@ -1009,6 +1011,45 @@ void test_working_directory_option(void)
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "new"));
 }
 
+/* Returns the value that was in the shared heap of the working directory, and adds one to it */
+static int use_shared_heap(const char *workdir)
+{
+	char command[512];
+	char output[1024];
+
+	snprintf(command, sizeof(command),
+		 OCRE_PATH " -w %s run -n heap -k ocre:shared_heap shared_heap.wasm && " OCRE_PATH
+			   " -w %s wait heap && " OCRE_PATH " -w %s rm heap",
+		 workdir, workdir, workdir);
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+
+	return atoi(output);
+}
+
+void test_shared_heap_of_each_working_directory(void)
+{
+	char output[1024];
+
+	write_image(context, "shared_heap.wasm", shared_heap_wasm, sizeof(shared_heap_wasm));
+	TEST_ASSERT_EQUAL_INT(0, run("rm -rf ./other && mkdir ./other && " OCRE_PATH " -w ./other ps && cp " WORKDIR
+				     "/images/shared_heap.wasm ./other/images",
+				     output, sizeof(output)));
+
+	/* They can have any value at the beginning */
+
+	int first = use_shared_heap(WORKDIR);
+	int other = use_shared_heap("./other");
+
+	TEST_ASSERT_EQUAL_INT((first + 1) % 256, use_shared_heap(WORKDIR));
+	TEST_ASSERT_EQUAL_INT((other + 1) % 256, use_shared_heap("./other"));
+
+	/* It is the same directory with another name */
+
+	TEST_ASSERT_EQUAL_INT((other + 2) % 256, use_shared_heap("./src/../other/."));
+
+	remove_image(context, "shared_heap.wasm");
+}
+
 void test_cli_auto_remove(void)
 {
 	char output[1024];
@@ -1173,6 +1214,7 @@ int main(void)
 	RUN_TEST(test_daemon_in_the_same_directory);
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_working_directory_option);
+	RUN_TEST(test_shared_heap_of_each_working_directory);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);

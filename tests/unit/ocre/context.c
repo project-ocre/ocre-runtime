@@ -690,7 +690,7 @@ static void test_load_and_close(void)
 	/* The second time, it also has a root filesystem */
 
 	for (int i = 0; i < 2; i++) {
-		struct ocre_context *other = ocre_context_create(tmp_path("other"));
+		struct ocre_context *other = ocre_context_create(tmp_path("other"), NULL, 0);
 		TEST_ASSERT_NOT_NULL(other);
 
 		struct ocre_container *container = load(other, "a", "image.wasm");
@@ -789,6 +789,21 @@ static void test_shared_heap_of_each_context(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
 }
 
+static void test_external_shared_heap(void)
+{
+	unsigned char memory[1] = {0};
+
+	tmp_mkdir("other");
+	struct ocre_context *other = ocre_context_create(tmp_path("other"), memory, sizeof(memory));
+	TEST_ASSERT_NOT_NULL(other);
+	TEST_ASSERT_EQUAL_PTR(memory, create_with_shared_heap(other));
+	TEST_ASSERT_EQUAL(sizeof(memory), fake_last()->shared_heap_size);
+
+	/* This does not free it */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_close(other));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -824,5 +839,6 @@ int main(void)
 	RUN_TEST(test_remove_loaded_container);
 	RUN_TEST(test_shared_heap);
 	RUN_TEST(test_shared_heap_of_each_context);
+	RUN_TEST(test_external_shared_heap);
 	return UNITY_END();
 }
