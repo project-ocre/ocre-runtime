@@ -16,6 +16,7 @@ target_sources(OcreShell
     image/pull.c
     image/sha256_file.c
     image/rm.c
+    volume.c
     container.c
     container/attach.c
     container/create.c

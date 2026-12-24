@@ -126,7 +126,7 @@ static void test_version(void)
 /* The exit status is not defined, so it is not checked */
 static void test_help(void)
 {
-	static const char *const commands[] = {"help", "container help", "image help"};
+	static const char *const commands[] = {"help", "container help", "image help", "volume help"};
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		run(commands[i]);
@@ -144,6 +144,8 @@ static void test_invalid_commands(void)
 	ASSERT_REFUSED("-v -v ps");
 	ASSERT_REFUSED("image");
 	ASSERT_REFUSED("image nothing");
+	ASSERT_REFUSED("volume");
+	ASSERT_REFUSED("volume nothing");
 }
 
 static void test_invalid_container_command(void)
@@ -802,6 +804,90 @@ static void test_separate_shells(void)
 	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 in=-1 fds=7,8) ", fake.calls);
 }
 
+/* Volumes */
+
+static void test_volume_ls(void)
+{
+	/* There is no directory until there is a volume */
+
+	ASSERT_ACCEPTED("volume ls", "");
+	TEST_ASSERT_EQUAL_STRING("NAME\n", captured_stdout);
+
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/data");
+	tmp_mkdir("volumes/other");
+	tmp_mkdir("volumes/.hidden");
+	tmp_write("volumes/file", "abc", 3);
+
+	ASSERT_ACCEPTED("volume ls", "");
+	TEST_ASSERT_TRUE(has_line("data", "", ""));
+	TEST_ASSERT_TRUE(has_line("other", "", ""));
+	TEST_ASSERT_EQUAL_INT(3, count_lines());
+}
+
+static void test_volume_rm(void)
+{
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/a");
+
+	ASSERT_ACCEPTED("volume rm a", "remove_volume(a) ");
+	ASSERT_REFUSED("volume rm b");
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "does not exist"));
+
+	/* A container uses it */
+
+	fake.result = 1;
+	TEST_ASSERT_NOT_EQUAL(0, run("volume rm a"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Volume 'a' is used by a container"));
+
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("volume rm a"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to remove volume 'a'"));
+}
+
+static void test_volume_wrong_arguments(void)
+{
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/a");
+	tmp_mkdir("volumes/b");
+	tmp_write("volumes/file", "abc", 3);
+
+	ASSERT_REFUSED("volume ls a");
+	ASSERT_REFUSED("volume rm");
+	ASSERT_REFUSED("volume rm a b");
+	ASSERT_REFUSED("volume rm ../images");
+	ASSERT_REFUSED("volume rm ..");
+	ASSERT_REFUSED("volume rm .");
+	ASSERT_REFUSED("volume rm file");
+	TEST_ASSERT_TRUE(tmp_exists("images"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/a"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/b"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/file"));
+
+	/* The daemon stopped */
+
+	fake.working_directory = NULL;
+	ASSERT_REFUSED("volume ls");
+	ASSERT_REFUSED("volume rm a");
+}
+
+static void test_volume_without_memory(void)
+{
+	static const char *const commands[] = {"volume ls", "volume rm a"};
+
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/a");
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		fail_alloc_start(1);
+		int result = run(commands[i]);
+		TEST_ASSERT_TRUE_MESSAGE(fail_alloc_stop(), commands[i]);
+		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, commands[i]);
+	}
+
+	TEST_ASSERT_TRUE(tmp_exists("volumes/a"));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -838,5 +924,9 @@ int main(void)
 	RUN_TEST(test_logs);
 	RUN_TEST(test_attach);
 	RUN_TEST(test_separate_shells);
+	RUN_TEST(test_volume_ls);
+	RUN_TEST(test_volume_rm);
+	RUN_TEST(test_volume_wrong_arguments);
+	RUN_TEST(test_volume_without_memory);
 	return UNITY_END();
 }

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -1569,6 +1570,45 @@ static int create_sleep_image(void)
 	return fclose(f) || written != sizeof(sleep_wasm) ? -1 : 0;
 }
 
+/* A container cannot be created while a volume is removed, and the other way around. Otherwise, the volume could be
+ * removed just before the container is in the list of the ones that use it.
+ */
+void test_volume_lock(void)
+{
+	static const char create_command[] = " create -n id -v test-lock:/data return0.wasm 2>&1";
+	static const char remove_command[] = " volume rm test-lock 2>&1";
+	char output[1024];
+	const char *const commands[] = {create_command, remove_command};
+	const int held[] = {LOCK_EX, LOCK_SH};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		char command[256];
+
+		/* As another process that does the opposite */
+
+		int fd = open(WORKDIR "/containers", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+		TEST_ASSERT_EQUAL_INT(0, flock(fd, held[i]));
+
+		snprintf(command, sizeof(command), "timeout 1 " OCRE_PATH "%s", commands[i]);
+		TEST_ASSERT_EQUAL_INT(124, run(command, output, sizeof(output)));
+
+		close(fd);
+
+		snprintf(command, sizeof(command), TIMEOUT OCRE_PATH "%s", commands[i]);
+
+		if (i == 1) {
+			/* The container still uses it */
+
+			TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
+			TEST_ASSERT_NOT_NULL(strstr(output, "is used by a container"));
+			TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+		}
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), output);
+	}
+}
+
 int main(void)
 {
 	if (create_sleep_image()) {
@@ -1632,5 +1672,6 @@ int main(void)
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_auto_remove_failures);
+	RUN_TEST(test_volume_lock);
 	return UNITY_END();
 }

@@ -86,4 +86,4 @@ A new version of Ocre must be able to load the containers that an old one saved.
 
 Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. More than one container can use the same volume, also at the same time.
 
-Ocre never removes a volume by itself. To remove one, delete its directory when no container uses it.
+Ocre never removes a volume by itself. Use `ocre volume rm`, which refuses to remove a volume that a container uses.

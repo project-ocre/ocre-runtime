@@ -64,6 +64,7 @@ Options:
   -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
+  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -90,7 +91,7 @@ The first time, it starts again after 100 ms. Each time, this is twice as long, 
 
 A container does not start again after `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used. Currently, no container starts by itself after the system restarts, so `always` and `unless-stopped` do the same.
 
-Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
+Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
 
 ### `container run`
 
@@ -105,6 +106,7 @@ Options:
   -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
+  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -259,6 +261,28 @@ Usage: `ocre image rm IMAGE`
 
 Warning: This command does not check if the image is currently in use by containers.
 
+## Volume Management
+
+A volume is a directory managed by Ocre, to keep files that must outlive a container or that more than one container uses. It is created by the first container that mounts it, and it is only removed with `volume rm`:
+
+```sh
+ocre run -v my-data:/data image.wasm
+```
+
+### `volume ls`
+
+Lists the volumes.
+
+Usage: `ocre volume ls`
+
+### `volume rm`
+
+Removes a volume and all the files in it.
+
+Usage: `ocre volume rm VOLUME`
+
+This is refused if a container uses the volume, even if the container is not running. Remove the container first.
+
 ## Shortcuts
 
 The following shortcut commands are available for convenience:
@@ -280,7 +304,7 @@ The following shortcut commands are available for convenience:
 
 ## ID Validation
 
-Both container and image IDs must follow specific naming conventions:
+Container and image IDs, and the names of volumes, must follow specific naming conventions:
 
 - Valid characters are lowercase alphanumeric [a-z0-9] plus underscore (\_), hyphen (-), and dot (.)
 - Cannot start with a dot (.)
