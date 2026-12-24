@@ -9,11 +9,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -28,6 +26,7 @@
 #include "../../ocre/util/container_directory.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
+#include "../../ocre/util/unique_random_id.h"
 #include "../common/process.h"
 #include "../common/store.h"
 #include "../daemon/client/connection.h"
@@ -38,11 +37,9 @@
  * container is not running, and all that there is to know about it is in its directory.
  */
 
-#define RANDOM_ID_RETRY_COUNT 100
-
 /* How long to wait for a process that is starting or ending */
-#define RETRY_INTERVAL_US     2000
-#define RETRY_COUNT	      (30 * 1000000 / RETRY_INTERVAL_US)
+#define RETRY_INTERVAL_US 2000
+#define RETRY_COUNT	  (30 * 1000000 / RETRY_INTERVAL_US)
 
 struct connection {
 	char *workdir;
@@ -110,18 +107,11 @@ void ocre_connection_close(struct connection *connection)
 }
 
 /* Create the directory of a container. This claims the ID, so it is the only thing that must be atomic. */
-static char *create_directory(const struct connection *connection, const char *id, char *random_id, size_t size)
+static char *create_directory(const struct connection *connection, const char *id, char random_id[OCRE_RANDOM_ID_SIZE])
 {
-	for (int i = 0; i < RANDOM_ID_RETRY_COUNT; i++) {
-		if (!id) {
-			uint32_t number;
-
-			if (getrandom(&number, sizeof(number), 0) != sizeof(number)) {
-				perror("getrandom");
-				return NULL;
-			}
-
-			snprintf(random_id, size, "%07x", number >> 4);
+	for (int i = 0; i < OCRE_RANDOM_ID_TRIES; i++) {
+		if (!id && ocre_util_generate_random_id(random_id)) {
+			break;
 		}
 
 		char *path = ocre_store_path(connection->containers_dir, id ? id : random_id);
@@ -156,7 +146,7 @@ static char *create_directory(const struct connection *connection, const char *i
 static void create(const struct connection *connection, const struct ocre_ipc_request *request,
 		   struct ocre_ipc_response *response)
 {
-	char random_id[8];
+	char random_id[OCRE_RANDOM_ID_SIZE];
 	const char *id = request->id ? request->id : random_id;
 	const struct ocre_container_config config = ocred_get_config(request);
 
@@ -172,7 +162,7 @@ static void create(const struct connection *connection, const struct ocre_ipc_re
 		return;
 	}
 
-	char *dir = create_directory(connection, request->id, random_id, sizeof(random_id));
+	char *dir = create_directory(connection, request->id, random_id);
 	if (!dir) {
 		return;
 	}

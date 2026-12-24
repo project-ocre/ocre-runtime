@@ -20,7 +20,7 @@
 
 #include "ocre_fixture.h"
 
-int __real_rand(void);
+int __real_ocre_platform_random(void *buffer, size_t size);
 int __real_pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr);
 int __real_pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr);
 int __real_sem_init(sem_t *sem, int pshared, unsigned int value);
@@ -60,22 +60,27 @@ int __wrap_sem_init(sem_t *sem, int pshared, unsigned int value)
 	return __real_sem_init(sem, pshared, value);
 }
 
-/* The first calls of rand() return the same number */
-static int constant_rand_calls = 0;
+/* The first calls of ocre_platform_random() return the same numbers */
+static int constant_random_calls = 0;
 
-int __wrap_rand(void)
+int __wrap_ocre_platform_random(void *buffer, size_t size)
 {
-	if (constant_rand_calls > 0) {
-		constant_rand_calls--;
-		return 12345;
+	if (fails("ocre_platform_random")) {
+		return -1;
 	}
 
-	return __real_rand();
+	if (constant_random_calls > 0) {
+		constant_random_calls--;
+		memset(buffer, 0x5a, size);
+		return 0;
+	}
+
+	return __real_ocre_platform_random(buffer, size);
 }
 
 void setUp(void)
 {
-	constant_rand_calls = 0;
+	constant_random_calls = 0;
 	failing_function = NULL;
 	failures = 0;
 	ocre_fixture_set_up();
@@ -356,10 +361,10 @@ static void test_random_ids(void)
 
 static void test_random_id_already_in_use(void)
 {
-	constant_rand_calls = 1000000;
+	constant_random_calls = 1000000;
 	struct ocre_container *first = create_with_args(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(first);
-	int calls = 1000000 - constant_rand_calls;
+	int calls = 1000000 - constant_random_calls;
 
 	/* Now it always generates the same ID. It should give up at some point. */
 
@@ -368,11 +373,21 @@ static void test_random_id_already_in_use(void)
 
 	/* Now only the first one is the same, so it should try again */
 
-	constant_rand_calls = calls;
+	constant_random_calls = calls;
 	const struct ocre_container *second = create_with_args(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(second);
-	TEST_ASSERT_EQUAL_INT(0, constant_rand_calls);
+	TEST_ASSERT_EQUAL_INT(0, constant_random_calls);
 	TEST_ASSERT_NOT_EQUAL(0, strcmp(ocre_container_get_id(first), ocre_container_get_id(second)));
+}
+
+static void test_random_id_failure(void)
+{
+	failing_function = "ocre_platform_random";
+	TEST_ASSERT_NULL(create_with_args(NULL, NULL));
+	failing_function = NULL;
+
+	assert_count(0);
+	TEST_ASSERT_NOT_NULL(create_with_args(NULL, NULL));
 }
 
 /* Find and list */
@@ -743,6 +758,7 @@ int main(void)
 	RUN_TEST(test_create_without_system_resources);
 	RUN_TEST(test_random_ids);
 	RUN_TEST(test_random_id_already_in_use);
+	RUN_TEST(test_random_id_failure);
 	RUN_TEST(test_get_by_id);
 	RUN_TEST(test_get_containers);
 	RUN_TEST(test_get_containers_up_to_max_size);

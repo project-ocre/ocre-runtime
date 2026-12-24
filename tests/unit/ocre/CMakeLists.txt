@@ -38,7 +38,7 @@ ocre_add_unit_test(library
 ocre_add_unit_test(context
     SOURCES context.c
     LIBRARIES OcreTestLibrary
-    WRAP rand pthread_mutex_init pthread_cond_init sem_init
+    WRAP ocre_platform_random pthread_mutex_init pthread_cond_init sem_init
 )
 
 target_include_directories(test_context PRIVATE
