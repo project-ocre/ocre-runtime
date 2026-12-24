@@ -68,6 +68,12 @@ static int list_images(const struct ocre_shell_session *session, const char *pat
 	}
 
 	while ((dir = readdir(d)) != NULL) {
+		/* For example, a download that has not finished */
+
+		if (!ocre_is_valid_name(dir->d_name)) {
+			continue;
+		}
+
 		char *image_path = malloc(strlen(path) + strlen(dir->d_name) + 2);
 		if (!image_path) {
 			ocre_shell_message(session, "Failed to allocate memory for image path\n");
