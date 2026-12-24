@@ -1039,3 +1039,21 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdou
 
 	return ret;
 }
+
+int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
+			  const char *detach_keys)
+{
+	(void)stdin_fd;
+	(void)stdout_fd;
+	(void)stderr_fd;
+	(void)detach_keys;
+
+	if (!container) {
+		LOG_ERR("Invalid container");
+		return -1;
+	}
+
+	LOG_ERR("It is not possible to attach to container '%s'", container->id);
+
+	return -1;
+}

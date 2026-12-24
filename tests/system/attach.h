@@ -1,0 +1,290 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Tests of "ocre attach", for the daemon and for daemonless. OCRE_CLI has the path of the command line. */
+
+#include <fcntl.h>
+#include <poll.h>
+#include <pty.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#define ATTACH_TIMEOUT_MS 10000
+
+/* What a person has: a command that runs in a terminal */
+struct terminal {
+	pid_t pid;
+	int fd;
+	char output[8192];
+	size_t len;
+};
+
+static void terminal_start(struct terminal *terminal, const char *command)
+{
+	terminal->len = 0;
+	terminal->output[0] = '\0';
+	terminal->pid = forkpty(&terminal->fd, NULL, NULL, NULL);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, terminal->pid);
+
+	if (!terminal->pid) {
+		execl("/bin/sh", "sh", "-c", command, NULL);
+		_exit(127);
+	}
+}
+
+/* Returns false if there is nothing else to read */
+static bool terminal_read(struct terminal *terminal, int timeout_ms)
+{
+	struct pollfd pfd = {.fd = terminal->fd, .events = POLLIN};
+
+	if (poll(&pfd, 1, timeout_ms) != 1) {
+		return false;
+	}
+
+	ssize_t len =
+		read(terminal->fd, terminal->output + terminal->len, sizeof(terminal->output) - 1 - terminal->len);
+	if (len <= 0) {
+		return false;
+	}
+
+	terminal->len += len;
+	terminal->output[terminal->len] = '\0';
+
+	return true;
+}
+
+/* Wait until this appears, and forget everything until there */
+static void terminal_expect(struct terminal *terminal, const char *text)
+{
+	char *found;
+
+	while (!(found = strstr(terminal->output, text))) {
+		TEST_ASSERT_TRUE_MESSAGE(terminal_read(terminal, ATTACH_TIMEOUT_MS), terminal->output);
+	}
+
+	found += strlen(text);
+	terminal->len -= found - terminal->output;
+	memmove(terminal->output, found, terminal->len + 1);
+}
+
+static void terminal_type(const struct terminal *terminal, const char *text)
+{
+	TEST_ASSERT_EQUAL_INT(strlen(text), write(terminal->fd, text, strlen(text)));
+}
+
+/* Wait until the command ends. Returns its status. */
+static int terminal_end(struct terminal *terminal)
+{
+	int status;
+
+	while (terminal_read(terminal, ATTACH_TIMEOUT_MS)) {
+	}
+
+	/* If it is still running, this makes the test fail instead of hanging */
+
+	usleep(200000);
+	if (waitpid(terminal->pid, &status, WNOHANG) != terminal->pid) {
+		kill(terminal->pid, SIGKILL);
+		waitpid(terminal->pid, &status, 0);
+		status = -1;
+	}
+
+	close(terminal->fd);
+
+	return status == -1 ? -1 : WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static void attach_run(const char *command, const char *expected)
+{
+	char output[1024];
+
+	run(command, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING_MESSAGE(expected, output, command);
+}
+
+static void assert_running(void)
+{
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING,
+			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id")));
+}
+
+void test_attach_input(void)
+{
+	static struct terminal terminal;
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+
+	/* The user sees what they type, and what the container writes */
+
+	terminal_start(&terminal, OCRE_CLI " attach id; echo status=$?; stty -a");
+	terminal_expect(&terminal, "Attached to 'id'");
+	terminal_type(&terminal, "helo\177lo\r");
+	terminal_expect(&terminal, "helo\b \blo\r");
+	terminal_expect(&terminal, "hello\r\n");
+
+	/* Ctrl-X alone does not leave */
+
+	terminal_type(&terminal, "\030x\r");
+	terminal_expect(&terminal, "\030x\r\n");
+	assert_running();
+
+	terminal_type(&terminal, "\030");
+	terminal_type(&terminal, "d");
+	terminal_expect(&terminal, "still running");
+	terminal_expect(&terminal, "status=0");
+
+	/* The terminal is as before */
+
+	terminal_expect(&terminal, " icanon ");
+	terminal_expect(&terminal, " echo ");
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&terminal));
+
+	/* The log only has what the container wrote */
+
+	assert_running();
+	attach_run(OCRE_CLI " logs id", "hello\n\030x\n");
+}
+
+/* As in the console of many small devices, where there is no job control */
+void test_attach_without_controlling_terminal(void)
+{
+	static struct terminal terminal;
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	terminal_start(&terminal, "setsid -w " OCRE_CLI " attach id; echo status=$?");
+	terminal_expect(&terminal, "Attached");
+	terminal_type(&terminal, "hello\r");
+	terminal_expect(&terminal, "hello\r\r\nhello\r\n");
+	terminal_type(&terminal, "\030");
+	terminal_type(&terminal, "d");
+	terminal_expect(&terminal, "still running");
+	terminal_expect(&terminal, "status=0");
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&terminal));
+	assert_running();
+}
+
+void test_attach_several(void)
+{
+	static struct terminal first, second;
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	terminal_start(&first, OCRE_CLI " attach id");
+	terminal_start(&second, OCRE_CLI " attach --detach-keys ctrl-p,ctrl-q id");
+	terminal_expect(&first, "Attached");
+	terminal_expect(&second, "Attached");
+	usleep(300000);
+
+	/* All of them can type, and see the same */
+
+	terminal_type(&first, "one\r");
+	terminal_expect(&first, "one\r\r\none\r\n");
+	terminal_expect(&second, "one\r\r\none\r\n");
+	terminal_type(&second, "two\r");
+	terminal_expect(&first, "two\r\r\ntwo\r\n");
+	terminal_expect(&second, "two\r\r\ntwo\r\n");
+
+	/* If one leaves, or its terminal is closed, the others go on */
+
+	terminal_type(&second, "\020\021");
+	terminal_expect(&second, "still running");
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&second));
+
+	terminal_start(&second, OCRE_CLI " attach id");
+	terminal_expect(&second, "Attached");
+	TEST_ASSERT_EQUAL_INT(0, kill(second.pid, SIGKILL));
+	TEST_ASSERT_EQUAL_INT(128 + SIGKILL, terminal_end(&second));
+
+	terminal_type(&first, "three\r");
+	terminal_expect(&first, "three\r\r\nthree\r\n");
+
+	/* Ctrl-C kills the container */
+
+	terminal_type(&first, "\003");
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&first));
+	attach_run("timeout 5 " OCRE_CLI " wait id", "137\n");
+}
+
+void test_attach_streams(void)
+{
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm -e", "id\n");
+
+	/* It copies the input to stderr. What is in stdout is only what a user would see while typing. */
+
+	attach_run("(echo hello; sleep 1; " OCRE_CLI " kill id > /dev/null) | " OCRE_CLI " attach id 2>&1 > /dev/null",
+		   "hello\n");
+}
+
+void test_attach_without_input(void)
+{
+	static struct terminal terminal;
+
+	/* Only the output, because the input comes from somewhere else */
+
+	attach_run("((sleep 2; echo one; sleep 1) | " OCRE_CLI " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1", "");
+	terminal_start(&terminal, OCRE_CLI " attach id");
+	terminal_expect(&terminal, "Attached");
+	terminal_type(&terminal, "two\r");
+	terminal_expect(&terminal, "\r\none\r\n");
+
+	/* It ends together with the container */
+
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&terminal));
+	TEST_ASSERT_NULL(strstr(terminal.output, "two"));
+	attach_run(OCRE_CLI " wait id", "0\n");
+}
+
+void test_attach_slow_reader(void)
+{
+	/* The container writes much more than what fits in a pipe, and one of the clients does not read anything. The
+	 * container does not wait for it.
+	 */
+
+	attach_run("(sleep 1; seq 200000) | timeout 20 " OCRE_CLI
+		   " run -n id cat.wasm > large.txt & sleep 0.5; " OCRE_CLI
+		   " attach id < /dev/null | (sleep 15; cat > /dev/null) & timeout 12 " OCRE_CLI
+		   " wait id; seq 200000 | cmp - large.txt && echo same; rm large.txt",
+		   "0\nsame\n");
+}
+
+void test_attach_many_times(void)
+{
+	/* Each one ends without saying goodbye. More than the number of clients at the same time. */
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run("for i in $(seq 20); do timeout -s KILL 0.1 " OCRE_CLI
+		   " attach id < /dev/null 2>&1 | grep Failed; done",
+		   "");
+	assert_running();
+}
+
+void test_attach_fails(void)
+{
+	attach_run(OCRE_CLI " create -n id return0.wasm", "id\n");
+	attach_run(OCRE_CLI " attach id 2>&1 || echo failed", "Container 'id' is not running\nfailed\n");
+	attach_run(OCRE_CLI " attach unknown 2>/dev/null || echo failed", "failed\n");
+	attach_run(OCRE_CLI " run -d -n other " SLEEP_IMAGE, "other\n");
+	attach_run(OCRE_CLI " attach --detach-keys nothing other 2>&1 | grep -c 'Invalid keys'", "1\n");
+	attach_run(OCRE_CLI " kill other; " OCRE_CLI " wait other; " OCRE_CLI " rm other", "other\n137\nother\n");
+}
+
+#define RUN_ATTACH_TESTS()                                                                                             \
+	do {                                                                                                           \
+		RUN_TEST(test_attach_input);                                                                           \
+		RUN_TEST(test_attach_without_controlling_terminal);                                                    \
+		RUN_TEST(test_attach_several);                                                                         \
+		RUN_TEST(test_attach_streams);                                                                         \
+		RUN_TEST(test_attach_without_input);                                                                   \
+		RUN_TEST(test_attach_slow_reader);                                                                     \
+		RUN_TEST(test_attach_many_times);                                                                      \
+		RUN_TEST(test_attach_fails);                                                                           \
+	} while (0)

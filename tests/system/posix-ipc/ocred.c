@@ -1537,6 +1537,9 @@ void test_image_is_not_a_file(void)
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
 }
 
+#define OCRE_CLI OCRE_CLI_PATH
+#include "../attach.h"
+
 void test_logs(void)
 {
 	char output[2048];
@@ -2016,6 +2019,7 @@ int main(void)
 	RUN_TEST(test_daemon_without_stdio);
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
+	RUN_ATTACH_TESTS();
 	RUN_TEST(test_logs);
 	RUN_TEST(test_logs_streams);
 	RUN_TEST(test_logs_follow);

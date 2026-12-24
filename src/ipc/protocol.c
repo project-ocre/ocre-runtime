@@ -144,7 +144,8 @@ static bool put_request(zcbor_state_t *state, const struct ocre_ipc_request *req
 		case OCRE_IPC_CREATE_CONTAINER:
 			return put_string(state, request->image) && put_string(state, request->runtime) &&
 			       zcbor_bool_put(state, request->detached) &&
-			       zcbor_bool_put(state, request->auto_remove) && put_string(state, request->restart) &&
+			       zcbor_bool_put(state, request->auto_remove) &&
+			       zcbor_bool_put(state, request->interactive) && put_string(state, request->restart) &&
 			       put_strings(state, request->argv) && put_strings(state, request->envp) &&
 			       put_strings(state, request->capabilities) && put_strings(state, request->mounts);
 		case OCRE_IPC_GET_CONTAINERS:
@@ -344,6 +345,7 @@ static enum ocre_ipc_error get_create_parameters(zcbor_state_t *state, struct oc
 	    (error = get_string_or_nil(state, &request->runtime)) ||
 	    (error = check(zcbor_bool_decode(state, &request->detached))) ||
 	    (error = check(zcbor_bool_decode(state, &request->auto_remove))) ||
+	    (error = check(zcbor_bool_decode(state, &request->interactive))) ||
 	    (error = get_string_or_nil(state, &request->restart)) ||
 	    (error = get_strings_or_nil(state, &request->argv)) ||
 	    (error = get_strings_or_nil(state, &request->envp)) ||
@@ -382,6 +384,7 @@ static enum ocre_ipc_error get_parameters(zcbor_state_t *state, struct ocre_ipc_
 		case OCRE_IPC_CONTAINER_STOP:
 		case OCRE_IPC_CONTAINER_KILL:
 		case OCRE_IPC_CONTAINER_WAIT:
+		case OCRE_IPC_CONTAINER_ATTACH:
 			return OCRE_IPC_OK;
 		default:
 			return OCRE_IPC_ERROR_COMMAND;

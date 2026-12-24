@@ -44,7 +44,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	const struct ocre_shell_io io = {.out = STDOUT_FILENO, .err = STDERR_FILENO};
+	const struct ocre_shell_io io = {.in = STDIN_FILENO, .out = STDOUT_FILENO, .err = STDERR_FILENO};
 
 	int rc = ocre_shell(context, &io, argc, argv);
 

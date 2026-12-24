@@ -11,11 +11,12 @@
 #include <ocre/ocre.h>
 
 /**
- * @brief Where the commands write to, as file descriptors
+ * @brief What the commands read from and write to, as file descriptors
  *
  * On Zephyr, there can be more than one shell at the same time, such as the console and telnet.
  */
 struct ocre_shell_io {
+	int in;	 /**< What the user types. -1 if this is not possible. */
 	int out; /**< The result of the commands */
 	int err; /**< Messages for the user */
 };
@@ -24,7 +25,7 @@ struct ocre_shell_io {
  * @brief Run a command of the Ocre command line
  *
  * @param ctx The context with the containers
- * @param io Where to write to
+ * @param io What to read from and write to
  * @param argc Number of arguments, including the name of the program
  * @param argv The arguments
  *

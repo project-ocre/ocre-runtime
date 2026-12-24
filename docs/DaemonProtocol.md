@@ -70,6 +70,7 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 13      | Stop container        | required |             | `result` is 0 on success                       |
 | 14      | Kill container        | required |             | `result` is 0 on success                       |
 | 15      | Wait for container    | required |             | `result` is the exit status                    |
+| 16      | Attach to container   | required |             | `result` is 1 if it gets the input, 0 if not, and negative on failure |
 
 The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`. The exit status must be read with the `OCRE_WIFEXITED()` family of macros from `ocre/container.h`.
 
@@ -81,6 +82,7 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | runtime      | string or nil          | Name of the runtime engine, or nil for the default |
 | detached     | bool                   | The start command does not wait for the exit       |
 | auto_remove  | bool                   | Remove the container when it exits, or if it fails to start |
+| interactive  | bool                   | Keep the input of a detached container open, to attach to it |
 | restart      | string or nil          | Restart policy, as in the `--restart` option. Nil is the same as `no` |
 | argv         | list of strings or nil | Arguments, without the name of the program         |
 | envp         | list of strings or nil | Environment variables, as `NAME=value`             |
@@ -113,6 +115,12 @@ When the response is sent depends on the container:
 The response is only sent when the container exits. If it is not running, it is sent immediately. More than one client can wait for the same container. If the client disconnects, nothing happens to the container.
 
 If the container is removed automatically, the wait command must be sent before it exits.
+
+### Attach to container
+
+The client must send exactly 3 file descriptors, as to start a container. They are the ends of pipes: one to read the input from, and two to write the output and the errors to. The response is sent immediately. After it, the client uses its ends of the pipes, and closes them to leave. The other ends are closed when the container stops.
+
+The container never waits for the client. What does not fit in the pipes is lost.
 
 ## Responses
 
@@ -151,7 +159,7 @@ The daemon only accepts requests with its own version of the protocol, and there
 `ocre create -n hello -e A=1 hello-world.wasm` sends this request:
 
 ```text
-58 2b                                               frame: 43 bytes
+58 2c                                               frame: 44 bytes
 9f                                                  list, indefinite length
    01                                               version 1
    01                                               command 1, create container
@@ -160,6 +168,7 @@ The daemon only accepts requests with its own version of the protocol, and there
    f6                                               runtime nil
    f4                                               detached false
    f4                                               auto_remove false
+   f4                                               interactive false
    f6                                               restart nil
    9f ff                                            argv, empty
    9f 63 41 3d 31 ff                                envp, "A=1"

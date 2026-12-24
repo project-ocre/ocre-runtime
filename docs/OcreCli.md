@@ -61,6 +61,7 @@ Options:
 
 ```
   -d                       Creates a detached container
+  -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
@@ -101,6 +102,7 @@ Options:
 
 ```
   -d                       Creates a detached container
+  -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
@@ -171,6 +173,34 @@ These are the last lines that the container wrote since the user last started it
 On Linux, the logs also have the errors of the runtime engine. If the output of the container was redirected by an application that uses the API, there are no logs.
 
 On Zephyr, `-f` keeps the shell busy until the container stops, and there is no way to interrupt it.
+
+### `container attach`
+
+Connects your terminal to a container that is running.
+
+Usage: `ocre container attach [--detach-keys KEYS] CONTAINER`
+
+It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#container-logs). It ends when the container stops.
+
+- To leave the container running, press **Ctrl-X, then D**.
+- Ctrl-C kills the container. It does not start again, even with a `--restart` policy.
+
+More than one can be attached at the same time. All of them see the same output, and can type. The container does not wait for them, so if one of them is very slow, it misses a part of the output.
+
+The container only gets the input if it was created with `-d` and `-i`:
+
+```sh
+ocre run -d -i -n my_cat cat.wasm
+ocre attach my_cat
+```
+
+The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, it is sent without looking for any special keys.
+
+Options:
+
+- `--detach-keys KEYS`: Other keys to leave the container running. They are separated by commas, and each one is a character or `ctrl-` and a letter. For example, `ctrl-p,ctrl-q` is what Docker uses. But these do not work inside `docker exec -it`, because Docker takes them for itself, or in a serial console with `screen`.
+
+It is not available in the firmware for Zephyr yet.
 
 ### `container ps`
 

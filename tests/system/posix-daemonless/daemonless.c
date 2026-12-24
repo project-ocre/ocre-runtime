@@ -1150,6 +1150,9 @@ void test_shared_heap_of_each_working_directory(void)
 	remove_image(context, "shared_heap.wasm");
 }
 
+#define OCRE_CLI OCRE_PATH
+#include "../attach.h"
+
 void test_logs(void)
 {
 	char output[2048];
@@ -1612,6 +1615,7 @@ int main(void)
 	RUN_TEST(test_cli_not_supported_by_the_runtime);
 	RUN_TEST(test_working_directory_option);
 	RUN_TEST(test_shared_heap_of_each_working_directory);
+	RUN_ATTACH_TESTS();
 	RUN_TEST(test_logs);
 	RUN_TEST(test_logs_streams);
 	RUN_TEST(test_logs_follow);

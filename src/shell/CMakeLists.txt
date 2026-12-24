@@ -17,6 +17,7 @@ target_sources(OcreShell
     image/sha256_file.c
     image/rm.c
     container.c
+    container/attach.c
     container/create.c
     container/kill.c
     container/logs.c

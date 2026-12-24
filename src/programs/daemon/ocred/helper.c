@@ -88,7 +88,7 @@ static enum ocre_ipc_error check_request(const struct ocre_ipc_request *request,
 {
 	const bool start = request->command == OCRE_IPC_CONTAINER_START;
 
-	if (start && fd_count != OCRE_IPC_STDIO_COUNT) {
+	if ((start || request->command == OCRE_IPC_CONTAINER_ATTACH) && fd_count != OCRE_IPC_STDIO_COUNT) {
 		fprintf(stderr, "Expected %d file descriptors, but got %zu\n", OCRE_IPC_STDIO_COUNT, fd_count);
 		return OCRE_IPC_ERROR_MALFORMED;
 	}

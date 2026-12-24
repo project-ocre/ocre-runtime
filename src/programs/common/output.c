@@ -56,6 +56,12 @@ struct input {
 	size_t sent;
 };
 
+/* The end of the pipes of an attached client. All of them are -1 if it is not used. */
+struct attached {
+	int input;
+	int targets[STREAM_COUNT];
+};
+
 struct ocre_output {
 	const char *dir;
 	int log;
@@ -63,6 +69,16 @@ struct ocre_output {
 	int messages; /* The end to write to */
 	bool do_not_wait;
 	struct input inputs[INPUT_COUNT];
+
+	struct attached clients[OCRE_OUTPUT_CLIENTS];
+
+	/* Our end of the pseudo-terminal that is the input of the container, and what it did not receive yet. It is
+	 * also possible to read from it, to get what the user should see while typing.
+	 */
+	int terminal;
+	char typed[CHUNK_SIZE];
+	size_t typed_len;
+	size_t typed_sent;
 };
 
 static char *log_path(const char *dir, const char *name)
@@ -188,6 +204,90 @@ static bool send_to_target(const struct ocre_output *output, struct input *input
 	return true;
 }
 
+static void detach(struct attached *client)
+{
+	close_fd(&client->input);
+
+	for (int i = 0; i < STREAM_COUNT; i++) {
+		close_fd(&client->targets[i]);
+	}
+}
+
+/* A client that is too slow misses this. It has the size of a pipe to catch up. */
+static void send_to_clients(struct ocre_output *output, int stream, const char *data, size_t len)
+{
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS; i++) {
+		struct attached *client = &output->clients[i];
+
+		if (client->targets[stream] >= 0 && write(client->targets[stream], data, len) < 0 && errno != EAGAIN &&
+		    errno != EINTR) {
+			detach(client);
+		}
+	}
+}
+
+/* Read what one of the clients has typed */
+static void read_typed(struct ocre_output *output)
+{
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS && output->typed_sent == output->typed_len; i++) {
+		struct attached *client = &output->clients[i];
+
+		if (client->input < 0) {
+			continue;
+		}
+
+		ssize_t len = read(client->input, output->typed, sizeof(output->typed));
+		if (len > 0) {
+			/* If the container has no input, forget it */
+
+			output->typed_len = output->terminal >= 0 ? len : 0;
+			output->typed_sent = 0;
+		} else if (len == 0 || (errno != EAGAIN && errno != EINTR)) {
+			/* It can still be interested in the output */
+
+			close_fd(&client->input);
+		}
+	}
+}
+
+/* Show what is typed to the clients. The terminal does this at the same time as the container gets it. */
+static void send_echo(struct ocre_output *output)
+{
+	char echo[CHUNK_SIZE];
+
+	if (output->terminal < 0) {
+		return;
+	}
+
+	ssize_t len = read(output->terminal, echo, sizeof(echo));
+	if (len > 0) {
+		send_to_clients(output, 0, echo, len);
+	} else if (len == 0 || (errno != EAGAIN && errno != EINTR)) {
+		/* The container has closed it */
+
+		close_fd(&output->terminal);
+		output->typed_len = 0;
+		output->typed_sent = 0;
+	}
+}
+
+static void process_terminal(struct ocre_output *output)
+{
+	read_typed(output);
+
+	if (output->terminal < 0) {
+		return;
+	}
+
+	if (output->typed_sent < output->typed_len) {
+		ssize_t written = write(output->terminal, output->typed + output->typed_sent,
+					output->typed_len - output->typed_sent);
+		output->typed_sent += written > 0 ? written : 0;
+	}
+
+	send_echo(output);
+}
+
 static void process_input(struct ocre_output *output, int i)
 {
 	struct input *input = &output->inputs[i];
@@ -211,6 +311,13 @@ static void process_input(struct ocre_output *output, int i)
 
 		write_log(output, i, input->data, len);
 
+		if (i != MESSAGES) {
+			/* This can be the answer to what was typed, so that goes first */
+
+			send_echo(output);
+			send_to_clients(output, i, input->data, len);
+		}
+
 		if (input->target >= 0) {
 			input->len = len;
 		}
@@ -218,7 +325,7 @@ static void process_input(struct ocre_output *output, int i)
 }
 
 /* Create a pseudo-terminal. Like in a pipe, the first is the end to be read. */
-static int open_terminal(int ends[2])
+static int open_terminal(int ends[2], bool raw)
 {
 	char name[64];
 	struct termios attributes;
@@ -237,13 +344,19 @@ static int open_terminal(int ends[2])
 		goto error;
 	}
 
-	/* Do not change what the container writes. The actual terminal does it. */
-
 	if (tcgetattr(ends[1], &attributes)) {
 		goto error_end;
 	}
 
-	cfmakeraw(&attributes);
+	if (raw) {
+		/* Do not change what the container writes. The actual terminal does it. */
+
+		cfmakeraw(&attributes);
+	} else {
+		/* To delete a whole character, and not only its last byte */
+
+		attributes.c_iflag |= IUTF8;
+	}
 
 	if (tcsetattr(ends[1], TCSANOW, &attributes)) {
 		goto error_end;
@@ -267,7 +380,7 @@ static int open_ends(int target, int ends[2])
 
 	/* The output is delayed without a terminal, but it is better than nothing */
 
-	if (terminal && !open_terminal(ends)) {
+	if (terminal && !open_terminal(ends, true)) {
 		return 0;
 	}
 
@@ -288,6 +401,11 @@ struct ocre_output *ocre_output_open(const char *dir)
 	output->dir = dir;
 	output->log = -1;
 	output->messages = ends[1];
+	output->terminal = -1;
+
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS; i++) {
+		output->clients[i] = (struct attached){-1, {-1, -1}};
+	}
 
 	for (int i = 0; i < INPUT_COUNT; i++) {
 		output->inputs[i].fd = i == MESSAGES ? ends[0] : -1;
@@ -362,6 +480,66 @@ error:
 	return -1;
 }
 
+int ocre_output_start_input(struct ocre_output *output)
+{
+	int ends[2];
+
+	close_fd(&output->terminal);
+	output->typed_len = 0;
+	output->typed_sent = 0;
+
+	if (open_terminal(ends, false) || fcntl(ends[0], F_SETFL, O_RDWR | O_NONBLOCK)) {
+		perror("Failed to prepare the input of the container");
+		return -1;
+	}
+
+	output->terminal = ends[0];
+
+	return ends[1];
+}
+
+/* The client has closed its end, but we only notice this when there is something to write */
+static bool is_gone(int fd)
+{
+	struct pollfd pfd = {.fd = fd};
+
+	return poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLERR | POLLHUP));
+}
+
+int ocre_output_attach(struct ocre_output *output, const int fds[3])
+{
+	struct attached *client = NULL;
+
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS && !client; i++) {
+		if (output->clients[i].targets[0] >= 0 && is_gone(output->clients[i].targets[0])) {
+			detach(&output->clients[i]);
+		}
+
+		if (output->clients[i].targets[0] < 0) {
+			client = &output->clients[i];
+		}
+	}
+
+	if (!client) {
+		fprintf(stderr, "Too many clients are attached to the container\n");
+		return -1;
+	}
+
+	client->input = fcntl(fds[0], F_DUPFD_CLOEXEC, 0);
+	client->targets[0] = fcntl(fds[1], F_DUPFD_CLOEXEC, 0);
+	client->targets[1] = fcntl(fds[2], F_DUPFD_CLOEXEC, 0);
+
+	if (client->input < 0 || client->targets[0] < 0 || client->targets[1] < 0 ||
+	    fcntl(client->input, F_SETFL, O_NONBLOCK) || fcntl(client->targets[0], F_SETFL, O_WRONLY | O_NONBLOCK) ||
+	    fcntl(client->targets[1], F_SETFL, O_WRONLY | O_NONBLOCK)) {
+		perror("Failed to attach a client");
+		detach(client);
+		return -1;
+	}
+
+	return 0;
+}
+
 void ocre_output_do_not_wait(struct ocre_output *output)
 {
 	output->do_not_wait = true;
@@ -383,6 +561,15 @@ void ocre_output_get_pfds(const struct ocre_output *output, struct pollfd pfds[O
 			pfds[i] = (struct pollfd){.fd = input->fd, .events = POLLIN};
 		}
 	}
+
+	const bool typed = output->typed_sent < output->typed_len;
+
+	pfds[INPUT_COUNT] = (struct pollfd){.fd = output->terminal, .events = typed ? POLLIN | POLLOUT : POLLIN};
+
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS; i++) {
+		pfds[INPUT_COUNT + 1 + i] =
+			(struct pollfd){.fd = typed ? -1 : output->clients[i].input, .events = POLLIN};
+	}
 }
 
 void ocre_output_process(struct ocre_output *output)
@@ -390,6 +577,8 @@ void ocre_output_process(struct ocre_output *output)
 	for (int i = 0; i < INPUT_COUNT; i++) {
 		process_input(output, i);
 	}
+
+	process_terminal(output);
 }
 
 void ocre_output_close(struct ocre_output *output)
@@ -398,6 +587,11 @@ void ocre_output_close(struct ocre_output *output)
 		end_input(&output->inputs[i]);
 	}
 
+	for (int i = 0; i < OCRE_OUTPUT_CLIENTS; i++) {
+		detach(&output->clients[i]);
+	}
+
+	close_fd(&output->terminal);
 	close_fd(&output->messages);
 	close_fd(&output->log);
 	free(output);

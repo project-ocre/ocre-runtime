@@ -55,7 +55,8 @@ static int run_args(const char *const *args)
 	opterr = 0;
 
 	capture_start();
-	int result = ocre_shell(fake_context, &(struct ocre_shell_io){STDOUT_FILENO, STDERR_FILENO}, argc, argv);
+	int result = ocre_shell(fake_context, &(struct ocre_shell_io){STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}, argc,
+				argv);
 	capture_stop();
 
 	return result;
@@ -339,7 +340,8 @@ static void test_container_commands_report_failure(void)
 
 static void test_container_commands_wrong_arguments(void)
 {
-	static const char *const commands[] = {"start", "kill", "rm", "stop", "pause", "unpause", "wait", "logs"};
+	static const char *const commands[] = {"start",	  "kill", "rm",	  "stop",  "pause",
+					       "unpause", "wait", "logs", "attach"};
 
 	/* This status is not enough for all of them, but they have to fail before */
 
@@ -674,6 +676,46 @@ static void test_logs(void)
 	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
 }
 
+static void test_attach(void)
+{
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+
+	ASSERT_ACCEPTED("attach c", "attach(c fds=0,1,2 keys=-) ");
+	ASSERT_ACCEPTED("container attach --detach-keys ctrl-p,ctrl-q c", "attach(c fds=0,1,2 keys=ctrl-p,ctrl-q) ");
+	ASSERT_REFUSED("attach --detach-keys c");
+	ASSERT_REFUSED("attach -x c");
+	ASSERT_REFUSED("attach c d");
+
+	/* The user has left */
+
+	fake.result = 1;
+	ASSERT_ACCEPTED("attach c", "attach(c fds=0,1,2 keys=-) ");
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "still running"));
+
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("attach c"));
+	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
+
+	fake.result = 0;
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_STOPPED;
+	ASSERT_REFUSED("attach c");
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+
+	/* There is no keyboard, for example with MCUmgr */
+
+	const struct ocre_shell_io io = {.in = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+
+	fake.calls[0] = '\0';
+	optind = 0;
+	capture_start();
+	int rc = ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "attach", "c", NULL});
+	capture_stop();
+
+	TEST_ASSERT_NOT_EQUAL(0, rc);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "not possible to attach"));
+}
+
 /* On Zephyr there can be several shells, and each command has to answer in its own one */
 static void test_separate_shells(void)
 {
@@ -696,6 +738,7 @@ static void test_separate_shells(void)
 		char *argv[4] = {"ocre"};
 		int argc = 1;
 		const struct ocre_shell_io io = {
+			.in = -1,
 			.out = open(tmp_path("out"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 			.err = open(tmp_path("err"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 		};
@@ -733,7 +776,7 @@ static void test_separate_shells(void)
 
 	/* Also the commands that only pass the file descriptors on */
 
-	const struct ocre_shell_io io = {.out = 7, .err = 8};
+	const struct ocre_shell_io io = {.in = -1, .out = 7, .err = 8};
 	fake.calls[0] = '\0';
 	optind = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "logs", "c", NULL}));
@@ -774,6 +817,7 @@ int main(void)
 	RUN_TEST(test_image_pull_errors);
 	RUN_TEST(test_image_without_memory);
 	RUN_TEST(test_logs);
+	RUN_TEST(test_attach);
 	RUN_TEST(test_separate_shells);
 	return UNITY_END();
 }

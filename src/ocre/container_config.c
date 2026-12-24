@@ -19,6 +19,7 @@
 #define RUNTIME	    "runtime"
 #define DETACHED    "detached"
 #define AUTO_REMOVE "auto_remove"
+#define INTERACTIVE "interactive"
 #define RESTART	    "restart"
 #define ARGUMENT    "arg"
 #define ENVIRONMENT "env"
@@ -58,6 +59,7 @@ static size_t put_all(char *data, const struct ocre_container_config *config)
 	len = put(data, len, RUNTIME, config->runtime);
 	len = put(data, len, DETACHED, config->detached ? "1" : NULL);
 	len = put(data, len, AUTO_REMOVE, config->auto_remove ? "1" : NULL);
+	len = put(data, len, INTERACTIVE, config->interactive ? "1" : NULL);
 	len = put(data, len, RESTART, config->restart);
 	len = put_array(data, len, ARGUMENT, config->argv);
 	len = put_array(data, len, ENVIRONMENT, config->envp);
@@ -143,6 +145,8 @@ static int get(struct ocre_container_config *config, const char *setting)
 		return get_bool(&config->detached, value);
 	} else if (IS(AUTO_REMOVE)) {
 		return get_bool(&config->auto_remove, value);
+	} else if (IS(INTERACTIVE)) {
+		return get_bool(&config->interactive, value);
 	} else if (IS(RESTART)) {
 		return get_string(&config->restart, value);
 	} else if (IS(ARGUMENT)) {

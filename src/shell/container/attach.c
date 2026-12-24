@@ -1,0 +1,86 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <getopt.h>
+#include <unistd.h>
+
+#include <ocre/ocre.h>
+
+#include "../command.h"
+
+/* It cannot be a valid character */
+#define OPTION_DETACH_KEYS 256
+
+static const struct option long_options[] = {
+	{"detach-keys", required_argument, NULL, OPTION_DETACH_KEYS},
+	{NULL, 0, NULL, 0},
+};
+
+static int usage(const struct ocre_shell_session *session)
+{
+	ocre_shell_message(session, "Usage: %s container attach [options] CONTAINER\n", session->name);
+	ocre_shell_message(session, "\nConnects to a container that is running.\n");
+	ocre_shell_message(session, "\nOptions:\n");
+	ocre_shell_message(session, "  --detach-keys KEYS       Keys to leave the container running, separated by\n");
+	ocre_shell_message(session, "                           commas. The default is ctrl-x,d\n");
+	return -1;
+}
+
+int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, int argc, char **argv)
+{
+	int opt;
+	const char *keys = NULL;
+
+	while ((opt = getopt_long(argc, argv, "+", long_options, NULL)) != -1) {
+		if (opt != OPTION_DETACH_KEYS) {
+			ocre_shell_message(session, "Invalid option '%s'\n", argv[optind - 1]);
+			return usage(session);
+		}
+
+		keys = optarg;
+	}
+
+	if (argc - optind != 1) {
+		ocre_shell_message(session, "'%s container attach' requires exactly one argument\n\n", session->name);
+		return usage(session);
+	}
+
+	const char *id = argv[optind];
+
+	if (session->io->in < 0) {
+		ocre_shell_message(session, "It is not possible to attach to a container from here\n");
+		return -1;
+	}
+
+	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
+	if (!container) {
+		ocre_shell_message(session, "Failed to get container '%s'\n", id);
+		return -1;
+	}
+
+	if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
+		ocre_shell_message(session, "Container '%s' is not running\n", id);
+		return -1;
+	}
+
+	if (isatty(session->io->in)) {
+		ocre_shell_message(session, "Attached to '%s'. To leave it running, type %s. Ctrl-C kills it.\n", id,
+				   keys ? keys : "Ctrl-X, then D");
+	}
+
+	int rc = ocre_container_attach(container, session->io->in, session->io->out, session->io->err, keys);
+	if (rc < 0) {
+		ocre_shell_message(session, "Failed to attach to container '%s'\n", id);
+		return -1;
+	}
+
+	if (rc > 0) {
+		ocre_shell_message(session, "\nContainer '%s' is still running\n", id);
+	}
+
+	return 0;
+}
