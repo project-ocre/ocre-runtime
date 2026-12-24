@@ -144,7 +144,8 @@ static void join(char *out, const char **strings)
 
 static void *create(const struct ocre_runtime_vtable *runtime, const char *container_id, const char *img_path,
 		    const char *workdir, const char **capabilities, const char **argv, const char **envp,
-		    const char **mounts, int stdin_fd, int stdout_fd, int stderr_fd)
+		    const char **mounts, void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd,
+		    int stderr_fd)
 {
 	pthread_mutex_lock(&fake.mutex);
 
@@ -164,6 +165,8 @@ static void *create(const struct ocre_runtime_vtable *runtime, const char *conta
 	join(container->mounts, mounts);
 	container->argv = argv;
 	container->envp = envp;
+	container->shared_heap = shared_heap;
+	container->shared_heap_size = shared_heap_size;
 	container->fds[0] = stdin_fd;
 	container->fds[1] = stdout_fd;
 	container->fds[2] = stderr_fd;
@@ -174,23 +177,23 @@ static void *create(const struct ocre_runtime_vtable *runtime, const char *conta
 }
 
 static void *fake_create(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
-			 const char **argv, const char **envp, const char **mounts, int stdin_fd, int stdout_fd,
-			 int stderr_fd)
+			 const char **argv, const char **envp, const char **mounts, void *shared_heap,
+			 size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	if (fake.init_count != fake.deinit_count + 1) {
 		misuse("create() was called without init()");
 	}
 
-	return create(&wamr_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts, stdin_fd,
-		      stdout_fd, stderr_fd);
+	return create(&wamr_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts, shared_heap,
+		      shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 }
 
 static void *fake_minimal_create(const char *container_id, const char *img_path, const char *workdir,
 				 const char **capabilities, const char **argv, const char **envp, const char **mounts,
-				 int stdin_fd, int stdout_fd, int stderr_fd)
+				 void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
-	return create(&fake_minimal_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts, stdin_fd,
-		      stdout_fd, stderr_fd);
+	return create(&fake_minimal_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts,
+		      shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 }
 
 static int fake_destroy(void *runtime_context)

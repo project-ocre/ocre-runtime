@@ -65,7 +65,7 @@ On Arm boards, AOT images also need changes in the memory protection unit and th
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL` | Yes | Allocate the shared memory in RAM |
+| `CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL` | Yes | Allocate the shared memory in RAM, for each context with a container that needs it |
 | `CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL` | No | Use an existing address, such as the registers of a device |
 | `CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS` | 0 | The address, for `BUF_PHYSICAL` |
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |

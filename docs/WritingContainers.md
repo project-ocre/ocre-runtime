@@ -143,7 +143,7 @@ Only IPv4 addresses are allowed. With an IPv6 address, `bind()` and `connect()` 
 
 ## Shared heap
 
-With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same process. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr (64 KB by default) and 128 KB on Linux. So it starts at the address `4 GB - size`.
+With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr (64 KB by default) and 128 KB on Linux. So it starts at the address `4 GB - size`.
 
 There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize.
 

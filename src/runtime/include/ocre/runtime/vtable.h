@@ -72,6 +72,9 @@ struct ocre_runtime_vtable {
 	 * @param envp A NULL-terminated array of environment variables to be passed to the
 	 * container
 	 * @param mounts Mount points for the runtime instance
+	 * @param shared_heap Memory that the containers with the ocre:shared_heap capability in the same context have
+	 * in common. It is valid until the instance is destroyed. NULL if the instance does not have this capability.
+	 * @param shared_heap_size Size of shared_heap in bytes, or 0 if it is NULL
 	 * @param stdin_fd The file descriptor to use for stdin. Should be valid and open
 	 * @param stdout_fd The file descriptor to use for stdout. Should be valid and open
 	 * @param stderr_fd The file descriptor to use for stderr. Should be valid and open
@@ -79,8 +82,8 @@ struct ocre_runtime_vtable {
 	 * @return Pointer to the runtime context on success, NULL on failure
 	 */
 	void *(*create)(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
-			const char **argv, const char **envp, const char **mounts, int stdin_fd, int stdout_fd,
-			int stderr_fd);
+			const char **argv, const char **envp, const char **mounts, void *shared_heap,
+			size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd);
 
 	/**
 	 * @brief Destroy a runtime instance

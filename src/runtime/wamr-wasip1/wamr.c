@@ -32,9 +32,18 @@
 
 LOG_MODULE_REGISTER(wamr_runtime, CONFIG_OCRE_LOG_LEVEL);
 
-static wasm_shared_heap_t _shared_heap = NULL;
+#ifdef CONFIG_OCRE_SHARED_HEAP
+/* WAMR can only destroy a shared heap when it is deinitialized. So keep them, for when the memory is used again. */
+struct shared_heap {
+	void *buffer;
+	size_t size;
+	wasm_shared_heap_t heap;
+	struct shared_heap *next;
+};
 
-static void *shared_heap_buf = NULL;
+static struct shared_heap *shared_heaps = NULL;
+static sem_t shared_heaps_sem; /* Used as a mutex, because these are scarce on Zephyr */
+#endif
 
 struct wamr_context {
 	char *buffer;
@@ -46,7 +55,9 @@ struct wamr_context {
 	char **argv;
 	char **envp;
 	bool uses_ocre_api;
-	bool uses_shared_heap;
+#ifdef CONFIG_OCRE_SHARED_HEAP
+	wasm_shared_heap_t shared_heap; /* NULL if it does not have this capability */
+#endif
 	char **dir_map_list;
 	size_t dir_map_list_len;
 	bool killed; /* Protected by the semaphore */
@@ -111,12 +122,14 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 		wasm_runtime_set_custom_data(module_inst, mod);
 	}
 
-	if (context->uses_shared_heap) {
-		if (!wasm_runtime_attach_shared_heap(module_inst, _shared_heap)) {
+#ifdef CONFIG_OCRE_SHARED_HEAP
+	if (context->shared_heap) {
+		if (!wasm_runtime_attach_shared_heap(module_inst, context->shared_heap)) {
 			LOG_ERR("Failed to attach shared heap");
 		}
 		LOG_INF("Shared heap capability enabled");
 	}
+#endif
 
 	/* Clear any previous exceptions */
 
@@ -281,21 +294,60 @@ static bool full_init(RuntimeInitArgs *init_args)
 }
 #endif
 
+#ifdef CONFIG_OCRE_SHARED_HEAP
+static wasm_shared_heap_t get_shared_heap(void *buffer, size_t size)
+{
+	struct shared_heap *shared_heap;
+
+	while (sem_wait(&shared_heaps_sem)) {
+		if (errno != EINTR) {
+			LOG_ERR("Failed to wait for semaphore: errno=%d", errno);
+			return NULL;
+		}
+	}
+
+	for (shared_heap = shared_heaps; shared_heap; shared_heap = shared_heap->next) {
+		if (shared_heap->buffer == buffer && shared_heap->size == size) {
+			goto finish;
+		}
+	}
+
+	shared_heap = malloc(sizeof(struct shared_heap));
+	if (!shared_heap) {
+		goto finish;
+	}
+
+	SharedHeapInitArgs init_args = {
+		.pre_allocated_addr = buffer,
+		.size = size,
+	};
+
+	shared_heap->buffer = buffer;
+	shared_heap->size = size;
+	shared_heap->heap = wasm_runtime_create_shared_heap(&init_args);
+	if (!shared_heap->heap) {
+		free(shared_heap);
+		shared_heap = NULL;
+		goto finish;
+	}
+
+	shared_heap->next = shared_heaps;
+	shared_heaps = shared_heap;
+
+finish:
+	sem_post(&shared_heaps_sem);
+
+	if (!shared_heap) {
+		LOG_ERR("Failed to create shared heap");
+		return NULL;
+	}
+
+	return shared_heap->heap;
+}
+#endif
+
 static int runtime_init(void)
 {
-#if defined(CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL)
-
-	/* Allocate memory for the shared heap */
-
-	shared_heap_buf = ocre_platform_malloc(CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
-	if (!shared_heap_buf) {
-		LOG_ERR("Failed to allocate memory for the shared heap of size %zu",
-			(size_t)CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
-		return -1;
-	}
-#elif defined(CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL)
-	shared_heap_buf = CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS;
-#endif
 	RuntimeInitArgs init_args;
 	memset(&init_args, 0, sizeof(RuntimeInitArgs));
 	init_args.mem_alloc_type = Alloc_With_Allocator;
@@ -308,29 +360,22 @@ static int runtime_init(void)
 
 	if (!full_init(&init_args)) {
 		LOG_ERR("Failed to initialize the WAMR runtime");
-		goto error_sh_heap_buf;
+		return -1;
 	}
 
 	wasm_runtime_set_log_level(CONFIG_OCRE_WAMR_LOG_LEVEL);
-
-#ifdef CONFIG_OCRE_SHARED_HEAP
-	SharedHeapInitArgs heap_init_args;
-	memset(&heap_init_args, 0, sizeof(heap_init_args));
-	heap_init_args.pre_allocated_addr = shared_heap_buf;
-	heap_init_args.size = CONFIG_OCRE_SHARED_HEAP_BUF_SIZE;
-
-	_shared_heap = wasm_runtime_create_shared_heap(&heap_init_args);
-
-	if (!_shared_heap) {
-		LOG_ERR("Failed to create shared heap");
-		goto error_runtime;
-	}
-#endif
 
 	if (!wasm_runtime_register_natives("env", ocre_api_table, ocre_api_table_size)) {
 		LOG_ERR("Failed to register the API's");
 		goto error_runtime;
 	}
+
+#ifdef CONFIG_OCRE_SHARED_HEAP
+	if (sem_init(&shared_heaps_sem, 0, 1)) {
+		LOG_ERR("Failed to initialize semaphore: errno=%d", errno);
+		goto error_runtime;
+	}
+#endif
 
 	ocre_common_init();
 	ocre_timer_init();
@@ -342,12 +387,6 @@ static int runtime_init(void)
 error_runtime:
 	wasm_runtime_destroy();
 
-error_sh_heap_buf:
-#if defined(CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL)
-	ocre_platform_free(shared_heap_buf);
-	shared_heap_buf = NULL;
-#endif
-
 	return -1;
 }
 
@@ -357,8 +396,15 @@ static int runtime_deinit(void)
 
 	wasm_runtime_destroy();
 
-#ifdef CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL
-	ocre_platform_free(shared_heap_buf);
+#ifdef CONFIG_OCRE_SHARED_HEAP
+	while (shared_heaps) {
+		struct shared_heap *next = shared_heaps->next;
+
+		free(shared_heaps);
+		shared_heaps = next;
+	}
+
+	sem_destroy(&shared_heaps_sem);
 #endif
 
 	return 0;
@@ -366,7 +412,7 @@ static int runtime_deinit(void)
 
 static void *instance_create(const char *container_id, const char *img_path, const char *workdir,
 			     const char **capabilities, const char **argv, const char **envp, const char **mounts,
-			     int stdin_fd, int stdout_fd, int stderr_fd)
+			     void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	struct wamr_context *context = NULL;
 	char **new_dir_map_list = NULL;
@@ -460,7 +506,14 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	for (const char **cap = capabilities; cap && *cap; cap++) {
 		if (!strcmp(*cap, "ocre:shared_heap")) {
-			context->uses_shared_heap = true;
+#ifdef CONFIG_OCRE_SHARED_HEAP
+			context->shared_heap = get_shared_heap(shared_heap, shared_heap_size);
+			if (!context->shared_heap) {
+				goto error;
+			}
+#else
+			LOG_ERR("The shared heap is not enabled");
+#endif
 		} else if (!strcmp(*cap, "ocre:api")) {
 			context->uses_ocre_api = true;
 		}

@@ -742,6 +742,53 @@ static void test_remove_loaded_container(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/b"));
 }
 
+/* Create a container with the ocre:shared_heap capability, and return the memory that the runtime gets */
+static void *create_with_shared_heap(struct ocre_context *in)
+{
+	const char *capabilities[] = {"ocre:shared_heap", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+
+	TEST_ASSERT_NOT_NULL(
+		ocre_context_create_container(in, "image.wasm", NULL, NULL, true, false, &args, -1, -1, -1));
+
+	return fake_last()->shared_heap;
+}
+
+static void test_shared_heap(void)
+{
+	create_container("none");
+	TEST_ASSERT_NULL(fake_last()->shared_heap);
+	TEST_ASSERT_EQUAL(0, fake_last()->shared_heap_size);
+
+	unsigned char *shared_heap = create_with_shared_heap(context);
+
+	TEST_ASSERT_NOT_NULL(shared_heap);
+	TEST_ASSERT_GREATER_THAN(0, fake_last()->shared_heap_size);
+	TEST_ASSERT_EACH_EQUAL_UINT8(0, shared_heap, fake_last()->shared_heap_size);
+
+	/* The containers in the same context have the same memory, and it keeps the content */
+
+	shared_heap[0] = 1;
+	TEST_ASSERT_EQUAL_PTR(shared_heap, create_with_shared_heap(context));
+	TEST_ASSERT_EQUAL_UINT8(1, shared_heap[0]);
+}
+
+static void test_shared_heap_of_each_context(void)
+{
+	tmp_mkdir("other");
+	struct ocre_context *other = ocre_create_context(tmp_path("other"));
+	TEST_ASSERT_NOT_NULL(other);
+
+	unsigned char *shared_heap = create_with_shared_heap(context);
+	unsigned char *other_shared_heap = create_with_shared_heap(other);
+
+	TEST_ASSERT_NOT_NULL(shared_heap);
+	TEST_ASSERT_NOT_NULL(other_shared_heap);
+	TEST_ASSERT_TRUE(shared_heap != other_shared_heap);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -775,5 +822,7 @@ int main(void)
 	RUN_TEST(test_load_and_close);
 	RUN_TEST(test_load_failure_keeps_files);
 	RUN_TEST(test_remove_loaded_container);
+	RUN_TEST(test_shared_heap);
+	RUN_TEST(test_shared_heap_of_each_context);
 	return UNITY_END();
 }

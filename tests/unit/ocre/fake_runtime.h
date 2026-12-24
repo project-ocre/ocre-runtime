@@ -35,6 +35,8 @@ struct fake_container {
 	const char **envp;
 	char mounts[FAKE_STRING];	/**< All the mounts, separated by spaces */
 	char capabilities[FAKE_STRING]; /**< All the capabilities, separated by spaces */
+	void *shared_heap;
+	size_t shared_heap_size;
 	int fds[3];
 
 	/* Number of calls */
