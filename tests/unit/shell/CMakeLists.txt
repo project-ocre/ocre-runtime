@@ -9,6 +9,7 @@ ocre_add_unit_test(shell
         fake_ocre.c
     LIBRARIES
         OcreShell
+        OcrePlatform
         OcreRuntime
         OcreCommon
 )
