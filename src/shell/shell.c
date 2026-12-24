@@ -18,6 +18,7 @@
 #include "image/ls.h"
 #include "image/pull.h"
 #include "container.h"
+#include "container/attach.h"
 #include "container/kill.h"
 #include "container/logs.h"
 #include "container/pause.h"
@@ -53,6 +54,7 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 	ocre_shell_message(session, "  container Container management commands\n");
 
 	ocre_shell_message(session, "\nShortcut Commands:\n");
+	ocre_shell_message(session, "  attach    container attach\n");
 	ocre_shell_message(session, "  logs      container logs\n");
 	ocre_shell_message(session, "  ps        container ps\n");
 	ocre_shell_message(session, "  create    container create\n");
@@ -82,6 +84,7 @@ static const struct ocre_command commands[] = {
 	{"run", ocre_shell_cmd_container_create_run},
 	{"start", ocre_shell_cmd_container_start},
 	{"stop", ocre_shell_cmd_container_stop},
+	{"attach", ocre_shell_cmd_container_attach},
 	{"kill", ocre_shell_cmd_container_kill},
 	{"wait", ocre_shell_cmd_container_wait},
 	{"pause", ocre_shell_cmd_container_pause},

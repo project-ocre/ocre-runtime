@@ -155,6 +155,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		.runtime = request->runtime,
 		.detached = request->detached,
 		.auto_remove = request->auto_remove,
+		.interactive = request->interactive,
 		.restart = request->restart,
 		.argv = request->argv,
 		.envp = request->envp,

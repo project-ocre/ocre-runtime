@@ -30,8 +30,11 @@
 #define OCRE_OUTPUT_LOG_ONLY (-1)
 #define OCRE_OUTPUT_IGNORED  (-2) /**< The stream does not use a pipe at all */
 
-/** How many file descriptors to wait for */
-#define OCRE_OUTPUT_PFDS     3
+/** How many clients can be attached at the same time */
+#define OCRE_OUTPUT_CLIENTS  16
+
+/** How many file descriptors to wait for: the outputs, the messages, the input, and the input of each client */
+#define OCRE_OUTPUT_PFDS     (4 + OCRE_OUTPUT_CLIENTS)
 
 struct ocre_output;
 
@@ -64,6 +67,29 @@ void ocre_output_reset(struct ocre_output *output);
  * @return 0 on success
  */
 int ocre_output_start(struct ocre_output *output, const int targets[2], int ends[2]);
+
+/**
+ * @brief Create an input for the container, which gets what the attached clients write
+ *
+ * It is a pseudo-terminal, so it is possible to edit a line before it is sent. The attached clients also see what is
+ * typed, but it is not in the log. It exists until all the copies of its end are closed.
+ *
+ * @return The end for the container, to be closed by the caller. -1 on failure.
+ */
+int ocre_output_start_input(struct ocre_output *output);
+
+/**
+ * @brief Attach a client
+ *
+ * From now on, it gets a copy of the output, but the container never waits for it. It is detached when it closes its
+ * ends, or in ocre_output_close().
+ *
+ * @param fds Where to read its input from, and where to write stdout and stderr to. These have to be pipes or sockets,
+ * and are duplicated.
+ *
+ * @return 0 on success
+ */
+int ocre_output_attach(struct ocre_output *output, const int fds[3]);
 
 /**
  * @brief Do not wait for the targets anymore

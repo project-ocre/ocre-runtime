@@ -12,6 +12,8 @@ add_library(OcreClient)
 
 target_sources(OcreClient
     PRIVATE
+    ../../../ocre/util/detach_keys.c
+    attach.c
     client.c
     socket.c
 )

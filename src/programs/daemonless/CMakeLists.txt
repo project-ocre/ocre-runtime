@@ -10,7 +10,9 @@ project (ocre_daemonless LANGUAGES C)
 # Implementation of the Ocre Library API without a daemon. Do not mix with OcreCore.
 add_library(OcreDaemonless
     connection.c
+    ../daemon/client/attach.c
     ../daemon/client/client.c
+    ../../ocre/util/detach_keys.c
 )
 
 target_link_libraries(OcreDaemonless PUBLIC OcreContainerProcess OcreOutput)

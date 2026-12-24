@@ -27,7 +27,7 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		return -1;
 	}
 
-	const struct ocre_shell_io io = {.out = fd, .err = fd};
+	const struct ocre_shell_io io = {.in = -1, .out = fd, .err = fd};
 
 	/* The shell only does this for the commands that run in its own thread, and the ones from MCUmgr do not */
 

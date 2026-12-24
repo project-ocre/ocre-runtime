@@ -123,6 +123,12 @@ struct ocre_container_args {
 	 * container is not created.
 	 */
 	const char *restart;
+
+	/** @brief Keep the input of a detached container open, for ocre_container_attach()
+	 *
+	 * Otherwise, a detached container has no input. If it is not detached, this is ignored.
+	 */
+	bool interactive;
 };
 
 /**

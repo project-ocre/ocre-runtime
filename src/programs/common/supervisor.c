@@ -111,6 +111,7 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 	int ret = -1;
 	int targets[2] = {OCRE_OUTPUT_LOG_ONLY, OCRE_OUTPUT_LOG_ONLY};
 	int ends[2] = {-1, -1};
+	int input_fd = -1;
 	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
 	struct process_params params = {
 		.workdir = workdir,
@@ -132,6 +133,13 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 
 	if (fds && (!config.detached || explicit_stdio[STDIN_FILENO])) {
 		params.stdio[STDIN_FILENO] = fds[STDIN_FILENO];
+	} else if (config.interactive) {
+		input_fd = ocre_output_start_input(output);
+		if (input_fd < 0) {
+			goto finish;
+		}
+
+		params.stdio[STDIN_FILENO] = input_fd;
 	}
 
 	for (int i = 0; fds && i < 2; i++) {
@@ -182,6 +190,10 @@ finish:
 		/* Nobody has the other ends, so this closes ours */
 
 		ocre_output_process(output);
+	}
+
+	if (input_fd >= 0) {
+		close(input_fd);
 	}
 
 	if (null_fd >= 0) {
@@ -380,6 +392,25 @@ static int32_t handle_kill(void)
 	return 0;
 }
 
+/* The result is 1 if the container has an input */
+static void handle_attach(struct client *client)
+{
+	int32_t result = -1;
+
+	if (client->fd_count != OCRE_IPC_STDIO_COUNT) {
+		ocred_server_respond_result(client, client->command, OCRE_IPC_ERROR_MALFORMED, 0);
+		return;
+	}
+
+	/* It could also be about to start again */
+
+	if ((running || restart_time != NEVER) && !ocre_output_attach(output, client->fds)) {
+		result = config.detached && config.interactive;
+	}
+
+	ocred_server_respond_result(client, client->command, OCRE_IPC_OK, result);
+}
+
 static int32_t handle_remove(void)
 {
 	if (running) {
@@ -412,6 +443,9 @@ static void handle_request(struct client *client, const struct ocre_ipc_request 
 			return;
 		case OCRE_IPC_CONTAINER_WAIT:
 			handle_wait(client);
+			return;
+		case OCRE_IPC_CONTAINER_ATTACH:
+			handle_attach(client);
 			return;
 		case OCRE_IPC_GET_CONTAINER:
 			break;

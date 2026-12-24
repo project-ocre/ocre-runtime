@@ -78,3 +78,12 @@ ocre_add_unit_test(log_buffer
 target_include_directories(test_log_buffer PRIVATE
     ../../../src/ocre
 )
+
+ocre_add_unit_test(detach_keys
+    SOURCES detach_keys.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_detach_keys PRIVATE
+    ../../../src/ocre
+)

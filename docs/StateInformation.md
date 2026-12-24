@@ -70,6 +70,7 @@ tr '\0' '\n' < config
 | `runtime`     | Runtime engine. If missing, it depends on the image.        | No              |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
+| `interactive` | `1` if the input of a detached container is kept open       | No              |
 | `restart`     | Restart policy, as in the `--restart` option                | No              |
 | `arg`         | Argument                                                    | Yes             |
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |

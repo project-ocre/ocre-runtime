@@ -61,6 +61,7 @@ enum ocre_ipc_command {
 	OCRE_IPC_CONTAINER_STOP = 13,
 	OCRE_IPC_CONTAINER_KILL = 14,
 	OCRE_IPC_CONTAINER_WAIT = 15,
+	OCRE_IPC_CONTAINER_ATTACH = 16,
 };
 
 /** Reasons for which a request could not be served. These are sent to the client in the response. */
@@ -86,6 +87,7 @@ struct ocre_ipc_request {
 	char *runtime;
 	bool detached;
 	bool auto_remove;
+	bool interactive;
 	char *restart;
 	char **argv;
 	char **envp;

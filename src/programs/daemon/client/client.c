@@ -22,6 +22,7 @@
 
 #include "../../common/output.h"
 
+#include "attach.h"
 #include "connection.h"
 
 /*
@@ -243,6 +244,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.runtime = (char *)runtime,
 		.detached = detached,
 		.auto_remove = auto_remove,
+		.interactive = arguments && arguments->interactive,
 		.restart = arguments ? (char *)arguments->restart : NULL,
 		.argv = arguments ? (char **)arguments->argv : NULL,
 		.envp = arguments ? (char **)arguments->envp : NULL,
@@ -570,6 +572,81 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdou
 	free(dir);
 
 	return rc;
+}
+
+static void interrupt(void *arg)
+{
+	ocre_container_kill(arg);
+}
+
+int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
+			  const char *detach_keys)
+{
+	int ret = -1;
+	int pairs[OCRE_IPC_STDIO_COUNT][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+	struct ocre_ipc_response response;
+	struct ocre_attach attach = {
+		.user = {stdin_fd, stdout_fd, stderr_fd},
+		.interrupt = interrupt,
+		.arg = container,
+	};
+
+	if (!container) {
+		return -1;
+	}
+
+	if (ocre_util_detach_keys_parse(&attach.keys, detach_keys)) {
+		fprintf(stderr, "Invalid keys '%s'. They are for example 'ctrl-x,d'\n", detach_keys);
+		return -1;
+	}
+
+	/* The first of each pair is the end to read from */
+
+	if (pipe2(pairs[0], O_CLOEXEC) || pipe2(pairs[1], O_CLOEXEC) || pipe2(pairs[2], O_CLOEXEC)) {
+		perror("pipe2");
+		goto finish;
+	}
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_ATTACH, .id = container->id};
+	const int fds[] = {pairs[0][0], pairs[1][1], pairs[2][1]};
+
+	if (call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
+		goto finish;
+	}
+
+	const int32_t result = response.result;
+	ocre_ipc_response_clear(&response);
+
+	if (result < 0) {
+		fprintf(stderr, "Container '%s' is not running, or too many are attached to it\n", container->id);
+		goto finish;
+	}
+
+	/* The container has its own copies. Without this, we would never know that it closed them. */
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		const int ours = i == 0 ? 1 : 0;
+
+		attach.container[i] = pairs[i][ours];
+		pairs[i][ours] = -1;
+		close(pairs[i][!ours]);
+		pairs[i][!ours] = -1;
+	}
+
+	attach.has_input = result > 0;
+
+	ret = ocre_attach_run(&attach);
+
+finish:
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		for (int j = 0; j < 2; j++) {
+			if (pairs[i][j] >= 0) {
+				close(pairs[i][j]);
+			}
+		}
+	}
+
+	return ret;
 }
 
 int ocre_container_wait(struct ocre_container *container, int *status)

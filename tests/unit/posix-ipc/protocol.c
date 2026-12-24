@@ -174,7 +174,7 @@ void test_request_id_commands(void)
 		OCRE_IPC_GET_CONTAINER,	       OCRE_IPC_REMOVE_CONTAINER,    OCRE_IPC_CONTAINER_START,
 		OCRE_IPC_CONTAINER_GET_STATUS, OCRE_IPC_CONTAINER_GET_IMAGE, OCRE_IPC_CONTAINER_IS_DETACHED,
 		OCRE_IPC_CONTAINER_PAUSE,      OCRE_IPC_CONTAINER_UNPAUSE,   OCRE_IPC_CONTAINER_STOP,
-		OCRE_IPC_CONTAINER_KILL,       OCRE_IPC_CONTAINER_WAIT,
+		OCRE_IPC_CONTAINER_KILL,       OCRE_IPC_CONTAINER_WAIT,	     OCRE_IPC_CONTAINER_ATTACH,
 	};
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
@@ -210,6 +210,7 @@ void test_request_create_minimal(void)
 	TEST_ASSERT_NULL(request.runtime);
 	TEST_ASSERT_FALSE(request.detached);
 	TEST_ASSERT_FALSE(request.auto_remove);
+	TEST_ASSERT_FALSE(request.interactive);
 	TEST_ASSERT_NULL(request.restart);
 	TEST_ASSERT_NULL(request.argv);
 	TEST_ASSERT_NULL(request.envp);
@@ -226,6 +227,7 @@ void test_request_create_full(void)
 		.runtime = "wamr/wasip1",
 		.detached = true,
 		.auto_remove = true,
+		.interactive = true,
 		.restart = "always",
 		.argv = (char *[]){"a", "", "c", "d", "e", "f", "g", "h", "i", "j", NULL},
 		.envp = (char *[]){"A=B", NULL},
@@ -238,6 +240,7 @@ void test_request_create_full(void)
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", request.runtime);
 	TEST_ASSERT_TRUE(request.detached);
 	TEST_ASSERT_TRUE(request.auto_remove);
+	TEST_ASSERT_TRUE(request.interactive);
 	TEST_ASSERT_EQUAL_STRING("always", request.restart);
 	assert_equal_strings(in.argv, request.argv);
 	assert_equal_strings(in.envp, request.envp);

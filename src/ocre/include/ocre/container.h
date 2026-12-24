@@ -252,6 +252,33 @@ int ocre_container_wait(struct ocre_container *container, int *status);
 int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd);
 
 /**
+ * @brief Connect to a container that is already running
+ * @memberof ocre_container
+ *
+ * This writes the new output of the container to the files, and sends the input to the container. It returns when the
+ * container stops, and is not going to start again because of its restart policy. More than one can be connected at the
+ * same time, and all of them get the same output. If one of them is too slow, it misses a part of the output.
+ *
+ * The container only gets the input if it is detached and was created as interactive.
+ *
+ * If the input is a terminal, the container is killed with Ctrl-C, and there are keys to leave without stopping it.
+ *
+ * Note: This is not supported by the Ocre Library itself. It is supported by the daemon and by the daemonless program
+ * on Linux.
+ *
+ * @param container A pointer to the container
+ * @param stdin_fd The file descriptor to read the input from
+ * @param stdout_fd The file descriptor for the standard output of the container
+ * @param stderr_fd The file descriptor for the standard error of the container
+ * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is
+ * NULL.
+ *
+ * @return Zero if the container stopped, 1 if the user left, negative on failure
+ */
+int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
+			  const char *detach_keys);
+
+/**
  * @brief Get detached mode
  * @memberof ocre_container
  *

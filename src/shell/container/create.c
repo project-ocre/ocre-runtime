@@ -37,6 +37,8 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	}
 	ocre_shell_message(session, "\nOptions:\n");
 	ocre_shell_message(session, "  -d                       Creates a detached container\n");
+	ocre_shell_message(session,
+			   "  -i                       Keeps the input of a detached container open, for 'attach'\n");
 	ocre_shell_message(session, "  -n CONTAINER_ID          Specifies a container ID\n");
 	ocre_shell_message(session, "  -r RUNTIME               Specifies the runtime engine to use\n");
 	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
@@ -62,6 +64,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	}
 
 	bool detached = false;
+	bool interactive = false;
 	bool auto_remove = false;
 	const char *restart = NULL;
 	const char *runtime = NULL;
@@ -75,7 +78,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	size_t mounts_count = 0;
 
 	int opt;
-	while ((opt = getopt_long(argc, argv, "+de:k:n:r:v:", long_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+de:ik:n:r:v:", long_options, NULL)) != -1) {
 		switch (opt) {
 			case 'd': {
 				if (detached) {
@@ -85,6 +88,10 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				}
 
 				detached = true;
+				continue;
+			}
+			case 'i': {
+				interactive = true;
 				continue;
 			}
 			case OPTION_RM: {
@@ -273,6 +280,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		.envp = environment,
 		.mounts = mounts,
 		.restart = restart,
+		.interactive = interactive,
 	};
 
 	struct ocre_container *container = ocre_context_create_container(

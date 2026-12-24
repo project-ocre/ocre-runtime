@@ -69,6 +69,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		record(" restart=%s", arguments->restart);
 	}
 
+	if (arguments && arguments->interactive) {
+		record(" interactive");
+	}
+
 	record(") ");
 
 	if (fake.create_fails) {
@@ -167,6 +171,15 @@ int ocre_container_stop(struct ocre_container *container)
 int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
 {
 	record("logs(%s follow=%d fds=%d,%d) ", container->id, follow, stdout_fd, stderr_fd);
+
+	return fake.result;
+}
+
+int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
+			  const char *detach_keys)
+{
+	record("attach(%s fds=%d,%d,%d keys=%s) ", container->id, stdin_fd, stdout_fd, stderr_fd,
+	       detach_keys ? detach_keys : "-");
 
 	return fake.result;
 }

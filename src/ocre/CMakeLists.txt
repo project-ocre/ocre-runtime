@@ -13,6 +13,7 @@ target_sources(OcreCore
     log_buffer.c
     ocre.c
     util/container_directory.c
+    util/detach_keys.c
     util/names.c
     util/rm_rf.c
     util/string_array.c
