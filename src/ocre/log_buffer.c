@@ -103,6 +103,23 @@ void ocre_log_buffer_write(struct ocre_log_buffer *log, int stream, const void *
 	pthread_mutex_unlock(&mutex);
 }
 
+struct ocre_log_position ocre_log_buffer_get_end(struct ocre_log_buffer *log)
+{
+	pthread_mutex_lock(&mutex);
+
+	struct ocre_log_position position = {.record = log->end};
+
+	/* The last record can still grow */
+
+	if (log->start != log->end) {
+		position = (struct ocre_log_position){.record = log->last, .done = record_len(log, log->last)};
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	return position;
+}
+
 size_t ocre_log_buffer_read(struct ocre_log_buffer *log, struct ocre_log_position *position, int *stream, void *data,
 			    size_t size)
 {

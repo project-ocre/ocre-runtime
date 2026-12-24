@@ -7,6 +7,7 @@
 
 /* The "ocre" command of the firmware. It has to answer in the shell where it was typed, and not in the console. */
 
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -17,7 +18,132 @@
 
 #include <ocre/ocre.h>
 
+#define TIMEOUT_MS 20000
+
 struct ocre_context *ocre_global_context;
+
+/* A complete shell, like the one of telnet, where the test is the user */
+struct user {
+	const struct shell *sh;
+	shell_transport_handler_t handler;
+	void *context;
+	struct k_mutex mutex;
+	char keys[64]; /* What is typed, and not read yet */
+	size_t keys_len;
+	char screen[4096];
+	size_t screen_len;
+};
+
+static int user_init(const struct shell_transport *transport, const void *config, shell_transport_handler_t handler,
+		     void *context)
+{
+	struct user *user = transport->ctx;
+
+	k_mutex_init(&user->mutex);
+	user->handler = handler;
+	user->context = context;
+
+	return 0;
+}
+
+static int user_uninit(const struct shell_transport *transport)
+{
+	return 0;
+}
+
+static int user_enable(const struct shell_transport *transport, bool blocking)
+{
+	return 0;
+}
+
+static int user_write(const struct shell_transport *transport, const void *data, size_t len, size_t *written)
+{
+	struct user *user = transport->ctx;
+
+	k_mutex_lock(&user->mutex, K_FOREVER);
+
+	size_t count = MIN(len, sizeof(user->screen) - 1 - user->screen_len);
+
+	memcpy(user->screen + user->screen_len, data, count);
+	user->screen_len += count;
+	user->screen[user->screen_len] = '\0';
+
+	k_mutex_unlock(&user->mutex);
+
+	*written = len;
+	user->handler(SHELL_TRANSPORT_EVT_TX_RDY, user->context);
+
+	return 0;
+}
+
+static int user_read(const struct shell_transport *transport, void *data, size_t size, size_t *len)
+{
+	struct user *user = transport->ctx;
+
+	k_mutex_lock(&user->mutex, K_FOREVER);
+
+	*len = MIN(size, user->keys_len);
+	memcpy(data, user->keys, *len);
+	user->keys_len -= *len;
+	memmove(user->keys, user->keys + *len, user->keys_len);
+
+	k_mutex_unlock(&user->mutex);
+
+	return 0;
+}
+
+static const struct shell_transport_api user_api = {
+	.init = user_init,
+	.uninit = user_uninit,
+	.enable = user_enable,
+	.write = user_write,
+	.read = user_read,
+};
+
+static struct user alice, bob;
+
+static struct shell_transport alice_transport = {.api = &user_api, .ctx = &alice};
+static struct shell_transport bob_transport = {.api = &user_api, .ctx = &bob};
+
+SHELL_DEFINE(alice_shell, "alice:~$ ", &alice_transport, 1, 0, SHELL_FLAG_OLF_CRLF);
+SHELL_DEFINE(bob_shell, "bob:~$ ", &bob_transport, 1, 0, SHELL_FLAG_OLF_CRLF);
+
+static void type(struct user *user, const char *text)
+{
+	k_mutex_lock(&user->mutex, K_FOREVER);
+	TEST_ASSERT_LESS_OR_EQUAL_size_t(sizeof(user->keys) - user->keys_len, strlen(text));
+	memcpy(user->keys + user->keys_len, text, strlen(text));
+	user->keys_len += strlen(text);
+	k_mutex_unlock(&user->mutex);
+
+	user->handler(SHELL_TRANSPORT_EVT_RX_RDY, user->context);
+}
+
+/* Wait until the user sees this, and forget everything until there */
+static void expect(struct user *user, const char *text)
+{
+	for (int i = 0; i < TIMEOUT_MS / 10; i++) {
+		k_mutex_lock(&user->mutex, K_FOREVER);
+
+		char *found = strstr(user->screen, text);
+		if (found) {
+			found += strlen(text);
+			user->screen_len -= found - user->screen;
+			memmove(user->screen, found, user->screen_len + 1);
+		}
+
+		k_mutex_unlock(&user->mutex);
+
+		if (found) {
+			return;
+		}
+
+		k_msleep(10);
+	}
+
+	printf("Expected: '%s'\n", text);
+	TEST_FAIL_MESSAGE(user->screen);
+}
 
 static const struct shell *sh;
 
@@ -36,6 +162,28 @@ void setUp(void)
 	}
 
 	shell_backend_dummy_clear_output(sh);
+}
+
+static void start_user(struct user *user, const struct shell *user_shell, const char *prompt)
+{
+	struct shell_backend_config_flags flags = SHELL_DEFAULT_BACKEND_CONFIG_FLAGS;
+
+	/* Only what is written, without colors */
+
+	flags.use_colors = 0;
+	flags.use_vt100 = 0;
+
+	if (!user->sh) {
+		user->sh = user_shell;
+		TEST_ASSERT_EQUAL_INT(0, shell_init(user_shell, NULL, flags, false, 0));
+		expect(user, prompt);
+	}
+}
+
+static void start_users(void)
+{
+	start_user(&alice, &alice_shell, "alice:~$ ");
+	start_user(&bob, &bob_shell, "bob:~$ ");
 }
 
 void tearDown(void)
@@ -100,9 +248,161 @@ static void test_container(void)
 		assert_contains("0", run("ocre wait id", 0));
 		assert_contains("id\tSTOPPED\tprint_args.wasm", run("ocre ps", 0));
 		assert_contains("argv[1]=one\r\n", run("ocre logs id", 0));
-		assert_contains("argv[1]=one\r\n", run("ocre logs -f id", 0));
 		assert_contains("id", run("ocre rm id", 0));
 	}
+}
+
+static void test_attach(void)
+{
+	start_users();
+
+	type(&alice, "ocre run -d -i -n id cat.wasm\r");
+	expect(&alice, "\nid\r\n");
+	type(&alice, "ocre attach id\r");
+	type(&bob, "ocre attach id\r");
+	expect(&alice, "Attached to 'id'");
+	expect(&alice, "kills it.\r\n");
+	expect(&bob, "Attached to 'id'");
+	expect(&bob, "kills it.\r\n");
+	k_msleep(200);
+
+	/* Who types sees it, and all of them get the answer */
+
+	type(&alice, "helo\177lo\r");
+	expect(&alice, "helo\b \blo\r\nhello\r\n");
+	expect(&bob, "hello\r\n");
+	type(&bob, "two\r");
+	expect(&bob, "two\r\ntwo\r\n");
+	expect(&alice, "two\r\n");
+
+	/* One of them leaves, and can use the shell again */
+
+	type(&bob, "\030");
+	k_msleep(100);
+	type(&bob, "d");
+	expect(&bob, "still running");
+	expect(&bob, "bob:~$ ");
+	type(&bob, "ocre ps\r");
+	expect(&bob, "id\tRUNNING\tcat.wasm");
+
+	/* The other one kills the container */
+
+	type(&alice, "\003");
+	expect(&alice, "alice:~$ ");
+	type(&alice, "ocre wait id\r");
+	expect(&alice, "137\r\n");
+	type(&alice, "ocre logs id\r");
+	expect(&alice, "hello\r\ntwo\r\n");
+	type(&alice, "ocre rm id\r");
+	expect(&alice, "id\r\n");
+	expect(&alice, "alice:~$ ");
+}
+
+/* The line does not fit in the buffers on the way to the container */
+static void test_attach_long_line(void)
+{
+	char line[101];
+
+	start_users();
+	memset(line, 'x', sizeof(line) - 1);
+	line[sizeof(line) - 1] = '\0';
+
+	type(&alice, "ocre run -d -i -n id cat.wasm\r");
+	expect(&alice, "\nid\r\n");
+	type(&alice, "ocre attach --detach-keys ctrl-a id\r");
+	expect(&alice, "Attached");
+
+	for (int i = 0; i < 100; i += 10) {
+		type(&alice, line + 90);
+		k_msleep(50);
+	}
+
+	type(&alice, "\r");
+	expect(&alice, "x\r\nxxxxx");
+	expect(&alice, "x\r\n");
+	type(&alice, "\001");
+	expect(&alice, "alice:~$ ");
+	type(&alice, "ocre kill id\r");
+	expect(&alice, "id\r\n");
+	type(&alice, "ocre wait id\r");
+	expect(&alice, "137\r\n");
+	type(&alice, "ocre rm id\r");
+	expect(&alice, "id\r\n");
+	expect(&alice, "alice:~$ ");
+}
+
+/* Each one follows the logs in their own shell, and Ctrl-C only stops this */
+static void test_follow_logs(void)
+{
+	start_users();
+
+	type(&alice, "ocre run -d -n id -k ocre:api blinky.wasm\r");
+	expect(&alice, "\nid\r\n");
+	expect(&alice, "alice:~$ ");
+	type(&bob, "ocre logs -f id\r");
+	expect(&bob, "(count: 1,");
+	expect(&bob, "(count: 3,");
+	type(&bob, "\003");
+	expect(&bob, "bob:~$ ");
+	type(&bob, "ocre ps id\r");
+	expect(&bob, "id\tRUNNING");
+
+	/* The container never writes to a shell that is not attached */
+
+	TEST_ASSERT_NULL(strstr(alice.screen, "count"));
+
+	/* It has no input, so this only shows the output */
+
+	type(&alice, "ocre attach id\r");
+	expect(&alice, "Attached");
+	type(&alice, "nothing\r");
+	expect(&alice, "(count: ");
+	TEST_ASSERT_NULL(strstr(alice.screen, "nothing"));
+	type(&bob, "ocre kill id\r");
+	expect(&alice, "alice:~$ ");
+	type(&alice, "ocre rm id\r");
+	expect(&alice, "id\r\n");
+	expect(&bob, "bob:~$ ");
+}
+
+/* The output of a container that is not detached is also for the shell where it was started */
+static void test_foreground(void)
+{
+	start_users();
+
+	type(&bob, "ocre run --rm print_args.wasm one\r");
+	expect(&bob, "argv[1]=one\r\n");
+	expect(&bob, "bob:~$ ");
+
+	/* It can be started again from another one */
+
+	type(&bob, "ocre create -n id print_args.wasm two\r");
+	expect(&bob, "id\r\n");
+	expect(&bob, "bob:~$ ");
+
+	struct user *const users[] = {&alice, &bob, &alice};
+
+	for (size_t i = 0; i < sizeof(users) / sizeof(users[0]); i++) {
+		type(users[i], "ocre start id\r");
+		expect(users[i], "argv[1]=two\r\n");
+		expect(users[i], ":~$ ");
+		TEST_ASSERT_NULL(strstr(users[i == 1 ? 0 : 1]->screen, "two"));
+	}
+
+	type(&bob, "ocre rm id\r");
+	expect(&bob, "id\r\n");
+	expect(&bob, "bob:~$ ");
+}
+
+/* Without a keyboard, there would be no way to leave */
+static void test_no_keyboard(void)
+{
+	assert_contains("id", run("ocre run -d -i -n id cat.wasm", 0));
+	assert_contains("not possible to attach", run("ocre attach id", -1));
+	assert_contains("not possible to follow", run("ocre logs -f id", -1));
+	assert_contains("id", run("ocre kill id", 0));
+	assert_contains("137", run("ocre wait id", 0));
+	assert_contains("id", run("ocre rm id", 0));
 }
 
 int main(void)
@@ -112,5 +412,10 @@ int main(void)
 	RUN_TEST(test_errors);
 	RUN_TEST(test_long_message);
 	RUN_TEST(test_container);
+	RUN_TEST(test_no_keyboard);
+	RUN_TEST(test_attach);
+	RUN_TEST(test_attach_long_line);
+	RUN_TEST(test_follow_logs);
+	RUN_TEST(test_foreground);
 	return UNITY_END();
 }

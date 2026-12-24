@@ -71,7 +71,7 @@ directory, and then flash just this demo with the command above.
 
 Quick usage of the `ocre` command is described below. Detailed usage information can be found on the [Ocre CLI](../OcreCli.md) documentation.
 
-It works in all the shells of Zephyr, for example in the console and with telnet at the same time, and also with the shell commands of MCUmgr. Each command answers in the shell where it was typed. But the output of a container that is not detached always goes to the console.
+It works in all the shells of Zephyr, for example in the console and with telnet at the same time, and also with the shell commands of MCUmgr. Each command answers in the shell where it was typed, and so does a container that is not detached. While one runs, that shell cannot be used for anything else. If it does not end, use `ocre kill` in another shell.
 
 Get help:
 
@@ -120,6 +120,21 @@ It only writes to its log. Show what it has written:
 ocre logs my_blinky
 ```
 
+Connect to it, to see what it writes from now on:
+
+```
+ocre attach my_blinky
+```
+
+While you are connected:
+
+| Keys | What they do |
+|------|--------------|
+| Ctrl-X, then D | Leave, and the container keeps running |
+| Ctrl-C | Kill the container |
+
+Ctrl-C also stops `ocre logs -f`, but there the container keeps running.
+
 Show container statuses:
 
 ```
@@ -139,6 +154,19 @@ ocre rm my_blinky
 ```
 
 Please, refer to [Ocre CLI](../OcreCli.md) documentation and help messages for details
+
+## Telnet
+
+To use the shell over the network, enable telnet in Zephyr. It has no password and no encryption, so only do this in a network that you trust:
+
+```
+CONFIG_SHELL_BACKEND_TELNET=y
+CONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
+```
+
+Without `CONFIG_SHELL_TELNET_SUPPORT_COMMAND`, only complete lines are sent, so it is not possible to leave `ocre attach`. The standard port is 23. If you choose another one with `CONFIG_SHELL_TELNET_PORT`, most telnet clients need a minus sign before it to send each key immediately, for example `telnet 192.168.1.10 -2323`.
+
+Zephyr only accepts one telnet connection at the same time. If it is lost while it was attached to a container, the next one continues there.
 
 ## Customization
 

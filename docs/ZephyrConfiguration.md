@@ -85,7 +85,7 @@ With `BUF_PHYSICAL`, every container with the `ocre:shared_heap` capability can 
 |--------|---------|-------------|
 | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | 4096 with `CONFIG_OCRE_SHELL`, otherwise 0 | How many bytes of the output of each container to keep in RAM |
 
-With this, `ocre logs` and `ocre_container_logs()` show the last output of a container. When the log is full, the oldest output is dropped. Nothing is written to the flash, so the logs are lost when the device restarts.
+With this, `ocre logs` and `ocre_container_logs()` show the last output of a container, and `ocre attach` the new one. When the log is full, the oldest output is dropped. Nothing is written to the flash, so the logs are lost when the device restarts.
 
 A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console.
 
@@ -151,7 +151,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
-| `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2 |
+| `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses one |
 | `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |

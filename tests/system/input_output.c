@@ -426,7 +426,7 @@ static void get_logs(struct ocre_container *container, bool follow, int stream, 
 		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fds[i]);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, follow, fds[0], fds[1]));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, follow, -1, fds[0], fds[1]));
 
 	TEST_ASSERT_EQUAL_INT(0, lseek(fds[stream - 1], 0, SEEK_SET));
 	ssize_t len = read(fds[stream - 1], output, size - 1);
@@ -511,7 +511,7 @@ void test_ocre_container_logs_explicit_output(void)
 
 	/* The output goes somewhere else */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_logs(container, false, STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_logs(container, false, -1, STDOUT_FILENO, STDERR_FILENO));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 #endif

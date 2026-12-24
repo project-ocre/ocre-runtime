@@ -172,7 +172,7 @@ These are the last lines that the container wrote since the user last started it
 
 On Linux, the logs also have the errors of the runtime engine. If the output of the container was redirected by an application that uses the API, there are no logs.
 
-On Zephyr, `-f` keeps the shell busy until the container stops, and there is no way to interrupt it.
+On Zephyr, press Ctrl-C to stop `-f`. It is not possible with MCUmgr, because there is no keyboard.
 
 ### `container attach`
 
@@ -182,8 +182,10 @@ Usage: `ocre container attach [--detach-keys KEYS] CONTAINER`
 
 It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#container-logs). It ends when the container stops.
 
-- To leave the container running, press **Ctrl-X, then D**.
-- Ctrl-C kills the container. It does not start again, even with a `--restart` policy.
+| Keys | What they do |
+|------|--------------|
+| **Ctrl-X, then D** | Leave, and the container keeps running. D is without Ctrl. [Other keys](#other-keys-to-leave) can be chosen |
+| **Ctrl-C** | Kill the container. It does not start again, even with a `--restart` policy |
 
 More than one can be attached at the same time. All of them see the same output, and can type. The container does not wait for them, so if one of them is very slow, it misses a part of the output.
 
@@ -196,11 +198,22 @@ ocre attach my_cat
 
 The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, it is sent without looking for any special keys.
 
-Options:
+In the firmware for Zephyr, this works in all the shells at the same time, for example in the console and with telnet. There are some differences:
 
-- `--detach-keys KEYS`: Other keys to leave the container running. They are separated by commas, and each one is a character or `ctrl-` and a letter. For example, `ctrl-p,ctrl-q` is what Docker uses. But these do not work inside `docker exec -it`, because Docker takes them for itself, or in a serial console with `screen`.
+- The output and the errors are both written to the shell.
+- Who types a line sees it immediately, and the others only see what the container answers.
+- A line can have at most 127 characters.
+- It is not possible with MCUmgr, because there is no keyboard.
 
-It is not available in the firmware for Zephyr yet.
+#### Other keys to leave
+
+With `--detach-keys KEYS`, other keys leave the container running. They are separated by commas, and each one is a character, or `ctrl-` and a letter. For example, these are the ones of Docker:
+
+```sh
+ocre attach --detach-keys ctrl-p,ctrl-q my_cat
+```
+
+They are not the default, because they do not always arrive: inside `docker exec -it`, Docker takes them for itself, and `screen` does not send Ctrl-Q to a serial console.
 
 ### `container ps`
 

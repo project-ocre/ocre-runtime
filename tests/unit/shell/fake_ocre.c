@@ -168,11 +168,19 @@ int ocre_container_stop(struct ocre_container *container)
 	return change("stop", container);
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
 {
-	record("logs(%s follow=%d fds=%d,%d) ", container->id, follow, stdout_fd, stderr_fd);
+	record("logs(%s follow=%d in=%d fds=%d,%d) ", container->id, follow, stdin_fd, stdout_fd, stderr_fd);
 
 	return fake.result;
+}
+
+int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd)
+{
+	container->foreground[0] = stdout_fd;
+	container->foreground[1] = stderr_fd;
+
+	return 0;
 }
 
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,

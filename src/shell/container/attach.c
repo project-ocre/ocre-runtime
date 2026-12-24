@@ -6,7 +6,6 @@
  */
 
 #include <getopt.h>
-#include <unistd.h>
 
 #include <ocre/ocre.h>
 
@@ -24,6 +23,7 @@ static int usage(const struct ocre_shell_session *session)
 {
 	ocre_shell_message(session, "Usage: %s container attach [options] CONTAINER\n", session->name);
 	ocre_shell_message(session, "\nConnects to a container that is running.\n");
+	ocre_shell_message(session, "\nCtrl-X, then D, leaves the container running. Ctrl-C kills it.\n");
 	ocre_shell_message(session, "\nOptions:\n");
 	ocre_shell_message(session, "  --detach-keys KEYS       Keys to leave the container running, separated by\n");
 	ocre_shell_message(session, "                           commas. The default is ctrl-x,d\n");
@@ -67,7 +67,7 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 		return -1;
 	}
 
-	if (isatty(session->io->in)) {
+	if (session->io->terminal) {
 		ocre_shell_message(session, "Attached to '%s'. To leave it running, type %s. Ctrl-C kills it.\n", id,
 				   keys ? keys : "Ctrl-X, then D");
 	}

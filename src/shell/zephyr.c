@@ -9,9 +9,10 @@
 #include <getopt.h>
 #include <unistd.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
-#include <ocre/platform/writer.h>
+#include <ocre/platform/stream.h>
 #include <ocre/shell/zephyr.h>
 
 static void write_to_shell(void *arg, const void *data, size_t len)
@@ -19,17 +20,41 @@ static void write_to_shell(void *arg, const void *data, size_t len)
 	shell_fprintf(arg, SHELL_NORMAL, "%.*s", (int)len, (const char *)data);
 }
 
+/* While a command runs, its shell does not read what the user types */
+static size_t read_from_shell(void *arg, void *data, size_t size)
+{
+	size_t len = 0;
+	const struct shell *sh = arg;
+
+	return sh->iface->api->read(sh->iface, data, size, &len) ? 0 : len;
+}
+
 int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t argc, char **argv)
 {
-	int fd = ocre_platform_open_writer(write_to_shell, (void *)sh);
+	/* MCUmgr runs the command in another thread. Then there is no user who could type something. */
+
+	const bool terminal = k_current_get() == sh->ctx->tid;
+	const struct ocre_platform_stream functions = {
+		.write = write_to_shell,
+		.read = terminal ? read_from_shell : NULL,
+		.arg = (void *)sh,
+	};
+
+	int fd = ocre_platform_open_stream(&functions);
 	if (fd < 0) {
 		shell_error(sh, "Failed to open the output: errno=%d", errno);
 		return -1;
 	}
 
-	const struct ocre_shell_io io = {.in = -1, .out = fd, .err = fd};
+	const struct ocre_shell_io io = {
+		.in = terminal ? fd : -1,
+		.interrupt = terminal ? fd : -1,
+		.terminal = terminal,
+		.out = fd,
+		.err = fd,
+	};
 
-	/* The shell only does this for the commands that run in its own thread, and the ones from MCUmgr do not */
+	/* The shell only does this for the commands that run in its own thread */
 
 	optind = 1;
 

@@ -292,6 +292,8 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	}
 
 	if (!strcmp(argv[0], "run")) {
+		ocre_container_set_foreground(container, session->io->out, session->io->err);
+
 		if (ocre_container_start(container)) {
 			ocre_shell_message(session, "Failed to start container\n");
 			goto cleanup;

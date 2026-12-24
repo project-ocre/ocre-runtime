@@ -36,6 +36,8 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
     ../../ocre/util/container_directory.c
+    ../../ocre/util/detach_keys.c
+    ../../ocre/util/line.c
     ../../ocre/util/names.c
     ../../ocre/util/rm_rf.c
     ../../ocre/util/string_array.c

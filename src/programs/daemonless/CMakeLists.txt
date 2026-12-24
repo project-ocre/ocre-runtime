@@ -12,7 +12,6 @@ add_library(OcreDaemonless
     connection.c
     ../daemon/client/attach.c
     ../daemon/client/client.c
-    ../../ocre/util/detach_keys.c
 )
 
 target_link_libraries(OcreDaemonless PUBLIC OcreContainerProcess OcreOutput)

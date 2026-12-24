@@ -55,8 +55,11 @@ static int run_args(const char *const *args)
 	opterr = 0;
 
 	capture_start();
-	int result = ocre_shell(fake_context, &(struct ocre_shell_io){STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}, argc,
-				argv);
+	int result =
+		ocre_shell(fake_context,
+			   &(struct ocre_shell_io){
+				   .in = STDIN_FILENO, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO},
+			   argc, argv);
 	capture_stop();
 
 	return result;
@@ -660,8 +663,8 @@ static void test_logs(void)
 
 	for (int status = 1; status < 7; status++) {
 		fake.containers[0].status = status;
-		ASSERT_ACCEPTED("logs c", "logs(c follow=0 fds=1,2) ");
-		ASSERT_ACCEPTED("logs -f c", "logs(c follow=1 fds=1,2) ");
+		ASSERT_ACCEPTED("logs c", "logs(c follow=0 in=-1 fds=1,2) ");
+		ASSERT_ACCEPTED("logs -f c", "logs(c follow=1 in=-1 fds=1,2) ");
 	}
 
 	/* Only the output of the container, so that it is possible to redirect it */
@@ -703,7 +706,7 @@ static void test_attach(void)
 
 	/* There is no keyboard, for example with MCUmgr */
 
-	const struct ocre_shell_io io = {.in = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+	const struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
 
 	fake.calls[0] = '\0';
 	optind = 0;
@@ -714,6 +717,14 @@ static void test_attach(void)
 	TEST_ASSERT_NOT_EQUAL(0, rc);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "not possible to attach"));
+
+	optind = 0;
+	capture_start();
+	rc = ocre_shell(fake_context, &io, 4, (char *[]){"ocre", "logs", "-f", "c", NULL});
+	capture_stop();
+
+	TEST_ASSERT_NOT_EQUAL(0, rc);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 }
 
 /* On Zephyr there can be several shells, and each command has to answer in its own one */
@@ -739,6 +750,7 @@ static void test_separate_shells(void)
 		int argc = 1;
 		const struct ocre_shell_io io = {
 			.in = -1,
+			.interrupt = -1,
 			.out = open(tmp_path("out"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 			.err = open(tmp_path("err"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 		};
@@ -776,11 +788,11 @@ static void test_separate_shells(void)
 
 	/* Also the commands that only pass the file descriptors on */
 
-	const struct ocre_shell_io io = {.in = -1, .out = 7, .err = 8};
+	const struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = 7, .err = 8};
 	fake.calls[0] = '\0';
 	optind = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "logs", "c", NULL}));
-	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 fds=7,8) ", fake.calls);
+	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 in=-1 fds=7,8) ", fake.calls);
 }
 
 int main(void)
