@@ -288,6 +288,11 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		return NULL;
 	}
 
+	if (arguments && arguments->restart && strcmp(arguments->restart, "no")) {
+		LOG_ERR("It is not possible to have a restart policy without the daemon or the daemonless program");
+		return NULL;
+	}
+
 	rc = pthread_mutex_lock(&context->mutex);
 	if (rc) {
 		LOG_ERR("Failed to lock context mutex: rc=%d", rc);

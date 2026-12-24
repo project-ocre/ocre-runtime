@@ -20,6 +20,15 @@
  */
 
 /**
+ * @brief Fork a process that does not depend on who starts it
+ *
+ * It has its own session, and only the standard streams and these file descriptors.
+ *
+ * @param keep File descriptors to keep. Can be NULL if there are none.
+ */
+pid_t ocre_process_fork(const int *keep, int count);
+
+/**
  * @brief Start the process of a container
  *
  * @param workdir Absolute path of the working directory

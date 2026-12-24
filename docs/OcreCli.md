@@ -67,11 +67,27 @@ Options:
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
+  --restart POLICY         Starts the container again when it exits: no (default),
+                           on-failure[:MAX_RETRIES], always or unless-stopped
 ```
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+
+With `--restart`, the container starts again by itself after it exits. This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. It needs `-d`, and cannot be used with `--rm`.
+
+| Policy | The container starts again |
+|--------|----------------------------|
+| `no` | Never. This is the default |
+| `on-failure` | If it failed: the exit code is not 0, it was aborted by an error, or its process crashed |
+| `on-failure:MAX_RETRIES` | The same, but not more times than this |
+| `always` | Always |
+| `unless-stopped` | Always |
+
+The first time, it starts again after 100 ms. Each time, this is twice as long, up to 1 minute. If the container was running for 10 seconds or more, it is 100 ms again.
+
+A container does not start again after `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used. Currently, no container starts by itself after the system restarts, so `always` and `unless-stopped` do the same.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
 
@@ -91,11 +107,15 @@ Options:
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
+  --restart POLICY         Starts the container again when it exits: no (default),
+                           on-failure[:MAX_RETRIES], always or unless-stopped
 ```
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+
+Check [`container create`](#container-create) for the policies of `--restart`.
 
 ### `container start`
 
@@ -113,7 +133,7 @@ Kills a container in the Ocre context.
 
 Usage: `ocre container kill CONTAINER`
 
-The container must be in RUNNING status to be killed.
+The container must be in RUNNING status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
 
 ### `container wait`
 

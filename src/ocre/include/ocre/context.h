@@ -113,6 +113,16 @@ struct ocre_container_args {
 	 * @endcode
 	 */
 	const char **mounts;
+
+	/** @brief When to start the container again after it exits
+	 *
+	 * NULL is the same as "no". The others are "on-failure", "on-failure:MAX_RETRIES", "always" and
+	 * "unless-stopped". They need a detached container, and cannot be used with auto_remove.
+	 *
+	 * This is only supported by the clients of the daemon and by the daemonless program. With the Ocre Library, the
+	 * container is not created.
+	 */
+	const char *restart;
 };
 
 /**

@@ -53,6 +53,15 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		    int client, struct ocre_ipc_response *response);
 
 /**
+ * @brief Kill a container because the daemon is stopping, and not because the user wants it. It does not start again.
+ *
+ * If the container is still starting, it cannot be killed yet.
+ *
+ * @return True if there is still a process for the container. Try again until there is none.
+ */
+bool ocre_local_shut_down(struct local *local, const char *id);
+
+/**
  * @brief Get the process of a container
  *
  * @return The PID, or negative if there is none

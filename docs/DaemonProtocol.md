@@ -81,6 +81,7 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | runtime      | string or nil          | Name of the runtime, or nil for the default        |
 | detached     | bool                   | The start command does not wait for the exit       |
 | auto_remove  | bool                   | Remove the container when it exits, or if it fails to start |
+| restart      | string or nil          | Restart policy, as in the `--restart` option. Nil is the same as `no` |
 | argv         | list of strings or nil | Arguments, without the name of the program         |
 | envp         | list of strings or nil | Environment variables, as `NAME=value`             |
 | capabilities | list of strings or nil | Capabilities                                       |
@@ -150,7 +151,7 @@ The daemon only accepts requests with its own version of the protocol, and there
 `ocre create -n hello -e A=1 hello-world.wasm` sends this request:
 
 ```text
-58 2a                                               frame: 42 bytes
+58 2b                                               frame: 43 bytes
 9f                                                  list, indefinite length
    01                                               version 1
    01                                               command 1, create container
@@ -159,6 +160,7 @@ The daemon only accepts requests with its own version of the protocol, and there
    f6                                               runtime nil
    f4                                               detached false
    f4                                               auto_remove false
+   f6                                               restart nil
    9f ff                                            argv, empty
    9f 63 41 3d 31 ff                                envp, "A=1"
    9f ff                                            capabilities, empty

@@ -50,7 +50,8 @@ In the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) pro
 - `config`: The settings of the container. Check their [format](#settings-of-a-container). The process of the container locks this file for as long as it exists.
 - `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. It is -1 while the container runs, so this is also what is left if its process crashes, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
 - `ctl`: Control socket, only while the container runs.
-- `log`: Output of a detached container since it was last started.
+- `log`: Output of a detached container since the user last started it. If it starts again because of its restart policy, the new output is added.
+- `restart`: Only if the container has a [restart policy](OcreCli.md#container-create), and the user wants it to be running. It has the name of the supervisor process that starts it again, or it is empty if the daemon was stopped.
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.
@@ -69,6 +70,7 @@ tr '\0' '\n' < config
 | `runtime`     | Runtime engine. If missing, it depends on the image.        | No              |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
+| `restart`     | Restart policy, as in the `--restart` option                | No              |
 | `arg`         | Argument                                                    | Yes             |
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
 | `capability`  | Runtime engine capability                                   | Yes             |

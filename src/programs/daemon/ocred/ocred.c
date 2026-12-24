@@ -138,7 +138,9 @@ static void setup_signals(sigset_t *wait_mask)
 	signal(SIGTTOU, SIG_IGN);
 }
 
-/* The PIDs of the helpers. The other children are the processes of the containers, which have lost their parent. */
+/* The PIDs of the helpers. The other children are the processes of the containers and
+ * their supervisors, which have lost their parent.
+ */
 struct helpers {
 	pid_t pids[MAX_HELPERS];
 	int count;
@@ -243,27 +245,16 @@ static int kill_containers(struct local *local, bool force)
 	}
 
 	for (int i = 0; i < list.result; i++) {
-		pid_t pid = ocre_local_get_process(local, list.strings[i]);
-		if (pid <= 0) {
+		if (!ocre_local_shut_down(local, list.strings[i])) {
 			continue;
 		}
 
 		running++;
 
-		if (force) {
+		pid_t pid = force ? ocre_local_get_process(local, list.strings[i]) : -1;
+		if (pid > 0) {
 			fprintf(stderr, "Container '%s' did not exit\n", list.strings[i]);
 			kill(pid, SIGKILL);
-		} else {
-			struct ocre_ipc_response response;
-			const struct ocre_ipc_request request = {
-				.command = OCRE_IPC_CONTAINER_KILL,
-				.id = list.strings[i],
-			};
-
-			/* This can fail if the container is still starting. Then it is killed the next time. */
-
-			ocre_local_call(local, &request, NULL, 0, -1, &response);
-			ocre_ipc_response_clear(&response);
 		}
 	}
 
