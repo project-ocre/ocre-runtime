@@ -67,6 +67,8 @@ def add_navigation(app, docname, source):
     for section in readme.split("\n## ")[1:]:
         caption = section.splitlines()[0]
         pages = re.findall(r"\]\((\w[^):]*)\.md\)", section)
+        if not pages:
+            continue
         source[0] += f"\n.. toctree::\n   :hidden:\n   :caption: {caption}\n\n"
         source[0] += "".join(f"   {page}\n" for page in pages)
 

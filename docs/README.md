@@ -5,6 +5,27 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Ocre documentation
 
+Ocre runs containers on devices that are too small for Docker. It works on microcontrollers with [Zephyr](https://zephyrproject.org), and on Linux.
+
+A container is a program compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on both:
+
+![The same container image runs with Ocre on Zephyr and on Linux](images/portable.svg)
+
+## Why Ocre
+
+The software of a small device is usually a single program, the firmware. Everybody who works on it has to use the same language and tools, and every change means to build, test and flash all of it again. An error in one part can stop the whole device.
+
+With Ocre, the firmware has the drivers and Ocre, and each application is a container:
+
+![Without Ocre, everything is one program. With Ocre, each application is a container that can be replaced alone.](images/firmware.svg)
+
+- **Change one application at a time.** Download a new image and start it, without flashing the device.
+- **Separate them.** A container only has its own memory. It cannot open files or use the network, unless you [allow it](WritingContainers.md#capabilities).
+- **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
+- **Develop on your computer.** The container that you tested on Linux is the one that runs on the device.
+
+On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are similar, such as `ocre run`, `ocre ps` and `ocre pull`, but the images are not the same: Ocre cannot run the ones made for Docker.
+
 ## I want to try Ocre
 
 - [Get started with Linux](GetStartedLinux.md)
