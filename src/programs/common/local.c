@@ -441,6 +441,10 @@ static int start(const struct local *local, struct store_entry *entry, const str
 
 	if (!rc && read(pair[0], &ready, 1) == 1) {
 		ret = ocre_ipc_exchange(pair[0], request, fds, fd_count, client, response);
+		if (ret > 0) {
+			fprintf(stderr, "The supervisor of container '%s' ended unexpectedly\n", request->id);
+			ret = -1;
+		}
 	} else {
 		fprintf(stderr, "Failed to start container '%s'\n", request->id);
 		response->result = -1;
@@ -556,6 +560,10 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 	}
 
 	if (s >= 0) {
+		if (ret > 0) {
+			fprintf(stderr, "The connection to container '%s' was closed before the response\n",
+				request->id);
+		}
 		return -1;
 	}
 
