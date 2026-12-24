@@ -5,25 +5,74 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemonless
 
-In this program, Ocre runs inside the `ocre` command line itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation.
+In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation. Each container runs in its own process.
 
-It is only available on Linux. To run the containers in a daemon instead, check the [daemon](daemon.md). On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
+It is only available on Linux. To run all the containers in a single process instead, check the [daemon](daemon.md). On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
+
+The build preloads the following images, but does not start them:
+
+- `blinky.wasm`
+- `filesystem-full.wasm`
+- `filesystem.wasm`
+- `hello-world.wasm`
+- `publisher.wasm`
+- `subscriber.wasm`
+- `webserver-complex.wasm`
+- `webserver.wasm`
+
+They can be customized. Check the [Linux Build System](../BuildSystemLinux.md) documentation.
 
 ## Building and running
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
 tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md) guide.
 
-It is part of the main library build. From a build directory:
+### Building
+
+It is part of the main library build. From the root of the repository, or from anywhere else, create a build directory:
+
+```sh
+mkdir build
+cd build
+```
+
+Configure and build. Make sure `..` points to the root of the ocre-runtime source tree:
 
 ```sh
 cmake ..
 make
+```
+
+### Running
+
+```sh
 ./src/programs/daemonless/ocre ps
 ```
 
-Each `ocre` command creates its own Ocre context and exits when it is done. The state is not shared between commands: containers only exist while the command that created them runs, so `ocre run` works, but a detached container ends with the command.
+Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless another working directory is specified with the `-w WORKDIR` option, which must come first.
 
-To keep containers running in the background, use the [daemon](daemon.md).
+The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`. The exception is the `ocre:api` capability. It is refused, because it needs all the containers to be in the same process. Images that depend on it, like `blinky.wasm`, need the [daemon](daemon.md).
 
-The images that are in the working directory after the build can be customized. Check the [Linux Build System](../BuildSystemLinux.md) documentation.
+### How it works
+
+The containers are in the working directory, so all the `ocre` commands that use the same one see the same containers. They exist until they are removed with `ocre rm`, even if the system restarts. Use `ocre run --rm` for a container that is removed when it exits. Check [state information](../StateInformation.md) for the files.
+
+When a container starts, `ocre` forks a process that runs only this container. It exits when the container exits, and saves the exit status.
+
+While the container runs, its process listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the same requests as the [daemon](daemon.md), with the same code, but only for its own container. If the container is not running, there is no process, and `ocre` finds everything in the files of the container.
+
+`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container, not on the process. Currently, WAMR can only kill a container. The others fail, and the container keeps running.
+
+A signal acts on the process instead:
+
+- `SIGTERM`, for example when the system shuts down, kills the container, saves its exit status and exits. So does `SIGINT`.
+- `SIGHUP` opens the `log` file again, in case it was renamed.
+- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, with -1 as its exit status, and can be started again. It is not removed, even with `--rm`. It is the same if the process crashes, or if the system restarts.
+
+The working directory cannot be in use by a daemon at the same time. The daemon does not see the containers of this program, but it does not remove them either.
+
+### Input and output of the containers
+
+The standard input, output and error of a container that is not detached are the ones of the command that starts it. If this command is interrupted, for example with Ctrl-C, the container is killed.
+
+A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the container starts, and removed with the container.

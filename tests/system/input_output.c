@@ -303,6 +303,7 @@ void test_ocre_container_kill_writing(void)
 	close(stdout_pair[1]);
 }
 
+#ifndef OCRE_TEST_NO_OCRE_API
 /* setUp() and tearDown() initialize and deinitialize Ocre for each test. This one must not be the first, so that we
  * also check that the timers still work after Ocre is initialized again. */
 void test_ocre_container_timer_events(void)
@@ -343,6 +344,7 @@ void test_ocre_container_timer_events(void)
 
 	TEST_ASSERT_TRUE(blinked);
 }
+#endif
 
 void test_ocre_container_environment(void)
 {
@@ -420,7 +422,9 @@ int main(void)
 	RUN_TEST(test_ocre_container_input_stdin_output_stderr);
 	RUN_TEST(test_ocre_container_kill_reading);
 	RUN_TEST(test_ocre_container_kill_writing);
+#ifndef OCRE_TEST_NO_OCRE_API
 	RUN_TEST(test_ocre_container_timer_events);
+#endif
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);
 	return UNITY_END();

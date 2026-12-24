@@ -71,7 +71,7 @@ The compiler is `wamrc`, and it must come from the same version of WAMR as Ocre.
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
 - The container only gets the environment variables that were given to it. It does not see the ones of the host.
-- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container in the [daemon](programs/daemon.md#input-and-output-of-the-containers). On Zephyr, the output goes to the console, and the input is always empty.
+- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr, the output goes to the console, and the input is always empty.
 
 ## Capabilities
 
@@ -84,7 +84,7 @@ By default, a container can compute, read the clocks, get random numbers, and us
 | `ocre:shared_heap` | A memory area that is common to all the containers that have this capability | `CONFIG_OCRE_SHARED_HEAP` |
 | `ocre:api` | Deprecated: do not use it in new containers | |
 
-On Linux, all of them are available.
+On Linux, all of them are available, but the [daemonless](programs/daemonless.md) program refuses `ocre:api`.
 
 **A capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
 
@@ -97,7 +97,7 @@ With `filesystem`:
 - `/` is a directory that belongs to this container only. It is empty when the container is created: files cannot be packed in the image.
 - It is also the current directory, so relative paths work.
 - The files are kept when the container exits, and are there when it starts again.
-- They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, for example because the daemon exits, all its containers are removed.
+- They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, for example because the daemon exits, all its containers are removed. The [daemonless](programs/daemonless.md) program keeps them until `ocre rm`.
 
 To keep files longer, or to share them, use a mount: `-v /data/shared:/data`.
 
@@ -147,7 +147,7 @@ With `ocre:shared_heap`, the last part of the 32-bit address space of the contai
 
 There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize.
 
-The content is not cleared when a container exits. With the [daemonless](programs/daemonless.md) program on Linux, each `ocre` command is another process, so nothing is shared.
+The content is not cleared when a container exits. With the [daemonless](programs/daemonless.md) program on Linux, each container runs in its own process, so nothing is shared.
 
 ## Memory
 

@@ -7,6 +7,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This is how a client talks to the [daemon](programs/daemon.md). You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](programs/daemon.md#client-library) instead.
 
+The [daemonless](programs/daemonless.md) program uses the same messages between the `ocre` command and the process of a container. This process only knows about its own container.
+
 The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
 
 ## Connection

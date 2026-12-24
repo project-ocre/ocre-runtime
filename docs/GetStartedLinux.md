@@ -55,6 +55,8 @@ The build system is based on cmake. There are several "entry points" to the buil
 
 - `/`: Main Ocre Library and samples
 - `/tests/system/posix`: POSIX System Tests
+- `/tests/system/posix-ipc`: System Tests of the daemon
+- `/tests/system/posix-daemonless`: System Tests of the daemonless program
 - `/tests/unit`: Unit Tests
 - `/tests/leaks`: Memory Leak Checks
 - `/tests/coverage`: Source code coverage generation

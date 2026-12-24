@@ -23,7 +23,9 @@ The structure of this directory is described below. Currently it holds two direc
 `images`
 `containers`
 
-On Linux, it also holds a `.lock` file. Only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. For example, two `ocred` daemons cannot use the same directory. The lock is released when the context is destroyed or the process exits.
+On Linux, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
+
+The exception is the [daemonless](programs/daemonless.md) program on Linux, which keeps everything about the containers in this directory. So any number of `ocre` commands and containers can use it at the same time, but not together with a context of another process, like the `ocred` daemon.
 
 ### `images`
 
@@ -38,3 +40,40 @@ Holds one subdirectory named after the container id, for each of the created con
 This is used to provide a non-volatile storage to the container. It gets removed when the container is removed (but not on container restart).
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
+
+What is left here by a process that did not exit cleanly is removed when a new context is created.
+
+#### Daemonless on Linux
+
+In the [daemonless](programs/daemonless.md) program on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
+
+- `config`: The settings of the container. Check their [format](#settings-of-a-container). The process of the container locks this file for as long as it exists.
+- `status`: Exit status of the last run. It is -1 while the container runs, so this is also what is left if its process crashes, or if the system restarts. It does not exist if the container was never started.
+- `ctl`: Control socket, only while the container runs.
+- `log`: Output of a detached container since it was last started.
+- `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
+
+The container can only access `rootfs`.
+
+##### Settings of a container
+
+The `config` file has what was chosen when the container was created. It is a list of settings in the form `name=value`. Each one ends with a zero byte, so a value can have any other character, including line breaks. To read it:
+
+```sh
+tr '\0' '\n' < config
+```
+
+| Name          | Value                                                       | Can be repeated |
+| ------------- | ----------------------------------------------------------- | --------------- |
+| `image`       | Name of the image                                           | No              |
+| `runtime`     | Runtime engine. If missing, it depends on the image.        | No              |
+| `detached`    | `1` if the container runs in the background                 | No              |
+| `auto_remove` | `1` if the container is removed when it exits               | No              |
+| `arg`         | Argument                                                    | Yes             |
+| `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
+| `capability`  | Runtime engine capability                                   | Yes             |
+| `mount`       | Mount, as `SOURCE:DESTINATION`                              | Yes             |
+
+All of them are optional, except `image`. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.
+
+A new version of Ocre must be able to load the containers that an old one saved. So a new setting gets a new name, and it has its default value if it is missing. The meaning of the existing names never changes. The names that Ocre does not know are ignored.
