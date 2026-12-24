@@ -26,13 +26,6 @@
 
 #define DEFAULT_PID_FILE "ocre.pid"
 
-static void terminate(int signum)
-{
-	(void)signum;
-
-	ocred_server_stop();
-}
-
 static int usage(const char *argv0)
 {
 	fprintf(stderr, "Usage: %s [options]\n", argv0);
@@ -67,23 +60,6 @@ static int set_option(const char **option, const char *name)
 	return 0;
 }
 
-/* If the standard streams are closed, the next files that we open would take their place, and get our messages and the
- * output of the containers.
- */
-static int reserve_stdio(void)
-{
-	int fd;
-
-	do {
-		fd = open("/dev/null", O_RDWR);
-		if (fd < 0) {
-			return -1;
-		}
-	} while (fd <= STDERR_FILENO);
-
-	return close(fd);
-}
-
 /* The containers can use the terminal of the clients. If it is also our controlling terminal, and we are in the
  * background, we are not allowed to read from it.
  */
@@ -100,30 +76,6 @@ static void leave_terminal(void)
 		ioctl(fd, TIOCNOTTY);
 		close(fd);
 	}
-}
-
-static void setup_signals(void)
-{
-	/* The second signal is not handled, so it is always possible to interrupt the shutdown */
-
-	struct sigaction action = {
-		.sa_handler = terminate,
-		.sa_flags = SA_RESETHAND,
-	};
-
-	sigaction(SIGTERM, &action, NULL);
-	sigaction(SIGINT, &action, NULL);
-
-	/* The clients, and the pipes they give to the containers, can be closed at any time */
-
-	signal(SIGPIPE, SIG_IGN);
-
-	/* The containers can use the terminal of the clients. Do not stop the daemon if it was started in the
-	 * background of the same terminal.
-	 */
-
-	signal(SIGTTIN, SIG_IGN);
-	signal(SIGTTOU, SIG_IGN);
 }
 
 int main(int argc, char *argv[])
@@ -187,11 +139,11 @@ int main(int argc, char *argv[])
 		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
 	}
 
-	if (reserve_stdio()) {
+	if (ocred_server_reserve_stdio()) {
 		return 1;
 	}
 
-	setup_signals();
+	ocred_server_setup_signals();
 	leave_terminal();
 
 	if (log_file) {
@@ -233,6 +185,7 @@ int main(int argc, char *argv[])
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
 
 	ocred_server_run(&server);
+	ocred_server_close(&server);
 
 	fprintf(stderr, "Ocre daemon stopping\n");
 

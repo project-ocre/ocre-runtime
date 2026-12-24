@@ -191,7 +191,7 @@ static int receive_response(int socket, struct ocre_ipc_response *response)
 		}
 
 		if (n == 0) {
-			fprintf(stderr, "The daemon closed the connection\n");
+			fprintf(stderr, "The connection was closed before the response\n");
 			goto finish;
 		}
 
@@ -205,7 +205,7 @@ static int receive_response(int socket, struct ocre_ipc_response *response)
 	}
 
 	if (error) {
-		fprintf(stderr, "Invalid response from the daemon: %s\n", ocre_ipc_strerror(error));
+		fprintf(stderr, "Invalid response: %s\n", ocre_ipc_strerror(error));
 		goto finish;
 	}
 
@@ -220,26 +220,26 @@ finish:
 /* The default socket is in a directory where any user can create files. Whoever listens there gets our files, and tells
  * us where the images are. So only trust our own user and root.
  */
-static int check_daemon_user(int s)
+static int check_peer_user(int s)
 {
 	struct ucred peer;
 	socklen_t len = sizeof(peer);
 
 	if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
-		fprintf(stderr, "Failed to get the user of the daemon: %s\n", strerror(errno));
+		fprintf(stderr, "Failed to get the user of the control socket: %s\n", strerror(errno));
 		return -1;
 	}
 
 	if (peer.uid != 0 && peer.uid != geteuid()) {
-		fprintf(stderr, "The daemon is run by another user (%ld)\n", (long)peer.uid);
+		fprintf(stderr, "The control socket belongs to another user (%ld)\n", (long)peer.uid);
 		return -1;
 	}
 
 	return 0;
 }
 
-int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		  struct ocre_ipc_response *response)
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+		      struct ocre_ipc_response *response)
 {
 	int ret = -1;
 	uint8_t *frame = NULL;
@@ -253,29 +253,37 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 		return -1;
 	}
 
-	int s = ocre_ipc_connect(path);
-	if (s < 0) {
-		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(errno));
+	if (check_peer_user(socket)) {
 		goto finish;
 	}
 
-	if (check_daemon_user(s)) {
-		goto finish;
-	}
-
-	if (ocre_ipc_send(s, frame, len, fds, fd_count)) {
+	if (ocre_ipc_send(socket, frame, len, fds, fd_count)) {
 		fprintf(stderr, "Failed to send the request: %s\n", strerror(errno));
 		goto finish;
 	}
 
-	ret = receive_response(s, response);
+	ret = receive_response(socket, response);
 
 finish:
-	if (s >= 0) {
-		close(s);
-	}
-
 	free(frame);
 
 	return ret;
+}
+
+int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+		  struct ocre_ipc_response *response)
+{
+	memset(response, 0, sizeof(*response));
+
+	int s = ocre_ipc_connect(path);
+	if (s < 0) {
+		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(errno));
+		return -1;
+	}
+
+	int rc = ocre_ipc_exchange(s, request, fds, fd_count, response);
+
+	close(s);
+
+	return rc;
 }

@@ -34,6 +34,7 @@
 #define CLIENT_TIMEOUT_MS   10000
 #define ACCEPT_RETRY_MS	    100
 #define KILL_RETRY_MS	    50
+#define DRAIN_TIMEOUT_MS    1000
 #define SHUTDOWN_TIMEOUT_MS 5000
 #define LOCK_RETRY_MS	    10
 #define LOCK_TIMEOUT_MS	    5000
@@ -66,6 +67,54 @@ void ocred_server_stop(void)
 	}
 
 	errno = saved_errno;
+}
+
+/* If the standard streams are closed, the next files that we open would take their place, and get our messages and the
+ * output of the containers.
+ */
+int ocred_server_reserve_stdio(void)
+{
+	int fd;
+
+	do {
+		fd = open("/dev/null", O_RDWR);
+		if (fd < 0) {
+			return -1;
+		}
+	} while (fd <= STDERR_FILENO);
+
+	return close(fd);
+}
+
+static void terminate(int signum)
+{
+	(void)signum;
+
+	ocred_server_stop();
+}
+
+void ocred_server_setup_signals(void)
+{
+	/* The second signal is not handled, so it is always possible to interrupt the shutdown */
+
+	struct sigaction action = {
+		.sa_handler = terminate,
+		.sa_flags = SA_RESETHAND,
+	};
+
+	sigaction(SIGTERM, &action, NULL);
+	sigaction(SIGINT, &action, NULL);
+
+	/* The clients, and the pipes they give to the containers, can be closed at any time */
+
+	signal(SIGPIPE, SIG_IGN);
+
+	/* The containers can use the terminal of the clients. Do not stop the daemon if it was started in the
+	 * background of the same terminal.
+	 */
+
+	signal(SIGTTIN, SIG_IGN);
+	signal(SIGTTOU, SIG_IGN);
 }
 
 /* Lock the directory of the control socket, so only one daemon at a time decides if a socket there is stale. Returns a
@@ -410,6 +459,25 @@ static void client_event(struct server *server, struct client *client, int64_t n
 	}
 }
 
+int ocred_server_add_client(struct server *server, int socket)
+{
+	struct client *client = calloc(1, sizeof(struct client));
+	if (!client) {
+		fprintf(stderr, "Failed to allocate memory for client\n");
+		return -1;
+	}
+
+	client->socket = socket;
+	client->state = CLIENT_RECEIVING;
+	client->deadline = now_ms() + CLIENT_TIMEOUT_MS;
+
+	/* At the end, because this can be called while iterating */
+
+	LL_APPEND(server->clients, client);
+
+	return 0;
+}
+
 static void accept_client(struct server *server, int64_t now)
 {
 	int s = accept4(server->listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
@@ -423,20 +491,9 @@ static void accept_client(struct server *server, int64_t now)
 		return;
 	}
 
-	struct client *client = calloc(1, sizeof(struct client));
-	if (!client) {
-		fprintf(stderr, "Failed to allocate memory for client\n");
+	if (ocred_server_add_client(server, s)) {
 		close(s);
-		return;
 	}
-
-	client->socket = s;
-	client->state = CLIENT_RECEIVING;
-	client->deadline = now + CLIENT_TIMEOUT_MS;
-
-	/* At the end, because this can be called while iterating */
-
-	LL_APPEND(server->clients, client);
 }
 
 static int64_t earliest(int64_t a, int64_t b)
@@ -567,7 +624,9 @@ void ocred_server_run(struct server *server)
 {
 	stop_fd = server->wake[1];
 
-	while (!stop_requested) {
+	/* If it is only for one container, there is nothing else to do if nobody has started it */
+
+	while (!stop_requested && !(server->exited && !server->clients && !ocred_containers_running(server))) {
 		bool pending = ocred_containers_kill_pending(server);
 
 		process_events(server, true, pending ? now_ms() + KILL_RETRY_MS : INT64_MAX);
@@ -587,6 +646,24 @@ void ocred_server_run(struct server *server)
 		process_events(server, false, pending ? now_ms() + KILL_RETRY_MS : deadline);
 	}
 
+	stop_fd = -1;
+}
+
+void ocred_server_drain(struct server *server)
+{
+	int64_t deadline = now_ms() + DRAIN_TIMEOUT_MS;
+
+	/* The first time, only check if there is someone to accept */
+
+	process_events(server, true, 0);
+
+	while (server->clients && now_ms() < deadline) {
+		process_events(server, true, deadline);
+	}
+}
+
+void ocred_server_close(struct server *server)
+{
 	struct client *client, *tmp;
 
 	LL_FOREACH_SAFE(server->clients, client, tmp)
@@ -597,6 +674,4 @@ void ocred_server_run(struct server *server)
 	free(server->pfds);
 	server->pfds = NULL;
 	server->pfds_size = 0;
-
-	stop_fd = -1;
 }
