@@ -386,6 +386,7 @@ static enum ocre_ipc_error get_parameters(zcbor_state_t *state, struct ocre_ipc_
 		case OCRE_IPC_CONTAINER_WAIT:
 		case OCRE_IPC_CONTAINER_ATTACH:
 		case OCRE_IPC_REMOVE_VOLUME:
+		case OCRE_IPC_REMOVE_IMAGE:
 			return OCRE_IPC_OK;
 		default:
 			return OCRE_IPC_ERROR_COMMAND;

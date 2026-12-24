@@ -24,6 +24,7 @@
 #include <ocre/platform/lock.h>
 #include <ocre/platform/log.h>
 
+#include "../../ocre/image.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/util/container_directory.h"
 #include "../../ocre/util/names.h"
@@ -147,10 +148,10 @@ static char *create_directory(const struct local *local, const char *id, char ra
 	return NULL;
 }
 
-/* A volume must not be removed while a container that uses it is created, because it is not in the list of containers
- * yet. So shared is for who creates one. The lock is released when the file descriptor is closed.
+/* An image or a volume must not be removed while a container that uses it is created, because it is not in the list of
+ * containers yet. So shared is for who creates one. The lock is released when the file descriptor is closed.
  */
-static int lock_volumes(const struct local *local, bool shared)
+static int lock_containers(const struct local *local, bool shared)
 {
 	int fd = open(local->containers_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 
@@ -162,7 +163,7 @@ static int lock_volumes(const struct local *local, bool shared)
 	}
 
 	if (fd < 0) {
-		fprintf(stderr, "Failed to lock the volumes: %s\n", strerror(errno));
+		fprintf(stderr, "Failed to lock the containers: %s\n", strerror(errno));
 	}
 
 	return fd;
@@ -214,8 +215,8 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		return;
 	}
 
-	int volumes = request->mounts ? lock_volumes(local, true) : -1;
-	if (request->mounts && volumes < 0) {
+	int lock = lock_containers(local, true);
+	if (lock < 0) {
 		return;
 	}
 
@@ -241,9 +242,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 	free(dir);
 
 finish:
-	if (volumes >= 0) {
-		close(volumes);
-	}
+	close(lock);
 }
 
 static int connect_supervisor(const struct store_entry *entry)
@@ -364,8 +363,17 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	response->strings = ids;
 }
 
-/* Returns 1 if a container has the volume in its mounts, and negative on failure */
-static int is_volume_used(const struct local *local, const char *name)
+static bool uses(const struct ocre_container_config *config, uint32_t command, const char *name)
+{
+	if (command == OCRE_IPC_REMOVE_IMAGE) {
+		return !strcmp(config->image, name);
+	}
+
+	return ocre_util_volumes_contain(config->mounts, name);
+}
+
+/* Returns 1 if a container uses the image or the volume, and negative on failure */
+static int is_used(const struct local *local, uint32_t command, const char *name)
 {
 	int ret = 0;
 	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
@@ -388,8 +396,8 @@ static int is_volume_used(const struct local *local, const char *name)
 
 		if (ocre_store_read_config(&entry, &config)) {
 			ret = -1;
-		} else if (ocre_util_volumes_contain(config.mounts, name)) {
-			fprintf(stderr, "Volume '%s' is used by container '%s'\n", name, *id);
+		} else if (uses(&config, command, name)) {
+			fprintf(stderr, "'%s' is used by container '%s'\n", name, *id);
 			ret = 1;
 		}
 
@@ -402,19 +410,21 @@ static int is_volume_used(const struct local *local, const char *name)
 	return ret;
 }
 
-static int remove_volume(const struct local *local, const char *name)
+/* Remove an image or a volume, but only if no container uses it */
+static int remove_unused(const struct local *local, uint32_t command, const char *name)
 {
-	int fd = lock_volumes(local, false);
-	if (fd < 0) {
+	int lock = lock_containers(local, false);
+	if (lock < 0) {
 		return -1;
 	}
 
-	int ret = is_volume_used(local, name);
+	int ret = is_used(local, command, name);
 	if (!ret) {
-		ret = ocre_util_volumes_remove(local->workdir, name);
+		ret = command == OCRE_IPC_REMOVE_IMAGE ? ocre_image_remove(local->workdir, name)
+						       : ocre_util_volumes_remove(local->workdir, name);
 	}
 
-	close(fd);
+	close(lock);
 
 	return ret;
 }
@@ -522,7 +532,8 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 			response->string = strdup(local->workdir);
 			return 0;
 		case OCRE_IPC_REMOVE_VOLUME:
-			response->result = remove_volume(local, request->id);
+		case OCRE_IPC_REMOVE_IMAGE:
+			response->result = remove_unused(local, request->command, request->id);
 			return 0;
 		default:
 			break;

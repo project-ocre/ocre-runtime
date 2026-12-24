@@ -414,15 +414,19 @@ class Images(TestCase):
     @needs("has_network")
     def test_remove_used_image(self):
         self.ok(f"ocre pull {server.url('cli.wasm')} used.wasm")
+        message = "Image 'used.wasm' is used by a container. Remove the container first."
         self.ok("ocre run -d -n c used.wasm out hello wait")
-        self.ok("ocre image rm used.wasm")
-        # This does not change a container that already runs
-        self.assertEqual(("RUNNING", "used.wasm"), self.containers()["c"])
+        self.fails("ocre image rm used.wasm", message)
         self.ok("ocre kill c")
-        self.assertEqual("137\n", self.ok("ocre wait c"))
-        self.assertEqual("hello\n", self.ok("ocre logs c"))
+        self.ok("ocre wait c")
+        self.fails("ocre image rm used.wasm", message)
+        # So it can be started again
+        self.ok("ocre start c")
+        self.ok("ocre kill c")
+        self.ok("ocre wait c")
         self.ok("ocre rm c")
-        self.fails("ocre create -n c used.wasm", "Failed to create container")
+        self.ok("ocre image rm used.wasm")
+        self.assertNotIn("used.wasm", self.images())
 
     def test_missing_image(self):
         self.fails("ocre create -n c missing.wasm",

@@ -10,6 +10,7 @@ target_sources(OcreCore
     container.c
     container_config.c
     context.c
+    image.c
     log_buffer.c
     ocre.c
     util/container_directory.c

@@ -590,18 +590,22 @@ static void test_image_wrong_arguments(void)
 	fake.working_directory = NULL;
 	ASSERT_REFUSED("image ls");
 	ASSERT_REFUSED("image ls a");
-	ASSERT_REFUSED("image rm a");
 	ASSERT_REFUSED("image pull http://host/a");
 }
 
 static void test_image_rm(void)
 {
-	tmp_write("images/a", "abc", 3);
-	tmp_write("images/b", "abc", 3);
+	ASSERT_ACCEPTED("image rm a", "remove_image(a) ");
 
-	ASSERT_ACCEPTED("image rm a", "");
-	TEST_ASSERT_FALSE(tmp_exists("images/a"));
-	TEST_ASSERT_TRUE(tmp_exists("images/b"));
+	/* A container uses it */
+
+	fake.result = 1;
+	TEST_ASSERT_NOT_EQUAL(0, run("image rm a"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Image 'a' is used by a container"));
+
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("image rm a"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to remove image 'a'"));
 }
 
 static void test_image_pull(void)
@@ -649,7 +653,7 @@ static void test_image_pull_errors(void)
 
 static void test_image_without_memory(void)
 {
-	static const char *const commands[] = {"image ls", "image ls a", "image rm a", "pull http://host/b"};
+	static const char *const commands[] = {"image ls", "image ls a", "pull http://host/b"};
 
 	tmp_write("images/a", "abc", 3);
 

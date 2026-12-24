@@ -122,6 +122,14 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 	return fake.result;
 }
 
+int ocre_context_remove_image(struct ocre_context *context, const char *name)
+{
+	check_context(context);
+	record("remove_image(%s) ", name);
+
+	return fake.result;
+}
+
 int ocre_context_get_container_count(struct ocre_context *context)
 {
 	int count = 0;
