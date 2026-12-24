@@ -170,7 +170,7 @@ Whenever a context is destroyed, all running containers are killed, all containe
 
 #### Container
 
-An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. The exception is the [daemonless](programs/daemonless.md) program on Linux, which runs each container in its own process. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
+An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux start one process for each container, and use the library there. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
 
 `ocre_container_args` carries:
 

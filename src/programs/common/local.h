@@ -27,7 +27,8 @@ struct local;
  * @brief Open a working directory, and create it if needed
  *
  * @param workdir The working directory. NULL for the default one.
- * @param shared True if others can also open it at the same time, if they allow the same
+ * @param shared True if others can also open it at the same time, if they allow the same. If not, this also removes
+ * what is left of the containers that were not completely created or removed.
  */
 struct local *ocre_local_open(const char *workdir, bool shared);
 

@@ -5,22 +5,13 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-set(THREADS_PREFER_PTHREAD_FLAG TRUE)
-find_package(Threads)
-
 add_executable(ocred
     ocred.c
-    server.c
-    handlers.c
-    containers.c
-    log_file.c
+    helper.c
     pid_file.c
 )
 
 target_link_libraries(ocred
     PRIVATE
-    OcreCore
-    OcreIpc
-    uthash
-    Threads::Threads
+    OcreContainerProcess
 )

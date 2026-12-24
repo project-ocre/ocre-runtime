@@ -47,9 +47,9 @@ extern char **environ;
 
 static struct ocre_context *context;
 
-static const struct ocre_container_args blinky_args = {
-	.capabilities = (const char *[]){"ocre:api", NULL},
-};
+/* This one only exits when it is killed */
+#define WORKDIR	    "./src/ocre/var/lib/ocre"
+#define SLEEP_IMAGE "sleep.wasm"
 
 void setUp(void)
 {
@@ -160,10 +160,10 @@ static struct ocre_container *wait_for_status(const char *id, ocre_container_sta
 	return NULL;
 }
 
-static struct ocre_container *start_blinky(const char *id)
+static struct ocre_container *start_sleep(const char *id)
 {
 	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", NULL, id, true, false, &blinky_args, -1, -1, -1);
+		ocre_context_create_container(context, SLEEP_IMAGE, NULL, id, true, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -353,6 +353,8 @@ void test_malformed_response(void)
 
 	TEST_ASSERT_EQUAL_INT(0, daemon_wait(pid));
 
+	setenv("OCRE_SOCKET", daemon_socket, 1);
+
 	close(listener);
 	unlink(path);
 	free(frame);
@@ -466,7 +468,7 @@ void test_many_containers(void)
 
 void test_start_and_remove_while_running(void)
 {
-	struct ocre_container *container = start_blinky("blinky");
+	struct ocre_container *container = start_sleep("id");
 
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -502,7 +504,7 @@ void test_cli_wait(void)
 		{"run -n c return1.wasm", "1\n"},
 		{"run -n c blinky.wasm", "255\n"},				/* No ocre:api: main() returns -1 */
 		{"run -n c -v /does/not/exist:/mnt hello-world.wasm", "127\n"}, /* Not executed */
-		{"run -d -n c -k ocre:api blinky.wasm >/dev/null && " OCRE_CLI_PATH " kill c", "137\n"},
+		{"run -d -n c " SLEEP_IMAGE " >/dev/null && " OCRE_CLI_PATH " kill c", "137\n"},
 	};
 	char command[512];
 	char output[1024];
@@ -543,10 +545,10 @@ void test_start_not_executed(void)
 void test_multiple_waiters(void)
 {
 	pid_t waiters[3];
-	struct ocre_container *container = start_blinky("blinky");
+	struct ocre_container *container = start_sleep("id");
 
 	for (int i = 0; i < 3; i++) {
-		waiters[i] = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "blinky", NULL});
+		waiters[i] = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "id", NULL});
 	}
 
 	/* One of them gives up. It should not affect anybody else. */
@@ -563,7 +565,7 @@ void test_multiple_waiters(void)
 
 void test_foreground_client_gone(void)
 {
-	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "run", "-n", "fg", "-k", "ocre:api", "blinky.wasm", NULL});
+	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "run", "-n", "fg", SLEEP_IMAGE, NULL});
 
 	wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
 
@@ -593,9 +595,9 @@ void test_half_closed_client(void)
 {
 	/* The client will not send anything else, but it still wants the response */
 
-	struct ocre_container *container = start_blinky("blinky");
+	struct ocre_container *container = start_sleep("id");
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
 	int s = raw_request(&request);
 	TEST_ASSERT_EQUAL_INT(0, shutdown(s, SHUT_WR));
 
@@ -612,9 +614,9 @@ void test_many_waiters(void)
 
 	int sockets[200];
 	const int count = sizeof(sockets) / sizeof(sockets[0]);
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
 
-	struct ocre_container *container = start_blinky("blinky");
+	struct ocre_container *container = start_sleep("id");
 
 	for (int i = 0; i < count; i++) {
 		sockets[i] = raw_request(&request);
@@ -630,19 +632,14 @@ void test_many_waiters(void)
 
 void test_too_many_waiters(void)
 {
-	/* The daemon must keep some file descriptors to accept the request to kill the container */
+	/* The daemon must keep some processes for the request to kill the container */
 
-	int sockets[60];
+	int sockets[600];
 	int refused = 0;
 	const int count = sizeof(sockets) / sizeof(sockets[0]);
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "blinky"};
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
 
-	struct rlimit limit;
-	TEST_ASSERT_EQUAL_INT(0, prlimit(daemon_pid, RLIMIT_NOFILE, NULL, &limit));
-	limit.rlim_cur = 64;
-	TEST_ASSERT_EQUAL_INT(0, prlimit(daemon_pid, RLIMIT_NOFILE, &limit, NULL));
-
-	struct ocre_container *container = start_blinky("blinky");
+	struct ocre_container *container = start_sleep("id");
 
 	for (int i = 0; i < count; i++) {
 		sockets[i] = raw_request(&request);
@@ -655,26 +652,23 @@ void test_too_many_waiters(void)
 		refused += response.error != OCRE_IPC_OK;
 	}
 
-	TEST_ASSERT_EQUAL_INT(count - 32, refused);
+	TEST_ASSERT_GREATER_THAN_INT(0, refused);
+	TEST_ASSERT_LESS_THAN_INT(count / 2, refused);
 }
 
-void test_remove_without_working_directory(void)
+void test_directory_of_a_container_deleted(void)
 {
-	/* The daemon must forget the container, even if there is nothing to be cleaned */
+	/* Everything about the container is there, so it does not exist anymore */
 
-	char path[1024];
-	const struct ocre_container_args args = {.capabilities = (const char *[]){"filesystem", NULL}};
+	char output[1024];
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, &args, -1, -1, -1);
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, NULL, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 
-	snprintf(path, sizeof(path), "%s/containers/id/rootfs", ocre_context_get_working_directory(context));
-	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
-	*strrchr(path, '/') = '\0';
-	TEST_ASSERT_EQUAL_INT(0, rmdir(path));
+	TEST_ASSERT_EQUAL_INT(0, run("rm -r " WORKDIR "/containers/id", output, sizeof(output)));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "id"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
@@ -761,27 +755,60 @@ void test_memory_without_containers(void)
 	TEST_ASSERT_LESS_THAN_INT(4 * 1024, anonymous_memory_kb(daemon_pid));
 }
 
-/* Each container adds less than 0.4 MB, and more than 8 MB if its stack has the default size of the system */
+/* The processes of the containers are adopted by the daemon */
+static int memory_of_children_kb(void)
+{
+	int total = 0;
+	const struct dirent *entry;
+
+	DIR *dir = opendir("/proc");
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while ((entry = readdir(dir))) {
+		int ppid;
+		char state;
+		char path[300];
+
+		snprintf(path, sizeof(path), "/proc/%s/stat", entry->d_name);
+
+		FILE *f = atoi(entry->d_name) > 0 ? fopen(path, "r") : NULL;
+		if (!f) {
+			continue;
+		}
+
+		if (fscanf(f, "%*d (%*[^)]) %c %d", &state, &ppid) == 2 && ppid == daemon_pid && state != 'Z') {
+			total += anonymous_memory_kb(atoi(entry->d_name));
+		}
+
+		fclose(f);
+	}
+
+	closedir(dir);
+
+	return total;
+}
+
+/* More than 8 MB for each container if its stack has the default size of the system */
 void test_memory_of_containers(void)
 {
 	struct ocre_container *containers[8];
 	const int count = sizeof(containers) / sizeof(containers[0]);
 
-	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
-
 	for (int i = 0; i < count; i++) {
 		containers[i] =
-			ocre_context_create_container(context, "sleep.wasm", NULL, NULL, true, false, NULL, -1, -1, -1);
+			ocre_context_create_container(context, SLEEP_IMAGE, NULL, NULL, true, false, NULL, -1, -1, -1);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 	}
-
-	int before = anonymous_memory_kb(daemon_pid);
 
 	for (int i = 0; i < count; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
 	}
 
-	int after = anonymous_memory_kb(daemon_pid);
+	/* The helpers that started them are about to exit */
+
+	usleep(300000);
+
+	int memory = memory_of_children_kb();
 
 	for (int i = 0; i < count; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(containers[i]));
@@ -789,9 +816,9 @@ void test_memory_of_containers(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
 	}
 
-	remove_image(context, "sleep.wasm");
-
-	TEST_ASSERT_LESS_THAN_INT(count * 1024, after - before);
+	printf("Memory of each container: %d kB\n", memory / count);
+	TEST_ASSERT_GREATER_THAN_INT(0, memory);
+	TEST_ASSERT_LESS_THAN_INT(count * 4 * 1024, memory);
 }
 #endif
 
@@ -884,11 +911,10 @@ void test_detached_stdio(void)
 
 	char output[1024];
 
-	TEST_ASSERT_EQUAL_INT(0,
-			      run(OCRE_CLI_PATH " run -d -n blinky -k ocre:api blinky.wasm", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("blinky\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d -n id " SLEEP_IMAGE, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("id\n", output);
 
-	wait_for_status("blinky", OCRE_CONTAINER_STATUS_RUNNING);
+	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
 }
 
 void test_detached_explicit_stdin(void)
@@ -988,15 +1014,14 @@ void test_cli_not_supported_by_the_runtime(void)
 	char command[256];
 	char output[1024];
 
-	TEST_ASSERT_EQUAL_INT(
-		0, run(OCRE_CLI_PATH " container run -d -n id -k ocre:api blinky.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container run -d -n id " SLEEP_IMAGE, output, sizeof(output)));
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		snprintf(command, sizeof(command), OCRE_CLI_PATH " %s 2>/dev/null", commands[i]);
 		TEST_ASSERT_NOT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), commands[i]);
 
 		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container ps id", output, sizeof(output)));
-		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "id\tRUNNING\tblinky.wasm\n"), commands[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "id\tRUNNING\t" SLEEP_IMAGE "\n"), commands[i]);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " container kill id", output, sizeof(output)));
@@ -1029,7 +1054,7 @@ void test_daemon_working_directory_option(void)
 {
 	char output[4096];
 
-	start_blinky("id");
+	start_sleep("id");
 
 	/* The command prints the header even if it fails, so wait first until the daemon is ready */
 
@@ -1514,6 +1539,24 @@ void test_image_is_not_a_file(void)
 
 void test_daemon_restart_after_crash(void)
 {
+	int status = -1;
+	char output[1024];
+
+	/* The containers do not notice */
+
+	struct ocre_container *running = start_sleep("running");
+	struct ocre_container *stopped =
+		ocre_context_create_container(context, "return1.wasm", NULL, "stopped", false, false, NULL, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(stopped);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(stopped));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "return0.wasm", NULL, "created", false, false, NULL,
+							   -1, -1, -1));
+
+	/* Its client is not waiting for the daemon, but for the container */
+
+	pid_t waiter = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "running", NULL});
+	usleep(300000);
+
 	kill(daemon_pid, SIGKILL);
 	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(daemon_pid));
 
@@ -1524,6 +1567,73 @@ void test_daemon_restart_after_crash(void)
 
 	daemon_start();
 
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n"
+				 "running\tRUNNING\t" SLEEP_IMAGE "\n"
+				 "stopped\tSTOPPED\treturn1.wasm\n"
+				 "created\tCREATED\treturn0.wasm\n",
+				 output);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(stopped, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(waiter));
+}
+
+void test_containers_are_kept(void)
+{
+	char output[1024];
+
+	/* If the daemon is stopped, it kills them. With --rm they are also removed. */
+
+	start_sleep("id");
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d --rm -n rm " SLEEP_IMAGE, output, sizeof(output)));
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	daemon_start();
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nid\tSTOPPED\t" SLEEP_IMAGE "\n", output);
+
+	/* And they can be started again */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
+	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
+}
+
+void test_leftovers_are_removed(void)
+{
+	/* A crash can leave the directory of a container that was not completely created or removed */
+
+	TEST_ASSERT_NOT_NULL(
+		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, NULL, -1, -1, -1));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/new", 0700));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/new/rootfs", 0700));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/.removed-7", 0700));
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	daemon_start();
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+	TEST_ASSERT_NOT_NULL(ocre_context_get_container_by_id(context, "id"));
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/.removed-7", F_OK));
+
+	/* The name can be used again */
+
+	TEST_ASSERT_NOT_NULL(
+		ocre_context_create_container(context, "return0.wasm", NULL, "new", false, false, NULL, -1, -1, -1));
+}
+
+void test_ocre_api_is_refused(void)
+{
+	const struct ocre_container_args args = {.capabilities = (const char *[]){"ocre:api", NULL}};
+
+	TEST_ASSERT_NULL(
+		ocre_context_create_container(context, "blinky.wasm", NULL, NULL, true, false, &args, -1, -1, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
@@ -1537,12 +1647,10 @@ void test_socket_permissions(void)
 
 void test_terminate_while_running(void)
 {
-	/* Do not use more than one blinky, because they share the timer ID */
-
 	int fds[2];
 	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
 
-	start_blinky("timer");
+	start_sleep("timer");
 
 	struct ocre_container *container =
 		ocre_context_create_container(context, "cat.wasm", NULL, "stdin", true, false, NULL, fds[0], -1, -1);
@@ -1650,6 +1758,12 @@ void test_auto_remove_short_containers(void)
 
 int main(void)
 {
+	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
+	if (!f || fwrite(sleep_wasm, 1, sizeof(sleep_wasm), f) != sizeof(sleep_wasm) || fclose(f)) {
+		perror("Failed to create the image '" SLEEP_IMAGE "'");
+		return 1;
+	}
+
 	UNITY_BEGIN();
 	RUN_TEST(test_error_not_found);
 	RUN_TEST(test_error_malformed);
@@ -1673,7 +1787,7 @@ int main(void)
 	RUN_TEST(test_half_closed_client);
 	RUN_TEST(test_many_waiters);
 	RUN_TEST(test_too_many_waiters);
-	RUN_TEST(test_remove_without_working_directory);
+	RUN_TEST(test_directory_of_a_container_deleted);
 	RUN_TEST(test_remove_from_another_context);
 	RUN_TEST(test_container_replaced_by_another_client);
 	RUN_TEST(test_no_leaked_fds);
@@ -1709,6 +1823,9 @@ int main(void)
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
 	RUN_TEST(test_daemon_restart_after_crash);
+	RUN_TEST(test_containers_are_kept);
+	RUN_TEST(test_leftovers_are_removed);
+	RUN_TEST(test_ocre_api_is_refused);
 	RUN_TEST(test_socket_permissions);
 	RUN_TEST(test_terminate_while_running);
 	RUN_TEST(test_cli_auto_remove);

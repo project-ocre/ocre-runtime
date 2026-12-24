@@ -79,6 +79,12 @@ struct local *ocre_local_open(const char *workdir, bool shared)
 		goto error;
 	}
 
+	if (!shared) {
+		/* If this fails, the containers can still be used */
+
+		ocre_delete_container_workdirs(local->workdir);
+	}
+
 	return local;
 
 error:

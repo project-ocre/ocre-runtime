@@ -25,7 +25,7 @@ The structure of this directory is described below. Currently it holds two direc
 
 On Linux, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
 
-The exception is the [daemonless](programs/daemonless.md) program on Linux, which keeps everything about the containers in this directory. So any number of `ocre` commands and containers can use it at the same time, but not together with a context of another process, like the `ocred` daemon.
+The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux keep everything about the containers in this directory, in the same format. So one of them can load the containers of the other. The daemon needs the directory only for itself, but any number of daemonless `ocre` commands can use it at the same time. The containers that are running do not hold the lock.
 
 ### `images`
 
@@ -41,11 +41,11 @@ This is used to provide a non-volatile storage to the container. It gets removed
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
 
-What is left here by a process that did not exit cleanly is removed when a new context is created.
+What is left here by a process that did not exit cleanly is removed when the Ocre Library creates a new context, or when the daemon starts.
 
-#### Daemonless on Linux
+#### Daemon and daemonless on Linux
 
-In the [daemonless](programs/daemonless.md) program on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
+In the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
 
 - `config`: The settings of the container. Check their [format](#settings-of-a-container). The process of the container locks this file for as long as it exists.
 - `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. It is -1 while the container runs, so this is also what is left if its process crashes, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.

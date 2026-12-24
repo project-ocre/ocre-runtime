@@ -19,6 +19,8 @@
 
 #include <ocre/ipc/transport.h>
 
+#include "../remove_all.h"
+
 #include "daemon.h"
 
 #define POLL_INTERVAL_US 20000
@@ -132,12 +134,18 @@ void setUp(void)
 	kill_leftover_daemon();
 	daemon_start();
 
+	/* In case the previous run was interrupted */
+
+	remove_all_containers();
+
 	test_setUp();
 }
 
 void tearDown(void)
 {
 	test_tearDown();
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, remove_all_containers(), "Failed to remove the containers");
 
 	/* The daemon must survive all the tests, and terminate cleanly. If it was built with the address sanitizer,
 	 * this also fails if it leaks.

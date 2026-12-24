@@ -79,6 +79,7 @@ foreach(source ${OCRE_TESTS})
         DEPENDS
             test_${test}
             ocred
+            ocre_cli
             ocre
         VERBATIM
     )
