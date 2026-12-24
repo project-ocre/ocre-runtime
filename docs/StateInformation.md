@@ -47,11 +47,11 @@ What is left here by a process that did not exit cleanly is removed when the Ocr
 
 In the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux, there is a subdirectory for every container, and it is only removed with `ocre rm`, or when the container exits if it was created with `--rm`. It has these files:
 
-- `config`: The settings of the container. Check their [format](#settings-of-a-container). The process of the container locks this file for as long as it exists.
-- `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. It is -1 while the container runs, so this is also what is left if its process crashes, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
+- `config`: The settings of the container. Check their [format](#settings-of-a-container). The supervisor of the container locks this file for as long as it exists.
+- `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. It is -1 while the container runs, so this is also what is left if its supervisor is killed, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
 - `ctl`: Control socket, only while the container runs.
 - `log`: Output of a detached container since the user last started it. If it starts again because of its restart policy, the new output is added.
-- `restart`: Only if the container has a [restart policy](OcreCli.md#container-create), and the user wants it to be running. It has the name of the supervisor process that starts it again, or it is empty if the daemon was stopped.
+- `restart`: Only if the container has a [restart policy](OcreCli.md#container-create), and the user wants it to be running. It is empty. It is still there if the system restarts, or if the daemon is stopped.
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.

@@ -10,14 +10,36 @@
 
 #include <sys/types.h>
 
-#include "store.h"
+#include <ocre/ipc/protocol.h>
+
+#include "../../ocre/container_config.h"
 
 /*
  * The process of a container
  *
- * It runs the same server as the daemon, but with a single container, and ends when the container exits. All that it
- * needs is in the directory of the container, so it does not matter who starts it.
+ * It loads the container, runs it with the runtime engine, and ends. Everything else is done by its supervisor.
  */
+
+struct process_params {
+	const char *workdir; /**< Absolute path of the working directory */
+	const char *id;
+	const struct ocre_container_config *config;
+
+	/** For the container. None of them can be one of the standard streams. */
+	int stdio[OCRE_IPC_STDIO_COUNT];
+
+	/** Where our own messages go to after the container has started. Before, they go to the standard error. */
+	int log;
+};
+
+/** What the process sends to the pipe */
+struct process_message {
+	enum {
+		PROCESS_STARTED,
+		PROCESS_EXITED,
+	} type;
+	int exit_status; /**< Only for PROCESS_EXITED */
+};
 
 /**
  * @brief Fork a process that does not depend on who starts it
@@ -31,15 +53,14 @@ pid_t ocre_process_fork(const int *keep, int count);
 /**
  * @brief Start the process of a container
  *
- * @param workdir Absolute path of the working directory
- * @param id The ID of the container
- * @param entry The container, with the exclusive lock. The process keeps the lock until it ends.
- * @param client Socket that is already connected to who starts the process. The process writes one byte to it when it
- * is ready for the requests, or closes it if the container cannot be loaded.
+ * It is killed if the calling process ends.
+ *
+ * @param[out] messages Pipe with a struct process_message for each thing that happens. If the process ends before,
+ * there is none.
  *
  * @return The PID of the process, or negative on failure
  */
-pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *entry, int client);
+pid_t ocre_process_start(const struct process_params *params, int *messages);
 
 /**
  * @brief Check if a container can be loaded, in another process, because an invalid image could crash it

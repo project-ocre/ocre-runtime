@@ -28,45 +28,22 @@
 #include "server.h"
 
 /* Clients that we have to respond to without waiting for a container */
-#define MAX_ACTIVE_CLIENTS  128
-#define LISTEN_BACKLOG	    16
-#define RECEIVE_CHUNK_SIZE  4096
-#define CLIENT_TIMEOUT_MS   10000
-#define ACCEPT_RETRY_MS	    100
-#define KILL_RETRY_MS	    50
-#define DRAIN_TIMEOUT_MS    1000
-#define SHUTDOWN_TIMEOUT_MS 5000
-#define LOCK_RETRY_MS	    10
-#define LOCK_TIMEOUT_MS	    5000
+#define MAX_ACTIVE_CLIENTS 128
+#define LISTEN_BACKLOG	   16
+#define RECEIVE_CHUNK_SIZE 4096
+#define CLIENT_TIMEOUT_MS  10000
+#define ACCEPT_RETRY_MS	   100
+#define DRAIN_TIMEOUT_MS   1000
+#define LOCK_RETRY_MS	   10
+#define LOCK_TIMEOUT_MS	   5000
 
-static volatile sig_atomic_t stop_requested = 0;
-
-/* Only for the signal handler */
-static int stop_fd = -1;
-
-static int64_t now_ms(void)
+int64_t ocred_server_now(void)
 {
 	struct timespec ts;
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-void ocred_server_stop(void)
-{
-	int saved_errno = errno;
-
-	stop_requested = 1;
-
-	if (stop_fd >= 0) {
-		/* If this fails, the pipe is full, and the main thread is going to wake up anyway */
-
-		ssize_t rc = write(stop_fd, "", 1);
-		(void)rc;
-	}
-
-	errno = saved_errno;
 }
 
 /* If the standard streams are closed, the next files that we open would take their place, and get our messages and the
@@ -84,37 +61,6 @@ int ocred_server_reserve_stdio(void)
 	} while (fd <= STDERR_FILENO);
 
 	return close(fd);
-}
-
-static void terminate(int signum)
-{
-	(void)signum;
-
-	ocred_server_stop();
-}
-
-void ocred_server_setup_signals(void)
-{
-	/* The second signal is not handled, so it is always possible to interrupt the shutdown */
-
-	struct sigaction action = {
-		.sa_handler = terminate,
-		.sa_flags = SA_RESETHAND,
-	};
-
-	sigaction(SIGTERM, &action, NULL);
-	sigaction(SIGINT, &action, NULL);
-
-	/* The clients, and the pipes they give to the containers, can be closed at any time */
-
-	signal(SIGPIPE, SIG_IGN);
-
-	/* The containers can use the terminal of the clients. Do not stop the daemon if it was started in the
-	 * background of the same terminal.
-	 */
-
-	signal(SIGTTIN, SIG_IGN);
-	signal(SIGTTOU, SIG_IGN);
 }
 
 /* Lock the directory of the control socket, so only one daemon at a time decides if a socket there is stale. Returns a
@@ -143,10 +89,10 @@ static int lock_socket_directory(const char *path)
 
 	/* This is normally very short. But anybody can lock a public directory, so do not wait forever. */
 
-	int64_t deadline = now_ms() + LOCK_TIMEOUT_MS;
+	int64_t deadline = ocred_server_now() + LOCK_TIMEOUT_MS;
 
 	while (flock(fd, LOCK_EX | LOCK_NB)) {
-		if ((errno != EWOULDBLOCK && errno != EINTR) || stop_requested || now_ms() >= deadline) {
+		if ((errno != EWOULDBLOCK && errno != EINTR) || ocred_server_now() >= deadline) {
 			fprintf(stderr, "Failed to lock directory '%s': %s\n", directory, strerror(errno));
 			close(fd);
 			return -1;
@@ -294,9 +240,9 @@ static void client_send(struct client *client)
 	client_close(client);
 }
 
-void ocred_server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response)
+void ocred_server_respond(struct client *client, const struct ocre_ipc_response *response)
 {
-	if (server->verbose || response->error) {
+	if (response->error) {
 		fprintf(stderr, "Response: command=%u error=%u (%s) result=%d\n", response->command, response->error,
 			ocre_ipc_strerror(response->error), response->result);
 	}
@@ -313,19 +259,17 @@ void ocred_server_respond(struct server *server, struct client *client, const st
 		}
 	}
 
-	client->container = NULL;
 	client->state = CLIENT_SENDING;
-	client->deadline = now_ms() + CLIENT_TIMEOUT_MS;
+	client->deadline = ocred_server_now() + CLIENT_TIMEOUT_MS;
 
 	client_send(client);
 }
 
-void ocred_server_respond_result(struct server *server, struct client *client, uint32_t command, uint32_t error,
-				 int32_t result)
+void ocred_server_respond_result(struct client *client, uint32_t command, uint32_t error, int32_t result)
 {
 	const struct ocre_ipc_response response = {.command = command, .error = error, .result = result};
 
-	ocred_server_respond(server, client, &response);
+	ocred_server_respond(client, &response);
 }
 
 /* Each client that waits uses a file descriptor for as long as the container runs. Leave some for the containers, and
@@ -339,7 +283,7 @@ static bool too_many_waiting(const struct server *server)
 
 	LL_FOREACH(server->clients, client)
 	{
-		if (client->state == CLIENT_WAIT_START || client->state == CLIENT_WAIT_EXIT) {
+		if (client->state == CLIENT_WAITING) {
 			count++;
 		}
 	}
@@ -359,7 +303,7 @@ static void client_process(struct server *server, struct client *client)
 	/* There must be nothing after the request */
 
 	if (complete < 0 || client->rx_len > offset + len) {
-		ocred_server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		ocred_server_respond_result(client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
 		return;
 	}
 
@@ -367,13 +311,14 @@ static void client_process(struct server *server, struct client *client)
 
 	enum ocre_ipc_error error = ocre_ipc_request_decode(client->rx + offset, len, &request);
 	if (error) {
-		ocred_server_respond_result(server, client, request.command, error, 0);
+		ocred_server_respond_result(client, request.command, error, 0);
 	} else if ((request.command == OCRE_IPC_CONTAINER_START || request.command == OCRE_IPC_CONTAINER_WAIT) &&
 		   too_many_waiting(server)) {
 		fprintf(stderr, "Too many clients are waiting for containers\n");
-		ocred_server_respond_result(server, client, request.command, OCRE_IPC_ERROR_FAILED, 0);
+		ocred_server_respond_result(client, request.command, OCRE_IPC_ERROR_FAILED, 0);
 	} else {
-		ocred_handle_request(server, client, &request);
+		client->command = request.command;
+		server->request(client, &request);
 	}
 
 	ocre_ipc_request_clear(&request);
@@ -394,7 +339,7 @@ static void client_receive(struct server *server, struct client *client)
 
 	if (n < 0 && errno == EPROTO) {
 		fprintf(stderr, "Got more than %d file descriptors\n", OCRE_IPC_STDIO_COUNT);
-		ocred_server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		ocred_server_respond_result(client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
 		return;
 	}
 
@@ -417,20 +362,6 @@ static void client_receive(struct server *server, struct client *client)
 	client_process(server, client);
 }
 
-static void client_disconnected(struct server *server, struct client *client)
-{
-	if (client->state == CLIENT_WAIT_START && !ocre_container_is_detached(client->container->handle)) {
-		if (server->verbose) {
-			fprintf(stderr, "Client is gone. Killing container '%s'\n",
-				ocre_container_get_id(client->container->handle));
-		}
-
-		client->container->must_kill = true;
-	}
-
-	client_close(client);
-}
-
 static void client_event(struct server *server, struct client *client, int64_t now, short revents)
 {
 	switch (client->state) {
@@ -448,10 +379,10 @@ static void client_event(struct server *server, struct client *client, int64_t n
 				client_close(client);
 			}
 			break;
-		case CLIENT_WAIT_START:
-		case CLIENT_WAIT_EXIT:
+		case CLIENT_WAITING:
 			if (revents) {
-				client_disconnected(server, client);
+				server->disconnected(client);
+				client_close(client);
 			}
 			break;
 		case CLIENT_CLOSED:
@@ -469,7 +400,7 @@ int ocred_server_add_client(struct server *server, int socket)
 
 	client->socket = socket;
 	client->state = CLIENT_RECEIVING;
-	client->deadline = now_ms() + CLIENT_TIMEOUT_MS;
+	client->deadline = ocred_server_now() + CLIENT_TIMEOUT_MS;
 
 	/* At the end, because this can be called while iterating */
 
@@ -501,7 +432,7 @@ static int64_t earliest(int64_t a, int64_t b)
 	return a < b ? a : b;
 }
 
-/* Get an array with room for all the clients, the wake up pipe and the listener */
+/* Get an array with room for all the clients, the listener, and one more */
 static struct pollfd *get_pfds(struct server *server)
 {
 	size_t size = 0;
@@ -538,12 +469,12 @@ static short get_events(const struct client *client)
 	}
 }
 
-static void process_events(struct server *server, bool accepting, int64_t wakeup)
+void ocred_server_process(struct server *server, int fd, int64_t wakeup)
 {
 	nfds_t count = 2;
 	size_t active = 0;
 	struct client *client, *tmp;
-	int64_t now = now_ms();
+	int64_t now = ocred_server_now();
 
 	struct pollfd *pfds = get_pfds(server);
 	if (!pfds) {
@@ -562,11 +493,11 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 		pfds[count++] = (struct pollfd){.fd = client->socket, .events = get_events(client)};
 	}
 
-	pfds[0] = (struct pollfd){.fd = server->wake[0], .events = POLLIN};
+	pfds[0] = (struct pollfd){.fd = fd, .events = POLLIN};
 
 	/* A negative file descriptor is ignored by poll() */
 
-	accepting = accepting && active < MAX_ACTIVE_CLIENTS;
+	bool accepting = server->listener >= 0 && active < MAX_ACTIVE_CLIENTS;
 
 	if (accepting && now < server->accept_after) {
 		accepting = false;
@@ -589,7 +520,7 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 		return;
 	}
 
-	now = now_ms();
+	now = ocred_server_now();
 
 	/* The clients go first, because the order in the list has to match with pfds */
 
@@ -597,15 +528,6 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 	LL_FOREACH(server->clients, client)
 	{
 		client_event(server, client, now, pfds[i++].revents);
-	}
-
-	if (pfds[0].revents) {
-		char buffer[64];
-
-		while (read(server->wake[0], buffer, sizeof(buffer)) > 0) {
-		}
-
-		ocred_containers_process_events(server);
 	}
 
 	if (pfds[1].revents) {
@@ -620,58 +542,15 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 	}
 }
 
-void ocred_server_run(struct server *server)
-{
-	stop_fd = server->wake[1];
-
-	/* If it is only for one container, there is nothing else to do if nobody has started it */
-
-	while (!stop_requested && !(server->exited && !server->clients && !ocred_containers_running(server))) {
-		bool pending = ocred_containers_kill_pending(server);
-
-		process_events(server, true, pending ? now_ms() + KILL_RETRY_MS : INT64_MAX);
-	}
-
-	/* Stop all the containers. The ones waiting for them will still get a response. */
-
-	int64_t deadline = now_ms() + SHUTDOWN_TIMEOUT_MS;
-
-	while (ocred_containers_running(server) && now_ms() < deadline) {
-		/* Every time, because clients that are already connected can still start containers */
-
-		ocred_containers_kill_all(server);
-
-		bool pending = ocred_containers_kill_pending(server);
-
-		process_events(server, false, pending ? now_ms() + KILL_RETRY_MS : deadline);
-	}
-
-	stop_fd = -1;
-}
-
 void ocred_server_drain(struct server *server)
 {
-	int64_t deadline = now_ms() + DRAIN_TIMEOUT_MS;
+	int64_t deadline = ocred_server_now() + DRAIN_TIMEOUT_MS;
 
 	/* The first time, only check if there is someone to accept */
 
-	process_events(server, true, 0);
+	ocred_server_process(server, -1, 0);
 
-	while (server->clients && now_ms() < deadline) {
-		process_events(server, true, deadline);
+	while (server->clients && ocred_server_now() < deadline) {
+		ocred_server_process(server, -1, deadline);
 	}
-}
-
-void ocred_server_close(struct server *server)
-{
-	struct client *client, *tmp;
-
-	LL_FOREACH_SAFE(server->clients, client, tmp)
-	{
-		client_free(server, client);
-	}
-
-	free(server->pfds);
-	server->pfds = NULL;
-	server->pfds_size = 0;
 }

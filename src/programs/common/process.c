@@ -9,11 +9,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <pthread.h>
+#include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -21,84 +21,52 @@
 #include <ocre/platform/config.h>
 
 /* The functions of the Ocre Library API used here are the ones of the library, and not the ones of the client. Check
- * CMakeLists.txt in the daemonless program.
+ * CMakeLists.txt in this directory.
  */
 #include "../../ocre/context.h"
 #include "../../ocre/util/string_array.h"
-#include "../daemon/ocred/log_file.h"
-#include "../daemon/ocred/server.h"
 
 #include "process.h"
 #include "shared_heap.h"
 
-/* There is a single container in the process, and all this is only used there */
+/* There is a single container in the process */
+static struct ocre_context *context;
 
-static struct server server = {
-	.listener = -1,
-	.mutex = PTHREAD_MUTEX_INITIALIZER,
-	.wake = {-1, -1},
-};
-
-static struct store_entry entry;
-static const char *container_id;
-static struct ocre_container_config config;
-static char *containers_dir;
-static int previous_status;
-static bool started_before;
-static bool finished;
-
-static struct container *load(const char *workdir)
+static struct ocre_container *load(const struct process_params *params)
 {
 	void *shared_heap = NULL;
 
-	ocred_server_setup_signals();
-
-	if (ocre_util_string_array_lookup((const char **)config.capabilities, "ocre:shared_heap")) {
+	if (ocre_util_string_array_lookup((const char **)params->config->capabilities, "ocre:shared_heap")) {
 		/* The one of the library would only be for this process */
 
-		shared_heap = ocre_shared_heap_map(workdir, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+		shared_heap = ocre_shared_heap_map(params->workdir, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
 		if (!shared_heap) {
 			return NULL;
 		}
 	}
 
-	if (pipe2(server.wake, O_CLOEXEC | O_NONBLOCK) || ocre_initialize(NULL)) {
+	if (ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to prepare the process of the container\n");
 		return NULL;
 	}
 
-	server.context = ocre_context_create(workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0);
+	context = ocre_context_create(params->workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0);
+	if (!context) {
+		return NULL;
+	}
 
-	return server.context ? ocred_container_load(&server, container_id, &config) : NULL;
+	return ocre_context_load_container(context, params->id, params->config, params->stdio[0], params->stdio[1],
+					   params->stdio[2]);
 }
 
-/* The container stays in its directory, unless it was removed */
+/* The container stays in its directory */
 static void close_context(void)
 {
-	if (server.context) {
-		ocre_context_close(server.context);
+	if (context) {
+		ocre_context_close(context);
 	}
 
 	ocre_deinitialize();
-}
-
-/* The result is saved before anybody is told about it */
-static void container_exited(int start_result, int exit_status)
-{
-	/* The next clients wait until we end, and then find the result in the files */
-
-	unlinkat(entry.dir, STORE_CONTROL_FILE, 0);
-	finished = true;
-
-	if (!start_result) {
-		ocre_store_write_status(&entry, exit_status);
-	} else if (started_before) {
-		ocre_store_write_status(&entry, previous_status);
-	} else {
-		ocre_store_clear_status(&entry);
-	}
-
-	ocred_server_stop();
 }
 
 /* Close everything that was inherited, except for the standard streams and the ones in the list. This could keep other
@@ -133,98 +101,46 @@ static void close_others(const int *keep, int count)
 	}
 }
 
-static int run(const char *workdir, int client)
+static int run(const struct process_params *params, int messages)
 {
-	char control[64];
-	char log[64];
-	sigset_t wait_mask;
+	int ret = 1;
+	struct process_message message = {.type = PROCESS_STARTED};
 
-	/* Even a container that is not detached does not use our streams, but the ones in the request */
+	/* The pipes and the terminal of the user can be closed at any time */
 
-	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
-	if (null_fd < 0 || dup2(null_fd, STDIN_FILENO) < 0 || dup2(null_fd, STDOUT_FILENO) < 0) {
-		perror("/dev/null");
-		return 1;
+	signal(SIGPIPE, SIG_IGN);
+	signal(SIGTTIN, SIG_IGN);
+	signal(SIGTTOU, SIG_IGN);
+
+	/* The runtime engine also writes to the standard output. Keep the messages in order. */
+
+	setvbuf(stdout, NULL, _IOLBF, 0);
+
+	struct ocre_container *container = load(params);
+
+	if (!container || ocre_container_start(container)) {
+		goto finish;
 	}
 
-	close(null_fd);
-
-	containers_dir = ocre_store_path(workdir, "containers");
-
-	if (!containers_dir || ocre_store_read_config(&entry, &config)) {
-		return 1;
+	if (dup2(params->log, STDOUT_FILENO) < 0 || dup2(params->log, STDERR_FILENO) < 0) {
+		perror("dup2");
 	}
 
-	/* The path of a socket can only have 107 characters, and the one of the working directory can be longer */
-
-	snprintf(control, sizeof(control), "/proc/self/fd/%d/" STORE_CONTROL_FILE, entry.dir);
-	snprintf(log, sizeof(log), "/proc/self/fd/%d/" STORE_LOG_FILE, entry.dir);
-
-	if (!load(workdir) || ocred_server_listen(&server, control) || ocred_log_file_open(log, &wait_mask)) {
-		goto error;
-	}
-
-	/* This is the result if we crash, or if the system restarts */
-
-	started_before = !ocre_store_read_status(&entry, &previous_status);
-
-	if (ocre_store_write_status(&entry, STORE_STATUS_UNKNOWN) || ocred_server_add_client(&server, client)) {
-		goto error;
-	}
-
-	server.wait_mask = &wait_mask;
-	server.exited = container_exited;
-
-	/* From now on, our messages go to the same place as the output of a detached container */
-
-	ocred_log_file_start();
-
-	if (write(client, "", 1) != 1) {
+	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
 		perror("write");
 	}
 
-	ocred_server_run(&server);
+	message.type = PROCESS_EXITED;
 
-	if (ocred_containers_running(&server)) {
-		/* It is not possible to free the resources in use by the container. Leave it to the operating system.
-		 */
-
-		fprintf(stderr, "The container did not exit\n");
-		_exit(1);
+	if (!ocre_container_wait(container, &message.exit_status) &&
+	    write(messages, &message, sizeof(message)) == sizeof(message)) {
+		ret = 0;
 	}
 
-	if (finished) {
-		ocred_server_drain(&server);
-	} else {
-		/* We were terminated, or who was going to start it is gone */
-
-		container_exited(-1, 0);
-
-		if (config.auto_remove) {
-			ocred_container_remove(&server, server.containers);
-		}
-	}
-
-	ocred_server_close(&server);
+finish:
 	close_context();
 
-	ocre_container_config_clear(&config);
-	free(containers_dir);
-
-	return 0;
-
-error:
-	close_context();
-	unlinkat(entry.dir, STORE_CONTROL_FILE, 0);
-
-	if (config.auto_remove) {
-		ocre_store_remove(containers_dir, container_id);
-	}
-
-	ocre_container_config_clear(&config);
-	free(containers_dir);
-
-	return 1;
+	return ret;
 }
 
 static pid_t flush_and_fork(void)
@@ -255,33 +171,51 @@ pid_t ocre_process_fork(const int *keep, int count)
 	return pid;
 }
 
-pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *locked_entry, int client)
+pid_t ocre_process_start(const struct process_params *params, int *messages)
 {
-	const int keep[] = {locked_entry->dir, locked_entry->config, client};
+	int ends[2];
 
-	/* If who started the container exits, the server kills the container, unless it is detached */
-
-	pid_t pid = ocre_process_fork(keep, sizeof(keep) / sizeof(keep[0]));
-	if (pid) {
-		return pid;
+	if (pipe2(ends, O_CLOEXEC)) {
+		perror("pipe2");
+		return -1;
 	}
 
-	entry = *locked_entry;
-	container_id = id;
-
-	exit(run(workdir, client));
-}
-
-int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *new_config)
-{
-	int status;
+	const pid_t supervisor = getpid();
 
 	pid_t pid = flush_and_fork();
 	if (!pid) {
-		container_id = id;
-		config = *new_config;
+		const int keep[] = {params->stdio[0], params->stdio[1], params->stdio[2], params->log, ends[1]};
 
-		int rc = load(workdir) ? 0 : 1;
+		close_others(keep, sizeof(keep) / sizeof(keep[0]));
+
+		/* Nobody could control the container without the supervisor. It could have ended just before this. */
+
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+
+		exit(getppid() == supervisor ? run(params, ends[1]) : 1);
+	}
+
+	close(ends[1]);
+
+	if (pid < 0) {
+		close(ends[0]);
+		return -1;
+	}
+
+	fcntl(ends[0], F_SETFL, O_NONBLOCK);
+	*messages = ends[0];
+
+	return pid;
+}
+
+int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config)
+{
+	int status;
+	const struct process_params params = {.workdir = workdir, .id = id, .config = config, .stdio = {-1, -1, -1}};
+
+	pid_t pid = flush_and_fork();
+	if (!pid) {
+		int rc = load(&params) ? 0 : 1;
 
 		close_context();
 		exit(rc);

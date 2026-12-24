@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemonless
 
-In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation. Each container runs in its own process.
+In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation. Each container runs in its own process, with another one that supervises it.
 
 It is only available on Linux. The [daemon](daemon.md) runs the containers in the same way, but a program that is always running controls them. On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
 
@@ -46,17 +46,21 @@ The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentati
 
 The containers are in the working directory, so all the `ocre` commands that use the same one see the same containers. They exist until they are removed with `ocre rm`, even if the system restarts. Use `ocre run --rm` for a container that is removed when it exits. Check [state information](../StateInformation.md) for the files.
 
-When a container starts, `ocre` forks a process that runs only this container. It exits when the container exits, and saves the exit status.
+When a container starts, `ocre` leaves two processes running:
 
-While the container runs, its process listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there is no process, and `ocre` finds everything in the files of the container.
+- The **supervisor** is small, and does not have the runtime engine. It starts the other process, waits until it ends, for whatever reason, and saves the exit status.
+- The **process of the container** only has the runtime engine, and runs the container.
 
-`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container, not on the process. Currently, the runtime engine can only kill a container. The others fail, and the container keeps running.
+So if the runtime engine crashes, it is known how the container ended, and nothing else is affected. If the supervisor ends, so does the container.
 
-A signal acts on the process instead:
+While the container runs, its supervisor listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there are no processes, and `ocre` finds everything in the files of the container.
+
+`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. The others are not supported yet: they fail, and the container keeps running.
+
+A signal acts on the supervisor instead:
 
 - `SIGTERM`, for example when the system shuts down, kills the container, saves its exit status and exits. So does `SIGINT`.
-- `SIGHUP` opens the `log` file again, in case it was renamed.
-- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, as if it was killed (`ocre wait` prints 137), and can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the process crashes, or if the system restarts.
+- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, as if it was killed (`ocre wait` prints 137), and can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system restarts.
 
 The working directory cannot be in use by a daemon at the same time. But the daemon can be started later in the same directory, even if there are containers running: from then on, it controls them.
 
@@ -64,9 +68,7 @@ If `ocre` runs inside of a container of Docker or Podman, start that one with th
 
 ### Restart policy
 
-If a container has a [restart policy](../OcreCli.md#container-create), `ocre start` leaves another process running, the supervisor. It waits until the process of the container ends, for whatever reason, and starts the container again if the policy says so. It does not have the runtime engine, so it is small, and it cannot crash together with the container.
-
-`ocre kill` and `ocre rm` also end the supervisor, at the latest one second later. If the supervisor itself is killed, the container keeps running, but does not start again.
+If a container has a [restart policy](../OcreCli.md#container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
 
 ### Input and output of the containers
 

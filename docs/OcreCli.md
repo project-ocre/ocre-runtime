@@ -149,6 +149,7 @@ Prints how the container ended, once it has finished executing:
 | 127 | The container could not be executed, for example because the host directory of a mount does not exist. |
 | 134 | The container was aborted by an error, such as an invalid memory access (128 + 6). |
 | 137 | The container was killed (128 + 9). |
+| 128 + N | Its process ended because of signal N, which is an error in the runtime engine. For example, 139 is an invalid memory access (128 + 11). Only in the daemon and daemonless programs. |
 
 ### `container ps`
 

@@ -41,6 +41,8 @@
 #define SHUTDOWN_TIMEOUT_MS 5000
 #define HELPERS_TIMEOUT_MS  1000
 
+static bool verbose;
+
 static int usage(const char *argv0)
 {
 	fprintf(stderr, "Usage: %s [options]\n", argv0);
@@ -138,8 +140,8 @@ static void setup_signals(sigset_t *wait_mask)
 	signal(SIGTTOU, SIG_IGN);
 }
 
-/* The PIDs of the helpers. The other children are the processes of the containers and
- * their supervisors, which have lost their parent.
+/* The PIDs of the helpers. The other children are the supervisors of the containers, which
+ * have lost their parent.
  */
 struct helpers {
 	pid_t pids[MAX_HELPERS];
@@ -195,7 +197,7 @@ static void start_helper(struct server *server, struct local *local, struct help
 	signal(SIGCHLD, SIG_DFL);
 	pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
 
-	ocred_helper_run(local, client, can_wait, server->verbose);
+	ocred_helper_run(local, client, can_wait, verbose);
 	ocre_local_close(local);
 
 	exit(0);
@@ -232,7 +234,7 @@ static void serve(struct server *server, struct local *local, struct helpers *he
 	}
 }
 
-/* Returns how many containers are still running. They cannot refuse to be killed if force is true. */
+/* Returns how many supervisors there still are. They cannot refuse to end if force is true. */
 static int kill_containers(struct local *local, bool force)
 {
 	int running = 0;
@@ -245,16 +247,8 @@ static int kill_containers(struct local *local, bool force)
 	}
 
 	for (int i = 0; i < list.result; i++) {
-		if (!ocre_local_shut_down(local, list.strings[i])) {
-			continue;
-		}
-
-		running++;
-
-		pid_t pid = force ? ocre_local_get_process(local, list.strings[i]) : -1;
-		if (pid > 0) {
-			fprintf(stderr, "Container '%s' did not exit\n", list.strings[i]);
-			kill(pid, SIGKILL);
+		if (ocre_local_shut_down(local, list.strings[i], force)) {
+			running++;
 		}
 	}
 
@@ -297,7 +291,7 @@ int main(int argc, char *argv[])
 
 		switch (opt) {
 			case 'v':
-				server.verbose = true;
+				verbose = true;
 				break;
 			case 'w':
 				rc = set_option(&workdir, "Working directory");

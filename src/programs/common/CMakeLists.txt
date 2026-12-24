@@ -9,7 +9,7 @@ set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
 
 # What serves the requests for the containers, for the daemon and for the program without one. The process of a container
-# has the library, and the server of the control socket.
+# has the library, and its supervisor has the server of the control socket.
 add_library(OcreContainerProcess STATIC
     local.c
     process.c
@@ -17,9 +17,6 @@ add_library(OcreContainerProcess STATIC
     shared_heap.c
     store.c
     supervisor.c
-    ../daemon/ocred/containers.c
-    ../daemon/ocred/handlers.c
-    ../daemon/ocred/log_file.c
     ../daemon/ocred/server.c
     ../../ocre/container.c
     ../../ocre/container_config.c

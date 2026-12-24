@@ -25,8 +25,8 @@
 
 #include "store.h"
 
-#define STATUS_FILE	"status"
-#define SUPERVISOR_FILE "restart"
+#define STATUS_FILE  "status"
+#define RESTART_FILE "restart"
 
 char *ocre_store_path(const char *dir, const char *name)
 {
@@ -75,28 +75,17 @@ void ocre_store_close(struct store_entry *entry)
 	*entry = (struct store_entry){.dir = -1, .config = -1};
 }
 
-/* It could have been removed just before we got the lock */
-static int check_locked(const struct store_entry *entry)
+int ocre_store_lock(const struct store_entry *entry, bool exclusive)
 {
 	struct stat st;
 
-	return fstat(entry->config, &st) || !st.st_nlink ? -1 : 0;
-}
-
-int ocre_store_lock(const struct store_entry *entry, bool exclusive)
-{
-	return flock(entry->config, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) ? -1 : check_locked(entry);
-}
-
-int ocre_store_wait(const struct store_entry *entry)
-{
-	while (flock(entry->config, LOCK_SH)) {
-		if (errno != EINTR) {
-			return -1;
-		}
+	if (flock(entry->config, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB)) {
+		return -1;
 	}
 
-	return check_locked(entry);
+	/* It could have been removed just before we got the lock */
+
+	return fstat(entry->config, &st) || !st.st_nlink ? -1 : 0;
 }
 
 /* Replace a file at once, so there is never half of it, even if the power is lost */
@@ -208,30 +197,13 @@ void ocre_store_clear_status(const struct store_entry *entry)
 	unlinkat(entry->dir, STATUS_FILE, 0);
 }
 
-int ocre_store_set_supervisor(const struct store_entry *entry, const char *name)
+void ocre_store_set_restart(const struct store_entry *entry, bool restart)
 {
-	return replace_file(entry->dir, SUPERVISOR_FILE, name, strlen(name));
-}
-
-bool ocre_store_is_supervisor(const struct store_entry *entry, const char *name)
-{
-	char buffer[64] = {0};
-
-	int fd = openat(entry->dir, SUPERVISOR_FILE, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		return false;
+	if (restart) {
+		replace_file(entry->dir, RESTART_FILE, "", 0);
+	} else {
+		unlinkat(entry->dir, RESTART_FILE, 0);
 	}
-
-	ssize_t len = read(fd, buffer, sizeof(buffer) - 1);
-
-	close(fd);
-
-	return len >= 0 && !strcmp(buffer, name);
-}
-
-int ocre_store_clear_supervisor(const struct store_entry *entry)
-{
-	return unlinkat(entry->dir, SUPERVISOR_FILE, 0);
 }
 
 int ocre_store_remove(const char *containers_dir, const char *id)

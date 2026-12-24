@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon
 
-The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
+The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process, with another one that supervises it. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
 
 The command line without a daemon is a different program with the same name and the same commands. Both keep the containers in the working directory in the same way, so it is possible to use one after the other.
 
@@ -58,8 +58,8 @@ The containers are in the working directory. They exist until they are removed w
 
 For each request, the daemon starts a helper, which is a process that ends after the response. It does the same as the [daemonless](daemonless.md#how-it-works) program:
 
-- To start a container, it starts the process that runs it.
-- If the container is running, it sends the request to this process.
+- To start a container, it starts its [supervisor](daemonless.md#how-it-works), which starts the process that runs it.
+- If the container is running, it sends the request to the supervisor.
 - If it is not running, everything about the container is in its files.
 
 So if the process of a container crashes, or if the daemon itself does, the other containers are not affected:
@@ -71,7 +71,7 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 | The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed, and do not start again |
 | The system restarts | They are shown as stopped, and can be started again |
 
-A container with a [restart policy](../OcreCli.md#container-create) has a [supervisor](daemonless.md#restart-policy), which is a process of its own. So it also starts again if the daemon has crashed.
+A container with a [restart policy](daemonless.md#restart-policy) also starts again if the daemon has crashed, because its supervisor does this.
 
 The `ocre:api` capability is refused, because it needs all the containers to be in the same process. The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
