@@ -46,6 +46,7 @@ struct ocre_context {
 struct container_node {
 	struct ocre_container *container;
 	char *working_directory;
+	char **mounts;		     /* to know which volumes are used */
 	struct container_node *next; /* needed for singly- or doubly-linked lists */
 };
 
@@ -55,6 +56,7 @@ static void free_node(struct ocre_context *context, struct container_node *node)
 	LL_DELETE(context->containers, node);
 
 	free(node->working_directory);
+	ocre_util_string_array_free(node->mounts);
 	free(node);
 }
 
@@ -329,6 +331,14 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	memset(node, 0, sizeof(struct container_node));
 
+	if (arguments && arguments->mounts) {
+		node->mounts = ocre_util_string_array_deep_dup(arguments->mounts);
+		if (!node->mounts) {
+			LOG_ERR("Failed to allocate memory for mounts");
+			goto error;
+		}
+	}
+
 	/* Build the full path to the image */
 
 	image_path = malloc(strlen(context->working_directory) + strlen("/images/") + strlen(image) + 1);
@@ -442,6 +452,10 @@ error:
 
 	free(container_workdir);
 
+	if (node) {
+		ocre_util_string_array_free(node->mounts);
+	}
+
 	free(node);
 
 	/* Fall-through on error */
@@ -516,6 +530,46 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	}
 
 	return rc;
+}
+
+int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+{
+	int ret = 0;
+	const struct container_node *node = NULL;
+
+	if (!context || !name) {
+		LOG_ERR("Invalid arguments");
+		return -1;
+	}
+
+	/* No container can be created until the volume is removed */
+
+	int rc = pthread_mutex_lock(&context->mutex);
+	if (rc) {
+		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+		return -1;
+	}
+
+	LL_FOREACH(context->containers, node)
+	{
+		if (ocre_util_volumes_contain(node->mounts, name)) {
+			LOG_ERR("Volume '%s' is used by container '%s'", name, ocre_container_get_id(node->container));
+			ret = 1;
+			break;
+		}
+	}
+
+	if (!ret) {
+		ret = ocre_util_volumes_remove(context->working_directory, name);
+	}
+
+	rc = pthread_mutex_unlock(&context->mutex);
+	if (rc) {
+		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
+		return -1;
+	}
+
+	return ret;
 }
 
 int ocre_context_get_container_count(struct ocre_context *context)

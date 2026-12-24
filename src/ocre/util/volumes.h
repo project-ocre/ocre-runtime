@@ -8,6 +8,8 @@
 #ifndef VOLUMES_H
 #define VOLUMES_H
 
+#include <stdbool.h>
+
 /** Where the volumes are, in the working directory */
 #define OCRE_VOLUMES_DIR "volumes"
 
@@ -22,5 +24,22 @@
  * @return A copy of the array, to be freed with ocre_util_string_array_free(), or NULL on error
  */
 char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts);
+
+/**
+ * Check if a volume is in the mounts of a container
+ *
+ * @param mounts NULL-terminated array of mounts, with the names of the volumes. Can be NULL.
+ * @param name The name of the volume
+ */
+bool ocre_util_volumes_contain(char *const *mounts, const char *name);
+
+/**
+ * Remove a volume and all the files in it. The caller must make sure that no container uses it.
+ *
+ * @param workdir The working directory
+ * @param name The name of the volume
+ * @return 0 on success, -1 on error, also if there is no such volume
+ */
+int ocre_util_volumes_remove(const char *workdir, const char *name);
 
 #endif /* VOLUMES_H */

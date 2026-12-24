@@ -843,8 +843,15 @@ void test_ocre_container_volume(void)
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_HEX(1 | 8, OCRE_WEXITSTATUS(status));
 
+	/* It cannot be removed while there is a container that uses it, even if it does not run */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "test-volume"));
+	host_check_content(directory, "out.txt", "pong");
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
-	remove_mount_source(directory);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_volume(context, "test-volume"));
+	TEST_ASSERT_FALSE(host_exists(directory, "out.txt"));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_volume(context, "test-volume"));
 }
 
 void test_ocre_container_filesystem_isolated(void)

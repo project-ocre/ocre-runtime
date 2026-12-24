@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -28,6 +29,7 @@
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
+#include "../../ocre/util/volumes.h"
 #include "local.h"
 #include "process.h"
 #include "restart.h"
@@ -145,6 +147,27 @@ static char *create_directory(const struct local *local, const char *id, char ra
 	return NULL;
 }
 
+/* A volume must not be removed while a container that uses it is created, because it is not in the list of containers
+ * yet. So shared is for who creates one. The lock is released when the file descriptor is closed.
+ */
+static int lock_volumes(const struct local *local, bool shared)
+{
+	int fd = open(local->containers_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	while (fd >= 0 && flock(fd, shared ? LOCK_SH : LOCK_EX)) {
+		if (errno != EINTR) {
+			close(fd);
+			fd = -1;
+		}
+	}
+
+	if (fd < 0) {
+		fprintf(stderr, "Failed to lock the volumes: %s\n", strerror(errno));
+	}
+
+	return fd;
+}
+
 static void create(const struct local *local, const struct ocre_ipc_request *request,
 		   struct ocre_ipc_response *response)
 {
@@ -191,9 +214,14 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		return;
 	}
 
+	int volumes = request->mounts ? lock_volumes(local, true) : -1;
+	if (request->mounts && volumes < 0) {
+		return;
+	}
+
 	char *dir = create_directory(local, request->id, random_id);
 	if (!dir) {
-		return;
+		goto finish;
 	}
 
 	response->string = strdup(id);
@@ -211,6 +239,11 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 	}
 
 	free(dir);
+
+finish:
+	if (volumes >= 0) {
+		close(volumes);
+	}
 }
 
 static int connect_supervisor(const struct store_entry *entry)
@@ -331,6 +364,61 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	response->strings = ids;
 }
 
+/* Returns 1 if a container has the volume in its mounts, and negative on failure */
+static int is_volume_used(const struct local *local, const char *name)
+{
+	int ret = 0;
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
+	struct ocre_ipc_response response = {0};
+
+	list(local, &request, &response);
+	if (response.error) {
+		return -1;
+	}
+
+	for (char **id = response.strings; !ret && *id; id++) {
+		struct store_entry entry;
+		struct ocre_container_config config;
+
+		if (ocre_store_open(local->containers_dir, *id, &entry)) {
+			/* It was removed in the meantime */
+
+			continue;
+		}
+
+		if (ocre_store_read_config(&entry, &config)) {
+			ret = -1;
+		} else if (ocre_util_volumes_contain(config.mounts, name)) {
+			fprintf(stderr, "Volume '%s' is used by container '%s'\n", name, *id);
+			ret = 1;
+		}
+
+		ocre_container_config_clear(&config);
+		ocre_store_close(&entry);
+	}
+
+	ocre_ipc_response_clear(&response);
+
+	return ret;
+}
+
+static int remove_volume(const struct local *local, const char *name)
+{
+	int fd = lock_volumes(local, false);
+	if (fd < 0) {
+		return -1;
+	}
+
+	int ret = is_volume_used(local, name);
+	if (!ret) {
+		ret = ocre_util_volumes_remove(local->workdir, name);
+	}
+
+	close(fd);
+
+	return ret;
+}
+
 /* Start the supervisor of a container, and send the request to it */
 static int start(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
 		 const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
@@ -428,6 +516,9 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 			return 0;
 		case OCRE_IPC_GET_WORKING_DIRECTORY:
 			response->string = strdup(local->workdir);
+			return 0;
+		case OCRE_IPC_REMOVE_VOLUME:
+			response->result = remove_volume(local, request->id);
 			return 0;
 		default:
 			break;

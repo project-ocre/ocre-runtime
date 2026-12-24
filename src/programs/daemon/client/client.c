@@ -343,6 +343,27 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	return rc;
 }
 
+int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+{
+	struct ocre_ipc_response response;
+
+	if (!context || !name) {
+		return -1;
+	}
+
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_REMOVE_VOLUME, .id = (char *)name};
+
+	if (call_with_fds(context, &request, NULL, 0, &response)) {
+		return -1;
+	}
+
+	const int ret = response.result;
+
+	ocre_ipc_response_clear(&response);
+
+	return ret;
+}
+
 int ocre_context_get_container_count(struct ocre_context *context)
 {
 	if (!context) {
