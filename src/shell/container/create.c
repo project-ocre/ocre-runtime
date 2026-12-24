@@ -7,7 +7,6 @@
 
 #include <getopt.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -28,37 +27,38 @@ static const struct option long_options[] = {
 	{NULL, 0, NULL, 0},
 };
 
-static int usage(const char *argv0, const char *cmd)
+static int usage(const struct ocre_shell_session *session, const char *cmd)
 {
-	fprintf(stderr, "Usage: %s container %s [options] IMAGE [ARG...]\n", argv0, cmd);
+	ocre_shell_message(session, "Usage: %s container %s [options] IMAGE [ARG...]\n", session->name, cmd);
 	if (!strcmp(cmd, "create")) {
-		fprintf(stderr, "\nCreates a container in the Ocre context.\n");
+		ocre_shell_message(session, "\nCreates a container in the Ocre context.\n");
 	} else if (!strcmp(cmd, "run")) {
-		fprintf(stderr, "\nCreates and starts a container in the Ocre context.\n");
+		ocre_shell_message(session, "\nCreates and starts a container in the Ocre context.\n");
 	}
-	fprintf(stderr, "\nOptions:\n");
-	fprintf(stderr, "  -d                       Creates a detached container\n");
-	fprintf(stderr, "  -n CONTAINER_ID          Specifies a container ID\n");
-	fprintf(stderr, "  -r RUNTIME               Specifies the runtime engine to use\n");
-	fprintf(stderr, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
-	fprintf(stderr, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
-	fprintf(stderr, "  -k CAPABILITY            Adds a capability to the container\n");
-	fprintf(stderr, "  -e VAR=VALUE             Sets an environment variable in the container\n");
-	fprintf(stderr, "  --rm                     Removes the container when it exits\n");
-	fprintf(stderr, "  --restart POLICY         Starts the container again when it exits: no (default),\n");
-	fprintf(stderr, "                           on-failure[:MAX_RETRIES], always or unless-stopped\n");
-	fprintf(stderr, "\nOptions '-v' and '-e' and '-k' can be supplied multiple times.\n");
+	ocre_shell_message(session, "\nOptions:\n");
+	ocre_shell_message(session, "  -d                       Creates a detached container\n");
+	ocre_shell_message(session, "  -n CONTAINER_ID          Specifies a container ID\n");
+	ocre_shell_message(session, "  -r RUNTIME               Specifies the runtime engine to use\n");
+	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
+	ocre_shell_message(session, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
+	ocre_shell_message(session, "  -k CAPABILITY            Adds a capability to the container\n");
+	ocre_shell_message(session, "  -e VAR=VALUE             Sets an environment variable in the container\n");
+	ocre_shell_message(session, "  --rm                     Removes the container when it exits\n");
+	ocre_shell_message(session,
+			   "  --restart POLICY         Starts the container again when it exits: no (default),\n");
+	ocre_shell_message(session, "                           on-failure[:MAX_RETRIES], always or unless-stopped\n");
+	ocre_shell_message(session, "\nOptions '-v' and '-e' and '-k' can be supplied multiple times.\n");
 
 	return -1;
 }
 
-int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int ret = -1;
 
 	if (argc < 2) {
-		fprintf(stderr, "'%s container %s' requires arguments\n\n", argv0, argv[0]);
-		return usage(argv0, argv[0]);
+		ocre_shell_message(session, "'%s container %s' requires arguments\n\n", session->name, argv[0]);
+		return usage(session, argv[0]);
 	}
 
 	bool detached = false;
@@ -79,8 +79,8 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 		switch (opt) {
 			case 'd': {
 				if (detached) {
-					fprintf(stderr, "Detached mode can be set only once\n\n");
-					usage(argv0, argv[0]);
+					ocre_shell_message(session, "Detached mode can be set only once\n\n");
+					usage(session, argv[0]);
 					goto cleanup;
 				}
 
@@ -89,8 +89,8 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 			}
 			case OPTION_RM: {
 				if (auto_remove) {
-					fprintf(stderr, "Automatic removal can be set only once\n\n");
-					usage(argv0, argv[0]);
+					ocre_shell_message(session, "Automatic removal can be set only once\n\n");
+					usage(session, argv[0]);
 					goto cleanup;
 				}
 
@@ -99,8 +99,8 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 			}
 			case OPTION_RESTART: {
 				if (restart) {
-					fprintf(stderr, "Restart policy can be set only once\n\n");
-					usage(argv0, argv[0]);
+					ocre_shell_message(session, "Restart policy can be set only once\n\n");
+					usage(session, argv[0]);
 					goto cleanup;
 				}
 
@@ -109,15 +109,16 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 			}
 			case 'n': {
 				if (container_id) {
-					fprintf(stderr, "Container ID can be set only once\n\n");
-					usage(argv0, argv[0]);
+					ocre_shell_message(session, "Container ID can be set only once\n\n");
+					usage(session, argv[0]);
 					goto cleanup;
 				}
 
 				/* Check if the provided container ID is valid */
 
 				if (optarg && !ocre_is_valid_name(optarg)) {
-					fprintf(stderr,
+					ocre_shell_message(
+						session,
 						"Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] "
 						"(lowercase alphanumeric) and cannot start with '.'\n",
 						optarg);
@@ -129,8 +130,8 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 			}
 			case 'r': {
 				if (runtime) {
-					fprintf(stderr, "Runtime engine can be set only once\n\n");
-					usage(argv0, argv[0]);
+					ocre_shell_message(session, "Runtime engine can be set only once\n\n");
+					usage(session, argv[0]);
 					goto cleanup;
 				}
 
@@ -146,14 +147,16 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 				 */
 
 				if (optarg[0] != '/') {
-					fprintf(stderr, "Invalid mount format: '%s': source must be absolute path\n",
-						optarg);
+					ocre_shell_message(session,
+							   "Invalid mount format: '%s': source must be absolute path\n",
+							   optarg);
 					goto cleanup;
 				}
 
 				char *dst = strchr(optarg, ':');
 				if (!dst) {
-					fprintf(stderr, "Invalid mount format: '%s': must be <source>:<destination>\n",
+					ocre_shell_message(
+						session, "Invalid mount format: '%s': must be <source>:<destination>\n",
 						optarg);
 					goto cleanup;
 				}
@@ -161,15 +164,17 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 				dst++;
 
 				if (dst[0] != '/') {
-					fprintf(stderr,
+					ocre_shell_message(
+						session,
 						"Invalid mount format: '%s': destination must be absolute path\n",
 						optarg);
 					goto cleanup;
 				}
 
 				if (dst[1] == '\0') {
-					fprintf(stderr, "Invalid mount format: '%s': destination must not be '/'\n",
-						optarg);
+					ocre_shell_message(session,
+							   "Invalid mount format: '%s': destination must not be '/'\n",
+							   optarg);
 					goto cleanup;
 				}
 
@@ -211,9 +216,9 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 				/* There is no character for the long options */
 
 				if (optopt > 0 && optopt < OPTION_RM) {
-					fprintf(stderr, "Invalid option '-%c'\n", optopt);
+					ocre_shell_message(session, "Invalid option '-%c'\n", optopt);
 				} else {
-					fprintf(stderr, "Invalid option '%s'\n", argv[optind - 1]);
+					ocre_shell_message(session, "Invalid option '%s'\n", argv[optind - 1]);
 				}
 				goto cleanup;
 			}
@@ -245,15 +250,17 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 	mounts[mounts_count++] = NULL;
 
 	if (optind >= argc) {
-		fprintf(stderr, "'%s container %s' requires at least one non option argument\n\n", argv0, argv[0]);
-		usage(argv0, argv[0]);
+		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
+				   session->name, argv[0]);
+		usage(session, argv[0]);
 		goto cleanup;
 	}
 
 	/* Check if the provided image ID is valid */
 
 	if (argv[optind] && !ocre_is_valid_name(argv[optind])) {
-		fprintf(stderr,
+		ocre_shell_message(
+			session,
 			"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
 			"cannot start with '.'",
 			argv[optind]);
@@ -268,17 +275,17 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 		.restart = restart,
 	};
 
-	struct ocre_container *container = ocre_context_create_container(ctx, argv[optind], runtime, container_id,
-									 detached, auto_remove, &arguments, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(
+		session->context, argv[optind], runtime, container_id, detached, auto_remove, &arguments, -1, -1, -1);
 
 	if (!container) {
-		fprintf(stderr, "Failed to create container\n");
+		ocre_shell_message(session, "Failed to create container\n");
 		goto cleanup;
 	}
 
 	if (!strcmp(argv[0], "run")) {
 		if (ocre_container_start(container)) {
-			fprintf(stderr, "Failed to start container\n");
+			ocre_shell_message(session, "Failed to start container\n");
 			goto cleanup;
 		}
 	}
@@ -286,7 +293,7 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 	if (detached || !strcmp(argv[0], "create")) {
 		const char *cid = ocre_container_get_id(container);
 
-		fprintf(stdout, "%s\n", cid);
+		ocre_shell_print(session, "%s\n", cid);
 	}
 
 	ret = 0;

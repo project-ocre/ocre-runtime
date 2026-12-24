@@ -5,7 +5,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdio.h>
 #include <string.h>
 
 #include <ocre/ocre.h>
@@ -23,22 +22,22 @@
 #include "container/unpause.h"
 #include "container/wait.h"
 
-static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	fprintf(stderr, "Usage: %s container <COMMAND>\n", argv0);
+	ocre_shell_message(session, "Usage: %s container <COMMAND>\n", session->name);
 
-	fprintf(stderr, "\nCommands:\n");
-	fprintf(stderr, "  run       Created and starts a new container\n");
-	fprintf(stderr, "  create    Create a new container\n");
-	fprintf(stderr, "  start     Start a container\n");
-	// fprintf(stderr, "  stop      Stop a running or paused container\n");
-	fprintf(stderr, "  kill      Kill a running or paused container\n");
-	// fprintf(stderr, "  pause     Pause a running container\n");
-	// fprintf(stderr, "  unpause   Resume a paused container\n");
-	fprintf(stderr, "  wait      Wait for a container to exit\n");
-	fprintf(stderr, "  logs      Show the output of a container\n");
-	fprintf(stderr, "  ps        List containers\n");
-	fprintf(stderr, "  rm        Remove a stopped container\n");
+	ocre_shell_message(session, "\nCommands:\n");
+	ocre_shell_message(session, "  run       Created and starts a new container\n");
+	ocre_shell_message(session, "  create    Create a new container\n");
+	ocre_shell_message(session, "  start     Start a container\n");
+	// ocre_shell_message(session, "  stop      Stop a running or paused container\n");
+	ocre_shell_message(session, "  kill      Kill a running or paused container\n");
+	// ocre_shell_message(session, "  pause     Pause a running container\n");
+	// ocre_shell_message(session, "  unpause   Resume a paused container\n");
+	ocre_shell_message(session, "  wait      Wait for a container to exit\n");
+	ocre_shell_message(session, "  logs      Show the output of a container\n");
+	ocre_shell_message(session, "  ps        List containers\n");
+	ocre_shell_message(session, "  rm        Remove a stopped container\n");
 	return 0;
 }
 
@@ -57,21 +56,21 @@ static const struct ocre_command commands[] = {
 	{"rm", ocre_shell_cmd_container_rm},		 //
 };
 
-int ocre_shell_cmd_container(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	if (argc < 2) {
-		return print_usage(ctx, argv0, argc, argv);
+		return print_usage(session, argc, argv);
 	}
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		if (!strcmp(argv[1], commands[i].name)) {
-			return commands[i].func(ctx, argv0, argc - 1, &argv[1]);
+			return commands[i].func(session, argc - 1, &argv[1]);
 		}
 	}
 
-	fprintf(stderr, "Invalid command: '%s container %s'\n\n", argv0, argv[1]);
+	ocre_shell_message(session, "Invalid command: '%s container %s'\n\n", session->name, argv[1]);
 
-	print_usage(ctx, argv0, argc, argv);
+	print_usage(session, argc, argv);
 
 	return -1;
 }

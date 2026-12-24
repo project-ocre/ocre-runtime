@@ -212,7 +212,7 @@ const char *ocre_container_get_image(const struct ocre_container *container)
 
 /* Used instead of the one of the platform */
 
-int ocre_platform_download_file(const char *url, const char *filepath)
+int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
 	record("download(%s) ", url);
 

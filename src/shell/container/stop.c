@@ -5,42 +5,41 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdio.h>
 #include <string.h>
 
 #include <ocre/ocre.h>
 
 #include "../command.h"
 
-static int usage(const char *argv0)
+static int usage(const struct ocre_shell_session *session)
 {
-	fprintf(stderr, "Usage: %s container stop CONTAINER\n", argv0);
-	fprintf(stderr, "\nStops a container in the Ocre context.\n");
+	ocre_shell_message(session, "Usage: %s container stop CONTAINER\n", session->name);
+	ocre_shell_message(session, "\nStops a container in the Ocre context.\n");
 	return -1;
 }
 
-int ocre_shell_cmd_container_stop(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	if (argc == 2) {
-		struct ocre_container *container = ocre_context_get_container_by_id(ctx, argv[1]);
+		struct ocre_container *container = ocre_context_get_container_by_id(session->context, argv[1]);
 		if (!container) {
-			fprintf(stderr, "Failed to get container '%s'\n", argv[1]);
+			ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 			return -1;
 		}
 
 		if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
-			fprintf(stderr, "Container '%s' is not running\n", argv[1]);
+			ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
 			return -1;
 		}
 
 		int rc = ocre_container_stop(container);
 
-		fprintf(stdout, "%s\n", argv[1]);
+		ocre_shell_print(session, "%s\n", argv[1]);
 
 		return rc;
 	} else {
-		fprintf(stderr, "'%s container stop' requires exactly one argument\n\n", argv0);
-		return usage(argv0);
+		ocre_shell_message(session, "'%s container stop' requires exactly one argument\n\n", session->name);
+		return usage(session);
 	}
 
 	return 0;

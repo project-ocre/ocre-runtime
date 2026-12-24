@@ -9,6 +9,7 @@ add_library(OcreShell)
 
 target_sources(OcreShell
     PRIVATE
+    print.c
     shell.c
     image.c
     image/ls.c
@@ -43,3 +44,16 @@ target_link_libraries(OcreShell
     PRIVATE
     OcrePlatformDownload
 )
+
+# The command for the Zephyr shell
+if(CONFIG_OCRE_SHELL)
+    target_sources(OcreShell
+        PRIVATE
+        zephyr.c
+    )
+
+    target_link_libraries(OcreShell
+        PRIVATE
+        OcrePlatform
+    )
+endif()

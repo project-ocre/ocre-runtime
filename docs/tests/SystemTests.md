@@ -113,13 +113,14 @@ To build the Zephyr system tests for the `native_sim_64` board:
 west build -p always -b native_sim/native/64 tests/system/zephyr/context
 ```
 
-Replace `context` with `container`, `input_output`, `lib`, or `ocre` to build different tests:
+Replace `context` with `container`, `input_output`, `lib`, `ocre` or `shell` to build different tests:
 
 - `tests/system/zephyr/lib` - Tests the general library initialization functions
 - `tests/system/zephyr/ocre` - Tests the Ocre library and management of contexts
 - `tests/system/zephyr/context` - Tests context functionality, creating and managing the lifetime of containers
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
+- `tests/system/zephyr/shell` - Tests that the `ocre` command of the firmware answers in the shell where it was typed
 
 To run the test:
 

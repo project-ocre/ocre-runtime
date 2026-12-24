@@ -5,7 +5,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,19 +20,19 @@ static const char *container_statuses[] = {"UNKNOWN", //
 					   "STOPPED", //
 					   "ERROR  "};
 
-static int usage(const char *argv0)
+static int usage(const struct ocre_shell_session *session)
 {
-	fprintf(stderr, "Usage: %s container ps [CONTAINER]\n", argv0);
-	fprintf(stderr, "\nList containers in Ocre context.\n");
+	ocre_shell_message(session, "Usage: %s container ps [CONTAINER]\n", session->name);
+	ocre_shell_message(session, "\nList containers in Ocre context.\n");
 	return -1;
 }
 
-static void header(void)
+static void header(const struct ocre_shell_session *session)
 {
-	printf("ID\tSTATUS\tIMAGE\n");
+	ocre_shell_print(session, "ID\tSTATUS\tIMAGE\n");
 }
 
-static int list_container(struct ocre_container *container)
+static int list_container(const struct ocre_shell_session *session, struct ocre_container *container)
 {
 	const char *id = ocre_container_get_id(container);
 	const char *image = ocre_container_get_image(container);
@@ -43,18 +42,18 @@ static int list_container(struct ocre_container *container)
 		return -1;
 	}
 
-	printf("%s\t%s\t%s\n", id, container_statuses[status], image);
+	ocre_shell_print(session, "%s\t%s\t%s\n", id, container_statuses[status], image);
 
 	return 0;
 }
 
-static int list_containers(struct ocre_context *ctx)
+static int list_containers(const struct ocre_shell_session *session)
 {
 	int ret = -1;
 	int num_failed = 0;
-	int num_containers = ocre_context_get_container_count(ctx);
+	int num_containers = ocre_context_get_container_count(session->context);
 	if (num_containers < 0) {
-		fprintf(stderr, "Failed to get number of containers\n");
+		ocre_shell_message(session, "Failed to get number of containers\n");
 		return -1;
 	}
 
@@ -64,13 +63,13 @@ static int list_containers(struct ocre_context *ctx)
 
 	struct ocre_container **containers = malloc(sizeof(struct ocre_container *) * num_containers);
 	if (!containers) {
-		fprintf(stderr, "Failed to allocate memory for containers\n");
+		ocre_shell_message(session, "Failed to allocate memory for containers\n");
 		return -1;
 	}
 
-	num_containers = ocre_context_get_containers(ctx, containers, num_containers);
+	num_containers = ocre_context_get_containers(session->context, containers, num_containers);
 	if (num_containers < 0) {
-		fprintf(stderr, "Failed to list containers\n");
+		ocre_shell_message(session, "Failed to list containers\n");
 		goto finish;
 	}
 
@@ -78,8 +77,8 @@ static int list_containers(struct ocre_context *ctx)
 	 * others. */
 
 	for (int i = 0; i < num_containers; i++) {
-		if (list_container(containers[i])) {
-			fprintf(stderr, "Failed to list container %d\n", i);
+		if (list_container(session, containers[i])) {
+			ocre_shell_message(session, "Failed to list container %d\n", i);
 			num_failed++;
 		}
 	}
@@ -91,25 +90,26 @@ finish:
 	return ret;
 }
 
-int ocre_shell_cmd_container_ps(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	switch (argc) {
 		case 1: {
-			header();
-			return list_containers(ctx);
+			header(session);
+			return list_containers(session);
 		}
 		case 2: {
-			struct ocre_container *container = ocre_context_get_container_by_id(ctx, argv[1]);
+			struct ocre_container *container = ocre_context_get_container_by_id(session->context, argv[1]);
 			if (!container) {
-				fprintf(stderr, "Failed to get container '%s'\n", argv[1]);
+				ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 				return -1;
 			}
 
-			header();
-			return list_container(container);
+			header(session);
+			return list_container(session, container);
 		}
 		default:
-			fprintf(stderr, "'%s container ps' requires at most one argument\n\n", argv0);
-			return usage(argv0);
+			ocre_shell_message(session, "'%s container ps' requires at most one argument\n\n",
+					   session->name);
+			return usage(session);
 	}
 }

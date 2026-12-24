@@ -11,13 +11,14 @@
 /**
  * @brief Download a file
  *
- * If it fails, the reason is in the standard error, and there is no file.
+ * If it fails, there is no file.
  *
  * @param url Zephyr only supports http, Linux also https
  * @param filepath Path of the file to create
+ * @param messages File descriptor for the reason of a failure, and for the progress if it is a terminal
  *
  * @return 0 on success, negative on failure
  */
-int ocre_platform_download_file(const char *url, const char *filepath);
+int ocre_platform_download_file(const char *url, const char *filepath, int messages);
 
 #endif /* OCRE_PLATFORM_DOWNLOAD_H */

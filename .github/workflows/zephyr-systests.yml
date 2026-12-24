@@ -32,6 +32,7 @@ jobs:
           - ocre
           - context
           - input_output
+          - shell
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west

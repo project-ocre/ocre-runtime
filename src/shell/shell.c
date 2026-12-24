@@ -7,7 +7,6 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdbool.h>
@@ -30,43 +29,43 @@
 #include "container/wait.h"
 #include "container/create.h"
 
-static int print_version(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+static int print_version(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	fprintf(stdout, "Ocre version: %s\n", ocre_build_configuration.version);
-	fprintf(stdout, "Commit ID: %s\n", ocre_build_configuration.commit_id);
-	fprintf(stdout, "Build information: %s\n", ocre_build_configuration.build_info);
-	fprintf(stdout, "Build date: %s\n", ocre_build_configuration.build_date);
+	ocre_shell_print(session, "Ocre version: %s\n", ocre_build_configuration.version);
+	ocre_shell_print(session, "Commit ID: %s\n", ocre_build_configuration.commit_id);
+	ocre_shell_print(session, "Build information: %s\n", ocre_build_configuration.build_info);
+	ocre_shell_print(session, "Build date: %s\n", ocre_build_configuration.build_date);
 
 	return 0;
 }
 
-static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	fprintf(stderr, "Usage: %s [-v] <COMMAND>\n", argv0);
+	ocre_shell_message(session, "Usage: %s [-v] <COMMAND>\n", session->name);
 
-	fprintf(stderr, "\nOptions:\n");
-	fprintf(stderr, "  -v        Verbose mode\n");
+	ocre_shell_message(session, "\nOptions:\n");
+	ocre_shell_message(session, "  -v        Verbose mode\n");
 
-	fprintf(stderr, "\nCommands:\n");
-	fprintf(stderr, "  help      Display this help message\n");
-	fprintf(stderr, "  version   Display version information\n");
-	fprintf(stderr, "  image     Image manipulation commands\n");
-	fprintf(stderr, "  container Container management commands\n");
+	ocre_shell_message(session, "\nCommands:\n");
+	ocre_shell_message(session, "  help      Display this help message\n");
+	ocre_shell_message(session, "  version   Display version information\n");
+	ocre_shell_message(session, "  image     Image manipulation commands\n");
+	ocre_shell_message(session, "  container Container management commands\n");
 
-	fprintf(stderr, "\nShortcut Commands:\n");
-	fprintf(stderr, "  logs      container logs\n");
-	fprintf(stderr, "  ps        container ps\n");
-	fprintf(stderr, "  create    container create\n");
-	fprintf(stderr, "  run       container run\n");
-	fprintf(stderr, "  start     container start\n");
-	// fprintf(stderr, "  stop      container stop\n");
-	fprintf(stderr, "  wait      container wait\n");
-	fprintf(stderr, "  kill      container kill\n");
-	// fprintf(stderr, "  pause     container pause\n");
-	// fprintf(stderr, "  unpause   container unpause\n");
-	fprintf(stderr, "  rm        container rm\n");
-	fprintf(stderr, "  images    image ls\n");
-	fprintf(stderr, "  pull      image pull\n");
+	ocre_shell_message(session, "\nShortcut Commands:\n");
+	ocre_shell_message(session, "  logs      container logs\n");
+	ocre_shell_message(session, "  ps        container ps\n");
+	ocre_shell_message(session, "  create    container create\n");
+	ocre_shell_message(session, "  run       container run\n");
+	ocre_shell_message(session, "  start     container start\n");
+	// ocre_shell_message(session, "  stop      container stop\n");
+	ocre_shell_message(session, "  wait      container wait\n");
+	ocre_shell_message(session, "  kill      container kill\n");
+	// ocre_shell_message(session, "  pause     container pause\n");
+	// ocre_shell_message(session, "  unpause   container unpause\n");
+	ocre_shell_message(session, "  rm        container rm\n");
+	ocre_shell_message(session, "  images    image ls\n");
+	ocre_shell_message(session, "  pull      image pull\n");
 	return -1;
 }
 
@@ -93,16 +92,19 @@ static const struct ocre_command commands[] = {
 	{"pull", ocre_shell_cmd_image_pull},
 };
 
-int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
+int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[])
 {
+	const struct ocre_shell_session arguments = {.context = ctx, .io = io, .name = argv[0]};
+	const struct ocre_shell_session *session = &arguments;
+
 	int opt;
 	bool verbose = false;
 	while ((opt = getopt(argc, argv, "+v")) != -1) {
 		switch (opt) {
 			case 'v': {
 				if (verbose) {
-					fprintf(stderr, "'-v' can be set only once\n\n");
-					print_usage(ctx, argv[0], argc, argv);
+					ocre_shell_message(session, "'-v' can be set only once\n\n");
+					print_usage(session, argc, argv);
 					return -1;
 				}
 
@@ -110,18 +112,18 @@ int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
 				continue;
 			}
 			case '?': {
-				fprintf(stderr, "Invalid option: '%c'\n", optopt);
+				ocre_shell_message(session, "Invalid option: '%c'\n", optopt);
 				return -1;
 			}
 		}
 	}
 
 	if (argc <= optind) {
-		return print_usage(ctx, argv[0], argc, argv);
+		return print_usage(session, argc, argv);
 	}
 
 	if (verbose) {
-		fprintf(stderr, "Using context: %p\n", ctx);
+		ocre_shell_message(session, "Using context: %p\n", ctx);
 	}
 
 	int save_optind = optind;
@@ -129,13 +131,13 @@ int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		if (argv[save_optind] && !strcmp(argv[save_optind], commands[i].name)) {
 			optind = 1;
-			return commands[i].func(ctx, argv[0], argc - save_optind, &argv[save_optind]);
+			return commands[i].func(session, argc - save_optind, &argv[save_optind]);
 		}
 	}
 
-	fprintf(stderr, "Invalid command: '%s %s'\n\n", argv[0], argv[save_optind]);
+	ocre_shell_message(session, "Invalid command: '%s %s'\n\n", argv[0], argv[save_optind]);
 
-	return print_usage(ctx, argv[0], argc, argv);
+	return print_usage(session, argc, argv);
 
 	return 0;
 }

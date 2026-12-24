@@ -71,6 +71,8 @@ directory, and then flash just this demo with the command above.
 
 Quick usage of the `ocre` command is described below. Detailed usage information can be found on the [Ocre CLI](../OcreCli.md) documentation.
 
+It works in all the shells of Zephyr, for example in the console and with telnet at the same time, and also with the shell commands of MCUmgr. Each command answers in the shell where it was typed. But the output of a container that is not detached always goes to the console.
+
 Get help:
 
 ```

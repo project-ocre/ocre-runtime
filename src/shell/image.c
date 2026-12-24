@@ -5,7 +5,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdio.h>
 #include <string.h>
 
 #include "command.h"
@@ -14,14 +13,14 @@
 #include "image/rm.h"
 #include "image/pull.h"
 
-static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	fprintf(stderr, "Usage: %s image <COMMAND>\n", argv0);
+	ocre_shell_message(session, "Usage: %s image <COMMAND>\n", session->name);
 
-	fprintf(stderr, "\nCommands:\n");
-	fprintf(stderr, "  ls        List images\n");
-	fprintf(stderr, "  pull      Pull an image\n");
-	fprintf(stderr, "  rm        Remove an image\n");
+	ocre_shell_message(session, "\nCommands:\n");
+	ocre_shell_message(session, "  ls        List images\n");
+	ocre_shell_message(session, "  pull      Pull an image\n");
+	ocre_shell_message(session, "  rm        Remove an image\n");
 	return -1;
 }
 
@@ -32,19 +31,19 @@ static const struct ocre_command commands[] = {
 	{"rm", ocre_shell_cmd_image_rm},
 };
 
-int ocre_shell_cmd_image(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_image(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	if (argc < 2) {
-		return print_usage(ctx, argv0, argc, argv);
+		return print_usage(session, argc, argv);
 	}
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		if (!strcmp(argv[1], commands[i].name)) {
-			return commands[i].func(ctx, argv0, argc - 1, &argv[1]);
+			return commands[i].func(session, argc - 1, &argv[1]);
 		}
 	}
 
-	fprintf(stderr, "Invalid command: '%s image %s'\n\n", argv0, argv[1]);
+	ocre_shell_message(session, "Invalid command: '%s image %s'\n\n", session->name, argv[1]);
 
-	return print_usage(ctx, argv0, argc, argv);
+	return print_usage(session, argc, argv);
 }

@@ -43,23 +43,23 @@ static int progress(void *arg, curl_off_t total, curl_off_t received, curl_off_t
 	(void)upload_total;
 	(void)uploaded;
 
-	const bool *show = arg;
+	const int *fd = arg;
 
-	if (*show && total > 0) {
-		fprintf(stderr, "\r%3d%%", (int)(received * 100 / total));
+	if (*fd >= 0 && total > 0) {
+		dprintf(*fd, "\r%3d%%", (int)(received * 100 / total));
 	}
 
 	return interrupted;
 }
 
-static int download(const char *url, FILE *file)
+static int download(const char *url, FILE *file, int messages)
 {
 	char message[CURL_ERROR_SIZE] = "";
-	bool show_progress = isatty(STDERR_FILENO);
+	int progress_fd = isatty(messages) ? messages : -1;
 
 	CURL *curl = curl_easy_init();
 	if (!curl) {
-		fprintf(stderr, "Failed to initialize libcurl\n");
+		dprintf(messages, "Failed to initialize libcurl\n");
 		return -1;
 	}
 
@@ -75,7 +75,7 @@ static int download(const char *url, FILE *file)
 	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, STALL_TIMEOUT_SECONDS);
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
-	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &show_progress);
+	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_fd);
 
 	/* This is also for the redirections, which could be to a file of this computer. Without it, do not continue. */
 
@@ -88,13 +88,13 @@ static int download(const char *url, FILE *file)
 	if (rc == CURLE_OK) {
 		rc = curl_easy_perform(curl);
 
-		if (show_progress) {
-			fprintf(stderr, "\n");
+		if (progress_fd >= 0) {
+			dprintf(messages, "\n");
 		}
 	}
 
 	if (rc != CURLE_OK) {
-		fprintf(stderr, "Failed to download '%s': %s\n", url,
+		dprintf(messages, "Failed to download '%s': %s\n", url,
 			interrupted  ? "interrupted"
 			: message[0] ? message
 				     : curl_easy_strerror(rc));
@@ -106,7 +106,7 @@ static int download(const char *url, FILE *file)
 }
 
 /* If the user presses Ctrl-C, the temporary file must still be removed */
-static int download_interruptible(const char *url, FILE *file)
+static int download_interruptible(const char *url, FILE *file, int messages)
 {
 	const struct sigaction action = {.sa_handler = handle_signal};
 	struct sigaction old_int, old_term;
@@ -116,7 +116,7 @@ static int download_interruptible(const char *url, FILE *file)
 	sigaction(SIGINT, &action, &old_int);
 	sigaction(SIGTERM, &action, &old_term);
 
-	int rc = download(url, file);
+	int rc = download(url, file, messages);
 
 	sigaction(SIGINT, &old_int, NULL);
 	sigaction(SIGTERM, &old_term, NULL);
@@ -124,7 +124,7 @@ static int download_interruptible(const char *url, FILE *file)
 	return rc;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath)
+int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
 	int ret = -1;
 	FILE *file = NULL;
@@ -133,7 +133,7 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 
 	char *temporary = malloc(strlen(filepath) + strlen(TEMPORARY_SUFFIX) + 1);
 	if (!temporary) {
-		fprintf(stderr, "Failed to allocate memory for the path of the file\n");
+		dprintf(messages, "Failed to allocate memory for the path of the file\n");
 		return -1;
 	}
 
@@ -142,7 +142,7 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 
 	int fd = mkostemp(temporary, O_CLOEXEC);
 	if (fd < 0) {
-		fprintf(stderr, "Failed to create file '%s': %s\n", temporary, strerror(errno));
+		dprintf(messages, "Failed to create file '%s': %s\n", temporary, strerror(errno));
 		free(temporary);
 		return -1;
 	}
@@ -153,25 +153,25 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	umask(mask);
 
 	if (fchmod(fd, 0666 & ~mask) || !(file = fdopen(fd, "wb"))) {
-		fprintf(stderr, "Failed to open file '%s': %s\n", temporary, strerror(errno));
+		dprintf(messages, "Failed to open file '%s': %s\n", temporary, strerror(errno));
 		close(fd);
 		goto finish;
 	}
 
 	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-		fprintf(stderr, "Failed to initialize libcurl\n");
+		dprintf(messages, "Failed to initialize libcurl\n");
 		fclose(file);
 		goto finish;
 	}
 
-	int rc = download_interruptible(url, file);
+	int rc = download_interruptible(url, file, messages);
 
 	curl_global_cleanup();
 
 	/* This writes what is still in the buffer, so it can fail too */
 
 	if (fclose(file) && !rc) {
-		fprintf(stderr, "Failed to write file '%s': %s\n", temporary, strerror(errno));
+		dprintf(messages, "Failed to write file '%s': %s\n", temporary, strerror(errno));
 		rc = -1;
 	}
 
@@ -180,7 +180,7 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	}
 
 	if (rename(temporary, filepath)) {
-		fprintf(stderr, "Failed to create file '%s': %s\n", filepath, strerror(errno));
+		dprintf(messages, "Failed to create file '%s': %s\n", filepath, strerror(errno));
 		goto finish;
 	}
 
