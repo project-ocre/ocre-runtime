@@ -108,13 +108,13 @@ comment "Container features"
 config OCRE_NETWORKING
     bool "Enable container networking support"
     default n
-    select NET_IPV4
-    select NET_IPV6
+    depends on NET_IPV4 || NET_IPV6
     select NET_UDP
     select NET_TCP
     select NET_SOCKETS
     help
-        Enable networking support for containers.
+        Enable networking support for containers. They can use IPv4 and IPv6 if these are enabled in
+        Zephyr. At least one of them is needed.
 
 config OCRE_FILESYSTEM
     bool "Enable Container file system support"

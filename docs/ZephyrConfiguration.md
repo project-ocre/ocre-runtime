@@ -42,7 +42,7 @@ By default, containers can only compute and write to the console. Everything els
 | Option | What it enables | Capability of the container |
 |--------|-----------------|-----------------------------|
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
-| `CONFIG_OCRE_NETWORKING` | Sockets. Also enables IPv4, IPv6, TCP and UDP in Zephyr | `networking` |
+| `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell | None |
@@ -54,6 +54,17 @@ By default, containers can only compute and write to the console. Everything els
 `CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_CONTAINER_MESSAGING` and `CONFIG_OCRE_SENSORS` belong to the `ocre:api` capability, which is deprecated.
 
 ### Networking
+
+`CONFIG_OCRE_NETWORKING` needs `CONFIG_NETWORKING`, and at least one of `CONFIG_NET_IPV4` and `CONFIG_NET_IPV6`:
+
+```
+CONFIG_NETWORKING=y
+CONFIG_NET_IPV4=y
+CONFIG_NET_IPV6=y
+CONFIG_OCRE_NETWORKING=y
+```
+
+Zephyr enables IPv6 by default together with `CONFIG_NETWORKING`, but not IPv4. If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory. If both are missing, the build prints a warning, and the containers have no network.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
 
