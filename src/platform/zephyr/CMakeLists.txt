@@ -12,7 +12,7 @@ target_sources(OcrePlatform
     lstat.c
     lock.c
     random.c
-    writer.c
+    stream.c
 )
 
 add_subdirectory(.. OcrePlatformBase)

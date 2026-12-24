@@ -120,7 +120,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre` or `shell` to 
 - `tests/system/zephyr/context` - Tests context functionality, creating and managing the lifetime of containers
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
-- `tests/system/zephyr/shell` - Tests that the `ocre` command of the firmware answers in the shell where it was typed
+- `tests/system/zephyr/shell` - Tests the `ocre` command of the firmware, with several shells at the same time
 
 To run the test:
 
@@ -174,3 +174,12 @@ make test-apps
 To add a program, write its source, and add its name to the list in `tests/system/apps/apps.cmake`.
 
 The CI does the same, and fails if this changes a header. Another version of the WASI SDK can build something different, so use the one of the [devcontainer](../Devcontainers.md).
+
+### Telnet
+
+`tests/system/zephyr/telnet.py` connects to the `firmware` sample with telnet, and checks the `ocre` commands there. This only works on `native_sim`, with the network of the computer. From the directory of the west workspace:
+
+```sh
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;../../../../tests/system/zephyr/telnet.conf" "-DOCRE_SDK_PRELOADED_IMAGES=cat.wasm"
+ocre-runtime/tests/system/zephyr/telnet.py
+```

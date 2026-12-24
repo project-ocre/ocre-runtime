@@ -14,37 +14,43 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/sys/fdtable.h>
 
-#include <ocre/platform/writer.h>
+#include <ocre/platform/stream.h>
 
-struct writer {
-	void (*func)(void *arg, const void *data, size_t len);
-	void *arg;
-};
-
-static ssize_t writer_read(void *obj, void *buf, size_t size)
+static ssize_t stream_read(void *obj, void *buf, size_t size)
 {
-	errno = EBADF;
+	const struct ocre_platform_stream *stream = obj;
 
-	return -1;
+	if (!stream->read) {
+		errno = EBADF;
+		return -1;
+	}
+
+	size_t len = stream->read(stream->arg, buf, size);
+	if (!len) {
+		errno = EAGAIN;
+		return -1;
+	}
+
+	return len;
 }
 
-static ssize_t writer_write(void *obj, const void *buf, size_t size)
+static ssize_t stream_write(void *obj, const void *buf, size_t size)
 {
-	const struct writer *writer = obj;
+	const struct ocre_platform_stream *stream = obj;
 
-	writer->func(writer->arg, buf, size);
+	stream->write(stream->arg, buf, size);
 
 	return size;
 }
 
-static int writer_close(void *obj)
+static int stream_close(void *obj)
 {
 	free(obj);
 
 	return 0;
 }
 
-static int writer_ioctl(void *obj, unsigned int request, va_list args)
+static int stream_ioctl(void *obj, unsigned int request, va_list args)
 {
 	switch (request) {
 		case ZFD_IOCTL_POLL_PREPARE: {
@@ -64,7 +70,7 @@ static int writer_ioctl(void *obj, unsigned int request, va_list args)
 		}
 
 		case ZVFS_F_GETFL:
-			return ZVFS_O_WRONLY;
+			return ZVFS_O_RDWR | ZVFS_O_NONBLOCK;
 
 		case ZVFS_F_SETFL:
 			return 0;
@@ -75,30 +81,30 @@ static int writer_ioctl(void *obj, unsigned int request, va_list args)
 	}
 }
 
-static const struct fd_op_vtable writer_vtable = {
-	.read = writer_read,
-	.write = writer_write,
-	.close = writer_close,
-	.ioctl = writer_ioctl,
+static const struct fd_op_vtable stream_vtable = {
+	.read = stream_read,
+	.write = stream_write,
+	.close = stream_close,
+	.ioctl = stream_ioctl,
 };
 
-int ocre_platform_open_writer(void (*func)(void *arg, const void *data, size_t len), void *arg)
+int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 {
-	struct writer *writer = malloc(sizeof(struct writer));
-	if (!writer) {
+	struct ocre_platform_stream *copy = malloc(sizeof(*copy));
+	if (!copy) {
 		errno = ENOMEM;
 		return -1;
 	}
 
-	*writer = (struct writer){.func = func, .arg = arg};
+	*copy = *stream;
 
 	int fd = zvfs_reserve_fd();
 	if (fd < 0) {
-		free(writer);
+		free(copy);
 		return -1;
 	}
 
-	zvfs_finalize_fd(fd, writer, &writer_vtable);
+	zvfs_finalize_fd(fd, copy, &stream_vtable);
 
 	return fd;
 }

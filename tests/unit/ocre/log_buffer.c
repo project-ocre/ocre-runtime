@@ -167,6 +167,24 @@ static void test_reset(void)
 	assert_read(1, "new");
 }
 
+static void test_get_end(void)
+{
+	/* Only what is written later, also if it is added to the last record */
+
+	position = ocre_log_buffer_get_end(log_buffer);
+	assert_read(0, "");
+	write_text(1, "a");
+	assert_read(1, "a");
+
+	write_text(1, "old");
+	position = ocre_log_buffer_get_end(log_buffer);
+	assert_read(0, "");
+	write_text(1, "new");
+	assert_read(1, "new");
+	write_text(2, "x");
+	assert_read(2, "x");
+}
+
 static void test_small(void)
 {
 	/* It is never too small to work */
@@ -187,6 +205,7 @@ int main(void)
 	RUN_TEST(test_read_in_pieces);
 	RUN_TEST(test_keeps_the_end);
 	RUN_TEST(test_reset);
+	RUN_TEST(test_get_end);
 	RUN_TEST(test_small);
 	return UNITY_END();
 }

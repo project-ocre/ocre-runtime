@@ -8,6 +8,8 @@
 #ifndef OCRE_SHELL_H
 #define OCRE_SHELL_H
 
+#include <stdbool.h>
+
 #include <ocre/ocre.h>
 
 /**
@@ -16,9 +18,11 @@
  * On Zephyr, there can be more than one shell at the same time, such as the console and telnet.
  */
 struct ocre_shell_io {
-	int in;	 /**< What the user types. -1 if this is not possible. */
-	int out; /**< The result of the commands */
-	int err; /**< Messages for the user */
+	int in;	       /**< What the user types. -1 if this is not possible. */
+	int interrupt; /**< Where Ctrl-C comes from, if it does not end the whole program. Otherwise -1. */
+	bool terminal; /**< The user sees the messages and types, so tell them what they can do */
+	int out;       /**< The result of the commands */
+	int err;       /**< Messages for the user */
 };
 
 /**

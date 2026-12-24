@@ -15,6 +15,7 @@
 #define FAKE_OCRE_CONTAINERS 4
 
 struct ocre_container {
+	int foreground[2];
 	const char *id; /**< NULL if there is no such container */
 	const char *image;
 	ocre_container_status_t status;

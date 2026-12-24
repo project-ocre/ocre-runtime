@@ -68,3 +68,46 @@ jobs:
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/zephyr/run.py
+
+  telnet:
+    name: Telnet
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          path: ocre-runtime
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE/ocre-runtime"
+
+      - name: West init
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west init -l ocre-runtime
+
+      - name: West update
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west update
+
+      - name: West build
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- \
+            "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;../../../../tests/system/zephyr/telnet.conf" \
+            "-DOCRE_SDK_PRELOADED_IMAGES=cat.wasm"
+
+      - name: Run test
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          ocre-runtime/tests/system/zephyr/telnet.py

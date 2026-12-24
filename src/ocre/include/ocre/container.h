@@ -244,12 +244,14 @@ int ocre_container_wait(struct ocre_container *container, int *status);
  * @param container A pointer to the container to get the logs of
  * @param follow Also write the new output, and only return when the container is not running, and is not going to start
  * again because of its restart policy
+ * @param stdin_fd Only on Zephyr: a file descriptor that does not block, to stop following if the user types Ctrl-C.
+ * Negative if there is none.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd);
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd);
 
 /**
  * @brief Connect to a container that is already running
@@ -263,11 +265,11 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdou
  *
  * If the input is a terminal, the container is killed with Ctrl-C, and there are keys to leave without stopping it.
  *
- * Note: This is not supported by the Ocre Library itself. It is supported by the daemon and by the daemonless program
- * on Linux.
+ * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr if
+ * CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
  *
  * @param container A pointer to the container
- * @param stdin_fd The file descriptor to read the input from
+ * @param stdin_fd The file descriptor to read the input from. On Zephyr, it must not block, and is always a terminal.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is
@@ -277,6 +279,21 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdou
  */
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys);
+
+/**
+ * @brief Choose where a container that is not detached writes to
+ * @memberof ocre_container
+ *
+ * Use this if ocre_container_start() is not always called from the same terminal. For example, on Zephyr there can be
+ * several shells. This is only for the next time that the container starts.
+ *
+ * @param container A pointer to the container
+ * @param stdout_fd The file descriptor for the standard output. Negative for the one of this program.
+ * @param stderr_fd The file descriptor for the standard error. Negative for the one of this program.
+ *
+ * @return Zero on success, non-zero on failure
+ */
+int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd);
 
 /**
  * @brief Get detached mode

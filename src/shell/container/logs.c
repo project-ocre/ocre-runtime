@@ -42,13 +42,18 @@ int ocre_shell_cmd_container_logs(const struct ocre_shell_session *session, int 
 
 	const char *id = argv[optind];
 
+	if (follow && session->io->in < 0) {
+		ocre_shell_message(session, "It is not possible to follow the logs from here\n");
+		return -1;
+	}
+
 	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
 	if (!container) {
 		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;
 	}
 
-	if (ocre_container_logs(container, follow, session->io->out, session->io->err)) {
+	if (ocre_container_logs(container, follow, session->io->interrupt, session->io->out, session->io->err)) {
 		ocre_shell_message(session, "Failed to get the logs of container '%s'\n", id);
 		return -1;
 	}

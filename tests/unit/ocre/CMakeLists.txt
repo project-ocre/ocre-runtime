@@ -87,3 +87,12 @@ ocre_add_unit_test(detach_keys
 target_include_directories(test_detach_keys PRIVATE
     ../../../src/ocre
 )
+
+ocre_add_unit_test(line
+    SOURCES line.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_line PRIVATE
+    ../../../src/ocre
+)

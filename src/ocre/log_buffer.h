@@ -41,6 +41,11 @@ void ocre_log_buffer_reset(struct ocre_log_buffer *log);
 void ocre_log_buffer_write(struct ocre_log_buffer *log, int stream, const void *data, size_t len);
 
 /**
+ * @brief Get where to begin to read only what is written after this
+ */
+struct ocre_log_position ocre_log_buffer_get_end(struct ocre_log_buffer *log);
+
+/**
  * @brief Read the next part of the output
  *
  * What was already overwritten is skipped.

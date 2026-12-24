@@ -1,0 +1,37 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef OCRE_PLATFORM_STREAM_H
+#define OCRE_PLATFORM_STREAM_H
+
+#include <stddef.h>
+
+/** What a file descriptor of ocre_platform_open_stream() does. The functions run in the thread that uses it. */
+struct ocre_platform_stream {
+	/** Has to take all the data */
+	void (*write)(void *arg, const void *data, size_t len);
+
+	/** Returns how many bytes it has read, without waiting. NULL if there is nothing to read from. */
+	size_t (*read)(void *arg, void *data, size_t size);
+
+	void *arg;
+};
+
+/**
+ * @brief Open a file descriptor that calls functions
+ *
+ * This is only available on Zephyr.
+ *
+ * If there is nothing to read, read() fails with EAGAIN. It is not possible to wait for it with poll().
+ *
+ * @param stream The functions. This is copied, but the argument must be valid until the file descriptor is closed.
+ *
+ * @return The file descriptor, or -1 on failure. It should be closed with close().
+ */
+int ocre_platform_open_stream(const struct ocre_platform_stream *stream);
+
+#endif /* OCRE_PLATFORM_STREAM_H */

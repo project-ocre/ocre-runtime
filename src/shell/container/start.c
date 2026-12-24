@@ -33,6 +33,8 @@ int ocre_shell_cmd_container_start(const struct ocre_shell_session *session, int
 			return -1;
 		}
 
+		ocre_container_set_foreground(container, session->io->out, session->io->err);
+
 		int rc = ocre_container_start(container);
 
 		ocre_shell_print(session, "%s\n", argv[1]);

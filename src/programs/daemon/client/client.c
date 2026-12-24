@@ -451,6 +451,10 @@ int ocre_container_start(struct ocre_container *container)
 		close(null_fd);
 	}
 
+	/* These were only for this time */
+
+	ocre_container_set_foreground(container, -1, -1);
+
 	return ret;
 }
 
@@ -550,9 +554,11 @@ int ocre_container_kill(struct ocre_container *container)
 	return control(container, OCRE_IPC_CONTAINER_KILL, "kill");
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	char *dir;
+
+	(void)stdin_fd;
 
 	if (!container || !ocre_context_get_container_by_id(container->context, container->id)) {
 		return -1;
@@ -647,6 +653,25 @@ finish:
 	}
 
 	return ret;
+}
+
+int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd)
+{
+	if (!container) {
+		return -1;
+	}
+
+	/* What was chosen when the container was created has priority */
+
+	if (!container->explicit_stdio[1]) {
+		container->stdio[1] = stdout_fd < 0 ? STDOUT_FILENO : stdout_fd;
+	}
+
+	if (!container->explicit_stdio[2]) {
+		container->stdio[2] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
+	}
+
+	return 0;
 }
 
 int ocre_container_wait(struct ocre_container *container, int *status)
