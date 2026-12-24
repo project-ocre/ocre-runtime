@@ -1,0 +1,88 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# GitHub Workflows
+
+The CI of Ocre builds and tests every change with [GitHub Actions](https://docs.github.com/actions). To run the same checks on your computer, before you push, check [Tests](tests/README.md).
+
+## When it runs
+
+`main.yml` starts all the others. It runs:
+
+- For each pull request, when it is opened, when there is a new commit, and when a label is added.
+- For each push to `main`.
+- When somebody starts it from the "Actions" tab, or with `gh workflow run main.yml --ref <branch>`. This also builds the images of the Devcontainers again.
+
+A new commit cancels the run of the previous one in the same branch. A complete run takes about 15 minutes.
+
+```mermaid
+flowchart LR
+    main[main.yml] --> dl[devcontainer-linux.yml]
+    main --> dz[devcontainer-zephyr.yml]
+    main --> docs[docs.yml]
+    dl --> format[formatting-checks.yml]
+    dl --> linux[linux.yml]
+    dz --> zephyr[zephyr.yml]
+    dz --> systests[zephyr-systests.yml]
+```
+
+## The workflows
+
+They are in `.github/workflows`:
+
+| Workflow | What it does |
+|----------|--------------|
+| `devcontainer-linux.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
+| `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses) |
+| `docs.yml` | [Renders the documentation](RenderDocs.md) |
+| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini`, `custom-runtime` and `demo` samples |
+| `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
+| `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU |
+| `hardware-bu585.yml` | [Tests on a real board](../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
+
+No test runs on real hardware. If your change depends on it, tell in the pull request on which board you tested it.
+
+## If something fails
+
+Open the run from the checks of the pull request. The log of each step has the output of the tests that failed.
+
+All the steps of `linux.yml` are in one job, so the first failure hides the results of the next steps. For Zephyr, there is one job for each board and program. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
+
+If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
+
+## Results
+
+These artifacts are at the bottom of the page of the run:
+
+| Artifact | Content |
+|----------|---------|
+| `ocre-coverage` | [Coverage report](tests/CoverageReports.md), in HTML |
+| `ocre-docs` | The documentation as a website. Open `index.html` |
+| `ocre-zephyr-<board>-<sample>` | The firmware of each sample |
+
+`linux.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork.
+
+## Images of the Devcontainers
+
+All the workflows except `docs.yml` run inside the [Devcontainers](Devcontainers.md), so they have the same tools as you. The images are in the registry of GitHub:
+
+- `ghcr.io/project-ocre/ocre-runtime/devcontainer-linux`, for x86-64 and Arm
+- `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, only for x86-64
+
+They are only built if a pull request changes one of these files. Otherwise, the workflows use the tag `latest`.
+
+| Image | Files |
+|-------|-------|
+| Linux | `.devcontainer/linux/Dockerfile` |
+| Zephyr | `.devcontainer/zephyr/Dockerfile` and `west.yml` |
+
+The new image has the commit as its tag, and only this run uses it. When the change is in `main`, it is built again as `latest`. A pull request from a fork is not allowed to write to the registry, so a change in these files has to come from a branch in the main repository.
+
+## Change a workflow
+
+- If you add a workflow, start it from `main.yml`, and use `workflow_call` as its only event. If it runs in a Devcontainer, take the tag from the job that builds it, as the others do.
+- Do not write the commands of a test in the workflow. Make a target or a script that also works on a computer, and call it.
+- Check the format with `scripts/yml_linter.sh`.
+- Your pull request already runs with your changes.
