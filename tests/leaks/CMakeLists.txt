@@ -16,5 +16,5 @@ project(OcreLeaksCheckPosix LANGUAGES C)
 add_subdirectory(../system/posix OcreSystemTests)
 
 add_custom_target(always_run ALL
-    DEPENDS run-systests run-demo run-mini
+    DEPENDS run-systests run-demo run-mini run-custom-runtime
 )
