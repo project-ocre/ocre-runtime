@@ -10,12 +10,6 @@
  * must never be taken for a file with the same number. Needs the networking and filesystem capabilities.
  *
  * The exit code is 0 on success, or one of the codes below.
- *
- * Build it with the WASI SDK, and update sockets_wasm.h:
- *
- *   /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -Os -fno-builtin -nostdlib -Wl,--no-entry -Wl,--export=_start \
- *       -Wl,--strip-all -o sockets.wasm sockets.c
- *   xxd -i sockets.wasm
  */
 
 #include <stdint.h>

@@ -138,4 +138,4 @@ No test runs on real hardware, because the runner for the `b_u585i_iot02a` board
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.
 
-The images for the tests are in the `testing` directory of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk). A very small program can be in `tests/system/apps` instead. It is embedded in the test as a C header. The first comment of each file there explains how to build it.
+The images for the tests are in the `testing` directory of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk). A very small program can be in `tests/system/apps` instead. It is embedded in the test as a C header. Check [how to add one](SystemTests.md#programs-for-the-containers).
