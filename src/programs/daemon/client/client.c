@@ -16,16 +16,14 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
-#include <ocre/ipc/transport.h>
+#include <ocre/ipc/protocol.h>
+
+#include "connection.h"
 
 /*
- * Implementation of the Ocre Library API that forwards everything to the daemon.
- *
- * The containers and their state live in the daemon. The structures below are only handles for them.
+ * Implementation of the Ocre Library API that sends everything as requests to where the containers are. Check
+ * connection.h. The structures below are only handles for the containers.
  */
-
-/** Environment variable with the path of the control socket */
-#define SOCKET_PATH_ENV "OCRE_SOCKET"
 
 struct image {
 	char *name;
@@ -43,7 +41,7 @@ struct ocre_container {
 
 struct ocre_context {
 	pthread_mutex_t mutex;
-	char *socket_path;
+	struct connection *connection;
 	char *working_directory; /**< Cached, as it never changes. NULL until needed. */
 	struct ocre_container *containers;
 };
@@ -52,7 +50,7 @@ struct ocre_context {
 
 int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 {
-	/* The runtimes are in the daemon */
+	/* The runtimes are where the containers run */
 
 	(void)vtable;
 
@@ -65,24 +63,14 @@ void ocre_deinitialize(void)
 
 struct ocre_context *ocre_create_context(const char *workdir)
 {
-	/* The working directory is set by the daemon */
-
-	(void)workdir;
-
-	const char *socket_path = getenv(SOCKET_PATH_ENV);
-	if (!socket_path || socket_path[0] == '\0') {
-		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
-	}
-
 	struct ocre_context *context = calloc(1, sizeof(struct ocre_context));
 	if (!context) {
 		fprintf(stderr, "Failed to allocate memory for context\n");
 		return NULL;
 	}
 
-	context->socket_path = strdup(socket_path);
-	if (!context->socket_path) {
-		fprintf(stderr, "Failed to allocate memory for socket path\n");
+	context->connection = ocre_connection_open(workdir);
+	if (!context->connection) {
 		free(context);
 		return NULL;
 	}
@@ -114,7 +102,7 @@ int ocre_destroy_context(struct ocre_context *context)
 		return -1;
 	}
 
-	/* Only the handles are destroyed. The containers are still in the daemon. */
+	/* Only the handles are destroyed. The containers are still there. */
 
 	LL_FOREACH_SAFE(context->containers, container, tmp)
 	{
@@ -123,7 +111,7 @@ int ocre_destroy_context(struct ocre_context *context)
 	}
 
 	pthread_mutex_destroy(&context->mutex);
-	free(context->socket_path);
+	ocre_connection_close(context->connection);
 	free(context->working_directory);
 	free(context);
 
@@ -132,11 +120,11 @@ int ocre_destroy_context(struct ocre_context *context)
 
 /* Helpers */
 
-/* Send a request to the daemon. Returns zero only if the daemon was able to serve it. */
+/* Send a request. Returns zero only if it was served. */
 static int call_with_fds(const struct ocre_context *context, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response)
 {
-	if (ocre_ipc_call(context->socket_path, request, fds, fd_count, response)) {
+	if (ocre_connection_call(context->connection, request, fds, fd_count, response)) {
 		/* It can be partially filled */
 
 		ocre_ipc_response_clear(response);
@@ -147,7 +135,7 @@ static int call_with_fds(const struct ocre_context *context, const struct ocre_i
 		/* Checking if a container exists is a normal use case */
 
 		if (request->command != OCRE_IPC_GET_CONTAINER || response->error != OCRE_IPC_ERROR_NOT_FOUND) {
-			fprintf(stderr, "Error from the daemon: %s\n", ocre_ipc_strerror(response->error));
+			fprintf(stderr, "Error: %s\n", ocre_ipc_strerror(response->error));
 		}
 
 		ocre_ipc_response_clear(response);
@@ -264,7 +252,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	struct ocre_container *container = NULL;
 
 	if (!response.string) {
-		fprintf(stderr, "Invalid response from the daemon: missing container ID\n");
+		fprintf(stderr, "Invalid response: missing container ID\n");
 		goto finish;
 	}
 
@@ -274,7 +262,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	if (container) {
 		const int stdio[OCRE_IPC_STDIO_COUNT] = {stdin_fd, stdout_fd, stderr_fd};
 
-		/* The daemon only gets these when the container starts */
+		/* These are only sent when the container starts */
 
 		for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 			container->stdio[i] = stdio[i] < 0 ? i : stdio[i];
