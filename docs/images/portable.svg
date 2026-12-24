@@ -1,0 +1,39 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 350" width="760" height="350" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
+  <title>The same container image runs with Ocre on Zephyr, on a microcontroller, and on Linux</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d8984"/></marker>
+  </defs>
+  <rect x="290" y="12" width="180" height="58" rx="8" fill="#f0c617"/>
+  <text x="380.0" y="38" font-size="17" font-weight="600" fill="#2b3734">app.wasm</text>
+  <text x="380.0" y="59" font-size="13" fill="#2b3734">one image</text>
+  <path d="M290 41H63V104" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <path d="M470 41H493V104" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect x="20" y="112" width="86" height="56" rx="8" fill="#f0c617"/>
+  <text x="63.0" y="146" font-size="17" font-weight="600" fill="#2b3734">app</text>
+  <rect x="122" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
+  <text x="165.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
+  <rect x="224" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
+  <text x="267.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
+  <rect x="20" y="178" width="290" height="46" rx="8" fill="#40524d"/>
+  <text x="165.0" y="207" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
+  <rect x="20" y="234" width="290" height="46" rx="8" fill="#9aa8a3"/>
+  <text x="165.0" y="263" font-size="17" font-weight="600" fill="#22302c">Zephyr</text>
+  <rect x="20" y="290" width="290" height="46" rx="8" fill="#6b7773"/>
+  <text x="165.0" y="319" font-size="17" font-weight="600" fill="#ffffff">Microcontroller</text>
+  <rect x="450" y="112" width="86" height="56" rx="8" fill="#f0c617"/>
+  <text x="493.0" y="146" font-size="17" font-weight="600" fill="#2b3734">app</text>
+  <rect x="552" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
+  <text x="595.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
+  <rect x="654" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
+  <text x="697.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
+  <rect x="450" y="178" width="290" height="46" rx="8" fill="#40524d"/>
+  <text x="595.0" y="207" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
+  <rect x="450" y="234" width="290" height="46" rx="8" fill="#9aa8a3"/>
+  <text x="595.0" y="263" font-size="17" font-weight="600" fill="#22302c">Linux</text>
+  <rect x="450" y="290" width="290" height="46" rx="8" fill="#6b7773"/>
+  <text x="595.0" y="319" font-size="17" font-weight="600" fill="#ffffff">Computer or gateway</text>
+</svg>
