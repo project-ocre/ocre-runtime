@@ -21,7 +21,7 @@ static int usage(const char *argv0)
 }
 
 /* cppcheck-suppress constParameterPointer */
-int cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	int ret = 0;
 

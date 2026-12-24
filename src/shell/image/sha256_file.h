@@ -5,4 +5,4 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-int sha256_file(const char *path, char *hash);
+int ocre_shell_sha256_file(const char *path, char *hash);

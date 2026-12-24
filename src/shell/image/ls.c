@@ -48,7 +48,7 @@ static int list_image(const char *name, const char *path)
 	if (S_ISREG(st.st_mode)) {
 		char hash[65] = {0}; /* hash[64] is null-byte */
 
-		sha256_file(path, hash);
+		ocre_shell_sha256_file(path, hash);
 
 		printf("%s\t%ju\t%s\n", hash, (uintmax_t)st.st_size, name);
 	}
@@ -94,7 +94,7 @@ static int list_images(const char *path)
 }
 
 /* cppcheck-suppress constParameterPointer */
-int cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_image_ls(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	int ret = 0;
 

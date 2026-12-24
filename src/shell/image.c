@@ -27,12 +27,12 @@ static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, ch
 
 static const struct ocre_command commands[] = {
 	{"help", print_usage},
-	{"ls", cmd_image_ls},
-	{"pull", cmd_image_pull},
-	{"rm", cmd_image_rm},
+	{"ls", ocre_shell_cmd_image_ls},
+	{"pull", ocre_shell_cmd_image_pull},
+	{"rm", ocre_shell_cmd_image_rm},
 };
 
-int cmd_image(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_image(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	if (argc < 2) {
 		return print_usage(ctx, argv0, argc, argv);

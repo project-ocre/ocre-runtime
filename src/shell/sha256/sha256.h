@@ -37,19 +37,19 @@ struct sha256_buff {
 };
 
 /* Initialization, must be called before any further use */
-void sha256_init(struct sha256_buff *buff);
+void ocre_shell_sha256_init(struct sha256_buff *buff);
 
 /* Process block of data of arbitary length, can be used on data streams (files, etc) */
-void sha256_update(struct sha256_buff *buff, const void *data, size_t size);
+void ocre_shell_sha256_update(struct sha256_buff *buff, const void *data, size_t size);
 
 /* Produces final hash values (digest) to be read
    If the buffer is reused later, init must be called again */
-void sha256_finalize(struct sha256_buff *buff);
+void ocre_shell_sha256_finalize(struct sha256_buff *buff);
 
 /* Read digest into 32-byte binary array */
-void sha256_read(const struct sha256_buff *buff, uint8_t *hash);
+void ocre_shell_sha256_read(const struct sha256_buff *buff, uint8_t *hash);
 
 /* Read digest into 64-char string as hex (without null-byte) */
-void sha256_read_hex(const struct sha256_buff *buff, char *hex);
+void ocre_shell_sha256_read_hex(const struct sha256_buff *buff, char *hex);
 
 #endif

@@ -48,7 +48,7 @@ static int usage(const char *argv0, const char *cmd)
 	return -1;
 }
 
-int cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	int ret = -1;
 
