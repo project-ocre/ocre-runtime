@@ -18,6 +18,8 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
 
+#include "../../../ocre/container_config.h"
+
 /*
  * The daemon has one main thread, which handles all the clients in a poll() loop and never blocks on a container.
  *
@@ -178,6 +180,19 @@ void ocred_handle_request(struct server *server, struct client *client, const st
  * @brief Create a container
  */
 struct container *ocred_container_create(struct server *server, const struct ocre_ipc_request *request);
+
+/**
+ * @brief Load a container that is already in the context
+ */
+struct container *ocred_container_load(struct server *server, const char *id,
+				       const struct ocre_container_config *config);
+
+/**
+ * @brief Get the settings of the container from the request that creates it
+ *
+ * @return The settings. They have the pointers of the request, so do not free them.
+ */
+struct ocre_container_config ocred_get_config(const struct ocre_ipc_request *request);
 
 /**
  * @brief Get a container by its ID

@@ -20,6 +20,8 @@
 #include <ocre/platform/log.h>
 
 #include "container.h"
+#include "container_config.h"
+#include "context.h"
 #include "util/container_directory.h"
 #include "util/names.h"
 #include "util/string_array.h"
@@ -43,6 +45,15 @@ struct container_node {
 	char *working_directory;
 	struct container_node *next; /* needed for singly- or doubly-linked lists */
 };
+
+/* The container must be already destroyed. Its directory is not changed. */
+static void free_node(struct ocre_context *context, struct container_node *node)
+{
+	LL_DELETE(context->containers, node);
+
+	free(node->working_directory);
+	free(node);
+}
 
 static int ocre_context_remove_container_locked(struct ocre_context *context, struct ocre_container *container)
 {
@@ -71,10 +82,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 			}
 #endif
 
-			LL_DELETE(context->containers, node);
-
-			free(node->working_directory);
-			free(node);
+			free_node(context, node);
 
 			return 0;
 		}
@@ -179,6 +187,24 @@ int ocre_context_destroy(struct ocre_context *context)
 		ocre_context_remove_container_locked(context, node->container);
 	}
 
+	return ocre_context_close(context);
+}
+
+int ocre_context_close(struct ocre_context *context)
+{
+	struct container_node *node, *tmp;
+
+	/* The directories of the containers stay */
+
+	LL_FOREACH_SAFE(context->containers, node, tmp)
+	{
+		if (ocre_container_destroy(node->container)) {
+			LOG_ERR("Failed to destroy container");
+		}
+
+		free_node(context, node);
+	}
+
 	int rc = pthread_mutex_destroy(&context->mutex);
 	if (rc) {
 		LOG_ERR("Failed to destroy context mutex: rc=%d", rc);
@@ -191,10 +217,13 @@ int ocre_context_destroy(struct ocre_context *context)
 	return 0;
 };
 
-struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
-						     const char *const runtime, const char *container_id, bool detached,
-						     bool auto_remove, const struct ocre_container_args *arguments,
-						     int stdin_fd, int stdout_fd, int stderr_fd)
+/* If load is true, the directory of the container already exists. Otherwise it is created, but only if the container
+ * has files.
+ */
+static struct ocre_container *add_container(struct ocre_context *context, const char *image, const char *runtime,
+					    const char *container_id, bool detached, bool auto_remove,
+					    const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
+					    int stderr_fd, bool load)
 {
 	const char *computed_container_id = NULL;
 	struct ocre_container *container = NULL;
@@ -272,7 +301,9 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
-	if (arguments && ocre_util_string_array_lookup(arguments->capabilities, "filesystem")) {
+	const bool has_filesystem = arguments && ocre_util_string_array_lookup(arguments->capabilities, "filesystem");
+
+	if (has_filesystem || load) {
 		container_workdir = malloc(strlen(context->working_directory) + strlen("/containers/") +
 					   strlen(computed_container_id) + 1);
 		if (!container_workdir) {
@@ -285,7 +316,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 				 1,
 			 "%s/containers/%s", context->working_directory, computed_container_id);
 
-		rc = mkdir(container_workdir, 0755);
+		rc = load ? 0 : mkdir(container_workdir, 0755);
 		if (rc) {
 			LOG_ERR("Failed to create working directory '%s': errno=%d", container_workdir, errno);
 
@@ -295,7 +326,9 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 			container_workdir = NULL;
 			goto error;
 		}
+	}
 
+	if (has_filesystem) {
 		/* The container only has access to a subdirectory, so there is room for its metadata */
 
 		container_rootfs = malloc(strlen(container_workdir) + strlen(ROOTFS_DIR) + 1);
@@ -307,7 +340,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		sprintf(container_rootfs, "%s" ROOTFS_DIR, container_workdir);
 
 		rc = mkdir(container_rootfs, 0755);
-		if (rc) {
+		if (rc && !(load && errno == EEXIST)) {
 			LOG_ERR("Failed to create root filesystem '%s': errno=%d", container_rootfs, errno);
 			goto error;
 		}
@@ -337,7 +370,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	goto success;
 
 error:
-	if (container_workdir) {
+	if (container_workdir && !load) {
 		rc = ocre_util_remove_container_directory(container_workdir);
 		if (rc) {
 			LOG_ERR("Failed to remove container working directory '%s': rc=%d", container_workdir, rc);
@@ -361,6 +394,35 @@ success:
 	}
 
 	return container;
+}
+
+struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
+						     const char *const runtime, const char *container_id, bool detached,
+						     bool auto_remove, const struct ocre_container_args *arguments,
+						     int stdin_fd, int stdout_fd, int stderr_fd)
+{
+	return add_container(context, image, runtime, container_id, detached, auto_remove, arguments, stdin_fd,
+			     stdout_fd, stderr_fd, false);
+}
+
+struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
+						   const struct ocre_container_config *config, int stdin_fd,
+						   int stdout_fd, int stderr_fd)
+{
+	const struct ocre_container_args arguments = {
+		.argv = (const char **)config->argv,
+		.envp = (const char **)config->envp,
+		.capabilities = (const char **)config->capabilities,
+		.mounts = (const char **)config->mounts,
+	};
+
+	if (!container_id) {
+		LOG_ERR("Invalid container ID");
+		return NULL;
+	}
+
+	return add_container(context, config->image, config->runtime, container_id, config->detached, false, &arguments,
+			     stdin_fd, stdout_fd, stderr_fd, true);
 }
 
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
