@@ -11,16 +11,16 @@
 /**
  * @brief Create, lock, and write the PID file
  *
- * The file is kept open and locked until pid_file_release() or until the process ends. So, this fails if there is
+ * The file is kept open and locked until ocred_pid_file_release() or until the process ends. So, this fails if there is
  * another process using it.
  *
  * @return 0 on success
  */
-int pid_file_acquire(const char *path);
+int ocred_pid_file_acquire(const char *path);
 
 /**
  * @brief Remove the PID file and release the lock
  */
-void pid_file_release(void);
+void ocred_pid_file_release(void);
 
 #endif /* OCRED_PID_FILE_H */

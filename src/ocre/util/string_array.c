@@ -11,7 +11,7 @@
 
 #include "string_array.h"
 
-size_t string_array_size(const char **array)
+size_t ocre_util_string_array_size(const char **array)
 {
 	size_t size = 0;
 
@@ -26,7 +26,7 @@ size_t string_array_size(const char **array)
 	return size;
 }
 
-void string_array_free(char **array)
+void ocre_util_string_array_free(char **array)
 {
 	if (!array) {
 		return;
@@ -39,9 +39,9 @@ void string_array_free(char **array)
 	free(array);
 }
 
-char **string_array_deep_dup(const char **const src)
+char **ocre_util_string_array_deep_dup(const char **const src)
 {
-	size_t size = string_array_size((const char **)src);
+	size_t size = ocre_util_string_array_size((const char **)src);
 
 	if (!size) {
 		return NULL;
@@ -67,12 +67,12 @@ char **string_array_deep_dup(const char **const src)
 	return dst;
 
 error:
-	string_array_free(dst);
+	ocre_util_string_array_free(dst);
 
 	return NULL;
 }
 
-const char *string_array_lookup(const char **array, const char *key)
+const char *ocre_util_string_array_lookup(const char **array, const char *key)
 {
 	if (!array || !key) {
 		return NULL;

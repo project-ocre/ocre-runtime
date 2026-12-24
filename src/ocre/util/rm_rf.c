@@ -81,7 +81,7 @@ static char *build_path(const char *dir, const char *name)
 
 /* Remove directory recursively using stack-based traversal (no function recursion) */
 
-int rm_rf(const char *path)
+int ocre_util_rm_rf(const char *path)
 {
 	if (!path) {
 		errno = EINVAL;
@@ -89,7 +89,7 @@ int rm_rf(const char *path)
 	}
 
 	struct stat st;
-	if (ocre_lstat(path, &st) == -1) {
+	if (ocre_platform_lstat(path, &st) == -1) {
 		return -1; /* errno already set by stat */
 	}
 
@@ -166,7 +166,7 @@ int rm_rf(const char *path)
 
 		/* Get entry information */
 
-		if (ocre_lstat(entry_path, &st) == -1) {
+		if (ocre_platform_lstat(entry_path, &st) == -1) {
 			result = -1;
 			free(entry_path);
 			continue;

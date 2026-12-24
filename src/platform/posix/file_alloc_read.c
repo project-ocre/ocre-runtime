@@ -19,7 +19,7 @@
 
 LOG_MODULE_REGISTER(file_alloc_read, CONFIG_OCRE_LOG_LEVEL);
 
-void *ocre_load_file(const char *path, size_t *size)
+void *ocre_platform_load_file(const char *path, size_t *size)
 {
 	if (!path) {
 		LOG_ERR("Invalid arguments");
@@ -48,7 +48,7 @@ void *ocre_load_file(const char *path, size_t *size)
 		goto close_file;
 	}
 
-	void *buffer = user_malloc(file_size);
+	void *buffer = ocre_platform_malloc(file_size);
 	if (!buffer) {
 		LOG_ERR("Failed to allocate memory for file buffer size=%zu errno=%d", file_size, errno);
 		goto close_file;
@@ -77,7 +77,7 @@ void *ocre_load_file(const char *path, size_t *size)
 	return buffer;
 
 free_buffer:
-	user_free(buffer);
+	ocre_platform_free(buffer);
 
 close_file:
 	rc = close(fd);
@@ -89,9 +89,9 @@ error:
 	return NULL;
 }
 
-int ocre_unload_file(void *buffer, size_t size)
+int ocre_platform_unload_file(void *buffer, size_t size)
 {
-	user_free(buffer);
+	ocre_platform_free(buffer);
 
 	return 0;
 }

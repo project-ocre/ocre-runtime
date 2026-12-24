@@ -15,7 +15,7 @@
 
 #define FILE_BUFFER_SIZE 1024
 
-int sha256_file(const char *path, char *hash)
+int ocre_shell_sha256_file(const char *path, char *hash)
 {
 	int ret = -1;
 	void *buffer = NULL;
@@ -47,7 +47,7 @@ int sha256_file(const char *path, char *hash)
 	}
 
 	struct sha256_buff buff;
-	sha256_init(&buff);
+	ocre_shell_sha256_init(&buff);
 
 	off_t total_bytes_read = 0;
 	while (total_bytes_read < file_size) {
@@ -60,15 +60,15 @@ int sha256_file(const char *path, char *hash)
 			break;
 		}
 
-		sha256_update(&buff, buffer, bytes_read);
+		ocre_shell_sha256_update(&buff, buffer, bytes_read);
 
 		total_bytes_read += bytes_read;
 	}
 
 	ret = 0;
 
-	sha256_finalize(&buff);
-	sha256_read_hex(&buff, hash);
+	ocre_shell_sha256_finalize(&buff);
+	ocre_shell_sha256_read_hex(&buff, hash);
 
 finish:
 	free(buffer);

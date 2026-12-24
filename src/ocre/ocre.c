@@ -157,7 +157,7 @@ static int delete_container_workdirs(const char *working_directory)
 		strcat(container_workdir_path, "/");
 		strcat(container_workdir_path, dir->d_name);
 
-		if (rm_rf(container_workdir_path)) {
+		if (ocre_util_rm_rf(container_workdir_path)) {
 			fprintf(stderr, "Failed to remove container workdir '%s'\n", container_workdir_path);
 			free(container_workdir_path);
 			goto finish;
@@ -196,7 +196,7 @@ static int ocre_destroy_context_locked(struct ocre_context *context)
 
 			LL_DELETE(contexts, node);
 
-			ocre_unlock_directory(node->lock);
+			ocre_platform_unlock_directory(node->lock);
 			free(node->working_directory);
 			free(node);
 
@@ -258,7 +258,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	/* Another process could be running containers from this directory: do not touch them */
 
-	add->lock = ocre_lock_directory(add->working_directory);
+	add->lock = ocre_platform_lock_directory(add->working_directory);
 	if (add->lock < 0) {
 		if (errno == EBUSY) {
 			LOG_ERR("Working directory '%s' is in use by another process", add->working_directory);
@@ -287,7 +287,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 error:
 	if (add) {
-		ocre_unlock_directory(add->lock);
+		ocre_platform_unlock_directory(add->lock);
 		free(add->working_directory);
 	}
 

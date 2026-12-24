@@ -29,7 +29,7 @@ void setUp(void)
 
 void tearDown(void)
 {
-	pid_file_release();
+	ocred_pid_file_release();
 	tmp_dir_remove();
 }
 
@@ -59,7 +59,7 @@ static int acquire_in_child(void)
 
 	pid_t pid = fork();
 	if (pid == 0) {
-		_exit(pid_file_acquire(path) ? 1 : 0);
+		_exit(ocred_pid_file_acquire(path) ? 1 : 0);
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(0, pid);
@@ -74,10 +74,10 @@ static void test_acquire_and_release(void)
 	int fds = count_open_fds();
 
 	for (int i = 0; i < 2; i++) {
-		TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
+		TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
 		assert_pid(getpid());
 
-		pid_file_release();
+		ocred_pid_file_release();
 		TEST_ASSERT_FALSE(tmp_exists("test.pid"));
 		TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 	}
@@ -85,7 +85,7 @@ static void test_acquire_and_release(void)
 
 static void test_in_use_by_another_process(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
+	TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
 	TEST_ASSERT_EQUAL_INT(1, acquire_in_child());
 
 	/* The other process does not change it */
@@ -95,8 +95,8 @@ static void test_in_use_by_another_process(void)
 
 static void test_available_after_release(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
-	pid_file_release();
+	TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
+	ocred_pid_file_release();
 	TEST_ASSERT_EQUAL_INT(0, acquire_in_child());
 }
 
@@ -106,7 +106,7 @@ static void test_left_by_another_process(void)
 	TEST_ASSERT_EQUAL_INT(0, acquire_in_child());
 	TEST_ASSERT_TRUE(tmp_exists("test.pid"));
 
-	TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
+	TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
 	assert_pid(getpid());
 }
 
@@ -115,7 +115,7 @@ static void test_replaces_the_contents(void)
 	static const char contents[] = "something that is much longer than a PID\n";
 
 	tmp_write("test.pid", contents, strlen(contents));
-	TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
+	TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
 	assert_pid(getpid());
 }
 
@@ -123,20 +123,20 @@ static void test_invalid_path_fails(void)
 {
 	int fds = count_open_fds();
 
-	TEST_ASSERT_NOT_EQUAL(0, pid_file_acquire(tmp_path("missing/test.pid")));
-	TEST_ASSERT_NOT_EQUAL(0, pid_file_acquire(tmp_dir));
+	TEST_ASSERT_NOT_EQUAL(0, ocred_pid_file_acquire(tmp_path("missing/test.pid")));
+	TEST_ASSERT_NOT_EQUAL(0, ocred_pid_file_acquire(tmp_dir));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
 static void test_release_without_acquire(void)
 {
 	tmp_write("test.pid", "1\n", 2);
-	pid_file_release();
+	ocred_pid_file_release();
 	TEST_ASSERT_TRUE(tmp_exists("test.pid"));
 
-	TEST_ASSERT_EQUAL_INT(0, pid_file_acquire(path));
-	pid_file_release();
-	pid_file_release();
+	TEST_ASSERT_EQUAL_INT(0, ocred_pid_file_acquire(path));
+	ocred_pid_file_release();
+	ocred_pid_file_release();
 }
 
 int main(void)

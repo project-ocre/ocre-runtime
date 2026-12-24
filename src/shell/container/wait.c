@@ -19,7 +19,7 @@ static int usage(const char *argv0)
 	return -1;
 }
 
-int cmd_container_wait(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_wait(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	if (argc == 2) {
 		struct ocre_container *container = ocre_context_get_container_by_id(ctx, argv[1]);

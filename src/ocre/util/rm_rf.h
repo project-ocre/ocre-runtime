@@ -20,6 +20,6 @@
  * Note: This function will attempt to remove as many files/directories as possible
  * even if some operations fail. The return value indicates if any errors occurred.
  */
-int rm_rf(const char *path);
+int ocre_util_rm_rf(const char *path);
 
 #endif /* RM_RF_H */

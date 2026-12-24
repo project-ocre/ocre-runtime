@@ -279,8 +279,8 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		capabilities = arguments->capabilities;
 		mounts = arguments->mounts;
 
-		container->argv = string_array_deep_dup(arguments->argv);
-		container->envp = string_array_deep_dup(arguments->envp);
+		container->argv = ocre_util_string_array_deep_dup(arguments->argv);
+		container->envp = ocre_util_string_array_deep_dup(arguments->envp);
 
 		if ((!container->argv && arguments->argv) || (!container->envp && arguments->envp)) {
 			goto error_free;
@@ -345,8 +345,8 @@ error_mutex:
 	}
 
 error_free:
-	string_array_free(container->argv);
-	string_array_free(container->envp);
+	ocre_util_string_array_free(container->argv);
+	ocre_util_string_array_free(container->envp);
 
 	free(container->image);
 	free(container->id);
@@ -410,8 +410,8 @@ int ocre_container_destroy(struct ocre_container *container)
 		LOG_ERR("Failed to deinitialize stop conditional variable: rc=%d", rc);
 	}
 
-	string_array_free(container->argv);
-	string_array_free(container->envp);
+	ocre_util_string_array_free(container->argv);
+	ocre_util_string_array_free(container->envp);
 
 	LOG_INF("Removed container '%s'", container->id);
 

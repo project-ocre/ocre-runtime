@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# All the implementations of ocre_load_file() have to behave in the same way. The Zephyr platform uses file_alloc_read.c.
+# All the implementations of ocre_platform_load_file() have to behave in the same way. The Zephyr platform uses file_alloc_read.c.
 foreach(implementation file_mmap file_alloc_read file_alloc_fread)
     ocre_add_unit_test(${implementation}
         SOURCES

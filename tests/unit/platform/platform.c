@@ -7,7 +7,7 @@
 
 /*
  * Functions that each platform has to provide, as defined in docs/Platform.md. This is built once for each
- * implementation of ocre_load_file().
+ * implementation of ocre_platform_load_file().
  */
 
 #include <errno.h>
@@ -50,12 +50,12 @@ static void check_load(size_t size)
 
 	int fds = count_open_fds();
 	size_t loaded_size = 0;
-	void *loaded = ocre_load_file(tmp_path("file"), &loaded_size);
+	void *loaded = ocre_platform_load_file(tmp_path("file"), &loaded_size);
 
 	TEST_ASSERT_NOT_NULL(loaded);
 	TEST_ASSERT_EQUAL_size_t(size, loaded_size);
 	TEST_ASSERT_EQUAL_INT(0, memcmp(data, loaded, size));
-	TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(loaded, loaded_size));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(loaded, loaded_size));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 
 	free(data);
@@ -81,20 +81,20 @@ static void test_load_file_is_a_private_copy(void)
 
 	tmp_write("file", "abc", 3);
 
-	char *first = ocre_load_file(tmp_path("file"), &size);
-	char *second = ocre_load_file(tmp_path("file"), &size);
+	char *first = ocre_platform_load_file(tmp_path("file"), &size);
+	char *second = ocre_platform_load_file(tmp_path("file"), &size);
 	TEST_ASSERT_NOT_NULL(first);
 	TEST_ASSERT_NOT_NULL(second);
 
 	first[0] = 'x';
 	TEST_ASSERT_EQUAL_CHAR('a', second[0]);
-	TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(first, size));
-	TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(second, size));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(first, size));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(second, size));
 
-	char *third = ocre_load_file(tmp_path("file"), &size);
+	char *third = ocre_platform_load_file(tmp_path("file"), &size);
 	TEST_ASSERT_NOT_NULL(third);
 	TEST_ASSERT_EQUAL_CHAR('a', third[0]);
-	TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(third, size));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(third, size));
 }
 
 static void test_load_file_errors(void)
@@ -105,10 +105,10 @@ static void test_load_file_errors(void)
 	tmp_write("empty", "", 0);
 	tmp_mkdir("directory");
 
-	TEST_ASSERT_NULL(ocre_load_file(NULL, &size));
-	TEST_ASSERT_NULL(ocre_load_file(tmp_path("missing"), &size));
-	TEST_ASSERT_NULL(ocre_load_file(tmp_path("empty"), &size));
-	TEST_ASSERT_NULL(ocre_load_file(tmp_path("directory"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(NULL, &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("missing"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("empty"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("directory"), &size));
 
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
@@ -123,13 +123,13 @@ static void test_load_file_without_memory(void)
 	/* mmap() does not need this allocation, so there it works */
 
 	fail_alloc_start(1);
-	void *buffer = ocre_load_file(tmp_path("file"), &size);
+	void *buffer = ocre_platform_load_file(tmp_path("file"), &size);
 
 	if (fail_alloc_stop()) {
 		TEST_ASSERT_NULL(buffer);
 	} else {
 		TEST_ASSERT_NOT_NULL(buffer);
-		TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(buffer, size));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(buffer, size));
 	}
 
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
@@ -137,7 +137,7 @@ static void test_load_file_without_memory(void)
 
 static void test_unload_nothing(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_unload_file(NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(NULL, 0));
 }
 
 static void test_lstat(void)
@@ -147,31 +147,31 @@ static void test_lstat(void)
 	tmp_write("file", "abc", 3);
 	TEST_ASSERT_EQUAL_INT(0, symlink("file", tmp_path("link")));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_lstat(tmp_path("file"), &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_lstat(tmp_path("file"), &st));
 	TEST_ASSERT_TRUE(S_ISREG(st.st_mode));
 	TEST_ASSERT_EQUAL_INT(3, st.st_size);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_lstat(tmp_path("link"), &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_lstat(tmp_path("link"), &st));
 	TEST_ASSERT_TRUE(S_ISLNK(st.st_mode));
 
 	errno = 0;
-	TEST_ASSERT_EQUAL_INT(-1, ocre_lstat(tmp_path("missing"), &st));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_lstat(tmp_path("missing"), &st));
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
 static void test_user_memory(void)
 {
-	char *p = user_malloc(4);
+	char *p = ocre_platform_malloc(4);
 	TEST_ASSERT_NOT_NULL(p);
 	memcpy(p, "abc", 4);
 
-	p = user_realloc(p, 100000);
+	p = ocre_platform_realloc(p, 100000);
 	TEST_ASSERT_NOT_NULL(p);
 	TEST_ASSERT_EQUAL_STRING("abc", p);
 	memset(p, 0, 100000);
 
-	user_free(p);
-	user_free(NULL);
+	ocre_platform_free(p);
+	ocre_platform_free(NULL);
 }
 
 int main(void)

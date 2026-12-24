@@ -51,14 +51,14 @@ static int container_directory_exists(const struct ocre_context *context, const 
 
 	snprintf(path, size, "%s/containers/%s", working_directory, id);
 
-	int exists = ocre_lstat(path, &st) == 0;
+	int exists = ocre_platform_lstat(path, &st) == 0;
 
 	free(path);
 
 	return exists;
 }
 
-int make_unique_random_container_id(const struct ocre_context *context, char *container_id, size_t len)
+int ocre_util_make_unique_random_container_id(const struct ocre_context *context, char *container_id, size_t len)
 {
 	char *random_id = malloc(len);
 	if (!random_id) {

@@ -7,4 +7,4 @@
 
 #include <sys/stat.h>
 
-int ocre_lstat(const char *path, struct stat *buf);
+int ocre_platform_lstat(const char *path, struct stat *buf);

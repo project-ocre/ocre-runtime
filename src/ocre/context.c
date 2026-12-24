@@ -57,7 +57,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 
 #if CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
-				rc = rm_rf(node->working_directory);
+				rc = ocre_util_rm_rf(node->working_directory);
 				if (rc) {
 					/* The container does not exist anymore, so we must not keep it in the list */
 
@@ -241,7 +241,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	if (!container_id) {
 		/* If no container ID is provided, generate a random one */
 
-		if (make_unique_random_container_id(context, random_id, RANDOM_ID_LEN)) {
+		if (ocre_util_make_unique_random_container_id(context, random_id, RANDOM_ID_LEN)) {
 			LOG_ERR("Failed to generate random container ID");
 			goto error;
 		}
@@ -281,7 +281,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
-	if (arguments && string_array_lookup(arguments->capabilities, "filesystem")) {
+	if (arguments && ocre_util_string_array_lookup(arguments->capabilities, "filesystem")) {
 		container_workdir = malloc(strlen(context->working_directory) + strlen("/containers/") +
 					   strlen(computed_container_id) + 1);
 		if (!container_workdir) {
@@ -326,7 +326,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 error:
 	if (container_workdir) {
-		rc = rm_rf(container_workdir);
+		rc = ocre_util_rm_rf(container_workdir);
 		if (rc) {
 			LOG_ERR("Failed to remove container working directory '%s': rc=%d", container_workdir, rc);
 		}

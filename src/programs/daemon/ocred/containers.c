@@ -47,7 +47,7 @@ static void reset_stdio(struct container *container)
 	close(null_fd);
 }
 
-struct container *container_create(struct server *server, const struct ocre_ipc_request *request)
+struct container *ocred_container_create(struct server *server, const struct ocre_ipc_request *request)
 {
 	struct container *container = calloc(1, sizeof(struct container));
 	if (!container) {
@@ -101,7 +101,7 @@ error:
 	return NULL;
 }
 
-struct container *container_find(struct server *server, const char *id)
+struct container *ocred_container_find(struct server *server, const char *id)
 {
 	struct container *container;
 
@@ -194,7 +194,8 @@ static int set_stdio(struct container *container, const int *fds, const bool *ex
 	return 0;
 }
 
-int container_start(struct server *server, struct container *container, const int *fds, const bool *explicit_stdio)
+int ocred_container_start(struct server *server, struct container *container, const int *fds,
+			  const bool *explicit_stdio)
 {
 	(void)server;
 
@@ -225,7 +226,7 @@ int container_start(struct server *server, struct container *container, const in
 	return 0;
 }
 
-int container_remove(struct server *server, struct container *container)
+int ocred_container_remove(struct server *server, struct container *container)
 {
 	if (container->running) {
 		fprintf(stderr, "Container '%s' is running\n", ocre_container_get_id(container->handle));
@@ -257,17 +258,17 @@ static void notify_clients(struct server *server, const struct container *contai
 		}
 
 		if (client->state == CLIENT_WAIT_START) {
-			server_respond_result(server, client, OCRE_IPC_CONTAINER_START, OCRE_IPC_OK,
-					      event->start_result);
+			ocred_server_respond_result(server, client, OCRE_IPC_CONTAINER_START, OCRE_IPC_OK,
+						    event->start_result);
 		} else if (client->state == CLIENT_WAIT_EXIT && event->exited) {
-			server_respond_result(server, client, OCRE_IPC_CONTAINER_WAIT,
-					      event->start_result ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK,
-					      event->exit_status);
+			ocred_server_respond_result(server, client, OCRE_IPC_CONTAINER_WAIT,
+						    event->start_result ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK,
+						    event->exit_status);
 		}
 	}
 }
 
-void containers_process_events(struct server *server)
+void ocred_containers_process_events(struct server *server)
 {
 	struct container *container, *tmp;
 
@@ -302,13 +303,13 @@ void containers_process_events(struct server *server)
 
 		/* No client is waiting for it anymore, and their next requests are only handled after this */
 
-		if (event.exited && container->auto_remove && container_remove(server, container)) {
+		if (event.exited && container->auto_remove && ocred_container_remove(server, container)) {
 			fprintf(stderr, "Failed to automatically remove container\n");
 		}
 	}
 }
 
-bool containers_kill_pending(struct server *server)
+bool ocred_containers_kill_pending(struct server *server)
 {
 	bool pending = false;
 	struct container *container;
@@ -330,7 +331,7 @@ bool containers_kill_pending(struct server *server)
 	return pending;
 }
 
-void containers_kill_all(struct server *server)
+void ocred_containers_kill_all(struct server *server)
 {
 	struct container *container;
 
@@ -340,7 +341,7 @@ void containers_kill_all(struct server *server)
 	}
 }
 
-bool containers_running(const struct server *server)
+bool ocred_containers_running(const struct server *server)
 {
 	const struct container *container;
 

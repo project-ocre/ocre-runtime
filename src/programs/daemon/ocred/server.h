@@ -105,28 +105,28 @@ struct server {
  *
  * Fails if there is already another daemon using it.
  */
-int server_listen(struct server *server, const char *path);
+int ocred_server_listen(struct server *server, const char *path);
 
 /**
  * @brief Serve the clients until a stop is requested
  */
-void server_run(struct server *server);
+void ocred_server_run(struct server *server);
 
 /**
- * @brief Request server_run() to return. Can be called from a signal handler.
+ * @brief Request ocred_server_run() to return. Can be called from a signal handler.
  */
-void server_stop(void);
+void ocred_server_stop(void);
 
 /**
  * @brief Send the response to a client
  */
-void server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response);
+void ocred_server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response);
 
 /**
  * @brief Send a response with no strings to a client
  */
-void server_respond_result(struct server *server, struct client *client, uint32_t command, uint32_t error,
-			   int32_t result);
+void ocred_server_respond_result(struct server *server, struct client *client, uint32_t command, uint32_t error,
+				 int32_t result);
 
 /* handlers.c */
 
@@ -135,19 +135,19 @@ void server_respond_result(struct server *server, struct client *client, uint32_
  *
  * On return, the client is either waiting for a container, or has a response to be sent.
  */
-void handle_request(struct server *server, struct client *client, const struct ocre_ipc_request *request);
+void ocred_handle_request(struct server *server, struct client *client, const struct ocre_ipc_request *request);
 
 /* containers.c */
 
 /**
  * @brief Create a container
  */
-struct container *container_create(struct server *server, const struct ocre_ipc_request *request);
+struct container *ocred_container_create(struct server *server, const struct ocre_ipc_request *request);
 
 /**
  * @brief Get a container by its ID
  */
-struct container *container_find(struct server *server, const char *id);
+struct container *ocred_container_find(struct server *server, const char *id);
 
 /**
  * @brief Start a container
@@ -159,33 +159,34 @@ struct container *container_find(struct server *server, const char *id);
  *
  * @return 0 if the container is starting, negative on failure
  */
-int container_start(struct server *server, struct container *container, const int *fds, const bool *explicit_stdio);
+int ocred_container_start(struct server *server, struct container *container, const int *fds,
+			  const bool *explicit_stdio);
 
 /**
  * @brief Remove a container that is not running
  */
-int container_remove(struct server *server, struct container *container);
+int ocred_container_remove(struct server *server, struct container *container);
 
 /**
  * @brief Handle containers that started or exited
  */
-void containers_process_events(struct server *server);
+void ocred_containers_process_events(struct server *server);
 
 /**
  * @brief Try to kill the containers that should not be running anymore
  *
  * @return True if there are still containers to be killed, so this should be called again
  */
-bool containers_kill_pending(struct server *server);
+bool ocred_containers_kill_pending(struct server *server);
 
 /**
  * @brief Request that all the containers are killed
  */
-void containers_kill_all(struct server *server);
+void ocred_containers_kill_all(struct server *server);
 
 /**
  * @brief Check if there is any container running
  */
-bool containers_running(const struct server *server);
+bool ocred_containers_running(const struct server *server);
 
 #endif /* OCRED_SERVER_H */

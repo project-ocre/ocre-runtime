@@ -91,7 +91,7 @@ finish:
 	return ret;
 }
 
-int cmd_container_ps(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_ps(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
 {
 	switch (argc) {
 		case 1: {

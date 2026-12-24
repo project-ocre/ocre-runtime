@@ -87,9 +87,9 @@ static void test_string_array_size(void)
 	const char *empty[] = {NULL};
 	const char *two[] = {"a", "", NULL};
 
-	TEST_ASSERT_EQUAL_size_t(0, string_array_size(NULL));
-	TEST_ASSERT_EQUAL_size_t(1, string_array_size(empty));
-	TEST_ASSERT_EQUAL_size_t(3, string_array_size(two));
+	TEST_ASSERT_EQUAL_size_t(0, ocre_util_string_array_size(NULL));
+	TEST_ASSERT_EQUAL_size_t(1, ocre_util_string_array_size(empty));
+	TEST_ASSERT_EQUAL_size_t(3, ocre_util_string_array_size(two));
 }
 
 static void test_string_array_dup(void)
@@ -97,7 +97,7 @@ static void test_string_array_dup(void)
 	char string[] = "one";
 	const char *array[] = {string, "", "three", NULL};
 
-	char **copy = string_array_deep_dup(array);
+	char **copy = ocre_util_string_array_deep_dup(array);
 	TEST_ASSERT_NOT_NULL(copy);
 	string[0] = 'x';
 
@@ -106,20 +106,20 @@ static void test_string_array_dup(void)
 	TEST_ASSERT_EQUAL_STRING("three", copy[2]);
 	TEST_ASSERT_NULL(copy[3]);
 
-	string_array_free(copy);
+	ocre_util_string_array_free(copy);
 }
 
 static void test_string_array_dup_empty(void)
 {
 	const char *empty[] = {NULL};
 
-	char **copy = string_array_deep_dup(empty);
+	char **copy = ocre_util_string_array_deep_dup(empty);
 	TEST_ASSERT_NOT_NULL(copy);
 	TEST_ASSERT_NULL(copy[0]);
-	string_array_free(copy);
+	ocre_util_string_array_free(copy);
 
-	TEST_ASSERT_NULL(string_array_deep_dup(NULL));
-	string_array_free(NULL);
+	TEST_ASSERT_NULL(ocre_util_string_array_deep_dup(NULL));
+	ocre_util_string_array_free(NULL);
 }
 
 static void test_string_array_dup_without_memory(void)
@@ -128,7 +128,7 @@ static void test_string_array_dup_without_memory(void)
 
 	for (int n = 1; n <= 4; n++) {
 		fail_alloc_start(n);
-		TEST_ASSERT_NULL(string_array_deep_dup(array));
+		TEST_ASSERT_NULL(ocre_util_string_array_deep_dup(array));
 		TEST_ASSERT_TRUE(fail_alloc_stop());
 	}
 }
@@ -138,13 +138,13 @@ static void test_string_array_lookup(void)
 	const char *array[] = {"one", "two", NULL};
 	const char *empty[] = {NULL};
 
-	TEST_ASSERT_EQUAL_PTR(array[0], string_array_lookup(array, "one"));
-	TEST_ASSERT_EQUAL_PTR(array[1], string_array_lookup(array, "two"));
-	TEST_ASSERT_NULL(string_array_lookup(array, "on"));
-	TEST_ASSERT_NULL(string_array_lookup(array, "one "));
-	TEST_ASSERT_NULL(string_array_lookup(array, NULL));
-	TEST_ASSERT_NULL(string_array_lookup(empty, "one"));
-	TEST_ASSERT_NULL(string_array_lookup(NULL, "one"));
+	TEST_ASSERT_EQUAL_PTR(array[0], ocre_util_string_array_lookup(array, "one"));
+	TEST_ASSERT_EQUAL_PTR(array[1], ocre_util_string_array_lookup(array, "two"));
+	TEST_ASSERT_NULL(ocre_util_string_array_lookup(array, "on"));
+	TEST_ASSERT_NULL(ocre_util_string_array_lookup(array, "one "));
+	TEST_ASSERT_NULL(ocre_util_string_array_lookup(array, NULL));
+	TEST_ASSERT_NULL(ocre_util_string_array_lookup(empty, "one"));
+	TEST_ASSERT_NULL(ocre_util_string_array_lookup(NULL, "one"));
 }
 
 /* Recursive removal */
@@ -168,7 +168,7 @@ static void test_rm_rf_tree(void)
 	tmp_write("tree2", "x", 1);
 
 	int fds = count_open_fds();
-	TEST_ASSERT_EQUAL_INT(0, rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
@@ -179,18 +179,18 @@ static void test_rm_rf_file(void)
 {
 	tmp_write("file", "x", 1);
 
-	TEST_ASSERT_EQUAL_INT(0, rm_rf(tmp_path("file")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("file")));
 	TEST_ASSERT_FALSE(tmp_exists("file"));
 }
 
 static void test_rm_rf_errors(void)
 {
 	errno = 0;
-	TEST_ASSERT_EQUAL_INT(-1, rm_rf(tmp_path("missing")));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("missing")));
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 
 	errno = 0;
-	TEST_ASSERT_EQUAL_INT(-1, rm_rf(NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(NULL));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 }
 
@@ -205,10 +205,10 @@ static void test_rm_rf_does_not_follow_links(void)
 	TEST_ASSERT_EQUAL_INT(0, symlink("missing", tmp_path("tree/dangling")));
 	TEST_ASSERT_EQUAL_INT(0, symlink("outside", tmp_path("link")));
 
-	TEST_ASSERT_EQUAL_INT(0, rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 
-	TEST_ASSERT_EQUAL_INT(0, rm_rf(tmp_path("link")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("link")));
 	TEST_ASSERT_FALSE(tmp_exists("link"));
 
 	TEST_ASSERT_TRUE(tmp_exists("outside/file"));
@@ -222,7 +222,7 @@ static void test_rm_rf_without_memory(void)
 
 	for (int n = 1;; n++) {
 		fail_alloc_start(n);
-		int result = rm_rf(tmp_path("tree"));
+		int result = ocre_util_rm_rf(tmp_path("tree"));
 
 		if (!fail_alloc_stop()) {
 			TEST_ASSERT_EQUAL_INT(0, result);

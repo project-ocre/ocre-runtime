@@ -17,7 +17,7 @@
 
 #define LOCK_FILE "/.lock"
 
-int ocre_lock_directory(const char *path)
+int ocre_platform_lock_directory(const char *path)
 {
 	int fd;
 	int saved_errno;
@@ -51,7 +51,7 @@ int ocre_lock_directory(const char *path)
 	return fd;
 }
 
-void ocre_unlock_directory(int handle)
+void ocre_platform_unlock_directory(int handle)
 {
 	if (handle >= 0) {
 		close(handle);

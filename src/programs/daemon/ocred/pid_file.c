@@ -27,7 +27,7 @@ static bool is_current(const char *path)
 	       ours.st_ino == current.st_ino;
 }
 
-int pid_file_acquire(const char *path)
+int ocred_pid_file_acquire(const char *path)
 {
 again:
 	/* Never follow a symbolic link, because the file is truncated */
@@ -82,7 +82,7 @@ error:
 	return -1;
 }
 
-void pid_file_release(void)
+void ocred_pid_file_release(void)
 {
 	if (pid_fd < 0) {
 		return;

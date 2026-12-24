@@ -72,22 +72,22 @@ static const struct ocre_command commands[] = {
 	/* general commands */
 	{"help", print_usage},
 	{"version", print_version},
-	{"image", cmd_image},
-	{"container", cmd_container},
+	{"image", ocre_shell_cmd_image},
+	{"container", ocre_shell_cmd_container},
 	/* container shortcuts */
-	{"ps", cmd_container_ps},
-	{"create", cmd_container_create_run},
-	{"run", cmd_container_create_run},
-	{"start", cmd_container_start},
-	{"stop", cmd_container_stop},
-	{"kill", cmd_container_kill},
-	{"wait", cmd_container_wait},
-	{"pause", cmd_container_pause},
-	{"unpause", cmd_container_unpause},
-	{"rm", cmd_container_rm},
+	{"ps", ocre_shell_cmd_container_ps},
+	{"create", ocre_shell_cmd_container_create_run},
+	{"run", ocre_shell_cmd_container_create_run},
+	{"start", ocre_shell_cmd_container_start},
+	{"stop", ocre_shell_cmd_container_stop},
+	{"kill", ocre_shell_cmd_container_kill},
+	{"wait", ocre_shell_cmd_container_wait},
+	{"pause", ocre_shell_cmd_container_pause},
+	{"unpause", ocre_shell_cmd_container_unpause},
+	{"rm", ocre_shell_cmd_container_rm},
 	/* image shortcuts */
-	{"images", cmd_image_ls},
-	{"pull", cmd_image_pull},
+	{"images", ocre_shell_cmd_image_ls},
+	{"pull", ocre_shell_cmd_image_pull},
 };
 
 int ocre_shell(struct ocre_context *ctx, int argc, char *argv[])

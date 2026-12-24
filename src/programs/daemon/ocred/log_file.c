@@ -55,7 +55,7 @@ static void reopen(int signum)
 	errno = saved_errno;
 }
 
-int log_file_open(const char *path, sigset_t *wait_mask)
+int ocred_log_file_open(const char *path, sigset_t *wait_mask)
 {
 	sigset_t signals;
 
@@ -82,7 +82,7 @@ int log_file_open(const char *path, sigset_t *wait_mask)
 	return 0;
 }
 
-void log_file_start(void)
+void ocred_log_file_start(void)
 {
 	if (log_fd >= 0) {
 		redirect(log_fd);

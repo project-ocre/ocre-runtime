@@ -30,12 +30,12 @@ These components and their relationships are described below:
 classDiagram
     class OcrePlatform {
         <<interface>>
-        +ocre_load_file(path, size) void*
-        +ocre_unload_file(buffer, size) int
-        +ocre_lstat(path, buf) int
-        +user_malloc(size) void*
-        +user_free(p) void
-        +user_realloc(p, size) void*
+        +ocre_platform_load_file(path, size) void*
+        +ocre_platform_unload_file(buffer, size) int
+        +ocre_platform_lstat(path, buf) int
+        +ocre_platform_malloc(size) void*
+        +ocre_platform_free(p) void
+        +ocre_platform_realloc(p, size) void*
         +LOG_ERR(fmt)
         +LOG_WRN(fmt)
         +LOG_INF(fmt)
@@ -128,11 +128,11 @@ The Ocre Platform component provides platform-specific implementations for POSIX
 
 The platform must provide:
 
-- **File I/O**: `ocre_load_file` / `ocre_unload_file` — load a binary image into memory (e.g. via `mmap` on POSIX, or `read` on Zephyr)
-- **Memory**: `user_malloc` / `user_free` / `user_realloc` — application-level memory (supports tiered memory on Zephyr via `shared_multi_heap`)
+- **File I/O**: `ocre_platform_load_file` / `ocre_platform_unload_file` — load a binary image into memory (e.g. via `mmap` on POSIX, or `read` on Zephyr)
+- **Memory**: `ocre_platform_malloc` / `ocre_platform_free` / `ocre_platform_realloc` — application-level memory (supports tiered memory on Zephyr via `shared_multi_heap`)
 - **Logging**: `LOG_ERR` / `LOG_WRN` / `LOG_INF` / `LOG_DBG` macros (Zephyr-style logging API)
 - **Config**: `config.h` defining `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` and other Kconfig-style options
-- **lstat**: `ocre_lstat` — file metadata query
+- **lstat**: `ocre_platform_lstat` — file metadata query
 
 Check the [Ocre Platform](Platform.md), [Ocre Zephyr Platform](PlatformZephyr.md) and [Ocre POSIX Platform](PlatformPosix.md) documentation for more details.
 

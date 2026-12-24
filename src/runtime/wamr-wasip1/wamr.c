@@ -286,7 +286,7 @@ static int runtime_init(void)
 
 	/* Allocate memory for the shared heap */
 
-	shared_heap_buf = user_malloc(CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+	shared_heap_buf = ocre_platform_malloc(CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
 	if (!shared_heap_buf) {
 		LOG_ERR("Failed to allocate memory for the shared heap of size %zu",
 			(size_t)CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
@@ -298,9 +298,9 @@ static int runtime_init(void)
 	RuntimeInitArgs init_args;
 	memset(&init_args, 0, sizeof(RuntimeInitArgs));
 	init_args.mem_alloc_type = Alloc_With_Allocator;
-	init_args.mem_alloc_option.allocator.malloc_func = user_malloc;
-	init_args.mem_alloc_option.allocator.free_func = user_free;
-	init_args.mem_alloc_option.allocator.realloc_func = user_realloc;
+	init_args.mem_alloc_option.allocator.malloc_func = ocre_platform_malloc;
+	init_args.mem_alloc_option.allocator.free_func = ocre_platform_free;
+	init_args.mem_alloc_option.allocator.realloc_func = ocre_platform_realloc;
 	// init_args.native_module_name = "env";
 	// init_args.n_native_symbols = ocre_api_table_size;
 	// init_args.native_symbols = ocre_api_table;
@@ -343,7 +343,7 @@ error_runtime:
 
 error_sh_heap_buf:
 #if defined(CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL)
-	user_free(shared_heap_buf);
+	ocre_platform_free(shared_heap_buf);
 	shared_heap_buf = NULL;
 #endif
 
@@ -357,7 +357,7 @@ static int runtime_deinit(void)
 	wasm_runtime_destroy();
 
 #ifdef CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL
-	user_free(shared_heap_buf);
+	ocre_platform_free(shared_heap_buf);
 #endif
 
 	return 0;
@@ -440,7 +440,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	/* Memory-map file */
 
-	context->buffer = ocre_load_file(img_path, &context->size);
+	context->buffer = ocre_platform_load_file(img_path, &context->size);
 	if (!context->buffer) {
 		LOG_ERR("Failed to load wasm program into buffer errno=%d", errno);
 		goto error;
@@ -562,7 +562,7 @@ error:
 		}
 
 		if (context->buffer) {
-			ocre_unload_file(context->buffer, context->size);
+			ocre_platform_unload_file(context->buffer, context->size);
 			context->buffer = NULL;
 		}
 
@@ -627,7 +627,7 @@ static int instance_destroy(void *runtime_context)
 
 	wasm_runtime_unload(context->module);
 
-	if (ocre_unload_file(context->buffer, context->size)) {
+	if (ocre_platform_unload_file(context->buffer, context->size)) {
 		LOG_ERR("Failed to unload file");
 	}
 	context->buffer = NULL;

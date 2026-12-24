@@ -19,7 +19,7 @@
 
 LOG_MODULE_REGISTER(file_mmap, CONFIG_OCRE_LOG_LEVEL);
 
-void *ocre_load_file(const char *path, size_t *size)
+void *ocre_platform_load_file(const char *path, size_t *size)
 {
 	int save_errno;
 	void *buffer = NULL;
@@ -91,7 +91,7 @@ error_errno:
 	return NULL;
 }
 
-int ocre_unload_file(void *buffer, size_t size)
+int ocre_platform_unload_file(void *buffer, size_t size)
 {
 	if (!buffer) {
 		return 0;

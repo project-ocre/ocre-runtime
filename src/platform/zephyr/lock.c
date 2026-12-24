@@ -9,11 +9,11 @@
 
 /* There is a single process in Zephyr, and ocre_create_context() already refuses to use a directory twice */
 
-int ocre_lock_directory(const char *path)
+int ocre_platform_lock_directory(const char *path)
 {
 	return 0;
 }
 
-void ocre_unlock_directory(int handle)
+void ocre_platform_unlock_directory(int handle)
 {
 }
