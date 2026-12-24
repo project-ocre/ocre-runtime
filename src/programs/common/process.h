@@ -25,14 +25,12 @@
  * @param workdir Absolute path of the working directory
  * @param id The ID of the container
  * @param entry The container, with the exclusive lock. The process keeps the lock until it ends.
- * @param workdir_lock The lock of the working directory. The process also keeps it.
  * @param client Socket that is already connected to who starts the process. The process writes one byte to it when it
  * is ready for the requests, or closes it if the container cannot be loaded.
  *
  * @return The PID of the process, or negative on failure
  */
-pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *entry, int workdir_lock,
-			 int client);
+pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *entry, int client);
 
 /**
  * @brief Check if a container can be loaded, in another process, because an invalid image could crash it

@@ -12,44 +12,13 @@
 
 #include <unity.h>
 
-#include <ocre/ocre.h>
+#include "../remove_all.h"
 
 #define CONTAINERS_DIR "./src/ocre/var/lib/ocre/containers"
-
-#define MAX_CONTAINERS 100
 
 /* The tests are compiled with setUp and tearDown renamed to these */
 extern void test_setUp(void);
 extern void test_tearDown(void);
-
-/* The containers stay in the working directory after the context is closed, so remove what is left */
-static int remove_all(void)
-{
-	int ret = 0;
-	struct ocre_container *containers[MAX_CONTAINERS];
-
-	struct ocre_context *context = ocre_create_context(NULL);
-	if (!context) {
-		return -1;
-	}
-
-	int count = ocre_context_get_containers(context, containers, MAX_CONTAINERS);
-
-	for (int i = 0; i < count; i++) {
-		if (ocre_container_get_status(containers[i]) == OCRE_CONTAINER_STATUS_RUNNING) {
-			ocre_container_kill(containers[i]);
-			ocre_container_wait(containers[i], NULL);
-		}
-
-		if (ocre_context_remove_container(context, containers[i])) {
-			ret = -1;
-		}
-	}
-
-	ocre_destroy_context(context);
-
-	return count < 0 ? -1 : ret;
-}
 
 static int count_files(void)
 {
@@ -76,7 +45,7 @@ void setUp(void)
 {
 	/* In case the previous run was interrupted */
 
-	remove_all();
+	remove_all_containers();
 
 	test_setUp();
 }
@@ -85,7 +54,7 @@ void tearDown(void)
 {
 	test_tearDown();
 
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, remove_all(), "Failed to remove the containers");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, remove_all_containers(), "Failed to remove the containers");
 
 	/* A container that is automatically removed is gone before all of its files are */
 

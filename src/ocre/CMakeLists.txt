@@ -39,6 +39,9 @@ include (../../cmake/state_information.cmake)
 
 if(OCRE_IMAGES)
     add_dependencies(OcreCore ${OCRE_IMAGES})
+
+    # Also for the programs, which do not use this library
+    set(OCRE_IMAGES ${OCRE_IMAGES} PARENT_SCOPE)
 endif()
 
 install(TARGETS OcreCore DESTINATION lib)
