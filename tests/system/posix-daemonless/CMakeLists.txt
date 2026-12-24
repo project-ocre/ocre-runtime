@@ -15,6 +15,9 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "sleep5_return0.wasm"
     "print_args.wasm"
     "cat.wasm"
+    "hello-world.wasm"
+    "blinky.wasm"
+    "filesystem.wasm"
 )
 
 if (SANITIZER)

@@ -65,7 +65,7 @@ The building of Ocre with the main entry point `/` is described below. The build
 
 ## Main Ocre Library and samples
 
-This will build the main ocre library, and all the samples and programs for Linux.
+This will build the main ocre library, the programs for Linux and the `mini` sample. There are no container images in this build.
 
 Go to the root of this repository and do:
 
@@ -87,9 +87,10 @@ To run the `mini` sample, from the `build` directory, execute:
 
 For more information about the `mini` sample, refer to the [mini sample documentation](samples/mini.md).
 
-To run the `demo` sample, from the `build` directory, execute:
+To build the `demo` sample with its images, and run it, from the `build` directory, execute:
 
 ```sh
+make ocre_demo
 ./src/samples/demo/posix/ocre_demo
 ```
 
@@ -98,7 +99,7 @@ The working directory should be the `build` directory. `ocre_demo` requires the 
 
 For more information about the `demo` sample, refer to the [demo sample documentation](samples/demo.md).
 
-To run a container from the command line, from the `build` directory, execute:
+To run a container from the command line, download its image first with `ocre pull`, or use one of the images of the demo. From the `build` directory, execute:
 
 ```sh
 ./src/programs/daemonless/ocre run hello-world.wasm

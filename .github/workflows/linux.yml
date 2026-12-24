@@ -161,6 +161,10 @@ jobs:
         working-directory: build
         run: make
 
+      - name: Check that there are no images in the default build
+        working-directory: build
+        run: test -z "$(ls src/ocre/var/lib/ocre/images)"
+
       - name: Run mini
         working-directory: build
         run: |
@@ -174,6 +178,10 @@ jobs:
             echo "[ERROR] Expected log not found: $EXPECTED_LOG"
             exit 1
           fi
+
+      - name: Build demo
+        working-directory: build
+        run: make ocre_demo
 
       - name: Run demo
         working-directory: build

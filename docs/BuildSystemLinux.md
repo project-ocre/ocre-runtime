@@ -42,8 +42,19 @@ Some relevant build-time variables are described below:
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
+### Images
+
+By default, the build does not include any images, and needs neither the `ocre-sdk` submodule nor the WASI SDK. The [mini sample](samples/mini.md) has its image in the program. The [demo sample](samples/demo.md) is only built on request, with `make ocre_demo`, which also builds its images.
+
+To add other images to the state information directory, for example for testing, use the variables above:
+
+```sh
+cmake .. "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;filesystem.wasm"
+make
+```
+
 ### State information directory
 
-In Linux, the [state information](StateInformation.md) is stored by default in `src/ocre/var/lib/ocre`, relative to the current directory. This is where the build puts the images, inside the build directory.
+In Linux, the [state information](StateInformation.md) is stored by default in `src/ocre/var/lib/ocre`, relative to the current directory. If the build includes images, it puts them there, inside the build directory.
 
 Whenever an Ocre context is created, the workspace directory will be created and used as the state information directory.

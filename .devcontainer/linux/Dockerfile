@@ -52,7 +52,7 @@ RUN ARCH=$(uname -m); \
             tar zxvf - --strip-components=1 -C /opt/wasi-sdk; \
     else \
         mkdir -p /opt/wasi-sdk; \
-        echo "WASI-SDK not available for $(uname -m), skipping (use -DOCRE_BUILD_DEMO_CONTAINERS=OFF)"; \
+        echo "WASI-SDK not available for $(uname -m), skipping (it is not possible to build container images)"; \
     fi
 
 FROM ocre-ci AS ocre-dev
