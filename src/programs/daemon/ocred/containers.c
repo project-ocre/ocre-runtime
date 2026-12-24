@@ -226,6 +226,15 @@ int ocred_container_start(struct server *server, struct container *container, co
 	return 0;
 }
 
+/* Free what the server knows about a container that was removed from the context */
+static void forget(struct server *server, struct container *container)
+{
+	LL_DELETE(server->containers, container);
+
+	close_stdio(container);
+	free(container);
+}
+
 int ocred_container_remove(struct server *server, struct container *container)
 {
 	if (container->running) {
@@ -238,10 +247,7 @@ int ocred_container_remove(struct server *server, struct container *container)
 		return rc;
 	}
 
-	LL_DELETE(server->containers, container);
-
-	close_stdio(container);
-	free(container);
+	forget(server, container);
 
 	return 0;
 }
@@ -274,6 +280,8 @@ void ocred_containers_process_events(struct server *server)
 
 	LL_FOREACH_SAFE(server->containers, container, tmp)
 	{
+		bool removed = false;
+
 		if (!container->running) {
 			continue;
 		}
@@ -299,16 +307,23 @@ void ocred_containers_process_events(struct server *server)
 			if (server->exited) {
 				server->exited(event.start_result, event.exit_status);
 			}
+
+			/* Also before telling the clients, so they do not find it anymore */
+
+			if (container->auto_remove) {
+				removed = !ocre_context_remove_container(server->context, container->handle);
+				if (!removed) {
+					fprintf(stderr, "Failed to automatically remove container\n");
+				}
+			}
 		}
 
 		if (event.started) {
 			notify_clients(server, container, &event);
 		}
 
-		/* No client is waiting for it anymore, and their next requests are only handled after this */
-
-		if (event.exited && container->auto_remove && ocred_container_remove(server, container)) {
-			fprintf(stderr, "Failed to automatically remove container\n");
+		if (removed) {
+			forget(server, container);
 		}
 	}
 }
