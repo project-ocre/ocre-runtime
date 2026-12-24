@@ -20,8 +20,8 @@
 #include <ocre/platform/log.h>
 
 #include "container.h"
+#include "util/container_directory.h"
 #include "util/names.h"
-#include "util/rm_rf.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
 
@@ -61,7 +61,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 
 #if CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
-				rc = ocre_util_rm_rf(node->working_directory);
+				rc = ocre_util_remove_container_directory(node->working_directory);
 				if (rc) {
 					/* The container does not exist anymore, so we must not keep it in the list */
 
@@ -338,7 +338,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 error:
 	if (container_workdir) {
-		rc = ocre_util_rm_rf(container_workdir);
+		rc = ocre_util_remove_container_directory(container_workdir);
 		if (rc) {
 			LOG_ERR("Failed to remove container working directory '%s': rc=%d", container_workdir, rc);
 		}
