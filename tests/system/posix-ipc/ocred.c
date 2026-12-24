@@ -1537,14 +1537,144 @@ void test_image_is_not_a_file(void)
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
 }
 
+void test_logs(void)
+{
+	char output[2048];
+
+	/* There is nothing before it starts */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " create -n id print_args.wasm hello", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("", output);
+
+	/* In the foreground, the output goes to both. Only the one of the last run is kept. */
+
+	for (int i = 0; i < 2; i++) {
+		char logs[2048];
+
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
+		char *end = strstr(output, "argv[1]=hello\n");
+		TEST_ASSERT_NOT_NULL(end);
+
+		/* The command also prints the ID */
+
+		end[strlen("argv[1]=hello\n")] = '\0';
+
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id", logs, sizeof(logs)));
+		TEST_ASSERT_EQUAL_STRING(output, logs);
+	}
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs unknown 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs 2>&1", output, sizeof(output)));
+}
+
+void test_logs_streams(void)
+{
+	char output[1024];
+
+	/* This copies the input to the standard error */
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run("echo hello | " OCRE_CLI_PATH " run -n id cat.wasm -e 2>&1 >/dev/null", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("hello\n", output);
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id 2>/dev/null", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("", output);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id 2>&1 >/dev/null", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("hello\n", output);
+}
+
+void test_logs_follow(void)
+{
+	char output[1024];
+
+	/* Two readers get everything, also what is written after they start, and they stop with the container. It is
+	 * removed at the same time.
+	 */
+
+	TEST_ASSERT_EQUAL_INT(0, run("(sleep 0.3; echo one; sleep 0.7; echo two) | " OCRE_CLI_PATH
+				     " run --rm -n id cat.wasm > /dev/null & sleep 0.6; " OCRE_CLI_PATH
+				     " logs -f id & " OCRE_CLI_PATH " logs -f id; wait",
+				     output, sizeof(output)));
+
+	TEST_ASSERT_EQUAL_size_t(strlen("one\ntwo\n") * 2, strlen(output));
+
+	char *two = strstr(output, "two\n");
+	TEST_ASSERT_NOT_NULL(two);
+	TEST_ASSERT_NOT_NULL(strstr(two + 1, "two\n"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_large_output(void)
+{
+	char output[1024];
+
+	/* Nothing is lost in the foreground, even if it is slow, and more than what the log keeps */
+
+	TEST_ASSERT_EQUAL_INT(0, run("seq 300000 > large.txt; " OCRE_CLI_PATH " run -n id cat.wasm < large.txt"
+				     " | (sleep 1; cat) | cmp - large.txt && echo same",
+				     output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("same\n", output);
+
+	/* The log has the end of it */
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH
+		       " logs id > logs.txt; tail -c $(stat -c %s logs.txt) large.txt | cmp - logs.txt"
+		       " && test $(stat -c %s logs.txt) -gt 500000 && test $(stat -c %s logs.txt) -lt 1048576"
+		       " && echo same; rm -f logs.txt large.txt",
+		       output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("same\n", output);
+}
+
+void test_output_reader_gone(void)
+{
+	char output[1024];
+
+	/* The container is told that nobody reads its output, so it exits by itself */
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run("yes | timeout 10 " OCRE_CLI_PATH " run -n id cat.wasm | head -n 1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("y\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run("timeout 5 " OCRE_CLI_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("1\n", output);
+}
+
+void test_kill_with_endless_output(void)
+{
+	char output[1024];
+
+	/* The container writes all the time, but this does not prevent the other commands */
+
+	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_CLI_PATH
+				     " run -n id cat.wasm > /dev/null) & sleep 1; timeout 5 " OCRE_CLI_PATH
+				     " kill id > /dev/null; echo $?; timeout 5 " OCRE_CLI_PATH " wait id",
+				     output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("0\n137\n", output);
+}
+
+void test_kill_with_blocked_output(void)
+{
+	char output[1024];
+
+	/* Nobody reads the output, but the pipe is open, so the container is blocked */
+
+	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_CLI_PATH " run -n id cat.wasm) | (sleep 1; " OCRE_CLI_PATH
+				     " kill id > /dev/null; timeout 3 " OCRE_CLI_PATH " wait id > /dev/null; echo $?)",
+				     output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("0\n", output);
+}
+
 /* Wait until the container has started at least this many times. It writes a line in each one. */
 static bool wait_for_runs(int count)
 {
 	char output[1024];
 
 	for (int i = 0; i < POLL_COUNT; i++) {
+		/* Not with "ocre logs", because there is not always a daemon. There is also binary data in the file. */
+
 		TEST_ASSERT_EQUAL_INT(
-			0, run("grep -c marker " WORKDIR "/containers/id/log || true", output, sizeof(output)));
+			0, run("grep -a -o marker " WORKDIR "/containers/id/log | wc -l", output, sizeof(output)));
 		if (atoi(output) >= count) {
 			return true;
 		}
@@ -1586,13 +1716,17 @@ void test_restart_policy(void)
 	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
 	TEST_ASSERT_EQUAL_INT(0, run("wc -c < " WORKDIR "/containers/id/restart", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, atoi(output));
-	TEST_ASSERT_EQUAL_INT(0, run("cat " WORKDIR "/containers/id/log", output, sizeof(output)));
 
-	size_t len = strlen(output);
+	/* The log does not grow anymore */
 
+	TEST_ASSERT_EQUAL_INT(0, run("wc -c < " WORKDIR "/containers/id/log", output, sizeof(output)));
+
+	int size = atoi(output);
+
+	TEST_ASSERT_GREATER_THAN_INT(0, size);
 	usleep(2500000);
-	TEST_ASSERT_EQUAL_INT(0, run("cat " WORKDIR "/containers/id/log", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_size_t(len, strlen(output));
+	TEST_ASSERT_EQUAL_INT(0, run("wc -c < " WORKDIR "/containers/id/log", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(size, atoi(output));
 
 	daemon_start();
 }
@@ -1882,6 +2016,13 @@ int main(void)
 	RUN_TEST(test_daemon_without_stdio);
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
+	RUN_TEST(test_logs);
+	RUN_TEST(test_logs_streams);
+	RUN_TEST(test_logs_follow);
+	RUN_TEST(test_large_output);
+	RUN_TEST(test_output_reader_gone);
+	RUN_TEST(test_kill_with_endless_output);
+	RUN_TEST(test_kill_with_blocked_output);
 	RUN_TEST(test_restart_policy);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);

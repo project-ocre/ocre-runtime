@@ -164,6 +164,13 @@ int ocre_container_stop(struct ocre_container *container)
 	return change("stop", container);
 }
 
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	record("logs(%s follow=%d fds=%d,%d) ", container->id, follow, stdout_fd, stderr_fd);
+
+	return fake.result;
+}
+
 int ocre_container_kill(struct ocre_container *container)
 {
 	return change("kill", container);

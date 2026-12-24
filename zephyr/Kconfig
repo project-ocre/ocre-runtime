@@ -212,6 +212,23 @@ config OCRE_SHELL
 
 comment "Logging"
 
+config OCRE_CONTAINER_LOG_SIZE
+    int "Size of the log of each container"
+    default 4096 if OCRE_SHELL
+    default 0
+    range 0 1048576
+    help
+        How many bytes of the output of each container to keep in RAM, for "ocre logs" and
+        ocre_container_logs(). When it is full, the oldest output is dropped. The memory comes from the
+        heap when the container is started for the first time, and is freed when it is removed.
+
+        A detached container then only writes to its log. The others also write to the console.
+
+        With 0, there are no logs, and all the containers write directly to the console.
+
+config OCRE_CONTAINER_LOG_IN_RAM
+    def_bool OCRE_CONTAINER_LOG_SIZE > 0
+
 module = OCRE
 module-str = OCRE
 source "subsys/logging/Kconfig.template.log_config"

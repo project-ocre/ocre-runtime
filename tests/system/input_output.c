@@ -413,6 +413,109 @@ void test_ocre_container_invalid_image(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 }
 
+#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+/* Get what the container wrote to one of its streams */
+static void get_logs(struct ocre_container *container, bool follow, int stream, char *output, size_t size)
+{
+	char paths[2][64];
+	int fds[2];
+
+	for (int i = 0; i < 2; i++) {
+		snprintf(paths[i], sizeof(paths[i]), "%s/logs%d", ocre_context_get_working_directory(context), i + 1);
+		fds[i] = open(paths[i], O_RDWR | O_CREAT | O_TRUNC, 0600);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fds[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, follow, fds[0], fds[1]));
+
+	TEST_ASSERT_EQUAL_INT(0, lseek(fds[stream - 1], 0, SEEK_SET));
+	ssize_t len = read(fds[stream - 1], output, size - 1);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, len);
+	output[len] = '\0';
+
+	for (int i = 0; i < 2; i++) {
+		close(fds[i]);
+		unlink(paths[i]);
+	}
+}
+
+void test_ocre_container_logs(void)
+{
+	char output[1024];
+	const struct ocre_container_args args = {.argv = (const char *[]){ARG_TEST_STRING, NULL}};
+
+	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1",
+									 NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	/* It was not started yet */
+
+	get_logs(container, true, 1, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING("", output);
+
+	/* The log is only from the last time */
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		/* This returns when the container exits, and has everything */
+
+		get_logs(container, true, 1, output, sizeof(output));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+
+		char *line = strstr(output, "argv[1]=" ARG_TEST_STRING "\n");
+		TEST_ASSERT_NOT_NULL(line);
+		TEST_ASSERT_NULL(strstr(line + 1, "argv[1]="));
+	}
+
+	/* It is still there, and nothing came from the standard error */
+
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_NOT_NULL(strstr(output, ARG_TEST_STRING));
+	get_logs(container, false, 2, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING("", output);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_ocre_container_logs_full(void)
+{
+	char output[1024];
+	char arg[301];
+	memset(arg, 'x', sizeof(arg) - 1);
+	arg[sizeof(arg) - 1] = '\0';
+
+	const struct ocre_container_args args = {.argv = (const char *[]){"first", arg, arg, "last", NULL}};
+
+	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1",
+									 NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+
+	/* The oldest output is not there anymore */
+
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_NULL(strstr(output, "first"));
+	TEST_ASSERT_NOT_NULL(strstr(output, "argv[4]=last\n"));
+	TEST_ASSERT_LESS_THAN_size_t(CONFIG_OCRE_CONTAINER_LOG_SIZE, strlen(output));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_ocre_container_logs_explicit_output(void)
+{
+	struct ocre_container *container = ocre_context_create_container(
+		context, "return0.wasm", "wamr/wasip1", NULL, true, false, NULL, -1, STDOUT_FILENO, STDERR_FILENO);
+	TEST_ASSERT_NOT_NULL(container);
+
+	/* The output goes somewhere else */
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_logs(container, false, STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -427,5 +530,10 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);
+#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+	RUN_TEST(test_ocre_container_logs);
+	RUN_TEST(test_ocre_container_logs_full);
+	RUN_TEST(test_ocre_container_logs_explicit_output);
+#endif
 	return UNITY_END();
 }

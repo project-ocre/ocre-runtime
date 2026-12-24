@@ -432,14 +432,14 @@ static int64_t earliest(int64_t a, int64_t b)
 	return a < b ? a : b;
 }
 
-/* Get an array with room for all the clients, the listener, and one more */
-static struct pollfd *get_pfds(struct server *server)
+/* Get an array with room for all the clients, the listener, and others */
+static struct pollfd *get_pfds(struct server *server, size_t other_count)
 {
 	size_t size = 0;
 	const struct client *client;
 
 	LL_COUNT(server->clients, client, size);
-	size += 2;
+	size += 1 + other_count;
 
 	if (size > server->pfds_size) {
 		struct pollfd *pfds = realloc(server->pfds, size * sizeof(struct pollfd));
@@ -469,14 +469,14 @@ static short get_events(const struct client *client)
 	}
 }
 
-void ocred_server_process(struct server *server, int fd, int64_t wakeup)
+void ocred_server_process(struct server *server, const struct pollfd *others, size_t other_count, int64_t wakeup)
 {
-	nfds_t count = 2;
+	nfds_t count = 1;
 	size_t active = 0;
 	struct client *client, *tmp;
 	int64_t now = ocred_server_now();
 
-	struct pollfd *pfds = get_pfds(server);
+	struct pollfd *pfds = get_pfds(server, other_count);
 	if (!pfds) {
 		fprintf(stderr, "Failed to allocate memory for poll\n");
 		usleep(ACCEPT_RETRY_MS * 1000);
@@ -493,7 +493,9 @@ void ocred_server_process(struct server *server, int fd, int64_t wakeup)
 		pfds[count++] = (struct pollfd){.fd = client->socket, .events = get_events(client)};
 	}
 
-	pfds[0] = (struct pollfd){.fd = fd, .events = POLLIN};
+	for (size_t i = 0; i < other_count; i++) {
+		pfds[count++] = others[i];
+	}
 
 	/* A negative file descriptor is ignored by poll() */
 
@@ -504,7 +506,7 @@ void ocred_server_process(struct server *server, int fd, int64_t wakeup)
 		wakeup = earliest(wakeup, server->accept_after);
 	}
 
-	pfds[1] = (struct pollfd){.fd = accepting ? server->listener : -1, .events = POLLIN};
+	pfds[0] = (struct pollfd){.fd = accepting ? server->listener : -1, .events = POLLIN};
 
 	struct timespec timeout = {0};
 	if (wakeup != INT64_MAX && wakeup > now) {
@@ -524,13 +526,13 @@ void ocred_server_process(struct server *server, int fd, int64_t wakeup)
 
 	/* The clients go first, because the order in the list has to match with pfds */
 
-	nfds_t i = 2;
+	nfds_t i = 1;
 	LL_FOREACH(server->clients, client)
 	{
 		client_event(server, client, now, pfds[i++].revents);
 	}
 
-	if (pfds[1].revents) {
+	if (pfds[0].revents) {
 		accept_client(server, now);
 	}
 
@@ -548,9 +550,9 @@ void ocred_server_drain(struct server *server)
 
 	/* The first time, only check if there is someone to accept */
 
-	ocred_server_process(server, -1, 0);
+	ocred_server_process(server, NULL, 0, 0);
 
 	while (server->clients && ocred_server_now() < deadline) {
-		ocred_server_process(server, -1, deadline);
+		ocred_server_process(server, NULL, 0, deadline);
 	}
 }

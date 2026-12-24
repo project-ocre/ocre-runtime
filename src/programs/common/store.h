@@ -20,13 +20,12 @@
  * so this is also how to know if there is one. Without this file, it is not a container. status    Exit status of the
  * last run, in the format of ocre_container_wait(), or -1 if it did not end properly. Missing if it was never started.
  *   ctl       Control socket of the process of the container
- *   log       Output of a detached container, since it was last started
+ *   log       Output of the container since the user last started it. The oldest part is in log.old. Check output.h.
  *   restart   Only if the container has a restart policy, and the user wants it to be running. It is empty.
  *   rootfs/   Root filesystem of the container. Only with the "filesystem" capability.
  */
 
 #define STORE_CONTROL_FILE   "ctl"
-#define STORE_LOG_FILE	     "log"
 
 /** Instead of the exit status, while the container runs. So also if its process crashed, or if the system restarted. */
 #define STORE_STATUS_UNKNOWN (-1)

@@ -8,6 +8,7 @@
 #ifndef OCRED_SERVER_H
 #define OCRED_SERVER_H
 
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -97,10 +98,11 @@ int ocred_server_add_client(struct server *server, int socket);
 /**
  * @brief Wait until something happens, and serve the clients
  *
- * @param fd Another file descriptor to wait for, until there is something to read. Ignored if negative.
+ * @param others Other file descriptors to wait for
+ * @param other_count How many of them
  * @param deadline Do not wait longer than this. INT64_MAX to wait forever. A signal also ends the wait.
  */
-void ocred_server_process(struct server *server, int fd, int64_t deadline);
+void ocred_server_process(struct server *server, const struct pollfd *others, size_t other_count, int64_t deadline);
 
 /**
  * @brief Serve the clients that are already connected. Do not wait long for the ones that are stuck.

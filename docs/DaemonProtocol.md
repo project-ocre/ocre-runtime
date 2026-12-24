@@ -100,7 +100,7 @@ What the daemon does with each file descriptor:
 | Boolean | Container    | Input          | Output and error                                        |
 | ------- | ------------ | -------------- | ------------------------------------------------------- |
 | true    | any          | Used directly  | Used directly                                           |
-| false   | not detached | Used directly  | Used directly                                           |
+| false   | not detached | Used directly  | Used through the supervisor, which also writes the log  |
 | false   | detached     | Ignored        | Ignored. The output goes to the log of the container    |
 
 When the response is sent depends on the container:

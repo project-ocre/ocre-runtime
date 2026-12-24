@@ -20,6 +20,7 @@
 #include "image/pull.h"
 #include "container.h"
 #include "container/kill.h"
+#include "container/logs.h"
 #include "container/pause.h"
 #include "container/ps.h"
 #include "container/rm.h"
@@ -53,6 +54,7 @@ static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, ch
 	fprintf(stderr, "  container Container management commands\n");
 
 	fprintf(stderr, "\nShortcut Commands:\n");
+	fprintf(stderr, "  logs      container logs\n");
 	fprintf(stderr, "  ps        container ps\n");
 	fprintf(stderr, "  create    container create\n");
 	fprintf(stderr, "  run       container run\n");
@@ -75,6 +77,7 @@ static const struct ocre_command commands[] = {
 	{"image", ocre_shell_cmd_image},
 	{"container", ocre_shell_cmd_container},
 	/* container shortcuts */
+	{"logs", ocre_shell_cmd_container_logs},
 	{"ps", ocre_shell_cmd_container_ps},
 	{"create", ocre_shell_cmd_container_create_run},
 	{"run", ocre_shell_cmd_container_create_run},

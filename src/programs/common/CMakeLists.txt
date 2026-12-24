@@ -8,6 +8,18 @@ cmake_minimum_required(VERSION 3.20.0)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
 
+# The output of the containers. The client also uses it, to read the logs.
+add_library(OcreOutput STATIC
+    output.c
+)
+
+target_include_directories(OcreOutput PRIVATE
+    ../../ocre/include
+    ../../runtime/include
+)
+
+target_link_libraries(OcreOutput PRIVATE OcreCommon OcrePlatform)
+
 # What serves the requests for the containers, for the daemon and for the program without one. The process of a container
 # has the library, and its supervisor has the server of the control socket.
 add_library(OcreContainerProcess STATIC
@@ -21,6 +33,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/container.c
     ../../ocre/container_config.c
     ../../ocre/context.c
+    ../../ocre/log_buffer.c
     ../../ocre/ocre.c
     ../../ocre/util/container_directory.c
     ../../ocre/util/names.c
@@ -52,6 +65,7 @@ target_include_directories(OcreContainerProcess
 
 target_link_libraries(OcreContainerProcess
     PRIVATE
+    OcreOutput
     OcreRuntimeWamr
     PUBLIC
     OcreCommon
