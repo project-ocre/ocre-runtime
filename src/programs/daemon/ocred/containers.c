@@ -17,6 +17,8 @@
 
 #include <uthash/utlist.h>
 
+#include "../../../ocre/context.h"
+
 #include "server.h"
 
 static void close_stdio(struct container *container)
@@ -47,7 +49,8 @@ static void reset_stdio(struct container *container)
 	close(null_fd);
 }
 
-struct container *ocred_container_create(struct server *server, const struct ocre_ipc_request *request)
+static struct container *add_container(struct server *server, const char *id,
+				       const struct ocre_container_config *config, bool load)
 {
 	struct container *container = calloc(1, sizeof(struct container));
 	if (!container) {
@@ -56,7 +59,7 @@ struct container *ocred_container_create(struct server *server, const struct ocr
 	}
 
 	container->server = server;
-	container->auto_remove = request->auto_remove;
+	container->auto_remove = config->auto_remove;
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		container->stdio[i] = -1;
@@ -74,18 +77,24 @@ struct container *ocred_container_create(struct server *server, const struct ocr
 		}
 	}
 
-	const struct ocre_container_args args = {
-		.argv = (const char **)request->argv,
-		.envp = (const char **)request->envp,
-		.capabilities = (const char **)request->capabilities,
-		.mounts = (const char **)request->mounts,
-	};
+	if (load) {
+		container->handle = ocre_context_load_container(server->context, id, config, container->stdio[0],
+								container->stdio[1], container->stdio[2]);
+	} else {
+		const struct ocre_container_args args = {
+			.argv = (const char **)config->argv,
+			.envp = (const char **)config->envp,
+			.capabilities = (const char **)config->capabilities,
+			.mounts = (const char **)config->mounts,
+		};
 
-	/* We are the ones that remove it, because we still need the handle when it exits */
+		/* We are the ones that remove it, because we still need the handle when it exits */
 
-	container->handle = ocre_context_create_container(
-		server->context, request->image, request->runtime, request->id, request->detached, false, &args,
-		container->stdio[0], container->stdio[1], container->stdio[2]);
+		container->handle = ocre_context_create_container(server->context, config->image, config->runtime, id,
+								  config->detached, false, &args, container->stdio[0],
+								  container->stdio[1], container->stdio[2]);
+	}
+
 	if (!container->handle) {
 		goto error;
 	}
@@ -99,6 +108,33 @@ error:
 	free(container);
 
 	return NULL;
+}
+
+struct ocre_container_config ocred_get_config(const struct ocre_ipc_request *request)
+{
+	return (struct ocre_container_config){
+		.image = request->image,
+		.runtime = request->runtime,
+		.detached = request->detached,
+		.auto_remove = request->auto_remove,
+		.argv = request->argv,
+		.envp = request->envp,
+		.capabilities = request->capabilities,
+		.mounts = request->mounts,
+	};
+}
+
+struct container *ocred_container_create(struct server *server, const struct ocre_ipc_request *request)
+{
+	const struct ocre_container_config config = ocred_get_config(request);
+
+	return add_container(server, request->id, &config, false);
+}
+
+struct container *ocred_container_load(struct server *server, const char *id,
+				       const struct ocre_container_config *config)
+{
+	return add_container(server, id, config, true);
 }
 
 struct container *ocred_container_find(struct server *server, const char *id)

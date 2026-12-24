@@ -5,8 +5,33 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
+
 struct ocre_context;
+struct ocre_container;
+struct ocre_container_config;
+
+/*
+ * The context is what is in the working directory: the images, and the containers. The structure is only how a process
+ * accesses it.
+ */
 
 struct ocre_context *ocre_context_create(const char *workdir);
+
+/* Kills and removes all the containers, and closes the context */
 int ocre_context_destroy(struct ocre_context *context);
+
+/* Frees the structure, and the ones of the containers. Everything stays in the working directory, so the containers can
+ * be loaded again. None of them can be running.
+ */
+int ocre_context_close(struct ocre_context *context);
+
+/* Like ocre_context_create_container(), but the container is already in the context: it has a directory, which is not
+ * changed, except for the root filesystem if it is missing. ocre_context_remove_container() removes it from the
+ * context, with its directory. This does not remove it when it exits, even if this is in the settings.
+ */
+struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
+						   const struct ocre_container_config *config, int stdin_fd,
+						   int stdout_fd, int stderr_fd);
+
 struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id);

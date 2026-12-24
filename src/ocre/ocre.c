@@ -56,24 +56,36 @@ static int create_dir_if_not_exists(const char *path)
 	if (rc && errno == ENOENT) {
 		LOG_INF("Directory '%s' does not exist, creating...", path);
 		rc = mkdir(path, 0755);
-		if (rc) {
+		if (!rc) {
+			return 0;
+		}
+
+		if (errno != EEXIST) {
 			LOG_ERR("Failed to create directory '%s': errno=%d", path, errno);
 			return -1;
 		}
-	} else if (!rc && !S_ISDIR(st.st_mode)) {
-		LOG_ERR("Path '%s' is not a directory", path);
-		return -1;
-	} else if (rc) {
+
+		/* Another process has just created it */
+
+		rc = stat(path, &st);
+	}
+
+	if (rc) {
 		LOG_ERR("Failed to check directory '%s': errno=%d", path, errno);
 		return -1;
-	} else {
-		LOG_INF("Directory '%s' already exists", path);
 	}
+
+	if (!S_ISDIR(st.st_mode)) {
+		LOG_ERR("Path '%s' is not a directory", path);
+		return -1;
+	}
+
+	LOG_INF("Directory '%s' already exists", path);
 
 	return 0;
 }
 
-static int populate_context_workdir(const char *working_directory)
+int ocre_populate_context_workdir(const char *working_directory)
 {
 	int rc = -1;
 	char *containers_path = NULL;
@@ -283,7 +295,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	/* Initialize working directory */
 
-	rc = populate_context_workdir(add->working_directory);
+	rc = ocre_populate_context_workdir(add->working_directory);
 	if (rc) {
 		LOG_ERR("Failed to populate Ocre working directory: rc=%d", rc);
 		goto error;

@@ -15,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "container_config.h"
+#include "context.h"
+
 #include "ocre_fixture.h"
 
 int __real_rand(void);
@@ -648,6 +651,82 @@ static void test_concurrent_life_cycles(void)
 	assert_count(0);
 }
 
+/* Load and close */
+
+static struct ocre_container *load(struct ocre_context *other, const char *id, char *image)
+{
+	const struct ocre_container_config config = {
+		.image = image,
+		.detached = true,
+		.auto_remove = true,
+		.capabilities = (char *[]){"filesystem", NULL},
+	};
+
+	return ocre_context_load_container(other, id, &config, -1, -1, -1);
+}
+
+static void test_load_and_close(void)
+{
+	tmp_mkdir("other");
+	tmp_mkdir("other/containers");
+	tmp_mkdir("other/containers/a");
+	tmp_write("other/containers/a/file", "abc", 3);
+
+	/* The second time, it also has a root filesystem */
+
+	for (int i = 0; i < 2; i++) {
+		struct ocre_context *other = ocre_context_create(tmp_path("other"));
+		TEST_ASSERT_NOT_NULL(other);
+
+		struct ocre_container *container = load(other, "a", "image.wasm");
+		TEST_ASSERT_NOT_NULL(container);
+		ASSERT_STATUS(CREATED, container);
+		TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(other, "a"));
+		TEST_ASSERT_TRUE(tmp_exists("other/containers/a/rootfs"));
+
+		/* It is already loaded */
+
+		TEST_ASSERT_NULL(load(other, "a", "image.wasm"));
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_close(other));
+		TEST_ASSERT_TRUE(tmp_exists("other/containers/a/file"));
+		TEST_ASSERT_TRUE(tmp_exists("other/containers/a/rootfs"));
+	}
+}
+
+static void test_load_failure_keeps_files(void)
+{
+	tmp_mkdir("containers/a");
+	tmp_write("containers/a/file", "abc", 3);
+
+	TEST_ASSERT_NULL(load(context, NULL, "image.wasm"));
+	TEST_ASSERT_NULL(load(context, "../a", "image.wasm"));
+	TEST_ASSERT_NULL(load(context, "a", "../image.wasm"));
+
+	const struct ocre_container_config config = {.image = "image.wasm", .runtime = "unknown"};
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, -1, -1, -1));
+
+	assert_count(0);
+	TEST_ASSERT_TRUE(tmp_exists("containers/a/file"));
+}
+
+static void test_remove_loaded_container(void)
+{
+	tmp_mkdir("containers/a");
+	tmp_write("containers/a/file", "abc", 3);
+	tmp_mkdir("containers/b");
+
+	/* Also without the capability, which is when a container that is created does not have a directory */
+
+	const struct ocre_container_config config = {.image = "image.wasm"};
+	struct ocre_container *container = ocre_context_load_container(context, "a", &config, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	assert_count(0);
+	TEST_ASSERT_FALSE(tmp_exists("containers/a"));
+	TEST_ASSERT_TRUE(tmp_exists("containers/b"));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -677,5 +756,8 @@ int main(void)
 	RUN_TEST(test_remove_if_the_files_are_gone);
 	RUN_TEST(test_concurrent_create_same_id);
 	RUN_TEST(test_concurrent_life_cycles);
+	RUN_TEST(test_load_and_close);
+	RUN_TEST(test_load_failure_keeps_files);
+	RUN_TEST(test_remove_loaded_container);
 	return UNITY_END();
 }
