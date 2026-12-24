@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -19,26 +20,46 @@
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/net/http/client.h>
 #include <zephyr/net/http/status.h>
+#include <zephyr/sys/util.h>
 
 #include <ocre/platform/download.h>
 
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
+struct download {
+	int fd;
+	int messages;
+};
+
+static void message(int fd, const char *format, ...)
+{
+	char text[128];
+	va_list args;
+
+	va_start(args, format);
+	int len = vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+
+	if (len > 0) {
+		write(fd, text, MIN(len, (int)sizeof(text) - 1));
+	}
+}
+
 static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)
 {
-	int fd = *(int *)user_data;
+	const struct download *download = user_data;
 
 	if (rsp->http_status_code != HTTP_200_OK) {
-		fprintf(stderr, "Got invalid HTTP status code %d\n", rsp->http_status_code);
+		message(download->messages, "Got invalid HTTP status code %d\n", rsp->http_status_code);
 		return -1;
 	}
 
 	if (rsp->body_frag_start && rsp->body_frag_len) {
 		size_t body_frag_len = rsp->data_len - (rsp->body_frag_start - rsp->recv_buf);
 
-		int rc = write(fd, rsp->body_frag_start, body_frag_len);
+		int rc = write(download->fd, rsp->body_frag_start, body_frag_len);
 		if (rc < 0) {
-			fprintf(stderr, "Failed to write file: %d\n", rc);
+			message(download->messages, "Failed to write file: %d\n", rc);
 			return -1;
 		}
 	}
@@ -46,7 +67,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 	return 0;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath)
+int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
 	int rc = -1;
 	int fd = -1;
@@ -62,12 +83,12 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	http_parser_parse_url(url, strlen(url), 0, &parsed_url);
 
 	if (!(parsed_url.field_set & (1 << UF_SCHEMA))) {
-		fprintf(stderr, "Missing URL schema. Use 'http:// in URL\n");
+		message(messages, "Missing URL schema. Use 'http:// in URL\n");
 		goto finish;
 	}
 
 	if (!(parsed_url.field_set & (1 << UF_PATH))) {
-		fprintf(stderr, "Missing URL path. Use 'http://<url>/<path> in URL\n");
+		message(messages, "Missing URL path. Use 'http://<url>/<path> in URL\n");
 		goto finish;
 	}
 
@@ -82,13 +103,13 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 		// 	port = 443;
 		// 	strcpy(port_str, "443");
 	} else {
-		fprintf(stderr, "Unsupported URL schema: '%s'", url + parsed_url.field_data[UF_SCHEMA].off);
+		message(messages, "Unsupported URL schema: '%s'\n", url + parsed_url.field_data[UF_SCHEMA].off);
 		goto finish;
 	}
 
 	if (parsed_url.field_set & (1 << UF_PORT)) {
 		if (parsed_url.field_data[UF_PORT].len >= sizeof(port_str)) {
-			fprintf(stderr, "Invalid port in URL\n");
+			message(messages, "Invalid port in URL\n");
 			goto finish;
 		}
 
@@ -98,13 +119,13 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	}
 
 	if (!(parsed_url.field_set & (1 << UF_HOST))) {
-		fprintf(stderr, "Missing URL host. Use 'http://<url> in URL\n");
+		message(messages, "Missing URL host. Use 'http://<url> in URL\n");
 		goto finish;
 	}
 
 	response = malloc(OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE);
 	if (!response) {
-		fprintf(stderr, "Failed to allocate memory for response buffer\n");
+		message(messages, "Failed to allocate memory for response buffer\n");
 		goto finish;
 	}
 
@@ -112,7 +133,7 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 
 	hostname = malloc(parsed_url.field_data[UF_HOST].len + 1);
 	if (!hostname) {
-		fprintf(stderr, "Failed to allocate memory for hostname");
+		message(messages, "Failed to allocate memory for hostname\n");
 		goto finish;
 	}
 
@@ -127,10 +148,8 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	hints.ai_socktype = SOCK_STREAM;
 	st = getaddrinfo(hostname, port_str, &hints, &res);
 
-	printf("getaddrinfo status: %d\n", st);
-
 	if (st != 0) {
-		fprintf(stderr, "Unable to resolve address: %s\n", hostname);
+		message(messages, "Unable to resolve address: %s\n", hostname);
 		goto finish;
 	}
 
@@ -138,18 +157,16 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 
 	fd = open(filepath, O_CREAT | O_WRONLY, 0644);
 	if (fd < 0) {
-		fprintf(stderr, "Failed to create file '%s'\n", filepath);
+		message(messages, "Failed to create file '%s'\n", filepath);
 		goto finish;
 	}
-
-	fprintf(stderr, "created file %s\n", filepath);
 
 	/* Socket */
 
 	sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
 
 	if (sock < 0) {
-		fprintf(stderr, "Error %d on socket()\n", sock);
+		message(messages, "Error %d on socket()\n", sock);
 		goto finish;
 	}
 
@@ -157,7 +174,7 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 
 	st = connect(sock, res->ai_addr, res->ai_addrlen);
 	if (st < 0) {
-		fprintf(stderr, "Error %d on connect(), errno: %d\n", st, errno);
+		message(messages, "Error %d on connect(), errno: %d\n", st, errno);
 		goto finish;
 	}
 
@@ -177,13 +194,12 @@ int ocre_platform_download_file(const char *url, const char *filepath)
 	req.recv_buf = response;
 	req.recv_buf_len = OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE;
 
-	st = http_client_req(sock, &req, timeout, (void *)&fd);
-	fprintf(stderr, "st is %d\n", st);
+	struct download download = {.fd = fd, .messages = messages};
+
+	st = http_client_req(sock, &req, timeout, &download);
 	if (st < 0) {
-		fprintf(stderr, "HTTP Client error %d\n", st);
+		message(messages, "HTTP Client error %d\n", st);
 		goto finish;
-	} else {
-		fprintf(stderr, "finished downloading file!!!!\n");
 	}
 
 	rc = 0;

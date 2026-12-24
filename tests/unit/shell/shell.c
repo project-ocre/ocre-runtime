@@ -7,6 +7,7 @@
 
 /* Commands of the shell, as defined in docs/OcreCli.md. The messages for humans are not checked. */
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,7 +55,7 @@ static int run_args(const char *const *args)
 	opterr = 0;
 
 	capture_start();
-	int result = ocre_shell(fake_context, argc, argv);
+	int result = ocre_shell(fake_context, &(struct ocre_shell_io){STDOUT_FILENO, STDERR_FILENO}, argc, argv);
 	capture_stop();
 
 	return result;
@@ -673,6 +674,72 @@ static void test_logs(void)
 	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
 }
 
+/* On Zephyr there can be several shells, and each command has to answer in its own one */
+static void test_separate_shells(void)
+{
+	static const struct {
+		const char *command;
+		const char *out;
+		const char *err;
+	} cases[] = {
+		{"ps", "c\tRUNNING\timage.wasm\n", NULL},
+		{"kill c", "c\n", NULL},
+		{"kill nothing", NULL, "Failed to get container 'nothing'\n"},
+		{"nothing", NULL, "Usage: ocre"},
+	};
+
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char command[64];
+		char text[2][2048];
+		char *argv[4] = {"ocre"};
+		int argc = 1;
+		const struct ocre_shell_io io = {
+			.out = open(tmp_path("out"), O_RDWR | O_CREAT | O_TRUNC, 0600),
+			.err = open(tmp_path("err"), O_RDWR | O_CREAT | O_TRUNC, 0600),
+		};
+		const int fds[] = {io.out, io.err};
+		const char *const expected[] = {cases[i].out, cases[i].err};
+
+		snprintf(command, sizeof(command), "%s", cases[i].command);
+		for (char *arg = strtok(command, " "); arg; arg = strtok(NULL, " ")) {
+			argv[argc++] = arg;
+		}
+
+		optind = 0;
+		capture_start();
+		ocre_shell(fake_context, &io, argc, argv);
+		capture_stop();
+
+		/* Nothing in the console */
+
+		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+		for (int j = 0; j < 2; j++) {
+			ssize_t len = pread(fds[j], text[j], sizeof(text[j]) - 1, 0);
+			TEST_ASSERT_GREATER_OR_EQUAL_INT(0, len);
+			text[j][len] = '\0';
+			close(fds[j]);
+
+			if (expected[j]) {
+				TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text[j], expected[j]), text[j]);
+			} else {
+				TEST_ASSERT_EQUAL_STRING("", text[j]);
+			}
+		}
+	}
+
+	/* Also the commands that only pass the file descriptors on */
+
+	const struct ocre_shell_io io = {.out = 7, .err = 8};
+	fake.calls[0] = '\0';
+	optind = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "logs", "c", NULL}));
+	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 fds=7,8) ", fake.calls);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -707,5 +774,6 @@ int main(void)
 	RUN_TEST(test_image_pull_errors);
 	RUN_TEST(test_image_without_memory);
 	RUN_TEST(test_logs);
+	RUN_TEST(test_separate_shells);
 	return UNITY_END();
 }

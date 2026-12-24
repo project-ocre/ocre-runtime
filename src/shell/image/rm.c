@@ -13,15 +13,15 @@
 
 #include "../command.h"
 
-static int usage(const char *argv0)
+static int usage(const struct ocre_shell_session *session)
 {
-	fprintf(stderr, "Usage: %s image rm <IMAGE>\n", argv0);
-	fprintf(stderr, "\nRemoves an image from local storage.\n");
+	ocre_shell_message(session, "Usage: %s image rm <IMAGE>\n", session->name);
+	ocre_shell_message(session, "\nRemoves an image from local storage.\n");
 	return -1;
 }
 
 /* cppcheck-suppress constParameterPointer */
-int ocre_shell_cmd_image_rm(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_image_rm(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int ret = 0;
 
@@ -29,22 +29,22 @@ int ocre_shell_cmd_image_rm(struct ocre_context *ctx, const char *argv0, int arg
 		/* Check if the provided image ID is valid */
 
 		if (argv[1] && !ocre_is_valid_name(argv[1])) {
-			fprintf(stderr,
-				"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase "
-				"alphanumeric) and cannot start with '.'\n",
-				argv[1]);
+			ocre_shell_message(session,
+					   "Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase "
+					   "alphanumeric) and cannot start with '.'\n",
+					   argv[1]);
 			return -1;
 		}
 
-		const char *working_directory = ocre_context_get_working_directory(ctx);
+		const char *working_directory = ocre_context_get_working_directory(session->context);
 		if (!working_directory) {
-			fprintf(stderr, "Failed to get the working directory\n");
+			ocre_shell_message(session, "Failed to get the working directory\n");
 			return -1;
 		}
 
 		char *image_path = malloc(strlen(working_directory) + strlen("/images") + strlen(argv[1]) + 2);
 		if (!image_path) {
-			fprintf(stderr, "Failed to allocate memory for image path\n");
+			ocre_shell_message(session, "Failed to allocate memory for image path\n");
 			return -1;
 		}
 
@@ -55,14 +55,14 @@ int ocre_shell_cmd_image_rm(struct ocre_context *ctx, const char *argv0, int arg
 		/* Danger: we do not check if the image is in use */
 
 		if (remove(image_path)) {
-			fprintf(stderr, "Failed to remove image '%s'\n", image_path);
+			ocre_shell_message(session, "Failed to remove image '%s'\n", image_path);
 			ret = -1;
 		}
 
 		free(image_path);
 	} else {
-		fprintf(stderr, "'%s image rm' requires exactly one argument\n\n", argv0);
-		return usage(argv0);
+		ocre_shell_message(session, "'%s image rm' requires exactly one argument\n\n", session->name);
+		return usage(session);
 	}
 
 	return ret;

@@ -55,7 +55,7 @@ static int download(const char *path)
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d%s", port, path);
 
 	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("images/a"));
+	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO);
 	capture_stop();
 
 	/* The user of the shell expects only the name of the image there */
@@ -155,7 +155,7 @@ static void test_download_invalid_urls(void)
 
 	for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
 		capture_start();
-		int result = ocre_platform_download_file(urls[i], tmp_path("images/a"));
+		int result = ocre_platform_download_file(urls[i], tmp_path("images/a"), STDERR_FILENO);
 		capture_stop();
 
 		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, urls[i]);
@@ -196,7 +196,7 @@ static void test_download_interrupted(void)
 
 	if (!pid) {
 		setpgid(0, 0);
-		_exit(ocre_platform_download_file(url, path) ? 42 : 0);
+		_exit(ocre_platform_download_file(url, path, STDERR_FILENO) ? 42 : 0);
 	}
 
 	for (int i = 0; i < 3000 && !strstr(http_server_last_request(), "/stall"); i++) {

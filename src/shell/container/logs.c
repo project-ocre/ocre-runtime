@@ -6,51 +6,50 @@
  */
 
 #include <stdbool.h>
-#include <stdio.h>
 #include <unistd.h>
 
 #include <ocre/ocre.h>
 
 #include "../command.h"
 
-static int usage(const char *argv0)
+static int usage(const struct ocre_shell_session *session)
 {
-	fprintf(stderr, "Usage: %s container logs [options] CONTAINER\n", argv0);
-	fprintf(stderr, "\nShows the output of a container.\n");
-	fprintf(stderr, "\nOptions:\n");
-	fprintf(stderr, "  -f                       Follows the output until the container stops\n");
+	ocre_shell_message(session, "Usage: %s container logs [options] CONTAINER\n", session->name);
+	ocre_shell_message(session, "\nShows the output of a container.\n");
+	ocre_shell_message(session, "\nOptions:\n");
+	ocre_shell_message(session, "  -f                       Follows the output until the container stops\n");
 	return -1;
 }
 
-int ocre_shell_cmd_container_logs(struct ocre_context *ctx, const char *argv0, int argc, char **argv)
+int ocre_shell_cmd_container_logs(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int opt;
 	bool follow = false;
 
 	while ((opt = getopt(argc, argv, "+f")) != -1) {
 		if (opt != 'f') {
-			fprintf(stderr, "Invalid option '-%c'\n", optopt);
-			return usage(argv0);
+			ocre_shell_message(session, "Invalid option '-%c'\n", optopt);
+			return usage(session);
 		}
 
 		follow = true;
 	}
 
 	if (argc - optind != 1) {
-		fprintf(stderr, "'%s container logs' requires exactly one argument\n\n", argv0);
-		return usage(argv0);
+		ocre_shell_message(session, "'%s container logs' requires exactly one argument\n\n", session->name);
+		return usage(session);
 	}
 
 	const char *id = argv[optind];
 
-	struct ocre_container *container = ocre_context_get_container_by_id(ctx, id);
+	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
 	if (!container) {
-		fprintf(stderr, "Failed to get container '%s'\n", id);
+		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;
 	}
 
-	if (ocre_container_logs(container, follow, STDOUT_FILENO, STDERR_FILENO)) {
-		fprintf(stderr, "Failed to get the logs of container '%s'\n", id);
+	if (ocre_container_logs(container, follow, session->io->out, session->io->err)) {
+		ocre_shell_message(session, "Failed to get the logs of container '%s'\n", id);
 		return -1;
 	}
 

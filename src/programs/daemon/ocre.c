@@ -49,7 +49,9 @@ int main(int argc, char *argv[])
 		return -1;
 	}
 
-	int ret = ocre_shell(context, argc, argv);
+	const struct ocre_shell_io io = {.out = STDOUT_FILENO, .err = STDERR_FILENO};
+
+	int ret = ocre_shell(context, &io, argc, argv);
 
 	ocre_destroy_context(context);
 	ocre_deinitialize();

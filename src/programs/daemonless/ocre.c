@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <ocre/ocre.h>
 
@@ -43,7 +44,9 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	int rc = ocre_shell(context, argc, argv);
+	const struct ocre_shell_io io = {.out = STDOUT_FILENO, .err = STDERR_FILENO};
+
+	int rc = ocre_shell(context, &io, argc, argv);
 
 	/* The containers are still in the working directory, and the detached ones are still running */
 
