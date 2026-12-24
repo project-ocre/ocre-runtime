@@ -218,7 +218,6 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
 | `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
-| Files are in the wrong directory | Only [one directory at a time](WritingContainers.md#files-on-zephyr) works |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |
 

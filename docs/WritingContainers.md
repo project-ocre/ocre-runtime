@@ -114,12 +114,7 @@ A container cannot leave these directories, not even with `..` or a symbolic lin
 
 Mounts use the paths of the Zephyr file system, such as `/lfs/data:/data`.
 
-**On Zephyr, only one directory works at a time, for all the containers together.** All of them use the one that was opened last. So:
-
-- Do not use the `filesystem` capability and a mount in the same container, and do not use more than one mount.
-- Do not run two containers that use files at the same time. When the second one starts, the first one continues in the directory of the second one.
-
-The [differences on Zephyr](#differences-on-zephyr) have more limits for files.
+The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
 
 ## Network
 
@@ -189,10 +184,7 @@ The same image runs on Linux and on Zephyr, but Zephyr does not have everything:
 
 | Feature | On Zephyr |
 |---------|-----------|
-| Directories | [Only one at a time](#files-on-zephyr) |
-| `time()`, `clock_gettime()` | Count the cycles of the processor since the start of the board, as if each one was a nanosecond. So they give neither the date nor the correct duration. `sleep()` works |
-| `O_EXCL` and `O_TRUNC` in `open()` | Ignored: an existing file is opened as it is. So `fopen()` with `"w"` does not empty the file. Use `ftruncate()`, or remove the file first |
-| `lseek()`, `ftell()` | The position changes, but the returned value is always 0 |
+| `time()`, `clock_gettime()` | Count from the start of the board, so they do not give the date. If the timer of the board only has 32 bits, they also go back to 0 when it overflows |
 | Links and symbolic links | Not supported |
 | Time of a file, `utimensat()`, `futimens()` | Not supported |
 | `posix_fallocate()`, `posix_fadvise()` | Not supported |
