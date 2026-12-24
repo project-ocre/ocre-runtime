@@ -93,6 +93,11 @@ struct server {
 	struct pollfd *pfds;
 	size_t pfds_size;
 
+	/** Called when the container exits, or if it does not start, before anybody is told. Only for a process with a
+	 * single container. NULL for the daemon.
+	 */
+	void (*exited)(int start_result, int exit_status);
+
 	struct container *containers;
 	pthread_mutex_t mutex;
 	int wake[2]; /**< Pipe to wake up the main thread */
@@ -108,9 +113,39 @@ struct server {
 int ocred_server_listen(struct server *server, const char *path);
 
 /**
- * @brief Serve the clients until a stop is requested
+ * @brief Open /dev/null as the standard streams that are closed
+ *
+ * @return 0 on success
+ */
+int ocred_server_reserve_stdio(void);
+
+/**
+ * @brief Handle SIGTERM and SIGINT, and ignore the ones that the clients can cause
+ */
+void ocred_server_setup_signals(void);
+
+/**
+ * @brief Add a client that is already connected
+ *
+ * @return 0 on success. Then the socket belongs to the server.
+ */
+int ocred_server_add_client(struct server *server, int socket);
+
+/**
+ * @brief Serve the clients until a stop is requested, or until there is nobody to start the single container
  */
 void ocred_server_run(struct server *server);
+
+/**
+ * @brief After ocred_server_run(), serve the clients that are already connected. Do not wait long for the ones that are
+ * stuck.
+ */
+void ocred_server_drain(struct server *server);
+
+/**
+ * @brief Disconnect all the clients
+ */
+void ocred_server_close(struct server *server);
 
 /**
  * @brief Request ocred_server_run() to return. Can be called from a signal handler.

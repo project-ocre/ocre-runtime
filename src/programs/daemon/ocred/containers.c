@@ -295,6 +295,10 @@ void ocred_containers_process_events(struct server *server)
 			/* Before telling the clients, so they do not need to wait for the end of their own pipes */
 
 			reset_stdio(container);
+
+			if (server->exited) {
+				server->exited(event.start_result, event.exit_status);
+			}
 		}
 
 		if (event.started) {

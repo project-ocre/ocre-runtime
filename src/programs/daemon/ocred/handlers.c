@@ -94,6 +94,10 @@ static void handle_start(struct server *server, struct client *client, struct co
 
 	int rc = ocred_container_start(server, container, client->fds, request->explicit_stdio);
 	if (rc) {
+		if (server->exited && !container->running) {
+			server->exited(rc, 0);
+		}
+
 		if (container->auto_remove && !container->running) {
 			ocred_container_remove(server, container);
 		}
