@@ -131,14 +131,18 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	/* If the download fails, there must be no file with the final name. Not even for a moment. */
 
-	char *temporary = malloc(strlen(filepath) + strlen(TEMPORARY_SUFFIX) + 1);
+	char *temporary = malloc(strlen(filepath) + strlen(".") + strlen(TEMPORARY_SUFFIX) + 1);
 	if (!temporary) {
 		dprintf(messages, "Failed to allocate memory for the path of the file\n");
 		return -1;
 	}
 
-	strcpy(temporary, filepath);
-	strcat(temporary, TEMPORARY_SUFFIX);
+	/* If the system crashes, this file is still there. The name of an image cannot begin with a dot. */
+
+	const char *name = strrchr(filepath, '/');
+	name = name ? name + 1 : filepath;
+
+	sprintf(temporary, "%.*s.%s" TEMPORARY_SUFFIX, (int)(name - filepath), filepath, name);
 
 	int fd = mkostemp(temporary, O_CLOEXEC);
 	if (fd < 0) {
