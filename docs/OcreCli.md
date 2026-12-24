@@ -296,6 +296,8 @@ The following shortcut commands are available for convenience:
 - `wait` → `container wait` - Wait for a container to exit
 - `kill` → `container kill` - Kill a container
 - `rm` → `container rm` - Remove a container
+- `logs` → `container logs` - Show the output of a container
+- `attach` → `container attach` - Connect to a container that is running
 
 ### Image Shortcuts
 

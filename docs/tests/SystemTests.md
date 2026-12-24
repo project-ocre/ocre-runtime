@@ -103,6 +103,64 @@ cmake -DSANITIZER=ON ..
 
 The tests for the [daemonless](../programs/daemonless.md) program are in `tests/system/posix-daemonless`. As for the daemon, `test_context`, `test_container` and `test_input_output` are the same as for the Ocre Library, and `test_daemonless` tests what is specific to this program: the containers that outlive the command, their processes and control sockets, and the behavior when more than one process uses the same working directory. The `SANITIZER` option is also available.
 
+## Command line
+
+`tests/system/cli/test_cli.py` tests the `ocre` command line, in the same way for all the programs that have it. It types commands in a terminal, and checks what appears there:
+
+| Target | Terminals |
+|--------|-----------|
+| Daemon and daemonless, on Linux | Two pseudo-terminals |
+| `firmware` sample, on `native_sim` and in QEMU | The console, and telnet |
+| `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
+
+It downloads the images with `ocre pull`, from a web server in the test. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+
+The differences between the targets are in `targets.py`. For example, the firmware has no restart policy. If something else is different, a test fails.
+
+### On Linux
+
+It is one of the system tests of the [daemon](#daemon-and-client) and of [daemonless](#daemonless), so `make run-systests` also runs it. To only run some tests:
+
+```sh
+python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Attach Logs.test_follow
+```
+
+### On native_sim and in QEMU
+
+From the directory of the west workspace:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0
+ocre-runtime/tests/system/cli/test_cli.py firmware build
+```
+
+For `native_sim`, the board is `native_sim/native/64`.
+
+### On a real board
+
+CI cannot do this, so do it if your change depends on the hardware. It works with any board that has the `firmware` sample. It only needs Python and the serial port, and takes about a minute after the board is flashed.
+
+1. Build the firmware, from the directory of the west workspace:
+
+   ```sh
+   ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0
+   ```
+
+2. Flash `build/zephyr/merged.hex`, which has the firmware and the image for the containers. How to do this is in the page of the board, for example the [Pico Plus 2](../boards/zephyr/pico_plus2.md).
+
+3. Close all the programs that use the serial port, and run the test:
+
+   ```sh
+   ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0
+   ```
+
+The tests that need a network or a second terminal are skipped. If the board has a network, build the firmware with telnet, and give the addresses of the board and of your computer:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh b_u585i_iot02a -DSHIELD=wiznet_w5500 -DCONFIG_SHELL_BACKEND_TELNET=y -DCONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
+ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
+```
+
 ## Zephyr
 
 ### Build and run
@@ -174,12 +232,3 @@ make test-apps
 To add a program, write its source, and add its name to the list in `tests/system/apps/apps.cmake`.
 
 The CI does the same, and fails if this changes a header. Another version of the WASI SDK can build something different, so use the one of the [devcontainer](../Devcontainers.md).
-
-### Telnet
-
-`tests/system/zephyr/telnet.py` connects to the `firmware` sample with telnet, and checks the `ocre` commands there. This only works on `native_sim`, with the network of the computer. From the directory of the west workspace:
-
-```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;../../../../tests/system/zephyr/telnet.conf" "-DOCRE_SDK_PRELOADED_IMAGES=cat.wasm"
-ocre-runtime/tests/system/zephyr/telnet.py
-```

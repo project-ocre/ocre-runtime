@@ -107,6 +107,10 @@ The name of the device can be different on your computer. With the `firmware` sa
 ocre:~$ ocre run hello-world.wasm
 ```
 
+## Test
+
+To check that everything works on your board, run the test of the [command line](../../tests/SystemTests.md#on-a-real-board).
+
 ## Limitations
 
 - `CONFIG_TEST_RANDOM_GENERATOR` is enabled, so the random numbers can be predicted. Do not use them for security.

@@ -56,8 +56,12 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     ocre/test_container
     ocre/test_util
     ocre/test_container_config
+    ocre/test_detach_keys
+    ocre/test_line
+    ocre/test_log_buffer
     shell/test_shell
     platform/test_download
+    platform/test_download_zephyr
     platform/test_file_mmap
     platform/test_file_alloc_read
     platform/test_file_alloc_fread
