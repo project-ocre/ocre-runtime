@@ -5,7 +5,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -26,9 +29,18 @@
 
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
+/* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
+ * The name of an image cannot begin with a dot.
+ */
+#define TEMPORARY_NAME			   ".download"
+
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
 struct download {
 	int fd;
 	int messages;
+	bool complete; /* We got everything, and it is in the file */
+	bool failed;
 };
 
 static void message(int fd, const char *format, ...)
@@ -45,29 +57,48 @@ static void message(int fd, const char *format, ...)
 	}
 }
 
-static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)
+static int write_all(int fd, const uint8_t *data, size_t len)
 {
-	const struct download *download = user_data;
-
-	if (rsp->http_status_code != HTTP_200_OK) {
-		message(download->messages, "Got invalid HTTP status code %d\n", rsp->http_status_code);
-		return -1;
-	}
-
-	if (rsp->body_frag_start && rsp->body_frag_len) {
-		size_t body_frag_len = rsp->data_len - (rsp->body_frag_start - rsp->recv_buf);
-
-		int rc = write(download->fd, rsp->body_frag_start, body_frag_len);
-		if (rc < 0) {
-			message(download->messages, "Failed to write file: %d\n", rc);
+	while (len) {
+		ssize_t written = write(fd, data, len);
+		if (written <= 0) {
 			return -1;
 		}
+
+		data += written;
+		len -= written;
 	}
 
 	return 0;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath, int messages)
+/* The HTTP client ignores the result if this is the last part of the response, so also remember it */
+static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)
+{
+	struct download *download = user_data;
+
+	if (download->failed) {
+		return -1;
+	}
+
+	if (rsp->http_status_code != HTTP_200_OK) {
+		message(download->messages, "Got invalid HTTP status code %d\n", rsp->http_status_code);
+		download->failed = true;
+		return -1;
+	}
+
+	if (rsp->body_frag_start && write_all(download->fd, rsp->body_frag_start, rsp->body_frag_len)) {
+		message(download->messages, "Failed to write file: errno=%d\n", errno);
+		download->failed = true;
+		return -1;
+	}
+
+	download->complete = final_data == HTTP_DATA_FINAL;
+
+	return 0;
+}
+
+static int download_file(const char *url, const char *filepath, int messages)
 {
 	int rc = -1;
 	int fd = -1;
@@ -155,7 +186,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	/* Create file */
 
-	fd = open(filepath, O_CREAT | O_WRONLY, 0644);
+	fd = open(filepath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	if (fd < 0) {
 		message(messages, "Failed to create file '%s'\n", filepath);
 		goto finish;
@@ -191,7 +222,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 	req.host = hostname;
 	req.protocol = "HTTP/1.1";
 	req.response = response_cb;
-	req.recv_buf = response;
+	req.recv_buf = (uint8_t *)response;
 	req.recv_buf_len = OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE;
 
 	struct download download = {.fd = fd, .messages = messages};
@@ -202,12 +233,19 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 		goto finish;
 	}
 
+	if (download.failed || !download.complete) {
+		goto finish;
+	}
+
 	rc = 0;
 
 finish:
 
-	if (fd >= 0) {
-		close(fd);
+	/* This writes what is still in the buffers, so it can fail too */
+
+	if (fd >= 0 && close(fd) && !rc) {
+		message(messages, "Failed to write file: errno=%d\n", errno);
+		rc = -1;
 	}
 
 	if (sock >= 0) {
@@ -225,6 +263,44 @@ finish:
 	free(hostname);
 
 	free(response);
+
+	return rc;
+}
+
+int ocre_platform_download_file(const char *url, const char *filepath, int messages)
+{
+	int rc = -1;
+
+	if (pthread_mutex_trylock(&mutex)) {
+		message(messages, "Another download is still running\n");
+		return -1;
+	}
+
+	const char *name = strrchr(filepath, '/');
+	const size_t directory_len = name ? name + 1 - filepath : 0;
+
+	char *temporary = malloc(directory_len + sizeof(TEMPORARY_NAME));
+	if (!temporary) {
+		message(messages, "Failed to allocate memory for the path of the file\n");
+		goto finish;
+	}
+
+	memcpy(temporary, filepath, directory_len);
+	strcpy(temporary + directory_len, TEMPORARY_NAME);
+
+	/* The final name only exists after the download is complete */
+
+	rc = download_file(url, temporary, messages);
+	if (!rc && rename(temporary, filepath)) {
+		message(messages, "Failed to create file '%s'\n", filepath);
+		unlink(temporary);
+		rc = -1;
+	}
+
+	free(temporary);
+
+finish:
+	pthread_mutex_unlock(&mutex);
 
 	return rc;
 }

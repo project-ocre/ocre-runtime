@@ -27,3 +27,15 @@ ocre_add_unit_test(download
     LIBRARIES
         OcrePlatformDownload
 )
+
+ocre_add_unit_test(download_zephyr
+    SOURCES
+        download_zephyr.c
+        zephyr/fake_http.c
+        ../../../src/platform/zephyr/download.c
+)
+
+target_include_directories(test_download_zephyr PRIVATE
+    zephyr
+    ../../../src/platform/include
+)
