@@ -13,6 +13,7 @@ add_library(OcreClient)
 target_sources(OcreClient
     PRIVATE
     client.c
+    socket.c
 )
 
 target_include_directories(OcreClient
