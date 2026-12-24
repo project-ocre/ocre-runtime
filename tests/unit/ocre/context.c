@@ -307,6 +307,44 @@ static void test_remove_volume(void)
 	TEST_ASSERT_TRUE(tmp_exists("images"));
 }
 
+static void test_remove_image(void)
+{
+	static const char *const invalid[] = {"", ".", "..", "../images", "a/b", "missing"};
+
+	tmp_write("images/image.wasm", "abc", 3);
+	tmp_write("images/image", "abc", 3);
+	tmp_write("file", "abc", 3);
+
+	struct ocre_container *a = create_with_args("a", NULL);
+	struct ocre_container *b = create_with_args("b", NULL);
+	TEST_ASSERT_NOT_NULL(a);
+	TEST_ASSERT_NOT_NULL(b);
+
+	/* A similar name is another image */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "image"));
+	TEST_ASSERT_FALSE(tmp_exists("images/image"));
+
+	/* Not until no container uses it */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, a));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm"));
+	TEST_ASSERT_TRUE(tmp_exists("images/image.wasm"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, b));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "image.wasm"));
+	TEST_ASSERT_FALSE(tmp_exists("images/image.wasm"));
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, ocre_context_remove_image(context, invalid[i]), invalid[i]);
+	}
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_image(context, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_image(NULL, "image.wasm"));
+	TEST_ASSERT_TRUE(tmp_exists("file"));
+	TEST_ASSERT_TRUE(tmp_exists("images"));
+}
+
 static void test_create_with_bad_volume_directory(void)
 {
 	const char *mounts[] = {"vol:/a", NULL};
@@ -913,6 +951,7 @@ int main(void)
 	RUN_TEST(test_create_rejects_invalid_mounts);
 	RUN_TEST(test_create_with_volumes);
 	RUN_TEST(test_remove_volume);
+	RUN_TEST(test_remove_image);
 	RUN_TEST(test_create_with_bad_volume_directory);
 	RUN_TEST(test_create_same_id_fails);
 	RUN_TEST(test_create_same_id_keeps_files);

@@ -259,7 +259,7 @@ Removes an image from local storage.
 
 Usage: `ocre image rm IMAGE`
 
-Warning: This command does not check if the image is currently in use by containers.
+This is refused if a container uses the image, even if the container is not running, because it could not be started again. Remove the container first.
 
 ## Volume Management
 

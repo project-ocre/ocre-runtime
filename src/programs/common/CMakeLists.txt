@@ -33,6 +33,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/container.c
     ../../ocre/container_config.c
     ../../ocre/context.c
+    ../../ocre/image.c
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
     ../../ocre/util/container_directory.c

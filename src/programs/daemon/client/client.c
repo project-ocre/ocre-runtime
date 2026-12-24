@@ -343,7 +343,7 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	return rc;
 }
 
-int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+static int remove_by_name(const struct ocre_context *context, uint32_t command, const char *name)
 {
 	struct ocre_ipc_response response;
 
@@ -351,7 +351,7 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 		return -1;
 	}
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_REMOVE_VOLUME, .id = (char *)name};
+	const struct ocre_ipc_request request = {.command = command, .id = (char *)name};
 
 	if (call_with_fds(context, &request, NULL, 0, &response)) {
 		return -1;
@@ -362,6 +362,16 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 	ocre_ipc_response_clear(&response);
 
 	return ret;
+}
+
+int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+{
+	return remove_by_name(context, OCRE_IPC_REMOVE_VOLUME, name);
+}
+
+int ocre_context_remove_image(struct ocre_context *context, const char *name)
+{
+	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name);
 }
 
 int ocre_context_get_container_count(struct ocre_context *context)

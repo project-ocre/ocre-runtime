@@ -23,6 +23,7 @@
 #include "container.h"
 #include "container_config.h"
 #include "context.h"
+#include "image.h"
 #include "util/container_directory.h"
 #include "util/names.h"
 #include "util/string_array.h"
@@ -532,7 +533,20 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	return rc;
 }
 
-int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+static bool uses_volume(const struct container_node *node, const char *name)
+{
+	return ocre_util_volumes_contain(node->mounts, name);
+}
+
+static bool uses_image(const struct container_node *node, const char *name)
+{
+	return !strcmp(ocre_container_get_image(node->container), name);
+}
+
+/* Remove something that the containers use, but only if none of them uses it */
+static int remove_unused(struct ocre_context *context, const char *name,
+			 bool (*is_used)(const struct container_node *node, const char *name),
+			 int (*remove_it)(const char *workdir, const char *name))
 {
 	int ret = 0;
 	const struct container_node *node = NULL;
@@ -542,7 +556,7 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 		return -1;
 	}
 
-	/* No container can be created until the volume is removed */
+	/* No container can be created until it is removed */
 
 	int rc = pthread_mutex_lock(&context->mutex);
 	if (rc) {
@@ -552,15 +566,15 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 
 	LL_FOREACH(context->containers, node)
 	{
-		if (ocre_util_volumes_contain(node->mounts, name)) {
-			LOG_ERR("Volume '%s' is used by container '%s'", name, ocre_container_get_id(node->container));
+		if (is_used(node, name)) {
+			LOG_ERR("'%s' is used by container '%s'", name, ocre_container_get_id(node->container));
 			ret = 1;
 			break;
 		}
 	}
 
 	if (!ret) {
-		ret = ocre_util_volumes_remove(context->working_directory, name);
+		ret = remove_it(context->working_directory, name);
 	}
 
 	rc = pthread_mutex_unlock(&context->mutex);
@@ -570,6 +584,16 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 	}
 
 	return ret;
+}
+
+int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+{
+	return remove_unused(context, name, uses_volume, ocre_util_volumes_remove);
+}
+
+int ocre_context_remove_image(struct ocre_context *context, const char *name)
+{
+	return remove_unused(context, name, uses_image, ocre_image_remove);
 }
 
 int ocre_context_get_container_count(struct ocre_context *context)

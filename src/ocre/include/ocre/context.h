@@ -201,6 +201,20 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 int ocre_context_remove_volume(struct ocre_context *context, const char *name);
 
 /**
+ * @brief Remove an image
+ * @memberof ocre_context
+ *
+ * The image of a container is not removed, even if the container is not running, because it could not be started again.
+ * Remove the container first.
+ *
+ * @param context A pointer to the context with the image
+ * @param name The name of the image
+ *
+ * @return 0 on success, 1 if a container uses the image, negative on failure
+ */
+int ocre_context_remove_image(struct ocre_context *context, const char *name);
+
+/**
  * @brief Get the number of containers in the context
  * @memberof ocre_context
  *
