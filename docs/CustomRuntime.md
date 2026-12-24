@@ -17,7 +17,7 @@ It only works in your own application, on [Linux](EmbeddingOcre.md) or [Zephyr](
 
 ## The sample
 
-The sample in `src/samples/custom-runtime` is a complete runtime, in a little more than 200 lines. Its images are text files with one command per line:
+The sample in `src/samples/custom-runtime` is a complete runtime engine, in a little more than 200 lines. Its images are text files with one command per line:
 
 ```
 echo Hello from a script!
@@ -25,7 +25,7 @@ sleep 1
 exit 3
 ```
 
-- `script_runtime.c` is the runtime.
+- `script_runtime.c` is the runtime engine.
 - `main.c` registers it, and runs two containers. The first one ends by itself, and the second one is killed.
 
 It is part of the default build for [Linux](GetStartedLinux.md). Run it from the `build` directory:
@@ -45,7 +45,7 @@ forever.script: terminated by signal 9
 
 ## Register and select it
 
-A runtime is a `struct ocre_runtime_vtable`, from `<ocre/runtime/vtable.h>`. Give a list of them to `ocre_initialize()`, with `NULL` at the end. Then use the name when you create a container:
+A runtime engine is a `struct ocre_runtime_vtable`, from `<ocre/runtime/vtable.h>`. Give a list of them to `ocre_initialize()`, with `NULL` at the end. Then use the name when you create a container:
 
 ```c
 const struct ocre_runtime_vtable *const runtimes[] = {&ocre_sample_script_vtable, NULL};
@@ -59,16 +59,16 @@ struct ocre_container *container = ocre_context_create_container(
 ```
 
 - `wamr/wasip1` is always registered too, and it is the first one.
-- If the name of the runtime is `NULL`, Ocre always uses `wamr/wasip1`. It does not look at the image.
+- If the name of the runtime engine is `NULL`, Ocre always uses `wamr/wasip1`. It does not look at the image.
 - The array can be temporary, but each `struct ocre_runtime_vtable` must be valid until `ocre_deinitialize()` returns. Ocre keeps a pointer to it.
 
-If your Zephyr application has the `ocre` [command line](OcreCli.md), its `-r` option selects the runtime.
+If your Zephyr application has the `ocre` [command line](OcreCli.md), its `-r` option selects the runtime engine.
 
 ### Names
 
-The name can be any string. If two runtimes have the same name, `ocre_initialize()` fails. These are taken:
+The name can be any string. If two runtime engines have the same name, `ocre_initialize()` fails. These are taken:
 
-| Name | Runtime |
+| Name | Runtime engine |
 |------|---------|
 | `wamr/wasip1` | The built-in one |
 | `sample/script` | The sample |
@@ -77,9 +77,9 @@ Use the name of your engine or of your company as the first part, such as `mycom
 
 ## The image
 
-Ocre does not open the image. It only makes the path, which is `images/NAME` in the [working directory](StateInformation.md), and gives it to the runtime. So the format of the file is up to you.
+Ocre does not open the image. It only makes the path, which is `images/NAME` in the [working directory](StateInformation.md), and gives it to the runtime engine. So the format of the file is up to you.
 
-Ocre does not check if the file exists either. If the runtime cannot open it, `create()` must fail.
+Ocre does not check if the file exists either. If the runtime engine cannot open it, `create()` must fail.
 
 The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.`.
 
@@ -103,7 +103,7 @@ Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpaus
 
 ## Order of the calls
 
-1. `ocre_initialize()` calls `init()` once for each runtime. If one fails, it calls `deinit()` for the ones before it, and fails. It does not call `deinit()` for the one that failed, so `init()` must clean up after itself.
+1. `ocre_initialize()` calls `init()` once for each runtime engine. If one fails, it calls `deinit()` for the ones before it, and fails. It does not call `deinit()` for the one that failed, so `init()` must clean up after itself.
 2. `ocre_context_create_container()` calls `create()`. If it fails, no other function is called for this container.
 3. `ocre_container_start()` creates a thread, which calls `thread_execute()`. While it runs, the API can call `kill()`, `stop()`, `pause()` and `unpause()`.
 4. After `thread_execute()` returns, the container can be started again. Then `thread_execute()` is called again with the same pointer, in a new thread. There are never two at the same time for one container.
@@ -153,14 +153,14 @@ The file descriptors belong to the application. Ocre neither duplicates nor clos
 
 ### Capabilities
 
-Capabilities are strings, and Ocre gives all of them to the runtime. It only does something by itself for two:
+Capabilities are strings, and Ocre gives all of them to the runtime engine. It only does something by itself for two:
 
 - `filesystem`: it creates the directory for `workdir`.
 - `ocre:shared_heap`: it allocates the memory for `shared_heap`.
 
-On Zephyr, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime must do the rest: give the container access to the directory or to the memory, and to nothing else.
+On Zephyr, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime engine must do the rest: give the container access to the directory or to the memory, and to nothing else.
 
-You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
+You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime engine does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
 
 ### Mounts
 
@@ -170,7 +170,7 @@ If your containers cannot have mounts, let `create()` fail when there are any.
 
 ### Shared heap
 
-This is the same memory for all the containers in the context that have the `ocre:shared_heap` capability. The other ones can use it at the same time, also if they have another runtime. Ocre does not synchronize anything.
+This is the same memory for all the containers in the context that have the `ocre:shared_heap` capability. The other ones can use it at the same time, also if they have another runtime engine. Ocre does not synchronize anything.
 
 `shared_heap` is `NULL` if the container does not have this capability, or if the shared heap is not in the build. So check for `NULL` even if the capability is in the list.
 
@@ -218,7 +218,7 @@ The simplest solution is in the sample: a variable, protected by a mutex, tells 
 
 ### Stop
 
-`stop()` is for containers that can clean up before they end. It must also only ask, and return. Ocre does not wait for the container and does not kill it later. The application, or the runtime, has to do this if the container does not end.
+`stop()` is for containers that can clean up before they end. It must also only ask, and return. Ocre does not wait for the container and does not kill it later. The application, or the runtime engine, has to do this if the container does not end.
 
 If the container then ends by itself, the exit status is the one that it gives, as for any other end.
 

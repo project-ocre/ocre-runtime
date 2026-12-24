@@ -75,7 +75,7 @@ const struct ocre_runtime_vtable test_runtime_ok = {
 
 void test_ocre_initialize_vtable_init_ok(void)
 {
-	/* Initialize ocre with a good vtable should call init on the runtime */
+	/* Initialize ocre with a good vtable should call init on the runtime engine */
 
 	init_count = 0;
 	deinit_count = 0;
@@ -108,7 +108,7 @@ const struct ocre_runtime_vtable test_runtime_err = {
 
 void test_ocre_initialize_vtable_init_err(void)
 {
-	/* Initialize ocre with a good vtable should call init on the runtime but it fails */
+	/* Initialize ocre with a good vtable should call init on the runtime engine but it fails */
 
 	init_count = 0;
 
@@ -122,7 +122,7 @@ void test_ocre_initialize_vtable_init_err(void)
 
 void test_ocre_initialize_duplicate(void)
 {
-	/* Try to initialize ocre with two runtimes with the same name should fail */
+	/* Try to initialize ocre with two runtime engines with the same name should fail */
 
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){
 					     &test_runtime_ok,
@@ -139,7 +139,7 @@ const struct ocre_runtime_vtable dummy_runtime = {
 
 void test_ocre_initialize_init_called(void)
 {
-	/* Initialize ocre with two different runtimes should call init on both */
+	/* Initialize ocre with two different runtime engines should call init on both */
 
 	init_count = 0;
 	deinit_count = 0;
@@ -157,7 +157,7 @@ void test_ocre_initialize_init_called(void)
 	TEST_ASSERT_EQUAL_INT(2, deinit_count);
 }
 
-/* A runtime with containers that run until they are killed, and that can be paused */
+/* A runtime engine with containers that run until they are killed, and that can be paused */
 
 #define FAKE_EXIT_STATUS 3
 
@@ -371,7 +371,8 @@ static int fake_deinit(void)
 
 void test_ocre_initialize_vtable_init_err_no_deinit(void)
 {
-	/* Only the runtimes that were initialized should be deinitialized: not the one that fails or the ones after it
+	/* Only the runtime engines that were initialized should be deinitialized: not the one that fails or the ones
+	 * after it
 	 */
 
 	const struct ocre_runtime_vtable first = {

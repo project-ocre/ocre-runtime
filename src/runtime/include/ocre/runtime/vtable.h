@@ -61,7 +61,7 @@ struct ocre_runtime_vtable {
 	 * This function is called when a new runtime instance is created.
 	 *
 	 * This function will return an opaque pointer to the context of the runtime instance. It
-	 * can be anything managed internally by the runtime. It cannot be NULL, as it will indicate
+	 * can be anything managed internally by the runtime engine. It cannot be NULL, as it will indicate
 	 * error. This value is passed as a parameter to the other functions in this interface.
 	 *
 	 * @param img_path Absolute path to the image file
@@ -97,7 +97,7 @@ struct ocre_runtime_vtable {
 	int (*destroy)(void *runtime_context);
 
 	/**
-	 * @brief Thread execute function for the runtime.
+	 * @brief Thread execute function for the runtime engine.
 	 *
 	 * This function is called inside a thread when the container is started. It should execute
 	 * the container's main function, block and eventually return the exit status.

@@ -962,7 +962,7 @@ void test_daemon_in_the_same_directory(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 }
 
-/* WAMR cannot do these. They must fail, and the container must keep running. */
+/* The runtime engine cannot do these. They must fail, and the container must keep running. */
 void test_cli_not_supported_by_the_runtime(void)
 {
 	static const char *const commands[] = {"container stop id", "container pause id", "stop id", "pause id"};
@@ -974,7 +974,7 @@ void test_cli_not_supported_by_the_runtime(void)
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		snprintf(command, sizeof(command), OCRE_PATH " %s 2>&1", commands[i]);
 		TEST_ASSERT_NOT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), commands[i]);
-		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "its runtime does not support it"), output);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "its runtime engine does not support it"), output);
 
 		TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " container ps id", output, sizeof(output)));
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "id\tRUNNING\t" SLEEP_IMAGE "\n"), commands[i]);

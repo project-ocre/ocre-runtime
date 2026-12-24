@@ -152,7 +152,7 @@ The Ocre Core component is the main Ocre library. The public API is exposed thro
 
 `ocre_create_context()` creates a new context bound to a working directory (default: `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY`). Each working directory may only be used by one context at a time. The library ensures the `images/` and `containers/` subdirectories exist on creation.
 
-`ocre_deinitialize()` destroys all contexts and deinitializes all registered runtimes.
+`ocre_deinitialize()` destroys all contexts and deinitializes all registered runtime engines.
 
 #### Context
 
@@ -170,7 +170,7 @@ Whenever a context is destroyed, all running containers are killed, all containe
 
 #### Container
 
-An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux start one process for each container, and use the library there. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
+An Ocre container (`ocre_container`) runs an image on a runtime engine, isolated from the others. It is not a process of the operating system: each container is a thread of the application that uses the library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux start one process for each container, and use the library there. Containers are created with a reference to an image file (looked up under `<workdir>/images/`), a runtime engine name, an optional ID, optional arguments (`ocre_container_args`), and optional I/O file descriptors.
 
 `ocre_container_args` carries:
 
@@ -238,4 +238,4 @@ Refer to the [Ocre Shell](OcreCli.md) documentation for more details.
 
 The Ocre Runtime component defines the `ocre_runtime_vtable` interface (`<ocre/runtime/vtable.h>`), which is the plugin contract for custom runtime engines. The vtable includes function pointers for `init`, `deinit`, `create`, `destroy`, `thread_execute`, `stop`, `kill`, `pause`, and `unpause`.
 
-The built-in runtime is **WAMR/WASI-P1** (`wamr/wasip1`), which uses the WebAssembly Micro-Runtime to execute WASM modules compiled against the WASI Preview 1 ABI. Additional runtime engines can be registered at initialization time via `ocre_initialize()`. Check [Custom runtime engine](CustomRuntime.md) to write one.
+The built-in runtime engine is **WAMR/WASI-P1** (`wamr/wasip1`), which uses the WebAssembly Micro-Runtime to execute WASM modules compiled against the WASI Preview 1 ABI. Additional runtime engines can be registered at initialization time via `ocre_initialize()`. Check [Custom runtime engine](CustomRuntime.md) to write one.

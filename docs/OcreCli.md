@@ -62,7 +62,7 @@ Options:
 ```
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
-  -r RUNTIME               Specifies the runtime to use
+  -r RUNTIME               Specifies the runtime engine to use
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
@@ -102,7 +102,7 @@ Options:
 ```
   -d                       Creates a detached container
   -n CONTAINER_ID          Specifies a container ID
-  -r RUNTIME               Specifies the runtime to use
+  -r RUNTIME               Specifies the runtime engine to use
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container

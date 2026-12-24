@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Initialization, runtimes and contexts, as defined in <ocre/library.h> and <ocre/runtime/vtable.h> */
+/* Initialization, runtime engines and contexts, as defined in <ocre/library.h> and <ocre/runtime/vtable.h> */
 
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +15,7 @@
 
 #include "ocre_fixture.h"
 
-/* An additional runtime that counts the calls. The containers are not used. */
+/* An additional runtime engine that counts the calls. The containers are not used. */
 
 static int extra_init_count;
 static int extra_deinit_count;

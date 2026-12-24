@@ -39,7 +39,7 @@ static int usage(const char *argv0, const char *cmd)
 	fprintf(stderr, "\nOptions:\n");
 	fprintf(stderr, "  -d                       Creates a detached container\n");
 	fprintf(stderr, "  -n CONTAINER_ID          Specifies a container ID\n");
-	fprintf(stderr, "  -r RUNTIME               Specifies the runtime to use\n");
+	fprintf(stderr, "  -r RUNTIME               Specifies the runtime engine to use\n");
 	fprintf(stderr, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
 	fprintf(stderr, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
 	fprintf(stderr, "  -k CAPABILITY            Adds a capability to the container\n");
@@ -129,7 +129,7 @@ int ocre_shell_cmd_container_create_run(struct ocre_context *ctx, const char *ar
 			}
 			case 'r': {
 				if (runtime) {
-					fprintf(stderr, "Runtime can be set only once\n\n");
+					fprintf(stderr, "Runtime engine can be set only once\n\n");
 					usage(argv0, argv[0]);
 					goto cleanup;
 				}

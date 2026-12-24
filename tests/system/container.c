@@ -632,7 +632,7 @@ void test_ocre_container_trap(void)
 
 void test_ocre_container_not_executed(void)
 {
-	/* The runtime prepares the container after it is started, so the start succeeds */
+	/* The runtime engine prepares the container after it is started, so the start succeeds */
 
 	const struct ocre_container_args args = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
 

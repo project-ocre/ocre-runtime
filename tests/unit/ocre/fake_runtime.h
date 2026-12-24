@@ -18,7 +18,8 @@
 #define FAKE_STRING	256
 
 /**
- * A runtime that runs no code. Each container just waits until the test calls fake_exit(), or until it is killed.
+ * A runtime engine that runs no code. Each container just waits until the test calls fake_exit(), or until it is
+ * killed.
  *
  * It checks that Ocre calls it in the way that is described in <ocre/runtime/vtable.h>.
  */

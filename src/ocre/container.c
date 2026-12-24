@@ -289,7 +289,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	container->runtime = ocre_get_runtime(runtime);
 	if (!container->runtime) {
-		LOG_ERR("Invalid runtime '%s'", runtime);
+		LOG_ERR("Invalid runtime engine '%s'", runtime);
 		goto error_free;
 	}
 
@@ -323,7 +323,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	container->detached = detached;
 
-	LOG_INF("Created container '%s' with runtime '%s' (path '%s')", container->id, runtime, img_path);
+	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id, runtime, img_path);
 
 	return container;
 

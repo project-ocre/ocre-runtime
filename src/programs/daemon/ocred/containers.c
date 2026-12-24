@@ -65,8 +65,8 @@ static struct container *add_container(struct server *server, const char *id,
 		container->stdio[i] = -1;
 	}
 
-	/* The runtime needs to know the file descriptors now, but we only get the actual files on start. So, reserve
-	 * the file descriptor numbers.
+	/* The runtime engine needs to know the file descriptors now, but we only get the actual files on start. So,
+	 * reserve the file descriptor numbers.
 	 */
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {

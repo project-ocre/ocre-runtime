@@ -48,8 +48,8 @@ static bool killed_within(struct script *script, int seconds)
 	return killed;
 }
 
-/* If nobody reads from a pipe, this can block, and then the container cannot be killed. A real runtime needs a way to
- * interrupt it.
+/* If nobody reads from a pipe, this can block, and then the container cannot be killed. A real runtime engine needs a
+ * way to interrupt it.
  */
 static bool print(int fd, const char *text)
 {
