@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,8 @@
 #include <unistd.h>
 
 #include <unity.h>
+
+#include "capture.h"
 
 #include <ocre/ipc/transport.h>
 
@@ -550,6 +553,54 @@ static void test_call_invalid_answers(void)
 	}
 }
 
+static void *receive_and_close(void *arg)
+{
+	char c;
+	const int fd = *(const int *)arg;
+
+	/* There is still something to read, so the other end gets an error */
+
+	TEST_ASSERT_EQUAL_INT(1, read(fd, &c, 1));
+	close(fd);
+
+	return NULL;
+}
+
+/* The caller can have another way to get the result, so there is no message */
+static void test_exchange_disconnected(void)
+{
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "my-id"};
+
+	/* Before the request is sent, or after it */
+
+	for (int i = 0; i < 2; i++) {
+		int pair[2];
+		struct ocre_ipc_response response;
+		pthread_t thread;
+
+		TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+
+		if (i == 0) {
+			close(pair[1]);
+		} else {
+			TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, receive_and_close, &pair[1]));
+		}
+
+		capture_start();
+		int result = ocre_ipc_exchange(pair[0], &request, NULL, 0, -1, &response);
+		capture_stop();
+
+		if (i == 1) {
+			pthread_join(thread, NULL);
+		}
+
+		TEST_ASSERT_EQUAL_INT(1, result);
+		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+		ocre_ipc_response_clear(&response);
+		close(pair[0]);
+	}
+}
+
 static void test_call_cannot_be_sent(void)
 {
 	struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "my-id"};
@@ -593,6 +644,7 @@ int main(void)
 	RUN_TEST(test_call);
 	RUN_TEST(test_call_receives_an_error);
 	RUN_TEST(test_call_invalid_answers);
+	RUN_TEST(test_exchange_disconnected);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();
 }

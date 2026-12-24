@@ -167,6 +167,12 @@ ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, siz
 	return n;
 }
 
+/* The other end was closed. It depends on the caller if this is an error. */
+static bool is_disconnected(int error)
+{
+	return error == ECONNRESET || error == EPIPE;
+}
+
 static int receive_response(int socket, struct ocre_ipc_response *response)
 {
 	int ret = -1;
@@ -187,12 +193,16 @@ static int receive_response(int socket, struct ocre_ipc_response *response)
 			if (errno == EINTR) {
 				continue;
 			}
+			if (is_disconnected(errno)) {
+				ret = 1;
+				goto finish;
+			}
 			fprintf(stderr, "Failed to receive the response: %s\n", strerror(errno));
 			goto finish;
 		}
 
 		if (n == 0) {
-			fprintf(stderr, "The connection was closed before the response\n");
+			ret = 1;
 			goto finish;
 		}
 
@@ -277,6 +287,10 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const 
 	}
 
 	if (ocre_ipc_send(socket, frame, len, fds, fd_count)) {
+		if (is_disconnected(errno)) {
+			ret = 1;
+			goto finish;
+		}
 		fprintf(stderr, "Failed to send the request: %s\n", strerror(errno));
 		goto finish;
 	}
@@ -305,6 +319,10 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 	}
 
 	int rc = ocre_ipc_exchange(s, request, fds, fd_count, -1, response);
+	if (rc > 0) {
+		fprintf(stderr, "The connection was closed before the response\n");
+		rc = -1;
+	}
 
 	close(s);
 
