@@ -55,6 +55,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     ocre/test_context
     ocre/test_container
     ocre/test_util
+    ocre/test_container_config
     shell/test_shell
     platform/test_download
     platform/test_file_mmap
