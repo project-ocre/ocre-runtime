@@ -51,7 +51,7 @@ static int container_directory_exists(const struct ocre_context *context, const 
 
 	snprintf(path, size, "%s/containers/%s", working_directory, id);
 
-	int exists = ocre_lstat(path, &st) == 0;
+	int exists = ocre_platform_lstat(path, &st) == 0;
 
 	free(path);
 

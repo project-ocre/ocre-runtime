@@ -11,17 +11,17 @@
 #include <zephyr/multi_heap/shared_multi_heap.h>
 
 #ifdef CONFIG_SHARED_MULTI_HEAP
-void *user_malloc(size_t size)
+void *ocre_platform_malloc(size_t size)
 {
 	return shared_multi_heap_aligned_alloc(SMH_REG_ATTR_EXTERNAL, 32, size);
 }
 
-void user_free(void *ptr)
+void ocre_platform_free(void *ptr)
 {
 	shared_multi_heap_free(ptr);
 }
 
-void *user_realloc(void *ptr, size_t size)
+void *ocre_platform_realloc(void *ptr, size_t size)
 {
 	// TODO
 	return NULL;
@@ -33,7 +33,7 @@ void *user_realloc(void *ptr, size_t size)
 #warning CONFIG_SHARED_MULTI_HEAP is not defined. Using internal RAM
 #endif
 
-void *user_malloc(size_t size)
+void *ocre_platform_malloc(size_t size)
 {
 	/* Note that Zephyr does not use the C11 aligned_alloc(). The aligned_alloc
 	implementation here is just a wrapper around sys_heap_aligned_alloc which does not
@@ -42,12 +42,12 @@ void *user_malloc(size_t size)
 	return aligned_alloc(8, size);
 }
 
-void user_free(void *ptr)
+void ocre_platform_free(void *ptr)
 {
 	free(ptr);
 }
 
-void *user_realloc(void *ptr, size_t size)
+void *ocre_platform_realloc(void *ptr, size_t size)
 {
 	return realloc(ptr, size);
 }

@@ -46,7 +46,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 	return 0;
 }
 
-int ocre_download_file(const char *url, const char *filepath)
+int ocre_platform_download_file(const char *url, const char *filepath)
 {
 	int rc = -1;
 	int fd = -1;

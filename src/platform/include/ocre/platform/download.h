@@ -18,6 +18,6 @@
  *
  * @return 0 on success, negative on failure
  */
-int ocre_download_file(const char *url, const char *filepath);
+int ocre_platform_download_file(const char *url, const char *filepath);
 
 #endif /* OCRE_PLATFORM_DOWNLOAD_H */

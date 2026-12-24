@@ -124,7 +124,7 @@ static int download_interruptible(const char *url, FILE *file)
 	return rc;
 }
 
-int ocre_download_file(const char *url, const char *filepath)
+int ocre_platform_download_file(const char *url, const char *filepath)
 {
 	int ret = -1;
 	FILE *file = NULL;

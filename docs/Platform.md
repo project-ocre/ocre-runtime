@@ -28,8 +28,8 @@ For loading the container into the memory, each platform can provide its own imp
 
 The following functions must be available in the platform:
 
-- `void *ocre_load_file(const char *path, size_t *size)`: should make the contents of the file specified in `path` available in a linear memory. This is usually implemented as `mmap(2)` or `open(2)` then `malloc(3)` and `read(2)`
-- `int ocre_unload_file(void *buffer, size_t size)`: should release whatever was acquired by `ocre_load_file`. This is usually implemented as `munmap(2)` or `free(3)`
+- `void *ocre_platform_load_file(const char *path, size_t *size)`: should make the contents of the file specified in `path` available in a linear memory. This is usually implemented as `mmap(2)` or `open(2)` then `malloc(3)` and `read(2)`
+- `int ocre_platform_unload_file(void *buffer, size_t size)`: should release whatever was acquired by `ocre_platform_load_file`. This is usually implemented as `munmap(2)` or `free(3)`
 
 Check the files in `src/platform/posix/file_alloc_*.c` for reference implementations.
 
@@ -39,9 +39,9 @@ Ocre Runtime allows the "application memory" (container memory) to be allocated 
 
 The following functions must be available in the platform:
 
-- `void *user_malloc(size_t size)`: should allocate memory of the specified size. This is usually implemented as `malloc(3)`
-- `void user_free(void *p)`: should release the memory allocated by `user_malloc`. This is usually implemented as `free(3)`
-- `void *user_realloc(void *p, size_t size)`: should reallocate the memory allocated by `user_malloc`. This is usually implemented as `realloc(3)`
+- `void *ocre_platform_malloc(size_t size)`: should allocate memory of the specified size. This is usually implemented as `malloc(3)`
+- `void ocre_platform_free(void *p)`: should release the memory allocated by `ocre_platform_malloc`. This is usually implemented as `free(3)`
+- `void *ocre_platform_realloc(void *p, size_t size)`: should reallocate the memory allocated by `ocre_platform_malloc`. This is usually implemented as `realloc(3)`
 
 Check the files in `src/platform/*/memory.c` for reference implementations.
 

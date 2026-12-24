@@ -90,7 +90,7 @@ int cmd_image_pull(struct ocre_context *ctx, const char *argv0, int argc, char *
 
 	fprintf(stderr, "Pulling '%s' from '%s'\n", local_name, argv[1]);
 
-	ret = ocre_download_file(argv[1], image_path);
+	ret = ocre_platform_download_file(argv[1], image_path);
 	if (ret) {
 		fprintf(stderr, "Failed to download image '%s'\n", argv[1]);
 		goto finish;
