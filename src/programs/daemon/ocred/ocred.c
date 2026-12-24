@@ -30,7 +30,7 @@ static void terminate(int signum)
 {
 	(void)signum;
 
-	server_stop();
+	ocred_server_stop();
 }
 
 static int usage(const char *argv0)
@@ -195,14 +195,14 @@ int main(int argc, char *argv[])
 	leave_terminal();
 
 	if (log_file) {
-		if (log_file_open(log_file, &wait_mask)) {
+		if (ocred_log_file_open(log_file, &wait_mask)) {
 			return 1;
 		}
 
 		server.wait_mask = &wait_mask;
 	}
 
-	if (pid_file_acquire(pid_file)) {
+	if (ocred_pid_file_acquire(pid_file)) {
 		return 1;
 	}
 
@@ -213,7 +213,7 @@ int main(int argc, char *argv[])
 
 	/* Do this before touching the working directory, as it could be in use by another daemon */
 
-	if (server_listen(&server, socket_path)) {
+	if (ocred_server_listen(&server, socket_path)) {
 		goto finish_pipe;
 	}
 
@@ -228,26 +228,26 @@ int main(int argc, char *argv[])
 		goto finish_ocre;
 	}
 
-	log_file_start();
+	ocred_log_file_start();
 
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
 
-	server_run(&server);
+	ocred_server_run(&server);
 
 	fprintf(stderr, "Ocre daemon stopping\n");
 
-	if (containers_running(&server)) {
+	if (ocred_containers_running(&server)) {
 		/* It is not possible to free the resources in use by the containers. Leave it to the operating system.
 		 */
 
 		fprintf(stderr, "Some containers did not exit\n");
 		unlink(socket_path);
-		pid_file_release();
+		ocred_pid_file_release();
 		_exit(1);
 	}
 
 	while (server.containers) {
-		if (container_remove(&server, server.containers)) {
+		if (ocred_container_remove(&server, server.containers)) {
 			fprintf(stderr, "Failed to remove container\n");
 			break;
 		}
@@ -269,7 +269,7 @@ finish_pipe:
 	close(server.wake[1]);
 
 finish_pid_file:
-	pid_file_release();
+	ocred_pid_file_release();
 
 	return ret;
 }

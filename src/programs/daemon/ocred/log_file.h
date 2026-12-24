@@ -13,7 +13,7 @@
 /**
  * @brief Open the file that receives the messages of the daemon
  *
- * They still go to the standard error until log_file_start(), so the user can see why the daemon does not start.
+ * They still go to the standard error until ocred_log_file_start(), so the user can see why the daemon does not start.
  *
  * SIGHUP opens the file again, because it could have been renamed by a program that rotates logs. The signal is blocked
  * in the current thread, and in the ones that it creates, so it never interrupts the containers.
@@ -23,11 +23,11 @@
  *
  * @return 0 on success, negative on failure
  */
-int log_file_open(const char *path, sigset_t *wait_mask);
+int ocred_log_file_open(const char *path, sigset_t *wait_mask);
 
 /**
  * @brief From now on, write the messages of the daemon to the file, if there is one
  */
-void log_file_start(void);
+void ocred_log_file_start(void);
 
 #endif /* OCRED_LOG_FILE_H */

@@ -52,7 +52,7 @@ static int64_t now_ms(void)
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-void server_stop(void)
+void ocred_server_stop(void)
 {
 	int saved_errno = errno;
 
@@ -176,7 +176,7 @@ error:
 	return -1;
 }
 
-int server_listen(struct server *server, const char *path)
+int ocred_server_listen(struct server *server, const char *path)
 {
 	struct sockaddr_un address;
 
@@ -245,7 +245,7 @@ static void client_send(struct client *client)
 	client_close(client);
 }
 
-void server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response)
+void ocred_server_respond(struct server *server, struct client *client, const struct ocre_ipc_response *response)
 {
 	if (server->verbose || response->error) {
 		fprintf(stderr, "Response: command=%u error=%u (%s) result=%d\n", response->command, response->error,
@@ -271,12 +271,12 @@ void server_respond(struct server *server, struct client *client, const struct o
 	client_send(client);
 }
 
-void server_respond_result(struct server *server, struct client *client, uint32_t command, uint32_t error,
-			   int32_t result)
+void ocred_server_respond_result(struct server *server, struct client *client, uint32_t command, uint32_t error,
+				 int32_t result)
 {
 	const struct ocre_ipc_response response = {.command = command, .error = error, .result = result};
 
-	server_respond(server, client, &response);
+	ocred_server_respond(server, client, &response);
 }
 
 /* Each client that waits uses a file descriptor for as long as the container runs. Leave some for the containers, and
@@ -310,7 +310,7 @@ static void client_process(struct server *server, struct client *client)
 	/* There must be nothing after the request */
 
 	if (complete < 0 || client->rx_len > offset + len) {
-		server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		ocred_server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
 		return;
 	}
 
@@ -318,13 +318,13 @@ static void client_process(struct server *server, struct client *client)
 
 	enum ocre_ipc_error error = ocre_ipc_request_decode(client->rx + offset, len, &request);
 	if (error) {
-		server_respond_result(server, client, request.command, error, 0);
+		ocred_server_respond_result(server, client, request.command, error, 0);
 	} else if ((request.command == OCRE_IPC_CONTAINER_START || request.command == OCRE_IPC_CONTAINER_WAIT) &&
 		   too_many_waiting(server)) {
 		fprintf(stderr, "Too many clients are waiting for containers\n");
-		server_respond_result(server, client, request.command, OCRE_IPC_ERROR_FAILED, 0);
+		ocred_server_respond_result(server, client, request.command, OCRE_IPC_ERROR_FAILED, 0);
 	} else {
-		handle_request(server, client, &request);
+		ocred_handle_request(server, client, &request);
 	}
 
 	ocre_ipc_request_clear(&request);
@@ -345,7 +345,7 @@ static void client_receive(struct server *server, struct client *client)
 
 	if (n < 0 && errno == EPROTO) {
 		fprintf(stderr, "Got more than %d file descriptors\n", OCRE_IPC_STDIO_COUNT);
-		server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		ocred_server_respond_result(server, client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
 		return;
 	}
 
@@ -548,7 +548,7 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 		while (read(server->wake[0], buffer, sizeof(buffer)) > 0) {
 		}
 
-		containers_process_events(server);
+		ocred_containers_process_events(server);
 	}
 
 	if (pfds[1].revents) {
@@ -563,12 +563,12 @@ static void process_events(struct server *server, bool accepting, int64_t wakeup
 	}
 }
 
-void server_run(struct server *server)
+void ocred_server_run(struct server *server)
 {
 	stop_fd = server->wake[1];
 
 	while (!stop_requested) {
-		bool pending = containers_kill_pending(server);
+		bool pending = ocred_containers_kill_pending(server);
 
 		process_events(server, true, pending ? now_ms() + KILL_RETRY_MS : INT64_MAX);
 	}
@@ -577,12 +577,12 @@ void server_run(struct server *server)
 
 	int64_t deadline = now_ms() + SHUTDOWN_TIMEOUT_MS;
 
-	while (containers_running(server) && now_ms() < deadline) {
+	while (ocred_containers_running(server) && now_ms() < deadline) {
 		/* Every time, because clients that are already connected can still start containers */
 
-		containers_kill_all(server);
+		ocred_containers_kill_all(server);
 
-		bool pending = containers_kill_pending(server);
+		bool pending = ocred_containers_kill_pending(server);
 
 		process_events(server, false, pending ? now_ms() + KILL_RETRY_MS : deadline);
 	}

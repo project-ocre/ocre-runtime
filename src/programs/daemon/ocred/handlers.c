@@ -17,7 +17,7 @@
 static void handle_create_container(struct server *server, struct client *client,
 				    const struct ocre_ipc_request *request)
 {
-	const struct container *container = container_create(server, request);
+	const struct container *container = ocred_container_create(server, request);
 
 	const struct ocre_ipc_response response = {
 		.command = request->command,
@@ -25,7 +25,7 @@ static void handle_create_container(struct server *server, struct client *client
 		.string = container ? (char *)ocre_container_get_id(container->handle) : NULL,
 	};
 
-	server_respond(server, client, &response);
+	ocred_server_respond(server, client, &response);
 }
 
 static void handle_get_containers(struct server *server, struct client *client, const struct ocre_ipc_request *request)
@@ -37,7 +37,7 @@ static void handle_get_containers(struct server *server, struct client *client, 
 
 	char **ids = calloc(count + 1, sizeof(char *));
 	if (!ids) {
-		server_respond_result(server, client, request->command, OCRE_IPC_ERROR_NO_MEMORY, 0);
+		ocred_server_respond_result(server, client, request->command, OCRE_IPC_ERROR_NO_MEMORY, 0);
 		return;
 	}
 
@@ -57,7 +57,7 @@ static void handle_get_containers(struct server *server, struct client *client, 
 		.strings = ids,
 	};
 
-	server_respond(server, client, &response);
+	ocred_server_respond(server, client, &response);
 
 	free(ids);
 }
@@ -78,7 +78,7 @@ static void handle_get_working_directory(struct server *server, struct client *c
 		.string = path,
 	};
 
-	server_respond(server, client, &response);
+	ocred_server_respond(server, client, &response);
 
 	free(path);
 }
@@ -88,17 +88,17 @@ static void handle_start(struct server *server, struct client *client, struct co
 {
 	if (client->fd_count != OCRE_IPC_STDIO_COUNT) {
 		fprintf(stderr, "Expected %d file descriptors, but got %zu\n", OCRE_IPC_STDIO_COUNT, client->fd_count);
-		server_respond_result(server, client, request->command, OCRE_IPC_ERROR_MALFORMED, 0);
+		ocred_server_respond_result(server, client, request->command, OCRE_IPC_ERROR_MALFORMED, 0);
 		return;
 	}
 
-	int rc = container_start(server, container, client->fds, request->explicit_stdio);
+	int rc = ocred_container_start(server, container, client->fds, request->explicit_stdio);
 	if (rc) {
 		if (container->auto_remove && !container->running) {
-			container_remove(server, container);
+			ocred_container_remove(server, container);
 		}
 
-		server_respond_result(server, client, request->command, OCRE_IPC_OK, rc);
+		ocred_server_respond_result(server, client, request->command, OCRE_IPC_OK, rc);
 		return;
 	}
 
@@ -120,7 +120,8 @@ static void handle_wait(struct server *server, struct client *client, struct con
 	int exit_status = 0;
 	int rc = ocre_container_wait(container->handle, &exit_status);
 
-	server_respond_result(server, client, request->command, rc ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK, exit_status);
+	ocred_server_respond_result(server, client, request->command, rc ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK,
+				    exit_status);
 }
 
 static ocre_container_status_t get_status(const struct container *container)
@@ -147,7 +148,7 @@ static void handle_container_request(struct server *server, struct client *clien
 		case OCRE_IPC_GET_CONTAINER:
 			break;
 		case OCRE_IPC_REMOVE_CONTAINER:
-			result = container_remove(server, container);
+			result = ocred_container_remove(server, container);
 			break;
 		case OCRE_IPC_CONTAINER_START:
 			handle_start(server, client, container, request);
@@ -163,7 +164,7 @@ static void handle_container_request(struct server *server, struct client *clien
 				.command = request->command,
 				.string = (char *)ocre_container_get_image(container->handle),
 			};
-			server_respond(server, client, &response);
+			ocred_server_respond(server, client, &response);
 			return;
 		}
 		case OCRE_IPC_CONTAINER_IS_DETACHED:
@@ -182,14 +183,14 @@ static void handle_container_request(struct server *server, struct client *clien
 			result = ocre_container_kill(container->handle);
 			break;
 		default:
-			server_respond_result(server, client, request->command, OCRE_IPC_ERROR_COMMAND, 0);
+			ocred_server_respond_result(server, client, request->command, OCRE_IPC_ERROR_COMMAND, 0);
 			return;
 	}
 
-	server_respond_result(server, client, request->command, OCRE_IPC_OK, result);
+	ocred_server_respond_result(server, client, request->command, OCRE_IPC_OK, result);
 }
 
-void handle_request(struct server *server, struct client *client, const struct ocre_ipc_request *request)
+void ocred_handle_request(struct server *server, struct client *client, const struct ocre_ipc_request *request)
 {
 	if (server->verbose) {
 		fprintf(stderr, "Request: command=%u id=%s\n", request->command, request->id ? request->id : "(none)");
@@ -200,8 +201,8 @@ void handle_request(struct server *server, struct client *client, const struct o
 			handle_create_container(server, client, request);
 			return;
 		case OCRE_IPC_GET_CONTAINER_COUNT:
-			server_respond_result(server, client, request->command, OCRE_IPC_OK,
-					      ocre_context_get_container_count(server->context));
+			ocred_server_respond_result(server, client, request->command, OCRE_IPC_OK,
+						    ocre_context_get_container_count(server->context));
 			return;
 		case OCRE_IPC_GET_CONTAINERS:
 			handle_get_containers(server, client, request);
@@ -213,9 +214,9 @@ void handle_request(struct server *server, struct client *client, const struct o
 			break;
 	}
 
-	struct container *container = container_find(server, request->id);
+	struct container *container = ocred_container_find(server, request->id);
 	if (!container) {
-		server_respond_result(server, client, request->command, OCRE_IPC_ERROR_NOT_FOUND, 0);
+		ocred_server_respond_result(server, client, request->command, OCRE_IPC_ERROR_NOT_FOUND, 0);
 		return;
 	}
 
