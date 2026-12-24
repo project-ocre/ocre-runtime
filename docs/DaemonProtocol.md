@@ -78,7 +78,7 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | Parameter    | Type                   | Description                                        |
 | ------------ | ---------------------- | -------------------------------------------------- |
 | image        | string or nil          | Name of the image. It fails if it is nil           |
-| runtime      | string or nil          | Name of the runtime, or nil for the default        |
+| runtime      | string or nil          | Name of the runtime engine, or nil for the default |
 | detached     | bool                   | The start command does not wait for the exit       |
 | auto_remove  | bool                   | Remove the container when it exits, or if it fails to start |
 | restart      | string or nil          | Restart policy, as in the `--restart` option. Nil is the same as `no` |

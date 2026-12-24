@@ -60,7 +60,9 @@
 /** The exit code of a container that could not be executed. Same value as in the POSIX shell and posix_spawn(). */
 #define OCRE_EXIT_CODE_NOT_EXECUTED   127
 
-/** Make an exit status from an exit code and a signal. The signal is zero if it ended by itself. For the runtimes. */
+/** Make an exit status from an exit code and a signal. The signal is zero if it ended by itself. For the runtime
+ * engines.
+ */
 #define OCRE_W_EXITCODE(code, signal) ((((code) & 0xff) << 8) | ((signal) & 0x7f))
 
 /** @} */

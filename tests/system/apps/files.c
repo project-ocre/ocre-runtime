@@ -7,13 +7,13 @@
 
 /*
  * Container used by the file tests of container.c. It calls WASI directly, without the C library, so it stays small
- * and each call reaches the runtime as it is written here.
+ * and each call reaches the runtime engine as it is written here.
  *
  * Without arguments, it uses the directory mounted at /data, and the root directory if it has the filesystem
  * capability. The exit code has a bit set for each step that failed (see enum step).
  *
  * With one argument, it creates ready.txt in its root directory, waits until the test writes "go" in go.txt there, and
- * then creates late.txt. It reads the content because some versions of the runtime open files that do not exist.
+ * then creates late.txt. It reads the content because some versions of the runtime engine open files that do not exist.
  * It gives up waiting after a few seconds, which can only happen if another container changed what its root
  * directory is.
  */

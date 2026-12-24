@@ -104,7 +104,7 @@ Now that we have a build working, and we can successfully build Ocre Runtime lib
 int main() {
   int rc = ocre_initialize(NULL);
 	if (rc) {
-		fprintf(stderr, "Failed to initialize runtimes\n");
+		fprintf(stderr, "Failed to initialize the runtime engines\n");
 		return 1;
 	}
 

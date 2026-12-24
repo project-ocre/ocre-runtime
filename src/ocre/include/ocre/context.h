@@ -129,13 +129,13 @@ struct ocre_container_args {
  * @brief Creates a new container within the given context
  * @memberof ocre_context
  *
- * Creates a new container within the given context. The container will be created using the specified image, runtime,
- * container ID, and arguments. If the container is detached, it will be run in the background.
+ * Creates a new container within the given context. The container will be created using the specified image, runtime
+ * engine, container ID, and arguments. If the container is detached, it will be run in the background.
  *
  * @param context A pointer to the context in which to create the container
  * @param image The name of the image to use for the container
  * @param runtime The name of the runtime engine to use for the container. Can be NULL, in which case Ocre will attempt
- * to autoatically determine the best runtime for the image.
+ * to automatically determine the best runtime engine for the image.
  * @param container_id The ID to assign to the container. Can be NULL, in which case a random ID will be generated
  * @param detached Whether the container should be detached (run in the background) or not
  * @param auto_remove Whether the container should be removed when it exits, or if it fails to start. With this, the

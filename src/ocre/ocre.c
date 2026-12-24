@@ -28,7 +28,7 @@
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
 
-/* List of runtimes */
+/* List of runtime engines */
 
 struct runtime_node {
 	const struct ocre_runtime_vtable *runtime;
@@ -391,11 +391,11 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 	runtimes = NULL;
 	contexts = NULL;
 
-	/* Add WAMR runtime to the list */
+	/* Add the built-in runtime engine to the list */
 
 	struct runtime_node *wamr = malloc(sizeof(struct runtime_node));
 	if (!wamr) {
-		LOG_ERR("Failed to allocate memory for WAMR node");
+		LOG_ERR("Failed to allocate memory for the runtime engine");
 		return -1;
 	}
 
@@ -404,7 +404,7 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 
 	LL_APPEND(runtimes, wamr);
 
-	/* Add extra runtimes */
+	/* Add extra runtime engines */
 
 	if (vtable) {
 		for (int i = 0; vtable[i] != NULL; i++) {
@@ -419,7 +419,7 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 
 			struct runtime_node *add = malloc(sizeof(struct runtime_node));
 			if (!add) {
-				LOG_ERR("Failed to allocate memory for runtime node");
+				LOG_ERR("Failed to allocate memory for the runtime engine");
 				goto error;
 			}
 
@@ -432,7 +432,7 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 		}
 	}
 
-	/* Initialize all runtimes in the list */
+	/* Initialize all runtime engines in the list */
 
 	struct runtime_node *elt, *tmp;
 
@@ -494,7 +494,7 @@ void ocre_deinitialize(void)
 		}
 	}
 
-	/* Deinitialize all runtimes */
+	/* Deinitialize all runtime engines */
 
 	LL_FOREACH_SAFE(runtimes, r_elt, r_tmp)
 	{

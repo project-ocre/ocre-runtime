@@ -521,7 +521,7 @@ void test_cli_wait(void)
 
 void test_start_not_executed(void)
 {
-	/* It is accepted, and then it exits because the runtime cannot instantiate it */
+	/* It is accepted, and then it exits because the runtime engine cannot instantiate it */
 
 	const struct ocre_container_args args = {
 		.mounts = (const char *[]){"/does/not/exist:/does/not/exist", NULL},
@@ -748,7 +748,7 @@ void test_no_leaked_fds(void)
 }
 
 #ifndef OCRE_TEST_SANITIZER
-/* It is about 0.3 MB, and more than 8 MB if the runtime uses the whole stack of the main thread */
+/* It is about 0.3 MB, and more than 8 MB if the runtime engine uses the whole stack of the main thread */
 void test_memory_without_containers(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
@@ -1006,7 +1006,7 @@ void test_cli_socket_option(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " -H /does/not/exist ps", output, sizeof(output)));
 }
 
-/* WAMR cannot do these. They must fail, and the container must keep running. */
+/* The runtime engine cannot do these. They must fail, and the container must keep running. */
 void test_cli_not_supported_by_the_runtime(void)
 {
 	static const char *const commands[] = {"container stop id", "container pause id", "stop id", "pause id",

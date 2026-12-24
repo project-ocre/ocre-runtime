@@ -75,7 +75,7 @@ static void test_load_large_file(void)
 	check_load(5 * 1024 * 1024 + 3);
 }
 
-/* The runtime changes the image in memory while it loads it */
+/* The runtime engine changes the image in memory while it loads it */
 static void test_load_file_is_a_private_copy(void)
 {
 	size_t size;

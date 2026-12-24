@@ -153,7 +153,7 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_TRUE(ocre_container_is_detached(container));
 
-	/* The caller can reuse its strings after this. The runtime keeps using what it got. */
+	/* The caller can reuse its strings after this. The runtime engine keeps using what it got. */
 
 	memset(arg, 'x', strlen(arg));
 	memset(env, 'x', strlen(env));
@@ -742,7 +742,7 @@ static void test_remove_loaded_container(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/b"));
 }
 
-/* Create a container with the ocre:shared_heap capability, and return the memory that the runtime gets */
+/* Create a container with the ocre:shared_heap capability, and return the memory that the runtime engine gets */
 static void *create_with_shared_heap(struct ocre_context *in)
 {
 	const char *capabilities[] = {"ocre:shared_heap", NULL};

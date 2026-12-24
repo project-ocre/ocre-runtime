@@ -23,10 +23,12 @@
 /** The working directory of this context is the temporary directory */
 extern struct ocre_context *context;
 
-/** @brief Reset the fake runtime, create a temporary directory, and initialize Ocre with the minimal fake runtime */
+/** @brief Reset the fake runtime engine, create a temporary directory, and initialize Ocre with the minimal fake
+ * runtime engine
+ */
 void ocre_fixture_set_up(void);
 
-/** @brief Deinitialize Ocre and check that it used the runtime correctly */
+/** @brief Deinitialize Ocre and check that it used the runtime engine correctly */
 void ocre_fixture_tear_down(void);
 
 /** @brief Create a detached container without arguments */

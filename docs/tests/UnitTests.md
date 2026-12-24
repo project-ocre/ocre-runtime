@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Unit tests
 
-Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need WAMR or any image, so they are quick to build and run.
+Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
 Currently, these only run on Linux. They are always built with the address and undefined behavior sanitizers.
 
@@ -39,7 +39,7 @@ If a test fails, its output is printed and the command fails. The logs are in th
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, and the PID file | |
 | `tests/unit/common` | Helpers for the tests | |
 
-The fake runtime is in `tests/unit/ocre/fake_runtime.c`. It runs no code: a container just waits until the test tells it to exit. It also checks that Ocre calls the runtime in the order described in `ocre/runtime/vtable.h`.
+The fake runtime engine is in `tests/unit/ocre/fake_runtime.c`. It runs no code: a container just waits until the test tells it to exit. It also checks that Ocre calls the runtime engine in the order described in `ocre/runtime/vtable.h`.
 
 ### Adding a test
 

@@ -50,7 +50,7 @@ struct ocre_context {
 
 int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 {
-	/* The runtimes are where the containers run */
+	/* The runtime engines are where the containers run */
 
 	(void)vtable;
 
@@ -516,7 +516,8 @@ static int control(const struct ocre_container *container, uint32_t command, con
 	/* The details are in the log of whoever runs the container */
 
 	if (rc && container) {
-		fprintf(stderr, "Failed to %s container '%s'. It is not running, or its runtime does not support it.\n",
+		fprintf(stderr,
+			"Failed to %s container '%s'. It is not running, or its runtime engine does not support it.\n",
 			operation, container->id);
 	}
 

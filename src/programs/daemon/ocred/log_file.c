@@ -67,7 +67,7 @@ int ocred_log_file_open(const char *path, sigset_t *wait_mask)
 		return -1;
 	}
 
-	/* The runtime also writes to the standard output. Keep the messages in order. */
+	/* The runtime engine also writes to the standard output. Keep the messages in order. */
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 

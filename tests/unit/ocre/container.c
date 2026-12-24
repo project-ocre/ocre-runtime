@@ -80,7 +80,7 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, threads, "Threads were leaked");
 }
 
-/* Create a detached container on the runtime that does not support stop, pause and unpause */
+/* Create a detached container on the runtime engine that does not support stop, pause and unpause */
 static struct ocre_container *start_minimal_container(void)
 {
 	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "fake/minimal", "c",
@@ -124,7 +124,7 @@ static void test_start_detached(void)
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 }
 
-/* The runtime uses all of the stack, so the default of the system would be a waste */
+/* The runtime engine uses all of the stack, so the default of the system would be a waste */
 static void test_start_limits_the_stack(void)
 {
 	struct ocre_container *container = start_container("c");
@@ -670,7 +670,7 @@ static void assert_only_start_is_allowed(struct ocre_container *container, ocre_
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
 
-	/* The runtime should not even be called */
+	/* The runtime engine should not even be called */
 
 	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed + f->paused + f->unpaused);
 	TEST_ASSERT_EQUAL_INT(status, ocre_container_get_status(container));

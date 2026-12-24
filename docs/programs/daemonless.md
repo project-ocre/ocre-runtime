@@ -50,7 +50,7 @@ When a container starts, `ocre` forks a process that runs only this container. I
 
 While the container runs, its process listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there is no process, and `ocre` finds everything in the files of the container.
 
-`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container, not on the process. Currently, WAMR can only kill a container. The others fail, and the container keeps running.
+`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container, not on the process. Currently, the runtime engine can only kill a container. The others fail, and the container keeps running.
 
 A signal acts on the process instead:
 
