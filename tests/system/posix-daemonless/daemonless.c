@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -151,8 +152,8 @@ static int connect_control(const char *id)
 	return s;
 }
 
-/* Get the PID of the process that runs the container */
-static pid_t get_process(const char *id)
+/* Get the PID of the supervisor of the container, which owns the control socket */
+static pid_t get_supervisor(const char *id)
 {
 	struct ucred peer;
 	socklen_t len = sizeof(peer);
@@ -163,6 +164,61 @@ static pid_t get_process(const char *id)
 	close(s);
 
 	return peer.pid;
+}
+
+/* A zombie is not alive */
+static bool is_alive(pid_t pid)
+{
+	char path[64];
+	char state = 'Z';
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return false;
+	}
+
+	TEST_ASSERT_EQUAL_INT(1, fscanf(f, "%*d (%*[^)]) %c", &state));
+	fclose(f);
+
+	return state != 'Z';
+}
+
+/* Get the PID of the process that runs the container. It is the only child of the supervisor. */
+static pid_t get_process(const char *id)
+{
+	char path[64];
+	struct dirent *entry;
+	pid_t process = -1;
+	const pid_t supervisor = get_supervisor(id);
+
+	DIR *dir = opendir("/proc");
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while (process < 0 && (entry = readdir(dir))) {
+		int pid, parent;
+		char state;
+
+		snprintf(path, sizeof(path), "/proc/%.16s/stat", entry->d_name);
+
+		FILE *f = atoi(entry->d_name) > 0 ? fopen(path, "r") : NULL;
+		if (!f) {
+			continue;
+		}
+
+		if (fscanf(f, "%d (%*[^)]) %c %d", &pid, &state, &parent) == 3 && parent == supervisor &&
+		    state != 'Z') {
+			process = pid;
+		}
+
+		fclose(f);
+	}
+
+	closedir(dir);
+	TEST_ASSERT_GREATER_THAN_INT(1, process);
+
+	return process;
 }
 
 static struct ocre_container *create(const char *image, const char *id, bool detached,
@@ -458,17 +514,54 @@ void test_memory_of_the_process(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
 	int memory = anonymous_memory_kb(get_process("id"));
+	int supervisor_memory = anonymous_memory_kb(get_supervisor("id"));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
 	TEST_ASSERT_LESS_THAN_INT(4 * 1024, memory);
+	TEST_ASSERT_LESS_THAN_INT(1024, supervisor_memory);
 }
 #endif
 
 /* Failures */
 
-void test_process_killed(void)
+/* The process of the container crashes, for example because of an error in the runtime engine */
+void test_process_crashed(void)
+{
+	char output[1024];
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGABRT));
+
+	/* It is known how it ended */
+
+	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("134\n", output);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+}
+
+/* The container can be killed even if its process does not react */
+void test_process_hangs(void)
+{
+	char output[1024];
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGSTOP));
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("137\n", output);
+}
+
+void test_supervisor_killed(void)
 {
 	int status;
 	struct stat st;
@@ -476,11 +569,18 @@ void test_process_killed(void)
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGKILL));
+	pid_t process = get_process("id");
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGKILL));
 
-	/* It is not running, even if nobody could say so */
+	/* It is not running, even if nobody could say so. There can be a zombie, if nobody collects it. */
 
 	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+
+	for (int i = 0; i < POLL_COUNT && is_alive(process); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_FALSE(is_alive(process));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
 	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
 	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
@@ -497,20 +597,20 @@ void test_process_killed(void)
 }
 
 /* Who is already waiting also gets the result */
-void test_process_killed_while_waiting(void)
+void test_supervisor_killed_while_waiting(void)
 {
 	char output[1024];
 
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	pid_t process = get_process("id");
+	pid_t supervisor = get_supervisor("id");
 	pid_t killer = fork();
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, killer);
 
 	if (!killer) {
 		sleep(1);
-		_exit(kill(process, SIGKILL) ? 1 : 0);
+		_exit(kill(supervisor, SIGKILL) ? 1 : 0);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
@@ -547,7 +647,7 @@ void test_command_killed_while_starting(void)
 
 		/* This is much faster than waiting for the container to notice that it was killed */
 
-		TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGKILL));
+		TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGKILL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	}
@@ -705,7 +805,7 @@ void test_detached_survives_interrupt(void)
 }
 
 /* For example, when the system shuts down. It must not be the same as if the process was killed. */
-void test_terminate_process(void)
+void test_terminate_supervisor(void)
 {
 	char status[16];
 	struct stat st;
@@ -713,7 +813,7 @@ void test_terminate_process(void)
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGTERM));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
 	read_file(WORKDIR "/containers/id/status", status, sizeof(status));
@@ -786,7 +886,7 @@ void test_silent_and_invalid_clients(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	silent = connect_control("id");
-	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGTERM));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 	close(silent);
 }
@@ -1301,7 +1401,7 @@ void test_auto_remove_failures(void)
 
 	struct ocre_container *container = create_auto_remove(SLEEP_IMAGE);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGTERM));
 	TEST_ASSERT_TRUE(wait_until_removed());
 
 	/* It does not start */
@@ -1321,7 +1421,7 @@ void test_auto_remove_failures(void)
 
 	/* If its process is killed, it is removed by the next command */
 
-	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGKILL));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGKILL));
 	TEST_ASSERT_TRUE(wait_until_removed());
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -1361,8 +1461,10 @@ int main(void)
 #ifndef OCRE_TEST_SANITIZER
 	RUN_TEST(test_memory_of_the_process);
 #endif
-	RUN_TEST(test_process_killed);
-	RUN_TEST(test_process_killed_while_waiting);
+	RUN_TEST(test_process_crashed);
+	RUN_TEST(test_process_hangs);
+	RUN_TEST(test_supervisor_killed);
+	RUN_TEST(test_supervisor_killed_while_waiting);
 	RUN_TEST(test_command_killed_while_starting);
 	RUN_TEST(test_start_fails);
 	RUN_TEST(test_invalid_configuration);
@@ -1373,7 +1475,7 @@ int main(void)
 	RUN_TEST(test_kill_foreground_command);
 	RUN_TEST(test_foreground_ignores_hang_up);
 	RUN_TEST(test_detached_survives_interrupt);
-	RUN_TEST(test_terminate_process);
+	RUN_TEST(test_terminate_supervisor);
 	RUN_TEST(test_control_socket);
 	RUN_TEST(test_silent_and_invalid_clients);
 	RUN_TEST(test_concurrent_create);

@@ -15,8 +15,8 @@
 #include <ocre/ipc/protocol.h>
 
 /*
- * Serves the requests for the containers of a working directory. If the container has a process, it gets the request.
- * If not, the container is not running, and all that there is to know about it is in its directory.
+ * Serves the requests for the containers of a working directory. If the container has a supervisor, it gets the
+ * request. If not, the container is not running, and all that there is to know about it is in its directory.
  *
  * Any number of processes can use the same directory at the same time.
  */
@@ -53,19 +53,14 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		    int client, struct ocre_ipc_response *response);
 
 /**
- * @brief Kill a container because the daemon is stopping, and not because the user wants it. It does not start again.
+ * @brief End the supervisor of a container, and the container with it, because the daemon is stopping
  *
- * If the container is still starting, it cannot be killed yet.
+ * It is still known if the user wants the container to be running.
  *
- * @return True if there is still a process for the container. Try again until there is none.
+ * @param force Do not let the supervisor save the exit status. Only if it does not end otherwise.
+ *
+ * @return True if there was still a supervisor. Try again until there is none.
  */
-bool ocre_local_shut_down(struct local *local, const char *id);
-
-/**
- * @brief Get the process of a container
- *
- * @return The PID, or negative if there is none
- */
-pid_t ocre_local_get_process(struct local *local, const char *id);
+bool ocre_local_shut_down(struct local *local, const char *id, bool force);
 
 #endif /* OCRE_LOCAL_H */

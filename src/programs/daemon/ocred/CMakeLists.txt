@@ -8,6 +8,7 @@ cmake_minimum_required(VERSION 3.20.0)
 add_executable(ocred
     ocred.c
     helper.c
+    log_file.c
     pid_file.c
 )
 

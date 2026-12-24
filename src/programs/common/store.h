@@ -16,15 +16,12 @@
 /*
  * What is kept on the disk for each container, in <workdir>/containers/<id>:
  *
- *   config    The settings of the container. It is locked by the process of the container for as long as it exists, so
- *             this is also how to know if there is one. Without this file, it is not a container.
- *   status    Exit status of the last run, in the format of ocre_container_wait(), or -1 if it did not end properly.
- *             Missing if it was never started.
+ *   config    The settings of the container. It is locked by the supervisor of the container for as long as it exists,
+ * so this is also how to know if there is one. Without this file, it is not a container. status    Exit status of the
+ * last run, in the format of ocre_container_wait(), or -1 if it did not end properly. Missing if it was never started.
  *   ctl       Control socket of the process of the container
  *   log       Output of a detached container, since it was last started
- *   restart   Name of the supervisor that starts the container again when it exits. Only if the container has a restart
- *             policy, and the user wants it to be running. Empty if there is no supervisor, because the daemon was
- *             stopped.
+ *   restart   Only if the container has a restart policy, and the user wants it to be running. It is empty.
  *   rootfs/   Root filesystem of the container. Only with the "filesystem" capability.
  */
 
@@ -93,30 +90,9 @@ int ocre_store_read_status(const struct store_entry *entry, int *exit_status);
 void ocre_store_clear_status(const struct store_entry *entry);
 
 /**
- * @brief Wait until there is no process for the container. The lock is then shared, and released by ocre_store_close().
- *
- * @return 0 on success, negative if the container was removed
+ * @brief Remember if the user wants the container to be running, with its restart policy
  */
-int ocre_store_wait(const struct store_entry *entry);
-
-/**
- * @brief Set the supervisor that is in charge of the container
- *
- * @param name The name of the supervisor. Can be empty.
- */
-int ocre_store_set_supervisor(const struct store_entry *entry, const char *name);
-
-/**
- * @brief Check if this supervisor is in charge of the container
- */
-bool ocre_store_is_supervisor(const struct store_entry *entry, const char *name);
-
-/**
- * @brief The container should not start again
- *
- * @return 0 on success, negative if nobody was going to start it
- */
-int ocre_store_clear_supervisor(const struct store_entry *entry);
+void ocre_store_set_restart(const struct store_entry *entry, bool restart);
 
 /**
  * @brief Remove a container and all its files. The caller must have the exclusive lock.

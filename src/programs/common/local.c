@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,8 +28,6 @@
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
-#include "../daemon/ocred/server.h"
-
 #include "local.h"
 #include "process.h"
 #include "restart.h"
@@ -151,7 +150,17 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 {
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	const char *id = request->id ? request->id : random_id;
-	const struct ocre_container_config config = ocred_get_config(request);
+	const struct ocre_container_config config = {
+		.image = request->image,
+		.runtime = request->runtime,
+		.detached = request->detached,
+		.auto_remove = request->auto_remove,
+		.restart = request->restart,
+		.argv = request->argv,
+		.envp = request->envp,
+		.capabilities = request->capabilities,
+		.mounts = request->mounts,
+	};
 
 	response->error = OCRE_IPC_ERROR_FAILED;
 
@@ -203,22 +212,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 	free(dir);
 }
 
-/* Check if the container is still running. If not, its process is about to end. */
-static bool is_running(int s, char *id)
-{
-	struct ocre_ipc_response response;
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_GET_STATUS, .id = id};
-
-	bool running =
-		!ocre_ipc_exchange(s, &request, NULL, 0, -1, &response) && !response.error &&
-		(response.result == OCRE_CONTAINER_STATUS_RUNNING || response.result == OCRE_CONTAINER_STATUS_PAUSED);
-
-	ocre_ipc_response_clear(&response);
-
-	return running;
-}
-
-static int connect_process(const struct store_entry *entry)
+static int connect_supervisor(const struct store_entry *entry)
 {
 	char control[64];
 
@@ -251,12 +245,10 @@ static bool remove_abandoned(const struct local *local, const char *id, const st
 	return removed;
 }
 
-/* Either connect to the process of a container, or make sure that there is none, by getting the lock */
+/* Either connect to the supervisor of a container, or make sure that there is none, by getting the lock */
 static enum ocre_ipc_error find(const struct local *local, const struct ocre_ipc_request *request, bool keep_abandoned,
 				struct store_entry *entry, int *s)
 {
-	/* The process of a container never gets these */
-
 	const bool exclusive =
 		request->command == OCRE_IPC_CONTAINER_START || request->command == OCRE_IPC_REMOVE_CONTAINER;
 
@@ -276,24 +268,14 @@ static enum ocre_ipc_error find(const struct local *local, const struct ocre_ipc
 			return OCRE_IPC_OK;
 		}
 
-		*s = connect_process(entry);
-		if (*s >= 0 && !exclusive) {
+		*s = connect_supervisor(entry);
+		if (*s >= 0) {
 			return OCRE_IPC_OK;
 		}
 
+		/* It is starting or ending, or somebody else is reading the files */
+
 		ocre_store_close(entry);
-
-		if (*s >= 0) {
-			bool running = is_running(*s, request->id);
-
-			close(*s);
-
-			if (running) {
-				fprintf(stderr, "Container '%s' is running\n", request->id);
-				return OCRE_IPC_ERROR_FAILED;
-			}
-		}
-
 		usleep(RETRY_INTERVAL_US);
 	}
 
@@ -348,7 +330,7 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	response->strings = ids;
 }
 
-/* Start the process of a container, and send the request to it */
+/* Start the supervisor of a container, and send the request to it */
 static int start(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
 		 const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
 {
@@ -361,14 +343,14 @@ static int start(const struct local *local, struct store_entry *entry, const str
 		return -1;
 	}
 
-	pid_t pid = ocre_process_start(local->workdir, request->id, entry, pair[1]);
+	int rc = ocre_supervisor_start(local->workdir, request->id, entry, pair[1]);
 
-	/* Now only the process has the lock, and the other end of the socket */
+	/* Now only the supervisor has the lock, and the other end of the socket */
 
 	ocre_store_close(entry);
 	close(pair[1]);
 
-	if (pid > 0 && read(pair[0], &ready, 1) == 1) {
+	if (!rc && read(pair[0], &ready, 1) == 1) {
 		ret = ocre_ipc_exchange(pair[0], request, fds, fd_count, client, response);
 	} else {
 		fprintf(stderr, "Failed to start container '%s'\n", request->id);
@@ -378,103 +360,6 @@ static int start(const struct local *local, struct store_entry *entry, const str
 	close(pair[0]);
 
 	return ret;
-}
-
-/* Who is in charge of a container that starts again when it exits */
-struct supervised {
-	const struct local *local;
-	char *id;
-	char name[SUPERVISOR_NAME_SIZE];
-};
-
-/* This is called by the supervisor */
-static int start_again(void *arg)
-{
-	struct store_entry entry;
-	struct ocre_ipc_response response = {0};
-	const struct supervised *supervised = arg;
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = supervised->id};
-
-	/* It is detached, so these are not used */
-
-	const int fds[OCRE_IPC_STDIO_COUNT] = {STDIN_FILENO, STDIN_FILENO, STDIN_FILENO};
-
-	if (ocre_store_open(supervised->local->containers_dir, supervised->id, &entry)) {
-		return 1;
-	}
-
-	/* Others can have the lock for a moment, only to read something */
-
-	while (ocre_store_lock(&entry, true)) {
-		if (!ocre_store_is_supervisor(&entry, supervised->name)) {
-			ocre_store_close(&entry);
-			return 1;
-		}
-
-		usleep(RETRY_INTERVAL_US);
-	}
-
-	if (!ocre_store_is_supervisor(&entry, supervised->name)) {
-		ocre_store_close(&entry);
-		return 1;
-	}
-
-	int rc = start(supervised->local, &entry, &request, fds, OCRE_IPC_STDIO_COUNT, -1, &response);
-	if (!rc) {
-		rc = response.error || response.result ? -1 : 0;
-	}
-
-	ocre_store_close(&entry);
-	ocre_ipc_response_clear(&response);
-
-	return rc ? -1 : 0;
-}
-
-/* The user starts a container. From now on, its supervisor does it, if it has one. */
-static int start_first(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
-		       const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
-{
-	struct restart restart;
-	struct ocre_container_config config;
-	struct supervised supervised = {.local = local, .id = request->id};
-
-	int rc = ocre_store_read_config(entry, &config) || ocre_restart_parse(config.restart, &restart);
-
-	ocre_container_config_clear(&config);
-
-	if (rc) {
-		response->error = OCRE_IPC_ERROR_FAILED;
-		return 0;
-	}
-
-	/* If there is another supervisor, which is waiting to start the container, it is not in charge anymore */
-
-	ocre_store_clear_supervisor(entry);
-	unlinkat(entry->dir, STORE_LOG_FILE, 0);
-
-	if (restart.policy == RESTART_NO) {
-		return start(local, entry, request, fds, fd_count, client, response);
-	}
-
-	/* Do this before the user can stop the container */
-
-	ocre_supervisor_set_name(supervised.name);
-
-	if (ocre_store_set_supervisor(entry, supervised.name)) {
-		response->error = OCRE_IPC_ERROR_FAILED;
-		return 0;
-	}
-
-	rc = start(local, entry, request, fds, fd_count, client, response);
-
-	if (rc || response->error || response->result) {
-		ocre_supervisor_give_up(local->containers_dir, request->id, supervised.name);
-	} else if (ocre_supervisor_start(local->containers_dir, request->id, supervised.name, &restart, start_again,
-					 &supervised)) {
-		fprintf(stderr, "Container '%s' is running, but it will not start again when it exits\n", request->id);
-	}
-
-	return rc;
 }
 
 /* Serve a request for a container that is not running */
@@ -523,8 +408,8 @@ static void serve(const struct local *local, const struct store_entry *entry, co
 	}
 }
 
-static int call(struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		int client, struct ocre_ipc_response *response)
+int ocre_local_call(struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+		    int client, struct ocre_ipc_response *response)
 {
 	int s;
 	int ret = 0;
@@ -547,7 +432,7 @@ static int call(struct local *local, const struct ocre_ipc_request *request, con
 			break;
 	}
 
-	/* If the process ends before it responds, maybe because of a crash, then the result is in the files. In this
+	/* If the supervisor ends before it responds, then the result is in the files. In this
 	 * case, do not remove the container before getting it.
 	 */
 
@@ -566,6 +451,11 @@ static int call(struct local *local, const struct ocre_ipc_request *request, con
 		ocre_store_close(&entry);
 
 		if (!ret) {
+			if (response->result && (request->command == OCRE_IPC_CONTAINER_START ||
+						 request->command == OCRE_IPC_REMOVE_CONTAINER)) {
+				fprintf(stderr, "Container '%s' is running\n", request->id);
+			}
+
 			return 0;
 		}
 
@@ -580,7 +470,7 @@ static int call(struct local *local, const struct ocre_ipc_request *request, con
 	ret = 0;
 
 	if (request->command == OCRE_IPC_CONTAINER_START) {
-		ret = start_first(local, &entry, request, fds, fd_count, client, response);
+		ret = start(local, &entry, request, fds, fd_count, client, response);
 	} else {
 		serve(local, &entry, request, response);
 	}
@@ -590,107 +480,24 @@ static int call(struct local *local, const struct ocre_ipc_request *request, con
 	return ret;
 }
 
-/* Kill a container that has a supervisor. It can be starting or exiting at any moment, without the user knowing it, so
- * keep trying until there is no process. Returns false if there is no supervisor.
- */
-static bool kill_supervised(const struct local *local, const struct ocre_ipc_request *request,
-			    struct ocre_ipc_response *response)
+bool ocre_local_shut_down(struct local *local, const char *id, bool force)
 {
-	bool killed = false;
-	struct store_entry entry;
-
-	if (!request->id || ocre_store_open(local->containers_dir, request->id, &entry)) {
-		return false;
-	}
-
-	/* From now on, it does not start again */
-
-	if (ocre_store_clear_supervisor(&entry)) {
-		ocre_store_close(&entry);
-		return false;
-	}
-
-	for (int i = 0; i < RETRY_COUNT && !killed; i++) {
-		if (!ocre_store_lock(&entry, false)) {
-			killed = true;
-			break;
-		}
-
-		int s = connect_process(&entry);
-		if (s >= 0) {
-			killed = !ocre_ipc_exchange(s, request, NULL, 0, -1, response) && !response->error &&
-				 !response->result;
-			ocre_ipc_response_clear(response);
-			close(s);
-		}
-
-		if (!killed) {
-			usleep(RETRY_INTERVAL_US);
-		}
-	}
-
-	ocre_store_close(&entry);
-
-	*response = (struct ocre_ipc_response){.command = request->command, .result = killed ? 0 : -1};
-
-	return true;
-}
-
-int ocre_local_call(struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		    int client, struct ocre_ipc_response *response)
-{
-	if (request->command == OCRE_IPC_CONTAINER_KILL && kill_supervised(local, request, response)) {
-		return 0;
-	}
-
-	return call(local, request, fds, fd_count, client, response);
-}
-
-bool ocre_local_shut_down(struct local *local, const char *id)
-{
-	struct store_entry entry;
-	struct ocre_ipc_response response;
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_KILL, .id = (char *)id};
-
-	if (ocre_store_open(local->containers_dir, id, &entry)) {
-		return false;
-	}
-
-	/* The file stays, to know that the user wants it to be running */
-
-	if (!ocre_store_is_supervisor(&entry, "") && !ocre_store_clear_supervisor(&entry)) {
-		ocre_store_set_supervisor(&entry, "");
-	}
-
-	/* This also finds a process that is not ready for requests yet */
-
-	bool running = ocre_store_lock(&entry, false);
-
-	ocre_store_close(&entry);
-
-	if (running) {
-		call(local, &request, NULL, 0, -1, &response);
-		ocre_ipc_response_clear(&response);
-	}
-
-	return running;
-}
-
-pid_t ocre_local_get_process(struct local *local, const char *id)
-{
-	pid_t pid = -1;
 	struct ucred peer;
 	struct store_entry entry;
 	socklen_t len = sizeof(peer);
 
 	if (ocre_store_open(local->containers_dir, id, &entry)) {
-		return -1;
+		return false;
 	}
 
-	int s = connect_process(&entry);
+	/* This also finds a supervisor that is not ready for requests yet */
+
+	bool running = ocre_store_lock(&entry, false);
+
+	int s = running ? connect_supervisor(&entry) : -1;
 	if (s >= 0) {
 		if (!getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
-			pid = peer.pid;
+			kill(peer.pid, force ? SIGKILL : SIGTERM);
 		}
 
 		close(s);
@@ -698,5 +505,5 @@ pid_t ocre_local_get_process(struct local *local, const char *id)
 
 	ocre_store_close(&entry);
 
-	return pid;
+	return running;
 }
