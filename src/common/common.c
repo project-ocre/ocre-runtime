@@ -51,3 +51,27 @@ int ocre_is_valid_name(const char *id)
 
 	return 1;
 }
+
+const char *ocre_check_mount(const char *mount)
+{
+	const char *colon = strchr(mount, ':');
+	if (!colon) {
+		return "must be <source>:<destination>";
+	}
+
+	if (mount[0] != '/') {
+		return "source must be absolute path";
+	}
+
+	if (colon[1] != '/') {
+		return "destination must be absolute path";
+	}
+
+	/* We do not like anything to be mounted at '/'. We handle it with the 'filesystem' capability. */
+
+	if (colon[2] == '\0') {
+		return "destination must not be '/'";
+	}
+
+	return NULL;
+}
