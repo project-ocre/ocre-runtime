@@ -120,6 +120,8 @@ With `CONFIG_SHARED_MULTI_HEAP=y`, the images and the memory of the containers a
 
 Something has to add the external RAM to the shared multi heap when the board starts. Some drivers of Zephyr do it, such as `CONFIG_MEMC_STM32_OSPI_PSRAM` for the `b_u585i_iot02a` board. If nobody does it, Ocre cannot start, and the firmware can crash in `ocre_initialize()`. In this case, disable `CONFIG_SHARED_MULTI_HEAP`.
 
+On the boards with an RP2350 and external RAM, Ocre enables this option if Zephyr has the driver. Check the [pico_plus2](boards/zephyr/pico_plus2.md#external-ram) board.
+
 ### Stacks
 
 `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](WritingContainers.md#limits), but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.

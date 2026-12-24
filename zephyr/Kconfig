@@ -41,6 +41,14 @@ config ZVFS_OPEN_ADD_SIZE_OCRE
 config HEAP_MEM_POOL_ADD_SIZE_OCRE
 	def_int 32768 # 32KB
 
+# Use the external RAM of the RP2350 boards for the images and the containers, if this version of Zephyr has the driver
+
+config MEMC
+	default y if DT_HAS_RASPBERRYPI_RP2350_QMI_PSRAM_ENABLED
+
+config SHARED_MULTI_HEAP
+	default y if MEMC_RP2350_QMI_PSRAM
+
 comment "Storage partition"
 
 config OCRE_STORAGE_PARTITION
