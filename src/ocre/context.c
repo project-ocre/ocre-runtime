@@ -27,10 +27,8 @@
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
 
-#define RANDOM_ID_LEN 8
-
 /* The root filesystem of a container, in its directory */
-#define ROOTFS_DIR    "/rootfs"
+#define ROOTFS_DIR "/rootfs"
 
 LOG_MODULE_REGISTER(context, CONFIG_OCRE_LOG_LEVEL);
 
@@ -231,7 +229,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
 	char *image_path = NULL;
-	char random_id[RANDOM_ID_LEN];
+	char random_id[OCRE_RANDOM_ID_SIZE];
 	int rc;
 
 	if (!context) {
@@ -261,7 +259,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	if (!container_id) {
 		/* If no container ID is provided, generate a random one */
 
-		if (ocre_util_make_unique_random_container_id(context, random_id, RANDOM_ID_LEN)) {
+		if (ocre_util_make_unique_random_container_id(context, random_id)) {
 			LOG_ERR("Failed to generate random container ID");
 			goto error;
 		}

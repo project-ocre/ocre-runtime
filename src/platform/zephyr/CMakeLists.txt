@@ -11,6 +11,7 @@ target_sources(OcrePlatform
     ../posix/file_alloc_read.c
     lstat.c
     lock.c
+    random.c
 )
 
 add_subdirectory(.. OcrePlatformBase)

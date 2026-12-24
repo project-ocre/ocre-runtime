@@ -45,6 +45,14 @@ The following functions must be available in the platform:
 
 Check the files in `src/platform/*/memory.c` for reference implementations.
 
+## Random numbers
+
+They are used for the containers that are created without a name. The following function must be available in the platform:
+
+- `int ocre_platform_random(void *buffer, size_t size)`: should fill the buffer with random numbers, and return 0. This is usually implemented as `getrandom(2)`. If the numbers are the same after each boot, Ocre still works.
+
+Check the files in `src/platform/*/random.c` for reference implementations.
+
 ## Logging system
 
 Logging API is inspired by Zephyr's logging API. This requires the following macros to be defined and used by every module that uses logging:

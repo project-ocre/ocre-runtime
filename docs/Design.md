@@ -33,6 +33,7 @@ classDiagram
         +ocre_platform_load_file(path, size) void*
         +ocre_platform_unload_file(buffer, size) int
         +ocre_platform_lstat(path, buf) int
+        +ocre_platform_random(buffer, size) int
         +ocre_platform_malloc(size) void*
         +ocre_platform_free(p) void
         +ocre_platform_realloc(p, size) void*
@@ -133,6 +134,7 @@ The platform must provide:
 - **Logging**: `LOG_ERR` / `LOG_WRN` / `LOG_INF` / `LOG_DBG` macros (Zephyr-style logging API)
 - **Config**: `config.h` defining `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` and other Kconfig-style options
 - **lstat**: `ocre_platform_lstat` — file metadata query
+- **Random numbers**: `ocre_platform_random` — for the names of the containers
 
 Check the [Ocre Platform](Platform.md), [Ocre Zephyr Platform](PlatformZephyr.md) and [Ocre POSIX Platform](PlatformPosix.md) documentation for more details.
 

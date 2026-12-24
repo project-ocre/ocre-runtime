@@ -21,6 +21,7 @@
 
 #include <ocre/platform/file.h>
 #include <ocre/platform/lstat.h>
+#include <ocre/platform/random.h>
 #include <ocre/platform/memory.h>
 
 #include "fail_alloc.h"
@@ -159,6 +160,20 @@ static void test_lstat(void)
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
+static void test_random(void)
+{
+	unsigned char a[32] = {0}, b[32] = {0};
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_random(a, sizeof(a) - 1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_random(b, sizeof(b) - 1));
+	TEST_ASSERT_NOT_EQUAL(0, memcmp(a, b, sizeof(a)));
+
+	/* Nothing beyond the end */
+
+	TEST_ASSERT_EQUAL_UINT8(0, a[sizeof(a) - 1]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_random(NULL, 0));
+}
+
 static void test_user_memory(void)
 {
 	char *p = ocre_platform_malloc(4);
@@ -184,6 +199,7 @@ int main(void)
 	RUN_TEST(test_load_file_without_memory);
 	RUN_TEST(test_unload_nothing);
 	RUN_TEST(test_lstat);
+	RUN_TEST(test_random);
 	RUN_TEST(test_user_memory);
 	return UNITY_END();
 }
