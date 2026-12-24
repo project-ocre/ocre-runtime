@@ -13,11 +13,8 @@ set(CMAKE_C_STANDARD 99)
 
 set(WAMR_BUILD_PLATFORM linux)
 
-option(OCRE_BUILD_DEMO_CONTAINERS "Build demo containers from ocre-sdk (requires WASI SDK)" ON)
-
-if(OCRE_BUILD_DEMO_CONTAINERS)
-    include (src/samples/demo/demo_containers.cmake)
-endif()
+# The images of the demo are only built together with it
+include (src/samples/demo/demo_containers.cmake)
 
 # uthash
 add_subdirectory(src/uthash)

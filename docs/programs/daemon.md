@@ -48,6 +48,8 @@ On another terminal, run the client:
 
 The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemon/ocre`.
 
+The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
+
 To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers. If they do not exit in 5 seconds, the daemon exits anyway.
 
 ## Daemon options

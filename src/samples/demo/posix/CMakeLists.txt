@@ -7,7 +7,8 @@ cmake_minimum_required(VERSION 3.20.0)
 
 project (ocre_sample_demo LANGUAGES C)
 
-add_executable(ocre_demo
+# It needs the WASI SDK to build its images, so build it only on request
+add_executable(ocre_demo EXCLUDE_FROM_ALL
     ../main.c
 )
 
@@ -19,6 +20,8 @@ target_link_libraries(ocre_demo
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
 target_link_libraries(ocre_demo PRIVATE Threads::Threads)
+
+add_dependencies(ocre_demo ${OCRE_DEMO_IMAGES})
 
 add_custom_target(run-demo
     COMMAND pwd

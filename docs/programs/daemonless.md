@@ -9,18 +9,7 @@ In this program, the `ocre` command line manages the containers by itself: there
 
 It is only available on Linux. To run all the containers in a single process instead, check the [daemon](daemon.md). On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
 
-The build preloads the following images, but does not start them:
-
-- `blinky.wasm`
-- `filesystem-full.wasm`
-- `filesystem.wasm`
-- `hello-world.wasm`
-- `publisher.wasm`
-- `subscriber.wasm`
-- `webserver-complex.wasm`
-- `webserver.wasm`
-
-They can be customized. Check the [Linux Build System](../BuildSystemLinux.md) documentation.
+The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
 ## Building and running
 

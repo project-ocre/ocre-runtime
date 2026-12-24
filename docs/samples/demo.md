@@ -30,7 +30,7 @@ Instructions for building on the different platforms are provided below:
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
 tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md) guide.
 
-In Linux, the demo sample is part of the main library build.
+In Linux, the demo sample is in the same build as the library, but it is only built on request, together with its images. This needs the `ocre-sdk` submodule and the WASI SDK.
 
 From the root of the repository, or from anywhere else, create build directory:
 
@@ -47,10 +47,10 @@ cmake ..
 
 Make sure `..` points to the root of the ocre-runtime source tree.
 
-Build ocre and the samples:
+Build the demo sample and its images:
 
 ```sh
-make
+make ocre_demo
 ```
 
 Run the demo sample:
