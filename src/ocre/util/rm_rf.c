@@ -81,7 +81,7 @@ static char *build_path(const char *dir, const char *name)
 
 /* Remove directory recursively using stack-based traversal (no function recursion) */
 
-int rm_rf(const char *path)
+int ocre_util_rm_rf(const char *path)
 {
 	if (!path) {
 		errno = EINVAL;

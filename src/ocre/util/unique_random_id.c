@@ -58,7 +58,7 @@ static int container_directory_exists(const struct ocre_context *context, const 
 	return exists;
 }
 
-int make_unique_random_container_id(const struct ocre_context *context, char *container_id, size_t len)
+int ocre_util_make_unique_random_container_id(const struct ocre_context *context, char *container_id, size_t len)
 {
 	char *random_id = malloc(len);
 	if (!random_id) {

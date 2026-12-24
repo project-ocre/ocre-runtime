@@ -157,7 +157,7 @@ static int delete_container_workdirs(const char *working_directory)
 		strcat(container_workdir_path, "/");
 		strcat(container_workdir_path, dir->d_name);
 
-		if (rm_rf(container_workdir_path)) {
+		if (ocre_util_rm_rf(container_workdir_path)) {
 			fprintf(stderr, "Failed to remove container workdir '%s'\n", container_workdir_path);
 			free(container_workdir_path);
 			goto finish;
