@@ -43,7 +43,7 @@ For more information, check Zephyr's [Memory Heap](https://docs.zephyrproject.or
 
 ### Storage
 
-Ocre runtime uses a filesystem to store container images and container filesystems.
+Ocre runtime uses a filesystem to store container images, container filesystems and volumes.
 This information is referred as the "State Information". In Zephyr, we store it in `/lfs/ocre`.
 
 For this reason, we require that a filesystem be mounted in `/lfs` with enough space to store images and directories. This is the standard mount point for littlefs

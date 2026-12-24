@@ -27,6 +27,7 @@
 #include "util/names.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
+#include "util/volumes.h"
 
 /* The root filesystem of a container, in its directory */
 #define ROOTFS_DIR "/rootfs"
@@ -268,6 +269,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
 	char *image_path = NULL;
+	char *volumes_dir = NULL;
 	void *shared_heap = NULL;
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	int rc;
@@ -341,6 +343,14 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	// TODO: check if image exists
 
+	volumes_dir = malloc(strlen(context->working_directory) + strlen("/" OCRE_VOLUMES_DIR) + 1);
+	if (!volumes_dir) {
+		LOG_ERR("Failed to allocate memory for volumes path");
+		goto error;
+	}
+
+	sprintf(volumes_dir, "%s/" OCRE_VOLUMES_DIR, context->working_directory);
+
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
@@ -401,7 +411,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, shared_heap,
+	container = ocre_container_create(image_path, container_rootfs, volumes_dir, shared_heap,
 					  shared_heap ? context->shared_heap_size : 0, runtime, computed_container_id,
 					  detached, arguments, stdin_fd, stdout_fd, stderr_fd);
 	if (!container) {
@@ -439,6 +449,7 @@ error:
 success:
 	free(image_path);
 	free(container_rootfs);
+	free(volumes_dir);
 
 	rc = pthread_mutex_unlock(&context->mutex);
 	if (rc) {

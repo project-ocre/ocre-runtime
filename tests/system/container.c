@@ -668,6 +668,7 @@ void test_open_files_at_the_same_time(void)
 	}
 }
 
+/* A path in the working directory of the context. Mounts need an absolute one. */
 static void working_path(char *out, size_t size, const char *path)
 {
 	const char *working_directory = ocre_context_get_working_directory(context);
@@ -807,6 +808,45 @@ void test_ocre_container_files_in_mount_and_filesystem(void)
 	run_files_with_mount((const char *[]){"filesystem", NULL});
 }
 
+void test_ocre_container_volume(void)
+{
+	char directory[256];
+
+	working_path(directory, sizeof(directory), "volumes/test-volume");
+
+	/* Left by a test that failed */
+
+	remove_mount_source(directory);
+
+	const struct ocre_container_args args = {.mounts = (const char *[]){"test-volume:/data", NULL}};
+
+	struct ocre_container *first = create_from_bytes("files.wasm", files_wasm, sizeof(files_wasm), &args);
+
+	/* The volume is new, so there is no in.txt in it (see apps/files.c) */
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(first, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_HEX(1, OCRE_WEXITSTATUS(status));
+
+	/* The volume is still there without the container, and the next one can use it. It cannot create the directory
+	 * again. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
+	host_check_content(directory, "out.txt", "pong");
+
+	struct ocre_container *second = create_from_bytes("files2.wasm", files_wasm, sizeof(files_wasm), &args);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_HEX(1 | 8, OCRE_WEXITSTATUS(status));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
+	remove_mount_source(directory);
+}
+
 void test_ocre_container_filesystem_isolated(void)
 {
 	/* The first one is running when the second one starts, and waits for go.txt in its own directory, which is
@@ -923,6 +963,7 @@ int main(void)
 	RUN_TEST(test_open_files_at_the_same_time);
 	RUN_TEST(test_ocre_container_files_in_mount);
 	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);
+	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
 	RUN_TEST(test_ocre_container_shared_heap);
 	return UNITY_END();
