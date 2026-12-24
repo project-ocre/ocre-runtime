@@ -508,24 +508,38 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	return call_simple(container->context, OCRE_IPC_CONTAINER_IS_DETACHED, container, false);
 }
 
+static int control(const struct ocre_container *container, uint32_t command, const char *operation)
+{
+	int rc = container ? call_simple(container->context, command, container, -1) : -1;
+
+	/* The details are in the log of whoever runs the container */
+
+	if (rc && container) {
+		fprintf(stderr, "Failed to %s container '%s'. It is not running, or its runtime does not support it.\n",
+			operation, container->id);
+	}
+
+	return rc;
+}
+
 int ocre_container_pause(struct ocre_container *container)
 {
-	return container ? call_simple(container->context, OCRE_IPC_CONTAINER_PAUSE, container, -1) : -1;
+	return control(container, OCRE_IPC_CONTAINER_PAUSE, "pause");
 }
 
 int ocre_container_unpause(struct ocre_container *container)
 {
-	return container ? call_simple(container->context, OCRE_IPC_CONTAINER_UNPAUSE, container, -1) : -1;
+	return control(container, OCRE_IPC_CONTAINER_UNPAUSE, "unpause");
 }
 
 int ocre_container_stop(struct ocre_container *container)
 {
-	return container ? call_simple(container->context, OCRE_IPC_CONTAINER_STOP, container, -1) : -1;
+	return control(container, OCRE_IPC_CONTAINER_STOP, "stop");
 }
 
 int ocre_container_kill(struct ocre_container *container)
 {
-	return container ? call_simple(container->context, OCRE_IPC_CONTAINER_KILL, container, -1) : -1;
+	return control(container, OCRE_IPC_CONTAINER_KILL, "kill");
 }
 
 int ocre_container_wait(struct ocre_container *container, int *status)
