@@ -48,7 +48,7 @@ A request is this list:
 | ---------- | ------------- | ---------------------------------------------- |
 | version    | uint          | Version of the protocol. Currently 1           |
 | command    | uint          | One of the commands below                      |
-| id         | string or nil | ID of the container                            |
+| id         | string or nil | ID of the container, or name of the volume     |
 | parameters |               | Zero or more elements, depending on the command |
 
 All the parameters of the command are mandatory, and there cannot be any other.
@@ -71,6 +71,7 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 14      | Kill container        | required |             | `result` is 0 on success                       |
 | 15      | Wait for container    | required |             | `result` is the exit status                    |
 | 16      | Attach to container   | required |             | `result` is 1 if it gets the input, 0 if not, and negative on failure |
+| 17      | Remove volume         | required |             | `result` is 0 on success, 1 if a container uses it, and negative on failure |
 
 The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`. The exit status must be read with the `OCRE_WIFEXITED()` family of macros from `ocre/container.h`.
 

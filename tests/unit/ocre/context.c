@@ -262,6 +262,51 @@ static void test_create_with_volumes(void)
 	TEST_ASSERT_TRUE(tmp_exists("volumes/other/file"));
 }
 
+static void test_remove_volume(void)
+{
+	static const char *const invalid[] = {"", ".", "..", "../images", "a/b", "data:", "missing", "file"};
+	const char *mounts[] = {"/dev:/dev", "data:/a", NULL};
+	const struct ocre_container_args args = {.mounts = mounts};
+
+	struct ocre_container *a = create_with_args("a", &args);
+	struct ocre_container *b = create_with_args("b", &args);
+	TEST_ASSERT_NOT_NULL(a);
+	TEST_ASSERT_NOT_NULL(b);
+
+	tmp_mkdir("volumes/data/sub");
+	tmp_write("volumes/data/sub/file", "abc", 3);
+	tmp_write("volumes/file", "abc", 3);
+
+	/* Similar names are other volumes */
+
+	tmp_mkdir("volumes/dat");
+	tmp_mkdir("volumes/data2");
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_volume(context, "dat"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_volume(context, "data2"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/dat"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/data2"));
+
+	/* Not until no container uses it */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, a));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/data/sub/file"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, b));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_volume(context, "data"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/data"));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_volume(context, "data"));
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, ocre_context_remove_volume(context, invalid[i]), invalid[i]);
+	}
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_volume(context, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_remove_volume(NULL, "data"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/file"));
+	TEST_ASSERT_TRUE(tmp_exists("images"));
+}
+
 static void test_create_with_bad_volume_directory(void)
 {
 	const char *mounts[] = {"vol:/a", NULL};
@@ -867,6 +912,7 @@ int main(void)
 	RUN_TEST(test_create_rejects_invalid_names);
 	RUN_TEST(test_create_rejects_invalid_mounts);
 	RUN_TEST(test_create_with_volumes);
+	RUN_TEST(test_remove_volume);
 	RUN_TEST(test_create_with_bad_volume_directory);
 	RUN_TEST(test_create_same_id_fails);
 	RUN_TEST(test_create_same_id_keeps_files);

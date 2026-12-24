@@ -187,6 +187,20 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container);
 
 /**
+ * @brief Remove a volume and all the files in it
+ * @memberof ocre_context
+ *
+ * A volume that is in the mounts of a container is not removed, even if the container is not running, because it could
+ * be started again. Remove the container first.
+ *
+ * @param context A pointer to the context with the volume
+ * @param name The name of the volume
+ *
+ * @return 0 on success, 1 if a container uses the volume, negative on failure
+ */
+int ocre_context_remove_volume(struct ocre_context *context, const char *name);
+
+/**
  * @brief Get the number of containers in the context
  * @memberof ocre_context
  *

@@ -8,11 +8,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#include <ocre/common.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
 #include "directory.h"
+#include "rm_rf.h"
 #include "string_array.h"
 #include "volumes.h"
 
@@ -81,4 +84,50 @@ char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts)
 	}
 
 	return resolved;
+}
+
+bool ocre_util_volumes_contain(char *const *mounts, const char *name)
+{
+	const size_t len = strlen(name);
+
+	for (; mounts && *mounts; mounts++) {
+		if (!strncmp(*mounts, name, len) && (*mounts)[len] == ':') {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+int ocre_util_volumes_remove(const char *workdir, const char *name)
+{
+	int ret = -1;
+	struct stat st;
+
+	if (!ocre_is_valid_name(name)) {
+		LOG_ERR("Invalid volume name");
+		return -1;
+	}
+
+	size_t size = strlen(workdir) + strlen("/" OCRE_VOLUMES_DIR "/") + strlen(name) + 1;
+
+	char *path = malloc(size);
+	if (!path) {
+		LOG_ERR("Failed to allocate memory for volume path");
+		return -1;
+	}
+
+	snprintf(path, size, "%s/" OCRE_VOLUMES_DIR "/%s", workdir, name);
+
+	if (stat(path, &st) || !S_ISDIR(st.st_mode)) {
+		LOG_ERR("Volume '%s' does not exist", name);
+	} else if (ocre_util_rm_rf(path)) {
+		LOG_ERR("Failed to remove volume '%s'", name);
+	} else {
+		ret = 0;
+	}
+
+	free(path);
+
+	return ret;
 }

@@ -62,6 +62,9 @@ enum ocre_ipc_command {
 	OCRE_IPC_CONTAINER_KILL = 14,
 	OCRE_IPC_CONTAINER_WAIT = 15,
 	OCRE_IPC_CONTAINER_ATTACH = 16,
+
+	/* The ID is the name of the volume */
+	OCRE_IPC_REMOVE_VOLUME = 17,
 };
 
 /** Reasons for which a request could not be served. These are sent to the client in the response. */
@@ -79,7 +82,8 @@ enum ocre_ipc_error {
 struct ocre_ipc_request {
 	uint32_t command;
 
-	/** Container ID. NULL if not applicable, or if a new container should have a random ID. */
+	/** ID of the container, or name of the volume. NULL if not applicable, or if a new container should have a
+	 * random ID. */
 	char *id;
 
 	/* OCRE_IPC_CREATE_CONTAINER. The arrays are NULL-terminated and can be NULL. */
