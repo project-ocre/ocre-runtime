@@ -17,6 +17,7 @@ The samples:
 - [mini](samples/mini.md): runs a single container
 - [demo](samples/demo.md): runs a few containers, one after the other
 - [firmware](samples/firmware.md): the `ocre` command line in the Zephyr shell
+- [custom-runtime](CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
 
 The programs for Linux:
 
@@ -33,6 +34,7 @@ The programs for Linux:
 
 - [Linux application](EmbeddingOcre.md)
 - [Zephyr application](CustomZephyrApplication.md)
+- [Custom runtime engine](CustomRuntime.md): how to run something that is not WebAssembly
 - [Configuration for Zephyr](ZephyrConfiguration.md): the options, the memory, and what to do if something fails
 - [Design](Design.md): the components of Ocre, and the life cycle of a container
 - [State information](StateInformation.md): the files that Ocre keeps, and where

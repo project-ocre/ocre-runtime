@@ -1,0 +1,233 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Custom runtime engine
+
+A runtime engine is the part of Ocre that executes the containers. The built-in one is `wamr/wasip1`, which executes WebAssembly. This document explains how to add another one to an application that uses the Ocre Library.
+
+## When you need this
+
+You need it to run something that `wamr/wasip1` cannot run, for example scripts, or WebAssembly with another engine. Your containers then have the same API, life cycle and working directory as the other ones, and both types can run at the same time.
+
+You do not need it to give files, the network or shared memory to a WebAssembly container. Check [Writing containers](WritingContainers.md) for what it can already use.
+
+It only works in your own application, on [Linux](EmbeddingOcre.md) or [Zephyr](CustomZephyrApplication.md). The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs always use `wamr/wasip1`, and there is no option to load another one.
+
+## The sample
+
+The sample in `src/samples/custom-runtime` is a complete runtime, in a little more than 200 lines. Its images are text files with one command per line:
+
+```
+echo Hello from a script!
+sleep 1
+exit 3
+```
+
+- `script_runtime.c` is the runtime.
+- `main.c` registers it, and runs two containers. The first one ends by itself, and the second one is killed.
+
+It is part of the default build for [Linux](GetStartedLinux.md). Run it from the `build` directory:
+
+```sh
+./src/samples/custom-runtime/posix/ocre_custom_runtime
+```
+
+Between the messages of Ocre, it prints:
+
+```
+Hello from a script!
+hello.script: exit code 3
+Sleeping...
+forever.script: terminated by signal 9
+```
+
+## Register and select it
+
+A runtime is a `struct ocre_runtime_vtable`, from `<ocre/runtime/vtable.h>`. Give a list of them to `ocre_initialize()`, with `NULL` at the end. Then use the name when you create a container:
+
+```c
+const struct ocre_runtime_vtable *const runtimes[] = {&ocre_sample_script_vtable, NULL};
+
+ocre_initialize(runtimes);
+
+struct ocre_context *context = ocre_create_context(NULL);
+
+struct ocre_container *container = ocre_context_create_container(
+	context, "hello.script", "sample/script", NULL, true, false, NULL, -1, -1, -1);
+```
+
+- `wamr/wasip1` is always registered too, and it is the first one.
+- If the name of the runtime is `NULL`, Ocre always uses `wamr/wasip1`. It does not look at the image.
+- The array can be temporary, but each `struct ocre_runtime_vtable` must be valid until `ocre_deinitialize()` returns. Ocre keeps a pointer to it.
+
+If your Zephyr application has the `ocre` [command line](OcreCli.md), its `-r` option selects the runtime.
+
+### Names
+
+The name can be any string. If two runtimes have the same name, `ocre_initialize()` fails. These are taken:
+
+| Name | Runtime |
+|------|---------|
+| `wamr/wasip1` | The built-in one |
+| `sample/script` | The sample |
+
+Use the name of your engine or of your company as the first part, such as `mycompany/engine`.
+
+## The image
+
+Ocre does not open the image. It only makes the path, which is `images/NAME` in the [working directory](StateInformation.md), and gives it to the runtime. So the format of the file is up to you.
+
+Ocre does not check if the file exists either. If the runtime cannot open it, `create()` must fail.
+
+The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.`.
+
+## The functions
+
+| Function | Required | What it does |
+|----------|----------|--------------|
+| `init()` | No | Prepares the engine |
+| `deinit()` | No | Frees what `init()` allocated |
+| `create()` | Yes | Prepares a container, and returns a pointer that identifies it |
+| `destroy()` | Yes | Frees what `create()` allocated |
+| `thread_execute()` | Yes | Runs the container until it ends |
+| `kill()` | Yes | Ends a container now |
+| `stop()` | No | Asks a container to end by itself |
+| `pause()` | No | Suspends a container |
+| `unpause()` | Only with `pause()` | Continues it |
+
+Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpause()`, the function of the API then fails. **Ocre does not check the required ones: if one is missing, the application crashes when it is needed.**
+
+`create()` returns `NULL` if it fails. `thread_execute()` returns the [exit status](#the-exit-status). The other functions return 0 for success, and anything else for an error. Ocre ignores the result of `destroy()`, and only writes a message if `deinit()` fails.
+
+## Order of the calls
+
+1. `ocre_initialize()` calls `init()` once for each runtime. If one fails, it calls `deinit()` for the ones before it, and fails. It does not call `deinit()` for the one that failed, so `init()` must clean up after itself.
+2. `ocre_context_create_container()` calls `create()`. If it fails, no other function is called for this container.
+3. `ocre_container_start()` creates a thread, which calls `thread_execute()`. While it runs, the API can call `kill()`, `stop()`, `pause()` and `unpause()`.
+4. After `thread_execute()` returns, the container can be started again. Then `thread_execute()` is called again with the same pointer, in a new thread. There are never two at the same time for one container.
+5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after its thread has ended. The end of the context does the same for all its containers. If one is running, it is killed first.
+6. `ocre_deinitialize()` destroys the contexts, and then calls `deinit()`. After this, the application can call `ocre_initialize()` again.
+
+## Threads
+
+`thread_execute()` has its own thread. The other functions run in the thread of the application that calls the API. So protect what they have in common with `thread_execute()`.
+
+| Function | Can run at the same time as |
+|----------|-----------------------------|
+| `init()`, `deinit()` | Nothing |
+| `create()`, `destroy()` | Everything, for other containers. For containers of different contexts, also another `create()` or `destroy()` |
+| `thread_execute()` | Everything, except `destroy()` for the same container |
+| `kill()`, `stop()`, `pause()`, `unpause()` | `thread_execute()` for the same container, but not each other. Everything, for other containers |
+
+- **Do not call the API of Ocre from these functions.** Ocre holds a lock of the context in `create()` and `destroy()`, and one of the container in `kill()`, `stop()`, `pause()` and `unpause()`. The call could wait forever.
+- For the same reason, `kill()`, `stop()`, `pause()` and `unpause()` must return quickly. Until then, nobody can get the status of the container or wait for it.
+
+The thread of `thread_execute()` has a stack of about 256 KB on Linux, and of `CONFIG_DYNAMIC_THREAD_STACK_SIZE` on Zephyr. The `SIGPIPE` signal is blocked in it, and in the threads that it creates. So writing to a closed pipe fails with `EPIPE`, and does not end the application.
+
+## The arguments of create()
+
+| Argument | Meaning | Can be `NULL` |
+|----------|---------|---------------|
+| `container_id` | Name of the container | No |
+| `img_path` | Path of the image. If the working directory is relative, as the default one on Linux, this is relative too | No |
+| `workdir` | Host directory for the files of the container. It exists, and belongs to this container only | Yes, without the `filesystem` capability |
+| `capabilities` | [What the container is allowed to use](#capabilities) | Yes |
+| `argv` | Arguments, without the name of the program | Yes |
+| `envp` | Environment variables, as `NAME=value` | Yes |
+| `mounts` | [Host directories](#mounts) for the container | Yes |
+| `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
+| `stdin_fd`, `stdout_fd`, `stderr_fd` | File descriptors for the input and output | Never negative |
+
+The lists end with `NULL`. A list can also be there, but be empty.
+
+**Most of these pointers are only valid until `create()` returns.** Copy what you need later:
+
+| Valid until | Arguments |
+|-------------|-----------|
+| `create()` returns | `container_id`, `img_path`, `workdir`, `capabilities`, `mounts` |
+| `destroy()` returns | `argv`, `envp`, `shared_heap` |
+
+The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.
+
+### Capabilities
+
+Capabilities are strings, and Ocre gives all of them to the runtime. It only does something by itself for two:
+
+- `filesystem`: it creates the directory for `workdir`.
+- `ocre:shared_heap`: it allocates the memory for `shared_heap`.
+
+On Zephyr, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime must do the rest: give the container access to the directory or to the memory, and to nothing else.
+
+You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
+
+### Mounts
+
+Each one is `SOURCE:DESTINATION`. Ocre checks that both are absolute paths, and that the destination is not `/`. It does not check if the source exists.
+
+If your containers cannot have mounts, let `create()` fail when there are any.
+
+### Shared heap
+
+This is the same memory for all the containers in the context that have the `ocre:shared_heap` capability. The other ones can use it at the same time, also if they have another runtime. Ocre does not synchronize anything.
+
+`shared_heap` is `NULL` if the container does not have this capability, or if the shared heap is not in the build. So check for `NULL` even if the capability is in the list.
+
+## Run a container
+
+`thread_execute()` gets the pointer that `create()` returned, and a semaphore. It must:
+
+1. Clear what is left from the previous execution, if there was one.
+2. Get ready to be killed.
+3. Post the semaphore with `sem_post()`.
+4. Run the container.
+5. Return the exit status.
+
+**Post the semaphore exactly once each time, also if there is an error.** `ocre_container_start()` waits for it. If you return without posting it, that function never returns. If you post it twice, the next start does not wait until the container is ready.
+
+If something fails before the container can run, post the semaphore and return `OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0)`. For the application, the start was successful, and the container ended with the exit code 127.
+
+When `thread_execute()` returns, nothing of the container can be running anymore. If you created other threads, wait for them first.
+
+### The exit status
+
+Use the macros of `<ocre/container.h>`. `ocre_container_wait()` gives this value to the application without any change:
+
+| How it ended | Return value |
+|--------------|--------------|
+| By itself | `OCRE_W_EXITCODE(code, 0)`, with a code from 0 to 255 |
+| It could not be executed | `OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0)` |
+| An error in the container, such as an invalid instruction | `OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT)` |
+| `kill()` | `OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)` |
+
+Do not return a plain number. For example, 3 or -1 would mean that the container was terminated by a signal.
+
+## End a container
+
+### Kill
+
+`kill()` only asks for the end, and returns. `thread_execute()` must notice it and return soon, whatever the container is doing: a loop, a sleep, or waiting for input. Ocre does not stop the thread by force. **If a container cannot be killed, `ocre_destroy_context()` and `ocre_deinitialize()` never return.**
+
+Ocre only calls `kill()` while the container is running, but this is a little longer than `thread_execute()`:
+
+- **Before the semaphore is posted**, or even before `thread_execute()` starts. `ocre_container_start()` waits, but another thread can already kill the container.
+- **After the container ended**, until Ocre notices it.
+
+The simplest solution is in the sample: a variable, protected by a mutex, tells if the container is running. If it is not, `kill()` does nothing and returns an error, and so does `ocre_container_kill()`. Do not return 0 in this case. `kill()` cannot know if the container is about to start or has just ended, so the request would be lost, or would kill it the next time that it starts.
+
+### Stop
+
+`stop()` is for containers that can clean up before they end. It must also only ask, and return. Ocre does not wait for the container and does not kill it later. The application, or the runtime, has to do this if the container does not end.
+
+If the container then ends by itself, the exit status is the one that it gives, as for any other end.
+
+`stop()` can be called at the same moments as `kill()`: also just before the container is ready, or just after it ended.
+
+### Pause
+
+After `pause()` returns 0, the status of the container is paused. After `unpause()` returns 0, it is running again. If they fail, the status does not change.
+
+A paused container cannot be killed or stopped: Ocre refuses it. When a context is destroyed, Ocre calls `unpause()` and then `kill()`. So `pause()` without a working `unpause()` is an error: the context could not be destroyed.
+
+`pause()` can also be called just before the container is ready, or just after it ended. `thread_execute()` does not return because of a pause. It can return while the container is paused, and the container then ends as usual.

@@ -116,7 +116,7 @@ CI runs for each pull request and for each commit in `main`. The first step buil
 | Workflow | What it does |
 |----------|--------------|
 | `formatting-checks.yml` | All the scripts of the table above |
-| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini` and `demo` samples |
+| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini`, `custom-runtime` and `demo` samples |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64` and on `mps2/an521/cpu0`, in QEMU |
 

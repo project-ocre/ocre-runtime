@@ -10,6 +10,7 @@ detailed explanation for each sample:
 
 - [`src/samples/mini/posix`](samples/mini.md)
 - [`src/samples/demo/posix`](samples/demo.md)
+- [`src/samples/custom-runtime/posix`](CustomRuntime.md#the-sample)
 
 To manage containers from the command line, there are these programs:
 
@@ -65,7 +66,7 @@ The building of Ocre with the main entry point `/` is described below. The build
 
 ## Main Ocre Library and samples
 
-This will build the main ocre library, the programs for Linux and the `mini` sample. There are no container images in this build.
+This will build the main ocre library, the programs for Linux, and the `mini` and `custom-runtime` samples. There are no container images in this build.
 
 Go to the root of this repository and do:
 

@@ -39,6 +39,7 @@ add_subdirectory(src/ipc)
 
 # samples
 add_subdirectory(src/samples/mini/posix)
+add_subdirectory(src/samples/custom-runtime/posix)
 add_subdirectory(src/samples/demo/posix)
 
 # programs

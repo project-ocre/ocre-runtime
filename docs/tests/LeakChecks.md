@@ -10,6 +10,7 @@ to build an instrumented version of Ocre and execute the following binaries:
 
 - [mini sample](../samples/mini.md)
 - [demo sample](../samples/demo.md)
+- [custom runtime sample](../CustomRuntime.md#the-sample)
 - [System Tests](SystemTests.md)
 
 Currently, these are only available for the POSIX platform.

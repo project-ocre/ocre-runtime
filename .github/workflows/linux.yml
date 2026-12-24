@@ -183,6 +183,21 @@ jobs:
             exit 1
           fi
 
+      - name: Run custom runtime
+        working-directory: build
+        run: |
+          echo "Running application..."
+          stdbuf -oL -eL timeout 20s ./src/samples/custom-runtime/posix/ocre_custom_runtime | tee linux_run.log
+          echo "===== Checking for expected logs ====="
+          for EXPECTED_LOG in "Hello from a script!" "hello.script: exit code 3" "forever.script: terminated by signal 9"; do
+            if grep -q "$EXPECTED_LOG" linux_run.log; then
+              echo "[OK] Found expected log: $EXPECTED_LOG"
+            else
+              echo "[ERROR] Expected log not found: $EXPECTED_LOG"
+              exit 1
+            fi
+          done
+
       - name: Build demo
         working-directory: build
         run: make ocre_demo

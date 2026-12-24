@@ -157,4 +157,4 @@ Now you can run your application:
 
 And it should run the `hello.wasm` container.
 
-For more information, check the [Linux Build system](BuildSystemLinux.md) documentation.
+For more information, check the [Linux Build system](BuildSystemLinux.md) documentation. To run something that is not WebAssembly, check [Custom runtime engine](CustomRuntime.md).
