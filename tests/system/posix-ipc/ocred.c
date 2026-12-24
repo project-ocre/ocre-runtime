@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -1411,6 +1412,22 @@ void test_background_daemon_same_terminal(void)
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
 
 	if (!pid) {
+		struct termios attributes;
+
+		/* Without the echo, what we type is only in the output if the container gets it. The echo could also be
+		 * mixed with the messages of the daemon.
+		 */
+
+		if (tcgetattr(STDIN_FILENO, &attributes)) {
+			_exit(126);
+		}
+
+		attributes.c_lflag &= ~ECHO;
+
+		if (tcsetattr(STDIN_FILENO, TCSANOW, &attributes)) {
+			_exit(126);
+		}
+
 		alarm(20);
 		execl("/bin/sh", "sh", "-c", command, NULL);
 		_exit(127);
@@ -1435,11 +1452,7 @@ void test_background_daemon_same_terminal(void)
 	daemon_wait(pid);
 	daemon_start();
 
-	/* The first one is the echo of the terminal */
-
-	const char *echo = strstr(output, "typed");
-	TEST_ASSERT_NOT_NULL(echo);
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(echo + 1, "typed"), output);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "typed"), output);
 	TEST_ASSERT_NOT_NULL(strstr(output, "exit=0"));
 }
 
