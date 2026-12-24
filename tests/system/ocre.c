@@ -12,6 +12,9 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/image.h"
+#include "apps/shared_heap_wasm.h"
+
 void setUp(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
@@ -155,6 +158,55 @@ void test_ocre_create_context_locked(void)
 }
 #endif
 
+/* Returns the value that was in the shared heap of the context, and adds one to it */
+static int use_shared_heap(struct ocre_context *context)
+{
+	const char *capabilities[] = {"ocre:shared_heap", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+	int status = -1;
+
+	write_image(context, "shared_heap.wasm", shared_heap_wasm, sizeof(shared_heap_wasm));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "shared_heap.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "shared_heap.wasm");
+
+	return OCRE_WEXITSTATUS(status);
+}
+
+void test_ocre_shared_heap_of_each_context(void)
+{
+	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(main_ctx);
+
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	TEST_ASSERT_NOT_NULL(other_ctx);
+
+	/* The containers of a context have the same memory, and the ones of the other context do not */
+
+	TEST_ASSERT_EQUAL_INT(0, use_shared_heap(main_ctx));
+	TEST_ASSERT_EQUAL_INT(1, use_shared_heap(main_ctx));
+	TEST_ASSERT_EQUAL_INT(0, use_shared_heap(other_ctx));
+	TEST_ASSERT_EQUAL_INT(2, use_shared_heap(main_ctx));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
+
+	/* A new context has new memory */
+
+	main_ctx = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(main_ctx);
+	TEST_ASSERT_EQUAL_INT(0, use_shared_heap(main_ctx));
+	TEST_ASSERT_EQUAL_INT(1, use_shared_heap(other_ctx));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -169,5 +221,6 @@ int main(void)
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_create_context_locked);
 #endif
+	RUN_TEST(test_ocre_shared_heap_of_each_context);
 	return UNITY_END();
 }

@@ -18,6 +18,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/memory.h>
 
 #include "container.h"
 #include "container_config.h"
@@ -36,6 +37,9 @@ struct ocre_context {
 	pthread_mutex_t mutex;
 	char *working_directory;
 	struct container_node *containers;
+	void *shared_heap; /* NULL until a container needs it */
+	size_t shared_heap_size;
+	bool owns_shared_heap; /* it has to be freed with the context */
 };
 
 struct container_node {
@@ -209,11 +213,43 @@ int ocre_context_close(struct ocre_context *context)
 		return -1;
 	}
 
+	if (context->owns_shared_heap) {
+		ocre_platform_free(context->shared_heap);
+	}
+
 	free(context->working_directory);
 	free(context);
 
 	return 0;
 };
+
+#ifdef CONFIG_OCRE_SHARED_HEAP
+/* Get the memory for the ocre:shared_heap capability. The containers of the context have it in common. */
+static void *get_shared_heap(struct ocre_context *context)
+{
+	if (context->shared_heap) {
+		return context->shared_heap;
+	}
+
+#ifdef CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL
+	context->shared_heap = (void *)CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS;
+#else
+	context->shared_heap = ocre_platform_malloc(CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+	if (!context->shared_heap) {
+		LOG_ERR("Failed to allocate memory for the shared heap of size %zu",
+			(size_t)CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+		return NULL;
+	}
+
+	memset(context->shared_heap, 0, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+	context->owns_shared_heap = true;
+#endif
+
+	context->shared_heap_size = CONFIG_OCRE_SHARED_HEAP_BUF_SIZE;
+
+	return context->shared_heap;
+}
+#endif
 
 /* If load is true, the directory of the container already exists. Otherwise it is created, but only if the container
  * has files.
@@ -229,6 +265,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
 	char *image_path = NULL;
+	void *shared_heap = NULL;
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	int rc;
 
@@ -345,10 +382,20 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	}
 #endif
 
+#ifdef CONFIG_OCRE_SHARED_HEAP
+	if (arguments && ocre_util_string_array_lookup(arguments->capabilities, "ocre:shared_heap")) {
+		shared_heap = get_shared_heap(context);
+		if (!shared_heap) {
+			goto error;
+		}
+	}
+#endif
+
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, runtime, computed_container_id, detached,
-					  arguments, stdin_fd, stdout_fd, stderr_fd);
+	container = ocre_container_create(image_path, container_rootfs, shared_heap,
+					  shared_heap ? context->shared_heap_size : 0, runtime, computed_container_id,
+					  detached, arguments, stdin_fd, stdout_fd, stderr_fd);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;

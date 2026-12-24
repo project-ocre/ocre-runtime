@@ -177,10 +177,10 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 	return default_runtime;
 }
 
-struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *runtime,
-					     const char *container_id, bool detached,
-					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
-					     int stderr_fd)
+struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, void *shared_heap,
+					     size_t shared_heap_size, const char *runtime, const char *container_id,
+					     bool detached, const struct ocre_container_args *arguments, int stdin_fd,
+					     int stdout_fd, int stderr_fd)
 {
 	int rc;
 	const char **capabilities = NULL;
@@ -313,7 +313,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	container->runtime_context = container->runtime->create(
 		container_id, img_path, workdir, capabilities, (const char **)container->argv,
-		(const char **)container->envp, mounts, stdin_fd, stdout_fd, stderr_fd);
+		(const char **)container->envp, mounts, shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 	if (!container->runtime_context) {
 		LOG_ERR("Failed to create container");
 		goto error_cond;
