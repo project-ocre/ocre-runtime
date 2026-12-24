@@ -162,7 +162,7 @@ static bool is_saved_container(const char *name, const char *path)
 	return ret;
 }
 
-static int delete_container_workdirs(const char *working_directory)
+int ocre_delete_container_workdirs(const char *working_directory)
 {
 	int ret = -1;
 	DIR *d = NULL;
@@ -315,7 +315,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	}
 
 #if CONFIG_OCRE_FILESYSTEM
-	delete_container_workdirs(add->working_directory);
+	ocre_delete_container_workdirs(add->working_directory);
 #endif
 
 	context = ocre_context_create(add->working_directory);

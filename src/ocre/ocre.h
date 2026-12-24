@@ -16,3 +16,8 @@ const struct ocre_runtime_vtable *ocre_get_runtime(const char *name);
  * Returns 0 on success.
  */
 int ocre_populate_context_workdir(const char *working_directory);
+
+/* Removes what is left in the working directory from the containers of processes that did not exit cleanly. The
+ * containers with saved settings are kept. Nobody else can be using the directory. Returns 0 on success.
+ */
+int ocre_delete_container_workdirs(const char *working_directory);

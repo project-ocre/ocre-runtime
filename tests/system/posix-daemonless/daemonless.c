@@ -33,6 +33,7 @@
 /* These must be run from the build directory of Ocre */
 #define OCRE_PATH	 "./src/programs/daemonless/ocre"
 #define OCRED_PATH	 "./src/programs/daemon/ocred/ocred"
+#define OCRE_CLIENT_PATH "./src/programs/daemon/ocre"
 #define WORKDIR		 "./src/ocre/var/lib/ocre"
 
 /* It never exits by itself. So, if it exits, then it was killed, and the tests do not depend on how fast that is. */
@@ -911,51 +912,52 @@ static pid_t start_daemon(const char *socket_path)
 void test_daemon_in_the_same_directory(void)
 {
 	int status;
-	struct stat st;
+	char command[256];
 	char output[1024];
 	char socket_path[64];
 
 	snprintf(socket_path, sizeof(socket_path), "/tmp/ocre-test-%d.sock", (int)getpid());
 
+	/* The containers are in the directory, so it does not matter which program has created or started them */
+
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	/* Only the process of the container uses the directory */
-
-	ocre_destroy_context(context);
+	/* But the daemon needs the directory only for itself, and this process is using it */
 
 	pid_t pid = start_daemon(socket_path);
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
 	TEST_ASSERT_TRUE(WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(1, WEXITSTATUS(status));
 
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id && " OCRE_PATH " wait id", output, sizeof(output)));
-
-	/* Nothing uses it now. The daemon only removes what is not a container. */
-
-	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/old", 0755));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/.new-123456", 0755));
+	ocre_destroy_context(context);
 
 	pid = start_daemon(socket_path);
 
-	for (int i = 0; i < POLL_COUNT && stat(WORKDIR "/containers/old", &st) == 0; i++) {
-		usleep(POLL_INTERVAL_US);
-	}
+	/* This prints the header even if it fails, so wait first until the daemon is ready */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/old", &st));
+	snprintf(command, sizeof(command),
+		 "for i in $(seq 100); do " OCRE_CLIENT_PATH
+		 " -H %s ps 2>/dev/null | grep id && break; sleep 0.1; done",
+		 socket_path);
+	int list_rc = run(command, output, sizeof(output));
+	bool listed = !list_rc && !strcmp(output, "id\tRUNNING\t" SLEEP_IMAGE "\n");
 
 	int rc = run(OCRE_PATH " ps 2>&1", output, sizeof(output));
 
+	/* It kills all the containers when it is stopped */
+
 	kill(pid, SIGTERM);
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
-
+	TEST_ASSERT_TRUE(listed);
 	TEST_ASSERT_NOT_EQUAL_INT(0, rc);
 	TEST_ASSERT_NOT_NULL(strstr(output, "in use by a daemon"));
-	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/.new-123456", &st));
 
 	context = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(context);
-	TEST_ASSERT_NOT_NULL(ocre_context_get_container_by_id(context, "id"));
+	container = ocre_context_get_container_by_id(context, "id");
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 }
 
 /* WAMR cannot do these. They must fail, and the container must keep running. */
@@ -1108,11 +1110,12 @@ void test_auto_remove_failures(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 
-	/* There is nobody to remove it if its process is killed */
+	/* If its process is killed, it is removed by the next command */
 
 	TEST_ASSERT_EQUAL_INT(0, kill(get_process("id"), SIGKILL));
-	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+	TEST_ASSERT_TRUE(wait_until_removed());
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
 }
 
 static int create_sleep_image(void)

@@ -29,7 +29,8 @@ Start with the quickest one that covers your change:
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
 | `src/shell`, `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
-| `src/programs/daemonless`, `src/programs/common` | System of daemonless |
+| `src/programs/common` | System of the daemon and daemonless |
+| `src/programs/daemonless` | System of daemonless |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses) only |
 
 ## Tools

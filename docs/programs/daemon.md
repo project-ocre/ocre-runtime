@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon
 
-The `ocred` daemon runs the containers, and the `ocre` command line controls it through a UNIX domain socket. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
+The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
 
-The command line without a daemon is a different program with the same name and the same commands.
+The command line without a daemon is a different program with the same name and the same commands. Both keep the containers in the working directory in the same way, so it is possible to use one after the other.
 
 ## Building
 
@@ -50,7 +50,28 @@ The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentati
 
 The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
-To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers. If they do not exit in 5 seconds, the daemon exits anyway.
+To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers.
+
+## How it works
+
+The containers are in the working directory. They exist until they are removed with `ocre rm`, or when they exit if they were created with `--rm`. When the daemon starts again, it finds all of them there. Check [state information](../StateInformation.md) for the files.
+
+For each request, the daemon starts a helper, which is a process that ends after the response. It does the same as the [daemonless](daemonless.md#how-it-works) program:
+
+- To start a container, it starts the process that runs it.
+- If the container is running, it sends the request to this process.
+- If it is not running, everything about the container is in its files.
+
+So if the process of a container crashes, or if the daemon itself does, the other containers are not affected:
+
+| What happens | Containers that are running |
+| ------------ | --------------------------- |
+| The process of a container crashes | Only this one ends. `ocre ps` shows it as stopped. |
+| The daemon crashes | They keep running. The next daemon controls them. |
+| The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed |
+| The system restarts | They are shown as stopped, and can be started again |
+
+The `ocre:api` capability is refused, because it needs all the containers to be in the same process. For the same reason, the memory of `ocre:shared_heap` is not shared between containers.
 
 ## Daemon options
 
@@ -87,14 +108,14 @@ echo hello | ./src/programs/daemon/ocre run cat.wasm > output.txt
 
 If this client is interrupted, for example with Ctrl-C, the container is killed.
 
-The output of a detached container goes to the output of the daemon, and it has no input.
+A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the container starts, and removed with the container.
 
 ## Client library
 
 The client is built with the `OcreClient` library, which implements the same API as the Ocre Library, but forwards everything to the daemon. The differences are:
 
 - `ocre_initialize()` ignores the custom runtimes, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
-- `ocre_destroy_context()` does not remove the containers. They are kept in the daemon until they are removed or the daemon exits.
+- `ocre_destroy_context()` does not remove the containers. They are kept until they are removed.
 - `ocre_context_create_container()` can automatically remove detached containers. The pointer to a container that was removed can still be used, but all the operations on it fail.
 - `ocre_context_create_container()` accepts file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
 
