@@ -83,7 +83,7 @@ Additional configuration options and platform overrides can be defined here as w
 
 This file usually just sets `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` and imports some other file (i.e. `autoconf.h`) so that Ocre can be configured and integrated in another build system.
 
-# Current Platform list:
+## Current Platform list:
 
 Ocre Runtime currently supports the following platforms:
 

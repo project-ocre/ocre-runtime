@@ -52,3 +52,4 @@ The programs for Linux:
 - [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md)
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
 - [Versioning](Versioning.md)
+- [Render the documentation](RenderDocs.md) as a website, with an API reference

@@ -3,7 +3,7 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-## Adding Ocre Zephyr module to a custom Zephyr application
+# Adding Ocre Zephyr module to a custom Zephyr application
 
 Ocre comes with a few samples to get you going fast:
 
@@ -60,4 +60,4 @@ And you can continue building your application normally, which should be able to
 
 See [Get Started with Zephyr](GetStartedZephyr.md) for more information, and [Configuration for Zephyr](ZephyrConfiguration.md) for the options that your application needs.
 
-Also, check the comments in the headers in `src/ocre/include/ocre` for more information on how to use Ocre in your application.
+Also, check the comments in the headers in `src/ocre/include/ocre` for more information on how to use Ocre in your application. They are also the API reference in the [rendered documentation](RenderDocs.md).
