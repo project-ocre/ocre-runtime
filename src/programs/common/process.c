@@ -102,11 +102,9 @@ static void close_others(const int *keep, int count)
 	}
 }
 
-/* From now on, our messages are in the log of the container. Only the errors are interesting there. */
+/* From now on, our messages are in the log of the container */
 static void redirect_messages(const struct process_params *params)
 {
-	__ocre_log_level = 1;
-
 	if (dup2(params->messages, STDOUT_FILENO) < 0 || dup2(params->messages, STDERR_FILENO) < 0) {
 		perror("dup2");
 	}
@@ -128,10 +126,17 @@ static int run(const struct process_params *params, int messages)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	if (!params->started_by_user) {
+		__ocre_log_level = 1;
 		redirect_messages(params);
 	}
 
 	struct ocre_container *container = load(params);
+
+	/* Only the errors are interesting in the log. This is before the start, because the container already writes
+	 * there while we redirect our messages.
+	 */
+
+	__ocre_log_level = 1;
 
 	if (!container || ocre_container_start(container)) {
 		goto finish;
