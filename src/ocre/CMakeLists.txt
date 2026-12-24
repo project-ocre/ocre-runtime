@@ -14,6 +14,7 @@ target_sources(OcreCore
     ocre.c
     util/container_directory.c
     util/detach_keys.c
+    util/directory.c
     util/line.c
     util/names.c
     util/rm_rf.c

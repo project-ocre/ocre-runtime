@@ -24,6 +24,7 @@
 
 #include "context.h"
 #include "ocre.h"
+#include "util/directory.h"
 #include "util/rm_rf.h"
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
@@ -47,51 +48,13 @@ static struct runtime_node *runtimes = NULL;
 static struct context_node *contexts = NULL;
 static pthread_mutex_t contexts_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-static int create_dir_if_not_exists(const char *path)
-{
-	int rc;
-	struct stat st;
-
-	rc = stat(path, &st);
-	if (rc && errno == ENOENT) {
-		LOG_INF("Directory '%s' does not exist, creating...", path);
-		rc = mkdir(path, 0755);
-		if (!rc) {
-			return 0;
-		}
-
-		if (errno != EEXIST) {
-			LOG_ERR("Failed to create directory '%s': errno=%d", path, errno);
-			return -1;
-		}
-
-		/* Another process has just created it */
-
-		rc = stat(path, &st);
-	}
-
-	if (rc) {
-		LOG_ERR("Failed to check directory '%s': errno=%d", path, errno);
-		return -1;
-	}
-
-	if (!S_ISDIR(st.st_mode)) {
-		LOG_ERR("Path '%s' is not a directory", path);
-		return -1;
-	}
-
-	LOG_INF("Directory '%s' already exists", path);
-
-	return 0;
-}
-
 int ocre_populate_context_workdir(const char *working_directory)
 {
 	int rc = -1;
 	char *containers_path = NULL;
 	char *images_path = NULL;
 
-	rc = create_dir_if_not_exists(working_directory);
+	rc = ocre_util_create_directory(working_directory);
 	if (rc) {
 		LOG_ERR("Failed to create Ocre working directory '%s': errno=%d", working_directory, errno);
 		return -1;
@@ -106,7 +69,7 @@ int ocre_populate_context_workdir(const char *working_directory)
 
 	sprintf(containers_path, "%s/containers", working_directory);
 
-	rc = create_dir_if_not_exists(containers_path);
+	rc = ocre_util_create_directory(containers_path);
 	if (rc) {
 		LOG_ERR("Failed to create Ocre containers directory '%s': errno=%d", containers_path, errno);
 		goto finish;
@@ -121,7 +84,7 @@ int ocre_populate_context_workdir(const char *working_directory)
 
 	sprintf(images_path, "%s/images", working_directory);
 
-	rc = create_dir_if_not_exists(images_path);
+	rc = ocre_util_create_directory(images_path);
 	if (rc) {
 		LOG_ERR("Failed to create Ocre images directory '%s': errno=%d", images_path, errno);
 		goto finish;
