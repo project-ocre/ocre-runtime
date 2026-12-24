@@ -494,31 +494,6 @@ void test_exit_status(void)
 	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 }
 
-void test_cli_wait(void)
-{
-	static const struct {
-		const char *run;
-		const char *wait;
-	} commands[] = {
-		{"run -n c return0.wasm", "0\n"},
-		{"run -n c return1.wasm", "1\n"},
-		{"run -n c blinky.wasm", "255\n"},				/* No ocre:api: main() returns -1 */
-		{"run -n c -v /does/not/exist:/mnt hello-world.wasm", "127\n"}, /* Not executed */
-		{"run -d -n c " SLEEP_IMAGE " >/dev/null && " OCRE_CLI_PATH " kill c", "137\n"},
-	};
-	char command[512];
-	char output[1024];
-
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		snprintf(command, sizeof(command),
-			 OCRE_CLI_PATH " %s >/dev/null 2>&1; " OCRE_CLI_PATH " wait c; " OCRE_CLI_PATH
-				       " rm c >/dev/null 2>&1",
-			 commands[i].run);
-		run(command, output, sizeof(output));
-		TEST_ASSERT_EQUAL_STRING_MESSAGE(commands[i].wait, output, commands[i].run);
-	}
-}
-
 void test_start_not_executed(void)
 {
 	/* It is accepted, and then it exits because the runtime engine cannot instantiate it */
@@ -1110,81 +1085,12 @@ void test_cli_images_from_another_directory(void)
 	TEST_ASSERT_NOT_NULL(strstr(output, "return0.wasm"));
 }
 
-void test_cli_image_not_found(void)
-{
-	char output[1024];
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls missing.wasm 2>&1", output, sizeof(output)));
-	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to list image"));
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm missing.wasm 2>&1", output, sizeof(output)));
-	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to remove image"));
-}
-
-void test_cli_volumes(void)
-{
-	char output[4096];
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run(OCRE_CLI_PATH " run -n volumes -v cli-volume:/data hello-world.wasm", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm volumes", output, sizeof(output)));
-
-	/* It is still there without the container */
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume ls", output, sizeof(output)));
-	TEST_ASSERT_NOT_NULL(strstr(output, "\ncli-volume\n"));
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume rm cli-volume", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " volume ls", output, sizeof(output)));
-	TEST_ASSERT_NULL(strstr(output, "cli-volume"));
-	TEST_ASSERT_NOT_EQUAL(0, run(OCRE_CLI_PATH " volume rm cli-volume 2>&1", output, sizeof(output)));
-	TEST_ASSERT_NOT_NULL(strstr(output, "does not exist"));
-}
-
 /* (module (memory (export "memory") 1) (func (export "main") (result i32) i32.const 42)) */
 static const unsigned char return42_image[] = {
 	0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03, 0x02,
 	0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x11, 0x02, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
 	0x02, 0x00, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, 0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b,
 };
-
-void test_cli_pull(void)
-{
-	char output[4096];
-	char command[256];
-
-	int port = http_server_start(return42_image, sizeof(return42_image));
-
-	unlink("./src/ocre/var/lib/ocre/images/file.wasm");
-	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/file.wasm", port);
-	int first = run(command, output, sizeof(output));
-
-	/* The second one is another name for the same image */
-
-	char second_output[256];
-	unlink("./src/ocre/var/lib/ocre/images/other.wasm");
-	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/file.wasm other.wasm", port);
-	int second = run(command, second_output, sizeof(second_output));
-
-	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/missing.wasm", port);
-	int missing = run(command, second_output + 128, sizeof(second_output) - 128);
-
-	http_server_stop();
-
-	TEST_ASSERT_EQUAL_INT(0, first);
-	TEST_ASSERT_EQUAL_STRING("file.wasm\n", output);
-	TEST_ASSERT_EQUAL_INT(0, second);
-	TEST_ASSERT_EQUAL_STRING("other.wasm\n", second_output);
-	TEST_ASSERT_NOT_EQUAL_INT(0, missing);
-	TEST_ASSERT_NOT_EQUAL_INT(0, access("./src/ocre/var/lib/ocre/images/missing.wasm", F_OK));
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -n pulled file.wasm", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " wait pulled", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("42\n", output);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm pulled", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm file.wasm", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " image rm other.wasm", output, sizeof(output)));
-}
 
 void test_second_daemon_same_socket(void)
 {
@@ -1560,134 +1466,6 @@ void test_image_is_not_a_file(void)
 #define OCRE_CLI OCRE_CLI_PATH
 #include "../attach.h"
 
-void test_logs(void)
-{
-	char output[2048];
-
-	/* There is nothing before it starts */
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " create -n id print_args.wasm hello", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("", output);
-
-	/* In the foreground, the output goes to both. Only the one of the last run is kept. */
-
-	for (int i = 0; i < 2; i++) {
-		char logs[2048];
-
-		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
-		char *end = strstr(output, "argv[1]=hello\n");
-		TEST_ASSERT_NOT_NULL(end);
-
-		/* The command also prints the ID */
-
-		end[strlen("argv[1]=hello\n")] = '\0';
-
-		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id", logs, sizeof(logs)));
-		TEST_ASSERT_EQUAL_STRING(output, logs);
-	}
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs unknown 2>&1", output, sizeof(output)));
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs 2>&1", output, sizeof(output)));
-}
-
-void test_logs_streams(void)
-{
-	char output[1024];
-
-	/* This copies the input to the standard error */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run("echo hello | " OCRE_CLI_PATH " run -n id cat.wasm -e 2>&1 >/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("hello\n", output);
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id 2>/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("", output);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs id 2>&1 >/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("hello\n", output);
-}
-
-void test_logs_follow(void)
-{
-	char output[1024];
-
-	/* Two readers get everything, also what is written after they start, and they stop with the container. It is
-	 * removed at the same time.
-	 */
-
-	TEST_ASSERT_EQUAL_INT(0, run("(sleep 0.3; echo one; sleep 0.7; echo two) | " OCRE_CLI_PATH
-				     " run --rm -n id cat.wasm > /dev/null & sleep 0.6; " OCRE_CLI_PATH
-				     " logs -f id & " OCRE_CLI_PATH " logs -f id; wait",
-				     output, sizeof(output)));
-
-	TEST_ASSERT_EQUAL_size_t(strlen("one\ntwo\n") * 2, strlen(output));
-
-	char *two = strstr(output, "two\n");
-	TEST_ASSERT_NOT_NULL(two);
-	TEST_ASSERT_NOT_NULL(strstr(two + 1, "two\n"));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-}
-
-void test_large_output(void)
-{
-	char output[1024];
-
-	/* Nothing is lost in the foreground, even if it is slow, and more than what the log keeps */
-
-	TEST_ASSERT_EQUAL_INT(0, run("seq 300000 > large.txt; " OCRE_CLI_PATH " run -n id cat.wasm < large.txt"
-				     " | (sleep 1; cat) | cmp - large.txt && echo same",
-				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("same\n", output);
-
-	/* The log has the end of it */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run(OCRE_CLI_PATH
-		       " logs id > logs.txt; tail -c $(stat -c %s logs.txt) large.txt | cmp - logs.txt"
-		       " && test $(stat -c %s logs.txt) -gt 500000 && test $(stat -c %s logs.txt) -lt 1048576"
-		       " && echo same; rm -f logs.txt large.txt",
-		       output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("same\n", output);
-}
-
-void test_output_reader_gone(void)
-{
-	char output[1024];
-
-	/* The container is told that nobody reads its output, so it exits by itself */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run("yes | timeout 10 " OCRE_CLI_PATH " run -n id cat.wasm | head -n 1", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("y\n", output);
-	TEST_ASSERT_EQUAL_INT(0, run("timeout 5 " OCRE_CLI_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("1\n", output);
-}
-
-void test_kill_with_endless_output(void)
-{
-	char output[1024];
-
-	/* The container writes all the time, but this does not prevent the other commands */
-
-	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_CLI_PATH
-				     " run -n id cat.wasm > /dev/null) & sleep 1; timeout 5 " OCRE_CLI_PATH
-				     " kill id > /dev/null; echo $?; timeout 5 " OCRE_CLI_PATH " wait id",
-				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n137\n", output);
-}
-
-void test_kill_with_blocked_output(void)
-{
-	char output[1024];
-
-	/* Nobody reads the output, but the pipe is open, so the container is blocked */
-
-	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_CLI_PATH " run -n id cat.wasm) | (sleep 1; " OCRE_CLI_PATH
-				     " kill id > /dev/null; timeout 3 " OCRE_CLI_PATH " wait id > /dev/null; echo $?)",
-				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n", output);
-}
-
 /* Wait until the container has started at least this many times. It writes a line in each one. */
 static bool wait_for_runs(int count)
 {
@@ -1998,7 +1776,6 @@ int main(void)
 	RUN_TEST(test_start_and_remove_while_running);
 	RUN_TEST(test_exit_status);
 	RUN_TEST(test_start_not_executed);
-	RUN_TEST(test_cli_wait);
 	RUN_TEST(test_multiple_waiters);
 	RUN_TEST(test_foreground_client_gone);
 	RUN_TEST(test_half_closed_client);
@@ -2027,9 +1804,6 @@ int main(void)
 	RUN_TEST(test_daemon_working_directory_option);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
-	RUN_TEST(test_cli_image_not_found);
-	RUN_TEST(test_cli_volumes);
-	RUN_TEST(test_cli_pull);
 	RUN_TEST(test_second_daemon_same_socket);
 	RUN_TEST(test_second_daemon_same_pid_file);
 	RUN_TEST(test_daemon_does_not_overwrite_files);
@@ -2041,13 +1815,6 @@ int main(void)
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
 	RUN_ATTACH_TESTS();
-	RUN_TEST(test_logs);
-	RUN_TEST(test_logs_streams);
-	RUN_TEST(test_logs_follow);
-	RUN_TEST(test_large_output);
-	RUN_TEST(test_output_reader_gone);
-	RUN_TEST(test_kill_with_endless_output);
-	RUN_TEST(test_kill_with_blocked_output);
 	RUN_TEST(test_restart_policy);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);

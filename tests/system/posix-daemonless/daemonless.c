@@ -333,29 +333,6 @@ void test_exit_code_is_kept(void)
 	TEST_ASSERT_EQUAL_STRING("1\n", output);
 }
 
-void test_cli_wait(void)
-{
-	static const struct {
-		const char *run;
-		const char *wait;
-	} commands[] = {
-		{"run -n c return0.wasm", "0\n"},
-		{"run -n c return1.wasm", "1\n"},
-		{"run -n c -v /does/not/exist:/mnt return0.wasm", "127\n"}, /* Not executed */
-		{"run -d -n c " SLEEP_IMAGE " >/dev/null && " OCRE_PATH " kill c", "137\n"},
-	};
-	char command[512];
-	char output[1024];
-
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		snprintf(command, sizeof(command),
-			 OCRE_PATH " %s >/dev/null 2>&1; " OCRE_PATH " wait c; " OCRE_PATH " rm c >/dev/null 2>&1",
-			 commands[i].run);
-		run(command, output, sizeof(output));
-		TEST_ASSERT_EQUAL_STRING_MESSAGE(commands[i].wait, output, commands[i].run);
-	}
-}
-
 void test_configuration_is_kept(void)
 {
 	char output[1024];
@@ -1154,133 +1131,6 @@ void test_shared_heap_of_each_working_directory(void)
 #define OCRE_CLI OCRE_PATH
 #include "../attach.h"
 
-void test_logs(void)
-{
-	char output[2048];
-
-	/* There is nothing before it starts */
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " create -n id print_args.wasm hello", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " logs id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("", output);
-
-	/* In the foreground, the output goes to both. Only the one of the last run is kept. */
-
-	for (int i = 0; i < 2; i++) {
-		char logs[2048];
-
-		TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " start id", output, sizeof(output)));
-		char *end = strstr(output, "argv[1]=hello\n");
-		TEST_ASSERT_NOT_NULL(end);
-
-		/* The command also prints the ID */
-
-		end[strlen("argv[1]=hello\n")] = '\0';
-
-		TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " logs id", logs, sizeof(logs)));
-		TEST_ASSERT_EQUAL_STRING(output, logs);
-	}
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_PATH " logs unknown 2>&1", output, sizeof(output)));
-	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_PATH " logs 2>&1", output, sizeof(output)));
-}
-
-void test_logs_streams(void)
-{
-	char output[1024];
-
-	/* This copies the input to the standard error */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run("echo hello | " OCRE_PATH " run -n id cat.wasm -e 2>&1 >/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("hello\n", output);
-
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " logs id 2>/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("", output);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " logs id 2>&1 >/dev/null", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("hello\n", output);
-}
-
-void test_logs_follow(void)
-{
-	char output[1024];
-
-	/* Two readers get everything, also what is written after they start, and they stop with the container. It is
-	 * removed at the same time.
-	 */
-
-	TEST_ASSERT_EQUAL_INT(0, run("(sleep 0.3; echo one; sleep 0.7; echo two) | " OCRE_PATH
-				     " run --rm -n id cat.wasm > /dev/null & sleep 0.6; " OCRE_PATH
-				     " logs -f id & " OCRE_PATH " logs -f id; wait",
-				     output, sizeof(output)));
-
-	TEST_ASSERT_EQUAL_size_t(strlen("one\ntwo\n") * 2, strlen(output));
-
-	char *two = strstr(output, "two\n");
-	TEST_ASSERT_NOT_NULL(two);
-	TEST_ASSERT_NOT_NULL(strstr(two + 1, "two\n"));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-}
-
-void test_large_output(void)
-{
-	char output[1024];
-
-	/* Nothing is lost in the foreground, even if it is slow, and more than what the log keeps */
-
-	TEST_ASSERT_EQUAL_INT(0, run("seq 300000 > large.txt; " OCRE_PATH " run -n id cat.wasm < large.txt"
-				     " | (sleep 1; cat) | cmp - large.txt && echo same",
-				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("same\n", output);
-
-	/* The log has the end of it */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run(OCRE_PATH " logs id > logs.txt; tail -c $(stat -c %s logs.txt) large.txt | cmp - logs.txt"
-				 " && test $(stat -c %s logs.txt) -gt 500000 && test $(stat -c %s logs.txt) -lt 1048576"
-				 " && echo same; rm -f logs.txt large.txt",
-		       output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("same\n", output);
-}
-
-void test_output_reader_gone(void)
-{
-	char output[1024];
-
-	/* The container is told that nobody reads its output, so it exits by itself */
-
-	TEST_ASSERT_EQUAL_INT(
-		0, run("yes | " TIMEOUT OCRE_PATH " run -n id cat.wasm | head -n 1", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("y\n", output);
-	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("1\n", output);
-}
-
-void test_kill_with_endless_output(void)
-{
-	char output[1024];
-
-	/* The container writes all the time, but this does not prevent the other commands */
-
-	TEST_ASSERT_EQUAL_INT(0,
-			      run("(yes | " OCRE_PATH " run -n id cat.wasm > /dev/null) & sleep 1; timeout 5 " OCRE_PATH
-				  " kill id > /dev/null; echo $?; timeout 5 " OCRE_PATH " wait id",
-				  output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("0\n137\n", output);
-}
-
-void test_kill_with_blocked_output(void)
-{
-	char output[1024];
-
-	/* Nobody reads the output, but the pipe is open, so the container is blocked. */
-
-	TEST_ASSERT_EQUAL_INT(0, run("(yes | " OCRE_PATH " run -n id cat.wasm) | (sleep 1; " OCRE_PATH
-				     " kill id > /dev/null; " TIMEOUT OCRE_PATH " wait id)",
-				     output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("137\n", output);
-}
-
 /* Count the lines with this text in the log of the container */
 static int count_in_log(const char *text)
 {
@@ -1619,7 +1469,6 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_detached_outlives_command);
 	RUN_TEST(test_exit_code_is_kept);
-	RUN_TEST(test_cli_wait);
 	RUN_TEST(test_configuration_is_kept);
 	RUN_TEST(test_rootfs_is_kept);
 	RUN_TEST(test_detached_output_goes_to_the_log);
@@ -1656,13 +1505,6 @@ int main(void)
 	RUN_TEST(test_working_directory_option);
 	RUN_TEST(test_shared_heap_of_each_working_directory);
 	RUN_ATTACH_TESTS();
-	RUN_TEST(test_logs);
-	RUN_TEST(test_logs_streams);
-	RUN_TEST(test_logs_follow);
-	RUN_TEST(test_large_output);
-	RUN_TEST(test_output_reader_gone);
-	RUN_TEST(test_kill_with_endless_output);
-	RUN_TEST(test_kill_with_blocked_output);
 	RUN_TEST(test_restart_always);
 	RUN_TEST(test_restart_on_failure);
 	RUN_TEST(test_restart_after_crash);

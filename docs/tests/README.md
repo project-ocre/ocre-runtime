@@ -15,6 +15,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | System, Linux | `tests/system/posix` | The Ocre Library with real containers | [System Tests](SystemTests.md#linux) |
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System Tests](SystemTests.md#daemon-and-client) |
 | System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System Tests](SystemTests.md#daemonless) |
+| System, command line | `tests/system/cli` | The `ocre` command, in the same way for the daemon, daemonless and the firmware | [System Tests](SystemTests.md#command-line) |
 | System, Zephyr | `tests/system/zephyr` | The Ocre Library on `native_sim` and in QEMU | [System Tests](SystemTests.md#zephyr) |
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
@@ -28,7 +29,8 @@ Start with the quickest one that covers your change:
 | `src/runtime`, `wasm-micro-runtime` | System on Linux and Zephyr, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
-| `src/shell`, `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
+| `src/shell` | Unit, system of the command line for all the targets |
+| `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
@@ -118,7 +120,8 @@ CI runs all of this for each pull request, except for the tests on real hardware
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
 - For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux and on Zephyr, and the last three also with the daemon and daemonless.
-- For something specific to the daemon or its command line, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
+- For a command, or for what the user sees, add a case to `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless and for the firmware.
+- For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.
 

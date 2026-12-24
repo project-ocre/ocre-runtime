@@ -85,11 +85,25 @@ foreach(source ${OCRE_TESTS})
     )
 endforeach()
 
+# The command line, with the same test as the firmware for Zephyr
+add_custom_command(
+    OUTPUT test_cli.testpass
+    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_cli.%m.profraw
+        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli ocre
+        python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemonless $<TARGET_FILE:ocre>
+    DEPENDS
+        ocred
+        ocre_cli
+        ocre
+    VERBATIM
+)
+
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS
         test_context.testpass
         test_container.testpass
         test_input_output.testpass
+        test_cli.testpass
         test_daemonless.testpass
 )

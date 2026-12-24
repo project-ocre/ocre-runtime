@@ -1,0 +1,234 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""What is tested, and how each one is different from the others."""
+
+import glob
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+
+from terminal import ConsoleTerminal, LinuxTerminal, SerialTerminal, TelnetTerminal
+
+
+class Target:
+    # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails.
+
+    #: Containers can have a restart policy
+    has_restart = True
+
+    #: A detached container can be removed automatically
+    has_detached_removal = True
+
+    #: How much of the output is kept, in bytes
+    log_size = 1024 * 1024
+
+    #: The standard error of a command is separate, and can be redirected
+    has_redirection = True
+
+    #: It can download images. Otherwise, cli.wasm is already there.
+    has_network = True
+
+    #: It is possible to use two terminals at the same time
+    has_two_terminals = True
+
+    #: If the connection is lost, the next one continues with the command that was running
+    has_persistent_terminals = False
+
+    #: The test can end it at any moment
+    can_crash = True
+
+    #: What is still there after this
+    keeps_images = True
+    keeps_containers = True
+
+    #: Where the containers find the web server of the test
+    server = "127.0.0.1"
+
+    def start(self):
+        """Start it, with no images and no containers"""
+
+    def stop(self):
+        """End it, together with all the terminals"""
+
+    def open_terminal(self):
+        """Open another terminal"""
+        raise NotImplementedError
+
+    def crash(self, first, second):
+        """End everything at the same time, and start again. Returns the new terminals."""
+        raise NotImplementedError
+
+    def make_directory(self, terminal, name):
+        """Create a new directory for the mounts. Returns its absolute path."""
+        raise NotImplementedError
+
+    def reopen_terminal(self, terminal):
+        """Close it without warning, and open a new one"""
+        terminal.close()
+        return self.open_terminal()
+
+
+class Linux(Target):
+    def __init__(self, ocre):
+        self.ocre = os.path.abspath(ocre)
+        self.options = ""
+
+    def start(self):
+        self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
+        self.workdir = os.path.join(self.directory, "work")
+        os.mkdir(self.workdir)
+
+    def stop(self):
+        shutil.rmtree(self.directory)
+
+    def open_terminal(self):
+        # So that the commands are the same everywhere
+        return LinuxTerminal(f'ocre() {{ {self.ocre} {self.options} "$@"; }}', self.directory)
+
+    def make_directory(self, terminal, name):
+        path = os.path.join(self.directory, name)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def crash(self, first, second):
+        # All the processes have the path in their arguments, also the supervisors and the containers
+        for _ in range(3):
+            for path in glob.glob("/proc/[0-9]*/cmdline"):
+                try:
+                    with open(path, "rb") as f:
+                        if self.directory.encode() in f.read():
+                            os.kill(int(path.split("/")[2]), signal.SIGKILL)
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+        first.synchronize()
+        second.synchronize()
+        return first, second
+
+
+class Daemonless(Linux):
+    def start(self):
+        super().start()
+        self.options = f"-w {self.workdir}"
+
+
+class Daemon(Linux):
+    def __init__(self, ocre, ocred):
+        super().__init__(ocre)
+        self.ocred = os.path.abspath(ocred)
+
+    def start(self):
+        super().start()
+        path = os.path.join(self.directory, "ocre.sock")
+        self.options = f"-H {path}"
+        self.log = open(os.path.join(self.directory, "log"), "ab")
+        self.start_daemon(path)
+
+    def crash(self, first, second):
+        super().crash(first, second)
+        self.process.wait()
+        self.start_daemon(os.path.join(self.directory, "ocre.sock"))
+        return first, second
+
+    def start_daemon(self, path):
+        self.process = subprocess.Popen(
+            [self.ocred, "-w", self.workdir, "-H", path,
+                "-P", os.path.join(self.directory, "pid")],
+            stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
+        deadline = time.monotonic() + 10
+        while not self.is_ready(path):
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError("The daemon does not start")
+            time.sleep(0.05)
+
+    @staticmethod
+    def is_ready(path):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            return s.connect_ex(path) == 0
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(20)
+        self.log.close()
+        super().stop()
+
+
+class Zephyr(Target):
+    has_restart = False
+    has_detached_removal = False
+    log_size = 4096
+    has_redirection = False
+    has_persistent_terminals = True
+    keeps_containers = False
+
+    def reopen_terminal(self, terminal):
+        terminal.close()
+        # Zephyr only accepts a connection after the previous one ended
+        time.sleep(1)
+        return TelnetTerminal(self.address, self.port, in_use=True)
+
+    def make_directory(self, terminal, name):
+        path = f"/lfs/{name}"
+        # It can be there from the last time
+        terminal.run(f"fs mkdir {path}")
+        return path
+
+
+class Firmware(Zephyr):
+    address = "127.0.0.1"
+    port = 2323
+
+    def __init__(self, build_dir):
+        self.build_dir = build_dir
+        # Inside of QEMU, this is the computer
+        with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
+            qemu = "CONFIG_NET_QEMU_USER=y\n" in f
+        self.server = "10.0.2.2" if qemu else "127.0.0.1"
+        # The flash of QEMU is only in its memory
+        self.keeps_images = not qemu
+
+    def start(self):
+        self.console = ConsoleTerminal(self.build_dir)
+        self.console_used = False
+
+    def stop(self):
+        self.console.close()
+
+    def crash(self, first, second):
+        second.close()
+        self.console.close()
+        self.start()
+        return self.open_terminal(), self.open_terminal()
+
+    def open_terminal(self):
+        if not self.console_used:
+            self.console_used = True
+            return self.console
+        return TelnetTerminal(self.address, self.port)
+
+
+class Board(Zephyr):
+    port = 23
+    can_crash = False
+
+    def __init__(self, serial, address, server):
+        self.serial = serial
+        self.address = address
+        self.has_network = address is not None
+        self.has_two_terminals = address is not None
+        self.server = server
+
+    def start(self):
+        self.console_used = False
+
+    def open_terminal(self):
+        if not self.console_used:
+            self.console_used = True
+            return SerialTerminal(self.serial)
+        return TelnetTerminal(self.address, self.port)

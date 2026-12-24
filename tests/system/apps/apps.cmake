@@ -7,6 +7,7 @@
 # "make test-apps". This always builds all of them, and updates the headers in the source directory.
 
 set(OCRE_TEST_APPS
+    cli
     environ
     files
     shared_heap
