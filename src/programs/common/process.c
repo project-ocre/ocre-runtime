@@ -18,15 +18,18 @@
 #include <unistd.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/config.h>
 
 /* The functions of the Ocre Library API used here are the ones of the library, and not the ones of the client. Check
  * CMakeLists.txt in the daemonless program.
  */
 #include "../../ocre/context.h"
+#include "../../ocre/util/string_array.h"
 #include "../daemon/ocred/log_file.h"
 #include "../daemon/ocred/server.h"
 
 #include "process.h"
+#include "shared_heap.h"
 
 /* There is a single container in the process, and all this is only used there */
 
@@ -46,14 +49,25 @@ static bool finished;
 
 static struct container *load(const char *workdir)
 {
+	void *shared_heap = NULL;
+
 	ocred_server_setup_signals();
+
+	if (ocre_util_string_array_lookup((const char **)config.capabilities, "ocre:shared_heap")) {
+		/* The one of the library would only be for this process */
+
+		shared_heap = ocre_shared_heap_map(workdir, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
+		if (!shared_heap) {
+			return NULL;
+		}
+	}
 
 	if (pipe2(server.wake, O_CLOEXEC | O_NONBLOCK) || ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to prepare the process of the container\n");
 		return NULL;
 	}
 
-	server.context = ocre_context_create(workdir);
+	server.context = ocre_context_create(workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0);
 
 	return server.context ? ocred_container_load(&server, container_id, &config) : NULL;
 }

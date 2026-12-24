@@ -71,7 +71,7 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 | The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed |
 | The system restarts | They are shown as stopped, and can be started again |
 
-The `ocre:api` capability is refused, because it needs all the containers to be in the same process. For the same reason, the memory of `ocre:shared_heap` is not shared between containers.
+The `ocre:api` capability is refused, because it needs all the containers to be in the same process. The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
 ## Daemon options
 

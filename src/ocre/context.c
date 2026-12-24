@@ -93,7 +93,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 	return -1;
 }
 
-struct ocre_context *ocre_context_create(const char *workdir)
+struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size)
 {
 	int rc;
 
@@ -117,6 +117,9 @@ struct ocre_context *ocre_context_create(const char *workdir)
 	if (!context->working_directory) {
 		goto error;
 	}
+
+	context->shared_heap = shared_heap;
+	context->shared_heap_size = shared_heap_size;
 
 	/* Initialize containers list */
 

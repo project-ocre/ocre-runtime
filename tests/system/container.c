@@ -16,6 +16,8 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/shared_heap_wasm.h"
+
 #ifndef __ZEPHYR__
 #include "apps/files_wasm.h"
 #include "apps/image.h"
@@ -743,6 +745,36 @@ void test_ocre_container_filesystem_isolated(void)
 }
 #endif
 
+void test_ocre_container_shared_heap(void)
+{
+	/* Each container adds one to what the other one left there. It can have any value at the beginning. */
+
+	const char *capabilities[] = {"ocre:shared_heap", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+	struct ocre_container *containers[] = {
+		create_from_bytes("a.wasm", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
+		create_from_bytes("b.wasm", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
+	};
+	int previous = -1;
+
+	for (int i = 0; i < 4; i++) {
+		int status = -1;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i % 2]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i % 2], &status));
+		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+
+		if (i > 0) {
+			TEST_ASSERT_EQUAL_INT((previous + 1) % 256, OCRE_WEXITSTATUS(status));
+		}
+
+		previous = OCRE_WEXITSTATUS(status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[0]));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[1]));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -778,5 +810,6 @@ int main(void)
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_filesystem_isolated);
 #endif
+	RUN_TEST(test_ocre_container_shared_heap);
 	return UNITY_END();
 }

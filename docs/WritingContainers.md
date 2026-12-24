@@ -84,7 +84,7 @@ By default, a container can compute, read the clocks, get random numbers, and us
 | `ocre:shared_heap` | A memory area that is common to all the containers that have this capability | `CONFIG_OCRE_SHARED_HEAP` |
 | `ocre:api` | Deprecated: do not use it in new containers | |
 
-On Linux, all of them are available in the Ocre Library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs run each container in its own process. So they refuse `ocre:api`, and the memory of `ocre:shared_heap` is not shared with other containers.
+On Linux, all of them are available in the Ocre Library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs run each container in its own process. So they refuse `ocre:api`.
 
 **A capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
 
@@ -143,11 +143,11 @@ Only IPv4 addresses are allowed. With an IPv6 address, `bind()` and `connect()` 
 
 ## Shared heap
 
-With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr (64 KB by default) and 128 KB on Linux. So it starts at the address `4 GB - size`.
+With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. For the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, these are the ones in the same working directory. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr (64 KB by default) and 128 KB on Linux. So it starts at the address `4 GB - size`.
 
-There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize.
+There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize. Atomic operations work, but do not use `memory.atomic.wait`: in the daemon and daemonless programs, another container cannot wake it up.
 
-The content is not cleared when a container exits. With the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux, each container runs in its own process, so nothing is shared.
+The content is not cleared when a container exits. With the daemon and daemonless programs, it stays until the system restarts, even if no container is using it.
 
 ## Memory
 

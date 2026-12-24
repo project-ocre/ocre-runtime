@@ -13,6 +13,7 @@ find_package(Threads)
 add_library(OcreContainerProcess STATIC
     local.c
     process.c
+    shared_heap.c
     store.c
     ../daemon/ocred/containers.c
     ../daemon/ocred/handlers.c
