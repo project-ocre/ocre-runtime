@@ -16,12 +16,6 @@
  * then creates late.txt. It reads the content because some versions of the runtime open files that do not exist.
  * It gives up waiting after a few seconds, which can only happen if another container changed what its root
  * directory is.
- *
- * Build it with the WASI SDK, and update files_wasm.h:
- *
- *   /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -Os -fno-builtin -nostdlib -Wl,--no-entry -Wl,--export=_start \
- *       -Wl,--strip-all -o files.wasm files.c
- *   xxd -i files.wasm
  */
 
 #include <stdint.h>

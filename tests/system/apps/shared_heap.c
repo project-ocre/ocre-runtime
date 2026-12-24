@@ -8,12 +8,6 @@
 /*
  * Container that uses the memory of the ocre:shared_heap capability. It adds one to a byte, and exits with the value
  * that was there before.
- *
- * Build it with the WASI SDK, and update shared_heap_wasm.h:
- *
- *   /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -Os -fno-builtin -nostdlib -matomics -mbulk-memory \
- *       -Wl,--no-entry -Wl,--export=_start -Wl,--strip-all -o shared_heap.wasm shared_heap.c
- *   xxd -i shared_heap.wasm
  */
 
 #include <stdint.h>

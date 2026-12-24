@@ -57,6 +57,10 @@ jobs:
         working-directory: build
         run: make
 
+      - name: Check the programs of the tests
+        working-directory: build
+        run: make test-apps && git diff --exit-code ../tests/system/apps
+
       - name: Run (system tests)
         working-directory: build
         run: make run-systests

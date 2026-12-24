@@ -159,3 +159,17 @@ program and the images, and read the result on the serial port.
 ### Details
 
 Each test must be run individually. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
+
+## Programs for the containers
+
+Most tests use the containers from `ocre-sdk`. When these are not enough, there are small programs in `tests/system/apps`. Each `NAME.c` has a `NAME_wasm.h` with the program in the array `NAME_wasm`. The tests include it, so the same test also works on a board.
+
+After changing a program, update its header from the build directory of `tests/system/posix`, and commit both files:
+
+```sh
+make test-apps
+```
+
+To add a program, write its source, and add its name to the list in `tests/system/apps/apps.cmake`.
+
+The CI does the same, and fails if this changes a header. Another version of the WASI SDK can build something different, so use the one of the [devcontainer](../Devcontainers.md).

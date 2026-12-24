@@ -28,6 +28,8 @@ project(OcreSystemTestPosix LANGUAGES C)
 
 add_subdirectory(../../.. ocre)
 
+include(../apps/apps.cmake)
+
 add_library(Unity STATIC
     ../../Unity/src/unity.c
 )

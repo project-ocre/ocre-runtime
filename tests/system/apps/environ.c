@@ -8,12 +8,6 @@
 /*
  * Container that writes its environment variables to the standard output, with a zero after each one. It calls WASI
  * directly, without the C library, so it stays small enough to be in the tests.
- *
- * Build it with the WASI SDK, and update environ_wasm.h:
- *
- *   /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -Os -fno-builtin -nostdlib -Wl,--no-entry -Wl,--export=_start \
- *       -Wl,--strip-all -o environ.wasm environ.c
- *   xxd -i environ.wasm
  */
 
 #include <stdint.h>
