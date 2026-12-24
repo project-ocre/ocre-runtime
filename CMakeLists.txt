@@ -43,8 +43,10 @@ add_subdirectory(src/samples/demo/posix)
 
 # programs
 
-# the containers run in the ocred daemon, controlled by the ocre command line
+add_subdirectory(src/programs/common)
+
+# the containers are managed by the ocred daemon, controlled by the ocre command line
 add_subdirectory(src/programs/daemon)
 
-# the containers run in the ocre command itself
+# the containers are managed by the ocre command line itself
 add_subdirectory(src/programs/daemonless)

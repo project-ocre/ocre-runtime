@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -238,7 +239,25 @@ static int check_peer_user(int s)
 	return 0;
 }
 
-int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+/* Wait until there is something to receive. Fails if the client is gone before this. */
+static int wait_for_response(int socket, int client)
+{
+	struct pollfd pfds[] = {{.fd = socket, .events = POLLIN}, {.fd = client}};
+
+	for (;;) {
+		int rc = poll(pfds, 2, -1);
+		if (rc < 0 && errno != EINTR) {
+			perror("poll");
+			return -1;
+		}
+
+		if (rc > 0) {
+			return pfds[0].revents ? 0 : -1;
+		}
+	}
+}
+
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
 		      struct ocre_ipc_response *response)
 {
 	int ret = -1;
@@ -262,6 +281,10 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const 
 		goto finish;
 	}
 
+	if (client >= 0 && wait_for_response(socket, client)) {
+		goto finish;
+	}
+
 	ret = receive_response(socket, response);
 
 finish:
@@ -281,7 +304,7 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 		return -1;
 	}
 
-	int rc = ocre_ipc_exchange(s, request, fds, fd_count, response);
+	int rc = ocre_ipc_exchange(s, request, fds, fd_count, -1, response);
 
 	close(s);
 

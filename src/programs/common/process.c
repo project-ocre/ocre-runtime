@@ -229,15 +229,14 @@ static pid_t flush_and_fork(void)
 	return pid;
 }
 
-pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *locked_entry, int workdir_lock,
-			 int client)
+pid_t ocre_process_start(const char *workdir, const char *id, const struct store_entry *locked_entry, int client)
 {
 	pid_t pid = flush_and_fork();
 	if (pid) {
 		return pid;
 	}
 
-	const int keep[] = {locked_entry->dir, locked_entry->config, workdir_lock, client};
+	const int keep[] = {locked_entry->dir, locked_entry->config, client};
 
 	close_others(keep, sizeof(keep) / sizeof(keep[0]));
 

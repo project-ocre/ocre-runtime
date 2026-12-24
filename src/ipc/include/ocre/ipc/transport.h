@@ -64,11 +64,12 @@ ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, siz
  * @param request The request
  * @param fds File descriptors to be sent along. Can be NULL.
  * @param fd_count Number of file descriptors to be sent
+ * @param client Give up if this other socket is disconnected before the response. Negative to always wait.
  * @param[out] response The response. Should be cleared with ocre_ipc_response_clear(), even on failure.
  *
  * @return 0 if a response was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
 		      struct ocre_ipc_response *response);
 
 /**
