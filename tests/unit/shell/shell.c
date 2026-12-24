@@ -338,7 +338,7 @@ static void test_container_commands_report_failure(void)
 
 static void test_container_commands_wrong_arguments(void)
 {
-	static const char *const commands[] = {"start", "kill", "rm", "stop", "pause", "unpause", "wait"};
+	static const char *const commands[] = {"start", "kill", "rm", "stop", "pause", "unpause", "wait", "logs"};
 
 	/* This status is not enough for all of them, but they have to fail before */
 
@@ -649,6 +649,30 @@ static void test_image_without_memory(void)
 	TEST_ASSERT_TRUE(tmp_exists("images/a"));
 }
 
+static void test_logs(void)
+{
+	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
+
+	/* It does not depend on the status, because the logs are kept until the container is removed */
+
+	for (int status = 1; status < 7; status++) {
+		fake.containers[0].status = status;
+		ASSERT_ACCEPTED("logs c", "logs(c follow=0 fds=1,2) ");
+		ASSERT_ACCEPTED("logs -f c", "logs(c follow=1 fds=1,2) ");
+	}
+
+	/* Only the output of the container, so that it is possible to redirect it */
+
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+	ASSERT_REFUSED("logs -x c");
+	ASSERT_REFUSED("logs c -f");
+
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("logs c"));
+	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -682,5 +706,6 @@ int main(void)
 	RUN_TEST(test_image_pull_existing_fails);
 	RUN_TEST(test_image_pull_errors);
 	RUN_TEST(test_image_without_memory);
+	RUN_TEST(test_logs);
 	return UNITY_END();
 }

@@ -74,4 +74,6 @@ If a container has a [restart policy](../OcreCli.md#container-create), the super
 
 The standard input, output and error of a container that is not detached are the ones of the command that starts it. If this command is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, and its output goes to the `log` file in its directory. This file is emptied when the user starts the container, and removed with the container.
+A detached container has no input, and its output only goes to its log. Use [`ocre logs`](../OcreCli.md#container-logs) to see it. The output of the other containers is also in their logs.
+
+The supervisor of the container receives its output, and writes it to the log and to where it should go. If this is a terminal, or only the log, then the container also writes to a terminal, so each line appears immediately. Otherwise it is a pipe, and many programs only write when they have a large block, or when they exit.

@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _GNU_SOURCE
+
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -17,6 +19,8 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
+
+#include "../../common/output.h"
 
 #include "connection.h"
 
@@ -542,6 +546,30 @@ int ocre_container_stop(struct ocre_container *container)
 int ocre_container_kill(struct ocre_container *container)
 {
 	return control(container, OCRE_IPC_CONTAINER_KILL, "kill");
+}
+
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	char *dir;
+
+	if (!container || !ocre_context_get_container_by_id(container->context, container->id)) {
+		return -1;
+	}
+
+	/* We are always in the same host as the container, so read the log directly. Then a slow reader does not
+	 * disturb anybody.
+	 */
+
+	const char *workdir = ocre_context_get_working_directory(container->context);
+	if (!workdir || asprintf(&dir, "%s/containers/%s", workdir, container->id) < 0) {
+		return -1;
+	}
+
+	int rc = ocre_output_print(dir, follow, stdout_fd, stderr_fd);
+
+	free(dir);
+
+	return rc;
 }
 
 int ocre_container_wait(struct ocre_container *container, int *status)

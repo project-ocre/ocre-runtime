@@ -14,6 +14,7 @@
 
 #include "container/create.h"
 #include "container/kill.h"
+#include "container/logs.h"
 #include "container/pause.h"
 #include "container/ps.h"
 #include "container/rm.h"
@@ -35,6 +36,7 @@ static int print_usage(struct ocre_context *ctx, const char *argv0, int argc, ch
 	// fprintf(stderr, "  pause     Pause a running container\n");
 	// fprintf(stderr, "  unpause   Resume a paused container\n");
 	fprintf(stderr, "  wait      Wait for a container to exit\n");
+	fprintf(stderr, "  logs      Show the output of a container\n");
 	fprintf(stderr, "  ps        List containers\n");
 	fprintf(stderr, "  rm        Remove a stopped container\n");
 	return 0;
@@ -50,6 +52,7 @@ static const struct ocre_command commands[] = {
 	{"pause", ocre_shell_cmd_container_pause},	 //
 	{"unpause", ocre_shell_cmd_container_unpause},	 //
 	{"wait", ocre_shell_cmd_container_wait},	 //
+	{"logs", ocre_shell_cmd_container_logs},	 //
 	{"ps", ocre_shell_cmd_container_ps},		 //
 	{"rm", ocre_shell_cmd_container_rm},		 //
 };

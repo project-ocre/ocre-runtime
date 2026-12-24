@@ -27,6 +27,11 @@
 #define CONFIG_OCRE_SHARED_HEAP_BUF_SIZE	131072
 #define CONFIG_OCRE_WAMR_LOG_LEVEL		2
 
+/* How much of the output of each container is kept. It can be set in the build. Without logs, it is 0. */
+#ifndef CONFIG_OCRE_CONTAINER_LOG_SIZE
+#define CONFIG_OCRE_CONTAINER_LOG_SIZE (1024 * 1024)
+#endif
+
 /* Stack of the thread of each container. WAMR writes to all of it when the container starts, so all of it is really
  * used, and the usual default of 8 MB is a waste.
  *
@@ -36,6 +41,6 @@
  *
  * The last pages cannot be used: WAMR protects 3 to detect when the stack is full, and the C library another one.
  */
-#define CONFIG_OCRE_CONTAINER_STACK_SIZE	(256 * 1024 + 4 * (size_t)sysconf(_SC_PAGESIZE))
+#define CONFIG_OCRE_CONTAINER_STACK_SIZE (256 * 1024 + 4 * (size_t)sysconf(_SC_PAGESIZE))
 
 #endif /* OCRE_PLATFORM_POSIX_H */

@@ -112,6 +112,12 @@ Start a background container named `my_blinky` with the `blinky.wasm` image:
 ocre run -n my_blinky -d -k ocre:api blinky.wasm
 ```
 
+It only writes to its log. Show what it has written:
+
+```
+ocre logs my_blinky
+```
+
 Show container statuses:
 
 ```

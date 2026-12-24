@@ -13,7 +13,7 @@ add_library(OcreDaemonless
     ../daemon/client/client.c
 )
 
-target_link_libraries(OcreDaemonless PUBLIC OcreContainerProcess)
+target_link_libraries(OcreDaemonless PUBLIC OcreContainerProcess OcreOutput)
 
 add_executable(ocre
     ocre.c

@@ -23,6 +23,7 @@
 
 #include "../daemon/ocred/server.h"
 
+#include "output.h"
 #include "process.h"
 #include "restart.h"
 #include "supervisor.h"
@@ -39,6 +40,8 @@ static const char *container_id;
 
 static pid_t pid;	   /* The process of the container. 0 if there is none. */
 static int messages = -1;  /* From this process */
+static int wait_status;	   /* How this process ended */
+static bool running;	   /* Until the process has ended, and all its output is copied */
 static bool requested;	   /* Somebody has requested to start the container */
 static bool started;	   /* The container runs, or has run */
 static bool exited;	   /* We got the exit status */
@@ -47,6 +50,7 @@ static bool stopped;	   /* The user does not want it to be running anymore */
 static int64_t start_time; /* When the process was started */
 static int64_t restart_time = NEVER;
 static struct restart restart;
+static struct ocre_output *output;
 
 /* What was in the directory before we started the container */
 static bool started_before;
@@ -105,27 +109,45 @@ static void restore_status(void)
 static int start_process(const int *fds, const bool *explicit_stdio)
 {
 	int ret = -1;
+	int targets[2] = {OCRE_OUTPUT_LOG_ONLY, OCRE_OUTPUT_LOG_ONLY};
+	int ends[2] = {-1, -1};
 	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
-	int log_fd = openat(entry.dir, STORE_LOG_FILE, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
 	struct process_params params = {
 		.workdir = workdir,
 		.id = container_id,
 		.config = &config,
-		.stdio = {null_fd, log_fd, log_fd},
-		.log = log_fd,
+		.stdio = {null_fd},
+		.messages = ocre_output_get_messages_fd(output),
+		.started_by_user = fds != NULL,
 	};
 
-	if (null_fd < 0 || log_fd < 0) {
-		perror("Failed to prepare the output of the container");
+	if (null_fd < 0) {
+		perror("/dev/null");
 		goto finish;
 	}
 
-	/* A detached container should not hold the terminal or the pipes of who started it, unless told otherwise */
+	/* A detached container should not hold the terminal or the pipes of who started it, unless told otherwise. What
+	 * was explicitly set is used directly.
+	 */
 
-	for (int i = 0; fds && i < OCRE_IPC_STDIO_COUNT; i++) {
-		if (!config.detached || explicit_stdio[i]) {
-			params.stdio[i] = fds[i];
+	if (fds && (!config.detached || explicit_stdio[STDIN_FILENO])) {
+		params.stdio[STDIN_FILENO] = fds[STDIN_FILENO];
+	}
+
+	for (int i = 0; fds && i < 2; i++) {
+		if (explicit_stdio[STDOUT_FILENO + i]) {
+			targets[i] = OCRE_OUTPUT_IGNORED;
+		} else if (!config.detached) {
+			targets[i] = fds[STDOUT_FILENO + i];
 		}
+	}
+
+	if (ocre_output_start(output, targets, ends)) {
+		goto finish;
+	}
+
+	for (int i = 0; i < 2; i++) {
+		params.stdio[STDOUT_FILENO + i] = ends[i] >= 0 ? ends[i] : fds[STDOUT_FILENO + i];
 	}
 
 	/* This is the result if we crash, or if the system restarts */
@@ -146,15 +168,24 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 		goto finish;
 	}
 
+	running = true;
 	ret = 0;
 
 finish:
-	if (null_fd >= 0) {
-		close(null_fd);
+	for (int i = 0; i < 2; i++) {
+		if (ends[i] >= 0) {
+			close(ends[i]);
+		}
 	}
 
-	if (log_fd >= 0) {
-		close(log_fd);
+	if (ret) {
+		/* Nobody has the other ends, so this closes ours */
+
+		ocre_output_process(output);
+	}
+
+	if (null_fd >= 0) {
+		close(null_fd);
 	}
 
 	return ret;
@@ -166,6 +197,10 @@ static void stop(void)
 	stopped = true;
 	restart_time = NEVER;
 	ocre_store_set_restart(&entry, false);
+
+	/* The user does not want to wait for a slow reader anymore either */
+
+	ocre_output_do_not_wait(output);
 
 	if (pid) {
 		kill(pid, SIGKILL);
@@ -194,16 +229,10 @@ static void container_started(void)
 {
 	started = true;
 
-	/* The process does not need the files of who started it anymore, unless the container uses them. So neither do
-	 * we: our messages now go to the log.
-	 */
+	/* From now on, our messages do not go to who started the container */
 
-	int log_fd = openat(entry.dir, STORE_LOG_FILE, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-	if (log_fd >= 0) {
-		dup2(log_fd, STDOUT_FILENO);
-		dup2(log_fd, STDERR_FILENO);
-		close(log_fd);
-	}
+	dup2(ocre_output_get_messages_fd(output), STDOUT_FILENO);
+	dup2(ocre_output_get_messages_fd(output), STDERR_FILENO);
 
 	if (config.detached) {
 		respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, 0);
@@ -235,12 +264,12 @@ static void receive_messages(void)
 }
 
 /* Save the result, before anybody is told about it */
-static void save_status(int status)
+static void save_status(void)
 {
 	if (!exited) {
 		/* The process did not say it. A signal has the same number in the system and in the exit status. */
 
-		exit_status = OCRE_W_EXITCODE(0, WIFSIGNALED(status) ? WTERMSIG(status) : OCRE_SIGNAL_ABORT);
+		exit_status = OCRE_W_EXITCODE(0, WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : OCRE_SIGNAL_ABORT);
 	}
 
 	if (started) {
@@ -270,24 +299,17 @@ static void finish(void)
 	}
 }
 
-static void process_ended(int status)
+static void container_ended(void)
 {
 	const int64_t run_ms = ocred_server_now() - start_time;
 
-	receive_messages();
-
-	if (messages >= 0) {
-		close(messages);
-		messages = -1;
-	}
-
-	pid = 0;
+	running = false;
 
 	/* It was killed while it was starting. This is not a failure to start. */
 
 	started = started || stopped;
 
-	save_status(status);
+	save_status();
 
 	/* If it cannot be started, there is only another try if it has already run */
 
@@ -314,7 +336,7 @@ static void handle_start(struct client *client, const struct ocre_ipc_request *r
 		return;
 	}
 
-	if (pid) {
+	if (running) {
 		ocred_server_respond_result(client, request->command, OCRE_IPC_OK, -1);
 		return;
 	}
@@ -323,7 +345,7 @@ static void handle_start(struct client *client, const struct ocre_ipc_request *r
 
 	/* The log has the output since this moment */
 
-	unlinkat(entry.dir, STORE_LOG_FILE, 0);
+	ocre_output_reset(output);
 
 	stopped = false;
 
@@ -339,7 +361,7 @@ static void handle_start(struct client *client, const struct ocre_ipc_request *r
 
 static void handle_wait(struct client *client)
 {
-	if (pid) {
+	if (running) {
 		client->state = CLIENT_WAITING;
 	} else {
 		ocred_server_respond_result(client, client->command,
@@ -349,7 +371,7 @@ static void handle_wait(struct client *client)
 
 static int32_t handle_kill(void)
 {
-	if (!pid && restart_time == NEVER) {
+	if (!running && restart_time == NEVER) {
 		return -1;
 	}
 
@@ -360,7 +382,7 @@ static int32_t handle_kill(void)
 
 static int32_t handle_remove(void)
 {
-	if (pid) {
+	if (running) {
 		return -1;
 	}
 
@@ -373,7 +395,7 @@ static int32_t handle_remove(void)
 
 static ocre_container_status_t get_status(void)
 {
-	if (pid) {
+	if (running) {
 		return OCRE_CONTAINER_STATUS_RUNNING;
 	}
 
@@ -435,19 +457,33 @@ static void handle_disconnected(const struct client *client)
 /* Returns true if there is still something to do */
 static bool step(void)
 {
-	int status;
+	if (terminated) {
+		ocre_output_do_not_wait(output);
 
-	if (terminated && pid) {
-		kill(pid, SIGKILL);
+		if (pid) {
+			kill(pid, SIGKILL);
+		}
 	}
+
+	if (pid && waitpid(pid, &wait_status, WNOHANG) == pid) {
+		pid = 0;
+	}
+
+	/* After this, because then we have everything that the process has written before it ended */
 
 	receive_messages();
+	ocre_output_process(output);
 
-	if (pid && waitpid(pid, &status, WNOHANG) == pid) {
-		process_ended(status);
+	if (running && !pid && !ocre_output_is_active(output)) {
+		if (messages >= 0) {
+			close(messages);
+			messages = -1;
+		}
+
+		container_ended();
 	}
 
-	if (!pid && !terminated && ocred_server_now() >= restart_time && start_process(NULL, NULL)) {
+	if (!running && !terminated && ocred_server_now() >= restart_time && start_process(NULL, NULL)) {
 		/* This is also a failure, so try again later */
 
 		restart_time = ocre_restart_next(&restart, -1, 0) ? ocred_server_now() + restart.delay_ms : NEVER;
@@ -457,12 +493,13 @@ static bool step(void)
 
 	const bool starting = server.clients && !requested;
 
-	return pid || (!terminated && (restart_time != NEVER || starting));
+	return running || (!terminated && (restart_time != NEVER || starting));
 }
 
 static int run(int client)
 {
-	char control[64];
+	char dir[64];
+	char control[80];
 	sigset_t wait_mask;
 
 	setup_signals(&wait_mask);
@@ -476,7 +513,13 @@ static int run(int client)
 
 	/* The path of a socket can only have 107 characters, and the one of the working directory can be longer */
 
-	snprintf(control, sizeof(control), "/proc/self/fd/%d/" STORE_CONTROL_FILE, entry.dir);
+	snprintf(dir, sizeof(dir), "/proc/self/fd/%d", entry.dir);
+	snprintf(control, sizeof(control), "%s/" STORE_CONTROL_FILE, dir);
+
+	output = ocre_output_open(dir);
+	if (!output) {
+		return 1;
+	}
 
 	started_before = !ocre_store_read_status(&entry, &previous_status);
 
@@ -490,7 +533,10 @@ static int run(int client)
 	}
 
 	while (step()) {
-		ocred_server_process(&server, messages, restart_time);
+		struct pollfd pfds[1 + OCRE_OUTPUT_PFDS] = {{.fd = messages, .events = POLLIN}};
+
+		ocre_output_get_pfds(output, pfds + 1);
+		ocred_server_process(&server, pfds, 1 + OCRE_OUTPUT_PFDS, restart_time);
 	}
 
 	if (server.listener >= 0) {
@@ -498,6 +544,8 @@ static int run(int client)
 	}
 
 	ocred_server_drain(&server);
+	ocre_output_process(output);
+	ocre_output_close(output);
 	ocre_container_config_clear(&config);
 
 	return 0;

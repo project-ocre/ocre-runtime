@@ -69,3 +69,12 @@ ocre_add_unit_test(container_config
 target_include_directories(test_container_config PRIVATE
     ../../../src/ocre
 )
+
+ocre_add_unit_test(log_buffer
+    SOURCES log_buffer.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_log_buffer PRIVATE
+    ../../../src/ocre
+)

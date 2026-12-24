@@ -19,13 +19,24 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/writer.h>
 #include <ocre/runtime/vtable.h>
 
 #include "ocre.h"
 #include "container.h"
+#include "log_buffer.h"
 #include "util/string_array.h"
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
+
+#define LOG_FOLLOW_INTERVAL_US 100000
+
+/* An output stream that is logged */
+struct logged_stream {
+	struct ocre_container *container;
+	int number; /* 1 or 2 */
+	int fd;	    /* What the container writes to. -1 if it uses another file descriptor. */
+};
 
 /* In the stack of the thread that waits, until the container exits. The container can be started again before that
  * thread runs, so each one has its own copy of the exit code.
@@ -55,6 +66,8 @@ struct ocre_container {
 	struct waiter *waiting;		  /* Threads that wait for it to exit */
 	int waiters;			  /* Threads in ocre_container_wait() */
 	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
+	struct ocre_log_buffer *log;	  /* NULL until it is started, or if there are no logs */
+	struct logged_stream logged[2];
 };
 
 struct container_thread_params {
@@ -62,6 +75,81 @@ struct container_thread_params {
 	struct ocre_container *container;
 	sem_t *sem;
 };
+
+#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+
+/* Called from the threads of the container */
+static void log_output(void *arg, const void *data, size_t len)
+{
+	const struct logged_stream *stream = arg;
+	const struct ocre_container *container = stream->container;
+	const char *bytes = data;
+
+	if (container->log) {
+		ocre_log_buffer_write(container->log, stream->number, data, len);
+	}
+
+	/* Somebody waits for the container, so they also want to see its output */
+
+	while (!container->detached && len) {
+		ssize_t written = write(stream->number, bytes, len);
+		if (written <= 0) {
+			break;
+		}
+
+		bytes += written;
+		len -= written;
+	}
+}
+
+static int open_logged_stream(struct logged_stream *stream)
+{
+	stream->fd = ocre_platform_open_writer(log_output, stream);
+	if (stream->fd < 0) {
+		LOG_ERR("Failed to open the output of the container: errno=%d", errno);
+	}
+
+	return stream->fd;
+}
+
+/* Begin a new log. Without memory for it, the container still runs. */
+static void start_log(struct ocre_container *container)
+{
+	if (container->log) {
+		ocre_log_buffer_reset(container->log);
+	} else if (container->logged[0].fd >= 0 || container->logged[1].fd >= 0) {
+		container->log = ocre_log_buffer_create(CONFIG_OCRE_CONTAINER_LOG_SIZE);
+		if (!container->log) {
+			LOG_WRN("Not enough memory for the log of container '%s'", container->id);
+		}
+	}
+}
+
+#else
+
+/* The container writes directly to our own output */
+static int open_logged_stream(struct logged_stream *stream)
+{
+	return stream->number;
+}
+
+static void start_log(struct ocre_container *container)
+{
+	(void)container;
+}
+
+#endif
+
+static void close_log(struct ocre_container *container)
+{
+	for (int i = 0; i < 2; i++) {
+		if (container->logged[i].fd >= 0) {
+			close(container->logged[i].fd);
+		}
+	}
+
+	ocre_log_buffer_destroy(container->log);
+}
 
 static void *container_thread(void *arg)
 {
@@ -189,12 +277,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	if (stdin_fd < 0) {
 		stdin_fd = STDIN_FILENO;
 	}
-	if (stdout_fd < 0) {
-		stdout_fd = STDOUT_FILENO;
-	}
-	if (stderr_fd < 0) {
-		stderr_fd = STDERR_FILENO;
-	}
 
 	if (!runtime) {
 		runtime = ocre_find_best_matching_runtime(img_path);
@@ -251,6 +333,10 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	memset(container, 0, sizeof(struct ocre_container));
+
+	for (int i = 0; i < 2; i++) {
+		container->logged[i] = (struct logged_stream){.container = container, .number = i + 1, .fd = -1};
+	}
 
 	/* Strip the image name from the path, just to make it look nicer */
 
@@ -311,6 +397,18 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		goto error_mutex;
 	}
 
+	container->detached = detached;
+
+	if (stdout_fd < 0) {
+		stdout_fd = open_logged_stream(&container->logged[0]);
+	}
+	if (stderr_fd < 0) {
+		stderr_fd = open_logged_stream(&container->logged[1]);
+	}
+	if (stdout_fd < 0 || stderr_fd < 0) {
+		goto error_cond;
+	}
+
 	container->runtime_context = container->runtime->create(
 		container_id, img_path, workdir, capabilities, (const char **)container->argv,
 		(const char **)container->envp, mounts, shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
@@ -320,8 +418,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	container->status = OCRE_CONTAINER_STATUS_CREATED;
-
-	container->detached = detached;
 
 	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id, runtime, img_path);
 
@@ -345,6 +441,7 @@ error_mutex:
 	}
 
 error_free:
+	close_log(container);
 	ocre_util_string_array_free(container->argv);
 	ocre_util_string_array_free(container->envp);
 
@@ -394,6 +491,7 @@ int ocre_container_destroy(struct ocre_container *container)
 	}
 
 	container->runtime->destroy(container->runtime_context);
+	close_log(container);
 
 	rc = pthread_mutex_destroy(&container->mutex);
 	if (rc) {
@@ -470,6 +568,8 @@ static int start_container(struct ocre_container *container, bool *in_use)
 	params->func = container->runtime->thread_execute;
 	params->sem = &container->sem_start;
 	container->status = OCRE_CONTAINER_STATUS_RUNNING;
+
+	start_log(container);
 
 	rc = pthread_create(&container->thread, &container->attr, container_thread, params);
 	if (rc) {
@@ -851,4 +951,91 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	}
 
 	return container->detached;
+}
+
+static int write_all(int fd, const char *data, size_t len)
+{
+	while (len) {
+		ssize_t written = write(fd, data, len);
+		if (written < 0) {
+			LOG_ERR("Failed to write the logs: errno=%d", errno);
+			return -1;
+		}
+
+		data += written;
+		len -= written;
+	}
+
+	return 0;
+}
+
+static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *position, int stdout_fd, int stderr_fd)
+{
+	char data[128];
+	size_t len;
+	int stream;
+
+	while ((len = ocre_log_buffer_read(log, position, &stream, data, sizeof(data)))) {
+		if (write_all(stream == 1 ? stdout_fd : stderr_fd, data, len)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd)
+{
+	int ret = 0;
+	bool running;
+	struct ocre_log_position position = {0};
+
+	if (!container) {
+		LOG_ERR("Invalid container");
+		return -1;
+	}
+
+	if (container->logged[0].fd < 0 && container->logged[1].fd < 0) {
+		LOG_ERR("Container '%s' does not have logs", container->id);
+		return -1;
+	}
+
+	int rc = pthread_mutex_lock(&container->mutex);
+	if (rc) {
+		LOG_ERR("Failed to lock mutex: rc=%d", rc);
+		return -1;
+	}
+
+	/* So that nobody removes the container before we finish */
+
+	container->waiters++;
+
+	do {
+		/* If it is not running now, then everything is already in the log */
+
+		running = container->status == OCRE_CONTAINER_STATUS_RUNNING ||
+			  container->status == OCRE_CONTAINER_STATUS_PAUSED;
+
+		struct ocre_log_buffer *log = container->log;
+
+		pthread_mutex_unlock(&container->mutex);
+
+		ret = log ? print_log(log, &position, stdout_fd, stderr_fd) : 0;
+
+		if (follow && running && !ret) {
+			usleep(LOG_FOLLOW_INTERVAL_US);
+		}
+
+		pthread_mutex_lock(&container->mutex);
+	} while (follow && running && !ret);
+
+	container->waiters--;
+
+	if (!container->waiters) {
+		pthread_cond_broadcast(&container->cond_stop);
+	}
+
+	pthread_mutex_unlock(&container->mutex);
+
+	return ret;
 }

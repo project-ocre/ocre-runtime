@@ -25,6 +25,7 @@ target_include_directories(OcreClient
 target_link_libraries(OcreClient
     PRIVATE
     OcreIpc
+    OcreOutput
     uthash
     Threads::Threads
     PUBLIC

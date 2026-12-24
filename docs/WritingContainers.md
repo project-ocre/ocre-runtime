@@ -71,7 +71,7 @@ The compiler is `wamrc`, and it must come from the same version of WAMR as Ocre.
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
 - The container only gets the environment variables that were given to it. It does not see the ones of the host.
-- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr, the output goes to the console, and the input is always empty.
+- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr, the output goes to the console, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input is always empty.
 
 ## Capabilities
 

@@ -28,6 +28,11 @@ target_link_libraries(OcrePlatform
     OcrePlatformBase
 )
 
+# Size of the log of each container, in bytes. The default is in config.h.
+if (DEFINED OCRE_CONTAINER_LOG_SIZE)
+    target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_CONTAINER_LOG_SIZE=${OCRE_CONTAINER_LOG_SIZE})
+endif()
+
 # Separate, because only the shell needs it. So the Ocre Library does not depend on libcurl.
 find_package(CURL REQUIRED)
 

@@ -8,6 +8,7 @@
 #ifndef OCRE_PROCESS_H
 #define OCRE_PROCESS_H
 
+#include <stdbool.h>
 #include <sys/types.h>
 
 #include <ocre/ipc/protocol.h>
@@ -28,8 +29,10 @@ struct process_params {
 	/** For the container. None of them can be one of the standard streams. */
 	int stdio[OCRE_IPC_STDIO_COUNT];
 
-	/** Where our own messages go to after the container has started. Before, they go to the standard error. */
-	int log;
+	int messages; /**< For our own messages */
+
+	/** Until the container starts, our messages go to the standard error instead, which is for the user */
+	bool started_by_user;
 };
 
 /** What the process sends to the pipe */

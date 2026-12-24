@@ -19,6 +19,7 @@
 
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
+#include <ocre/platform/log.h>
 
 /* The functions of the Ocre Library API used here are the ones of the library, and not the ones of the client. Check
  * CMakeLists.txt in this directory.
@@ -101,6 +102,16 @@ static void close_others(const int *keep, int count)
 	}
 }
 
+/* From now on, our messages are in the log of the container. Only the errors are interesting there. */
+static void redirect_messages(const struct process_params *params)
+{
+	__ocre_log_level = 1;
+
+	if (dup2(params->messages, STDOUT_FILENO) < 0 || dup2(params->messages, STDERR_FILENO) < 0) {
+		perror("dup2");
+	}
+}
+
 static int run(const struct process_params *params, int messages)
 {
 	int ret = 1;
@@ -116,15 +127,17 @@ static int run(const struct process_params *params, int messages)
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
+	if (!params->started_by_user) {
+		redirect_messages(params);
+	}
+
 	struct ocre_container *container = load(params);
 
 	if (!container || ocre_container_start(container)) {
 		goto finish;
 	}
 
-	if (dup2(params->log, STDOUT_FILENO) < 0 || dup2(params->log, STDERR_FILENO) < 0) {
-		perror("dup2");
-	}
+	redirect_messages(params);
 
 	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
 		perror("write");
@@ -184,7 +197,7 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 
 	pid_t pid = flush_and_fork();
 	if (!pid) {
-		const int keep[] = {params->stdio[0], params->stdio[1], params->stdio[2], params->log, ends[1]};
+		const int keep[] = {params->stdio[0], params->stdio[1], params->stdio[2], params->messages, ends[1]};
 
 		close_others(keep, sizeof(keep) / sizeof(keep[0]));
 

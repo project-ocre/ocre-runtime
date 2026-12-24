@@ -79,6 +79,18 @@ With `BUF_PHYSICAL`, every container with the `ocre:shared_heap` capability can 
 | `CONFIG_OCRE_LOG_LEVEL_*` | The default of Zephyr | `OFF`, `ERR`, `WRN`, `INF` or `DBG` |
 | `CONFIG_OCRE_WAMR_LOG_LEVEL` | 2 | 0 (fatal) to 4 (verbose), for the runtime engine |
 
+### Logs of the containers
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_CONTAINER_LOG_SIZE` | 4096 with `CONFIG_OCRE_SHELL`, otherwise 0 | How many bytes of the output of each container to keep in RAM |
+
+With this, `ocre logs` and `ocre_container_logs()` show the last output of a container. When the log is full, the oldest output is dropped. Nothing is written to the flash, so the logs are lost when the device restarts.
+
+A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console.
+
+The memory is in the C library heap. It is allocated when the container starts for the first time, and freed when the container is removed.
+
 ## Memory
 
 Three areas of memory are used:
@@ -98,6 +110,7 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | Ocre, with one context and no containers | 1.8 KB | C library heap |
 | Each container that was created | About 3 to 4 times the size of the image file. For example, 54 KB for an image of 17 KB, and 125 KB for one of 37 KB | C library heap |
 | Each container that is running, in addition | The memory of the container, plus about 18 KB | C library heap |
+| Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 
 The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
@@ -135,10 +148,10 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | Option | Default | Needed |
 |--------|---------|--------|
 | `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application |
-| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre, with one context, plus the ones of your application. So the default is only enough for one container |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
-| `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount |
+| `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2 |
 | `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |

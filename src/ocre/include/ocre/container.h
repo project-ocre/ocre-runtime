@@ -231,6 +231,27 @@ int ocre_container_kill(struct ocre_container *container);
 int ocre_container_wait(struct ocre_container *container, int *status);
 
 /**
+ * @brief Write the logs of a container to files
+ * @memberof ocre_container
+ *
+ * The logs have the end of the output of the container since the user last started it. The output is not logged if its
+ * file descriptors were explicitly set in ocre_context_create_container().
+ *
+ * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr if
+ * CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero. The Ocre Library on Linux does not support it, because the containers
+ * write directly to the standard output.
+ *
+ * @param container A pointer to the container to get the logs of
+ * @param follow Also write the new output, and only return when the container is not running, and is not going to start
+ * again because of its restart policy
+ * @param stdout_fd The file descriptor for the standard output of the container
+ * @param stderr_fd The file descriptor for the standard error of the container
+ *
+ * @return Zero on success, non-zero on failure
+ */
+int ocre_container_logs(struct ocre_container *container, bool follow, int stdout_fd, int stderr_fd);
+
+/**
  * @brief Get detached mode
  * @memberof ocre_container
  *

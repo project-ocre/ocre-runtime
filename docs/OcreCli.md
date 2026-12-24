@@ -151,6 +151,27 @@ Prints how the container ended, once it has finished executing:
 | 137 | The container was killed (128 + 9). |
 | 128 + N | Its process ended because of signal N, which is an error in the runtime engine. For example, 139 is an invalid memory access (128 + 11). Only in the daemon and daemonless programs. |
 
+### `container logs`
+
+Shows the output of a container.
+
+Usage: `ocre container logs [-f] CONTAINER`
+
+Options:
+
+- `-f`: Also shows the new output, until the container stops. It continues if the container starts again because of its `--restart` policy.
+
+These are the last lines that the container wrote since the user last started it, up to a maximum size. The standard output and the standard error are separate, so for example `ocre logs web 2> /dev/null` does not show the errors.
+
+| Program | Where the logs are | Size for each container |
+|---------|--------------------|-------------------------|
+| Daemon and daemonless | In the [directory of the container](StateInformation.md#containers) | 1 MB. Set it when you [build Ocre](BuildSystemLinux.md#build-time-variables) |
+| Firmware on Zephyr | In RAM, so they are lost when the device restarts | 4 KB. Set it in the [configuration](ZephyrConfiguration.md#logs-of-the-containers) |
+
+On Linux, the logs also have the errors of the runtime engine. If the output of the container was redirected by an application that uses the API, there are no logs.
+
+On Zephyr, `-f` keeps the shell busy until the container stops, and there is no way to interrupt it.
+
 ### `container ps`
 
 Lists containers in the Ocre context.
