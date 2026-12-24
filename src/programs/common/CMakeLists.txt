@@ -43,6 +43,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/util/rm_rf.c
     ../../ocre/util/string_array.c
     ../../ocre/util/unique_random_id.c
+    ../../ocre/util/volumes.c
 )
 
 # The client implements the same API, and it is the one that the shell uses. So here, all the functions in the headers of

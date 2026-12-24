@@ -24,23 +24,17 @@ const struct ocre_config ocre_build_configuration = {
 	.build_date = OCRE_BUILD_DATE,
 };
 
-int ocre_is_valid_name(const char *id)
+static int is_valid_name(const char *id, size_t len)
 {
-	/* Cannot be NULL */
-
-	if (!id) {
-		return 0;
-	}
-
 	/* Cannot be empty or start with a dot '.' */
 
-	if (id[0] == '\0' || id[0] == '.') {
+	if (len == 0 || id[0] == '.') {
 		return 0;
 	}
 
 	/* Can only contain alphanumeric characters, dots, underscores, and hyphens */
 
-	for (size_t i = 0; i < strlen(id); i++) {
+	for (size_t i = 0; i < len; i++) {
 		if ((isalpha((int)id[i]) && islower((int)id[i])) || isdigit((int)id[i]) || id[i] == '.' ||
 		    id[i] == '_' || id[i] == '-') {
 			continue;
@@ -52,6 +46,13 @@ int ocre_is_valid_name(const char *id)
 	return 1;
 }
 
+int ocre_is_valid_name(const char *id)
+{
+	/* Cannot be NULL */
+
+	return id && is_valid_name(id, strlen(id));
+}
+
 const char *ocre_check_mount(const char *mount)
 {
 	const char *colon = strchr(mount, ':');
@@ -59,8 +60,8 @@ const char *ocre_check_mount(const char *mount)
 		return "must be <source>:<destination>";
 	}
 
-	if (mount[0] != '/') {
-		return "source must be absolute path";
+	if (mount[0] != '/' && !is_valid_name(mount, colon - mount)) {
+		return "source must be absolute path or the name of a volume";
 	}
 
 	if (colon[1] != '/') {

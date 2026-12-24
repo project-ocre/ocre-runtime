@@ -218,7 +218,8 @@ static void test_create_rejects_invalid_names(void)
 static void test_create_rejects_invalid_mounts(void)
 {
 	static const char *const mounts[] = {
-		"", "/", "/tmp", "tmp:/tmp", "./tmp:/tmp", ":/tmp", "/tmp:", "/tmp:tmp", "/tmp:/",
+		"",	"/",	   "/tmp",  "./tmp:/tmp", ":/tmp", "/tmp:", "/tmp:tmp", "/tmp:/",    "vol",
+		"vol:", "vol:tmp", "vol:/", "Vol:/v",	  ".v:/v", "..:/v", "a/b:/v",	"a/../b:/v", "v ol:/v",
 	};
 
 	for (size_t i = 0; i < sizeof(mounts) / sizeof(mounts[0]); i++) {
@@ -228,8 +229,61 @@ static void test_create_rejects_invalid_mounts(void)
 		TEST_ASSERT_NULL_MESSAGE(create_with_args("id", &args), mounts[i]);
 	}
 
+	TEST_ASSERT_FALSE(tmp_exists("volumes"));
+
 	assert_count(0);
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
+}
+
+static void test_create_with_volumes(void)
+{
+	char expected[512];
+	const char *mounts[] = {"my-vol_1.x:/a", "/dev:/dev", "other:/b:c", NULL};
+	const struct ocre_container_args args = {.mounts = mounts};
+
+	TEST_ASSERT_FALSE(tmp_exists("volumes"));
+
+	struct ocre_container *container = create_with_args("a", &args);
+	TEST_ASSERT_NOT_NULL(container);
+
+	snprintf(expected, sizeof(expected), "%s:/a /dev:/dev %s:/b:c", tmp_path("volumes/my-vol_1.x"),
+		 tmp_path("volumes/other"));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->mounts);
+	TEST_ASSERT_TRUE(tmp_exists("volumes/my-vol_1.x"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/other"));
+
+	/* The same volume can be used again, and it is never removed or modified */
+
+	tmp_write("volumes/other/file", "abc", 3);
+
+	TEST_ASSERT_NOT_NULL(create_with_args("b", &args));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->mounts);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/other/file"));
+}
+
+static void test_create_with_bad_volume_directory(void)
+{
+	const char *mounts[] = {"vol:/a", NULL};
+	const struct ocre_container_args args = {.mounts = mounts};
+
+	tmp_mkdir("volumes");
+	tmp_write("volumes/vol", "abc", 3);
+
+	TEST_ASSERT_NULL(create_with_args("a", &args));
+	assert_count(0);
+	TEST_ASSERT_EQUAL_INT(0, fake.count);
+	TEST_ASSERT_TRUE(tmp_exists("volumes/vol"));
+
+	/* The path of the volume would end in the middle of the path of the working directory */
+
+	tmp_mkdir("a:b");
+
+	struct ocre_context *other = ocre_create_context(tmp_path("a:b"));
+	TEST_ASSERT_NOT_NULL(other);
+	TEST_ASSERT_NULL(ocre_context_create_container(other, "image", NULL, "a", true, false, &args, -1, -1, -1));
+	TEST_ASSERT_FALSE(tmp_exists("a:b/volumes"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
 }
 
 static void test_create_same_id_fails(void)
@@ -812,6 +866,8 @@ int main(void)
 	RUN_TEST(test_create_uses_the_runtime_by_name);
 	RUN_TEST(test_create_rejects_invalid_names);
 	RUN_TEST(test_create_rejects_invalid_mounts);
+	RUN_TEST(test_create_with_volumes);
+	RUN_TEST(test_create_with_bad_volume_directory);
 	RUN_TEST(test_create_same_id_fails);
 	RUN_TEST(test_create_same_id_keeps_files);
 	RUN_TEST(test_create_random_id_ignores_old_directories);

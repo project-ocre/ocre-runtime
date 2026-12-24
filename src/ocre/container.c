@@ -30,6 +30,7 @@
 #include "util/detach_keys.h"
 #include "util/line.h"
 #include "util/string_array.h"
+#include "util/volumes.h"
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
@@ -308,14 +309,15 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 	return default_runtime;
 }
 
-struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, void *shared_heap,
-					     size_t shared_heap_size, const char *runtime, const char *container_id,
-					     bool detached, const struct ocre_container_args *arguments, int stdin_fd,
-					     int stdout_fd, int stderr_fd)
+struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *volumes_dir,
+					     void *shared_heap, size_t shared_heap_size, const char *runtime,
+					     const char *container_id, bool detached,
+					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
+					     int stderr_fd)
 {
 	int rc;
 	const char **capabilities = NULL;
-	const char **mounts = NULL;
+	char **mounts = NULL;
 
 	if (!runtime) {
 		runtime = ocre_find_best_matching_runtime(img_path);
@@ -376,7 +378,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	if (arguments) {
 		capabilities = arguments->capabilities;
-		mounts = arguments->mounts;
 
 		container->argv = ocre_util_string_array_deep_dup(arguments->argv);
 		container->envp = ocre_util_string_array_deep_dup(arguments->envp);
@@ -425,9 +426,22 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		goto error_cond;
 	}
 
+	/* The last thing that can fail before the runtime engine, because the volumes are not removed on failure */
+
+	if (arguments && arguments->mounts) {
+		mounts = ocre_util_volumes_resolve(volumes_dir, arguments->mounts);
+		if (!mounts) {
+			goto error_cond;
+		}
+	}
+
 	container->runtime_context = container->runtime->create(
 		container_id, img_path, workdir, capabilities, (const char **)container->argv,
-		(const char **)container->envp, mounts, shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
+		(const char **)container->envp, (const char **)mounts, shared_heap, shared_heap_size, stdin_fd,
+		stdout_fd, stderr_fd);
+
+	ocre_util_string_array_free(mounts);
+
 	if (!container->runtime_context) {
 		LOG_ERR("Failed to create container");
 		goto error_cond;

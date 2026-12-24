@@ -99,8 +99,11 @@ struct ocre_container_args {
 	 * The current implementation supports the following:
 	 * - "/absolute/path/to/dir/on/host:/absolute/path/in/container" to mount a directory from the host into the
 	 * container.
+	 * - "name:/absolute/path/in/container" to mount a volume. This is a directory managed by Ocre, in the "volumes"
+	 * subdirectory of the working directory. It is created if it does not exist, and it is not removed with the
+	 * container. The names follow the same rules as the names of the containers.
 	 *
-	 * Note: relative path, volumes and file-mounts are not yet supported.
+	 * Note: relative paths and file-mounts are not yet supported.
 	 *
 	 * The Ocre Process should have the necessary permissions to access the source directory.
 	 *
@@ -108,6 +111,7 @@ struct ocre_container_args {
 	 * @code
 	 * const char *mounts[] = {
 	 *     "/dev:/dev",
+	 *     "my-data:/data",
 	 *     NULL
 	 * };
 	 * @endcode

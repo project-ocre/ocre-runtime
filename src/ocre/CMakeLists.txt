@@ -20,6 +20,7 @@ target_sources(OcreCore
     util/rm_rf.c
     util/string_array.c
     util/unique_random_id.c
+    util/volumes.c
 )
 
 target_link_libraries(OcreCore

@@ -169,10 +169,11 @@ static void test_create_defaults(void)
 
 static void test_create_all_options(void)
 {
-	ASSERT_ACCEPTED("container create -d -n my-id -r some/runtime -v /a:/b -v /c/d:/e/f -k networking -k ocre:api "
-			"-e A=1 -e B= --rm image.wasm one two",
-			"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
-			"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|/c/d:/e/f]) ");
+	ASSERT_ACCEPTED(
+		"container create -d -n my-id -r some/runtime -v /a:/b -v vol_1.x:/e/f -k networking -k ocre:api "
+		"-e A=1 -e B= --rm image.wasm one two",
+		"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
+		"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|vol_1.x:/e/f]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
 
@@ -231,7 +232,13 @@ static void test_create_invalid_options(void)
 		"Image",
 		"../image",
 		/* Mounts */
-		"-v volume:/a image",
+		"-v volume image",
+		"-v volume: image",
+		"-v volume:a image",
+		"-v volume:/ image",
+		"-v Volume:/a image",
+		"-v ../volume:/a image",
+		"-v .:/a image",
 		"-v /a image",
 		"-v /a:b image",
 		"-v /a:/ image",
