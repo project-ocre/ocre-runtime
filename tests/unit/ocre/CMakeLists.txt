@@ -56,3 +56,12 @@ ocre_add_unit_test(util
 target_include_directories(test_util PRIVATE
     ../../../src/ocre
 )
+
+ocre_add_unit_test(container_config
+    SOURCES container_config.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_container_config PRIVATE
+    ../../../src/ocre
+)

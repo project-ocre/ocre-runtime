@@ -8,6 +8,7 @@ add_library(OcreCore)
 target_sources(OcreCore
     PRIVATE
     container.c
+    container_config.c
     context.c
     ocre.c
     util/container_directory.c
