@@ -11,15 +11,16 @@
 #include <string.h>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/files_wasm.h"
 #include "apps/shared_heap_wasm.h"
 
 #ifndef __ZEPHYR__
-#include "apps/files_wasm.h"
 #include "apps/image.h"
 #include "apps/sockets_wasm.h"
 #endif
@@ -667,83 +668,196 @@ void test_open_files_at_the_same_time(void)
 	}
 }
 
-#ifndef __ZEPHYR__
-static struct ocre_container *create_with_filesystem(const char *image, const char **argv)
+static void working_path(char *out, size_t size, const char *path)
 {
+	const char *working_directory = ocre_context_get_working_directory(context);
+	char cwd[192] = "";
+
+#ifndef __ZEPHYR__
+	if (working_directory[0] != '/') {
+		TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd) - 1));
+		strcat(cwd, "/");
+	}
+#endif
+
+	TEST_ASSERT_LESS_THAN_INT((int)size, snprintf(out, size, "%s%s/%s", cwd, working_directory, path));
+}
+
+static void container_directory(char *out, size_t size, struct ocre_container *container)
+{
+	char path[128];
+
+	snprintf(path, sizeof(path), "containers/%s/rootfs", ocre_container_get_id(container));
+	working_path(out, size, path);
+}
+
+static bool host_exists(const char *directory, const char *file)
+{
+	char path[320];
+
+	snprintf(path, sizeof(path), "%s/%s", directory, file);
+
+	int fd = open(path, O_RDONLY);
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	return fd >= 0;
+}
+
+static void host_check_content(const char *directory, const char *file, const char *content)
+{
+	char path[320];
+	char buffer[16] = {0};
+
+	snprintf(path, sizeof(path), "%s/%s", directory, file);
+
+	int fd = open(path, O_RDONLY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(strlen(content), read(fd, buffer, sizeof(buffer) - 1));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+	TEST_ASSERT_EQUAL_STRING(content, buffer);
+}
+
+static void remove_mount_source(const char *directory)
+{
+	static const char *const files[] = {"in.txt", "out.txt", "root.txt", "f.txt", "sub/f.txt"};
+	char path[320];
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", directory, files[i]);
+		unlink(path);
+	}
+
+	snprintf(path, sizeof(path), "%s/sub", directory);
+	rmdir(path);
+	rmdir(directory);
+}
+
+static void host_write(const char *directory, const char *file, const char *content)
+{
+	char path[320];
+
+	snprintf(path, sizeof(path), "%s/%s", directory, file);
+
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(strlen(content), write(fd, content, strlen(content)));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+}
+
+static void create_mount_source(char *directory, size_t size)
+{
+	working_path(directory, size, "files-test");
+
+	/* Left by a test that failed */
+
+	remove_mount_source(directory);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(directory, 0755));
+
+	host_write(directory, "in.txt", "ping");
+
+	/* The container truncates this file, so nothing of the old content can be left */
+
+	host_write(directory, "out.txt", "old content");
+}
+
+static void run_files_with_mount(const char **capabilities)
+{
+	char directory[256];
+	char mount[300];
+
+	create_mount_source(directory, sizeof(directory));
+	snprintf(mount, sizeof(mount), "%s:/data", directory);
+
 	const struct ocre_container_args args = {
-		.capabilities = (const char *[]){"filesystem", NULL},
-		.argv = argv,
+		.capabilities = capabilities,
+		.mounts = (const char *[]){mount, NULL},
 	};
 
-	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, NULL, true, false, &args, -1, -1, -1);
-	TEST_ASSERT_NOT_NULL(container);
+	struct ocre_container *container = create_from_bytes("files.wasm", files_wasm, sizeof(files_wasm), &args);
 
-	return container;
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
+	host_check_content(directory, "out.txt", "pong");
+	TEST_ASSERT_TRUE(host_exists(directory, "sub/f.txt"));
+	TEST_ASSERT_FALSE(host_exists(directory, "f.txt"));
+
+	/* With the filesystem capability, the root of the container is its own directory, not the mount */
+
+	char own[256];
+	container_directory(own, sizeof(own), container);
+	TEST_ASSERT_FALSE(host_exists(directory, "root.txt"));
+	TEST_ASSERT_EQUAL(capabilities != NULL, host_exists(own, "root.txt"));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_mount_source(directory);
 }
 
-static void rootfs_path(char *out, size_t size, const struct ocre_container *container, const char *file)
+void test_ocre_container_files_in_mount(void)
 {
-	int len = snprintf(out, size, "%s/containers/%s/rootfs/%s", ocre_context_get_working_directory(context),
-			   ocre_container_get_id(container), file);
-
-	TEST_ASSERT_LESS_THAN_INT((int)size, len);
+	run_files_with_mount(NULL);
 }
 
-static bool rootfs_exists(const struct ocre_container *container, const char *file)
+void test_ocre_container_files_in_mount_and_filesystem(void)
 {
-	char path[256];
-
-	rootfs_path(path, sizeof(path), container, file);
-
-	return access(path, F_OK) == 0;
+	run_files_with_mount((const char *[]){"filesystem", NULL});
 }
 
 void test_ocre_container_filesystem_isolated(void)
 {
-	write_image(context, "files.wasm", files_wasm, sizeof(files_wasm));
-
 	/* The first one is running when the second one starts, and waits for go.txt in its own directory, which is
 	 * written after the second one has run. Then it writes late.txt. Each one must only see its own directory. */
 
-	struct ocre_container *late = create_with_filesystem("files.wasm", (const char *[]){"late", NULL});
+	const char *capabilities[] = {"filesystem", NULL};
+	const struct ocre_container_args late_args = {
+		.capabilities = capabilities,
+		.argv = (const char *[]){"late", NULL},
+	};
+	const struct ocre_container_args other_args = {.capabilities = capabilities};
+
+	struct ocre_container *late = create_from_bytes("late.wasm", files_wasm, sizeof(files_wasm), &late_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(late));
 
-	for (int i = 0; i < 500 && !rootfs_exists(late, "ready.txt"); i++) {
+	char late_directory[256];
+	container_directory(late_directory, sizeof(late_directory), late);
+
+	for (int i = 0; i < 500 && !host_exists(late_directory, "ready.txt"); i++) {
 		usleep(10000);
 	}
 
-	TEST_ASSERT_TRUE(rootfs_exists(late, "ready.txt"));
+	TEST_ASSERT_TRUE(host_exists(late_directory, "ready.txt"));
 
-	/* This one reports a failure, because there is nothing mounted at /data. Only its root directory matters. */
-
-	struct ocre_container *other = create_with_filesystem("files.wasm", NULL);
+	struct ocre_container *other = create_from_bytes("other.wasm", files_wasm, sizeof(files_wasm), &other_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, NULL));
 
-	char path[256];
-	rootfs_path(path, sizeof(path), late, "go.txt");
+	/* Nothing is mounted at /data, so the first five steps fail (see apps/files.c). The one in the root works. */
 
-	FILE *f = fopen(path, "w");
-	TEST_ASSERT_NOT_NULL(f);
-	fputs("go", f);
-	TEST_ASSERT_EQUAL_INT(0, fclose(f));
+	int other_status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, &other_status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(other_status));
+	TEST_ASSERT_EQUAL_HEX(0x1f, OCRE_WEXITSTATUS(other_status));
 
-	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(late, &status));
-	TEST_ASSERT_EQUAL_INT(0, status);
+	char other_directory[256];
+	container_directory(other_directory, sizeof(other_directory), other);
 
-	TEST_ASSERT_TRUE(rootfs_exists(other, "root.txt"));
-	TEST_ASSERT_TRUE(rootfs_exists(late, "late.txt"));
-	TEST_ASSERT_FALSE(rootfs_exists(late, "root.txt"));
-	TEST_ASSERT_FALSE(rootfs_exists(other, "late.txt"));
+	host_write(late_directory, "go.txt", "go");
+
+	int late_status = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(late, &late_status));
+	TEST_ASSERT_EQUAL_INT(0, late_status);
+
+	TEST_ASSERT_TRUE(host_exists(other_directory, "root.txt"));
+	TEST_ASSERT_TRUE(host_exists(late_directory, "late.txt"));
+	TEST_ASSERT_FALSE(host_exists(late_directory, "root.txt"));
+	TEST_ASSERT_FALSE(host_exists(other_directory, "late.txt"));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, late));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
-
-	remove_image(context, "files.wasm");
 }
-#endif
 
 void test_ocre_container_shared_heap(void)
 {
@@ -807,9 +921,9 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_trap);
 	RUN_TEST(test_open_files_at_the_same_time);
-#ifndef __ZEPHYR__
+	RUN_TEST(test_ocre_container_files_in_mount);
+	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
-#endif
 	RUN_TEST(test_ocre_container_shared_heap);
 	return UNITY_END();
 }
