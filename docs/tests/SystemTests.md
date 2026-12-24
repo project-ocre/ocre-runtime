@@ -99,6 +99,10 @@ To also check for memory errors and leaks in the daemon and in the client, confi
 cmake -DSANITIZER=ON ..
 ```
 
+### Daemonless
+
+The tests for the [daemonless](../programs/daemonless.md) program are in `tests/system/posix-daemonless`. As for the daemon, `test_context`, `test_container` and `test_input_output` are the same as for the Ocre Library, and `test_daemonless` tests what is specific to this program: the containers that outlive the command, their processes and control sockets, and the behavior when more than one process uses the same working directory. The `SANITIZER` option is also available.
+
 ## Zephyr
 
 ### Build and run

@@ -14,6 +14,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | Unit | `tests/unit` | One component at a time, with fakes around it | [Unit Tests](UnitTests.md) |
 | System, Linux | `tests/system/posix` | The Ocre Library with real containers | [System Tests](SystemTests.md#linux) |
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System Tests](SystemTests.md#daemon-and-client) |
+| System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System Tests](SystemTests.md#daemonless) |
 | System, Zephyr | `tests/system/zephyr` | The Ocre Library on `native_sim` and in QEMU | [System Tests](SystemTests.md#zephyr) |
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
@@ -27,8 +28,8 @@ Start with the quickest one that covers your change:
 | `src/runtime`, `wasm-micro-runtime` | System on Linux and Zephyr, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
-| `src/shell` | Unit, system of the daemon |
-| `src/ipc`, `src/programs/daemon` | Unit, system of the daemon |
+| `src/shell`, `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
+| `src/programs/daemonless`, `src/programs/common` | System of daemonless |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses) only |
 
 ## Tools
@@ -74,7 +75,7 @@ make -C build/posix
 make -C build/posix run-systests
 ```
 
-For the daemon, do the same with `tests/system/posix-ipc`. For both system tests, add `-DSANITIZER=ON` to the first command to also look for memory errors.
+For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. For all the system tests, add `-DSANITIZER=ON` to the first command to also look for memory errors.
 
 If a test fails, its output is printed. Check the [system tests](SystemTests.md#build-and-run) for the files with the logs.
 
@@ -114,7 +115,7 @@ CI runs for each pull request and for each commit in `main`. The first step buil
 | Workflow | What it does |
 |----------|--------------|
 | `formatting-checks.yml` | All the scripts of the table above |
-| `linux.yml` | Unit tests, system tests of the library and of the daemon (the last ones also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini` and `demo` samples |
+| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini` and `demo` samples |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64` and on `mps2/an521/cpu0`, in QEMU |
 
@@ -131,8 +132,8 @@ No test runs on real hardware, because the runner for the `b_u585i_iot02a` board
 ## Add a test
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
-- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux and on Zephyr, and the last three also with the daemon.
-- For something specific to the daemon or its command line, add a case to `tests/system/posix-ipc/ocred.c`.
+- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux and on Zephyr, and the last three also with the daemon and daemonless.
+- For something specific to the daemon or its command line, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.
 

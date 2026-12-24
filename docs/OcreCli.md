@@ -44,7 +44,10 @@ The current global options are defined:
   -v        Verbose mode
 ```
 
-In Linux, there is also `-H SOCKET_PATH`, which specifies the control socket of the daemon. It must come before all the other options. The `OCRE_SOCKET` environment variable has the same effect.
+In Linux, there is one more option, which must come before all the others:
+
+- `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.
+- `ocre -w WORKDIR`, in the [daemonless](programs/daemonless.md) program, specifies the working directory.
 
 ## Container Management
 
@@ -68,7 +71,7 @@ Options:
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. Only the [daemon](programs/daemon.md) supports `--rm` together with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute.
 
@@ -92,7 +95,7 @@ Options:
 
 Options '-v', '-e', and '-k' can be supplied multiple times.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. Only the [daemon](programs/daemon.md) supports `--rm` together with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only gets its exit code if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
 ### `container start`
 
