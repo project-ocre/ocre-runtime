@@ -1,0 +1,16 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Only what the build needs. So a change in the tests or in the documentation does not build everything again.
+*
+!CMakeLists.txt
+!LICENSE
+!cmake
+!ocre-sdk/*.cmake
+!packages
+packages/oci
+!src
+!wasm-micro-runtime
+**/.git
