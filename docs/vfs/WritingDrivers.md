@@ -401,6 +401,34 @@ There are three ways, and a driver can use all of them:
 
 The strings that a driver gets are only valid until the function returns.
 
+### Keep the contexts separate
+
+Only a driver that connects containers needs this. A context is a working directory with its containers, for example the ones of one daemon. Who creates containers in one of them does not expect that the containers of another one can reach them.
+
+In the driver of this page, all the containers get the same temperature, so there is nothing to separate. But if one container could write a value for others, each context would need its own value. `ocre_vfs_context_workdir()` tells which one it is:
+
+```c
+static int shared_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	const char *context = ocre_vfs_context_workdir(options);
+
+	if (!context) {
+		return -EINVAL;
+	}
+
+	/* find_value() looks for the value with this name in a list, and creates it if there is none */
+
+	*mnt = find_value(context);
+
+	return *mnt ? 0 : -ENOMEM;
+}
+```
+
+- It is only valid in `mount()`, as the options are.
+- It is `NULL` if there is no context, for example in a test that calls `ocre_vfs_create()` without one.
+- In an application with the Ocre Library, on Zephyr and on NuttX, all the containers are in the same process, so a list in memory is enough. In the [daemon](../programs/daemon.md) and [daemonless](../programs/daemonless.md) programs, each container has its own process. Then the driver needs something in this directory, such as a socket.
+- Do not give the container access to this directory.
+
 ### Do not trust the container
 
 - The buffers are always valid, and have the size that is given.

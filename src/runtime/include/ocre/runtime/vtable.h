@@ -66,6 +66,11 @@ struct ocre_runtime_vtable {
 	 *
 	 * @param img_path Absolute path to the image file
 	 * @param workdir Working directory for the runtime instance. Can be NULL.
+	 * @param context_workdir Working directory of the context that the instance belongs to. Never NULL, but it can
+	 * be relative. It is different for each context, and the same for all its containers, also if they run in
+	 * different processes. It is only for what connects the containers of a context, such as some drivers of
+	 * virtual files: give it to ocre_vfs_create(). A runtime engine without this ignores it. The container must
+	 * not get access to this directory. The string is only valid until this function returns.
 	 * @param capabilities A NULL-terminated array of capabilities for the runtime instance
 	 * @param argv A NULL-terminated array of command line arguments to be passed to the
 	 * container
@@ -84,9 +89,10 @@ struct ocre_runtime_vtable {
 	 *
 	 * @return Pointer to the runtime context on success, NULL on failure
 	 */
-	void *(*create)(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
-			const char **argv, const char **envp, const char **mounts, const char **devices,
-			void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd);
+	void *(*create)(const char *container_id, const char *img_path, const char *workdir,
+			const char *context_workdir, const char **capabilities, const char **argv, const char **envp,
+			const char **mounts, const char **devices, void *shared_heap, size_t shared_heap_size,
+			int stdin_fd, int stdout_fd, int stderr_fd);
 
 	/**
 	 * @brief Destroy a runtime instance

@@ -2635,8 +2635,8 @@ static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *h
 	return add_preopen(wasi, path, read_only);
 }
 
-struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, char ***dir_map_list,
-				      size_t *dir_map_list_len)
+struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
+				      char ***dir_map_list, size_t *dir_map_list_len)
 {
 	struct wasi_vfs *wasi = calloc(1, sizeof(*wasi));
 
@@ -2652,7 +2652,7 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 
 	wasi->event = -1;
 
-	wasi->vfs = ocre_vfs_create(devices, has_to_give_up);
+	wasi->vfs = ocre_vfs_create(devices, context_workdir, has_to_give_up);
 	if (!wasi->vfs) {
 		goto error;
 	}

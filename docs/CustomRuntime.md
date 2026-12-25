@@ -133,6 +133,7 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, and of `C
 | `container_id` | Name of the container | No |
 | `img_path` | Path of the image. If the working directory is relative, as the default one on Linux, this is relative too | No |
 | `workdir` | Host directory for the files of the container. It exists, and belongs to this container only | Yes, without the `filesystem` capability |
+| `context_workdir` | [Working directory of the context](#the-context). If you do not need it, ignore it | No |
 | `capabilities` | [What the container is allowed to use](#capabilities) | Yes |
 | `argv` | Arguments, without the name of the program | Yes |
 | `envp` | Environment variables, as `NAME=value` | Yes |
@@ -147,7 +148,7 @@ The lists end with `NULL`. A list can also be there, but be empty.
 
 | Valid until | Arguments |
 |-------------|-----------|
-| `create()` returns | `container_id`, `img_path`, `workdir`, `capabilities`, `mounts`, `devices` |
+| `create()` returns | `container_id`, `img_path`, `workdir`, `context_workdir`, `capabilities`, `mounts`, `devices` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
 
 The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.
@@ -173,7 +174,17 @@ If your containers cannot have mounts, let `create()` fail when there are any.
 
 Each one is `PATH=DRIVER[,OPTION[=VALUE]]...`, as described in [Virtual files](vfs/Mounting.md). Ocre checks that the path is absolute and that there is a driver, but not if the driver exists.
 
-The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. If your containers cannot have virtual files, let `create()` fail when there are any.
+The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. Some of them connect containers, and need the [context](#the-context). If your containers cannot have virtual files, let `create()` fail when there are any.
+
+### The context
+
+`context_workdir` is the working directory of the context, with the images and the files of all its containers. It is there for what connects the containers of a context, and only these:
+
+- All the containers of a context get the same path, and the ones of another context get another one. On Linux, each container can be in its own process, so this is the only thing that they have in common.
+- Give it to `ocre_vfs_create()` if you use the drivers of Ocre. The driver [`messages`](vfs/README.md#the-drivers) needs it.
+- It can be relative, as the default one on Linux.
+
+**Never give a container access to this directory.** Its own files are in `workdir`.
 
 ### Shared heap
 

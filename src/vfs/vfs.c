@@ -38,6 +38,7 @@ struct option {
 };
 
 struct ocre_vfs_options {
+	const char *context_workdir;
 	size_t count;
 	struct option *items;
 };
@@ -160,6 +161,11 @@ const char *ocre_vfs_option(const struct ocre_vfs_options *options, const char *
 	}
 
 	return NULL;
+}
+
+const char *ocre_vfs_context_workdir(const struct ocre_vfs_options *options)
+{
+	return options->context_workdir;
 }
 
 int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *name, uint64_t min, uint64_t max,
@@ -508,9 +514,9 @@ const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const c
 	return NULL;
 }
 
-static int mount_device(struct ocre_vfs *vfs, const char *device)
+static int mount_device(struct ocre_vfs *vfs, const char *device, const char *context_workdir)
 {
-	struct ocre_vfs_options options = {0};
+	struct ocre_vfs_options options = {.context_workdir = context_workdir};
 	char *copy = strdup(device);
 	char *text = copy;
 	char *path, *name;
@@ -604,7 +610,7 @@ static int init_cond(pthread_cond_t *cond)
 	return rc;
 }
 
-struct ocre_vfs *ocre_vfs_create(const char *const *devices, bool (*give_up)(void *caller))
+struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller))
 {
 	struct ocre_vfs *vfs = calloc(1, sizeof(*vfs));
 
@@ -634,7 +640,7 @@ struct ocre_vfs *ocre_vfs_create(const char *const *devices, bool (*give_up)(voi
 	}
 
 	for (const char *const *device = devices; device && *device; device++) {
-		rc = mount_device(vfs, *device);
+		rc = mount_device(vfs, *device, context_workdir);
 		if (rc) {
 			LOG_ERR("Failed to mount the device '%s': rc=%d", *device, rc);
 			ocre_vfs_destroy(vfs);

@@ -32,6 +32,7 @@ struct fake_container {
 	char id[FAKE_STRING];
 	char image_path[FAKE_STRING];
 	char workdir[FAKE_STRING];
+	char context_workdir[FAKE_STRING];
 	bool has_workdir;
 	const char **argv;
 	const char **envp;

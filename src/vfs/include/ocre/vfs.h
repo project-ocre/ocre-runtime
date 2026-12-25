@@ -93,6 +93,25 @@ const char *ocre_vfs_option(const struct ocre_vfs_options *options, const char *
 int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *name, uint64_t min, uint64_t max,
 			   uint64_t *value);
 
+/**
+ * @brief Get the working directory of the context that the container belongs to
+ *
+ * Only a driver that connects containers needs this, to keep the contexts separate: only containers of the same context
+ * may reach each other. All the containers of a context have the same working directory, also on Linux, where each of
+ * them can be in its own process. The ones of another context have another one.
+ *
+ * The driver can use the text as a name, or create its own directory there, to find the other processes. It must not
+ * give the container access to this directory, because it also has the images and the files of the other containers.
+ *
+ * To be called by mount(). Copy the text if it is needed later.
+ *
+ * @param options What mount() got
+ *
+ * @return the path, which can be relative, and is only valid until mount() returns. NULL if the container does not
+ * belong to a context. Then a driver that needs it has to fail.
+ */
+const char *ocre_vfs_context_workdir(const struct ocre_vfs_options *options);
+
 /** A driver: its name, its options and its functions */
 struct ocre_vfs_driver {
 	/** Name of the driver, as in "PATH=NAME" */

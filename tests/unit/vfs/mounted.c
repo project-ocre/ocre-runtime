@@ -19,7 +19,7 @@ bool mounted_create(const char *device)
 
 	TEST_ASSERT_NULL(mounted_vfs);
 	snprintf(text, sizeof(text), MOUNTED_PATH "=%s", device);
-	mounted_vfs = ocre_vfs_create((const char *[]){text, NULL}, NULL);
+	mounted_vfs = ocre_vfs_create((const char *[]){text, NULL}, NULL, NULL);
 
 	if (mounted_vfs) {
 		ocre_vfs_start(mounted_vfs);
