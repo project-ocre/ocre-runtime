@@ -26,29 +26,31 @@ set(OCRE_INSTALL_DIR ${CMAKE_CURRENT_BINARY_DIR}/install)
 set(OCRE_COPYRIGHT ${OCRE_INSTALL_DIR}/copyright)
 file(WRITE ${OCRE_COPYRIGHT} "Ocre: https://github.com/project-ocre/ocre-runtime\n\n")
 
-set(OCRE_LICENSES
-    LICENSE
-    wasm-micro-runtime/LICENSE
-    wasm-micro-runtime/ATTRIBUTIONS.md
-    src/ipc/zcbor/LICENSE
-    src/uthash/LICENSE
-    src/shell/sha256/LICENSE
+function(ocre_add_license name file)
+    file(READ ${file} text)
+    file(APPEND ${OCRE_COPYRIGHT} "===== ${name} =====\n\n${text}\n")
+endfunction()
+
+set(OCRE_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
+set(OCRE_ENGINE_DIR ${OCRE_SOURCE_DIR}/wasm-micro-runtime)
+
+ocre_add_license("Ocre" ${OCRE_SOURCE_DIR}/LICENSE)
+ocre_add_license("wasm-micro-runtime" ${OCRE_ENGINE_DIR}/LICENSE)
+ocre_add_license("wasm-micro-runtime: attributions" ${OCRE_ENGINE_DIR}/ATTRIBUTIONS.md)
+ocre_add_license("cloudabi-utils"
+    ${OCRE_ENGINE_DIR}/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/LICENSE
 )
-list(TRANSFORM OCRE_LICENSES PREPEND ${CMAKE_CURRENT_LIST_DIR}/../)
+ocre_add_license("zcbor" ${OCRE_SOURCE_DIR}/src/ipc/zcbor/LICENSE)
+ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
+ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/shell/sha256/LICENSE)
+ocre_add_license("strlcat" ${OCRE_SOURCE_DIR}/src/runtime/wamr-wasip1/ocre_api/utils/LICENSE)
 
 # The build of the runtime engine downloads this one, but not for all the processors
 include(FetchContent)
 FetchContent_GetProperties(simde)
 if(simde_POPULATED)
-    list(APPEND OCRE_LICENSES ${simde_SOURCE_DIR}/COPYING)
+    ocre_add_license("simde" ${simde_SOURCE_DIR}/COPYING)
 endif()
-
-foreach(license ${OCRE_LICENSES})
-    cmake_path(GET license PARENT_PATH name)
-    cmake_path(GET name FILENAME name)
-    file(READ ${license} text)
-    file(APPEND ${OCRE_COPYRIGHT} "===== ${name} =====\n\n${text}\n")
-endforeach()
 
 # This part of the manual is the same for the daemon and daemonless
 file(READ ${OCRE_PACKAGES_DIR}/man/commands.in OCRE_MAN_COMMANDS)
