@@ -104,12 +104,27 @@ ocre run --rm tick.wasm
 /dev/tick: No such file or directory
 ```
 
+The program does not know that there is a timer. On Linux, try it with a usual file. The [driver `bind`](drivers/bind.md) puts it in the same place:
+
+<!-- run: linux -->
+
+```sh
+printf 'one\ntwo\n' > /tmp/lines.txt
+ocre run --rm -D /dev/tick=bind,src=/tmp/lines.txt tick.wasm
+```
+
+```
+tick 1
+tick 2
+```
+
 ## The drivers
 
 | Driver                                | What the file is                                       | Linux | Zephyr |
 |---------------------------------------|--------------------------------------------------------|-------|--------|
 | [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    |
+| [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    |
 
 On Linux, all of them are always there. On Zephyr, each one has an [option](#zephyr).
 
@@ -123,6 +138,8 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | The network | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
+| Only one file of the host, or something read-only | The driver [`bind`](drivers/bind.md) |
+| A serial port or another device of Linux | The driver [`bind`](drivers/bind.md#devices-of-linux) |
 
 They can be used together. A container can also have virtual files without any capability.
 
@@ -135,6 +152,7 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS`            | No                                                |
 | `CONFIG_OCRE_VFS_NULL`       | Yes                                               |
 | `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
+| `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |
 
 The [limits](../ZephyrConfiguration.md#limits) say what else each container with virtual files needs.

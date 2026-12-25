@@ -191,6 +191,28 @@ int ocre_vfs_register_driver(const struct ocre_vfs_driver *driver);
  */
 void ocre_vfs_notify(struct ocre_vfs_file *file);
 
+/**
+ * @brief Call ocre_vfs_notify() when a file descriptor of the host is ready
+ *
+ * To be used by poll(), for a driver that uses sockets or files of the host. It happens only once: poll() is called
+ * again after it, and can call this again. There is only one file descriptor for each file: another call replaces it.
+ *
+ * @param file The file that poll() got
+ * @param fd File descriptor of the host. Call ocre_vfs_unwatch() before closing it
+ * @param events OCRE_VFS_READ, OCRE_VFS_WRITE or both
+ * @param[in,out] timeout The one of poll(). It is reduced if there are not enough resources to watch
+ */
+void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *timeout);
+
+/**
+ * @brief Stop using the file descriptor given to ocre_vfs_watch()
+ *
+ * It can also be called if there is none. After it returns, the file descriptor can be closed.
+ *
+ * @param file The file that was given to ocre_vfs_watch()
+ */
+void ocre_vfs_unwatch(struct ocre_vfs_file *file);
+
 /** Current time in nanoseconds. It never goes back, and it is not related to the date. */
 int64_t ocre_vfs_now(void);
 

@@ -8,9 +8,17 @@ add_library(OcreVfs)
 target_sources(OcreVfs
     PRIVATE
     vfs.c
+    watch.c
     drivers/null.c
     drivers/timer.c
 )
+
+if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_BIND)
+    target_sources(OcreVfs
+        PRIVATE
+        drivers/bind.c
+    )
+endif()
 
 target_link_libraries(OcreVfs
     PRIVATE

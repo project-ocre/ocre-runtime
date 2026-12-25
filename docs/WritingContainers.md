@@ -103,9 +103,9 @@ With `filesystem`:
 
 To keep files longer, or to share them, use a mount: a directory of the host with `-v /data/shared:/data`, or a [volume](OcreCli.md#volume-management) with `-v my-data:/data`.
 
-- The source is a directory of the host, with an absolute path, or the name of a volume. A single file cannot be mounted.
+- The source is a directory of the host, with an absolute path, or the name of a volume. To mount a single file, use the driver [`bind`](vfs/drivers/bind.md).
 - The destination must be an absolute path, and cannot be `/`.
-- A mount can always be written. There are no read-only mounts.
+- A mount can always be written. For a read-only one, use the driver [`bind`](vfs/drivers/bind.md).
 - Mounts do not need the `filesystem` capability.
 - The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange data.
 - If the directory does not exist, the container starts, but exits at once with an error. A volume is created if it does not exist.
@@ -120,7 +120,7 @@ The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
 
 ### Virtual files
 
-Timers can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
+Timers and files of the host can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
 
 ```c
 FILE *tick = fopen("/dev/tick", "r");

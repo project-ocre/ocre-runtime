@@ -39,6 +39,10 @@
 
 #define FAILS(call, error) (errno = 0, (call) < 0 && errno == (error))
 
+/* Only one, so that the container also fits in the memory of a small device */
+
+static char large[2][65536];
+
 static long long now_ms(void)
 {
 	struct timespec ts;
@@ -362,6 +366,35 @@ static int test_every_device(void)
 	usleep(110000);
 	CHECK(FAILS(read(fd, buffer, 1), EMSGSIZE));
 	CHECK(read(fd, buffer, 2) == 2);
+
+	return 0;
+}
+
+/* /file: bind. Several buffers are one write or read. */
+
+static int test_vectors(void)
+{
+	char one[3] = "", two[8] = "";
+	struct iovec out[] = {{"ab", 2}, {"", 0}, {"cdefg", 5}};
+	struct iovec in[] = {{one, 2}, {two, sizeof(two) - 1}};
+	struct iovec too_large[] = {{large[0], 30000}, {large[0] + 30000, 30000}, {large[1], 30000}};
+
+	int fd = open("/file", O_RDWR | O_TRUNC);
+	CHECK(fd >= 0);
+	CHECK(writev(fd, out, 3) == 7);
+	CHECK(lseek(fd, 0, SEEK_CUR) == 7);
+	CHECK(lseek(fd, 0, SEEK_SET) == 0);
+	CHECK(readv(fd, in, 2) == 7);
+	CHECK(!strcmp(one, "ab") && !strcmp(two, "cdefg"));
+
+	/* At most 64 KB. The rest needs another call. */
+
+	memset(large, 'x', sizeof(large));
+	CHECK(writev(fd, too_large, 3) == 65536);
+	CHECK(lseek(fd, 0, SEEK_SET) == 0);
+	CHECK(readv(fd, too_large, 3) == 65536);
+	CHECK(!memcmp(large[0], "abcdefgx", 8) && large[1][5535] == 'x');
+	CHECK(!ftruncate(fd, 0));
 
 	return 0;
 }
@@ -748,6 +781,91 @@ static int test_driver_poll_mixed(void)
 	return 0;
 }
 
+static bool has_content(const char *path, const char *content)
+{
+	char buffer[32];
+	int fd = open(path, O_RDONLY);
+	ssize_t len = fd < 0 ? -1 : read(fd, buffer, sizeof(buffer));
+
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	return len == (ssize_t)strlen(content) && !memcmp(buffer, content, len);
+}
+
+/* /file, /file-ro: the same file of the host, which contains "host" */
+
+static int test_bind_file(void)
+{
+	char buffer[16];
+	struct stat st;
+	int type;
+
+	CHECK(!stat("/file", &st) && S_ISREG(st.st_mode) && st.st_size == 4);
+	CHECK(count_entries("/", "file", &type) == 1 && type == DT_REG);
+	CHECK(FAILS(unlink("/file"), EBUSY));
+	CHECK(FAILS(open("/file", O_RDWR | O_CREAT | O_EXCL, 0666), EEXIST));
+
+	int fd = open("/file", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "host", 4));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(write(fd, "+more", 5) == 5);
+	CHECK(!fstat(fd, &st) && st.st_size == 9);
+	CHECK(pread(fd, buffer, 4, 1) == 4 && !memcmp(buffer, "ost+", 4));
+	CHECK(lseek(fd, 0, SEEK_CUR) == 9);
+	CHECK(!ftruncate(fd, 6));
+	CHECK(lseek(fd, 0, SEEK_END) == 6);
+	CHECK(!close(fd));
+
+	fd = open("/file", O_WRONLY | O_APPEND);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "!", 1) == 1);
+	CHECK(FAILS(read(fd, buffer, 1), EBADF));
+	CHECK(!close(fd));
+
+	CHECK(has_content("/file", "host+m!"));
+	CHECK(has_content("/file-ro", "host+m!"));
+
+	CHECK(FAILS(open("/file-ro", O_RDWR), EROFS));
+	CHECK(FAILS(open("/file-ro", O_WRONLY), EROFS));
+	CHECK(FAILS(open("/file-ro", O_RDONLY | O_TRUNC), EROFS));
+
+	fd = open("/file-ro", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "x", 1) < 0);
+	CHECK(ftruncate(fd, 0) < 0);
+	CHECK(!close(fd));
+
+	fd = open("/file", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "container", 9) == 9);
+	CHECK(FAILS(lseek(fd, -10, SEEK_END), EINVAL));
+	CHECK(lseek(fd, 100, SEEK_SET) == 100);
+	CHECK(!isatty(fd) && !fsync(fd));
+	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == POLLOUT);
+	CHECK(!close(fd));
+
+	/* Changed with fcntl(): from now on, it writes at the end */
+
+	fd = open("/file", O_WRONLY);
+	CHECK(fd >= 0);
+	CHECK(!fcntl(fd, F_SETFL, O_APPEND));
+	CHECK(write(fd, "!", 1) == 1);
+	CHECK(!fstat(fd, &st) && st.st_size == 10);
+	CHECK(!ftruncate(fd, 9));
+	CHECK(!close(fd));
+
+	/* The host has removed the file of /gone after the container was created */
+
+	CHECK(FAILS(open("/gone", O_RDWR | O_CREAT, 0666), ENOENT));
+	CHECK(FAILS(stat("/gone", &st), ENOENT));
+
+	return 0;
+}
+
 /* Everything is opened, and nothing is closed. /dev/null, /dev/tick, /test and /data */
 
 static int test_open_all(void)
@@ -914,6 +1032,149 @@ static int test_no_memory(const char *operation, const char *number)
 	return failed[0] == '1' ? 0 : NO_FAILURE;
 }
 
+/* /shared: a directory of the host with "app.conf", and /app.conf: this file. Next to the directory is "outside". */
+
+static int test_bind_link(void)
+{
+	CHECK(has_content("/app.conf", "host"));
+	CHECK(!unlink("/shared/app.conf"));
+
+	/* A link that leads out of the directory */
+
+	CHECK(!mkdir("/shared/a", 0777));
+	symlink("a/../../outside", "/shared/app.conf");
+
+	/* It does not matter if the link could be made */
+
+	CHECK(open("/app.conf", O_RDONLY) < 0);
+	CHECK(open("/app.conf", O_WRONLY | O_TRUNC) < 0);
+
+	return 0;
+}
+
+/* /dir, /ro: the same directory of the host, with "data" and "sub/inner", which contain "host". /ro/null: null */
+
+static int test_bind_directory(void)
+{
+	int type;
+
+	CHECK(has_content("/dir/data", "host"));
+	CHECK(has_content("/ro/data", "host"));
+	CHECK(has_content("/ro/sub/inner", "host"));
+	CHECK(count_entries("/", "ro", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/ro", "data", &type) == 1 && type == DT_REG);
+	CHECK(count_entries("/ro", "null", &type) == 1 && type == DT_CHR);
+
+	/* Changes in one can be seen in the other */
+
+	int fd = open("/dir/new", O_WRONLY | O_CREAT | O_EXCL, 0666);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "container", 9) == 9);
+	CHECK(!close(fd));
+	CHECK(has_content("/ro/new", "container"));
+
+	/* Opening */
+
+	CHECK(FAILS(open("/ro/data", O_RDWR), EROFS));
+	CHECK(FAILS(open("/ro/data", O_WRONLY), EROFS));
+	CHECK(FAILS(open("/ro/data", O_RDONLY | O_TRUNC), EROFS));
+	CHECK(FAILS(open("/ro/other", O_WRONLY | O_CREAT, 0666), EROFS));
+	CHECK(FAILS(open("/ro/other", O_RDONLY | O_CREAT, 0666), EROFS));
+	CHECK(FAILS(open("/ro/other", O_RDONLY), ENOENT));
+
+	fd = open("/ro/data", O_RDONLY | O_CREAT, 0666);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "x", 1) < 0);
+	CHECK(ftruncate(fd, 0) < 0);
+	CHECK(!close(fd));
+
+	/* Paths */
+
+	CHECK(FAILS(unlink("/ro/data"), EROFS));
+	CHECK(FAILS(mkdir("/ro/other", 0777), EROFS));
+	CHECK(FAILS(rmdir("/ro/sub"), EROFS));
+	CHECK(FAILS(rename("/ro/data", "/ro/other"), EROFS));
+	CHECK(FAILS(rename("/ro/data", "/dir/other"), EROFS));
+	CHECK(FAILS(rename("/dir/data", "/ro/other"), EROFS));
+	CHECK(FAILS(link("/ro/data", "/dir/other"), EROFS));
+	CHECK(FAILS(symlink("data", "/ro/other"), EROFS));
+	CHECK(FAILS(utimensat(AT_FDCWD, "/ro/data", NULL, 0), EROFS));
+
+	/* Through directories that are open */
+
+	int dir = open("/ro", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+	int sub = openat(dir, "sub", O_RDONLY | O_DIRECTORY);
+	CHECK(sub >= 0);
+	fd = openat(sub, "inner", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(!close(fd));
+	CHECK(FAILS(openat(sub, "inner", O_RDWR), EROFS));
+	CHECK(FAILS(openat(sub, "other", O_WRONLY | O_CREAT, 0666), EROFS));
+	CHECK(FAILS(unlinkat(sub, "inner", 0), EROFS));
+	CHECK(!close(sub));
+	CHECK(!close(dir));
+
+	/* A virtual file is not part of the directory */
+
+	fd = open("/ro/null", O_WRONLY);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "x", 1) == 1);
+	CHECK(!close(fd));
+
+	return 0;
+}
+
+/* /: a read-only directory of the host, with "data" */
+
+static int test_bind_root(void)
+{
+	int type;
+
+	CHECK(has_content("/data", "host"));
+	CHECK(count_entries("/", "data", &type) == 1 && type == DT_REG);
+	CHECK(count_entries("/", "dev", &type) == 1 && type == DT_DIR);
+	CHECK(FAILS(open("/other", O_WRONLY | O_CREAT, 0666), EROFS));
+	CHECK(open("/dev/null", O_WRONLY) >= 0);
+
+	return 0;
+}
+
+/* /dev/terminal: a terminal. The test writes to it some time after "ready". /dev/zero: the one of the host */
+
+static int test_bind_device(void)
+{
+	char buffer[16] = "x";
+	struct stat st;
+
+	int fd = open("/dev/zero", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, 4) == 4 && !buffer[0] && !buffer[3]);
+	CHECK(!close(fd));
+
+	fd = open("/dev/terminal", O_RDWR | O_NONBLOCK);
+	CHECK(fd >= 0);
+	CHECK(!fstat(fd, &st) && S_ISCHR(st.st_mode));
+	CHECK(FAILS(read(fd, buffer, 1), EAGAIN));
+	CHECK(FAILS(lseek(fd, 0, SEEK_SET), ESPIPE));
+	CHECK(FAILS(pread(fd, buffer, 1, 0), ESPIPE));
+	CHECK(FAILS(ftruncate(fd, 0), EINVAL));
+	CHECK(!isatty(fd));
+	CHECK(!fcntl(fd, F_SETFL, 0));
+
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+	CHECK(poll(&pfd, 1, 0) == 0);
+
+	long long start = now_ms();
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "ping", 4));
+	CHECK(now_ms() - start < 700);
+	CHECK(write(fd, "pong", 4) == 4);
+	CHECK(!close(fd));
+
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct {
@@ -926,12 +1187,18 @@ int main(int argc, char **argv)
 		{"poll_mixed", test_poll_mixed},
 		{"poll_absolute", test_poll_absolute},
 		{"every_device", test_every_device},
+		{"vectors", test_vectors},
 		{"filesystem", test_filesystem},
 		{"freopen", test_freopen},
 		{"limit", test_limit},
 		{"driver", test_driver},
 		{"driver_poll_mixed", test_driver_poll_mixed},
+		{"bind_file", test_bind_file},
+		{"bind_directory", test_bind_directory},
+		{"bind_root", test_bind_root},
+		{"bind_link", test_bind_link},
 		{"open_all", test_open_all},
+		{"bind_device", test_bind_device},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

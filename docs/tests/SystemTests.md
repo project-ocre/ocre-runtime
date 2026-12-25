@@ -86,7 +86,7 @@ Follow a similar pattern. `test_lib` is testing the general library initializati
 `test_context` instantiates a context and tests its functionality, creating and managing the lifetime of the containers.
 `test_container` tests the specific functionality of a specific container.
 `test_input_output` tests the redirection of the standard streams of the containers.
-`test_vfs` tests the [virtual files](../vfs/README.md), also with [random calls](#random-calls).
+`test_vfs` tests the [virtual files](../vfs/README.md), also with a container that tries to get out of what it was given, and with [random calls](#random-calls).
 `test_docs` runs the [examples of the documentation](#examples-of-the-documentation).
 
 Please, refer to their source code for more details.

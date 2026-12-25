@@ -48,7 +48,7 @@ flowchart LR
 ```
 
 - **Its own directory**, with the `filesystem` [capability](WritingContainers.md#capabilities).
-- **A mount:** a [directory or volume](WritingContainers.md#files), which other containers can use too.
+- **A mount:** a [directory or volume](WritingContainers.md#files), which other containers can use too. The driver [`bind`](vfs/drivers/bind.md) also does this for a single file or a device, and can make it read-only.
 - **A [virtual file](vfs/README.md):** there is no file in a file system. A *driver*, which is a part of Ocre or of your application, answers each `open()`, `read()`, `write()` and `poll()`.
 
 So virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.

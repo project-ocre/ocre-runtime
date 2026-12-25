@@ -24,6 +24,12 @@ ocre_add_unit_test(vfs
     WRAP pthread_mutex_init pthread_cond_init pthread_condattr_init
 )
 
+ocre_add_unit_test(vfs_watch
+    SOURCES watch.c
+    LIBRARIES OcreTestVfs OcrePlatform
+    WRAP poll eventfd pthread_create
+)
+
 ocre_add_unit_test(vfs_null
     SOURCES null.c
     LIBRARIES OcreTestVfs OcrePlatform
@@ -33,4 +39,10 @@ ocre_add_unit_test(vfs_timer
     SOURCES timer.c
     LIBRARIES OcreTestVfs OcrePlatform
     WRAP clock_gettime
+)
+
+ocre_add_unit_test(vfs_bind
+    SOURCES bind.c
+    LIBRARIES OcreTestVfs OcrePlatform
+    WRAP openat fstat lseek
 )

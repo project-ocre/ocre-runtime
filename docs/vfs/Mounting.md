@@ -15,13 +15,13 @@ The option `-D` of `ocre run` and `ocre create` adds one virtual file. Use it ag
 -D PATH=DRIVER[,OPTION[=VALUE]]...
 ```
 
-For example, in `-D /dev/tick=timer,every=10s,after=1s`:
+For example, in `-D /etc/app.conf=bind,src=/home/user/app.conf,ro`:
 
 | Part | Here | Rules |
 |------|------|-------|
-| Path in the container | `/dev/tick` | It is absolute. The directories that lead to it do not need to exist. `.`, `..` and repeated `/` are removed |
-| Driver | `timer` | One of the [list](README.md#the-drivers), or one that [your application adds](WritingDrivers.md#register-it) |
-| Options | `every=10s` and `after=1s` | In any order, each one only once. The page of each driver has them. Some have no value |
+| Path in the container | `/etc/app.conf` | It is absolute. The directories that lead to it do not need to exist. `.`, `..` and repeated `/` are removed |
+| Driver | `bind` | One of the [list](README.md#the-drivers), or one that [your application adds](WritingDrivers.md#register-it) |
+| Options | `src=...` and `ro` | In any order, each one only once. The page of each driver has them. Some have no value |
 
 A number is decimal, or hexadecimal if it starts with `0x`. The [times of a timer](drivers/timer.md#options) have their own form.
 
@@ -29,15 +29,59 @@ A number is decimal, or hexadecimal if it starts with `0x`. The [times of a time
 
 `=` and `,` separate the parts. To use one of them in a path, a name or a value, write a `\` before it. To write a `\`, use two.
 
-The shell also gives a meaning to `\`, to spaces and to some other characters. So put the whole text between single quotes. This is the same in a shell of Linux and in the one of Zephyr. For example, `-D '/a\=b=null'` mounts the path `/a=b`.
+The shell also gives a meaning to `\`, to spaces and to some other characters. So put the whole text between single quotes. This is the same in a shell of Linux and in the one of Zephyr. Here the file of the host is `/tmp/a,b.txt`:
+
+<!-- run: linux -->
+
+```sh
+echo hello > '/tmp/a,b.txt'
+ocre run --rm -D '/note=bind,src=/tmp/a\,b.txt' show.wasm /note
+```
+
+```
+hello
+```
+
+This is `show.c`. The next pages also use it:
+
+<!-- file: show.c -->
+
+```c
+#include <stdio.h>
+
+int main(int argc, char *argv[])
+{
+	for (int i = 1; i < argc; i++) {
+		FILE *file = fopen(argv[i], "r");
+		int c;
+
+		if (!file) {
+			perror(argv[i]);
+			return 1;
+		}
+
+		while ((c = fgetc(file)) != EOF) {
+			putchar(c);
+		}
+
+		fclose(file);
+	}
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o show.wasm show.c
+```
 
 In the Zephyr shell, a command can only have `CONFIG_SHELL_CMD_BUFF_SIZE` characters (256 by default) and `CONFIG_SHELL_ARGC_MAX` words (20 by default). With many virtual files, increase them.
 
 ## Several virtual files
 
-- If a path is inside of another one, the longest one is used.
+- If a path is inside of another one, the longest one is used. For example, with `/data=bind,src=/srv` and `/data/null=null`, the driver `null` serves `/data/null`, and `bind` serves everything else in `/data`.
 - The same path cannot be used twice, also not by a virtual file and a mount. The container is not created.
-- The same driver can be used in more than one path, and in more than one container.
+- The same file of the host can be used in more than one path, and in more than one container. The page of each driver says what this means.
 
 ## What hides what
 
@@ -49,7 +93,7 @@ A virtual file hides what the container has in the same path, from a mount or fr
 
 The directories that lead to a virtual file also exist for the container, even if it has no files at all. Then nothing else can be created in them: this fails with `EROFS`. If they also exist in a mount or in its root directory, it sees both contents together.
 
-Nobody can mount something on `/`.
+Nobody can mount something on `/`, except a directory with the driver [`bind`](drivers/bind.md).
 
 ## What the container can do
 
@@ -59,16 +103,16 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 |----------|--------------|
 | `open()` with `O_CREAT` | The file exists already, so this has no effect. With `O_EXCL`, it fails with `EEXIST` |
 | `open()` with `O_DIRECTORY`, or of something below the file | Fails with `ENOTDIR` |
-| `open()` of too many files | Fails with `EMFILE`. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr. |
+| `open()` of too many files | Fails with `EMFILE`. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr. Files and directories of `bind` that the host serves do not count |
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
 | `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
 | `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices, they fail with `ESPIPE` |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND` |
-| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0 |
+| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind` |
 | `isatty()` | Always 0 |
-| `ftruncate()` | Fails with `EINVAL` |
+| `ftruncate()` | Fails with `EINVAL`, except for `bind` |
 | `fsync()`, `fdatasync()` | Do nothing, and succeed |
 | `unlink()`, `rmdir()`, `rename()` | Fail with `EBUSY`. This is also for the directories that lead to a virtual file |
 | `mkdir()`, `symlink()`, and `link()` to this path | Fail with `EEXIST` |
@@ -83,6 +127,8 @@ A function that waits can always be interrupted:
 - `ocre kill` ends the container immediately.
 - With `ocre stop`, the [handler](../WritingContainers.md#stop) runs, and the function then fails with `EINTR`.
 - If another thread closes the file, the function fails with `EBADF`.
+
+A directory that is mounted with `bind` is served by the runtime engine, and not by a driver. So all of this is only for the directory itself, and not for the files in it.
 
 A symbolic link to a virtual file does not work.
 
@@ -105,10 +151,13 @@ For the last one, the messages of Ocre say more. Without a daemon, they are in t
 | `The option '...' was given twice` | |
 | `Invalid value for the option '...': '...'` | It is not a number, or it is too small or too large |
 | `There are two devices in '...'` | |
-| `Something else is mounted on '...'` | There is a mount with the same path |
+| `Something else is mounted on '...'` | There is a mount with the same path, or the capability `filesystem` with a `bind` on `/` |
 | `Only a directory can be mounted on '/'` | |
+| `The path of a directory cannot have ':': ...` | Only for a directory with [`bind`](drivers/bind.md) |
 | `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
 | `Failed to initialize the virtual files: rc=12` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
+
+If the file does not work later, for example because the host has removed a file, the container starts, and its functions fail. The page of each driver has the errors.
 
 ## What is kept
 
@@ -119,6 +168,6 @@ Each time that the container starts, its files are open for the first time. For 
 ## Security
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
-- Who can create containers can use all the drivers.
+- Who can create containers can use all the drivers. With `bind`, this is every file that the user of Ocre can use, as with `-v`.
 - Ocre does not check if two containers use the same thing.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. If the container can write there, it can make a symbolic link that leads to the file below. Mount another directory instead.

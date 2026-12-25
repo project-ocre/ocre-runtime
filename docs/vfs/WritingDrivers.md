@@ -375,12 +375,13 @@ It is 22.5
 
 ### Tell when something changes
 
-There are two ways, and a driver can use both of them:
+There are three ways, and a driver can use all of them:
 
 | What changes `poll()` | What to do |
 |-----------------------|------------|
 | Something in the driver, such as a new value | Call `ocre_vfs_notify()` |
 | The time | Store how long to wait in `timeout`, in `poll()`. `ocre_vfs_now()` is the clock. The driver [`timer`](drivers/timer.md) only needs this |
+| A socket or a file descriptor of the host | Call `ocre_vfs_watch()` in `poll()`, and `ocre_vfs_unwatch()` before closing it. This is what [`bind`](drivers/bind.md) does for a device |
 
 `ocre_vfs_notify()` cannot be called from an interrupt. On Zephyr, submit a work item (`k_work_submit()`) there, which calls it.
 

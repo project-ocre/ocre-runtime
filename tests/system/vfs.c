@@ -24,12 +24,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef __ZEPHYR__
+#include <termios.h>
+#endif
+
 #include <unity.h>
 #include <ocre/ocre.h>
 #include <ocre/vfs.h>
 #include <ocre/vfs_container.h>
 
 #include "apps/files_wasm.h"
+#include "apps/hostile_wasm.h"
 #ifdef OCRE_TEST_FAIL_ALLOC
 #include "fail_alloc.h"
 #endif
@@ -521,6 +526,13 @@ void test_invalid_devices(void)
 		"/dev/x=timer,every=1,every=2",
 		"/dev/x=timer,every=1,once=2",
 		"/dev/x=test,text=other",
+		"/dev/x=bind",
+		"/dev/x=bind,src=",
+		"/dev/x=bind,src=tmp",
+		"/dev/x=bind,src=/missing",
+		"/dev/x=bind,src=/tmp,ro=1",
+		"/dev/a:b=bind,src=/tmp",
+		"/=bind,src=/dev/null",
 	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
@@ -823,6 +835,83 @@ static void remove_directory(const char *directory)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+void test_bind_file(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char file[128], read_only[128], gone[128];
+
+	create_directory(directory);
+	snprintf(file, sizeof(file), "/file=bind,src=%s/data", directory);
+	snprintf(read_only, sizeof(read_only), "/file-ro=bind,ro,src=%s/data", directory);
+
+	/* This file does not exist anymore when the container starts */
+
+	write_host(directory, "gone");
+	snprintf(gone, sizeof(gone), "/gone=bind,src=%s/gone", directory);
+
+	const struct ocre_container_args args = {
+		.argv = LIST("bind_file"),
+		.devices = LIST(file, read_only, gone),
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	remove_host(directory, "gone");
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	expect_host(directory, "data", "container");
+	remove_directory(directory);
+}
+
+void test_vectors(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char file[128];
+
+	create_directory(directory);
+	snprintf(file, sizeof(file), "/file=bind,src=%s/data", directory);
+	run(LIST("vectors"), NULL, NULL, LIST(file));
+	remove_directory(directory);
+}
+
+void test_bind_directory(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char writable[128], read_only[128];
+
+	create_directory(directory);
+	snprintf(writable, sizeof(writable), "/dir=bind,src=%s", directory);
+	snprintf(read_only, sizeof(read_only), "/ro=bind,src=%s,ro", directory);
+
+	run(LIST("bind_directory"), NULL, NULL, LIST(writable, "/ro/null=null", read_only));
+
+	expect_host(directory, "data", "host");
+	expect_host(directory, "sub/inner", "host");
+	expect_host(directory, "new", "container");
+	remove_host(directory, "new");
+	remove_directory(directory);
+}
+
+void test_bind_root(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char root[128];
+
+	create_directory(directory);
+	snprintf(root, sizeof(root), "/=bind,src=%s,ro", directory);
+
+	run(LIST("bind_root"), NULL, NULL, LIST("/dev/null=null", root));
+
+	/* The capability also mounts something there */
+
+	const struct ocre_container_args twice = {.capabilities = LIST("filesystem"), .devices = LIST(root)};
+	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+
+	remove_directory(directory);
+}
+
 void test_priority(void)
 {
 	char directory[] = HOST_DIRECTORY;
@@ -847,6 +936,98 @@ void test_priority(void)
 	remove_host(directory, "hidden");
 	remove_host(directory, "visible");
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+/* Pointers that are not valid. Each one is for another container, because this is a reason to abort it. Returns how
+ * many there are. */
+static int try_memory(const char *device)
+{
+	for (int i = 0;; i++) {
+		int status = -1;
+		char number[8];
+
+		snprintf(number, sizeof(number), "%d", i);
+
+		const struct ocre_container_args args = {
+			.argv = LIST(number),
+			.devices = LIST("/tick=timer", device, "/null=null"),
+		};
+		struct ocre_container *container = create("hostile.wasm", &args);
+
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+		if (OCRE_WIFEXITED(status) && OCRE_WEXITSTATUS(status) == 50) {
+			return i;
+		}
+
+		if (!OCRE_WIFSIGNALED(status) || OCRE_WTERMSIG(status) != OCRE_SIGNAL_ABORT) {
+			TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, number);
+		}
+	}
+}
+
+/* The program tries what is in apps/hostile.c with a read-only directory */
+static void run_hostile(const char **capabilities)
+{
+	char base[] = HOST_DIRECTORY;
+	char directory[128], device[160];
+
+	make_directory(base);
+	write_host(base, "outside");
+	snprintf(directory, sizeof(directory), "%s/shared", base);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(directory, 0755));
+	fill_directory(directory);
+	snprintf(device, sizeof(device), "/ro=bind,ro,src=%s", directory);
+
+	write_image(context, "hostile.wasm", hostile_wasm, sizeof(hostile_wasm));
+
+	const struct ocre_container_args args = {
+		.capabilities = capabilities,
+		.devices = LIST("/tick=timer", device, "/null=null"),
+	};
+	struct ocre_container *container = create("hostile.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+
+	int count = try_memory(device);
+	TEST_ASSERT_GREATER_THAN_INT(30, count);
+
+	/* Also when it is started again */
+
+	for (int i = 0; i < 2; i++) {
+		int status = -1;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, OCRE_WEXITSTATUS(status), "Check enum attempt in apps/hostile.c");
+
+		expect_host(directory, "data", "host");
+		expect_host(directory, "sub/inner", "host");
+		expect_host(base, "outside", "host");
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "hostile.wasm");
+
+	/* This fails if there is anything else in them */
+
+	remove_directory(directory);
+	remove_host(base, "outside");
+	TEST_ASSERT_EQUAL_INT(0, rmdir(base));
+}
+
+void test_hostile(void)
+{
+	run_hostile(NULL);
+}
+
+void test_hostile_with_filesystem(void)
+{
+	run_hostile(LIST("filesystem"));
 }
 
 /* The lowest number that a new descriptor gets, which tells how many there are. Other threads can change it by a few at
@@ -904,7 +1085,7 @@ static int clear_directory(const char *directory)
 static void run_random(const char *image, int seed, int calls, bool wild)
 {
 	char base[] = HOST_DIRECTORY;
-	char writable[128], mount[160];
+	char read_only[128], writable[128], read_only_device[160], mount[160];
 	char seed_text[16], calls_text[16], buffer[256];
 	int status = -1;
 
@@ -916,8 +1097,12 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	make_directory(base);
 	write_host_text(base, "outside", "never-seen-content");
 	write_host(base, "never-seen-name");
+	snprintf(read_only, sizeof(read_only), "%s/ro", base);
 	snprintf(writable, sizeof(writable), "%s/rw", base);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(read_only, 0755));
 	TEST_ASSERT_EQUAL_INT(0, mkdir(writable, 0755));
+	fill_directory(read_only);
+	snprintf(read_only_device, sizeof(read_only_device), "/ro=bind,ro,src=%s", read_only);
 	snprintf(mount, sizeof(mount), "%s:/rw", writable);
 	snprintf(seed_text, sizeof(seed_text), "%d", seed);
 	snprintf(calls_text, sizeof(calls_text), "%d", calls);
@@ -925,7 +1110,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	const struct ocre_container_args args = {
 		.argv = LIST(seed_text, calls_text, wild ? "wild" : NULL),
 		.mounts = LIST(mount),
-		.devices = LIST("/null=null", "/tick=timer"),
+		.devices = LIST("/null=null", "/tick=timer", read_only_device),
 	};
 	struct ocre_container *container = create(image, &args);
 	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
@@ -958,12 +1143,15 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, seed_text);
 	}
 
+	expect_host(read_only, "data", "host");
+	expect_host(read_only, "sub/inner", "host");
 	expect_host(base, "outside", "never-seen-content");
 	expect_host(base, "never-seen-name", "host");
 
 	/* Nothing else is there */
 
 	clear_directory(writable);
+	remove_directory(read_only);
 	TEST_ASSERT_EQUAL_INT(3, clear_directory(base));
 	TEST_ASSERT_EQUAL_INT(0, rmdir(base));
 }
@@ -1308,6 +1496,68 @@ void test_races(void)
 	remove_directory(directory);
 }
 
+/* The source is in a directory that the container can write, so it can replace it */
+void test_bind_link(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char shared[128], shared_device[160], file_device[160];
+
+	make_directory(directory);
+	write_host(directory, "outside");
+	snprintf(shared, sizeof(shared), "%s/shared", directory);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(shared, 0755));
+	write_host(shared, "app.conf");
+	snprintf(shared_device, sizeof(shared_device), "/shared=bind,src=%s", shared);
+	snprintf(file_device, sizeof(file_device), "/app.conf=bind,src=%s/app.conf", shared);
+
+	run(LIST("bind_link"), NULL, NULL, LIST(shared_device, file_device));
+
+	expect_host(directory, "outside", "host");
+	clear_directory(directory);
+	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+void test_bind_device(void)
+{
+	char terminal[128];
+	char buffer[8] = "";
+	struct termios settings;
+
+	int master = posix_openpt(O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
+	TEST_ASSERT_EQUAL_INT(0, grantpt(master));
+	TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(master, &settings));
+	cfmakeraw(&settings);
+	TEST_ASSERT_EQUAL_INT(0, tcsetattr(master, TCSANOW, &settings));
+
+	/* Keep it open, or what the container writes at the end could be lost */
+
+	int slave = open(ptsname(master), O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, slave);
+
+	snprintf(terminal, sizeof(terminal), "/dev/terminal=bind,src=%s", ptsname(master));
+
+	const struct ocre_container_args args = {
+		.argv = LIST("bind_device"),
+		.devices = LIST(terminal, "/dev/zero=bind,src=/dev/zero,ro"),
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	wait_until_ready();
+	usleep(100000);
+	TEST_ASSERT_EQUAL_INT(4, write(master, "ping", 4));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(4, read(master, buffer, sizeof(buffer) - 1));
+	TEST_ASSERT_EQUAL_STRING("pong", buffer);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	close(slave);
+	close(master);
+}
+
 #endif
 
 int main(void)
@@ -1333,6 +1583,10 @@ int main(void)
 	RUN_TEST(test_end_waiting);
 	RUN_TEST(test_end_waiting_for_timer);
 	RUN_TEST(test_every_device);
+	RUN_TEST(test_bind_file);
+	RUN_TEST(test_vectors);
+	RUN_TEST(test_bind_directory);
+	RUN_TEST(test_bind_root);
 	RUN_TEST(test_priority);
 	RUN_TEST(test_start_function_is_first);
 	RUN_TEST(test_start_function_opens_socket);
@@ -1343,6 +1597,8 @@ int main(void)
 	RUN_TEST(test_no_memory_to_start);
 #endif
 	RUN_TEST(test_usual_files);
+	RUN_TEST(test_hostile);
+	RUN_TEST(test_hostile_with_filesystem);
 #ifndef __ZEPHYR__
 	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
 
@@ -1350,6 +1606,10 @@ int main(void)
 	RUN_TEST(test_start_function_of_thread);
 	RUN_TEST(test_races);
 
+	/* These need the devices and the links of Linux */
+
+	RUN_TEST(test_bind_link);
+	RUN_TEST(test_bind_device);
 #endif
 	return UNITY_END();
 }
