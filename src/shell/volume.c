@@ -48,7 +48,6 @@ static bool is_directory(const char *path)
 	return !stat(path, &st) && S_ISDIR(st.st_mode);
 }
 
-/* cppcheck-suppress constParameterPointer */
 static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int ret = 0;
@@ -104,7 +103,6 @@ static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, cha
 	return ret;
 }
 
-/* cppcheck-suppress constParameterPointer */
 static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int ret = -1;

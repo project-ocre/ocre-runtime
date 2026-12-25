@@ -910,6 +910,8 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 	if (container->status == OCRE_CONTAINER_STATUS_RUNNING || container->status == OCRE_CONTAINER_STATUS_PAUSED) {
 		waiter.exited = false;
+
+		/* cppcheck-suppress autoVariables ; it is not in the list anymore when this function returns */
 		LL_PREPEND(container->waiting, &waiter);
 	}
 

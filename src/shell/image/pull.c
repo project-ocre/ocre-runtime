@@ -22,7 +22,6 @@ static int usage(const struct ocre_shell_session *session)
 	return -1;
 }
 
-/* cppcheck-suppress constParameterPointer */
 int ocre_shell_cmd_image_pull(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	char *local_name = NULL;

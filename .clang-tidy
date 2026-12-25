@@ -1,0 +1,28 @@
+# Checks of clang-tidy, for scripts/check_static_analysis.sh and for editors
+#
+# See https://clang.llvm.org/extra/clang-tidy/checks/list.html
+
+---
+# The static analyzer follows the paths through the code. The others are the warnings of the compiler, and the checks of
+# clang-tidy that find bugs that neither the analyzer nor cppcheck finds.
+#
+# insecureAPI.strcpy complains about every strcpy() and strcat(), also when the size was just calculated.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.strcpy,
+  clang-diagnostic-*,
+  bugprone-infinite-loop,
+  bugprone-misplaced-operator-in-strlen-in-alloc,
+  bugprone-posix-return,
+  bugprone-signal-handler,
+  bugprone-suspicious-memory-comparison,
+  bugprone-too-small-loop-variable
+ExtraArgs:
+  - -Wall
+  - -Wextra
+  - -Wno-unused-parameter
+WarningsAsErrors: '*'
+# Our headers, but not the ones of uthash and zcbor
+HeaderFilterRegex: '/src/(common|ipc/include|ocre|platform|programs|runtime|samples|shell)/'
+...

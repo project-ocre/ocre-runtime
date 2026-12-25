@@ -174,6 +174,7 @@ static int download_to_fd(const char *url, int fd, int messages)
 		dprintf(messages, "Failed to open the temporary file: %s\n", strerror(errno));
 
 		if (copy >= 0) {
+			/* cppcheck-suppress doubleFree ; if fdopen() fails, it does not close the file descriptor */
 			close(copy);
 		}
 

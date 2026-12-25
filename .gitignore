@@ -66,3 +66,4 @@ src/common/commit_id.h
 !/.github
 !.devcontainer
 !.clang-format
+!.clang-tidy
