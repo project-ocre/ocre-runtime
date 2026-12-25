@@ -17,4 +17,8 @@ extern const struct ocre_vfs_driver ocre_vfs_timer_driver;
 extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver;
 extern const struct ocre_vfs_driver ocre_vfs_bind_driver;
 
+/* Only on Zephyr */
+
+extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;
+
 #endif /* OCRE_VFS_DRIVERS_H */

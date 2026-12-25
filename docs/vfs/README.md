@@ -16,7 +16,7 @@ In this container, a read of `/dev/tick` waits for the next second, and `/dev/se
 ## Why files
 
 - **Nothing to learn, and nothing to install.** Every programming language can use files. The container does not need a library or a special build.
-- **You choose what is behind the path, not the image.** The program opens a path. What this is, is an option of `ocre run`. So the same image works in many places.
+- **You choose what is behind the path, not the image.** The program opens `/dev/led`. Which pin this is, is an option of `ocre run`. So the same image works on all the boards.
 - **Easy to test.** On your computer, put a usual file in the same path.
 - **The container only gets what you give it.** With `tcp_client` it can talk to one server, but it does not have the network.
 
@@ -126,8 +126,9 @@ tick 2
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
 | [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
 | [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    | Yes   |
+| [`gpio`](drivers/gpio.md)             | A pin of the board                                     | No    | Yes    | No    |
 
-On Linux, all of them are always there. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
+On Linux, the ones with "Yes" are always there. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
 
 If there is no driver for what you need, [write one](WritingDrivers.md).
 
@@ -142,6 +143,7 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
 | Only one file of the host, or something read-only | The driver [`bind`](drivers/bind.md) |
 | A serial port or another device of Linux | The driver [`bind`](drivers/bind.md#devices-of-linux) |
+| A pin | The driver [`gpio`](drivers/gpio.md) |
 
 They can be used together. A container can also have virtual files without any capability.
 
@@ -156,6 +158,7 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
 | `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
 | `CONFIG_OCRE_VFS_TCP_CLIENT` | With `CONFIG_NET_TCP`                             |
+| `CONFIG_OCRE_VFS_GPIO`       | With `CONFIG_GPIO`                                |
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |
 
 The [limits](../ZephyrConfiguration.md#limits) say what else each container with virtual files needs.

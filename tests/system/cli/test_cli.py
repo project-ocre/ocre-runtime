@@ -1919,6 +1919,24 @@ class Devices(TestCase):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             f"-D {refused} cli.wasm read /net/refused"))
 
+    @needs("gpio_port")
+    def test_gpio(self):
+        led = f"/dev/led=gpio,port={target.gpio_port},pin=0"
+        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli.wasm write /dev/led 1 read /dev/led "
+                                           "write /dev/led toggle read /dev/led"))
+        self.fails(f"ocre create -D {led},edge=sharp cli.wasm",
+                   "Failed to create container")
+
+    @needs("has_gpio_inputs")
+    def test_gpio_input(self):
+        button = f"/dev/button=gpio,port={target.gpio_port},pin=0"
+        # Nobody presses it
+        self.assertEqual("0\n", self.ok(
+            f"ocre run --rm -D {button},pull=down cli.wasm read /dev/button"))
+        for options in ("low,pull=up,edge=rising", "edge=falling", "edge=both"):
+            self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
+            self.ok("ocre rm c")
+
 
 class Documentation(TestCase):
     """The examples of the virtual files, as they are in docs/vfs"""
@@ -1946,6 +1964,9 @@ class Documentation(TestCase):
         """What is different from the computer of a reader"""
         command = command.replace("dst=127.0.0.1", f"dst={target.server}")
         command = command.replace("port=8000", f"port={server.port}")
+        if target.gpio_port:
+            command = command.replace(
+                "port=gpio0", f"port={target.gpio_port}")
         if target.examples == ("linux",):
             command = command.replace("/tmp/", f"{target.directory}/")
         return command
@@ -2594,6 +2615,9 @@ NOT_EVERYWHERE = {
     "has_restart": ["ocre container create --restart POLICY", "ocre container run --restart POLICY"],
     "has_network": ["ocre pull", "ocre image pull",
                     "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT"],
+    "gpio_port": ["-D gpio", "-D gpio,port=LABEL", "-D gpio,pin=N", "-D gpio,out"],
+    "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",
+                        "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
 }
 
 

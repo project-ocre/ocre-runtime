@@ -1,0 +1,184 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Driver gpio
+
+A file that is a pin of the board. Use it for a LED, a button, a relay, or anything else that is only on or off. The level is text, `0` or `1`.
+
+It is only for Zephyr, and works with every board whose GPIO driver Zephyr has. It needs `CONFIG_OCRE_VFS_GPIO`, which is enabled by default if there are virtual files and `CONFIG_GPIO`.
+
+## Options
+
+```
+-D PATH=gpio,port=LABEL,pin=N[,low][,pull=up|,pull=down][,out|,edge=rising|,edge=falling|,edge=both]
+```
+
+| Option         | What it does |
+|----------------|--------------|
+| `port=LABEL`   | The port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
+| `pin=N`        | The number of the pin in this port, from 0. Needed |
+| `low`          | The pin is active when it is low. Then `1` means low, and `0` means high |
+| `pull=up`, `pull=down` | Enables the resistor of the pin |
+| `out`          | The pin is an output. Without it, it is an input |
+| `edge=rising`  | Only for an input: a read waits until the level changes from `0` to `1` |
+| `edge=falling` | The same, from `1` to `0` |
+| `edge=both`    | The same, for both |
+
+To find the labels of the ports, look for `gpio-controller` in `build/zephyr/zephyr.dts`, after building the firmware.
+
+The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
+
+## Functions
+
+There are three kinds of files:
+
+| Function | Output (`out`) | Input | Input with `edge` |
+|----------|----------------|-------|-------------------|
+| `open()` | Always works | Only for reading. Otherwise, it fails with `EACCES` | The same |
+| `read()` | Returns what was written last | Returns the level | Waits for the next change, and returns the level after it |
+| `read()` again | The end of the file. Open it again, or use `pread()` with the offset 0 | The same | Waits for the next change |
+| `write()` | `0`, `1` or `toggle`, which changes it to the opposite. An end of the line after it is allowed | Fails with `EBADF` | The same |
+| `poll()` | It can always be read and written | It can always be read | It can be read after a change |
+| `lseek()`, `pread()` | As in any file | The same | Fail with `ESPIPE` |
+| `stat()`, `fstat()` | A regular file, with the size 2 | The same | A character device |
+
+A read never returns less than the level and the end of the line, unless the buffer is smaller. With `edge`, it then fails with `EMSGSIZE`, and the change is not lost.
+
+With `edge`:
+
+- Only changes after `open()` count.
+- If the level changes more than once between two reads, the container only gets one of them, with the level of this moment. So after `edge=rising`, a read can return `0`: the button was pressed, and is not pressed anymore.
+- With `O_NONBLOCK`, a read fails with `EAGAIN` if there was no change.
+- Mechanical buttons bounce: one press gives several changes. The driver does not filter them. Wait some milliseconds after the first one.
+
+If an output is open more than once, all of them are the same pin, and `toggle` works as expected. If two containers have the same pin, each one only knows what it has written itself, and Ocre does not prevent this.
+
+## Errors
+
+| Function  | Error      | Reason |
+|-----------|------------|--------|
+| `open()`  | `EACCES`   | An input was opened for writing |
+| `write()` | `EINVAL`   | It is not `0`, `1` or `toggle` |
+| `read()`  | `EMSGSIZE` | Only with `edge`: the buffer has less than 2 bytes |
+| `read()`  | `EAGAIN`   | Only with `edge` and `O_NONBLOCK` |
+| `read()`, `write()` | Others, such as `EIO` | The driver of Zephyr failed |
+
+The container is not created if there is no such port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
+
+## Examples
+
+### Blink
+
+This program changes a LED each time that a [timer](timer.md) expires, and prints the level. Save it as `blink.c`:
+
+<!-- file: blink.c -->
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void)
+{
+	int led = open("/dev/led", O_RDWR);
+	int tick = open("/dev/tick", O_RDONLY);
+	char text[32];
+
+	if (led < 0 || tick < 0) {
+		perror("open");
+		return 1;
+	}
+
+	for (int i = 0; i < 4; i++) {
+		if (read(tick, text, sizeof(text)) <= 0 || write(led, "toggle", 6) != 6) {
+			perror("blink");
+			return 1;
+		}
+
+		ssize_t size = pread(led, text, sizeof(text), 0);
+
+		printf("The LED is %.*s", (int)size, text);
+	}
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o blink.wasm blink.c
+```
+
+In the simulator, there is no LED, but there is a port `gpio0` with pins. Build the firmware of the [first example](../README.md#the-first-example) with `-DCONFIG_GPIO=y`:
+
+<!-- run: firmware -->
+
+```sh
+ocre run --rm -D /dev/led=gpio,port=gpio0,pin=0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+```
+The LED is 1
+The LED is 0
+The LED is 1
+The LED is 0
+```
+
+On a real board, use its port and pin. Add `low` if the LED is on when the pin is low.
+
+### A button
+
+This program counts how many times a button was pressed, and ends after 3 times. Save it as `button.c`:
+
+<!-- file: button.c -->
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void)
+{
+	int button = open("/dev/button", O_RDONLY);
+	char level[2];
+
+	if (button < 0) {
+		perror("/dev/button");
+		return 1;
+	}
+
+	for (int i = 1; i <= 3; i++) {
+		if (read(button, level, sizeof(level)) != sizeof(level)) {
+			perror("/dev/button");
+			return 1;
+		}
+
+		printf("pressed %d\n", i);
+		fflush(stdout);
+
+		/* Ignore the changes of the next 20 ms, because the button bounces */
+
+		usleep(20000);
+		fcntl(button, F_SETFL, O_NONBLOCK);
+		read(button, level, sizeof(level));
+		fcntl(button, F_SETFL, 0);
+	}
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o button.wasm button.c
+```
+
+For a button on pin 13 of the port `gpioc`, which connects it to the ground:
+
+<!-- not run: it needs somebody who presses the button. The system test vfs does this with the same program. -->
+
+```sh
+ocre run --rm -D /dev/button=gpio,port=gpioc,pin=13,low,pull=up,edge=rising button.wasm
+```
+
+`low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls.

@@ -49,6 +49,7 @@ list(APPEND OCRE_PRELOADED_IMAGES
     ${OCRE_LIBC_APPS_DIR}/vfs_random.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_random_threads.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_threads.wasm
+    ${OCRE_DOCS_EXAMPLES_DIR}/button.wasm
     ${OCRE_DOCS_EXAMPLES_DIR}/room.wasm
     ${OCRE_DOCS_EXAMPLES_DIR}/verbose.wasm
 )

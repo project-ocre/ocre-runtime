@@ -24,7 +24,7 @@ flowchart LR
 | WASI functions | `src/runtime/wamr-wasip1/wasi_vfs.c` | Replace the ones of the runtime engine for files. They know the file descriptors of the container and its memory |
 | Core | `src/vfs/vfs.c` | Parses the options, finds the driver for a path, waits, and counts who uses a file. It knows nothing about WebAssembly |
 | Watch | `src/vfs/watch.c` | One thread for all the containers, which waits for the sockets and devices that the drivers use. It only exists while there is something to wait for |
-| Drivers | `src/vfs/drivers` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
+| Drivers | `src/vfs/drivers`, `src/platform/zephyr/vfs` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
 
 The interface between the core and a runtime engine is `<ocre/vfs_container.h>`. Another [runtime engine](../CustomRuntime.md) can use it too.
 

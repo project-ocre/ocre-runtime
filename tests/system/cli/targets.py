@@ -130,6 +130,12 @@ class Target:
     #: Where the test finds the servers in the containers
     address = "127.0.0.1"
 
+    #: A GPIO port where pin 0 can be used as an output
+    gpio_port = None
+
+    #: That pin can also be an input, with a resistor and interrupts
+    has_gpio_inputs = False
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -538,6 +544,8 @@ class Firmware(Zephyr):
         self.is_qemu = qemu
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
+        self.gpio_port = "gpio_led0" if qemu else "gpio0"
+        self.has_gpio_inputs = not qemu
         self.examples = ("firmware",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu

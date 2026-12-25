@@ -310,6 +310,14 @@ config OCRE_VFS_BIND
       A file, a directory or a character device of the host, which can be
       read-only.
 
+config OCRE_VFS_GPIO
+    bool "Driver 'gpio'"
+    default y
+    depends on GPIO
+    select DEVICE_DT_METADATA
+    help
+      A file which is a pin of a GPIO port.
+
 endif # OCRE_VFS
 
 comment "Control Interface"

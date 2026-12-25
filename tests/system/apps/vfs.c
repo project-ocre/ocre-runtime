@@ -524,6 +524,7 @@ static int test_wait(const char *operation, bool stop)
 		{"poll-mixed-timer", "/dev/tick", O_RDWR},
 		{"receive", "/net/echo", O_RDWR},
 		{"send", "/net/full", O_RDWR},
+		{"read-button", "/dev/button", O_RDONLY},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -1369,6 +1370,127 @@ static int test_bind_device(void)
 	return 0;
 }
 
+static int check_level(int fd, const char *expected)
+{
+	char buffer[8] = "";
+
+	CHECK(pread(fd, buffer, sizeof(buffer), 0) == 2);
+	CHECK(!strcmp(buffer, expected));
+
+	return 0;
+}
+
+/* /dev/led, /dev/led-low: two outputs, and the second one is active when it is low. The test checks them at the end. */
+
+static int test_gpio_output(void)
+{
+	struct stat st;
+	int led = open("/dev/led", O_RDWR);
+	int low = open("/dev/led-low", O_WRONLY);
+
+	CHECK(led >= 0 && low >= 0);
+	CHECK(!fstat(led, &st) && S_ISREG(st.st_mode) && st.st_size == 2);
+	CHECK(!check_level(led, "0\n"));
+	CHECK(write(led, "1", 1) == 1);
+	CHECK(!check_level(led, "1\n"));
+	CHECK(write(led, "toggle\n", 7) == 7);
+	CHECK(!check_level(led, "0\n"));
+	CHECK(FAILS(write(led, "2", 1), EINVAL));
+	CHECK(FAILS(write(led, "10", 2), EINVAL));
+	CHECK(FAILS(write(led, "a lot of text", 13), EINVAL));
+	CHECK(write(led, "toggle", 6) == 6);
+	CHECK(write(low, "1", 1) == 1);
+
+	/* As with "cat" */
+
+	CHECK(has_content("/dev/led", "1\n"));
+
+	return 0;
+}
+
+/* /dev/button: an input with edge=both, and /dev/level: without it. After "ready", the test changes both of them, to 1
+ * and then to 0. */
+
+static int test_gpio_input(void)
+{
+	int button = open("/dev/button", O_RDONLY);
+	int level = open("/dev/level", O_RDONLY);
+	struct pollfd pfds[] = {{.fd = 0, .events = POLLIN}, {.fd = button, .events = POLLIN}};
+	char buffer[8] = "";
+
+	CHECK(button >= 0 && level >= 0);
+	CHECK(FAILS(open("/dev/button", O_RDWR), EACCES));
+	CHECK(poll(pfds, 2, 50) == 0);
+	CHECK(!check_level(level, "0\n"));
+
+	/* The interrupt wakes it up. If not, it takes one second. */
+
+	long long start = now_ms();
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(read(button, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "1\n"));
+	CHECK(now_ms() - start < 700);
+	CHECK(!check_level(level, "1\n"));
+
+	start = now_ms();
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(poll(pfds, 2, 5000) == 1 && pfds[1].revents == POLLIN);
+	CHECK(now_ms() - start < 700);
+	CHECK(FAILS(read(button, buffer, 1), EMSGSIZE));
+	CHECK(read(button, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "0\n"));
+	CHECK(poll(pfds, 2, 50) == 0);
+
+	return 0;
+}
+
+/* /dev/led: an output. /dev/level: an input. /dev/button: with edge=falling. The first time that the test gets "ready",
+ * it changes the button to 1, which does not count, and the second time to 0. */
+
+static int test_gpio_more(void)
+{
+	char buffer[8] = "";
+	struct stat st;
+
+	/* It is already configured, so it can also be opened only for reading */
+
+	int fd = open("/dev/led", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "0\n"));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(lseek(fd, 0, SEEK_SET) == 0);
+	CHECK(read(fd, buffer, 1) == 1 && buffer[0] == '0');
+	CHECK(FAILS(write(fd, "1", 1), EBADF));
+	CHECK(!close(fd));
+
+	/* As with "echo" in a shell */
+
+	FILE *file = fopen("/dev/led", "w");
+	CHECK(file && fprintf(file, "%d\n", 1) == 2 && !fclose(file));
+	CHECK(has_content("/dev/led", "1\n"));
+	fd = open("/dev/led", O_RDWR);
+	CHECK(fd >= 0 && FAILS(ftruncate(fd, 0), EINVAL));
+
+	CHECK(FAILS(open("/dev/level", O_WRONLY), EACCES));
+	fd = open("/dev/level", O_RDONLY);
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+	CHECK(fd >= 0 && poll(&pfd, 1, -1) == 1);
+	CHECK(FAILS(write(fd, "1", 1), EBADF));
+
+	CHECK(!stat("/dev/button", &st) && S_ISCHR(st.st_mode));
+	fd = open("/dev/button", O_RDONLY | O_NONBLOCK);
+	CHECK(fd >= 0);
+	CHECK(FAILS(read(fd, buffer, sizeof(buffer)), EAGAIN));
+	CHECK(FAILS(lseek(fd, 0, SEEK_SET), ESPIPE));
+	CHECK(FAILS(pread(fd, buffer, 2, 0), ESPIPE));
+	pfd.fd = fd;
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(poll(&pfd, 1, 200) == 0);
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(poll(&pfd, 1, 5000) == 1);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "0\n"));
+
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct {
@@ -1396,6 +1518,9 @@ int main(int argc, char **argv)
 		{"bind_link", test_bind_link},
 		{"open_all", test_open_all},
 		{"bind_device", test_bind_device},
+		{"gpio_output", test_gpio_output},
+		{"gpio_input", test_gpio_input},
+		{"gpio_more", test_gpio_more},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

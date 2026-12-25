@@ -52,3 +52,18 @@ ocre_add_unit_test(vfs_bind
     LIBRARIES OcreTestVfs OcrePlatform
     WRAP openat fstat lseek
 )
+
+# The drivers for Zephyr, with the functions of Zephyr that they need. The core of the test is the one of Linux, so the
+# tests register them.
+
+ocre_add_unit_test(vfs_gpio
+    SOURCES
+        gpio.c
+        zephyr/fake_gpio.c
+        ../../../src/platform/zephyr/vfs/gpio.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+target_include_directories(test_vfs_gpio PRIVATE
+    zephyr
+)
