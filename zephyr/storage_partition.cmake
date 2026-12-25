@@ -15,7 +15,25 @@ add_custom_command(OUTPUT user_data.bin
     VERBATIM
 )
 
-if (CONFIG_OCRE_MERGE_HEX)
+if (CONFIG_OCRE_MERGE_HEX AND CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
+    # These start from an image that esptool makes from zephyr.elf, and not from what zephyr.hex would have. The file
+    # starts where "west flash" writes zephyr.bin.
+    set(merged_bin ${PROJECT_BINARY_DIR}/merged.bin)
+
+    add_custom_command(OUTPUT ${merged_bin}
+        COMMAND esptool --chip ${CONFIG_SOC} merge-bin
+            --target-offset ${CONFIG_BOOTLOADER_OFFSET_IN_FLASH}
+            --output ${merged_bin}
+            ${CONFIG_BOOTLOADER_OFFSET_IN_FLASH} ${PROJECT_BINARY_DIR}/${CONFIG_KERNEL_BIN_NAME}.bin
+            ${CONFIG_OCRE_STORAGE_PARTITION_ADDR} user_data.bin
+        # zephyr.bin is made in the same step as this one
+        DEPENDS user_data.bin ${PROJECT_BINARY_DIR}/${CONFIG_KERNEL_BIN_NAME}.elf
+        COMMENT "Generating merged.bin, with the firmware and the user data partition"
+        VERBATIM
+    )
+
+    add_custom_target(user_data_partition ALL DEPENDS ${merged_bin})
+elseif (CONFIG_OCRE_MERGE_HEX)
     add_custom_command(OUTPUT user_data.hex
         COMMAND bin2hex.py
             --offset ${CONFIG_OCRE_STORAGE_PARTITION_ADDR}
