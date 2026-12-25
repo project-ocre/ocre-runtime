@@ -32,6 +32,7 @@
 #include "../../ocre/image.h"
 #include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
+#include "../../ocre/restart.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
@@ -39,7 +40,6 @@
 #include "local.h"
 #include "output.h"
 #include "process.h"
-#include "restart.h"
 #include "store.h"
 #include "supervisor.h"
 

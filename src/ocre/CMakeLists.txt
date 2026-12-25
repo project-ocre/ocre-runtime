@@ -14,6 +14,7 @@ target_sources(OcreCore
     image.c
     log_buffer.c
     ocre.c
+    restart.c
     sha256/sha256.c
     util/detach_keys.c
     util/directory.c

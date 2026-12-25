@@ -122,3 +122,12 @@ ocre_add_unit_test(line
 target_include_directories(test_line PRIVATE
     ../../../src/ocre
 )
+
+ocre_add_unit_test(restart
+    SOURCES restart.c
+    LIBRARIES OcreTestLibrary
+)
+
+target_include_directories(test_restart PRIVATE
+    ../../../src/ocre
+)
