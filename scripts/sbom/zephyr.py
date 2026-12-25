@@ -145,8 +145,14 @@ class ZephyrSbom(Sbom):
         if any((self.build / "zephyr" / name).exists() for name in MERGED):
             files.update((path, None) for path in self.build.glob(
                 "modules/*/ocre-core/var/lib/ocre/images/*"))
-        self.add_program(self.build / "zephyr/zephyr.elf", files,
-                         find_static_libraries(self.build / "zephyr/zephyr.map", self.build))
+        # Some modules only have libraries for a part of the hardware, without the source code
+        libraries = []
+        for path in find_static_libraries(self.build / "zephyr/zephyr.map", self.build):
+            if self.find_component(path):
+                files.setdefault(path, None)
+            else:
+                libraries.append(path)
+        self.add_program(self.build / "zephyr/zephyr.elf", files, libraries)
 
     def _read_dependencies(self):
         """The files that each object was made from, with the source file first"""

@@ -385,7 +385,9 @@ class SbomTest(unittest.TestCase):
             crypto / "unused.h": MIT,
             self.build / "crypto/aes.c.obj": "",
             self.build / "zephyr/zephyr.elf": "elf",
-            self.build / "zephyr/zephyr.map": "",
+            crypto / "radio.a": "!<arch>",
+            # The linker took something from the first library, and nothing from the second one
+            self.build / "zephyr/zephyr.map": f"{crypto}/radio.a(radio.o)\nLOAD {crypto}/unused.a\n",
             self.build / "zephyr_modules.txt": f'"crypto":"{crypto}":""\n',
             self.build / "CMakeCache.txt": f"BOARD:STRING=a/b\nZEPHYR_BASE:PATH={self.root}/zephyr\n"
             f"CMAKE_HOME_DIRECTORY:INTERNAL={self.source}\n"
@@ -427,7 +429,13 @@ class SbomTest(unittest.TestCase):
         files = {file["fileName"]: file["licenseConcluded"]
                  for file in json.loads(self.output.read_text())["files"]}
         self.assertEqual({"./src/main.c": "Apache-2.0", "./src/main.h": "Apache-2.0",
-                          "./crypto/aes.c": "MIT", "./crypto/aes.h": "MIT"}, files)
+                          "./crypto/aes.c": "MIT", "./crypto/aes.h": "MIT", "./crypto/radio.a": "NOASSERTION"}, files)
+        self.check("crypto/radio.a: the license is not known")
+
+        # Somebody has read the license of the library of the module
+        self.licenses.write_text(
+            LICENSES + "[file crypto/radio.a]\nlicense = MIT\nreason = A test\n")
+        self.assertEqual(0, create().returncode)
         self.check()
 
         # The file for the board also has the images
