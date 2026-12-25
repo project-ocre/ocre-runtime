@@ -19,7 +19,8 @@ on:
 
 concurrency:
   group: ${{ github.repository }}-${{ github.workflow }}@main-${{ github.ref }}
-  cancel-in-progress: true
+  # On main, a run can have to build the images of the Devcontainers. The next run would not do it again.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux-devcontainer:
