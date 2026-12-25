@@ -26,6 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cppcheck \
     clang \
     clang-format \
+    clang-tidy \
     clang-tools \
     libclang-rt-dev \
     libcurl4-openssl-dev \
