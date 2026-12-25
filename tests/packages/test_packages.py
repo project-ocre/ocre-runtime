@@ -12,7 +12,9 @@ programs, and starts the services again. Check docs/tests/PackageTests.md.
 
 import argparse
 import http.server
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,8 +47,13 @@ args = None
 image = None
 
 
+# Docker or Podman, which has the same commands
+ENGINE = os.environ.get("CONTAINER_ENGINE") or (
+    "docker" if shutil.which("docker") else "podman")
+
+
 def docker(*arguments, check=True):
-    result = subprocess.run(["docker", *arguments], text=True, stdin=subprocess.DEVNULL,
+    result = subprocess.run([ENGINE, *arguments], text=True, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if check and result.returncode:
         raise AssertionError(f"docker {' '.join(arguments)}:\n{result.stdout}")
