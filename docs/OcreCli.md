@@ -319,13 +319,23 @@ Usage: `ocre image pull URL [NAME]`
 
 Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
 
-In Linux, http and https URLs are supported. It uses the certificates of the system, and the proxy from the usual environment variables, such as `https_proxy`. With the [daemon](programs/daemon.md), it is the daemon that downloads the image, so these are its environment variables. In Zephyr, only http URLs are supported. If NAME is not provided, it will be extracted from the URL path if possible.
+http and https URLs are supported. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
+
+| | Linux | Firmware on Zephyr |
+|---|-------|--------------------|
+| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) |
+| Trusted certificates | The ones of the system | The ones that were chosen in the build |
+| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date |
+| Redirections to another URL | Followed, but not from https to http | Refused |
+| Proxy | From the usual environment variables, such as `https_proxy` | Not supported |
 
 On Linux, set the `SSL_CERT_FILE` environment variable to trust other certificates, for example if your company has its own certificate authority. It is the path of a file in the PEM format, as for the `curl` program:
 
 ```sh
 SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull https://images.example.com/hello-world.wasm
 ```
+
+With the [daemon](programs/daemon.md), it is the daemon that downloads the image. So set this variable and the ones of the proxy [for the service](Packages.md#security-of-the-daemon), and not for the `ocre` command.
 
 ### `image rm`
 

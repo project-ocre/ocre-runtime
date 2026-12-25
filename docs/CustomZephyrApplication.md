@@ -61,3 +61,22 @@ And you can continue building your application normally, which should be able to
 See [Get Started with Zephyr](GetStartedZephyr.md) for more information, and [Configuration for Zephyr](ZephyrConfiguration.md) for the options that your application needs.
 
 Also, check the comments in the headers in `src/ocre/include/ocre` for more information on how to use Ocre in your application. They are also the API reference in the [rendered documentation](RenderDocs.md).
+
+## Certificates for https
+
+To download images from an https server, the application needs `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, and the certificates of the authorities that you trust. If they never change, [give them to the build](ZephyrConfiguration.md#trusted-certificates).
+
+If the application gets them while it runs, for example from a file, add them with the security tag `CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG`:
+
+```c
+#include <zephyr/net/tls_credentials.h>
+
+/* One or more certificates in the PEM format, with the null character at the end */
+static const char ca[] = "-----BEGIN CERTIFICATE-----\n...";
+
+int rc = tls_credential_add(CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG, TLS_CREDENTIAL_CA_CERTIFICATE, ca, sizeof(ca));
+```
+
+Zephyr does not copy them, so they must stay in memory. Do this before the first download: then Ocre does not use the ones from the build. To replace them later, first call `tls_credential_delete()` with the same tag and type.
+
+If your workspace does not use the `west.yml` of Ocre, make sure that it has the modules `mbedtls`, `tf-psa-crypto` and `tf-psa-crypto-drivers`.

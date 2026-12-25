@@ -23,7 +23,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | --- | :---: | :---: |
 | Run containers, several at the same time | ✅ | ✅ |
 | [Command line](docs/OcreCli.md): `run`, `ps`, `logs`, `attach`, `stop` and more | ✅ | ✅ |
-| Download images | `http`, `https` | `http` |
+| Download images | `http`, `https` | `http`, `https` |
 | Files, mounts and named volumes | ✅ | ✅ |
 | Network | ✅ | ✅ |
 | Start a container again after it fails | ✅ | Not yet |

@@ -25,6 +25,12 @@
 #include "fake_http.h"
 #include "files.h"
 
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+#include <mbedtls/x509_crt.h>
+#include <zephyr/net/socket.h>
+#include "fake_tls.h"
+#endif
+
 static int listener;
 static int port;
 
@@ -217,9 +223,16 @@ static void test_invalid_urls(void)
 		const char *url;
 		const char *message;
 	} cases[] = {
-		{"127.0.0.1/a", "Missing URL schema"},	       {"http://127.0.0.1", "Missing URL path"},
-		{"ftp://127.0.0.1/a", "Unsupported"},	       {"http:///a", "Missing URL host"},
+		{"127.0.0.1/a", "Missing URL schema"},
+		{"http://127.0.0.1", "Missing URL path"},
+		{"ftp://127.0.0.1/a", "Unsupported"},
+		{"http:///a", "Missing URL host"},
 		{"http://127.0.0.1:123456/a", "Invalid port"},
+		{"h://127.0.0.1/a", "Unsupported"},
+		{"httpss://127.0.0.1/a", "Unsupported"},
+#ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
+		{"https://127.0.0.1/a", "https is not enabled in this firmware"},
+#endif
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -238,6 +251,144 @@ static void test_no_directory(void)
 	assert_failed(result, "Failed to create file");
 }
 
+static void test_schema_in_capital_letters(void)
+{
+	char url[64];
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	snprintf(url, sizeof(url), "HTTP://127.0.0.1:%d/a", port);
+	TEST_ASSERT_EQUAL_INT(0, download_url(url));
+	assert_content("abc");
+}
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+static int download_https(void)
+{
+	char url[64];
+
+	snprintf(url, sizeof(url), "https://127.0.0.1:%d/dir/file.wasm", port);
+	fake_request[0] = '\0';
+
+	return download_url(url);
+}
+
+static void test_https(void)
+{
+	fake_tls = (struct fake_tls){0};
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+
+	/* Also the second time, when Zephyr already has the certificates */
+
+	for (int i = 1; i <= 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, download_https());
+		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+		TEST_ASSERT_EQUAL_STRING("127.0.0.1 /dir/file.wasm", fake_request);
+		assert_content("abc");
+
+		TEST_ASSERT_EQUAL_INT(i, fake_tls.handshakes);
+		TEST_ASSERT_EQUAL_INT(IPPROTO_TLS_1_3, fake_tls.protocol);
+		TEST_ASSERT_EQUAL_INT(TLS_PEER_VERIFY_REQUIRED, fake_tls.verify);
+		TEST_ASSERT_EQUAL_STRING("127.0.0.1", fake_tls.hostname);
+	}
+
+	/* The ones from the build */
+
+	TEST_ASSERT_EQUAL_size_t(3, fake_tls.certificates_len);
+	TEST_ASSERT_EQUAL_STRING("CA", fake_tls.certificates);
+
+	/* And nothing of this for http */
+
+	const int waits = fake_tls.waits;
+
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_INT(2, fake_tls.handshakes);
+	TEST_ASSERT_EQUAL_INT(waits, fake_tls.waits);
+}
+
+static void test_https_certificates_of_the_application(void)
+{
+	static const char certificates[] = "application";
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	fake_tls = (struct fake_tls){.certificates = certificates, .tag = CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG};
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_PTR(certificates, fake_tls.certificates);
+
+	/* It is the same if there are none at all */
+
+	fake_tls.tag++;
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+	assert_failed(download_https(), "no trusted certificates");
+	TEST_ASSERT_EQUAL_STRING("", fake_request);
+}
+
+static void test_https_certificate_not_accepted(void)
+{
+	static const struct {
+		uint32_t problems;
+		const char *message;
+	} cases[] = {
+		{MBEDTLS_X509_BADCERT_NOT_TRUSTED, "is not trusted"},
+		{MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not trusted"},
+		{MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not for '127.0.0.1'"},
+		{MBEDTLS_X509_BADCERT_EXPIRED, "has expired"},
+		{MBEDTLS_X509_BADCERT_FUTURE, "is not valid yet"},
+		{0x8000, "is not accepted: 0x8000"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fake_tls = (struct fake_tls){.problems = cases[i].problems};
+		assert_failed(download_https(), cases[i].message);
+
+		/* Nothing was sent */
+
+		TEST_ASSERT_EQUAL_STRING("", fake_request);
+	}
+}
+
+/* The HTTP client must never wait if the server is gone */
+static void test_https_connection_lost(void)
+{
+	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
+
+	fake_tls = (struct fake_tls){0};
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_INT(3, fake_tls.waits);
+	assert_content("abcdefghi");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	for (int i = 1; i <= 3; i++) {
+		fake_tls = (struct fake_tls){.closed_after = i};
+		assert_failed(download_https(), "The server closed the connection");
+		TEST_ASSERT_EQUAL_INT(i, fake_tls.waits);
+	}
+
+	fake_tls = (struct fake_tls){.receive_error = EAGAIN};
+	assert_failed(download_https(), "Failed to receive");
+}
+
+static void test_https_too_slow(void)
+{
+	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
+
+	fake_tls = (struct fake_tls){.delay = 15};
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	fake_tls = (struct fake_tls){.delay = 25};
+	assert_failed(download_https(), "takes too long");
+}
+
+static void test_https_connection_fails(void)
+{
+	fake_tls = (struct fake_tls){.error = ECONNABORTED};
+	assert_failed(download_https(), "The TLS handshake failed");
+	fake_tls = (struct fake_tls){.error = ETIMEDOUT};
+	assert_failed(download_https(), "Failed to connect with TLS");
+	TEST_ASSERT_EQUAL_STRING("", fake_request);
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -251,5 +402,14 @@ int main(void)
 	RUN_TEST(test_no_server);
 	RUN_TEST(test_invalid_urls);
 	RUN_TEST(test_no_directory);
+	RUN_TEST(test_schema_in_capital_letters);
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	RUN_TEST(test_https);
+	RUN_TEST(test_https_certificates_of_the_application);
+	RUN_TEST(test_https_certificate_not_accepted);
+	RUN_TEST(test_https_connection_lost);
+	RUN_TEST(test_https_too_slow);
+	RUN_TEST(test_https_connection_fails);
+#endif
 	return UNITY_END();
 }

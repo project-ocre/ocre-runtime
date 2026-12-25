@@ -49,4 +49,24 @@ if(CONFIG_OCRE_DOWNLOAD)
     )
 
     add_dependencies(OcrePlatformDownload zephyr_generated_headers)
+
+    if(CONFIG_OCRE_DOWNLOAD_HTTPS)
+        # The certificates that are trusted. If there are none, the application has to add them.
+        foreach(file ${OCRE_HTTPS_CA_FILES})
+            if(NOT IS_ABSOLUTE "${file}" OR NOT EXISTS "${file}")
+                message(FATAL_ERROR "OCRE_HTTPS_CA_FILES: there is no file with the absolute path '${file}'")
+            endif()
+        endforeach()
+
+        add_custom_command(OUTPUT ca_certificates.inc
+            COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/ca_certificates.py
+                ${CMAKE_CURRENT_BINARY_DIR}/ca_certificates.inc ${OCRE_HTTPS_CA_FILES}
+            DEPENDS ca_certificates.py ${OCRE_HTTPS_CA_FILES}
+            COMMENT "Generating the certificates that are trusted"
+            VERBATIM
+        )
+
+        target_sources(OcrePlatformDownload PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ca_certificates.inc)
+        target_include_directories(OcrePlatformDownload PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
 endif()

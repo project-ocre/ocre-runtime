@@ -257,6 +257,75 @@ config OCRE_SHELL
     help
         Enable the OCRE Shell for dynamic configuration management.
 
+config OCRE_DOWNLOAD_HTTPS
+    bool "Enable https for downloading images"
+    depends on OCRE_DOWNLOAD
+    depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
+    select NET_SOCKETS
+    select NET_SOCKETS_SOCKOPT_TLS
+    select NET_SOCKETS_TLS_CERT_VERIFY_CALLBACK
+    select TLS_CREDENTIALS
+    select PSA_CRYPTO
+    select MBEDTLS
+    select MBEDTLS_CIPHERSUITE_TLS1_3_AES_128_GCM_SHA256
+    select MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL_ENABLED
+    select MBEDTLS_SSL_SERVER_NAME_INDICATION
+    select MBEDTLS_PEM_PARSE_C
+    select PSA_WANT_ALG_ECDH
+    select PSA_WANT_ALG_HMAC
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+    # The certificates of most servers need these. For RSA, Mbed TLS also wants the private keys and OAEP.
+    select PSA_WANT_ALG_ECDSA
+    select PSA_WANT_ALG_RSA_OAEP
+    select PSA_WANT_ALG_RSA_PKCS1V15_SIGN
+    select PSA_WANT_ALG_RSA_PSS
+    select PSA_WANT_ALG_SHA_384
+    select PSA_WANT_ECC_SECP_R1_256
+    select PSA_WANT_ECC_SECP_R1_384
+    select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+    select PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_IMPORT
+    select PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
+    select MBEDTLS_X509_RSASSA_PSS_SUPPORT
+    select ENTROPY_GENERATOR
+    default n
+    help
+        Enable "ocre pull https://...", with TLS 1.3. The certificate of the server is always verified, so it needs
+        the certificates of the authorities that you trust. Set OCRE_HTTPS_CA_FILES in the build, or add them in the
+        application. This needs about 115 KB of flash, and 30 KB of the C library heap during a download.
+
+if OCRE_DOWNLOAD_HTTPS
+
+config OCRE_DOWNLOAD_HTTPS_SEC_TAG
+    int "Security tag of the certificates that are trusted"
+    default 3151
+    help
+        An application can add its own certificates with this tag, with tls_credential_add(). Then the ones from the
+        build are not used.
+
+# A server can send this much at once, and with TLS 1.3 we cannot ask for less
+config MBEDTLS_SSL_IN_CONTENT_LEN
+    default 16384
+
+# Otherwise, there is always RAM for 16 keys of the largest size
+config MBEDTLS_PSA_STATIC_KEY_SLOTS
+    default n
+
+# Otherwise, they need 8 KB of RAM
+config MBEDTLS_AES_ROM_TABLES
+    default y
+
+endif # OCRE_DOWNLOAD_HTTPS
+
+config OCRE_TLS_TEST_RANDOM
+    bool "Allow random numbers that can be predicted, only for tests"
+    depends on OCRE_DOWNLOAD_HTTPS && TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED
+    default n
+    help
+        TLS is not secure without a source of random numbers in the hardware, so the build fails if there is none.
+        This allows it, for simulators. Never use it in a device.
+
 comment "Logging"
 
 config OCRE_CONTAINER_LOG_SIZE

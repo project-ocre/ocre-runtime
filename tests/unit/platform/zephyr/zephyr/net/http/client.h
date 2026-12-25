@@ -35,9 +35,14 @@ struct http_response {
 
 typedef int (*http_response_cb_t)(struct http_response *rsp, enum http_final_call final_data, void *user_data);
 
+struct http_request;
+
+typedef int (*http_payload_cb_t)(int sock, struct http_request *req, void *user_data);
+
 struct http_request {
 	enum http_method method;
 	http_response_cb_t response;
+	http_payload_cb_t payload_cb;
 	uint8_t *recv_buf;
 	size_t recv_buf_len;
 	const char *url;

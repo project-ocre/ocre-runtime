@@ -48,6 +48,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
 | `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images over HTTP. Link the application to `OcrePull` | None |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |
 
 [Writing containers](WritingContainers.md#capabilities) explains what each capability gives.
 
@@ -69,6 +70,54 @@ CONFIG_OCRE_NETWORKING=y
 Zephyr enables IPv6 by default together with `CONFIG_NETWORKING`, but not IPv4. If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory. If both are missing, the build prints a warning, and the containers have no network.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
+
+### Downloads with https
+
+By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. It needs `CONFIG_OCRE_SHELL`, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
+
+This has a cost. For the `firmware` sample, it is about:
+
+| Board | Flash | Static RAM |
+|-------|-------|------------|
+| `b_u585i_iot02a` | 114 KB | 4 KB |
+| `pico_plus2` | 116 KB | 4 KB |
+
+During a download, it also needs about 30 KB of the C library heap, and 4.5 KB of the stack of the shell. The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
+
+#### Trusted certificates
+
+The certificate of the server and its name are always verified. Zephyr has no list of certificate authorities, so you have to choose the ones that you trust. Without any, every download with https fails.
+
+Give their files to the build, as absolute paths. Each one is in the PEM or DER format:
+
+```sh
+west build -b b_u585i_iot02a src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/absolute/path/ca.pem;/absolute/path/other.der"
+```
+
+They are part of the firmware, so to change them, the firmware has to be updated. Only choose the ones that your servers need, and not a complete list as the one of a Linux distribution: each download reads all of them into RAM, and fails if one of them uses an algorithm that is not enabled.
+
+An application can also [add its own certificates](CustomZephyrApplication.md#certificates-for-https) while it runs.
+
+#### Expired certificates
+
+By default, a certificate that has expired is **accepted**, because most devices do not know the date. Mbed TLS then does not check the dates at all, and Zephyr shows a warning about this in the build. So if somebody steals the key of an old certificate of your server, it can be used forever.
+
+If your device always sets the clock before it downloads something, for example with SNTP, set `CONFIG_MBEDTLS_HAVE_TIME_DATE=y`. Until the clock is set, all the downloads with https fail, because the device believes that it is 1970.
+
+#### Random numbers
+
+TLS is not secure if the random numbers can be predicted. So the build fails if the devicetree of the board has no [source of random numbers](https://docs.zephyrproject.org/latest/hardware/peripherals/entropy.html) in the hardware. For a simulator, use `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
+
+#### Servers
+
+The server needs TLS 1.3, and a certificate with an RSA key, or with an elliptic curve key of the type P-256 or P-384. For servers that only have TLS 1.2, also enable the algorithms that they use:
+
+```
+CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256=y
+CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256=y
+```
+
+If the application has other TLS connections at the same time, increase `CONFIG_NET_SOCKETS_TLS_MAX_CONTEXTS`. A download needs one.
 
 ### AOT
 
@@ -136,7 +185,7 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 |--------|-------|-----|
 | `mini` | 281352 | 73220 |
 | `demo` | 319980 | 78316 |
-| `firmware` | 650040 | 134360 |
+| `firmware`, with https | 738620 | 131532 |
 
 The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
@@ -223,6 +272,13 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |
+| `https is not enabled in this firmware` | Enable [`CONFIG_OCRE_DOWNLOAD_HTTPS`](#downloads-with-https) |
+| `This firmware has no trusted certificates for https` | Choose them with [`OCRE_HTTPS_CA_FILES`](#trusted-certificates) |
+| `Failed to use the trusted certificates` | One of them has an algorithm that is not enabled, or there is not enough memory |
+| `The certificate of the server is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
+| `The certificate of the server is not for ...` | The URL must have one of the names in the certificate. An IP address only works if it is there |
+| `The certificate of the server has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
+| `The TLS handshake failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |
 
 For more details, set `CONFIG_OCRE_LOG_LEVEL_DBG=y` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.
