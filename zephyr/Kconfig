@@ -10,6 +10,7 @@ config OCRE
     select DYNAMIC_THREAD
     select DYNAMIC_THREAD_ALLOC
     select POSIX_API
+    select POSIX_FSYNC
     select FLASH
     select FLASH_MAP
     select FILE_SYSTEM

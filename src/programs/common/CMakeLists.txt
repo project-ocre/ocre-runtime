@@ -32,6 +32,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/container.c
     ../../ocre/container_config.c
     ../../ocre/container_directory.c
+    ../../ocre/container_store.c
     ../../ocre/context.c
     ../../ocre/image.c
     ../../ocre/image_pull.c
