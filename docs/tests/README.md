@@ -20,6 +20,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux | [Package tests](PackageTests.md) |
+| SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../tests_hw/README.md) |
 
 Start with the quickest one that covers your change:
@@ -35,6 +36,7 @@ Start with the quickest one that covers your change:
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
 | `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages |
+| `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |
 
@@ -124,6 +126,8 @@ sh scripts/check_c_formatting.sh -f
 ```
 
 For a new file, copy the license from another file of the same type.
+
+If you add code or a library from another project, also check [its license](../Sbom.md#add-code-from-another-project).
 
 ## What CI runs
 

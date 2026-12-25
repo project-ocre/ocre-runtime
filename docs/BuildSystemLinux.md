@@ -41,6 +41,7 @@ Some relevant build-time variables are described below:
 - `OCRE_CONTAINER_LOG_SIZE`: Maximum size in bytes of the [logs](OcreCli.md#container-logs) of each container. The default is 1048576 (1 MB). With 0, there are no logs.
 - `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
+- `OCRE_SBOM`: With `ON`, the target `sbom` lists everything that is in the programs, and their licenses. Check [SBOM and licenses](Sbom.md).
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 - `OCRE_SYSTEM_PATHS`: With `ON`, the programs use `/var/lib/ocre` and `/run/ocre` by default, and not the build directory. This is for the [packages](Packages.md), which are only available with it.
 

@@ -129,7 +129,7 @@ packages/build.sh deb
 packages/build.sh rpm
 ```
 
-The packages are in `build/packages`. They are for the processor of your computer. For another one, add for example `linux/arm64`.
+The packages are in `build/packages`, each one with its [SBOM](Sbom.md), which lists what is in it. They are for the processor of your computer. For another one, add for example `linux/arm64`.
 
 The build is in the oldest distribution that is supported, so the packages also work in the newer ones. To test them, check [Package tests](tests/PackageTests.md).
 
