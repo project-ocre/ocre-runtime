@@ -43,7 +43,7 @@ Some relevant build-time variables are described below:
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SBOM`: With `ON`, the target `sbom` lists everything that is in the programs, and their licenses. Check [SBOM and licenses](Sbom.md).
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
-- `OCRE_SYSTEM_PATHS`: With `ON`, the programs use `/var/lib/ocre` and `/run/ocre` by default, and not the build directory. This is for the [packages](Packages.md), which are only available with it.
+- `OCRE_SYSTEM_PATHS`: With `ON`, the programs do not use the build directory by default. The daemon uses `/var/lib/ocre` and `/run/ocre`, and daemonless a directory in the home of each user. This is for the [packages](Packages.md), which are only available with it.
 
 ### Images
 

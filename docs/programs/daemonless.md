@@ -7,11 +7,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation. Each container runs in its own process, with another one that supervises it.
 
-It is only available on Linux. The [daemon](daemon.md) runs the containers in the same way, but a program that is always running controls them. On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
+It is only available on Linux. The [daemon](daemon.md) is another way to use Ocre, with a program that is always running. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one. On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
 
 The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
-To install it, use the [`ocre-daemonless` package](../Packages.md), where the default working directory is `/var/lib/ocre`. This page describes a build from the source.
+To install it, use the [`ocre-daemonless` package](../Packages.md), where each user has a working directory in `~/.local/share/ocre`. This page describes a build from the source.
 
 ## Building and running
 
@@ -54,7 +54,7 @@ While the container runs, its supervisor listens on a control socket, `container
 
 `ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. `ocre pause` suspends this process, and `ocre unpause` continues it. `ocre stop` sends `SIGTERM` to the process, which gives it to the container.
 
-The working directory cannot be in use by a daemon at the same time. But the daemon can be started later in the same directory, even if there are containers running: from then on, it controls them.
+The working directory cannot be in use by a daemon at the same time.
 
 If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image](../OciImage.md) of Ocre does not need this, because it has the daemon.
 
@@ -82,7 +82,7 @@ After the system has started, there is no program that could start the container
 - `ocre boot` starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
 - `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../OcreCli.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
 
-Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md) has it. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
+Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md#start-with-the-system) has one, which the administrator enables for each user. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
 
 ### Input and output of the containers
 
