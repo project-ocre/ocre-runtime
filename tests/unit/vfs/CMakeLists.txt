@@ -53,6 +53,23 @@ ocre_add_unit_test(vfs_bind
     WRAP openat fstat lseek
 )
 
+ocre_add_unit_test(vfs_messages
+    SOURCES messages.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+# The same with the messages in memory, as on Zephyr and NuttX. These functions replace the ones of the library.
+ocre_add_unit_test(vfs_messages_memory
+    SOURCES
+        messages.c
+        ../../../src/vfs/drivers/messages_memory.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+target_compile_definitions(test_vfs_messages_memory PRIVATE
+    MESSAGES_IN_MEMORY
+)
+
 # The drivers for Zephyr, with the functions of Zephyr that they need. The core of the test is the one of Linux, so the
 # tests register them.
 

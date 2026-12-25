@@ -24,7 +24,7 @@ flowchart LR
 | WASI functions | `src/runtime/wamr-wasip1/wasi_vfs.c` | Replace the ones of the runtime engine for files. They know the file descriptors of the container and its memory |
 | Core | `src/vfs/vfs.c` | Parses the options, finds the driver for a path, waits, and counts who uses a file. It knows nothing about WebAssembly |
 | Watch | `src/vfs/watch.c` | One thread for all the containers, which waits for the sockets and devices that the drivers use. It only exists while there is something to wait for |
-| Drivers | `src/vfs/drivers`, `src/platform/zephyr/vfs` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
+| Drivers | `src/vfs/drivers`, `src/platform/posix/vfs`, `src/platform/zephyr/vfs` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
 
 The interface between the core and a runtime engine is `<ocre/vfs_container.h>`. Another [runtime engine](../CustomRuntime.md) can use it too.
 
@@ -89,6 +89,44 @@ Each container has these. They are always taken in this order:
 4. `lock` of `watch.c`, and then `lock` of `vfs.c`: the generation, and the number of users of each file.
 
 A file has a counter of its users. A function that is using it keeps it alive, also if another thread closes it. The driver is told with `close()` when nobody uses it anymore.
+
+## Between containers
+
+Some drivers connect containers, such as [`messages`](drivers/messages.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on messages, so that other drivers can use it.
+
+| Part | File | What it does |
+|------|------|--------------|
+| Bus | `src/vfs/drivers/bus.c` | The option `bus`, which names are valid, and the list of the names for `readdir()` |
+| Directory of a bus | `src/platform/posix/vfs/bus_directory.c` | Only on Linux: who is on the bus, in all the processes |
+| Driver | `src/vfs/drivers/messages.c` | The options, the paths and the errors |
+| Messages, for Linux | `src/platform/posix/vfs/messages.c` | How a message gets to the others, and the queues |
+| Messages, for Zephyr and NuttX | `src/vfs/drivers/messages_memory.c` | The same functions as the one for Linux, which are in `messages.h` |
+
+The driver gets the working directory of the context in `mount()`, [from the runtime engine](../CustomRuntime.md#the-context). Together with the option `bus`, it is the text `WORKDIR/buses/BUS`. Two mounts are on the same bus if this text is the same.
+
+### In one process
+
+On Zephyr and NuttX, all the containers are in one process. The text is only a name. There is one list in memory with everybody who is on any bus, and one mutex for it. A message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
+
+The unit tests also run this version on Linux.
+
+### In several processes
+
+On Linux, each container can be in its own process, and there is no process that knows all of them. The text is a directory. Each open file is a pipe with a name (FIFO) there:
+
+```
+buses/default/temperature,r0123456789abcdef
+              NAME        |ID
+                          ROLE
+```
+
+The role is a letter that says what it is for the driver. For `messages`, it is `r` for a reader of a topic, `w` for a file that is only open for writing, and `a` for a reader of `.all`, which has no name. To send a message, a container looks through the directory, and writes to the pipes of the readers. There is nothing in between.
+
+- **Leftovers.** The file is locked for as long as it is open. If a process crashes, the kernel removes the lock. Who finds a file without a lock deletes it.
+- **Several processes, one pipe.** All that is written to a pipe has the same size, less than `PIPE_BUF`. The kernel never mixes or splits this, so many can write to one pipe, and also read from it.
+- **Full queues.** So if a queue is full, who sends removes the oldest message by itself. It does not matter if the reader is slow, or even stopped. With a socket this would not work, because only its owner can read from it.
+- **Lost messages.** Who removes a message writes the number into its own record, together with the number of the removed one. Before a reader returns a message, it takes everything out of its pipe into a queue in its memory. So it knows all these numbers.
+- **Waiting.** A reader uses `ocre_vfs_watch()` for its pipe.
 
 ## Add a driver to Ocre
 

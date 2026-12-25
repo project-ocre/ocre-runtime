@@ -107,7 +107,7 @@ To keep files longer, or to share them, use a mount: a directory of the host wit
 - The destination must be an absolute path, and cannot be `/`.
 - A mount can always be written. For a read-only one, use the driver [`bind`](vfs/drivers/bind.md).
 - Mounts do not need the `filesystem` capability.
-- The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange data.
+- The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange files. For messages, use the driver [`messages`](vfs/drivers/messages.md).
 - If the directory does not exist, the container starts, but exits at once with an error. A volume is created if it does not exist.
 
 A container cannot leave these directories, not even with `..` or a symbolic link.
@@ -120,7 +120,7 @@ The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
 
 ### Virtual files
 
-Timers, connections to a server and files of the host can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
+Timers, connections to a server, messages to other containers and files of the host can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
 
 ```c
 FILE *tick = fopen("/dev/tick", "r");

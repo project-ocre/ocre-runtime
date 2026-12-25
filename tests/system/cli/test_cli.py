@@ -2071,6 +2071,9 @@ class Documentation(TestCase):
             self.ok(self.prepare(change(command)))
         output, _ = first.run(self.prepare(change(example.commands[-1])))
         self.assertEqual(example.output, output)
+        # The ones that ran in the background
+        for name in self.containers():
+            self.ok(f"ocre rm {name}")
         for name in names:
             self.ok(f"ocre image rm {name}")
 
@@ -2110,6 +2113,223 @@ class Documentation(TestCase):
         self.assertFalse(device.is_alive())
         os.close(master)
         os.close(slave)
+
+
+class Messages(TestCase):
+    """The driver of the virtual files that connects containers"""
+
+    def start(self, name, arguments):
+        """Start a container in the background. It has to write "ready" when it has its files open."""
+        self.ok(f"ocre run -d -n {name} {arguments}")
+        self.wait_for_log(name, "ready\n")
+
+    def send(self, device, *commands):
+        """Run another container that sends something. It never waits for the ones that read."""
+        self.assertEqual("", self.ok(
+            f"ocre run --rm -D {device} cli.wasm {' '.join(commands)}"))
+
+    def assertReceived(self, expected, name):
+        """The container ends after it got everything"""
+        self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
+        self.assertEqual("ready\n" + expected, self.ok(f"ocre logs {name}"))
+
+    def topics(self, device="/bus=messages"):
+        return self.ok(f"ocre run --rm -D {device} cli.wasm ls /bus").splitlines()
+
+    def test_several_readers(self):
+        # It does not matter how a container reaches the topic
+        self.start("one", "-D /in=messages,topic=a cli.wasm "
+                   "open /in out ready next /in 2")
+        self.start("two", "-D /bus=messages cli.wasm "
+                   "open /bus/a open /bus/b out ready next /bus/a 2 next /bus/b 1")
+        self.send("/out=messages,topic=a,wo", "write /out 1", "write /out 2")
+        self.send("/out=messages,topic=b", "write /out 3")
+        self.assertReceived("1\n2\n", "one")
+        self.assertReceived("1\n2\n3\n", "two")
+
+    def test_late_reader(self):
+        # Without any reader, and then with one that is not interested
+        self.send("/bus=messages", "write /bus/a 1")
+        self.start(
+            "other", "-D /bus=messages cli.wasm open /bus/b out ready wait")
+        self.send("/bus=messages", "write /bus/a 2")
+        self.start(
+            "c", "-D /bus=messages cli.wasm open /bus/a out ready next /bus/a 1")
+        self.send("/bus=messages", "write /bus/a 3")
+        self.assertReceived("3\n", "c")
+
+    def test_slow_reader(self):
+        # It does not read until the other container already sent everything
+        self.start("slow", "-D /bus=messages cli.wasm open /bus/a open /bus/go "
+                   "out ready next /bus/go 1 next /bus/a 16")
+        self.start("fast", "-D /in=messages,topic=a cli.wasm "
+                   "open /in out ready next /in 1")
+        self.send("/bus=messages", "send /bus/a 20")
+        self.send("/bus=messages", "write /bus/go go")
+        # Only the oldest ones are lost
+        self.assertReceived(
+            "go\n" + "".join(f"line {n:06}\n" for n in range(5, 21)), "slow")
+        self.assertEqual("0\n", self.ok("ocre wait fast"))
+
+    def test_lost(self):
+        # It knows how many messages it lost
+        self.start("slow", "-D /bus=messages,lost cli.wasm open /bus/a open /bus/go "
+                   "out ready next /bus/go 1 next /bus/a 16")
+        self.send("/bus=messages", "send /bus/a 20")
+        self.send("/bus=messages", "write /bus/go go")
+        self.assertReceived("0\ngo\n4\nline 000005\n" + "".join(
+            f"0\nline {n:06}\n" for n in range(6, 21)), "slow")
+        self.start("all", "-D /bus=messages,ro,lost cli.wasm "
+                   "open /bus/.all out ready next /bus/.all 1")
+        self.send("/bus=messages", "write /bus/a 1")
+        self.assertReceived("a\n0\n1\n", "all")
+
+    def test_lost_with_several_senders(self):
+        # At the same time. Each message is either received or counted.
+        self.start("reader", "-D /bus=messages,lost cli.wasm open /bus/a open /bus/go "
+                   "out ready next /bus/go 1 next /bus/a 16")
+        for name in ("one", "two", "three"):
+            self.ok(
+                f"ocre run -d -n {name} -D /bus=messages,wo cli.wasm send /bus/a 100")
+        for name in ("one", "two", "three"):
+            self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
+        self.send("/bus=messages", "write /bus/go go")
+        self.assertEqual("0\n", self.ok("ocre wait reader"))
+        lines = self.ok("ocre logs reader").splitlines()[3:]
+        self.assertEqual(32, len(lines), lines)
+        self.assertEqual(300, sum(map(int, lines[::2])) + 16)
+
+    def test_reader_never_reads(self):
+        self.start(
+            "c", "-D /bus=messages cli.wasm open /bus/a open /bus/.all out ready wait")
+        self.send("/bus=messages", "send /bus/a 500")
+        self.assertStatus("RUNNING", "c")
+
+    def check_killed_reader(self, kill):
+        self.start("killed", "-D /bus=messages cli.wasm open /bus/a open /bus/b "
+                   "out ready next /bus/a 1")
+        self.start(
+            "c", "-D /bus=messages cli.wasm open /bus/a out ready next /bus/a 1")
+        self.assertEqual(["a", "b"], self.topics())
+        kill()
+        self.assertEqual("137\n", self.ok("ocre wait killed"))
+        self.assertEqual("ready\n", self.ok("ocre logs killed"))
+        self.assertEqual(["a"], self.topics())
+        self.send("/bus=messages", "write /bus/a 1")
+        self.assertReceived("1\n", "c")
+        self.assertEqual([], self.topics())
+        # It can continue later
+        self.ok("ocre start killed")
+        self.wait_for_log("killed", "ready\n")
+        self.send("/bus=messages", "write /bus/a 2")
+        self.assertReceived("2\n", "killed")
+
+    def test_killed_reader(self):
+        self.check_killed_reader(lambda: self.ok("ocre kill killed"))
+
+    @needs("has_supervisor")
+    def test_crashed_reader(self):
+        # Its process cannot do anything before it ends
+        processes = {}
+
+        def start(name, arguments, start=self.start):
+            before = set(target.container_processes())
+            start(name, arguments)
+            processes[name] = set(target.container_processes()) - before
+
+        self.start = start
+        self.check_killed_reader(
+            lambda: target.send_signal(signal.SIGKILL, processes["killed"]))
+
+    def test_stop(self):
+        self.start("c", "-D /bus=messages cli.wasm on-stop continue open /bus/a "
+                   "out ready next /bus/a 1")
+        start = time.monotonic()
+        self.ok("ocre stop c")
+        self.assertLess(time.monotonic() - start, 5)
+        # The read was interrupted
+        self.assertEqual("107\n", self.ok("ocre wait c"))
+
+    def test_buses(self):
+        self.start("one", "-D /in=messages,topic=a,bus=one cli.wasm "
+                   "open /in out ready next /in 1")
+        self.start("default", "-D /in=messages,topic=a cli.wasm "
+                   "open /in out ready next /in 1")
+        self.assertEqual(["a"], self.topics("/bus=messages,bus=one"))
+        self.assertEqual([], self.topics("/bus=messages,bus=two"))
+        self.send("/out=messages,topic=a,bus=two", "write /out 2")
+        self.send("/bus=messages,bus=default", "write /bus/a 0")
+        self.send("/bus=messages,bus=one", "write /bus/a 1")
+        self.assertReceived("0\n", "default")
+        self.assertReceived("1\n", "one")
+        # The container cannot choose another one
+        for path in ("/bus/../one/a", "/bus/one/a", "/bus/..", "/bus/one,a", "/bus/.a", "/bus/A"):
+            with self.subTest(path):
+                self.assertEqual(("", "104\n"), self.run_and_wait(
+                    f"-D /bus=messages cli.wasm write {path} 1"))
+
+    @needs("has_other_context")
+    def test_other_context(self):
+        self.start(
+            "c", "-D /in=messages,topic=a cli.wasm open /in out ready next /in 1")
+        with target.other_context() as other:
+            self.assertEqual("", self.ok(
+                f"{other} run --rm -D /bus=messages cli.wasm ls /bus write /bus/a 1"))
+        self.send("/bus=messages", "write /bus/a 2")
+        self.assertReceived("2\n", "c")
+
+    def test_permissions(self):
+        self.start("reader", "-D /ro=messages,ro cli.wasm open /ro/a open /ro/.all "
+                   "out ready next /ro/a 1 next /ro/.all 1")
+        for arguments, status in (
+                ("-D /x=messages,ro cli.wasm write /x/a 1", 104),
+                ("-D /x=messages,topic=a,ro cli.wasm write /x 1", 104),
+                ("-D /x=messages,wo cli.wasm open /x/a", 104),
+                ("-D /x=messages,topic=a,wo cli.wasm open /x", 104),
+                # The names of the topics are also a secret
+                ("-D /x=messages,wo cli.wasm ls /x", 105),
+                ("-D /x=messages,wo cli.wasm open /x/.all", 104)):
+            with self.subTest(arguments):
+                self.assertEqual(("", f"{status}\n"),
+                                 self.run_and_wait(arguments))
+        self.send("/x=messages,wo", "write /x/a 1")
+        self.assertReceived("1\na\n1\n", "reader")
+        for options in ("ro,wo", "lost=1", "wo,lost", "topic=A", "topic=", "topic=a/b", "topic=.all", "bus=..", "bus=", "ro=1"):
+            with self.subTest(options):
+                self.fails(f"ocre create -D /x=messages,{options} cli.wasm",
+                           "Failed to create container")
+
+    def test_same_topic_twice(self):
+        # Each open file has its own queue, also in the same container
+        lines = "line 000001\nline 000002\n"
+        self.assertEqual(lines * 2, self.ok(
+            "ocre run -D /a=messages,topic=x,ro -D /b=messages cli.wasm open /a open /b/x "
+            "send /b/x 2 next /a 2 next /b/x 2"))
+        self.assertEqual(lines * 2, self.ok(
+            "ocre run -D /a=messages,topic=x -D /b=messages,topic=x cli.wasm open /a open /b "
+            "send /a 2 next /a 2 next /b 2"))
+
+    def test_all_topics(self):
+        self.start(
+            "log", "-D /bus=messages,ro cli.wasm open /bus/.all out ready next /bus/.all 4")
+        # This is not a topic, and nobody has one open
+        self.assertEqual([], self.topics())
+        # These topics are newer
+        self.start(
+            "one", "-D /in=messages,topic=a cli.wasm open /in out ready next /in 2")
+        self.send("/bus=messages", "write /bus/a 1", "write /bus/b 2")
+        self.send("/bus=messages,bus=other", "write /bus/a 0")
+        self.send("/out=messages,topic=c,wo", "write /out 3")
+        self.send("/out=messages,topic=a,wo", "write /out 4")
+        self.assertReceived("a\n1\nb\n2\nc\n3\na\n4\n", "log")
+        self.assertReceived("1\n4\n", "one")
+        # It can only be read, and only with the whole bus
+        for arguments in ("-D /bus=messages cli.wasm write /bus/.all 1",
+                          "-D /bus/a=messages,topic=a cli.wasm open /bus/.all",
+                          "-D /bus/a=messages,topic=a cli.wasm open /bus/a/.all",
+                          "-D /bus/a=messages,topic=a cli.wasm open /bus/a/../.all"):
+            with self.subTest(arguments):
+                self.assertEqual(("", "104\n"), self.run_and_wait(arguments))
 
 
 class Restart(TestCase):

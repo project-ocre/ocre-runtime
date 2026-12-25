@@ -189,6 +189,31 @@ config OCRE_VFS_BIND
 	---help---
 		A file or a directory of NuttX, which can be read-only.
 
+config OCRE_VFS_MESSAGES
+	bool "Driver 'messages'"
+	default y
+	---help---
+		Files to send messages from one container to others.
+
+if OCRE_VFS_MESSAGES
+
+config OCRE_VFS_MESSAGES_SIZE
+	int "Maximum size of a message"
+	default 1024
+	range 1 65535
+	---help---
+		In bytes. With the default, this is the same as on Linux.
+
+config OCRE_VFS_MESSAGES_QUEUE
+	int "Number of messages that can wait for each reader"
+	default 16
+	range 1 1024
+	---help---
+		If a reader is slower than this, it loses the oldest ones. With the
+		default, this is the same as on Linux.
+
+endif # OCRE_VFS_MESSAGES
+
 endif # OCRE_VFS
 
 config OCRE_WAMR_AOT

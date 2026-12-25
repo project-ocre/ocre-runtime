@@ -552,6 +552,13 @@ void test_invalid_devices(void)
 		"/dev/x=bind,src=/tmp,ro=1",
 		"/dev/a:b=bind,src=/tmp",
 		"/=bind,src=/dev/null",
+		"/dev/x=messages,topic=",
+		"/dev/x=messages,topic=Upper",
+		"/dev/x=messages,bus=..",
+		"/dev/x=messages,ro,wo",
+		"/dev/x=messages,wo,lost",
+		"/dev/x=messages,lost=1",
+		"/=messages",
 #ifdef __ZEPHYR__
 		"/dev/x=gpio",
 		"/dev/x=gpio,port=" GPIO_PORT,
@@ -795,6 +802,48 @@ void test_end_waiting_for_timer(void)
 	end_waiting("read-timer", "/dev/tick=timer");
 	end_waiting("poll-timer", "/dev/tick=timer");
 	end_waiting("poll-mixed-timer", "/dev/tick=timer");
+}
+
+/* Messages between containers */
+
+void test_messages(void)
+{
+	run(LIST("messages"), NULL, NULL,
+	    LIST("/bus=messages", "/topic=messages,topic=one", "/ro=messages,ro", "/wo=messages,wo",
+		 "/other=messages,bus=other"));
+}
+
+void test_messages_lost(void)
+{
+	run(LIST("messages_lost"), NULL, NULL,
+	    LIST("/bus=messages", "/lost=messages,lost", "/topic=messages,topic=one,ro,lost"));
+}
+
+void test_messages_between_containers(void)
+{
+	static const char *const tests[] = {"messages_second", "messages_first"};
+	struct ocre_container *containers[2];
+
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_container_args args = {.argv = LIST(tests[i]), .devices = LIST("/bus=messages")};
+
+		containers[i] = create("vfs.wasm", &args);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		wait_until_ready();
+	}
+
+	for (int i = 0; i < 2; i++) {
+		expect_success(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+	}
+}
+
+void test_end_waiting_for_messages(void)
+{
+	end_waiting("read-messages", "/bus=messages");
+	end_waiting("poll-messages", "/bus=messages");
+	end_waiting("poll-mixed-messages", "/bus=messages");
 }
 
 /* Servers for tcp_client */
@@ -1961,6 +2010,10 @@ int main(void)
 	RUN_TEST(test_poll_absolute);
 	RUN_TEST(test_end_waiting);
 	RUN_TEST(test_end_waiting_for_timer);
+	RUN_TEST(test_messages);
+	RUN_TEST(test_messages_lost);
+	RUN_TEST(test_messages_between_containers);
+	RUN_TEST(test_end_waiting_for_messages);
 	RUN_TEST(test_tcp_client);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_end_waiting_to_receive);

@@ -310,6 +310,32 @@ config OCRE_VFS_BIND
       A file, a directory or a character device of the host, which can be
       read-only.
 
+config OCRE_VFS_MESSAGES
+    bool "Driver 'messages'"
+    default y
+    help
+      Files to send messages from one container to others.
+
+if OCRE_VFS_MESSAGES
+
+config OCRE_VFS_MESSAGES_SIZE
+    int "Maximum size of a message"
+    default 1024
+    range 1 65535
+    help
+      In bytes. The messages are in the heap until all the readers have
+      them. With the default, this is the same as on Linux.
+
+config OCRE_VFS_MESSAGES_QUEUE
+    int "Number of messages that can wait for each reader"
+    default 16
+    range 1 1024
+    help
+      If a reader is slower than this, it loses the oldest ones. With the
+      default, this is the same as on Linux.
+
+endif # OCRE_VFS_MESSAGES
+
 config OCRE_VFS_GPIO
     bool "Driver 'gpio'"
     default y
