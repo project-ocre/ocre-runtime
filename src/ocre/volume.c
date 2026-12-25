@@ -14,12 +14,12 @@
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
-#include "directory.h"
-#include "rm_rf.h"
-#include "string_array.h"
-#include "volumes.h"
+#include "util/directory.h"
+#include "util/rm_rf.h"
+#include "util/string_array.h"
+#include "volume.h"
 
-LOG_MODULE_REGISTER(volumes, CONFIG_OCRE_LOG_LEVEL);
+LOG_MODULE_REGISTER(volume, CONFIG_OCRE_LOG_LEVEL);
 
 /* Create the volume if needed, and get the mount for its directory */
 static char *resolve(const char *volumes_dir, const char *mount)
@@ -60,7 +60,7 @@ static char *resolve(const char *volumes_dir, const char *mount)
 	return resolved;
 }
 
-char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts)
+char **ocre_volume_resolve_mounts(const char *volumes_dir, const char **mounts)
 {
 	char **resolved = ocre_util_string_array_deep_dup(mounts);
 	if (!resolved) {
@@ -86,7 +86,7 @@ char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts)
 	return resolved;
 }
 
-bool ocre_util_volumes_contain(char *const *mounts, const char *name)
+bool ocre_volume_is_in_mounts(char *const *mounts, const char *name)
 {
 	const size_t len = strlen(name);
 
@@ -99,7 +99,7 @@ bool ocre_util_volumes_contain(char *const *mounts, const char *name)
 	return false;
 }
 
-int ocre_util_volumes_remove(const char *workdir, const char *name)
+int ocre_volume_remove(const char *workdir, const char *name)
 {
 	int ret = -1;
 	struct stat st;

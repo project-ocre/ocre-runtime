@@ -32,11 +32,11 @@ add_library(OcreContainerProcess STATIC
     ../daemon/ocred/server.c
     ../../ocre/container.c
     ../../ocre/container_config.c
+    ../../ocre/container_directory.c
     ../../ocre/context.c
     ../../ocre/image.c
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
-    ../../ocre/util/container_directory.c
     ../../ocre/util/detach_keys.c
     ../../ocre/util/directory.c
     ../../ocre/util/line.c
@@ -44,7 +44,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/util/rm_rf.c
     ../../ocre/util/string_array.c
     ../../ocre/util/unique_random_id.c
-    ../../ocre/util/volumes.c
+    ../../ocre/volume.c
 )
 
 # The client implements the same API, and it is the one that the shell uses. So here, all the functions in the headers of

@@ -20,8 +20,8 @@
 
 #include <ocre/common.h>
 
+#include "../../ocre/container_directory.h"
 #include "../../ocre/ocre.h"
-#include "../../ocre/util/container_directory.h"
 
 #include "store.h"
 
@@ -213,7 +213,7 @@ int ocre_store_remove(const char *containers_dir, const char *id)
 		return -1;
 	}
 
-	int rc = ocre_util_remove_container_directory(path);
+	int rc = ocre_container_directory_remove(path);
 	if (rc) {
 		fprintf(stderr, "Failed to remove '%s'\n", path);
 	}

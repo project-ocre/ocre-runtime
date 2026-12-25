@@ -14,7 +14,7 @@
 
 #include <ocre/ocre.h>
 
-#include "../ocre/util/volumes.h"
+#include "../ocre/volume.h"
 
 #include "command.h"
 #include "volume.h"

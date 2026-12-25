@@ -22,13 +22,13 @@
 
 #include "container.h"
 #include "container_config.h"
+#include "container_directory.h"
 #include "context.h"
 #include "image.h"
-#include "util/container_directory.h"
 #include "util/names.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
-#include "util/volumes.h"
+#include "volume.h"
 
 /* The root filesystem of a container, in its directory */
 #define ROOTFS_DIR "/rootfs"
@@ -78,7 +78,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 
 #if CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
-				rc = ocre_util_remove_container_directory(node->working_directory);
+				rc = ocre_container_directory_remove(node->working_directory);
 				if (rc) {
 					/* The container does not exist anymore, so we must not keep it in the list */
 
@@ -445,7 +445,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 error:
 	if (container_workdir && !load) {
-		rc = ocre_util_remove_container_directory(container_workdir);
+		rc = ocre_container_directory_remove(container_workdir);
 		if (rc) {
 			LOG_ERR("Failed to remove container working directory '%s': rc=%d", container_workdir, rc);
 		}
@@ -535,7 +535,7 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 
 static bool uses_volume(const struct container_node *node, const char *name)
 {
-	return ocre_util_volumes_contain(node->mounts, name);
+	return ocre_volume_is_in_mounts(node->mounts, name);
 }
 
 static bool uses_image(const struct container_node *node, const char *name)
@@ -588,7 +588,7 @@ static int remove_unused(struct ocre_context *context, const char *name,
 
 int ocre_context_remove_volume(struct ocre_context *context, const char *name)
 {
-	return remove_unused(context, name, uses_volume, ocre_util_volumes_remove);
+	return remove_unused(context, name, uses_volume, ocre_volume_remove);
 }
 
 int ocre_context_remove_image(struct ocre_context *context, const char *name)

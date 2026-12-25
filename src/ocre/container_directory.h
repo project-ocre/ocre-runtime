@@ -17,6 +17,6 @@
  * @param path The path to the directory of the container
  * @return 0 if there is nothing with this name anymore, -1 on error
  */
-int ocre_util_remove_container_directory(const char *path);
+int ocre_container_directory_remove(const char *path);
 
 #endif /* CONTAINER_DIRECTORY_H */
