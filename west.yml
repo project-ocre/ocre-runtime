@@ -20,6 +20,7 @@ manifest:
           - hal_nordic
           - hal_rpi_pico
           - hal_infineon
+          - hal_espressif
           - cmsis_6
           - mbedtls
           - tf-psa-crypto
