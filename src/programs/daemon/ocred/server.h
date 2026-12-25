@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <ocre/ipc/protocol.h>
 
@@ -73,8 +74,10 @@ struct server {
  * @brief Create the control socket
  *
  * Fails if there is already another process using it.
+ *
+ * @param group The members of this group can also connect. (gid_t)-1 for only our own user.
  */
-int ocred_server_listen(struct server *server, const char *path);
+int ocred_server_listen(struct server *server, const char *path, gid_t group);
 
 /**
  * @brief Open /dev/null as the standard streams that are closed

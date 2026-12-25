@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -51,6 +52,7 @@ static int usage(const char *argv0)
 	fprintf(stderr, "  -w WORKDIR               Specifies a working directory\n");
 	fprintf(stderr, "  -H SOCKET_PATH           Listen on this UNIX domain socket (default: %s)\n",
 		OCRE_IPC_DEFAULT_SOCKET_PATH);
+	fprintf(stderr, "  -G GROUP                 The members of this group can also use the socket\n");
 	fprintf(stderr, "  -P PID_FILE              Write the process ID to this file (default: none)\n");
 	fprintf(stderr, "  -l LOG_FILE              Append the messages of the daemon to this file\n");
 	fprintf(stderr, "  -h                       Display this help message\n");
@@ -72,6 +74,21 @@ static int set_option(const char **option, const char *name)
 	}
 
 	*option = optarg;
+
+	return 0;
+}
+
+static int get_group(const char *name, gid_t *gid)
+{
+	/* cppcheck-suppress getgrnamCalled ; there are no other threads */
+	const struct group *group = getgrnam(name);
+
+	if (!group) {
+		fprintf(stderr, "There is no group '%s'\n", name);
+		return -1;
+	}
+
+	*gid = group->gr_gid;
 
 	return 0;
 }
@@ -260,10 +277,12 @@ int main(int argc, char *argv[])
 	const char *log_file = NULL;
 	sigset_t wait_mask, log_wait_mask;
 	const char *socket_path = NULL;
+	const char *group = NULL;
+	gid_t gid = -1;
 
 	struct server server = {.listener = -1};
 
-	while ((opt = getopt(argc, argv, "+hvw:H:P:l:")) != -1) {
+	while ((opt = getopt(argc, argv, "+hvw:H:G:P:l:")) != -1) {
 		int rc = 0;
 
 		switch (opt) {
@@ -275,6 +294,9 @@ int main(int argc, char *argv[])
 				break;
 			case 'H':
 				rc = set_option(&socket_path, "Control socket");
+				break;
+			case 'G':
+				rc = set_option(&group, "Group");
 				break;
 			case 'P':
 				rc = set_option(&pid_file, "PID file");
@@ -308,6 +330,10 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	if (group && get_group(group, &gid)) {
+		return 1;
+	}
+
 	setup_signals(&wait_mask);
 	leave_terminal();
 
@@ -325,7 +351,7 @@ int main(int argc, char *argv[])
 
 	/* Do this before touching the working directory, as it could be in use by another daemon */
 
-	if (ocred_server_listen(&server, socket_path)) {
+	if (ocred_server_listen(&server, socket_path, gid)) {
 		goto finish_pid_file;
 	}
 

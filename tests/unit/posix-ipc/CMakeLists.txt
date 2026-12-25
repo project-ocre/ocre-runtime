@@ -16,6 +16,18 @@ ocre_add_unit_test(transport
     WRAP sendmsg recvmsg
 )
 
+# With a default path that the test can use, as if this was the one of the packages
+ocre_add_unit_test(system_socket
+    SOURCES
+        system_socket.c
+        ../../../src/ipc/transport.c
+    LIBRARIES OcreIpc
+)
+
+target_compile_definitions(test_system_socket PRIVATE
+    OCRE_IPC_DEFAULT_SOCKET_PATH="/tmp/ocre-test-system/ocre.sock"
+)
+
 ocre_add_unit_test(pid_file
     SOURCES
         pid_file.c

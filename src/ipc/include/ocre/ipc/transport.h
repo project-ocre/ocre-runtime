@@ -78,6 +78,9 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const 
 /**
  * @brief Send a request to the daemon and wait for the response
  *
+ * Besides the same user and root, at OCRE_IPC_DEFAULT_SOCKET_PATH the daemon can also be run by the user that owns the
+ * directory of the socket. In the packages, only root can create this directory.
+ *
  * @param path Path of the control socket
  * @param request The request
  * @param fds File descriptors to be sent to the daemon. Can be NULL.

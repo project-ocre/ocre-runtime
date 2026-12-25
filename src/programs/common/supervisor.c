@@ -664,7 +664,7 @@ static int run(int client, bool boot)
 
 	started_before = !ocre_store_read_status(&entry, &previous_status);
 
-	if (ocre_store_read_config(&entry, &config) || ocred_server_listen(&server, control) ||
+	if (ocre_store_read_config(&entry, &config) || ocred_server_listen(&server, control, (gid_t)-1) ||
 	    ocred_server_add_client(&server, client) || (boot && start_at_boot())) {
 		return 1;
 	}
