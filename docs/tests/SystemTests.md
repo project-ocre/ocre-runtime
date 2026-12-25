@@ -15,7 +15,7 @@ However, these are also sometimes reused for memory [leak checks](LeakChecks.md)
 In these cases, Ocre needs to be built with instrumentation so it is not testing the release build.
 For more information on those, refer to their specific documentation.
 
-To test a component without the others, check the [Unit Tests](UnitTests.md).
+This page has two of the [three levels](README.md#three-levels): the system tests of the library, for [Linux](#linux) and [Zephyr](#zephyr), which call its API, and the [end-to-end tests](#end-to-end-tests), which use the finished programs. The first level is the [unit tests](UnitTests.md), for one component without the others.
 
 These tests are configured in the CI workflows as a quality gate. All PRs must pass all of them.
 
@@ -103,9 +103,11 @@ cmake -DSANITIZER=ON ..
 
 The tests for the [daemonless](../programs/daemonless.md) program are in `tests/system/posix-daemonless`. As for the daemon, `test_context`, `test_container` and `test_input_output` are the same as for the Ocre Library, and `test_daemonless` tests what is specific to this program: the containers that outlive the command, their processes and control sockets, and the behavior when more than one process uses the same working directory. The `SANITIZER` option is also available.
 
-## Command line
+## End-to-end tests
 
-`tests/system/cli/test_cli.py` tests the `ocre` command line, in the same way for all the programs that have it. It types commands in a terminal, and checks what appears there:
+These tests use the finished programs, or the firmware, in the same way as a user: they type commands in a terminal, and check what appears there. They do not call any code of Ocre.
+
+`tests/system/cli/test_cli.py` does this with the `ocre` command line. It is the same test for all the programs that have it:
 
 | Target | Terminals |
 |--------|-----------|
@@ -115,7 +117,11 @@ The tests for the [daemonless](../programs/daemonless.md) program are in `tests/
 
 It downloads the images with `ocre pull`, from a web server in the test. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
+Only the tests for the network and for the shared memory use other programs from this directory, `network.c` and `shared_heap.c`.
+
 The differences between the targets are in `targets.py`. For example, the firmware has no restart policy. If something else is different, a test fails.
+
+The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
 
 ### On Linux
 

@@ -40,12 +40,12 @@ They are in `.github/workflows`:
 | `devcontainer-linux.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md) |
 | `docs.yml` | [Renders the documentation](RenderDocs.md) |
-| `linux.yml` | Five jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests, with and without the sanitizer. **Coverage:** the report of the coverage. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
+| `linux.yml` | Five jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/SystemTests.md#end-to-end-tests), with and without the sanitizer. **Coverage:** the report of the coverage. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
 | `packages.yml` | Builds the [packages for Linux](Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
 | `oci-image.yml` | Builds the [OCI image](OciImage.md) for x86-64 and Arm, and [tests](tests/PackageTests.md#oci-image) it with Docker and Podman. With the input `publish`, which is only for a release, it also writes it to the registry |
 | `zephyr-workspace.yml` | Downloads Zephyr and its modules once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64`. Creates the [SBOM](Sbom.md) of `firmware` for the two real boards, and checks the licenses |
-| `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also tests the [command line](tests/SystemTests.md#command-line) of the `firmware` sample on both |
+| `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/SystemTests.md#end-to-end-tests) with the `firmware` sample on both, in the jobs with the name "Command Line" |
 | `hardware-bu585.yml` | [Tests on a real board](../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
 
 No test runs on real hardware. If your change depends on it, tell in the pull request on which board you tested it.

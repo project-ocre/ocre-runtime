@@ -33,7 +33,7 @@ The library does not run by itself. There is always a program around it:
 | [Daemonless](programs/daemonless.md) on Linux | One process for each container | `ocre` itself |
 | [Your application](EmbeddingOcre.md), on both | One thread for each container, all in your process | Your code |
 
-The first three have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [test](tests/SystemTests.md#command-line) checks all of them.
+The first three have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
 
 ## On a microcontroller
 
