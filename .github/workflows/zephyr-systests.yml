@@ -49,15 +49,15 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE/ocre-runtime"
 
-      - name: West init
-        run: |
-          . /opt/zephyr-venv/bin/activate
-          west init -l ocre-runtime
+      - name: Download the Zephyr workspace
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: zephyr-workspace
 
-      - name: West update
+      - name: Extract the Zephyr workspace
         run: |
-          . /opt/zephyr-venv/bin/activate
-          west update
+          tar -x -z --no-same-owner -f zephyr-workspace.tar.gz
+          rm zephyr-workspace.tar.gz
 
       - name: West build
         run: |
@@ -96,15 +96,15 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE/ocre-runtime"
 
-      - name: West init
-        run: |
-          . /opt/zephyr-venv/bin/activate
-          west init -l ocre-runtime
+      - name: Download the Zephyr workspace
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: zephyr-workspace
 
-      - name: West update
+      - name: Extract the Zephyr workspace
         run: |
-          . /opt/zephyr-venv/bin/activate
-          west update
+          tar -x -z --no-same-owner -f zephyr-workspace.tar.gz
+          rm zephyr-workspace.tar.gz
 
       - name: Build
         run: |

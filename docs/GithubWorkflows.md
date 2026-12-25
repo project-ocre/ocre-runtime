@@ -24,8 +24,9 @@ flowchart LR
     main --> docs[docs.yml]
     dl --> format[formatting-checks.yml]
     dl --> linux[linux.yml]
-    dz --> zephyr[zephyr.yml]
-    dz --> systests[zephyr-systests.yml]
+    dz --> workspace[zephyr-workspace.yml]
+    workspace --> zephyr[zephyr.yml]
+    workspace --> systests[zephyr-systests.yml]
 ```
 
 ## The workflows
@@ -38,6 +39,7 @@ They are in `.github/workflows`:
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses) |
 | `docs.yml` | [Renders the documentation](RenderDocs.md) |
 | `linux.yml` | Four jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests, with and without the sanitizer. **Coverage:** the report of the coverage |
+| `zephyr-workspace.yml` | Downloads Zephyr and its modules once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also tests the [command line](tests/SystemTests.md#command-line) of the `firmware` sample on both |
 | `hardware-bu585.yml` | [Tests on a real board](../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
@@ -61,6 +63,7 @@ These artifacts are at the bottom of the page of the run:
 | `ocre-coverage` | [Coverage report](tests/CoverageReports.md), in HTML |
 | `ocre-docs` | The documentation as a website. Open `index.html` |
 | `ocre-zephyr-<board>-<sample>` | The firmware of each sample |
+| `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
 
 `linux.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork.
 
