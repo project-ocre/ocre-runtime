@@ -1832,6 +1832,24 @@ static int test_messages_second(void)
 	return exchange("/bus/a", "/bus/b", false);
 }
 
+/* /dev/led: an output that is active when it is low. /dev/button: an input that is active when it is low, with
+ * edge=both. After "ready", the test presses the button. */
+
+static int test_gpio_name(void)
+{
+	char buffer[8] = "";
+	int led = open("/dev/led", O_RDWR);
+	int button = open("/dev/button", O_RDONLY);
+
+	CHECK(led >= 0 && button >= 0);
+	CHECK(!check_level(led, "0\n"));
+	CHECK(write(led, "1", 1) == 1);
+	CHECK(write(1, "ready", 5) == 5);
+	CHECK(read(button, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "1\n"));
+
+	return 0;
+}
+
 /* /dev/regs: 8 registers of 32 bits, with their numbers. /dev/regs-ro: the same, only to read. /dev/bytes: only the
  * first one, but as 4 registers of 8 bits. */
 
@@ -1940,6 +1958,7 @@ int main(int argc, char **argv)
 		{"gpio_more", test_gpio_more},
 		{"mmio", test_mmio},
 		{"gpio_register", test_gpio_register},
+		{"gpio_name", test_gpio_name},
 		{"messages", test_messages},
 		{"messages_lost", test_messages_lost},
 		{"messages_first", test_messages_first},

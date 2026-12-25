@@ -12,19 +12,29 @@ It is only for Zephyr, and works with every board whose GPIO driver Zephyr has. 
 ## Options
 
 ```
+-D PATH=gpio,name=NAME[,out|,edge=rising|,edge=falling|,edge=both]
 -D PATH=gpio,port=LABEL,pin=N[,low][,pull=up|,pull=down][,out|,edge=rising|,edge=falling|,edge=both]
 ```
 
 | Option         | What it does |
 |----------------|--------------|
-| `port=LABEL`   | The port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
-| `pin=N`        | The number of the pin in this port, from 0. Needed |
-| `low`          | The pin is active when it is low. Then `1` means low, and `0` means high |
-| `pull=up`, `pull=down` | Enables the resistor of the pin |
+| `name=NAME`    | The [name that the board gives to the pin](#names), such as `led0` or `sw0` |
+| `port=LABEL`   | Without `name`: the port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
+| `pin=N`        | Without `name`: the number of the pin in this port, from 0. Needed |
+| `low`          | Without `name`: the pin is active when it is low. Then `1` means low, and `0` means high |
+| `pull=up`, `pull=down` | Without `name`: enables the resistor of the pin |
 | `out`          | The pin is an output. Without it, it is an input |
 | `edge=rising`  | Only for an input: a read waits until the level changes from `0` to `1` |
 | `edge=falling` | The same, from `1` to `0` |
 | `edge=both`    | The same, for both |
+
+### Names
+
+`name` is one of the usual aliases of the devicetree: `led0` to `led15`, and `sw0` to `sw15`, which are the buttons. Which ones exist depends on the board. Look for `aliases` in `build/zephyr/zephyr.dts`.
+
+The devicetree also says if the pin is active when it is low, and if it needs a resistor. So `1` means that the LED is on, or that the button is pressed, and the same command works on every board. The options `low` and `pull` are then not possible.
+
+### Ports
 
 To find the labels of the ports, look for `gpio-controller` in `build/zephyr/zephyr.dts`, after building the firmware.
 
@@ -65,7 +75,7 @@ If an output is open more than once, all of them are the same pin, and `toggle` 
 | `read()`  | `EAGAIN`   | Only with `edge` and `O_NONBLOCK` |
 | `read()`, `write()` | Others, such as `EIO` | The driver of Zephyr failed |
 
-The container is not created if there is no such port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
+The container is not created if there is no such name, port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
 
 ## Examples
 
@@ -125,7 +135,13 @@ The LED is 1
 The LED is 0
 ```
 
-On a real board, use its port and pin. Add `low` if the LED is on when the pin is low.
+On a real board, use the [name](#names) of a LED:
+
+<!-- not run: the simulator has no LED, and the test of the command line does this -->
+
+```sh
+ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
 
 ### A button
 
@@ -181,4 +197,4 @@ For a button on pin 13 of the port `gpioc`, which connects it to the ground:
 ocre run --rm -D /dev/button=gpio,port=gpioc,pin=13,low,pull=up,edge=rising button.wasm
 ```
 
-`low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls.
+`low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls. If the board has a name for this button, `name=sw0,edge=rising` does the same.

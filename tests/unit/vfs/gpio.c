@@ -58,6 +58,17 @@ static void test_options(void)
 		PIN ",edge=sharp",
 		PIN ",out,edge=both",
 		PIN ",high",
+		"gpio,name",
+		"gpio,name=",
+		"gpio,name=led",
+		"gpio,name=led2,out",
+		"gpio,name=port0,pin=1",
+		"gpio,name=led1,out",
+		"gpio,name=led0,out,edge=both",
+		"gpio,name=led0,low",
+		"gpio,name=led0,pull=up",
+		"gpio,name=led0,pin=1",
+		"gpio,name=led0,port=port0",
 	};
 	static const struct {
 		const char *device;
@@ -72,6 +83,15 @@ static void test_options(void)
 		{PIN ",edge=falling", GPIO_INPUT, GPIO_INT_EDGE_TO_INACTIVE},
 		{PIN ",edge=both,low", GPIO_INPUT | GPIO_ACTIVE_LOW, GPIO_INT_EDGE_BOTH},
 	};
+	static const struct {
+		const char *device;
+		int pin;
+		gpio_flags_t flags, interrupt;
+	} named[] = {
+		{"gpio,name=led0,out", 1, GPIO_OUTPUT_INACTIVE | GPIO_ACTIVE_LOW, 0},
+		{"gpio,name=led0", 1, GPIO_INPUT | GPIO_ACTIVE_LOW, 0},
+		{"gpio,edge=rising,name=sw0", 2, GPIO_INPUT | GPIO_ACTIVE_LOW | GPIO_PULL_UP, GPIO_INT_EDGE_TO_ACTIVE},
+	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		TEST_ASSERT_FALSE_MESSAGE(mounted_create(invalid[i]), invalid[i]);
@@ -83,6 +103,17 @@ static void test_options(void)
 		TEST_ASSERT_EQUAL_INT(1, fake_gpio.pin);
 		TEST_ASSERT_EQUAL_HEX32_MESSAGE(valid[i].flags, fake_gpio.flags, valid[i].device);
 		TEST_ASSERT_EQUAL_HEX32_MESSAGE(valid[i].interrupt, fake_gpio.interrupt, valid[i].device);
+		mounted_destroy();
+	}
+
+	/* Everything else comes from the devicetree */
+
+	for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
+		setUp();
+		TEST_ASSERT_TRUE_MESSAGE(mounted_create(named[i].device), named[i].device);
+		TEST_ASSERT_EQUAL_INT(named[i].pin, fake_gpio.pin);
+		TEST_ASSERT_EQUAL_HEX32_MESSAGE(named[i].flags, fake_gpio.flags, named[i].device);
+		TEST_ASSERT_EQUAL_HEX32_MESSAGE(named[i].interrupt, fake_gpio.interrupt, named[i].device);
 		mounted_destroy();
 	}
 }

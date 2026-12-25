@@ -23,11 +23,20 @@
 /* Devices */
 
 struct device {
-	const char *label;
+	const char *name; /* Also its label */
 	const void *config;
 	int api;
 	bool ready;
 };
+
+/* What the devicetree says. led0 is on pin 1, sw0 on pin 2, and the port of led1 is not ready. */
+
+#define LISTIFY(count, function, separator, prefix) FAKE_PINS_##prefix
+#define FAKE_PINS_led                                                                                                  \
+	{.name = "led0", .port = "port0", .pin = 1, .flags = GPIO_ACTIVE_LOW}, {.name = "led1", .port = "broken"},
+#define FAKE_PINS_sw {.name = "sw0", .port = "port0", .pin = 2, .flags = GPIO_ACTIVE_LOW | GPIO_PULL_UP},
+
+const struct device *device_get_binding(const char *name);
 
 #define DEVICE_API_IS(name, device) ((device)->api == FAKE_API_##name)
 
@@ -92,6 +101,7 @@ bool sys_slist_find_and_remove(sys_slist_t *list, sys_snode_t *node);
 
 typedef uint8_t gpio_pin_t;
 typedef uint32_t gpio_flags_t;
+typedef uint16_t gpio_dt_flags_t;
 typedef uint32_t gpio_port_pins_t;
 
 #define GPIO_MAX_PINS_PER_PORT 32
