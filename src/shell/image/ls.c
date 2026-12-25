@@ -140,7 +140,7 @@ int ocre_shell_cmd_image_ls(const struct ocre_shell_session *session, int argc, 
 
 			/* Check if the provided image ID is valid */
 
-			if (argv[1] && !ocre_is_valid_name(argv[1])) {
+			if (!ocre_is_valid_name(argv[1])) {
 				ocre_shell_message(
 					session,
 					"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase "
