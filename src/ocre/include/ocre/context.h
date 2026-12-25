@@ -144,8 +144,8 @@ struct ocre_container_args {
 	/** @brief When to start the container again after it exits
 	 *
 	 * NULL is the same as "no". The others are "on-failure", "on-failure:MAX_RETRIES", "always" and
-	 * "unless-stopped". They need a detached container, and cannot be used with auto_remove. If the policy is not
-	 * valid, the container is not created.
+	 * "unless-stopped". They need a detached container, and cannot be used together with auto_remove. Otherwise,
+	 * or if the policy is not valid, the container is not created.
 	 *
 	 * Between two runs, the container is STOPPED. It does not start again after ocre_container_stop() or
 	 * ocre_container_kill(), which can also be used then, until ocre_container_start().
@@ -185,10 +185,10 @@ struct ocre_image {
  * to automatically determine the best runtime engine for the image.
  * @param container_id The ID to assign to the container. Can be NULL, in which case a random ID will be generated
  * @param detached Whether the container should be detached (run in the background) or not
- * @param auto_remove Whether the container should be removed when it exits, or if it fails to start. With this, the
- * returned pointer is not valid anymore after ocre_container_start() returns. It is not supported for detached
- * containers, because it would not be possible to know until when the pointer is valid. Then, wait for the container
- * and use ocre_context_remove_container() instead.
+ * @param auto_remove Whether the container should be removed when it exits, or if it fails to start. It cannot be used
+ * together with a restart policy: then the container is not created. With this, the returned pointer is not valid
+ * anymore after ocre_container_start() returns. To use it after that, call ocre_context_hold_container() before
+ * starting the container.
  * @param arguments The container arguments to pass to the container. Can be NULL
  * @param stdin_fd The file descriptor to use for stdin. Can be -1 to use the default (STDIN_FILENO)
  * @param stdout_fd The file descriptor to use for stdout. Can be -1 to use the default (STDOUT_FILENO)
@@ -218,7 +218,10 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
  * @memberof ocre_context
  *
  * A pointer to a container is valid until the container is removed. This is not enough if somebody else can remove it
- * in the meantime from another thread. So call this before using the pointer, and ocre_container_release() afterwards.
+ * in the meantime: another thread, or the container itself if it is detached and was created with auto_remove. For a
+ * container that removes itself, call this before ocre_container_start(). For a pointer from another function, such as
+ * ocre_context_get_container_by_id(), call this immediately after it. When you do not need the pointer anymore, call
+ * ocre_container_release().
  *
  * This does not prevent the container from being removed. If this happens, its ID and its image can still be read, its
  * status is UNKNOWN, and the other functions fail.

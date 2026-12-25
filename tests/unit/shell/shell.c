@@ -262,6 +262,10 @@ static void test_create_invalid_options(void)
 		"--rm --rm image",
 		"--restart always --restart always image",
 		"--restart",
+		/* Not together, or not without -d */
+		"-d --rm --restart always image",
+		"-d --restart on-failure:3 --rm image",
+		"--restart always image",
 		/* Unknown */
 		"-x image",
 		"--unknown image",

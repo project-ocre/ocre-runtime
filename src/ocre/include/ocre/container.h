@@ -112,8 +112,8 @@ struct ocre_container;
  * The runtime engine prepares the container after it is started. If it fails, for example because the host directory of
  * a mount does not exist, this function still succeeds, and the container exits with OCRE_EXIT_CODE_NOT_EXECUTED.
  *
- * If the container was created with auto_remove, the pointer is not valid anymore after this function returns. Check
- * ocre_context_hold_container().
+ * If the container was created with auto_remove, the pointer is not valid anymore after this function returns, unless
+ * ocre_context_hold_container() was called before.
  *
  * If the container has a restart policy and is about to start again, it starts now.
  *

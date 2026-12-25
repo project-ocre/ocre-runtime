@@ -11,6 +11,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <sys/wait.h>
 
@@ -22,9 +26,9 @@ int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 int __real_pthread_join(pthread_t thread, void **result);
 int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
 
-static bool pthread_create_fails = false;
-static int threads = 0;	      /**< Created and not joined yet */
-static size_t stack_size = 0; /**< Of the last thread that was created with attributes */
+static atomic_bool pthread_create_fails = false;
+static int threads = 0;		     /**< Created and not joined yet */
+static atomic_size_t stack_size = 0; /**< Of the last thread that was created with attributes */
 static __thread int spurious_wakeups = 0;
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg)
@@ -36,7 +40,10 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 	__atomic_add_fetch(&threads, 1, __ATOMIC_SEQ_CST);
 
 	if (attr) {
-		pthread_attr_getstacksize(attr, &stack_size);
+		size_t size = 0;
+
+		pthread_attr_getstacksize(attr, &size);
+		stack_size = size;
 	}
 
 	return __real_pthread_create(thread, attr, func, arg);
@@ -59,6 +66,22 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 	}
 
 	return __real_pthread_cond_wait(cond, mutex);
+}
+
+/* The others get the time to do something each time that this thread unlocks a mutex */
+static __thread bool slow_unlock = false;
+
+int __real_pthread_mutex_unlock(pthread_mutex_t *mutex);
+
+int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex)
+{
+	int rc = __real_pthread_mutex_unlock(mutex);
+
+	if (slow_unlock) {
+		usleep(20000);
+	}
+
+	return rc;
 }
 
 void setUp(void)
@@ -351,15 +374,119 @@ static void test_auto_remove_start_failure(void)
 	assert_removed();
 }
 
-/* The user would never know if the pointer is still valid */
-static void test_auto_remove_detached_fails(void)
+/* A detached container removes itself */
+
+static struct ocre_container *create_detached_auto_remove(struct ocre_context *in)
 {
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", NULL, "c", true, true, NULL, -1, -1, -1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-	TEST_ASSERT_EQUAL_INT(0, fake.count);
+	const char *capabilities[] = {"filesystem", NULL};
+	const struct ocre_container_args args = {.capabilities = capabilities};
+
+	struct ocre_container *container =
+		ocre_context_create_container(in, "image.wasm", NULL, "c", true, true, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	return container;
 }
 
-/* Without memory for another thread, the container still has to start again */
+static void wait_until_removed(void)
+{
+	while (ocre_context_get_container_count(context)) {
+		sched_yield();
+	}
+}
+
+static void test_auto_remove_detached(void)
+{
+	struct ocre_container *container = create_detached_auto_remove(context);
+
+	TEST_ASSERT_TRUE(tmp_exists("containers/c"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c"));
+
+	fake_exit(fake_last(), 7);
+	wait_until_removed();
+	assert_removed();
+
+	/* Without holding it, nobody can use the pointer now */
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(context, container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(context, container));
+}
+
+/* When they get the exit code, the ID can already be used again */
+static void test_auto_remove_detached_with_waiters(void)
+{
+	for (int i = 0; i < 50; i++) {
+		struct worker workers[4];
+		struct ocre_container *container = create_detached_auto_remove(context);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+		for (int j = 0; j < 4; j++) {
+			worker_start(&workers[j], wait_worker, container);
+		}
+
+		for (int j = 0; j < 4; j++) {
+			TEST_ASSERT_TRUE(worker_wait_blocked(&workers[j]));
+		}
+
+		fake_exit(fake_last(), 21);
+
+		for (int j = 0; j < 4; j++) {
+			TEST_ASSERT_EQUAL_INT(21, worker_join(&workers[j]));
+			TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "c"));
+		}
+
+		assert_removed();
+		ocre_container_release(container);
+	}
+}
+
+/* It can be gone before ocre_container_start() returns */
+static void test_auto_remove_detached_that_exits_at_once(void)
+{
+	fake.exit_at_once = true;
+
+	for (int i = 0; i < 100; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(context)));
+		wait_until_removed();
+	}
+
+	struct ocre_container *container = create_detached_auto_remove(context);
+
+	slow_unlock = true;
+	int rc = ocre_container_start(container);
+	slow_unlock = false;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	wait_until_removed();
+}
+
+static void test_auto_remove_detached_start_failure(void)
+{
+	struct ocre_container *container = create_detached_auto_remove(context);
+
+	pthread_create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	pthread_create_fails = false;
+
+	assert_removed();
+}
+
+/* Without memory for another thread, the container still has to be removed */
+static void test_auto_remove_detached_without_threads(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(context)));
+
+	fake.few_threads = true;
+	pthread_create_fails = true;
+	fake_exit(fake_last(), 0);
+	wait_until_removed();
+	assert_removed();
+}
+
 static void test_restart_without_threads(void)
 {
 	const struct ocre_container_args args = {.restart = "always"};
@@ -394,6 +521,37 @@ static void test_restart_without_threads(void)
 	usleep(300000);
 	ASSERT_STATUS(STOPPED, container);
 	TEST_ASSERT_EQUAL_INT(3, fake_last()->executed);
+}
+
+/* It is running until it is gone, so nobody else can start or remove it */
+static void test_auto_remove_detached_twice(void)
+{
+	struct ocre_container *container = create_detached_auto_remove(context);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	wait_until_removed();
+	assert_removed();
+}
+
+/* The container can be about to remove itself. Either it does, or the context does. */
+static void test_auto_remove_detached_while_destroying(void)
+{
+	for (int i = 0; i < 200; i++) {
+		struct ocre_context *other = ocre_create_context(tmp_path("other"));
+		TEST_ASSERT_NOT_NULL(other);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(other)));
+
+		if (i % 2) {
+			fake_exit(fake_last(), 0);
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+		TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
+	}
 }
 
 /* Hold */
@@ -438,6 +596,92 @@ static void test_hold_invalid(void)
 	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(NULL, container));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(context, NULL));
 	ocre_container_release(NULL);
+}
+
+/* As several shells do: all of them use the same few IDs, and some of the containers remove themselves */
+
+#define STRESS_THREADS 6
+#define STRESS_ROUNDS  40
+
+static struct ocre_container *find_and_hold(const char *id)
+{
+	struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+
+	return container && !ocre_context_hold_container(context, container) ? container : NULL;
+}
+
+static int stress_worker(void *arg)
+{
+	unsigned int seed = (uintptr_t)arg;
+
+	for (int i = 0; i < STRESS_ROUNDS; i++) {
+		const char id[] = {'a' + rand_r(&seed) % 3, '\0'};
+		const int kind = rand_r(&seed) % 3;
+		const struct ocre_container_args args = {.restart = kind == 1 ? "always" : "no"};
+		struct ocre_container *list[8];
+
+		struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, id, true,
+										 kind == 0, &args, -1, -1, -1);
+		if (container && !ocre_context_hold_container(context, container)) {
+			ocre_container_start(container);
+			ocre_container_release(container);
+		}
+
+		container = find_and_hold(id);
+		if (container) {
+			switch (rand_r(&seed) % 4) {
+				case 0:
+					ocre_container_start(container);
+					break;
+				case 1:
+					ocre_container_pause(container);
+					break;
+				case 2:
+					ocre_container_stop(container);
+					break;
+				default:
+					break;
+			}
+
+			ocre_container_kill(container);
+
+			if (rand_r(&seed) % 2) {
+				ocre_container_wait(container, NULL);
+			}
+
+			ocre_context_remove_container(context, container);
+			ocre_container_release(container);
+		}
+
+		int count = ocre_context_get_containers(context, list, 8);
+
+		for (int j = 0; j < count; j++) {
+			if (!ocre_context_hold_container(context, list[j])) {
+				if (strlen(ocre_container_get_id(list[j])) != 1 ||
+				    strcmp(ocre_container_get_image(list[j]), "image.wasm")) {
+					return -1;
+				}
+
+				ocre_container_get_status(list[j]);
+				ocre_container_release(list[j]);
+			}
+		}
+	}
+
+	return 0;
+}
+
+static void test_stress(void)
+{
+	struct worker workers[STRESS_THREADS];
+
+	for (int i = 0; i < STRESS_THREADS; i++) {
+		worker_start(&workers[i], stress_worker, (void *)(uintptr_t)(i + 1));
+	}
+
+	for (int i = 0; i < STRESS_THREADS; i++) {
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i]));
+	}
 }
 
 /* Wait */
@@ -904,10 +1148,17 @@ int main(void)
 	RUN_TEST(test_auto_remove);
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);
-	RUN_TEST(test_auto_remove_detached_fails);
+	RUN_TEST(test_auto_remove_detached);
+	RUN_TEST(test_auto_remove_detached_with_waiters);
+	RUN_TEST(test_auto_remove_detached_that_exits_at_once);
+	RUN_TEST(test_auto_remove_detached_start_failure);
+	RUN_TEST(test_auto_remove_detached_without_threads);
 	RUN_TEST(test_restart_without_threads);
+	RUN_TEST(test_auto_remove_detached_twice);
+	RUN_TEST(test_auto_remove_detached_while_destroying);
 	RUN_TEST(test_hold);
 	RUN_TEST(test_hold_invalid);
+	RUN_TEST(test_stress);
 	RUN_TEST(test_exit_status_is_the_same_as_posix);
 	RUN_TEST(test_wait_exit_codes);
 	RUN_TEST(test_wait_again_returns_the_same);

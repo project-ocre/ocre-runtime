@@ -483,7 +483,7 @@ class General(TestCase):
             "-r a -r b cli.wasm": "can be set only once",
             "--rm --rm cli.wasm": "can be set only once",
             "--restart no --restart no cli.wasm": "can be set only once",
-            "--restart nothing cli.wasm": "Failed to create container",
+            "-d --restart nothing cli.wasm": "Failed to create container",
             "-r nothing cli.wasm": "Failed to create container",
             "-v A:/b cli.wasm": "source must be absolute path or the name of a volume",
             "-v a/b:/b cli.wasm": "source must be absolute path or the name of a volume",
@@ -867,10 +867,9 @@ class Containers(TestCase):
         self.ok("ocre pause c")
         self.ok("ocre kill c")
         self.assertStatus("STOPPED", "c")
-        if target.has_detached_removal:
-            self.ok("ocre run -d --rm -n removed cli.wasm wait")
-            self.ok("ocre kill removed")
-            self.assertEqual(["c"], list(self.containers()))
+        self.ok("ocre run -d --rm -n removed cli.wasm wait")
+        self.ok("ocre kill removed")
+        self.assertEqual(["c"], list(self.containers()))
 
     @needs("has_supervisor")
     def test_kill_takes_too_long(self):
@@ -1104,7 +1103,6 @@ class Containers(TestCase):
         self.assertEqual({}, self.containers())
 
     @needs("has_redirection")
-    @needs("has_detached_removal")
     def test_list_while_containers_disappear(self):
         # A container with "--rm" can be gone at any moment. This is not an error.
         self.ok("ocre create -n c cli.wasm")
@@ -1121,10 +1119,6 @@ class Containers(TestCase):
 
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
-        if not target.has_detached_removal:
-            self.fails("ocre run -d --rm -n c cli.wasm",
-                       "Failed to create container")
-            return
         self.ok("ocre run -d --rm -n c cli.wasm wait")
         second.start_command("ocre wait c")
         second.wait(0.5)
@@ -1132,6 +1126,23 @@ class Containers(TestCase):
         # Who was already waiting gets the result, and nobody else
         self.assertEqual(("137\n", True), second.finish_command())
         self.fails("ocre wait c", "Failed to get container 'c'")
+
+    def test_detached_containers_remove_themselves(self):
+        # Always the same name, so each one has to be gone before the next one
+        for i in range(5):
+            self.ok(f"ocre run -d --rm -n c cli.wasm out {i}")
+            for _ in range(50):
+                if not self.containers():
+                    break
+                first.wait(0.05)
+            self.assertEqual({}, self.containers())
+        # Until then, it is like any other container
+        self.ok("ocre run -d --rm -n c cli.wasm wait")
+        self.assertStatus("RUNNING", "c")
+        self.fails("ocre rm c", "in use")
+        self.fails("ocre start c", "is not ready to run")
+        self.ok("ocre stop c")
+        self.assertEqual({}, self.containers())
 
     def test_wait_again(self):
         self.ok("ocre run -d -n c cli.wasm exit 7")
@@ -1496,7 +1507,6 @@ class Stop(TestCase):
         # As when the system shuts down, but the daemon continues, to be able to see the result
         self.check_signal(lambda: target.processes().keys() - target.daemons())
 
-    @needs("has_detached_removal")
     def test_automatic_removal(self):
         self.ok("ocre run -d --rm -n c cli.wasm wait")
         self.assertEqual("c\n", self.ok("ocre stop c"))
@@ -2125,11 +2135,24 @@ class Restart(TestCase):
         self.assertEqual(1, self.runs())
 
     def test_invalid(self):
-        for options in ("--restart always", "-d --rm --restart always", "-d --restart on-failure:x",
-                        "-d --restart on-failure:-1", "-d --restart always:1", "-d --restart nothing"):
-            with self.subTest(options):
-                self.fails(
-                    f"ocre create -n c {options} cli.wasm", "Failed to create container")
+        together = "'--restart' and '--rm' cannot be used together"
+        for options, message in (
+                ("--restart always", "'--restart' needs a detached container"),
+                ("-d --rm --restart always", together),
+                ("--rm --restart unless-stopped", together),
+                ("-d --restart on-failure --rm", together),
+                ("-d --restart on-failure:x", "Failed to create container"),
+                ("-d --restart on-failure:-1", "Failed to create container"),
+                ("-d --restart always:1", "Failed to create container"),
+                ("-d --restart nothing", "Failed to create container")):
+            for command in ("create", "run"):
+                with self.subTest(options, command=command):
+                    self.fails(
+                        f"ocre {command} -n c {options} cli.wasm", message)
+                    self.assertNotIn("c", self.containers())
+        # This is the same as without it
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm --restart no cli.wasm out hello"))
 
 
 class Logs(TestCase):

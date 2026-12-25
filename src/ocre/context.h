@@ -39,3 +39,9 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   int stdout_fd, int stderr_fd);
 
 struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id);
+
+/* Called by the thread of a detached container with automatic removal, after the container has ended. It removes the
+ * container, except if the context is being destroyed. The thread must end soon after this, and must not lock the
+ * context again.
+ */
+void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container);

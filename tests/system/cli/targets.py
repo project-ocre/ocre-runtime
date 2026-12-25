@@ -56,9 +56,6 @@ class Target:
     #: There are commands to start and stop all the containers together with the system
     has_service_commands = False
 
-    #: A detached container can be removed automatically
-    has_detached_removal = True
-
     #: Ctrl-C ends a command that waits for a container
     has_foreground_interrupt = True
 
@@ -500,7 +497,6 @@ class Zephyr(Target):
     has_start_at_boot = False
     has_supervisor = False
     has_users = False
-    has_detached_removal = False
     has_foreground_interrupt = False
     has_attach_end = False
     log_size = 4096
@@ -609,7 +605,6 @@ class Nuttx(Target):
     container_port = 2324
     has_start_at_boot = False
     has_supervisor = False
-    has_detached_removal = False
     has_attach_end = False
     has_users = False
     has_proxy = False

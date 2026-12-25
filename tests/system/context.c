@@ -7,6 +7,7 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -656,10 +657,8 @@ void test_ocre_context_auto_remove_detached(void)
 		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", "auto", true, true, &args,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 
-#ifdef OCRE_TEST_CONTAINER_HANDLES
-	/* The container is somewhere else, so the pointer is always valid */
-
 	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
@@ -671,10 +670,7 @@ void test_ocre_context_auto_remove_detached(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_UNKNOWN, ocre_container_get_status(container));
-#else
-	TEST_ASSERT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-#endif
+	ocre_container_release(container);
 }
 
 /* The policies are tested with the command line. This is about the runtime engine: it runs the same instance again. */
@@ -699,6 +695,104 @@ void test_ocre_context_restart(void)
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* As several shells do. They all use the same few containers, and look for them each time. */
+
+#define STRESS_THREADS 3
+#define STRESS_ROUNDS  20
+
+static void end_and_remove(const char *id, unsigned int random)
+{
+	struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+
+	if (!container || ocre_context_hold_container(context, container)) {
+		return;
+	}
+
+	if (random & 8) {
+		ocre_container_start(container);
+	}
+
+	if (random & 16) {
+		ocre_container_stop(container);
+	}
+
+	ocre_container_kill(container);
+	ocre_container_wait(container, NULL);
+	ocre_context_remove_container(context, container);
+	ocre_container_release(container);
+}
+
+static void *stress_thread(void *arg)
+{
+	unsigned int number = *(const unsigned int *)arg;
+	const struct ocre_container_args always = {.restart = "always"};
+
+	for (int i = 0; i < STRESS_ROUNDS; i++) {
+		struct ocre_container *list[4];
+
+		/* A simple generator of random numbers, because not all the systems have rand_r() */
+
+		number = number * 1103515245 + 12345;
+
+		const unsigned int random = number >> 16;
+		const char id[] = {'a' + random % 2, '\0'};
+		const bool auto_remove = random & 2;
+		const bool sleeps = random & 4;
+
+		struct ocre_container *container = ocre_context_create_container(
+			context, sleeps ? "sleep5_return0.wasm" : "return1.wasm", NULL, id, true, auto_remove,
+			auto_remove ? NULL : &always, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+		if (container && !ocre_context_hold_container(context, container)) {
+			ocre_container_start(container);
+			ocre_container_release(container);
+		}
+
+		int count = ocre_context_get_containers(context, list, 4);
+
+		for (int j = 0; j < count; j++) {
+			if (!ocre_context_hold_container(context, list[j])) {
+				if (strlen(ocre_container_get_id(list[j])) != 1) {
+					return NULL;
+				}
+
+				ocre_container_get_status(list[j]);
+				ocre_container_release(list[j]);
+			}
+		}
+
+		end_and_remove(id, random);
+	}
+
+	return arg;
+}
+
+void test_ocre_context_stress(void)
+{
+	void *results[STRESS_THREADS];
+	pthread_t threads[STRESS_THREADS];
+	unsigned int numbers[STRESS_THREADS];
+
+	for (int i = 0; i < STRESS_THREADS; i++) {
+		numbers[i] = i;
+		TEST_ASSERT_EQUAL_INT(0, pthread_create(&threads[i], NULL, stress_thread, &numbers[i]));
+	}
+
+	for (int i = 0; i < STRESS_THREADS; i++) {
+		TEST_ASSERT_EQUAL_INT(0, pthread_join(threads[i], &results[i]));
+		TEST_ASSERT_NOT_NULL(results[i]);
+	}
+
+	/* If somebody else started a container in the meantime, it is still there */
+
+	for (int i = 0; i < 100 && ocre_context_get_container_count(context); i++) {
+		end_and_remove("a", 0);
+		end_and_remove("b", 0);
+		usleep(10000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
 static void *wait_thread(void *arg)
@@ -795,5 +889,6 @@ int main(void)
 	RUN_TEST(test_ocre_context_auto_remove_detached);
 	RUN_TEST(test_ocre_context_auto_remove_while_waiting);
 	RUN_TEST(test_ocre_context_restart);
+	RUN_TEST(test_ocre_context_stress);
 	return UNITY_END();
 }

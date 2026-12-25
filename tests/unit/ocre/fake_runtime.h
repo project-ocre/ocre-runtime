@@ -10,6 +10,7 @@
 
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include <ocre/runtime/vtable.h>
@@ -42,13 +43,13 @@ struct fake_container {
 	int fds[3];
 
 	/* Number of calls */
-	int executed;
+	atomic_int executed;
 	int stopped;
 	int killed;
 	int paused;
 	int unpaused;
 	int unpaused_before_request; /**< Calls of unpause() before stop() or kill() */
-	int destroyed;
+	atomic_int destroyed;
 
 	/* What it is doing now */
 	bool executing;

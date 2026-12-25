@@ -48,7 +48,7 @@ target_include_directories(test_context PRIVATE
 ocre_add_unit_test(container
     SOURCES container.c
     LIBRARIES OcreTestLibrary
-    WRAP pthread_create pthread_join pthread_cond_wait
+    WRAP pthread_create pthread_join pthread_cond_wait pthread_mutex_unlock
 )
 
 # This one controls the time
