@@ -88,6 +88,13 @@ class Target:
     not_trusted = "certificate"
     wrong_name = "certificate"
 
+    #: Why a redirection is refused
+    too_many_redirections = "(10) redirects"
+    not_encrypted = "http"
+
+    #: It has enough memory for the URL of a redirection with any length
+    has_long_urls = True
+
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
 
@@ -466,8 +473,11 @@ class Zephyr(Target):
     has_redirection = False
     has_proxy = False
     has_date = False
-    not_trusted = "The certificate of the server is not trusted"
+    not_trusted = "is not trusted"
     wrong_name = "The certificate of the server is not for"
+    too_many_redirections = "Too many redirections. The maximum is 10"
+    not_encrypted = "The server redirects from https to http"
+    has_long_urls = False
     has_persistent_terminals = True
     keeps_containers = False
 
