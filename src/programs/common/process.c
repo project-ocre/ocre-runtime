@@ -124,7 +124,10 @@ static void *wait_for_signal(void *arg)
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGTERM);
 
-	while (!sigwait(&signals, &number)) {
+	/* Only once. When the system shuts down, it also sends the signal to this process, and not only the supervisor.
+	 */
+
+	if (!sigwait(&signals, &number)) {
 		/* It must not be cancelled while it has a lock */
 
 		pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);

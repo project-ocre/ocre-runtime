@@ -49,6 +49,7 @@ static int exit_status;	   /* Only valid if exited */
 static bool stopped;	   /* The user does not want it to be running anymore */
 static int64_t start_time; /* When the process was started */
 static int64_t restart_time = NEVER;
+static int64_t kill_time = NEVER; /* When to kill the container, because the supervisor has to end */
 static struct restart restart;
 static struct ocre_output *output;
 
@@ -392,6 +393,16 @@ static int32_t handle_kill(void)
 	return 0;
 }
 
+/* If the container has not started yet, the process receives the signal when it has */
+static int send_stop_signal(void)
+{
+	if (kill(pid, SIGTERM)) {
+		return -1;
+	}
+
+	return 0;
+}
+
 /* Ask the container to end. Who requests this has to kill it if it takes too long. */
 static int32_t handle_stop(void)
 {
@@ -408,13 +419,7 @@ static int32_t handle_stop(void)
 	stopped = true;
 	ocre_store_set_restart(&entry, false);
 
-	/* If the container has not started yet, the process receives the signal when it has */
-
-	if (kill(pid, SIGTERM)) {
-		return -1;
-	}
-
-	return 0;
+	return send_stop_signal();
 }
 
 /* The result is 1 if the container has an input */
@@ -515,15 +520,37 @@ static void handle_disconnected(const struct client *client)
 	}
 }
 
+/* The system or the daemon is stopping. The container can still finish its work, but not for as long as it wants. */
+static void end_container(void)
+{
+	/* It must not be blocked by somebody who does not read its output */
+
+	ocre_output_do_not_wait(output);
+
+	if (!pid) {
+		return;
+	}
+
+	if (kill_time == NEVER) {
+		kill_time = ocred_server_now() + OCRE_SUPERVISOR_STOP_TIMEOUT_MS;
+
+		/* If the user has already stopped it, it got the signal then */
+
+		if (!stopped) {
+			send_stop_signal();
+		}
+	}
+
+	if (ocred_server_now() >= kill_time) {
+		kill(pid, SIGKILL);
+	}
+}
+
 /* Returns true if there is still something to do */
 static bool step(void)
 {
 	if (terminated) {
-		ocre_output_do_not_wait(output);
-
-		if (pid) {
-			kill(pid, SIGKILL);
-		}
+		end_container();
 	}
 
 	if (pid && waitpid(pid, &wait_status, WNOHANG) == pid) {
@@ -597,7 +624,8 @@ static int run(int client)
 		struct pollfd pfds[1 + OCRE_OUTPUT_PFDS] = {{.fd = messages, .events = POLLIN}};
 
 		ocre_output_get_pfds(output, pfds + 1);
-		ocred_server_process(&server, pfds, 1 + OCRE_OUTPUT_PFDS, restart_time);
+		ocred_server_process(&server, pfds, 1 + OCRE_OUTPUT_PFDS,
+				     kill_time < restart_time ? kill_time : restart_time);
 	}
 
 	if (server.listener >= 0) {
