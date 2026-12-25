@@ -253,11 +253,11 @@ int ocre_container_wait(struct ocre_container *container, int *status);
  * @param follow Also write the new output, and only return when the container is not running, and is not going to start
  * again because of its restart policy
  * @param stdin_fd Only on Zephyr and NuttX: a file descriptor that does not block, to stop following if the user types
- * Ctrl-C. Negative if there is none.
+ * Ctrl-C, or if it fails with something else than EAGAIN. Negative if there is none.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  *
- * @return Zero on success, non-zero on failure
+ * @return Zero on success, also if nobody reads the files until the end, non-zero on failure
  */
 int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd);
 
@@ -277,14 +277,15 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
  * NuttX if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
  *
  * @param container A pointer to the container
- * @param stdin_fd The file descriptor to read the input from. On Zephyr and NuttX, it must not block, and is always
- * a terminal.
+ * @param stdin_fd The file descriptor to read the input from. On Zephyr and NuttX, it must not block. If it fails with
+ * something else than EAGAIN, the user is gone, which is the same as to leave.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is
- * NULL.
+ * NULL. On Zephyr and NuttX, it must be empty if the input is not a terminal. Then everything is sent to the container,
+ * without looking for any keys.
  *
- * @return Zero if the container stopped, 1 if the user left, negative on failure
+ * @return Zero if the container stopped, 1 if the user left or nobody reads the output anymore, negative on failure
  */
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys);

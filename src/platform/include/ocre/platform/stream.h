@@ -8,15 +8,21 @@
 #ifndef OCRE_PLATFORM_STREAM_H
 #define OCRE_PLATFORM_STREAM_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 /** What a file descriptor of ocre_platform_open_stream() does. The functions run in the thread that uses it. */
 struct ocre_platform_stream {
-	/** Has to take all the data */
-	void (*write)(void *arg, const void *data, size_t len);
+	/** Has to take all the data. Returns false if there is nobody to read it anymore. Then write() fails with
+	 * EPIPE. */
+	bool (*write)(void *arg, const void *data, size_t len);
 
-	/** Returns how many bytes it has read, without waiting. NULL if there is nothing to read from. */
-	size_t (*read)(void *arg, void *data, size_t size);
+	/**
+	 * Returns how many bytes it has read, without waiting. Negative if there will never be more, and read() fails
+	 * with this error. NULL if there is nothing to read from.
+	 */
+	ssize_t (*read)(void *arg, void *data, size_t size);
 
 	void *arg;
 };

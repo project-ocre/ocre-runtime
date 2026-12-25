@@ -44,6 +44,13 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 		keys = optarg;
 	}
 
+	if (keys && !*keys) {
+		/* For the library, this has another meaning */
+
+		ocre_shell_message(session, "The keys to leave cannot be empty\n");
+		return -1;
+	}
+
 	if (argc - optind != 1) {
 		ocre_shell_message(session, "'%s container attach' requires exactly one argument\n\n", session->name);
 		return usage(session);

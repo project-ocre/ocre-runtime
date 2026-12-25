@@ -25,9 +25,9 @@ static ssize_t stream_read(void *obj, void *buf, size_t size)
 		return -1;
 	}
 
-	size_t len = stream->read(stream->arg, buf, size);
-	if (!len) {
-		errno = EAGAIN;
+	ssize_t len = stream->read(stream->arg, buf, size);
+	if (len <= 0) {
+		errno = len ? -len : EAGAIN;
 		return -1;
 	}
 
@@ -38,7 +38,10 @@ static ssize_t stream_write(void *obj, const void *buf, size_t size)
 {
 	const struct ocre_platform_stream *stream = obj;
 
-	stream->write(stream->arg, buf, size);
+	if (!stream->write(stream->arg, buf, size)) {
+		errno = EPIPE;
+		return -1;
+	}
 
 	return size;
 }

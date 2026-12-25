@@ -89,8 +89,8 @@ struct container_thread_params {
 
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 
-/* Called from the threads of the container */
-static void log_output(void *arg, const void *data, size_t len)
+/* Called from the threads of the container. Returns false if who waits for the container does not read its output. */
+static bool log_output(void *arg, const void *data, size_t len)
 {
 	const struct logged_stream *stream = arg;
 	const struct ocre_container *container = stream->container;
@@ -105,12 +105,14 @@ static void log_output(void *arg, const void *data, size_t len)
 	while (!container->detached && len) {
 		ssize_t written = write(container->foreground[stream->number - 1], bytes, len);
 		if (written <= 0) {
-			break;
+			return written == 0 || errno != EPIPE;
 		}
 
 		bytes += written;
 		len -= written;
 	}
+
+	return true;
 }
 
 static int open_logged_stream(struct logged_stream *stream)
@@ -1067,10 +1069,23 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	return container->detached;
 }
 
+/* Nobody is there anymore to type something. Otherwise, it only means that nothing was typed. */
+static bool is_gone(ssize_t len)
+{
+	return len < 0 && errno != EAGAIN && errno != EINTR;
+}
+
+/* Nobody reads what we write anymore. For example, "head" only wants the first lines. This is not an error. */
+#define READER_IS_GONE (-2)
+
 static int write_all(int fd, const char *data, size_t len)
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
+		if (written < 0 && errno == EPIPE) {
+			return READER_IS_GONE;
+		}
+
 		if (written < 0) {
 			LOG_ERR("Failed to write the logs: errno=%d", errno);
 			return -1;
@@ -1099,8 +1114,9 @@ static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *posi
 			return 0;
 		}
 
-		if (write_all(stream == 1 ? stdout_fd : stderr_fd, data, len)) {
-			return -1;
+		int rc = write_all(stream == 1 ? stdout_fd : stderr_fd, data, len);
+		if (rc) {
+			return rc;
 		}
 	}
 
@@ -1180,7 +1196,7 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 		if (running) {
 			ssize_t len = stdin_fd >= 0 ? read(stdin_fd, keys, sizeof(keys)) : 0;
 
-			running = len <= 0 || !memchr(keys, CTRL_C, len);
+			running = len <= 0 ? !is_gone(len) : !memchr(keys, CTRL_C, len);
 		}
 
 		if (running && !ret) {
@@ -1190,7 +1206,7 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 
 	end_reading(container);
 
-	return ret < 0 ? -1 : 0;
+	return ret < 0 && ret != READER_IS_GONE ? -1 : 0;
 }
 
 /* Who is attached to a container */
@@ -1198,6 +1214,7 @@ struct attached {
 	struct ocre_container *container;
 	int stdin_fd;
 	int stdout_fd;
+	bool raw; /* The input is not a terminal, so there are no keys and no lines */
 	struct ocre_detach_keys keys;
 	struct ocre_line line;
 	size_t sent; /* How much of a complete line the container has already got */
@@ -1219,7 +1236,32 @@ static void send_line(struct attached *attached)
 	}
 }
 
-/* Returns true if the user wants to leave */
+/* Returns true if the user is gone */
+static bool read_raw(struct attached *attached)
+{
+	struct ocre_line *line = &attached->line;
+
+	/* Nothing can be lost, so do not read more than what the container takes */
+
+	if (attached->complete) {
+		return false;
+	}
+
+	ssize_t len = read(attached->stdin_fd, line->text, sizeof(line->text));
+	if (len <= 0) {
+		return is_gone(len);
+	}
+
+	if (attached->container->input >= 0) {
+		line->len = len;
+		attached->complete = true;
+		send_line(attached);
+	}
+
+	return false;
+}
+
+/* Returns true if the user wants to leave, or is gone */
 static bool read_keys(struct attached *attached)
 {
 	size_t len;
@@ -1228,7 +1270,7 @@ static bool read_keys(struct attached *attached)
 
 	ssize_t typed = read(attached->stdin_fd, keys, sizeof(keys));
 	if (typed <= 0) {
-		return false;
+		return is_gone(typed);
 	}
 
 	bool left = ocre_util_detach_keys_match(&attached->keys, keys, typed, input, &len);
@@ -1269,6 +1311,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		.container = container,
 		.stdin_fd = stdin_fd,
 		.stdout_fd = stdout_fd,
+		.raw = detach_keys && !*detach_keys,
 	};
 
 	if (!container) {
@@ -1276,7 +1319,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		return -1;
 	}
 
-	if (ocre_util_detach_keys_parse(&attached.keys, detach_keys)) {
+	if (!attached.raw && ocre_util_detach_keys_parse(&attached.keys, detach_keys)) {
 		LOG_ERR("Invalid keys '%s'", detach_keys);
 		return -1;
 	}
@@ -1301,8 +1344,8 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		int more = print_log(log, &position, running, stdout_fd, stderr_fd);
 
 		if (more < 0) {
-			ret = -1;
-		} else if (running && read_keys(&attached)) {
+			ret = more == READER_IS_GONE ? 1 : -1;
+		} else if (running && (attached.raw ? read_raw(&attached) : read_keys(&attached))) {
 			ret = 1;
 		} else if (running) {
 			if (attached.complete) {
