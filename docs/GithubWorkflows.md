@@ -22,6 +22,7 @@ flowchart LR
     main[main.yml] --> dl[devcontainer-linux.yml]
     main --> dz[devcontainer-zephyr.yml]
     main --> docs[docs.yml]
+    main --> packages[packages.yml]
     dl --> format[formatting-checks.yml]
     dl --> linux[linux.yml]
     dz --> workspace[zephyr-workspace.yml]
@@ -39,6 +40,7 @@ They are in `.github/workflows`:
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses) |
 | `docs.yml` | [Renders the documentation](RenderDocs.md) |
 | `linux.yml` | Four jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests, with and without the sanitizer. **Coverage:** the report of the coverage |
+| `packages.yml` | Builds the [packages for Linux](Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution |
 | `zephyr-workspace.yml` | Downloads Zephyr and its modules once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also tests the [command line](tests/SystemTests.md#command-line) of the `firmware` sample on both |
@@ -61,6 +63,7 @@ These artifacts are at the bottom of the page of the run:
 | Artifact | Content |
 |----------|---------|
 | `ocre-coverage` | [Coverage report](tests/CoverageReports.md), in HTML |
+| `ocre-packages-<format>-<architecture>` | The packages for Linux |
 | `ocre-docs` | The documentation as a website. Open `index.html` |
 | `ocre-zephyr-<board>-<sample>` | The firmware of each sample |
 | `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
@@ -69,7 +72,7 @@ These artifacts are at the bottom of the page of the run:
 
 ## Images of the Devcontainers
 
-All the workflows except `docs.yml` run inside the [Devcontainers](Devcontainers.md), so they have the same tools as you. The images are in the registry of GitHub:
+All the workflows except `docs.yml` and `packages.yml` run inside the [Devcontainers](Devcontainers.md), so they have the same tools as you. The images are in the registry of GitHub:
 
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-linux`, for x86-64 and Arm
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, only for x86-64

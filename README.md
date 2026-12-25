@@ -60,6 +60,8 @@ ocre images
 
 Next: [write your own container](docs/CreateAndRunCustomContainer.md), or read about [all the commands](docs/OcreCli.md).
 
+To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora.
+
 ## Try it on Zephyr
 
 This runs the firmware in the simulator of Zephyr, so you do not need a board. [Set up the tools](docs/GetStartedZephyr.md) first, and then, in the workspace:

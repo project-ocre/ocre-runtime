@@ -19,6 +19,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | System, Zephyr | `tests/system/zephyr` | The Ocre Library on `native_sim` and in QEMU | [System Tests](SystemTests.md#zephyr) |
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
+| Packages | `tests/packages` | The packages for the distributions of Linux | [Package tests](PackageTests.md) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../tests_hw/README.md) |
 
 Start with the quickest one that covers your change:
@@ -33,6 +34,7 @@ Start with the quickest one that covers your change:
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
+| `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |
 

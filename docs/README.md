@@ -28,7 +28,8 @@ On Linux, this is also for small systems where Docker needs too much memory or s
 
 ## I want to try Ocre
 
-- [Get started with Linux](GetStartedLinux.md)
+- [Install on Linux](Packages.md): packages for Debian, Ubuntu, Raspberry Pi OS and Fedora
+- [Get started with Linux](GetStartedLinux.md): build it yourself
 - [Get started with Zephyr](GetStartedZephyr.md)
 - [Devcontainers](Devcontainers.md): an environment with all the tools already installed
 - [Native build](NativeBuild.md): how to install the tools yourself
@@ -70,7 +71,7 @@ The programs for Linux:
 
 - [Contributing](../.github/CONTRIBUTING.md)
 - Build system: [Linux](BuildSystemLinux.md) and [Zephyr](BuildSystemZephyr.md)
-- Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [coverage](tests/CoverageReports.md) and [hardware](../tests_hw/README.md)
+- Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
 - [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md)
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
 - [Versioning](Versioning.md)

@@ -11,6 +11,8 @@ It is only available on Linux. The [daemon](daemon.md) runs the containers in th
 
 The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
+To install it, use the [`ocre-daemonless` package](../Packages.md), where the default working directory is `/var/lib/ocre`. This page describes a build from the source.
+
 ## Building and running
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
@@ -80,7 +82,7 @@ After the system has started, there is no program that could start the container
 - `ocre boot` starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
 - `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../OcreCli.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
 
-Run `ocre boot` once when the system starts, for example with a service of systemd. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
+Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md) has it. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
 
 ### Input and output of the containers
 
