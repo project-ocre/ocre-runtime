@@ -27,7 +27,7 @@
 
 #include "sha256.h"
 
-void ocre_shell_sha256_init(struct sha256_buff *buff)
+void ocre_util_sha256_init(struct sha256_buff *buff)
 {
 	buff->h[0] = 0x6a09e667;
 	buff->h[1] = 0xbb67ae85;
@@ -96,7 +96,7 @@ static void sha256_calc_chunk(struct sha256_buff *buff, const uint8_t *chunk)
 		buff->h[i] += tv[i];
 }
 
-void ocre_shell_sha256_update(struct sha256_buff *buff, const void *data, size_t size)
+void ocre_util_sha256_update(struct sha256_buff *buff, const void *data, size_t size)
 {
 	const uint8_t *ptr = (const uint8_t *)data;
 	buff->data_size += size;
@@ -122,7 +122,7 @@ void ocre_shell_sha256_update(struct sha256_buff *buff, const void *data, size_t
 	buff->chunk_size += size;
 }
 
-void ocre_shell_sha256_finalize(struct sha256_buff *buff)
+void ocre_util_sha256_finalize(struct sha256_buff *buff)
 {
 	buff->last_chunk[buff->chunk_size] = 0x80;
 	buff->chunk_size++;
@@ -145,7 +145,7 @@ void ocre_shell_sha256_finalize(struct sha256_buff *buff)
 	sha256_calc_chunk(buff, buff->last_chunk);
 }
 
-void ocre_shell_sha256_read(const struct sha256_buff *buff, uint8_t *hash)
+void ocre_util_sha256_read(const struct sha256_buff *buff, uint8_t *hash)
 {
 	uint32_t i;
 	for (i = 0; i < 8; i++) {
@@ -167,9 +167,9 @@ static void bin_to_hex(const void *data, uint32_t len, char *out)
 	}
 }
 
-void ocre_shell_sha256_read_hex(const struct sha256_buff *buff, char *hex)
+void ocre_util_sha256_read_hex(const struct sha256_buff *buff, char *hex)
 {
 	uint8_t hash[32];
-	ocre_shell_sha256_read(buff, hash);
+	ocre_util_sha256_read(buff, hash);
 	bin_to_hex(hash, 32, hex);
 }

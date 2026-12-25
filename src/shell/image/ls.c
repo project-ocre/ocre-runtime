@@ -15,8 +15,8 @@
 
 #include <ocre/ocre.h>
 
+#include "../../ocre/util/sha256_file.h"
 #include "../command.h"
-#include "sha256_file.h"
 
 static int usage(const struct ocre_shell_session *session)
 {
@@ -47,7 +47,7 @@ static int list_image(const struct ocre_shell_session *session, const char *name
 	if (S_ISREG(st.st_mode)) {
 		char hash[65] = {0}; /* hash[64] is null-byte */
 
-		ocre_shell_sha256_file(path, hash);
+		ocre_util_sha256_file(path, hash);
 
 		ocre_shell_print(session, "%s\t%ju\t%s\n", hash, (uintmax_t)st.st_size, name);
 	}

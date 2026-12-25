@@ -42,7 +42,7 @@ for file in $(find . -type f \( -name '*.c' -o -name '*.h' \) \
     ! -path './build/*' \
     ! -path './wasm-micro-runtime/*' \
     ! -path './ocre-sdk/*' \
-    ! -path './src/shell/sha256/*' \
+    ! -path './src/ocre/sha256/*' \
     ! -path './src/runtime/wamr-wasip1/ocre_api/utils/*' \
     | sort); do
 
