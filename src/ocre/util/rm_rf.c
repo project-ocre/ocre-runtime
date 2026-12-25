@@ -118,7 +118,10 @@ int ocre_util_rm_rf(const char *path)
 		struct dir_stack_node *current = stack;
 
 		if (current->is_removal_phase) {
-			/* This directory has been processed, now remove it */
+			/* This directory has been processed, now remove it. NuttX refuses this while it is open. */
+
+			closedir(current->dir);
+			current->dir = NULL;
 
 			if (rmdir(current->path) == -1) {
 				result = -1;

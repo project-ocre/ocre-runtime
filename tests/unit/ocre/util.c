@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -150,6 +151,26 @@ static void test_string_array_lookup(void)
 
 /* Recursive removal */
 
+static int removed_while_open;
+
+int __real_rmdir(const char *path);
+
+/* On Linux, this also works if the directory is open. Other systems refuse it. */
+int __wrap_rmdir(const char *path)
+{
+	struct stat st, opened;
+
+	/* More than the test ever opens */
+
+	for (int fd = 0; fd < 256 && !stat(path, &st); fd++) {
+		if (!fstat(fd, &opened) && opened.st_dev == st.st_dev && opened.st_ino == st.st_ino) {
+			removed_while_open++;
+		}
+	}
+
+	return __real_rmdir(path);
+}
+
 static void create_tree(void)
 {
 	tmp_mkdir("tree");
@@ -169,7 +190,9 @@ static void test_rm_rf_tree(void)
 	tmp_write("tree2", "x", 1);
 
 	int fds = count_open_fds();
+	removed_while_open = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, removed_while_open);
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
