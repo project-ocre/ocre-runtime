@@ -65,6 +65,19 @@ git submodule update --init --recursive
 
 And then you can proceed to building one of the sample applications below.
 
+### Changes in Zephyr
+
+`west.yml` does not use the release 4.5.1 of Zephyr directly, but the branch [`ocre-v4.5.1`](https://github.com/project-ocre/zephyr/tree/ocre-v4.5.1) of our copy. It is this release with two pull requests for the [Pico Plus 2 W](boards/zephyr/pico_plus2.md):
+
+| Pull request | For | State |
+|--------------|-----|-------|
+| [130558](https://github.com/zephyrproject-rtos/zephyr/pull/130558) | The external RAM | In Zephyr after 4.5.1 |
+| [130575](https://github.com/zephyrproject-rtos/zephyr/pull/130575) | The board | Not in Zephyr yet |
+
+If you use Ocre in [your own workspace](CustomZephyrApplication.md), you only need this for the Pico Plus 2 W. Use the same branch, or a version of Zephyr that has both. Without them, Zephyr says that it does not find the board.
+
+When there is a release with both, `west.yml` goes back to it.
+
 ### Ocre Zephyr Module
 
 Ocre is provided as a Zephyr module. This makes it easy to integrate with existing Zephyr projects.
@@ -138,4 +151,4 @@ The `fstab.overlay` file is included by appending to the list `EXTRA_DTC_OVERLAY
 
 With `CONFIG_OCRE_MERGE_HEX=y`, the build generates a `merged.hex` file, which includes the Zephyr application and the storage partition. It can be flashed if the flash programmer runner supports it.
 
-This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a`, but not for `pico_plus2`. It uses the storage partition variables described above, which are usually detected automatically.
+This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a`, but not for `pico_plus2/rp2350b/m33_0/w`. It uses the storage partition variables described above, which are usually detected automatically.
