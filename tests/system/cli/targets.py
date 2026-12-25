@@ -55,6 +55,9 @@ class Target:
     #: It can download images. Otherwise, cli.wasm is already there.
     has_network = True
 
+    #: A container can be ended while it waits for a client in accept()
+    can_interrupt_accept = True
+
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
 
@@ -71,8 +74,11 @@ class Target:
     #: The system has users, with permissions for each directory
     has_users = True
 
-    #: Where the containers find the web server of the test
+    #: Where the containers find the servers of the test
     server = "127.0.0.1"
+
+    #: Where the test finds the servers in the containers
+    address = "127.0.0.1"
 
     def start(self):
         """Start it, with no images and no containers"""
@@ -95,6 +101,12 @@ class Target:
     def make_directory(self, terminal, name):
         """Create a new directory for the mounts. Returns its absolute path."""
         raise NotImplementedError
+
+    def choose_port(self):
+        """Returns a port for a server in a container"""
+        with socket.socket() as s:
+            s.bind(("", 0))
+            return s.getsockname()[1]
 
     def reopen_terminal(self, terminal):
         """Close it without warning, and open a new one"""
@@ -296,6 +308,8 @@ class Zephyr(Target):
     has_detached_removal = False
     log_size = 4096
     has_redirection = False
+    # The runtime engine does not support this yet on Zephyr
+    can_interrupt_accept = False
     has_persistent_terminals = True
     keeps_containers = False
 
@@ -313,7 +327,6 @@ class Zephyr(Target):
 
 
 class Firmware(Zephyr):
-    address = "127.0.0.1"
     port = 2323
 
     def __init__(self, build_dir):
@@ -322,6 +335,7 @@ class Firmware(Zephyr):
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
             qemu = "CONFIG_NET_QEMU_USER=y\n" in f
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
+        self.is_qemu = qemu
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
         # The flash of QEMU is only in its memory
@@ -333,6 +347,10 @@ class Firmware(Zephyr):
 
     def stop(self):
         self.console.close()
+
+    def choose_port(self):
+        # QEMU only forwards this one. Check qemu.conf.
+        return 2324 if self.is_qemu else super().choose_port()
 
     def crash(self, first, second):
         second.close()
