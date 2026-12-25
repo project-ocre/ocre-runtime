@@ -10,6 +10,9 @@
  *
  * Each command has its own thread, because it can take as long as a container runs. The main thread waits for new
  * commands, and for the users who type Ctrl-C or are gone.
+ *
+ * Do not call the library while the mutex below is locked. The library has its own locks, and waits with them for the
+ * threads that read the logs. These threads need the mutex to look for Ctrl-C.
  */
 
 #include <errno.h>
@@ -63,8 +66,10 @@ struct command {
 	bool gone;	  /* Nobody waits for the command anymore */
 
 	struct getopt_s options;
-	bool reading;		/* The command looks for Ctrl-C by itself */
-	const char *foreground; /* The ID of the container that it waits for. Ctrl-C kills it. */
+	bool reading; /* The command looks for Ctrl-C by itself */
+
+	struct ocre_container *foreground; /* The container that it waits for. Ctrl-C kills it. */
+	bool killing;			   /* The main thread uses it now, so it must stay valid */
 };
 
 /* The input of a container that is not detached. While it runs, it is the one of the command that has started it. The
@@ -73,12 +78,15 @@ struct command {
 struct input {
 	char *id;
 	int fd;
+	bool checking; /* Only the thread that has set this can remove it */
 	struct input *next;
+	struct input *next_checked;
 };
 
 /* These keep their values after the program ends, so they are initialized each time that it starts */
 static struct command commands[CONFIG_OCRE_MAX_COMMANDS];
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t killed = PTHREAD_COND_INITIALIZER;
 static struct input *inputs;
 static struct ocre_context *context;
 static volatile sig_atomic_t stopping;
@@ -147,18 +155,43 @@ static void set_input(int input_fd, int fd)
 /* Close the inputs of the containers that were removed */
 static void clean_inputs(void)
 {
+	struct input *checked = NULL;
+	struct input *removed = NULL;
 	struct input *input, *tmp;
 
 	pthread_mutex_lock(&mutex);
 
-	LL_FOREACH_SAFE(inputs, input, tmp)
+	LL_FOREACH(inputs, input)
+	{
+		if (!input->checking) {
+			input->checking = true;
+			LL_PREPEND2(checked, input, next_checked);
+		}
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	LL_FOREACH_SAFE2(checked, input, tmp, next_checked)
 	{
 		if (!ocre_context_get_container_by_id(context, input->id)) {
-			LL_DELETE(inputs, input);
-			close(input->fd);
-			free(input->id);
-			free(input);
+			LL_DELETE2(checked, input, next_checked);
+			LL_PREPEND2(removed, input, next_checked);
 		}
+	}
+
+	pthread_mutex_lock(&mutex);
+
+	LL_FOREACH2(checked, input, next_checked)
+	{
+		input->checking = false;
+	}
+
+	LL_FOREACH_SAFE2(removed, input, tmp, next_checked)
+	{
+		LL_DELETE(inputs, input);
+		close(input->fd);
+		free(input->id);
+		free(input);
 	}
 
 	pthread_mutex_unlock(&mutex);
@@ -174,7 +207,10 @@ static int get_input(const char *id)
 	LL_FOREACH(inputs, input)
 	{
 		if (!strcmp(input->id, id)) {
+			/* This is the newest one. An older container with the same ID could still have one too. */
+
 			fd = input->fd;
+			break;
 		}
 	}
 
@@ -275,32 +311,31 @@ int ocred_container_start(struct ocre_container *container)
 		return ocre_container_start(container);
 	}
 
-	/* The container can already be removed when this returns, or even before that */
+	/* The shell holds the container until the command ends */
 
-	char *id = strdup(ocre_container_get_id(container));
-	if (!id) {
-		return -1;
-	}
-
-	const int input_fd = get_input(id);
+	const int input_fd = get_input(ocre_container_get_id(container));
 
 	set_input(input_fd, command->fds[STDIN_FILENO]);
 
 	pthread_mutex_lock(&mutex);
-	command->foreground = id;
+	command->foreground = container;
 	pthread_mutex_unlock(&mutex);
 
 	const int rc = ocre_container_start(container);
 
 	pthread_mutex_lock(&mutex);
+
 	command->foreground = NULL;
+
+	while (command->killing) {
+		pthread_cond_wait(&killed, &mutex);
+	}
+
 	pthread_mutex_unlock(&mutex);
 
 	/* The user has to get it back, also if the container is still there */
 
 	set_input(input_fd, -1);
-
-	free(id);
 
 	return rc;
 }
@@ -671,32 +706,40 @@ static void receive_interrupt(struct command *command)
 	}
 }
 
-/* Returns true if this has to be tried again later */
+/* If the user does not want to wait anymore. Returns true if this has to be tried again later. */
 static bool kill_foreground(struct command *command)
 {
-	if (!command->foreground || !(command->interrupted || command->gone)) {
+	struct ocre_container *container = NULL;
+
+	pthread_mutex_lock(&mutex);
+
+	if (command->interrupted || command->gone) {
+		container = command->foreground;
+		command->killing = container != NULL;
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	if (!container) {
 		return false;
 	}
 
-	struct ocre_container *container = ocre_context_get_container_by_id(context, command->foreground);
+	/* If this fails, it could be about to start */
 
-	/* With --rm, the thread of the command removes it at any moment */
+	const bool again = ocre_container_kill(container);
 
-	if (container && !ocre_context_hold_container(context, container)) {
-		const int rc = ocre_container_kill(container);
+	pthread_mutex_lock(&mutex);
 
-		ocre_container_release(container);
+	command->killing = false;
 
-		/* It could be about to start */
-
-		if (rc) {
-			return true;
-		}
+	if (!again) {
+		command->foreground = NULL;
 	}
 
-	command->foreground = NULL;
+	pthread_cond_broadcast(&killed);
+	pthread_mutex_unlock(&mutex);
 
-	return false;
+	return again;
 }
 
 /* Wait until something happens, and take care of it */
@@ -720,13 +763,15 @@ static void process(int listener, int timeout_ms)
 		pfds[count++] = (struct pollfd){
 			.fd = active && command->is_terminal && !command->reading ? command->fds[STDIN_FILENO] : -1,
 		};
-
-		if (kill_foreground(command) && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
-			timeout_ms = RETRY_INTERVAL_MS;
-		}
 	}
 
 	pthread_mutex_unlock(&mutex);
+
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		if (kill_foreground(&commands[i]) && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
+			timeout_ms = RETRY_INTERVAL_MS;
+		}
+	}
 
 	if (poll(pfds, count, timeout_ms) < 0) {
 		return;
