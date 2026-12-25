@@ -30,7 +30,7 @@ import unittest
 
 import certificates
 import targets
-from documented import Page
+from documented import Drivers, Page
 from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1592,6 +1592,11 @@ class Devices(TestCase):
         self.assertEqual("1\n1\n", self.ok("ocre run --rm -D /dev/tick=timer,once=300 cli.wasm "
                                            "read /dev/tick read /dev/tick"))
         self.assertGreater(time.monotonic() - start, 0.6)
+        # Only the first time is short
+        self.ok(
+            "ocre run -d -n c -D /dev/tick=timer,every=3600s,after=300 cli.wasm read /dev/tick")
+        self.wait_for_log("c", "1\n")
+        self.ok("ocre kill c")
 
     def test_null(self):
         options = "-D /dev/null=null -D /empty=null"
@@ -1671,17 +1676,17 @@ class Devices(TestCase):
     def test_pause(self):
         # It writes how many times the timer has expired since the last time. This is 1 if it is fast enough.
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,every=200 cli.wasm read /dev/tick")
-        first.wait(1)
+            "ocre run -d -n c -D /dev/tick=timer,every=100 cli.wasm read /dev/tick")
+        first.wait(0.5)
         for _ in range(2):
             self.ok("ocre pause c")
             self.assertStatus("PAUSED", "c")
             first.wait(0.3)
             before = self.ok("ocre logs c")
-            first.wait(2)
+            first.wait(1)
             self.assertEqual(before, self.ok("ocre logs c"))
             self.ok("ocre unpause c")
-            first.wait(1)
+            first.wait(0.5)
             after = self.ok("ocre logs c")
             self.assertTrue(after.startswith(before), after)
             # The file is still open, and nothing was lost. The read that waited can have got one of them already.
@@ -1691,9 +1696,9 @@ class Devices(TestCase):
 
     def test_kill_while_paused(self):
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,every=200 cli.wasm read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,every=100 cli.wasm read /dev/tick")
         for _ in range(2):
-            first.wait(1)
+            first.wait(0.5)
             self.ok("ocre pause c")
             first.wait(0.3)
             before = self.ok("ocre logs c")
@@ -1714,6 +1719,8 @@ class Documentation(TestCase):
         super().setUp()
         if not target.has_wasi_sdk:
             self.skipTest("This needs the WASI SDK")
+        if not target.examples:
+            self.skipTest("This target cannot run them")
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.examples = examples.Examples()
@@ -2281,7 +2288,7 @@ class Attach(TestCase):
         self.fails("ocre attach c", "is not running")
 
 
-# What docs/OcreCli.md documents, but not every target has, with the attribute of the target that tells it
+# What docs/OcreCli.md and docs/vfs document, but not every target has, with the attribute of the target that tells it
 NOT_EVERYWHERE = {
     "has_socket_option": ["ocre -H SOCKET_PATH"],
     "has_workdir_option": ["ocre -w WORKDIR"],
@@ -2294,23 +2301,24 @@ NOT_EVERYWHERE = {
 def compare_with_documentation():
     """Compare what the tests used with what is documented. Returns the differences, as text for the user."""
     page = Page((ROOT / "docs/OcreCli.md").read_text(encoding="utf-8"))
-    documented = page.names()
+    drivers = Drivers(ROOT / "docs/vfs")
+    documented = page.names() | drivers.names
     used = page.parse(f"ocre {target.options}")
     for command, success in Terminal.finished:
         if success:
-            used |= page.parse(command)
+            used |= page.parse(command) | drivers.parse(command)
     not_everywhere = {name for names in NOT_EVERYWHERE.values()
                       for name in names}
     missing = {name for attribute, names in NOT_EVERYWHERE.items()
                if not getattr(target, attribute) for name in names}
     differences = (
         (documented - used - missing,
-         "docs/OcreCli.md documents this, but no test used it with success. Add a case to test_cli.py. If this target "
+         "The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target "
          "does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:"),
         (used - documented,
-         "The tests used this with success, but docs/OcreCli.md does not document it:"),
+         "The tests used this with success, but it is not in the documentation:"),
         (not_everywhere - documented,
-         "NOT_EVERYWHERE has this, but docs/OcreCli.md does not document it:"),
+         "NOT_EVERYWHERE has this, but it is not in the documentation:"),
     )
     return "\n".join("\n  ".join([text, *sorted(names)]) for names, text in differences if names)
 

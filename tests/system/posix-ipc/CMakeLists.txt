@@ -90,7 +90,9 @@ target_sources(test_ocred PRIVATE
 # The command line, with the same test as the firmware for Zephyr
 add_custom_command(
     OUTPUT test_cli.testpass
+    # It has many cases, and most of them have to wait for something. So it needs more time than the other tests.
     COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_cli.%m.profraw
+        OCRE_TEST_TIMEOUT=600
         sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli ocre
         python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemon $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred>
     DEPENDS
