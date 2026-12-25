@@ -106,8 +106,8 @@ Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpaus
 1. `ocre_initialize()` calls `init()` once for each runtime engine. If one fails, it calls `deinit()` for the ones before it, and fails. It does not call `deinit()` for the one that failed, so `init()` must clean up after itself.
 2. `ocre_context_create_container()` calls `create()`. If it fails, no other function is called for this container.
 3. `ocre_container_start()` creates a thread, which calls `thread_execute()`. While it runs, the API can call `kill()`, `stop()`, `pause()` and `unpause()`.
-4. After `thread_execute()` returns, the container can be started again. Then `thread_execute()` is called again with the same pointer, in a new thread. There are never two at the same time for one container.
-5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after its thread has ended. The end of the context does the same for all its containers. If one is running, it is killed first.
+4. After `thread_execute()` returns, the container can be started again, by the application or because of its restart policy. Then `thread_execute()` is called again with the same pointer, in a new thread. Only a container that starts again because of its restart policy uses the same thread if there is no memory for a new one. There are never two at the same time for one container.
+5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after its thread has ended. A container that removes itself calls it too, from another thread, or from its own one if there is no memory for another one. The end of the context does the same for all its containers. If one is running, it is killed first.
 6. `ocre_deinitialize()` destroys the contexts, and then calls `deinit()`. After this, the application can call `ocre_initialize()` again.
 
 ## Threads
@@ -216,12 +216,9 @@ Do not return a plain number. For example, 3 or -1 would mean that the container
 
 `kill()` only asks for the end, and returns. `thread_execute()` must notice it and return soon, whatever the container is doing: a loop, a sleep, or waiting for input. Ocre does not stop the thread by force. **If a container cannot be killed, `ocre_destroy_context()` and `ocre_deinitialize()` never return.**
 
-Ocre only calls `kill()` while the container is running, but this is a little longer than `thread_execute()`:
+Ocre only calls `kill()` after the semaphore was posted, and while the container is running. But the container can also have just ended, and Ocre has not noticed it yet.
 
-- **Before the semaphore is posted**, or even before `thread_execute()` starts. `ocre_container_start()` waits, but another thread can already kill the container.
-- **After the container ended**, until Ocre notices it.
-
-The simplest solution is in the sample: a variable, protected by a mutex, tells if the container is running. If it is not, `kill()` does nothing and returns an error, and so does `ocre_container_kill()`. Do not return 0 in this case. `kill()` cannot know if the container is about to start or has just ended, so the request would be lost, or would kill it the next time that it starts.
+The simplest solution is in the sample: a variable, protected by a mutex, tells if the container is running. If it is not, `kill()` does nothing and returns an error, and so does `ocre_container_kill()`. Do not remember the request, because it would kill the container the next time that it starts. If the container has a restart policy, `ocre_container_kill()` then waits for up to 1 second. It succeeds if the container has ended, because it does not start again.
 
 ### Stop
 
@@ -229,7 +226,7 @@ The simplest solution is in the sample: a variable, protected by a mutex, tells 
 
 If the container then ends by itself, the exit status is the one that it gives, as for any other end.
 
-`stop()` can be called at the same moments as `kill()`: also just before the container is ready, or just after it ended.
+`stop()` can be called at the same moments as `kill()`, so also just after the container ended.
 
 ### Pause
 
@@ -237,4 +234,4 @@ After `pause()` returns 0, the status of the container is paused. After `unpause
 
 A paused container can be killed and stopped. Ocre calls `kill()` or `stop()` first, and then `unpause()`, so that the container ends and does nothing else before. It has possibly ended when `unpause()` is called. This is not an error, so return 0. If `unpause()` fails, `ocre_container_kill()` and `ocre_container_stop()` also fail, the container stays paused, and its context cannot be destroyed.
 
-`pause()` can also be called just before the container is ready, or just after it ended. `thread_execute()` does not return because of a pause. It can return while the container is paused, and the container then ends as usual.
+`pause()` can also be called just after the container ended. `thread_execute()` does not return because of a pause. It can return while the container is paused, and the container then ends as usual.

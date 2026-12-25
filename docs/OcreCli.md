@@ -86,14 +86,17 @@ Options:
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
   --restart POLICY         Starts the container again when it exits: no (default),
-                           on-failure[:MAX_RETRIES], always or unless-stopped
+                           on-failure[:MAX_RETRIES], always or unless-stopped.
+                           Needs '-d', and cannot be used with '--rm'
 ```
 
 Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr and NuttX, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
 
-With `--restart`, the container starts again by itself after it exits. This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr and NuttX, the container is not created. It needs `-d`, and cannot be used with `--rm`.
+With `--restart`, the container starts again by itself after it exits. It needs `-d`.
+
+**`--restart` and `--rm` cannot be used together**, because a container cannot be removed and start again when it exits. The command fails, and no container is created. This is the same with the daemon, the daemonless program and the firmware. Only `--restart no`, which is the default, can be used with `--rm`.
 
 | Policy | The container starts again |
 |--------|----------------------------|
@@ -112,6 +115,8 @@ Note: Mount destinations must be absolute paths and cannot be '/'. Source paths 
 On Linux, the user that runs the container must be allowed to read the source, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. With the daemon of the package, this user is [`ocre`](Packages.md#mount-a-directory). On Zephyr, there are no users.
 
 #### Start at boot
+
+This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr, there are no containers after a restart of the device.
 
 The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:
 
@@ -146,12 +151,13 @@ Options:
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
   --restart POLICY         Starts the container again when it exits: no (default),
-                           on-failure[:MAX_RETRIES], always or unless-stopped
+                           on-failure[:MAX_RETRIES], always or unless-stopped.
+                           Needs '-d', and cannot be used with '--rm'
 ```
 
 Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr and NuttX, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
 
 Check [`container create`](#container-create) for the policies of `--restart`.
 
@@ -209,7 +215,7 @@ Usage: `ocre container unpause CONTAINER`
 
 ### `container wait`
 
-Waits for a container to exit.
+Waits for a container to exit. This also ends if the container is going to start again because of its `--restart` policy.
 
 Usage: `ocre container wait CONTAINER`
 

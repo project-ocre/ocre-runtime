@@ -89,10 +89,14 @@ or
 .BR networking .
 .TP
 .B \-\-rm
-Remove the container when it ends.
+Remove the container when it ends. This cannot be used together with
+.BR \-\-restart .
 .TP
 .BI \-\-restart " POLICY"
-When the container starts again by itself.
+When the container starts again by itself. This needs
+.BR \-d ,
+and cannot be used together with
+.BR \-\-rm .
 .B no
 is the default.
 .BR on\-failure [: \fIMAX_RETRIES\fR]
