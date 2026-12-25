@@ -1297,6 +1297,37 @@ class NuttxDaemon(TestCase):
         self.assertEqual({}, self.containers())
 
     @needs("has_two_terminals")
+    def test_ctrl_c_while_the_context_is_in_use(self):
+        self.ok("mkfifo /dev/unread")
+        self.addCleanup(first.run, "rm /dev/unread")
+        for other in (None, "ocre create -n other cli.wasm"):
+            with self.subTest(other):
+                self.ok("ocre run -d -n c cli.wasm repeat 3000 wait")
+                # The log does not fit in the pipe, and the container does not read it. In "a | b", Ctrl-C could be for a.
+                first.start_command(
+                    "ocre run -n foreground cli.wasm out hello wait < /dev/unread")
+                second.run("ocre logs -f c > /dev/unread &")
+                first.expect("hello\n")
+                second.wait(1)
+                self.ok("ocre kill c", second)
+                self.ok("ocre wait c", second)
+                # It waits for "ocre logs", and until then no other command can use the containers
+                second.run("ocre rm c &")
+                second.wait(0.5)
+                if other:
+                    second.run(f"{other} &")
+                    second.wait(0.5)
+                first.type(CTRL_C)
+                self.assertFalse(first.finish_command()[1])
+                # This was the end of the pipe
+                self.assertEqual("137\n", self.ok("ocre wait foreground"))
+                second.wait(0.5)
+                second.synchronize()
+                expected = ["foreground", "other"] if other else ["foreground"]
+                self.assertEqual(expected, sorted(self.containers()))
+                self.ok("ocre rm foreground")
+
+    @needs("has_two_terminals")
     def test_commands_when_it_stops(self):
         self.ok("ocre run -d -n c cli.wasm tick")
         second.start_command("ocre logs -f c")
