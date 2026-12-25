@@ -52,6 +52,8 @@ Then build the [firmware](../../samples/firmware.md) sample, with the images tha
 west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
 ```
 
+To download images with [https](../../samples/firmware.md#downloads-with-https), also add the certificates that you trust, with `OCRE_HTTPS_CA_FILES`.
+
 The `mini` and `demo` samples do not use Wi-Fi, so they do not need its libraries.
 
 ## Flash
@@ -123,6 +125,20 @@ If Wi-Fi is lost during `ocre pull`, the command fails immediately, and nothing 
 
 To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#telnet).
 
+### Download from GitHub
+
+GitHub only has [https](../../samples/firmware.md#downloads-with-https). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+
+```sh
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem"
+```
+
+After you flash it and connect to the network:
+
+```
+ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+```
+
 ### Save the password
 
 The password is not saved, so connect again after each reset. Zephyr can save it, with these options:
@@ -145,6 +161,12 @@ ocre:~$ wifi cred auto_connect
 ```
 
 The password is in the flash without encryption. Everybody with the board can read it.
+
+## Random numbers
+
+The random numbers come from the hardware. Espressif [only guarantees](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) that nobody can predict them while Wi-Fi or Bluetooth is running, because the noise of the radio is their main source. For the downloads with https, this is always so, because they use Wi-Fi, and each connection reads new random numbers from the hardware.
+
+Without the radio, there is only a second source: an oscillator inside of the chip, which is not synchronized with the processor. Zephyr leaves it on. So if your own application creates keys, do it while Wi-Fi is running.
 
 ## Storage
 
