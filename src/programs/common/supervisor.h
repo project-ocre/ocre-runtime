@@ -22,6 +22,9 @@
  * is in this directory, so it does not matter who starts it.
  */
 
+/** How long a container can take to end after the supervisor gets SIGTERM or SIGINT. Then it is killed. */
+#define OCRE_SUPERVISOR_STOP_TIMEOUT_MS 10000
+
 /**
  * @brief Start the supervisor of a container
  *

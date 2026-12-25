@@ -25,6 +25,7 @@
 #include <ocre/ipc/transport.h>
 
 #include "../../common/local.h"
+#include "../../common/supervisor.h"
 
 #include "helper.h"
 #include "log_file.h"
@@ -38,7 +39,7 @@
 
 #define ACCEPT_RETRY_MS	    100
 #define KILL_RETRY_MS	    50
-#define SHUTDOWN_TIMEOUT_MS 5000
+#define SHUTDOWN_TIMEOUT_MS (OCRE_SUPERVISOR_STOP_TIMEOUT_MS + 5000)
 #define HELPERS_TIMEOUT_MS  1000
 
 static bool verbose;

@@ -150,7 +150,7 @@ Options:
 
 - `-t SECONDS`: How long to wait before the container is killed. The default is 10 seconds.
 
-The container gets the signal `SIGTERM`. A program can have a [handler](WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
+The container gets `SIGTERM`, which is emulated, so this works on all the platforms. A program can have a [handler](WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
 
 This returns when the container has ended. As with `container kill`, it does not start again because of its `--restart` policy.
 

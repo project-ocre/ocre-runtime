@@ -57,14 +57,22 @@ While the container runs, its supervisor listens on a control socket, `container
 
 `ocre kill` and `ocre stop` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. `ocre stop` sends `SIGTERM` to the process, which gives it to the container.
 
-A signal acts on the supervisor instead:
-
-- `SIGTERM`, for example when the system shuts down, kills the container, saves its exit status and exits. So does `SIGINT`.
-- `SIGKILL` ends the process immediately, so nothing can be saved. The container is shown as stopped, as if it was killed (`ocre wait` prints 137), and can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system restarts.
-
 The working directory cannot be in use by a daemon at the same time. But the daemon can be started later in the same directory, even if there are containers running: from then on, it controls them.
 
 If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies.
+
+### Signals of the operating system
+
+Use the commands of `ocre` to control a container. But other programs can also send signals to the processes, and the system does this when it shuts down:
+
+| Process | Signal | What happens |
+| ------- | ------ | ------------ |
+| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../OcreCli.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits, and does not start the container again. |
+| Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as stopped, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
+| Container | `SIGTERM` | The container gets the emulated `SIGTERM`, but there is no time limit, and its restart policy can start it again. |
+| Container | `SIGKILL` | The container ends immediately. Its supervisor saves this, and its restart policy can start it again. |
+
+If both processes get `SIGTERM`, as when the system shuts down, the container only gets it once.
 
 ### Restart policy
 

@@ -14,9 +14,13 @@ import argparse
 import functools
 import hashlib
 import http.server
+import os
 import pathlib
 import re
+import signal
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -24,7 +28,8 @@ import unittest
 import targets
 from terminal import Ended
 
-APPS = pathlib.Path(__file__).parent.parent / "apps"
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+APPS = ROOT / "tests/system/apps"
 
 CTRL_C = "\x03"
 CTRL_X = "\x18"
@@ -615,10 +620,10 @@ class Containers(TestCase):
 
 
 class Stop(TestCase):
-    def wait_until_ready(self):
+    def wait_until_ready(self, name="c"):
         """Wait until the program has written this. Then the handler is there."""
         for _ in range(100):
-            if "ready\n" in self.ok("ocre logs c"):
+            if "ready\n" in self.ok(f"ocre logs {name}"):
                 return
             first.wait(0.1)
         self.fail("The program is not ready")
@@ -647,6 +652,36 @@ class Stop(TestCase):
         # The next time, it is not stopped
         self.ok("ocre start c")
         self.assertStatus("RUNNING", "c")
+
+    @needs("has_network")
+    def test_documentation(self):
+        # The program and the command are the ones of the documentation. They use the signals of the C library.
+        if not os.path.exists("/opt/wasi-sdk") and "CI" not in os.environ:
+            self.skipTest("This needs the WASI SDK")
+        text = (ROOT / "docs/WritingContainers.md").read_text(encoding="utf-8")
+        section = text.split("\n## Stop\n")[1].split("\n## ")[0]
+        program = section.split("```c\n")[1].split("```")[0]
+        command = section.split("```sh\n")[1].split("```")[0]
+        handler = "signal(SIGTERM, handle_signal);"
+        self.assertIn(handler, program)
+        for source, status, end in ((program, "0\n", "the end\n"),
+                                    (program.replace(handler, ""), "143\n",
+                                     "Program received termination signal: Terminated\n")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                with open(os.path.join(directory, "stop.c"), "w", encoding="utf-8") as f:
+                    f.write(source)
+                subprocess.run(command, shell=True, check=True, cwd=directory)
+                with open(os.path.join(directory, "stop.wasm"), "rb") as f:
+                    images["stop.wasm"] = f.read()
+                self.ok(f"ocre pull {server.url('stop.wasm')}")
+                self.ok("ocre run -d -n c stop.wasm")
+                first.wait(2)
+                self.ok("ocre stop c")
+                self.assertEqual(status, self.ok("ocre wait c"))
+                output = self.ok("ocre logs c")
+                self.assertEqual(end, output.replace("working\n", ""))
+                self.ok("ocre rm c")
+                self.ok("ocre image rm stop.wasm")
 
     @needs("has_network")
     @needs("has_preemption")
@@ -686,6 +721,69 @@ class Stop(TestCase):
         count = self.ok("ocre logs c").count("again")
         first.wait(2)
         self.assertEqual(count, self.ok("ocre logs c").count("again"))
+
+    def check_signal(self, get_processes):
+        """The system sends SIGTERM to processes. This is not the same as "ocre stop", but the containers do not see it."""
+        self.ok("ocre run -d -n clean cli.wasm "
+                "on-stop continue out ready wait out goodbye exit 3")
+        self.ok("ocre run -d -n restarts --restart always cli.wasm "
+                "on-stop continue out ready wait out goodbye exit 4")
+        self.ok(
+            "ocre run -d -n slow cli.wasm on-stop ignore out ready wait")
+        self.ok("ocre run -d -n default cli.wasm out ready wait")
+        for name in ("clean", "restarts", "slow", "default"):
+            self.wait_until_ready(name)
+        start = time.monotonic()
+        target.send_signal(signal.SIGTERM, get_processes())
+        for name, status in (("clean", "3\n"), ("restarts", "4\n"), ("default", "143\n")):
+            self.assertEqual(status, self.ok(f"ocre wait {name}"))
+        self.assertLess(time.monotonic() - start, 5)
+        # The handler runs only once, although the process of the container can also get the signal
+        for name in ("clean", "restarts"):
+            self.assertEqual("ready\nstopping\ngoodbye\n",
+                             self.ok(f"ocre logs {name}"))
+        # Nobody asks for this, so there is a time limit
+        self.assertEqual("137\n", self.ok("ocre wait slow"))
+        self.assertGreater(time.monotonic() - start, 9)
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual({"STOPPED"}, {
+            status for status, _ in self.containers().values()})
+
+    @needs("has_supervisor")
+    def test_signal_to_supervisor(self):
+        def supervisors():
+            processes = target.supervisors()
+            self.assertEqual(4, len(processes))
+            return processes
+        self.check_signal(supervisors)
+
+    @needs("has_supervisor")
+    def test_signal_to_process(self):
+        # The supervisor does not know who wanted this, so the restart policy counts
+        for policy, runs in (("no", 1), ("always", 2)):
+            with self.subTest(policy):
+                self.ok(f"ocre run -d -n c --restart {policy} cli.wasm "
+                        "on-stop continue out ready wait exit 3")
+                self.wait_until_ready()
+                target.send_signal(
+                    signal.SIGTERM, target.processes().keys() - target.daemons() - target.supervisors())
+                for _ in range(50):
+                    if self.ok("ocre logs c").count("ready\n") == runs:
+                        break
+                    first.wait(0.1)
+                if policy == "no":
+                    self.assertEqual("3\n", self.ok("ocre wait c"))
+                else:
+                    self.assertStatus("RUNNING", "c")
+                self.assertEqual("ready\nstopping\n" + "ready\n" * (runs - 1),
+                                 self.ok("ocre logs c"))
+                first.run("ocre kill c")
+                self.ok("ocre rm c")
+
+    @needs("has_supervisor")
+    def test_signal_to_all(self):
+        # As when the system shuts down, but the daemon continues, to be able to see the result
+        self.check_signal(lambda: target.processes().keys() - target.daemons())
 
     @needs("has_detached_removal")
     def test_automatic_removal(self):

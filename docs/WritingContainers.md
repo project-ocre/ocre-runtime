@@ -161,7 +161,7 @@ On Zephyr, growing the memory needs a new block for the new size while the old o
 
 ## Stop
 
-`ocre stop` sends the signal `SIGTERM` to a container. If your program has something to finish, such as writing a file, install a handler:
+`ocre stop` asks a container to end. For the program, this is the signal `SIGTERM`. If it has something to finish, such as writing a file, install a handler:
 
 ```c
 #include <signal.h>
@@ -190,18 +190,26 @@ int main(void)
 }
 ```
 
-WASI has no signals, so this needs three options for the compiler. They add the function `signal()` of the C library, and allow Ocre to call the handler:
+This needs three options for the compiler:
 
 ```sh
 /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal -Wl,--export=raise -o stop.wasm stop.c
 ```
 
-This is how it works:
+This is not a signal of the operating system. WASI has no signals, so the C library emulates them inside the container:
+
+1. Ocre interrupts the main thread of the container.
+2. This thread calls `raise(SIGTERM)`, a function of the C library. Ocre can only do this because of the option `--export=raise`.
+3. The C library calls the handler. The two other options add this part of it.
+
+So it is the same on Linux and on Zephyr, which does not need to have signals. These are the rules:
 
 - The handler runs at the end of a call to the system, such as `read()`, `write()` or `sleep()`. A program that only calculates never gets the signal, and is killed after 10 seconds.
 - If the program is waiting in `read()`, `poll()` or `accept()`, the call fails with `EINTR`. `sleep()` returns after at most one second.
 - Only the main thread gets the signal. If it waits for another thread, for example in `pthread_join()`, it does not get it until this ends.
-- Without a handler, or without these options, the container ends immediately.
+- Without a handler, or without these options, the container ends immediately. With the options, the C library also writes `Program received termination signal: Terminated`.
+
+On Linux, the container also gets `SIGTERM` when the system shuts down, or when the daemon is stopped. Check [Signals of the operating system](programs/daemonless.md#signals-of-the-operating-system).
 
 ## Limits
 
@@ -250,6 +258,6 @@ What is not supported fails, usually with `ENOSYS`.
 
 A program that returns one of the last three values cannot be distinguished from these cases. The messages of Ocre say what happened.
 
-There are no signals in WASI: a container that is killed cannot clean up. Write important data with `fsync()` as soon as possible.
+A container that is killed, and not [stopped](#stop), cannot clean up. Write important data with `fsync()` as soon as possible.
 
 Writing to address 0 is not an error in WebAssembly. A `NULL` pointer can silently corrupt the memory of the container, but not the one of the host. Test the program natively too, with the sanitizers of the compiler.

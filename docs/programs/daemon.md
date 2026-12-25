@@ -50,7 +50,7 @@ The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentati
 
 The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
-To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This kills all the running containers.
+To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This also stops all the running containers, as [`ocre stop`](../OcreCli.md#container-stop) does. So it can take 10 seconds, if a container does not end by itself.
 
 ## How it works
 
@@ -68,8 +68,9 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 | ------------ | --------------------------- |
 | The process of a container crashes | Only this one ends. `ocre ps` shows it as stopped. |
 | The daemon crashes | They keep running. The next daemon controls them. |
-| The daemon is stopped with `SIGTERM` or Ctrl-C | They are killed, and do not start again |
-| The system restarts | They are shown as stopped, and can be started again |
+| The daemon is stopped with `SIGTERM` or Ctrl-C | They are stopped, and killed after 10 seconds. They do not start again |
+| The system shuts down | The same |
+| The system loses its power | They end immediately, are shown as stopped, and can be started again |
 
 A container with a [restart policy](daemonless.md#restart-policy) also starts again if the daemon has crashed, because its supervisor does this.
 

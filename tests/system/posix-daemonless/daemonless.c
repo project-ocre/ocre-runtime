@@ -782,7 +782,7 @@ void test_detached_survives_interrupt(void)
 			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id")));
 }
 
-/* For example, when the system shuts down. It must not be the same as if the process was killed. */
+/* For example, when the system shuts down. The container is asked to end, and not killed. */
 void test_terminate_supervisor(void)
 {
 	char status[16];
@@ -795,7 +795,7 @@ void test_terminate_supervisor(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
 	read_file(WORKDIR "/containers/id/status", status, sizeof(status));
-	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), atoi(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), atoi(status));
 	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/id/ctl", &st));
 }
 

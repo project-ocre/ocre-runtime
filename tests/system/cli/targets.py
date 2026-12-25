@@ -32,6 +32,9 @@ class Target:
     #: A container that never waits does not stop everything else
     has_preemption = True
 
+    #: Each container has a supervisor, which gets the signals of the system
+    has_supervisor = True
+
     #: A detached container can be removed automatically
     has_detached_removal = True
 
@@ -106,16 +109,42 @@ class Linux(Target):
         os.makedirs(path, exist_ok=True)
         return path
 
+    def processes(self):
+        """All the ones of Ocre, with their parents"""
+        parents = {}
+        # They have the path in their arguments, also the supervisors and the containers
+        for path in glob.glob("/proc/[0-9]*/cmdline"):
+            try:
+                with open(path, "rb") as f:
+                    if self.directory.encode() not in f.read():
+                        continue
+                with open(path.replace("cmdline", "status"), encoding="utf-8") as f:
+                    parents[int(path.split("/")[2])] = int(
+                        f.read().split("\nPPid:")[1].split()[0])
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+        return parents
+
+    def daemons(self):
+        """The processes that are not for only one container"""
+        return set()
+
+    def supervisors(self):
+        """The parents of the processes that run the containers, so of the ones without children"""
+        parents = self.processes()
+        return {parent for process, parent in parents.items()
+                if parent in parents and process not in parents.values()} - self.daemons()
+
+    def send_signal(self, number, processes):
+        for process in processes:
+            try:
+                os.kill(process, number)
+            except ProcessLookupError:
+                pass
+
     def crash(self, first, second):
-        # All the processes have the path in their arguments, also the supervisors and the containers
         for _ in range(3):
-            for path in glob.glob("/proc/[0-9]*/cmdline"):
-                try:
-                    with open(path, "rb") as f:
-                        if self.directory.encode() in f.read():
-                            os.kill(int(path.split("/")[2]), signal.SIGKILL)
-                except (FileNotFoundError, ProcessLookupError):
-                    pass
+            self.send_signal(signal.SIGKILL, self.processes())
         first.synchronize()
         second.synchronize()
         return first, second
@@ -151,6 +180,9 @@ class Daemon(Linux):
         self.start_daemon(os.path.join(self.directory, "ocre.sock"))
         return first, second
 
+    def daemons(self):
+        return {self.process.pid}
+
     def start_daemon(self, path):
         self.process = subprocess.Popen(
             [self.ocred, "-w", self.workdir, "-H", path,
@@ -177,6 +209,7 @@ class Daemon(Linux):
 class Zephyr(Target):
     mode = "firmware"
     has_restart = False
+    has_supervisor = False
     has_detached_removal = False
     log_size = 4096
     has_redirection = False
