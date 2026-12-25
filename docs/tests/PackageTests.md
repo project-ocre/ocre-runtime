@@ -62,6 +62,7 @@ It uses the image in the way that the documentation says:
 - A container that is a web server, on a port that is published.
 - `ocre pull` with `https`, with a certificate that is trusted and with one that is not.
 - Another user, a file system that is read-only, and an image that adds other files to this one.
-- The [end-to-end tests](SystemTests.md#end-to-end-tests) of the command line, inside of the image. This is the only one that uses the C library of Alpine Linux, which is musl.
 
 It also needs `openssl`. The names of all the containers, volumes and images that it creates start with `ocre-img-test`, and it removes them at the end.
+
+The [end-to-end tests of the command line](SystemTests.md#with-the-oci-image) also use the image.

@@ -352,17 +352,6 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(0, terminal.process.wait(20))
         self.assertEqual({"c": "RUNNING"}, self.statuses())
 
-    def test_command_line(self):
-        """The same test as for the other programs, with the libraries and the user of the image"""
-        test = "python3 -B /ocre/tests/system/cli/test_cli.py daemon /usr/bin/ocre /usr/bin/ocred"
-        command = "apk add --no-cache python3 && exec su -s /bin/sh ocre -c"
-        result = docker("run", "--rm", "--name", self.name, "--user", "root", "-v", f"{ROOT}:/ocre:ro,z",
-                        image, "sh", "-c", f"{command} '{test}'", check=False)
-        self.assertEqual(0, result.returncode, result.stdout)
-        # Docker and Podman can mix the order of the two output streams
-        summary = re.search("^[0-9]+ Tests .*$", result.stdout, re.MULTILINE)
-        print(summary.group(0), end=" ", flush=True)
-
 
 def main():
     global image, directory, url

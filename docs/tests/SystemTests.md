@@ -112,6 +112,7 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | Target | Terminals |
 |--------|-----------|
 | Daemon and daemonless, on Linux | Two pseudo-terminals |
+| Daemon in the [OCI image](../OciImage.md), with the `ocre` of the host | Two pseudo-terminals |
 | `firmware` sample, on `native_sim` and in QEMU | The console, and telnet |
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
 
@@ -129,6 +130,19 @@ It is one of the system tests of the [daemon](#daemon-and-client) and of [daemon
 
 ```sh
 python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Attach Logs.test_follow
+```
+
+### With the OCI image
+
+The daemon runs in the OCI image, and `ocre` on the computer, as described in [Use it from the host](../OciImage.md#use-it-from-the-host). The test takes the command that starts it from that page. This is the only target that uses the C library of Alpine Linux, which is musl.
+
+It needs Linux, and Docker or Podman. Set `CONTAINER_ENGINE` to choose one:
+
+```sh
+packages/oci/build.sh ocre:test
+cmake -S . -B build/client
+cmake --build build/client --target ocre_cli
+tests/system/cli/test_cli.py oci build/client/src/programs/daemon/ocre ocre:test
 ```
 
 ### On native_sim and in QEMU
