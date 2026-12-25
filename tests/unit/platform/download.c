@@ -30,6 +30,8 @@
 static char data[3 * 1024 * 1024 + 7];
 
 static int port;
+static int https_port;
+static pid_t https_server;
 
 void setUp(void)
 {
@@ -45,6 +47,13 @@ void setUp(void)
 
 void tearDown(void)
 {
+	if (https_server > 0) {
+		kill(https_server, SIGKILL);
+		waitpid(https_server, NULL, 0);
+		https_server = 0;
+	}
+
+	unsetenv("SSL_CERT_FILE");
 	fail_alloc_stop();
 	http_server_stop();
 	tmp_dir_remove();
@@ -259,6 +268,104 @@ static void test_download_interrupted(void)
 	assert_nothing_left();
 }
 
+#if !__has_feature(thread_sanitizer)
+static void run(const char *command)
+{
+	char text[1024];
+
+	snprintf(text, sizeof(text), "cd '%s' && %s > openssl.txt 2>&1", tmp_dir, command);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, system(text), command);
+}
+
+/* A web server with a certificate for 127.0.0.1. It sends the files of the temporary directory as they are, so they
+ * also have the headers of the response.
+ */
+static void https_server_start(void)
+{
+	int fds[2];
+	char line[256];
+
+	run("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout server.key -out server.pem"
+	    " -days 2 -subj /CN=test -addext subjectAltName=IP:127.0.0.1");
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+	https_server = fork();
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, https_server);
+
+	if (!https_server) {
+		dup2(fds[1], STDOUT_FILENO);
+		dup2(open("/dev/null", O_RDWR), STDERR_FILENO);
+		close(fds[0]);
+		close(fds[1]);
+
+		if (!chdir(tmp_dir)) {
+			execlp("openssl", "openssl", "s_server", "-accept", "127.0.0.1:0", "-key", "server.key",
+			       "-cert", "server.pem", "-HTTP", NULL);
+		}
+
+		_exit(1);
+	}
+
+	close(fds[1]);
+
+	FILE *output = fdopen(fds[0], "r");
+	TEST_ASSERT_NOT_NULL(output);
+
+	https_port = 0;
+	while (!https_port && fgets(line, sizeof(line), output)) {
+		sscanf(line, "ACCEPT 127.0.0.1:%d", &https_port);
+	}
+
+	fclose(output);
+	TEST_ASSERT_NOT_EQUAL_INT(0, https_port);
+}
+
+static int download_https(const char *path)
+{
+	char url[256];
+
+	snprintf(url, sizeof(url), "https://127.0.0.1:%d%s", https_port, path);
+	capture_start();
+	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO);
+	capture_stop();
+
+	return result;
+}
+
+static void test_download_https(void)
+{
+	static char response[sizeof(data) + 256];
+
+	int len = sprintf(response, "HTTP/1.0 200 OK\r\nContent-Length: %zu\r\n\r\n", sizeof(data));
+	memcpy(response + len, data, sizeof(data));
+	tmp_write("file", response, len + sizeof(data));
+
+	https_server_start();
+
+	/* The system does not trust this certificate */
+
+	unsetenv("SSL_CERT_FILE");
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/file"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "certificate"), captured_stderr);
+	assert_nothing_left();
+
+	/* This is the same as not to have it */
+
+	setenv("SSL_CERT_FILE", "", 1);
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/file"));
+	assert_nothing_left();
+
+	setenv("SSL_CERT_FILE", tmp_path("missing.pem"), 1);
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/file"));
+	assert_nothing_left();
+
+	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/file"), captured_stderr);
+	assert_downloaded();
+}
+
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -276,6 +383,7 @@ int main(void)
 	/* The thread sanitizer does not support a new process in a program with threads */
 
 	RUN_TEST(test_download_interrupted);
+	RUN_TEST(test_download_https);
 #endif
 	return UNITY_END();
 }

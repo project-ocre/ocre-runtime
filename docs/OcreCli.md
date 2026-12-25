@@ -321,6 +321,12 @@ Downloads an image from the specified URL. If no name is provided, the image nam
 
 In Linux, http and https URLs are supported. It uses the certificates of the system, and the proxy from the usual environment variables, such as `https_proxy`. With the [daemon](programs/daemon.md), it is the daemon that downloads the image, so these are its environment variables. In Zephyr, only http URLs are supported. If NAME is not provided, it will be extracted from the URL path if possible.
 
+On Linux, set the `SSL_CERT_FILE` environment variable to trust other certificates, for example if your company has its own certificate authority. It is the path of a file in the PEM format, as for the `curl` program:
+
+```sh
+SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull https://images.example.com/hello-world.wasm
+```
+
 ### `image rm`
 
 Removes an image from local storage.
