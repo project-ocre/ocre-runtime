@@ -7,8 +7,6 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/index.html) is a small board of Espressif with the **ESP32-S3** microcontroller and Wi-Fi. More information can be found in the [NuttX documentation](https://nuttx.apache.org/docs/latest/platforms/xtensa/esp32s3/boards/esp32s3-devkit/index.html). Ocre also supports it [with Zephyr](../zephyr/esp32s3_devkitc.md).
 
-**This firmware was built, but not tested on the board yet.**
-
 | Feature | In Ocre |
 |---------|---------|
 | Two Xtensa LX7 cores | One is used |
@@ -27,7 +25,7 @@ This board is sold with different modules. The name of the module is on its meta
 | ESP32-S3-WROOM-2-N32R8V | None. This is the default |
 | ESP32-S3-WROOM-1-N16R8 | `-c src/samples/firmware/nuttx/boards/esp32s3-devkit-n16r8.conf` |
 
-The others have less flash or less external RAM than what this configuration needs.
+All of this was tested with the first one. The second one was only built. The others have less flash or less external RAM than what this configuration needs.
 
 ## Build
 
@@ -68,6 +66,8 @@ nsh> ocre run hello-world.wasm
 
 It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi). The chip only supports 2.4 GHz.
 
+While it connects, the console can show many lines with `heap_caps_free: ... routing to free()`. They come from the libraries of Espressif, and are harmless.
+
 ## Test
 
 To check that everything works on your board, run the [end-to-end tests](../../tests/SystemTests.md#on-a-real-board).
@@ -75,4 +75,5 @@ To check that everything works on your board, run the [end-to-end tests](../../t
 ## Limitations
 
 - Containers with [AOT](../../WritingContainers.md#aot-images) images were not tested on this board.
+- When the chip starts, it writes `SHA-256 comparison failed` and `Attempting to boot anyway`. This is normal for a firmware of NuttX without a bootloader.
 - The secure boot and the flash encryption of the ESP32-S3 are not used.
