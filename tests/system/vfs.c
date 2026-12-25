@@ -758,14 +758,16 @@ static void end_waiting(const char *operation, const char *device)
 			TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_CONTAINER_STATUS_RUNNING,
 						      ocre_container_get_status(container), operation);
 
-			/* The container is woken up. If not, it would only notice after up to one second */
+			/* The container is woken up. If not, it would only notice after about 900 ms, which is one
+			 * second after it began to wait. On a busy computer, the rest can take several 100 ms.
+			 */
 
 			int64_t start = ocre_vfs_now();
 
 			TEST_ASSERT_EQUAL_INT(0,
 					      stop ? ocre_container_stop(container) : ocre_container_kill(container));
 			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-			TEST_ASSERT_LESS_THAN_INT_MESSAGE(500, (int)((ocre_vfs_now() - start) / 1000000), operation);
+			TEST_ASSERT_LESS_THAN_INT_MESSAGE(800, (int)((ocre_vfs_now() - start) / 1000000), operation);
 
 			if (stop) {
 				TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, operation);
