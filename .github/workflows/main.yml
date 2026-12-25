@@ -60,6 +60,10 @@ jobs:
     with:
       devcontainer-tag: ${{ needs.linux-devcontainer.outputs.devcontainer-tag }}
 
+  packages:
+    name: Packages
+    uses: ./.github/workflows/packages.yml
+
   zephyr-workspace:
     name: Zephyr workspace
     needs:
