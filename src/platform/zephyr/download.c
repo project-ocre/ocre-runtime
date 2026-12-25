@@ -29,6 +29,9 @@
 
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
+/* For the complete answer */
+#define TIMEOUT_MS			   (60 * MSEC_PER_SEC)
+
 /* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
  * The name of an image cannot begin with a dot.
  */
@@ -213,8 +216,6 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 	struct http_request req;
 
-	int32_t timeout = 3 * MSEC_PER_SEC;
-
 	memset(&req, 0, sizeof(req));
 
 	req.method = HTTP_GET;
@@ -227,7 +228,7 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 	struct download download = {.fd = fd, .messages = messages};
 
-	st = http_client_req(sock, &req, timeout, &download);
+	st = http_client_req(sock, &req, TIMEOUT_MS, &download);
 	if (st < 0) {
 		message(messages, "HTTP Client error %d\n", st);
 		goto finish;

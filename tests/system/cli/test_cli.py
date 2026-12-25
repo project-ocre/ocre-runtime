@@ -18,6 +18,7 @@ import pathlib
 import re
 import sys
 import threading
+import time
 import unittest
 
 import targets
@@ -74,6 +75,18 @@ class ImageServer:
                     self.wfile.write(images["data.wasm"][:50000])
                     self.wfile.flush()
                     stop.wait()
+                    return
+                if name == "steady.wasm":
+                    # It takes some seconds, but there is always something new
+                    data = images["cli.wasm"]
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    step = len(data) // 8 + 1
+                    for i in range(0, len(data), step):
+                        self.wfile.write(data[i:i + step])
+                        self.wfile.flush()
+                        time.sleep(0.7)
                     return
                 if name == "chunked.wasm":
                     # The length is not known in advance
@@ -358,6 +371,12 @@ class Images(TestCase):
         self.ok(f"ocre pull {server.url('chunked.wasm')}")
         self.assertImage("chunked.wasm", images["cli.wasm"])
         self.ok("ocre image rm chunked.wasm")
+
+    @needs("has_network")
+    def test_pull_slowly(self):
+        self.ok(f"ocre pull {server.url('steady.wasm')}", timeout=60)
+        self.assertImage("steady.wasm", images["cli.wasm"])
+        self.ok("ocre image rm steady.wasm")
 
     @needs("has_network")
     def test_pull_fails(self):
