@@ -1,0 +1,61 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The OCI image of Ocre. Use build.sh to build it, and check docs/OciImage.md.
+
+FROM docker.io/library/alpine:3.25 AS build
+
+RUN apk add --no-cache build-base cmake curl-dev git linux-headers
+
+COPY . /source
+
+# The repository is not in the build context. The archive with the source code of a release already has the file.
+ARG COMMIT_ID
+RUN if [ -n "$COMMIT_ID" ]; then \
+        echo "#define GIT_COMMIT_ID \"$COMMIT_ID\"" > /source/src/common/commit_id.h; \
+    elif [ ! -e /source/src/common/commit_id.h ]; then \
+        echo "Use packages/oci/build.sh, or --build-arg COMMIT_ID=..." >&2; \
+        exit 1; \
+    fi
+
+RUN cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON && \
+    cmake --build /build --parallel "$(nproc)" --target ocred ocre_cli && \
+    DESTDIR=/install cmake --install /build --component daemon --strip
+
+FROM docker.io/library/alpine:3.25
+
+# The base image is not built again for each security update of its packages
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates libcurl && \
+    adduser -D -H -h /var/lib/ocre -u 1000 ocre && \
+    install -d -o ocre -g ocre -m 0700 /var/lib/ocre && \
+    install -d -o ocre -g ocre /var/lib/ocre/images && \
+    install -d -m 1777 /run/ocre
+
+COPY --from=build /install/usr/bin/ /usr/bin/
+COPY --from=build /install/usr/share/doc/ /usr/share/doc/
+
+# Who starts a container can mount any directory with the permissions of the daemon, so do not use root
+USER ocre
+
+VOLUME /var/lib/ocre
+
+# It collects the processes that end, so the option --init is not necessary
+CMD ["ocred"]
+
+# At the end, because they are different for each commit
+ARG VERSION
+ARG COMMIT_ID
+ARG CREATED
+LABEL org.opencontainers.image.title="Ocre" \
+      org.opencontainers.image.description="WebAssembly containers for small devices" \
+      org.opencontainers.image.vendor="Project Ocre" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.url="https://github.com/project-ocre/ocre-runtime" \
+      org.opencontainers.image.source="https://github.com/project-ocre/ocre-runtime" \
+      org.opencontainers.image.documentation="https://github.com/project-ocre/ocre-runtime/blob/main/docs/OciImage.md" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$COMMIT_ID" \
+      org.opencontainers.image.created="$CREATED"
