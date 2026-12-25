@@ -32,11 +32,14 @@ int ocre_shell_cmd_container_unpause(const struct ocre_shell_session *session, i
 			return -1;
 		}
 
-		int rc = ocre_container_unpause(container);
+		if (ocre_container_unpause(container)) {
+			ocre_shell_message(session, "Failed to unpause container '%s'\n", argv[1]);
+			return -1;
+		}
 
 		ocre_shell_print(session, "%s\n", argv[1]);
 
-		return rc;
+		return 0;
 	} else {
 		ocre_shell_message(session, "'%s container unpause' requires exactly one argument\n\n", session->name);
 		return usage(session);
