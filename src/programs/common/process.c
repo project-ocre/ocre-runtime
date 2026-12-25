@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -94,9 +95,9 @@ static void close_others(const int *keep, int count)
 		}
 	}
 
-	if (close_range(last + 1, ~0U, 0)) {
-		/* The kernel is too old for this */
+	/* Not all the C libraries have a function for this. If it fails, the kernel is too old. */
 
+	if (syscall(SYS_close_range, last + 1, ~0U, 0)) {
 		for (int fd = last + 1; fd < sysconf(_SC_OPEN_MAX); fd++) {
 			close(fd);
 		}
