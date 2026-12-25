@@ -1,0 +1,49 @@
+readlink() failed with ENOSYS for everything in a file system that has no
+symbolic links, such as littlefs or FAT. POSIX wants EINVAL for a file that is
+not a symbolic link, and ENOENT if it does not exist. Without this, a container
+cannot open files there, because the runtime engine first checks if they are
+symbolic links.
+
+https://github.com/apache/nuttx/pull/24192
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/fs/vfs/fs_readlink.c b/fs/vfs/fs_readlink.c
+index 87c72d6b..c6b16460 100644
+--- a/fs/vfs/fs_readlink.c
++++ b/fs/vfs/fs_readlink.c
+@@ -27,6 +27,7 @@
+ #include <nuttx/config.h>
+ 
+ #include <sys/param.h>
++#include <sys/stat.h>
+ #include <sys/types.h>
+ #include <stdbool.h>
+ #include <string.h>
+@@ -114,7 +115,25 @@ ssize_t readlink(FAR const char *path, FAR char *buf, size_t bufsize)
+         }
+       else
+         {
+-          ret = -ENOSYS;
++          /* This file system has no symbolic links.  So if the path exists,
++           * it names "a file that is not a symbolic link", and POSIX wants
++           * EINVAL for this.  If it does not exist, the error is ENOENT.
++           */
++
++          struct stat st;
++
++          ret = -EINVAL;
++
++          if (node->u.i_mops && node->u.i_mops->stat)
++            {
++              int err = node->u.i_mops->stat(node, desc.relpath, &st);
++
++              if (err < 0)
++                {
++                  ret = err;
++                }
++            }
++
+           goto errout_with_inode;
+         }
+     }
