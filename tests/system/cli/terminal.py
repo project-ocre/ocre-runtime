@@ -5,6 +5,7 @@
 
 """Terminals where the test types commands, like a person."""
 
+import contextlib
 import fcntl
 import os
 import pty
@@ -83,6 +84,10 @@ class Terminal:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             self.raw += self.read(max(deadline - time.monotonic(), 0))
+
+    def paused(self):
+        """Until the end of this context, nobody reads what is typed. Then all of it arrives at once."""
+        return contextlib.nullcontext()
 
     def start_command(self, command):
         self.command = command
@@ -193,6 +198,15 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
         # It can still have to build something
         self.expect(self.prompt, 120)
         self.setup()
+
+    @contextlib.contextmanager
+    def paused(self):
+        # This also happens by itself if the computer is busy
+        os.killpg(self.process.pid, signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            os.killpg(self.process.pid, signal.SIGCONT)
 
 
 class SerialTerminal(ZephyrShell, Terminal):

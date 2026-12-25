@@ -220,6 +220,7 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
+| A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |
 
 For more details, set `CONFIG_OCRE_LOG_LEVEL_DBG=y` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.
