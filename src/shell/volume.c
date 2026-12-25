@@ -5,54 +5,37 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <dirent.h>
-#include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include <ocre/ocre.h>
-
-#include "../ocre/volume.h"
 
 #include "command.h"
 #include "volume.h"
 
-/* Get the path of a volume, or of the directory with all of them if name is NULL. It should be freed by the caller. */
-static char *get_path(const struct ocre_shell_session *session, const char *name)
+struct listing {
+	const struct ocre_shell_session *session;
+	bool has_header;
+};
+
+static void print_header(struct listing *listing)
 {
-	const char *working_directory = ocre_context_get_working_directory(session->context);
-	if (!working_directory) {
-		ocre_shell_message(session, "Failed to get the working directory\n");
-		return NULL;
+	if (!listing->has_header) {
+		ocre_shell_print(listing->session, "NAME\n");
+		listing->has_header = true;
 	}
-
-	size_t size = strlen(working_directory) + strlen("/" OCRE_VOLUMES_DIR "/") + (name ? strlen(name) : 0) + 1;
-
-	char *path = malloc(size);
-	if (!path) {
-		ocre_shell_message(session, "Failed to allocate memory for volume path\n");
-		return NULL;
-	}
-
-	snprintf(path, size, "%s/" OCRE_VOLUMES_DIR "%s%s", working_directory, name ? "/" : "", name ? name : "");
-
-	return path;
 }
 
-static bool is_directory(const char *path)
+static void print_volume(void *arg, const char *name)
 {
-	struct stat st;
+	struct listing *listing = arg;
 
-	return !stat(path, &st) && S_ISDIR(st.st_mode);
+	print_header(listing);
+	ocre_shell_print(listing->session, "%s\n", name);
 }
 
 static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	int ret = 0;
-	const struct dirent *entry;
-
 	if (argc != 1) {
 		ocre_shell_message(session, "'%s volume ls' does not take arguments\n\n", session->name);
 		ocre_shell_message(session, "Usage: %s volume ls\n", session->name);
@@ -60,53 +43,32 @@ static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, cha
 		return -1;
 	}
 
-	char *path = get_path(session, NULL);
-	if (!path) {
+	struct listing listing = {.session = session};
+
+	if (ocre_context_get_volumes(session->context, print_volume, &listing)) {
+		ocre_shell_message(session, "Failed to list volumes\n");
 		return -1;
 	}
 
-	/* It is only created with the first volume */
+	print_header(&listing);
 
-	DIR *d = opendir(path);
-	if (!d && errno != ENOENT) {
-		ocre_shell_message(session, "Failed to open directory '%s'\n", path);
-		free(path);
-		return -1;
-	}
+	return 0;
+}
 
-	free(path);
+struct search {
+	const char *name;
+	bool found;
+};
 
-	ocre_shell_print(session, "NAME\n");
+static void compare_volume(void *arg, const char *name)
+{
+	struct search *search = arg;
 
-	while (d && (entry = readdir(d))) {
-		if (!ocre_is_valid_name(entry->d_name)) {
-			continue;
-		}
-
-		path = get_path(session, entry->d_name);
-		if (!path) {
-			ret = -1;
-			break;
-		}
-
-		if (is_directory(path)) {
-			ocre_shell_print(session, "%s\n", entry->d_name);
-		}
-
-		free(path);
-	}
-
-	if (d) {
-		closedir(d);
-	}
-
-	return ret;
+	search->found = search->found || !strcmp(search->name, name);
 }
 
 static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	int ret = -1;
-
 	if (argc != 2) {
 		ocre_shell_message(session, "'%s volume rm' requires exactly one argument\n\n", session->name);
 		ocre_shell_message(session, "Usage: %s volume rm VOLUME\n", session->name);
@@ -123,28 +85,27 @@ static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, cha
 		return -1;
 	}
 
-	char *path = get_path(session, argv[1]);
-	if (!path) {
+	struct search search = {.name = argv[1]};
+
+	if (ocre_context_get_volumes(session->context, compare_volume, &search)) {
+		ocre_shell_message(session, "Failed to list volumes\n");
 		return -1;
 	}
 
-	if (!is_directory(path)) {
+	if (!search.found) {
 		ocre_shell_message(session, "Volume '%s' does not exist\n", argv[1]);
-	} else {
-		int rc = ocre_context_remove_volume(session->context, argv[1]);
-		if (rc > 0) {
-			ocre_shell_message(session, "Volume '%s' is used by a container. Remove the container first.\n",
-					   argv[1]);
-		} else if (rc) {
-			ocre_shell_message(session, "Failed to remove volume '%s'\n", argv[1]);
-		} else {
-			ret = 0;
-		}
+		return -1;
 	}
 
-	free(path);
+	int rc = ocre_context_remove_volume(session->context, argv[1]);
+	if (rc > 0) {
+		ocre_shell_message(session, "Volume '%s' is used by a container. Remove the container first.\n",
+				   argv[1]);
+	} else if (rc) {
+		ocre_shell_message(session, "Failed to remove volume '%s'\n", argv[1]);
+	}
 
-	return ret;
+	return rc ? -1 : 0;
 }
 
 static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)

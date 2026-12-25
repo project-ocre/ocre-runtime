@@ -130,6 +130,38 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
 	return fake.result;
 }
 
+int ocre_context_get_images(struct ocre_context *context, const char *name,
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+{
+	int count = 0;
+
+	check_context(context);
+
+	for (int i = 0; i < FAKE_OCRE_IMAGES; i++) {
+		const struct ocre_image *image = &fake.images[i];
+
+		if (image->name && (!name || !strcmp(image->name, name))) {
+			callback(arg, image);
+			count++;
+		}
+	}
+
+	return fake.list_fails || (name && !count) ? -1 : 0;
+}
+
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg)
+{
+	check_context(context);
+
+	for (int i = 0; i < FAKE_OCRE_VOLUMES; i++) {
+		if (fake.volumes[i]) {
+			callback(arg, fake.volumes[i]);
+		}
+	}
+
+	return fake.list_fails ? -1 : 0;
+}
+
 int ocre_context_get_container_count(struct ocre_context *context)
 {
 	int count = 0;

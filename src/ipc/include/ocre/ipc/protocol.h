@@ -42,6 +42,9 @@
 /** stdin, stdout and stderr */
 #define OCRE_IPC_STDIO_COUNT	  3
 
+/** How many strings there are for each image in the response to OCRE_IPC_GET_IMAGES */
+#define OCRE_IPC_IMAGE_STRINGS	  3
+
 enum ocre_ipc_command {
 	/* Context */
 	OCRE_IPC_CREATE_CONTAINER = 1,
@@ -68,6 +71,13 @@ enum ocre_ipc_command {
 
 	/* The ID is the name of the image */
 	OCRE_IPC_REMOVE_IMAGE = 18,
+
+	/* The ID is the name of the image, or NULL for all of them. The response has OCRE_IPC_IMAGE_STRINGS for each
+	 * image: the name, the size and the SHA-256 digest.
+	 */
+	OCRE_IPC_GET_IMAGES = 19,
+
+	OCRE_IPC_GET_VOLUMES = 20,
 };
 
 /** Reasons for which a request could not be served. These are sent to the client in the response. */
@@ -85,8 +95,8 @@ enum ocre_ipc_error {
 struct ocre_ipc_request {
 	uint32_t command;
 
-	/** ID of the container, or name of the volume or image. NULL if not applicable, or if a new container should
-	 * have a random ID. */
+	/** ID of the container, or name of the volume or image. NULL if not applicable, if a new container should have
+	 * a random ID, or for all the images. */
 	char *id;
 
 	/* OCRE_IPC_CREATE_CONTAINER. The arrays are NULL-terminated and can be NULL. */

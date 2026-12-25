@@ -310,20 +310,11 @@ void test_error_start_with_too_many_fds(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(container));
 }
 
-/* The memory is checked by the address sanitizer */
-void test_malformed_response(void)
+/* A daemon that always sends the same bytes, to a single client. Returns its process. */
+static pid_t start_fake_daemon(const uint8_t *data, size_t len)
 {
 	char path[80];
 	struct sockaddr_un address;
-	uint8_t *frame;
-	size_t len;
-
-	const struct ocre_ipc_response response = {.command = OCRE_IPC_GET_WORKING_DIRECTORY, .string = "directory"};
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
-
-	/* Break only the end, so the string is still valid */
-
-	frame[len - 1] = 0;
 
 	snprintf(path, sizeof(path), "%s.fake", daemon_socket);
 	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(path, &address));
@@ -340,24 +331,98 @@ void test_malformed_response(void)
 		uint8_t request[256];
 
 		int s = accept(listener, NULL, NULL);
-		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, frame, len, NULL, 0);
+		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, data, len, NULL, 0);
 		_exit(ok ? 0 : 1);
 	}
 
+	close(listener);
 	setenv("OCRE_SOCKET", path, 1);
+
+	return pid;
+}
+
+static void stop_fake_daemon(pid_t pid)
+{
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(pid));
+	unlink(getenv("OCRE_SOCKET"));
+	setenv("OCRE_SOCKET", daemon_socket, 1);
+}
+
+/* The memory is checked by the address sanitizer */
+void test_malformed_response(void)
+{
+	uint8_t *frame;
+	size_t len;
+
+	const struct ocre_ipc_response response = {.command = OCRE_IPC_GET_WORKING_DIRECTORY, .string = "directory"};
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
+
+	/* Break only the end, so the string is still valid */
+
+	frame[len - 1] = 0;
+
+	pid_t pid = start_fake_daemon(frame, len);
 
 	struct ocre_context *fake = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(fake);
 	TEST_ASSERT_NULL(ocre_context_get_working_directory(fake));
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake));
 
-	TEST_ASSERT_EQUAL_INT(0, daemon_wait(pid));
-
-	setenv("OCRE_SOCKET", daemon_socket, 1);
-
-	close(listener);
-	unlink(path);
+	stop_fake_daemon(pid);
 	free(frame);
+}
+
+static void count_image(void *arg, const struct ocre_image *image)
+{
+	TEST_ASSERT_EQUAL_STRING("good", image->name);
+	(*(int *)arg)++;
+}
+
+static void count_volume(void *arg, const char *name)
+{
+	TEST_ASSERT_EQUAL_STRING("good", name);
+	(*(int *)arg)++;
+}
+
+static void check_list(uint32_t command, char *const *strings, int expected, bool valid)
+{
+	int count = 0;
+	uint8_t *frame;
+	size_t len;
+	const struct ocre_ipc_response response = {.command = command, .strings = (char **)strings};
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
+
+	pid_t pid = start_fake_daemon(frame, len);
+	struct ocre_context *fake = ocre_create_context(NULL);
+	int rc = command == OCRE_IPC_GET_IMAGES ? ocre_context_get_images(fake, NULL, count_image, &count)
+						: ocre_context_get_volumes(fake, count_volume, &count);
+
+	ocre_destroy_context(fake);
+	stop_fake_daemon(pid);
+	free(frame);
+
+	TEST_ASSERT_EQUAL_INT(expected, count);
+	TEST_ASSERT_EQUAL_INT(valid ? 0 : -1, rc);
+}
+
+/* These go to the terminal of the user, so nothing strange can be there */
+void test_invalid_lists(void)
+{
+	static char *const invalid[][4] = {
+		{"good"},	    {"\033[2J", "1", ""}, {"good", "", ""},
+		{"good", "-1", ""}, {"good", "1\n", ""},  {"good", "1", "\033[2J"},
+		{"good", "1"},
+	};
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		check_list(OCRE_IPC_GET_IMAGES, invalid[i], 0, false);
+	}
+
+	check_list(OCRE_IPC_GET_IMAGES, (char *[]){"good", "1", "", "good", "20", "0a", NULL}, 2, true);
+	check_list(OCRE_IPC_GET_IMAGES, (char *[]){"good", "1", "", "good", "1", NULL}, 1, false);
+	check_list(OCRE_IPC_GET_VOLUMES, (char *[]){"good", NULL}, 1, true);
+	check_list(OCRE_IPC_GET_VOLUMES, (char *[]){"good", "../good", NULL}, 1, false);
 }
 
 void test_partial_request(void)
@@ -1788,6 +1853,7 @@ int main(void)
 	RUN_TEST(test_error_start_without_stdio);
 	RUN_TEST(test_error_start_with_too_many_fds);
 	RUN_TEST(test_malformed_response);
+	RUN_TEST(test_invalid_lists);
 	RUN_TEST(test_partial_request);
 	RUN_TEST(test_idle_client);
 	RUN_TEST(test_client_gone_before_response);

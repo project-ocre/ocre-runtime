@@ -34,6 +34,13 @@ char **ocre_volume_resolve_mounts(const char *volumes_dir, const char **mounts);
 bool ocre_volume_is_in_mounts(char *const *mounts, const char *name);
 
 /**
+ * List the volumes. Check ocre_context_get_volumes()
+ *
+ * @param workdir The working directory
+ */
+int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char *name), void *arg);
+
+/**
  * Remove a volume and all the files in it. The caller must make sure that no container uses it.
  *
  * @param workdir The working directory

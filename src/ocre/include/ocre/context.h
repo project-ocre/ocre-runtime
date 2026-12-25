@@ -9,6 +9,7 @@
 #define OCRE_CONTEXT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct ocre_container;
 
@@ -136,6 +137,16 @@ struct ocre_container_args {
 };
 
 /**
+ * @brief An image in the local storage
+ * @headerfile ocre.h <ocre/ocre.h>
+ */
+struct ocre_image {
+	const char *name;   /**< @brief Name of the image */
+	uint64_t size;	    /**< @brief Size in bytes */
+	const char *sha256; /**< @brief Digest, as 64 hexadecimal digits. Empty if it could not be calculated. */
+};
+
+/**
  * @brief Creates a new container within the given context
  * @memberof ocre_context
  *
@@ -213,6 +224,32 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name);
  * @return 0 on success, 1 if a container uses the image, negative on failure
  */
 int ocre_context_remove_image(struct ocre_context *context, const char *name);
+
+/**
+ * @brief List the images
+ * @memberof ocre_context
+ *
+ * @param context A pointer to the context with the images
+ * @param name Only this image. Can be NULL for all of them.
+ * @param callback Called for each image, in no particular order. The image is only valid until it returns.
+ * @param arg Passed to the callback
+ *
+ * @return 0 on success, negative on failure, also if there is no image with this name
+ */
+int ocre_context_get_images(struct ocre_context *context, const char *name,
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg);
+
+/**
+ * @brief List the volumes
+ * @memberof ocre_context
+ *
+ * @param context A pointer to the context with the volumes
+ * @param callback Called for each volume, in no particular order. The name is only valid until it returns.
+ * @param arg Passed to the callback
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg);
 
 /**
  * @brief Get the number of containers in the context

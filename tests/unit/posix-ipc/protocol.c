@@ -201,6 +201,29 @@ void test_request_id_commands(void)
 	}
 }
 
+void test_request_optional_id_commands(void)
+{
+	const uint32_t commands[] = {OCRE_IPC_GET_CONTAINER_COUNT, OCRE_IPC_GET_WORKING_DIRECTORY, OCRE_IPC_GET_IMAGES,
+				     OCRE_IPC_GET_VOLUMES};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		struct ocre_ipc_request in = {.command = commands[i]};
+
+		round_trip_request(&in);
+		TEST_ASSERT_NULL(request.id);
+
+		tearDown();
+		setUp();
+
+		in.id = "image.wasm";
+		round_trip_request(&in);
+		TEST_ASSERT_EQUAL_STRING("image.wasm", request.id);
+
+		tearDown();
+		setUp();
+	}
+}
+
 void test_request_create_minimal(void)
 {
 	const struct ocre_ipc_request in = {.command = OCRE_IPC_CREATE_CONTAINER, .image = "image.wasm"};
@@ -485,6 +508,7 @@ int main(void)
 	RUN_TEST(test_frame_trailing_bytes);
 	RUN_TEST(test_frame_invalid);
 	RUN_TEST(test_request_id_commands);
+	RUN_TEST(test_request_optional_id_commands);
 	RUN_TEST(test_request_create_minimal);
 	RUN_TEST(test_request_create_full);
 	RUN_TEST(test_request_without_memory);

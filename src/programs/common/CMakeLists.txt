@@ -37,11 +37,13 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/image.c
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
+    ../../ocre/sha256/sha256.c
     ../../ocre/util/detach_keys.c
     ../../ocre/util/directory.c
     ../../ocre/util/line.c
     ../../ocre/util/names.c
     ../../ocre/util/rm_rf.c
+    ../../ocre/util/sha256_file.c
     ../../ocre/util/string_array.c
     ../../ocre/util/unique_random_id.c
     ../../ocre/volume.c

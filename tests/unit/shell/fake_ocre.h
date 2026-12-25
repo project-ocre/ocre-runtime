@@ -13,6 +13,8 @@
 #include <ocre/ocre.h>
 
 #define FAKE_OCRE_CONTAINERS 4
+#define FAKE_OCRE_IMAGES     4
+#define FAKE_OCRE_VOLUMES    4
 
 struct ocre_container {
 	int foreground[2];
@@ -25,6 +27,8 @@ struct ocre_container {
 /** What the shell sees through the public functions of the Ocre Library */
 struct fake_ocre {
 	struct ocre_container containers[FAKE_OCRE_CONTAINERS];
+	struct ocre_image images[FAKE_OCRE_IMAGES];
+	const char *volumes[FAKE_OCRE_VOLUMES];
 	const char *working_directory;
 
 	int result; /**< Returned by the functions that change something. Zero is success. */

@@ -593,46 +593,25 @@ static void test_ps_failures(void)
 
 static void test_image_ls(void)
 {
-	tmp_write("images/abc.wasm", "abc", 3);
-	tmp_write("images/x", "x", 1);
-	tmp_mkdir("images/directory");
+	fake.images[0] = (struct ocre_image){.name = "abc.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
+	fake.images[1] = (struct ocre_image){.name = "large", .size = 5000000000, .sha256 = ""};
 
 	ASSERT_ACCEPTED("image ls", "");
 	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
-	TEST_ASSERT_TRUE(has_line("\t1\t", "x", ""));
-	TEST_ASSERT_NULL(strstr(captured_stdout, "directory"));
+	TEST_ASSERT_TRUE(has_line("\t5000000000\t", "large", ""));
 	TEST_ASSERT_EQUAL_INT(3, count_lines());
 
 	ASSERT_ACCEPTED("image ls abc.wasm", "");
 	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
 	TEST_ASSERT_EQUAL_INT(2, count_lines());
+
+	ASSERT_REFUSED("image ls missing");
 }
 
-/* Files of 'a' with sizes close to the limits of the blocks and of the buffer. From sha256sum. */
-static void test_image_ls_digests(void)
+static void test_image_ls_empty(void)
 {
-	static const struct {
-		size_t size;
-		const char *digest;
-	} files[] = {
-		{55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"},
-		{56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"},
-		{63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"},
-		{64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"},
-		{65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"},
-		{1023, "bc21b2851f3c650542fbce4c20c876064383e1c8ea1a5a385cea362df74e7f40"},
-		{1024, "2edc986847e209b4016e141a6dc8716d3207350f416969382d431539bf292e4a"},
-		{1025, "4a82297889eb505cf6b5cbdf69977afab4632d6557539782f657bd7dc78091a5"},
-	};
-	char data[1025];
-
-	memset(data, 'a', sizeof(data));
-
-	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-		tmp_write("images/file", data, files[i].size);
-		ASSERT_ACCEPTED("image ls file", "");
-		TEST_ASSERT_TRUE_MESSAGE(has_line(files[i].digest, "file", ""), files[i].digest);
-	}
+	ASSERT_ACCEPTED("images", "");
+	TEST_ASSERT_EQUAL_INT(1, count_lines());
 }
 
 static void test_image_wrong_arguments(void)
@@ -649,6 +628,7 @@ static void test_image_wrong_arguments(void)
 
 	/* The daemon stopped */
 
+	fake.list_fails = true;
 	fake.working_directory = NULL;
 	ASSERT_REFUSED("image ls");
 	ASSERT_REFUSED("image ls a");
@@ -715,7 +695,7 @@ static void test_image_pull_errors(void)
 
 static void test_image_without_memory(void)
 {
-	static const char *const commands[] = {"image ls", "image ls a", "pull http://host/b"};
+	static const char *const commands[] = {"pull http://host/b"};
 
 	tmp_write("images/a", "abc", 3);
 
@@ -874,27 +854,20 @@ static void test_separate_shells(void)
 
 static void test_volume_ls(void)
 {
-	/* There is no directory until there is a volume */
-
 	ASSERT_ACCEPTED("volume ls", "");
 	TEST_ASSERT_EQUAL_STRING("NAME\n", captured_stdout);
 
-	tmp_mkdir("volumes");
-	tmp_mkdir("volumes/data");
-	tmp_mkdir("volumes/other");
-	tmp_mkdir("volumes/.hidden");
-	tmp_write("volumes/file", "abc", 3);
+	fake.volumes[0] = "data";
+	fake.volumes[1] = "other";
 
 	ASSERT_ACCEPTED("volume ls", "");
-	TEST_ASSERT_TRUE(has_line("data", "", ""));
-	TEST_ASSERT_TRUE(has_line("other", "", ""));
-	TEST_ASSERT_EQUAL_INT(3, count_lines());
+	TEST_ASSERT_EQUAL_STRING("NAME\ndata\nother\n", captured_stdout);
 }
 
 static void test_volume_rm(void)
 {
-	tmp_mkdir("volumes");
-	tmp_mkdir("volumes/a");
+	fake.volumes[0] = "c";
+	fake.volumes[1] = "a";
 
 	ASSERT_ACCEPTED("volume rm a", "remove_volume(a) ");
 	ASSERT_REFUSED("volume rm b");
@@ -913,10 +886,8 @@ static void test_volume_rm(void)
 
 static void test_volume_wrong_arguments(void)
 {
-	tmp_mkdir("volumes");
-	tmp_mkdir("volumes/a");
-	tmp_mkdir("volumes/b");
-	tmp_write("volumes/file", "abc", 3);
+	fake.volumes[0] = "a";
+	fake.volumes[1] = "b";
 
 	ASSERT_REFUSED("volume ls a");
 	ASSERT_REFUSED("volume rm");
@@ -924,34 +895,14 @@ static void test_volume_wrong_arguments(void)
 	ASSERT_REFUSED("volume rm ../images");
 	ASSERT_REFUSED("volume rm ..");
 	ASSERT_REFUSED("volume rm .");
-	ASSERT_REFUSED("volume rm file");
-	TEST_ASSERT_TRUE(tmp_exists("images"));
-	TEST_ASSERT_TRUE(tmp_exists("volumes/a"));
-	TEST_ASSERT_TRUE(tmp_exists("volumes/b"));
-	TEST_ASSERT_TRUE(tmp_exists("volumes/file"));
 
 	/* The daemon stopped */
 
-	fake.working_directory = NULL;
+	fake.volumes[0] = NULL;
+	fake.volumes[1] = NULL;
+	fake.list_fails = true;
 	ASSERT_REFUSED("volume ls");
 	ASSERT_REFUSED("volume rm a");
-}
-
-static void test_volume_without_memory(void)
-{
-	static const char *const commands[] = {"volume ls", "volume rm a"};
-
-	tmp_mkdir("volumes");
-	tmp_mkdir("volumes/a");
-
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		fail_alloc_start(1);
-		int result = run(commands[i]);
-		TEST_ASSERT_TRUE_MESSAGE(fail_alloc_stop(), commands[i]);
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, commands[i]);
-	}
-
-	TEST_ASSERT_TRUE(tmp_exists("volumes/a"));
 }
 
 int main(void)
@@ -981,7 +932,7 @@ int main(void)
 	RUN_TEST(test_ps_statuses);
 	RUN_TEST(test_ps_failures);
 	RUN_TEST(test_image_ls);
-	RUN_TEST(test_image_ls_digests);
+	RUN_TEST(test_image_ls_empty);
 	RUN_TEST(test_image_wrong_arguments);
 	RUN_TEST(test_image_rm);
 	RUN_TEST(test_image_pull);
@@ -995,6 +946,5 @@ int main(void)
 	RUN_TEST(test_volume_ls);
 	RUN_TEST(test_volume_rm);
 	RUN_TEST(test_volume_wrong_arguments);
-	RUN_TEST(test_volume_without_memory);
 	return UNITY_END();
 }

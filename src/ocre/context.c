@@ -592,6 +592,29 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
 	return remove_unused(context, name, uses_image, ocre_image_remove);
 }
 
+int ocre_context_get_images(struct ocre_context *context, const char *name,
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+{
+	if (!context || !callback) {
+		LOG_ERR("Invalid arguments");
+		return -1;
+	}
+
+	/* The working directory never changes, no need to lock */
+
+	return ocre_image_list(context->working_directory, name, callback, arg);
+}
+
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg)
+{
+	if (!context || !callback) {
+		LOG_ERR("Invalid arguments");
+		return -1;
+	}
+
+	return ocre_volume_list(context->working_directory, callback, arg);
+}
+
 int ocre_context_get_container_count(struct ocre_context *context)
 {
 	int rc;
