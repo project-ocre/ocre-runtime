@@ -60,8 +60,8 @@ struct wamr_context {
 #endif
 	char **dir_map_list;
 	size_t dir_map_list_len;
-	bool killed;   /* Protected by the semaphore */
-	bool stopping; /* Protected by the semaphore */
+	bool killed;  /* Protected by the semaphore */
+	bool stopped; /* It ended because of the signal. Protected by the semaphore */
 };
 
 /* Check if WAMR wrote the value returned by the main function at the address of argv. It only does this if the module
@@ -164,7 +164,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	instance_lock(context);
 	context->module_inst = module_inst;
 	context->killed = false;
-	context->stopping = false;
+	context->stopped = false;
 	instance_unlock(context);
 
 	/* Notify the starting waiter that we are ready
@@ -213,12 +213,12 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	instance_lock(context);
 	context->module_inst = NULL;
 	bool killed = context->killed;
-	bool stopping = context->stopping;
+	bool stopped = context->stopped;
 	instance_unlock(context);
 
 	/* It is not an error if the user requested it */
 
-	if (failed && !killed && !stopping) {
+	if (failed && !killed && !stopped) {
 		const char *exception = wasm_runtime_get_exception(module_inst);
 		LOG_ERR("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
@@ -235,7 +235,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	}
 
 	if (failed) {
-		return OCRE_W_EXITCODE(0, stopping ? OCRE_SIGNAL_TERM : OCRE_SIGNAL_ABORT);
+		return OCRE_W_EXITCODE(0, stopped ? OCRE_SIGNAL_TERM : OCRE_SIGNAL_ABORT);
 	}
 
 	return OCRE_W_EXITCODE(exit_code, 0);
@@ -679,13 +679,18 @@ static wasm_function_inst_t find_raise(wasm_module_inst_t module_inst)
 /* This runs in the thread of the container */
 static void raise_signal(wasm_exec_env_t exec_env, void *user_data)
 {
+	struct wamr_context *context = user_data;
 	uint32_t argv[] = {OCRE_SIGNAL_TERM};
 
-	(void)user_data;
+	/* If it fails, there is an exception, which ends the container. This is what happens without a handler. After a
+	 * handler, the program continues, and what it does then is not because of the signal.
+	 */
 
-	/* If it fails, there is an exception, which ends the container */
-
-	wasm_runtime_call_wasm(exec_env, find_raise(wasm_runtime_get_module_inst(exec_env)), 1, argv);
+	if (!wasm_runtime_call_wasm(exec_env, find_raise(wasm_runtime_get_module_inst(exec_env)), 1, argv)) {
+		instance_lock(context);
+		context->stopped = true;
+		instance_unlock(context);
+	}
 }
 
 static int instance_stop(void *runtime_context)
@@ -702,17 +707,17 @@ static int instance_stop(void *runtime_context)
 	if (!context->module_inst) {
 		LOG_WRN("Context %p has no running instance", context);
 	} else {
-		context->stopping = true;
 		ret = 0;
 
 		if (find_raise(context->module_inst)) {
 			/* This fails if it was already requested, which is fine */
 
 			wasm_runtime_interrupt(wasm_runtime_get_exec_env_singleton(context->module_inst), raise_signal,
-					       NULL);
+					       context);
 		} else {
 			/* There cannot be a handler, and without it the signal ends a program */
 
+			context->stopped = true;
 			wasm_runtime_terminate(context->module_inst);
 		}
 	}

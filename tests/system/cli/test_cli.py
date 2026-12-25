@@ -842,6 +842,15 @@ class Stop(TestCase):
         self.assertEqual("137\n", self.ok("ocre wait c"))
         self.assertEqual("ready\n", self.ok("ocre logs c"))
 
+    def test_error_after_handler(self):
+        # The handler has worked. What goes wrong after it is an error, as at any other time.
+        self.ok(
+            "ocre run -d -n c cli.wasm on-stop continue out ready wait trap")
+        self.wait_until_ready()
+        self.ok("ocre stop c")
+        self.assertEqual("134\n", self.ok("ocre wait c"))
+        self.assertTrue(self.ok("ocre logs c").startswith("ready\nstopping\n"))
+
     @needs("has_network")
     def test_documentation(self):
         # The program and the command are the ones of the documentation. They use the signals of the C library.
