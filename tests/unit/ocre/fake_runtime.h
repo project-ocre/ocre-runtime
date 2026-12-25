@@ -46,6 +46,7 @@ struct fake_container {
 	int killed;
 	int paused;
 	int unpaused;
+	int unpaused_before_request; /**< Calls of unpause() before stop() or kill() */
 	int destroyed;
 
 	/* What it is doing now */

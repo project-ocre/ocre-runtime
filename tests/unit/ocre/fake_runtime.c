@@ -286,6 +286,11 @@ static int fake_unpause(void *runtime_context)
 {
 	struct fake_container *container = lock(runtime_context);
 	container->unpaused++;
+
+	if (!container->stopped && !container->killed) {
+		container->unpaused_before_request++;
+	}
+
 	unlock();
 
 	return fake.unpause_result;

@@ -689,20 +689,14 @@ static void test_signals_after_exit_fail(void)
 	assert_only_start_is_allowed(container, OCRE_CONTAINER_STATUS_STOPPED);
 }
 
-static void test_signals_while_paused(void)
+static void test_pause_while_paused_fails(void)
 {
 	struct ocre_container *container = start_container("c");
 	struct fake_container *f = fake_last();
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
-
-	/* All of these need a running container */
-
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(1, f->paused);
-	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed);
 	ASSERT_STATUS(PAUSED, container);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
@@ -710,6 +704,75 @@ static void test_signals_while_paused(void)
 	TEST_ASSERT_EQUAL_INT(1, f->unpaused);
 	ASSERT_STATUS(RUNNING, container);
 
+	finish_container(container, f);
+}
+
+static void test_stop_while_paused(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
+
+	/* It has to run to be able to end. First it was asked to end. */
+
+	TEST_ASSERT_EQUAL_INT(1, f->stopped);
+	TEST_ASSERT_EQUAL_INT(1, f->unpaused);
+	TEST_ASSERT_EQUAL_INT(0, f->unpaused_before_request);
+	ASSERT_STATUS(RUNNING, container);
+
+	fake_exit(f, 2);
+	ASSERT_EXIT_CODE(2, container);
+	ASSERT_STATUS(STOPPED, container);
+}
+
+static void test_kill_while_paused(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake.exit_code = OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(1, f->killed);
+	TEST_ASSERT_EQUAL_INT(1, f->unpaused);
+	TEST_ASSERT_EQUAL_INT(0, f->unpaused_before_request);
+
+	int status;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
+
+	/* The next time, it is not paused */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	ASSERT_STATUS(RUNNING, container);
+	finish_container(container, f);
+}
+
+static void test_stop_and_kill_failures_keep_it_paused(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+
+	/* If this fails, the container must not continue */
+
+	fake.stop_result = -1;
+	fake.kill_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, f->unpaused);
+	ASSERT_STATUS(PAUSED, container);
+
+	fake.stop_result = 0;
+	fake.unpause_result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	ASSERT_STATUS(PAUSED, container);
+
+	fake.unpause_result = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
 	finish_container(container, f);
 }
 
@@ -780,7 +843,10 @@ int main(void)
 	RUN_TEST(test_not_supported_by_the_runtime);
 	RUN_TEST(test_signals_before_start_fail);
 	RUN_TEST(test_signals_after_exit_fail);
-	RUN_TEST(test_signals_while_paused);
+	RUN_TEST(test_pause_while_paused_fails);
+	RUN_TEST(test_stop_while_paused);
+	RUN_TEST(test_kill_while_paused);
+	RUN_TEST(test_stop_and_kill_failures_keep_it_paused);
 	RUN_TEST(test_logs_and_attach_are_not_supported);
 	RUN_TEST(test_null_container);
 	return UNITY_END();

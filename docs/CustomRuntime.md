@@ -228,6 +228,6 @@ If the container then ends by itself, the exit status is the one that it gives, 
 
 After `pause()` returns 0, the status of the container is paused. After `unpause()` returns 0, it is running again. If they fail, the status does not change.
 
-A paused container cannot be killed or stopped: Ocre refuses it. When a context is destroyed, Ocre calls `unpause()` and then `kill()`. So `pause()` without a working `unpause()` is an error: the context could not be destroyed.
+A paused container can be killed and stopped. Ocre calls `kill()` or `stop()` first, and then `unpause()`, so that the container ends and does nothing else before. It has possibly ended when `unpause()` is called. This is not an error, so return 0. If `unpause()` fails, `ocre_container_kill()` and `ocre_container_stop()` also fail, the container stays paused, and its context cannot be destroyed.
 
 `pause()` can also be called just before the container is ready, or just after it ended. `thread_execute()` does not return because of a pause. It can return while the container is paused, and the container then ends as usual.
