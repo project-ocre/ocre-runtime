@@ -799,6 +799,30 @@ void test_terminate_supervisor(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, stat(WORKDIR "/containers/id/ctl", &st));
 }
 
+/* Another command can remove it at any moment. This is not an error, for example while "ocre stop" waits for it. */
+void test_status_of_removed_container(void)
+{
+	char output[256];
+
+	struct ocre_container *container = create("return0.wasm", "id", true, NULL);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+
+	int fd = open(WORKDIR "/messages", O_CREAT | O_RDWR | O_TRUNC, 0600);
+	int saved = dup(STDERR_FILENO);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, dup2(fd, STDERR_FILENO));
+
+	ocre_container_status_t status = ocre_container_get_status(container);
+
+	dup2(saved, STDERR_FILENO);
+	close(saved);
+	close(fd);
+	read_file(WORKDIR "/messages", output, sizeof(output));
+	unlink(WORKDIR "/messages");
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_UNKNOWN, status);
+	TEST_ASSERT_EQUAL_STRING("", output);
+}
+
 /* Control socket */
 
 void test_control_socket(void)
@@ -1043,7 +1067,7 @@ void test_daemon_in_the_same_directory(void)
 /* The runtime engine cannot do these. They must fail, and the container must keep running. */
 void test_cli_not_supported_by_the_runtime(void)
 {
-	static const char *const commands[] = {"container stop id", "container pause id", "stop id", "pause id"};
+	static const char *const commands[] = {"container pause id", "pause id"};
 	char command[256];
 	char output[1024];
 
@@ -1495,6 +1519,7 @@ int main(void)
 	RUN_TEST(test_foreground_ignores_hang_up);
 	RUN_TEST(test_detached_survives_interrupt);
 	RUN_TEST(test_terminate_supervisor);
+	RUN_TEST(test_status_of_removed_container);
 	RUN_TEST(test_control_socket);
 	RUN_TEST(test_silent_and_invalid_clients);
 	RUN_TEST(test_concurrent_create);

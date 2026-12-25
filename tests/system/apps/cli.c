@@ -16,12 +16,12 @@
  * read FILE           Write the content of a file to the output
  * tick                Write "tick N" every 200 ms, forever
  * wait                Wait forever
+ * busy                Use the processor forever
  * exit CODE           Exit with this code
- * trap                Execute an instruction that is not allowed
- * memory              Write outside of the memory
- * divide              Divide by zero
- * recurse             Call a function without end
- * call                Call a function that does not exist
+ * on-stop ACTION      What the handler for SIGTERM does. "continue": write "stopping" and end tick, wait and cat, so
+ * the next commands run. "ignore": nothing. Before this, there is no handler, and the signal ends the program. trap
+ * Execute an instruction that is not allowed memory              Write outside of the memory divide              Divide
+ * by zero recurse             Call a function without end call                Call a function that does not exist
  */
 
 #include <stdint.h>
@@ -69,6 +69,7 @@ int32_t poll_oneoff(const struct subscription *in, struct event *out, uint32_t c
 IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 
 #define CLOCK_MONOTONIC 1
+#define EINTR		27
 #define FIRST_DIR	3
 #define O_CREAT		1
 #define O_TRUNC		8
@@ -76,6 +77,8 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define RIGHT_WRITE	0x40ULL
 #define MS_NS		1000000ULL
 #define MAX_STRINGS	32
+
+#define SIGNAL_TERM	15
 
 static char *strings[MAX_STRINGS];
 static char data[2048];
@@ -140,9 +143,34 @@ static void wait(uint64_t ms)
 	poll_oneoff(&subscription, &event, 1, &events);
 }
 
+static enum {
+	STOP_DEFAULT,
+	STOP_CONTINUE,
+	STOP_IGNORE
+} on_stop;
+static volatile int stopping;
+
+/* The runtime engine calls this in the C library, which calls the handler. Without one, it aborts. */
+__attribute__((export_name("raise"))) int raise(int signal)
+{
+	if (signal != SIGNAL_TERM || on_stop == STOP_DEFAULT) {
+		__builtin_trap();
+	}
+
+	if (on_stop == STOP_CONTINUE) {
+		/* The memory of the interrupted code can also be different when it continues */
+
+		__builtin_wasm_memory_grow(0, 1);
+		write_line(1, "stopping");
+		stopping = 1;
+	}
+
+	return 0;
+}
+
 static void tick(void)
 {
-	for (uint32_t n = 1;; n++) {
+	for (uint32_t n = 1; !stopping; n++) {
 		char text[] = "tick 000";
 
 		text[5] = (char)('0' + n / 100 % 10);
@@ -161,7 +189,13 @@ static void cat(int32_t fd)
 		uint32_t n = 0;
 		const struct buffer buffer = {input, sizeof(input)};
 
-		if (fd_read(fd, &buffer, 1, &n) || !n) {
+		const int32_t error = fd_read(fd, &buffer, 1, &n);
+
+		if (error == EINTR && !stopping) {
+			continue;
+		}
+
+		if (error || !n) {
 			return;
 		}
 
@@ -308,9 +342,16 @@ void _start(void)
 		} else if (equal(strings[i], "tick")) {
 			tick();
 		} else if (equal(strings[i], "wait")) {
-			for (;;) {
+			while (!stopping) {
 				wait(3600000);
 			}
+		} else if (equal(strings[i], "busy")) {
+			for (;;) {
+				zero = 0;
+			}
+		} else if (equal(strings[i], "on-stop")) {
+			on_stop = equal(next, "ignore") ? STOP_IGNORE : STOP_CONTINUE;
+			i++;
 		} else if (equal(strings[i], "trap")) {
 			__builtin_trap();
 		} else if (equal(strings[i], "memory")) {

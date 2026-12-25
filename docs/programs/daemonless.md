@@ -55,7 +55,7 @@ So if the runtime engine crashes, it is known how the container ended, and nothi
 
 While the container runs, its supervisor listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there are no processes, and `ocre` finds everything in the files of the container.
 
-`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. The others are not supported yet: they fail, and the container keeps running.
+`ocre kill` and `ocre stop` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. `ocre stop` sends `SIGTERM` to the process, which gives it to the container.
 
 A signal acts on the supervisor instead:
 

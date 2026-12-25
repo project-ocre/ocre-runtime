@@ -98,7 +98,7 @@ With `--restart`, the container starts again by itself after it exits. This is o
 
 The first time, it starts again after 100 ms. Each time, this is twice as long, up to 1 minute. If the container was running for 10 seconds or more, it is 100 ms again.
 
-A container does not start again after `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used. Currently, no container starts by itself after the system restarts, so `always` and `unless-stopped` do the same.
+A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used. Currently, no container starts by itself after the system restarts, so `always` and `unless-stopped` do the same.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
 
@@ -140,9 +140,23 @@ The container must be in CREATED or STOPPED status to be started.
 
 This succeeds as soon as the container is started. If the container cannot be executed after this, for example because the host directory of a mount does not exist, it exits with code 127. Use `container wait` to get it.
 
+### `container stop`
+
+Asks a container to end, and kills it if it takes too long.
+
+Usage: `ocre container stop [-t SECONDS] CONTAINER`
+
+Options:
+
+- `-t SECONDS`: How long to wait before the container is killed. The default is 10 seconds.
+
+The container gets the signal `SIGTERM`. A program can have a [handler](WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
+
+This returns when the container has ended. As with `container kill`, it does not start again because of its `--restart` policy.
+
 ### `container kill`
 
-Kills a container in the Ocre context.
+Kills a container in the Ocre context. It ends immediately, without a chance to save anything. Use [`container stop`](#container-stop) if it should have one.
 
 Usage: `ocre container kill CONTAINER`
 
@@ -162,6 +176,7 @@ Prints how the container ended, once it has finished executing:
 | 127 | The container could not be executed, for example because the host directory of a mount does not exist. |
 | 134 | The container was aborted by an error, such as an invalid memory access (128 + 6). |
 | 137 | The container was killed (128 + 9). |
+| 143 | The container was stopped, and it has no handler for `SIGTERM` (128 + 15). |
 | 128 + N | Its process ended because of signal N, which is an error in the runtime engine. For example, 139 is an invalid memory access (128 + 11). Only in the daemon and daemonless programs. |
 
 ### `container logs`
@@ -303,6 +318,7 @@ The following shortcut commands are available for convenience:
 - `run` → `container run` - Create and start a container
 - `start` → `container start` - Start a container
 - `wait` → `container wait` - Wait for a container to exit
+- `stop` → `container stop` - Ask a container to end
 - `kill` → `container kill` - Kill a container
 - `rm` → `container rm` - Remove a container
 - `logs` → `container logs` - Show the output of a container

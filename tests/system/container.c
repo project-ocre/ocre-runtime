@@ -237,35 +237,26 @@ void test_ocre_container_pause_unpause_null(void)
 
 void test_ocre_container_pause_unpause_wamr(void)
 {
-	/* Run blinky */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
-
-	/* Pause blinky. Does not work, will return -1 */
-
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
-
-	/* Should be running because pause does not work */
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
-
-	/* Unpause blinky. Does not work, will return -1 */
-
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(blinky));
 
-	/* Should be running */
+	/* The runtime engine does not support it. But if each container has its own process, the system does. */
+
+	if (ocre_container_pause(blinky)) {
+		TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(blinky));
+	} else {
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_PAUSED, ocre_container_get_status(blinky));
+		TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(blinky));
+	}
+
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
 
-	/* Kill blinky */
-
+	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-
-	/* Wait for blinky to stop */
-
-	int status;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
-	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
-	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 }
 
 void test_ocre_container_stop_null(void)
@@ -275,28 +266,22 @@ void test_ocre_container_stop_null(void)
 
 void test_ocre_container_stop_wamr(void)
 {
-	/* Run blinky */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
-
-	/* Stop blinky. Does not work, will return -1 */
+	/* A container that is not running cannot be stopped */
 
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop(blinky));
 
-	/* Should be running because stop does not work */
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
 
-	/* Kill blinky */
+		/* It has no handler for the signal, so it ends */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-
-	/* Wait for blinky to stop */
-
-	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
-	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
-	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
+		int status = -1;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(blinky));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+	}
 }
 
 static struct ocre_container *create_from_bytes(const char *image, const uint8_t *data, size_t size,

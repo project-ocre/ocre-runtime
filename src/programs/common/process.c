@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -110,6 +111,30 @@ static void redirect_messages(const struct process_params *params)
 	}
 }
 
+/* The supervisor sends the signal to stop the container. It is blocked in all the threads of this process, so it waits
+ * until there is somebody here to receive it.
+ */
+static void *wait_for_signal(void *arg)
+{
+	int number;
+	int state;
+	sigset_t signals;
+	struct ocre_container *container = arg;
+
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGTERM);
+
+	while (!sigwait(&signals, &number)) {
+		/* It must not be cancelled while it has a lock */
+
+		pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
+		ocre_container_stop(container);
+		pthread_setcancelstate(state, NULL);
+	}
+
+	return NULL;
+}
+
 static int run(const struct process_params *params, int messages)
 {
 	int ret = 1;
@@ -150,9 +175,20 @@ static int run(const struct process_params *params, int messages)
 
 	message.type = PROCESS_EXITED;
 
+	pthread_t thread;
+	const bool has_thread = !pthread_create(&thread, NULL, wait_for_signal, container);
+	if (!has_thread) {
+		fprintf(stderr, "It is not possible to stop this container, only to kill it\n");
+	}
+
 	if (!ocre_container_wait(container, &message.exit_status) &&
 	    write(messages, &message, sizeof(message)) == sizeof(message)) {
 		ret = 0;
+	}
+
+	if (has_thread) {
+		pthread_cancel(thread);
+		pthread_join(thread, NULL);
 	}
 
 finish:

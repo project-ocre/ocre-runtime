@@ -60,7 +60,8 @@ struct wamr_context {
 #endif
 	char **dir_map_list;
 	size_t dir_map_list_len;
-	bool killed; /* Protected by the semaphore */
+	bool killed;   /* Protected by the semaphore */
+	bool stopping; /* Protected by the semaphore */
 };
 
 /* Check if WAMR wrote the value returned by the main function at the address of argv. It only does this if the module
@@ -163,6 +164,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	instance_lock(context);
 	context->module_inst = module_inst;
 	context->killed = false;
+	context->stopping = false;
 	instance_unlock(context);
 
 	/* Notify the starting waiter that we are ready
@@ -185,11 +187,6 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	/* Execute main function */
 
 	bool failed = !wasm_application_execute_main(module_inst, 1, main_argv);
-	if (failed) {
-		const char *exception = wasm_runtime_get_exception(module_inst);
-		LOG_ERR("Main function returned error in context %p exception: %s", context,
-			exception ? exception : "None");
-	}
 
 	/* This also waits for the other threads of the container, which can still be using the resources below */
 
@@ -216,14 +213,29 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	instance_lock(context);
 	context->module_inst = NULL;
 	bool killed = context->killed;
+	bool stopping = context->stopping;
 	instance_unlock(context);
+
+	/* It is not an error if the user requested it */
+
+	if (failed && !killed && !stopping) {
+		const char *exception = wasm_runtime_get_exception(module_inst);
+		LOG_ERR("Main function returned error in context %p exception: %s", context,
+			exception ? exception : "None");
+	}
 
 	wasm_runtime_deinstantiate(module_inst);
 
-	/* There is no exit code if it was aborted by an exception. Being killed is also an exception. */
+	/* There is no exit code if it was aborted by an exception. Being killed is also an exception, and so is what
+	 * the C library does if there is no handler for the signal.
+	 */
+
+	if (failed && killed) {
+		return OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL);
+	}
 
 	if (failed) {
-		return OCRE_W_EXITCODE(0, killed ? OCRE_SIGNAL_KILL : OCRE_SIGNAL_ABORT);
+		return OCRE_W_EXITCODE(0, stopping ? OCRE_SIGNAL_TERM : OCRE_SIGNAL_ABORT);
 	}
 
 	return OCRE_W_EXITCODE(exit_code, 0);
@@ -644,6 +656,75 @@ error:
 	return NULL;
 }
 
+/* The function raise() of the C library in the container, which calls the handler of the application. NULL if the
+ * application does not export it.
+ */
+static wasm_function_inst_t find_raise(wasm_module_inst_t module_inst)
+{
+	wasm_valkind_t type;
+	wasm_function_inst_t function = wasm_runtime_lookup_function(module_inst, "raise");
+
+	if (!function || wasm_func_get_param_count(function, module_inst) != 1 ||
+	    wasm_func_get_result_count(function, module_inst) != 1) {
+		return NULL;
+	}
+
+	wasm_func_get_param_types(function, module_inst, &type);
+	if (type != WASM_I32) {
+		return NULL;
+	}
+
+	wasm_func_get_result_types(function, module_inst, &type);
+
+	return type == WASM_I32 ? function : NULL;
+}
+
+/* This runs in the thread of the container */
+static void raise_signal(wasm_exec_env_t exec_env, void *user_data)
+{
+	uint32_t argv[] = {OCRE_SIGNAL_TERM};
+
+	(void)user_data;
+
+	/* If it fails, there is an exception, which ends the container */
+
+	wasm_runtime_call_wasm(exec_env, find_raise(wasm_runtime_get_module_inst(exec_env)), 1, argv);
+}
+
+static int instance_stop(void *runtime_context)
+{
+	int ret = -1;
+	struct wamr_context *context = runtime_context;
+
+	if (!context) {
+		return -1;
+	}
+
+	instance_lock(context);
+
+	if (!context->module_inst) {
+		LOG_WRN("Context %p has no running instance", context);
+	} else {
+		context->stopping = true;
+		ret = 0;
+
+		if (find_raise(context->module_inst)) {
+			/* This fails if it was already requested, which is fine */
+
+			wasm_runtime_interrupt(wasm_runtime_get_exec_env_singleton(context->module_inst), raise_signal,
+					       NULL);
+		} else {
+			/* There cannot be a handler, and without it the signal ends a program */
+
+			wasm_runtime_terminate(context->module_inst);
+		}
+	}
+
+	instance_unlock(context);
+
+	return ret;
+}
+
 static int instance_kill(void *runtime_context)
 {
 	struct wamr_context *context = runtime_context;
@@ -709,5 +790,6 @@ const struct ocre_runtime_vtable wamr_vtable = {
 	.create = instance_create,
 	.destroy = instance_destroy,
 	.thread_execute = instance_thread_execute,
+	.stop = instance_stop,
 	.kill = instance_kill,
 };

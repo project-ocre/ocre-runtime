@@ -159,6 +159,50 @@ For small devices, a container can fit in a single page of 64 KB. Ocre does not 
 
 On Zephyr, growing the memory needs a new block for the new size while the old one still exists. If memory is scarce, set the initial memory to what the container needs, so that it never grows.
 
+## Stop
+
+`ocre stop` sends the signal `SIGTERM` to a container. If your program has something to finish, such as writing a file, install a handler:
+
+```c
+#include <signal.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t stop;
+
+static void handle_signal(int number)
+{
+	stop = 1;
+}
+
+int main(void)
+{
+	signal(SIGTERM, handle_signal);
+
+	while (!stop) {
+		printf("working\n");
+		sleep(1);
+	}
+
+	printf("the end\n");
+
+	return 0;
+}
+```
+
+WASI has no signals, so this needs three options for the compiler. They add the function `signal()` of the C library, and allow Ocre to call the handler:
+
+```sh
+/opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal -Wl,--export=raise -o stop.wasm stop.c
+```
+
+This is how it works:
+
+- The handler runs at the end of a call to the system, such as `read()`, `write()` or `sleep()`. A program that only calculates never gets the signal, and is killed after 10 seconds.
+- If the program is waiting in `read()`, `poll()` or `accept()`, the call fails with `EINTR`. `sleep()` returns after at most one second.
+- Only the main thread gets the signal. If it waits for another thread, for example in `pthread_join()`, it does not get it until this ends.
+- Without a handler, or without these options, the container ends immediately.
+
 ## Limits
 
 | Limit | Value |

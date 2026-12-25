@@ -125,6 +125,15 @@ int ocre_destroy_context(struct ocre_context *context)
 
 /* Helpers */
 
+/* To ask for a container that does not exist is not an error, because it can be removed at any moment. The result tells
+ * this to the caller.
+ */
+static bool is_expected(const struct ocre_ipc_request *request, const struct ocre_ipc_response *response)
+{
+	return response->error == OCRE_IPC_ERROR_NOT_FOUND &&
+	       (request->command == OCRE_IPC_GET_CONTAINER || request->command == OCRE_IPC_CONTAINER_GET_STATUS);
+}
+
 /* Send a request. Returns zero only if it was served. */
 static int call_with_fds(const struct ocre_context *context, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response)
@@ -137,9 +146,7 @@ static int call_with_fds(const struct ocre_context *context, const struct ocre_i
 	}
 
 	if (response->error) {
-		/* Checking if a container exists is a normal use case */
-
-		if (request->command != OCRE_IPC_GET_CONTAINER || response->error != OCRE_IPC_ERROR_NOT_FOUND) {
+		if (!is_expected(request, response)) {
 			fprintf(stderr, "Error: %s\n", ocre_ipc_strerror(response->error));
 		}
 

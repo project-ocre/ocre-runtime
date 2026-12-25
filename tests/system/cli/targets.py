@@ -29,6 +29,9 @@ class Target:
     #: Containers can have a restart policy
     has_restart = True
 
+    #: A container that never waits does not stop everything else
+    has_preemption = True
+
     #: A detached container can be removed automatically
     has_detached_removal = True
 
@@ -203,6 +206,8 @@ class Firmware(Zephyr):
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
             qemu = "CONFIG_NET_QEMU_USER=y\n" in f
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
+        # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
+        self.has_preemption = qemu
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
 
