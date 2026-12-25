@@ -49,6 +49,15 @@ config MEMC
 config SHARED_MULTI_HEAP
 	default y if MEMC_RP2350_QMI_PSRAM
 
+# Zephyr only uses 1 MB of the external RAM of the ESP32 boards. Leave some for the network and other static data.
+
+config ESP_SPIRAM_HEAP_SIZE
+	int
+	depends on ESP_SPIRAM
+	default 7340032 if ESP_SPIRAM_SIZE = 8388608
+	default 3145728 if ESP_SPIRAM_SIZE = 4194304
+	default 1572864 if ESP_SPIRAM_SIZE = 2097152
+
 comment "Storage partition"
 
 config OCRE_STORAGE_PARTITION
@@ -83,9 +92,11 @@ config OCRE_STORAGE_PARTITION_BLOCK_SIZE
 config OCRE_MERGE_HEX
     bool "Merge user_data partition in merged.hex"
     default n
+    depends on !SOC_FAMILY_ESPRESSIF_ESP32 || ESP_SIMPLE_BOOT
     help
         Enable to include littlefs formatted user_data partition
-        to be merged into merged.hex.
+        to be merged into merged.hex. For the ESP32 boards, the file is
+        merged.bin, because esptool cannot use zephyr.hex.
 
 endif
 
