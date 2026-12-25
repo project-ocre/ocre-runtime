@@ -1741,6 +1741,27 @@ class Attach(TestCase):
         self.assertIn("problem\n", self.ok("cat errors.txt; rm errors.txt"))
 
     @needs("has_redirection")
+    def test_slow_reader(self):
+        # After "ocre stop", it writes much more than what fits in the pipes, but nobody reads it yet
+        self.ok("ocre run -d -n c cli.wasm "
+                "on-stop continue out ready wait repeat 50000")
+        self.wait_until_ready()
+        second.start_command(
+            "ocre attach c | (while [ ! -e read ]; do sleep 0.1; done; cat) > slow.txt")
+        second.expect("Ctrl-C kills it.\n")
+        second.wait(0.3)
+        # It does not have to wait, so it ends by itself
+        self.ok("ocre stop c")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.ok("touch read")
+        second.finish_command()
+        size, slow = (int(self.ok(command)) for command in (
+            "ocre logs c | wc -c", "wc -c < slow.txt; rm slow.txt read"))
+        self.assertGreater(size, 600000)
+        self.assertGreater(slow, 0)
+        self.assertLess(slow, size // 2)
+
+    @needs("has_redirection")
     def test_input_from_a_pipe(self):
         self.ok("ocre run -d -i -n c cli.wasm cat")
         second.start_command(r"(printf '\030d\n'; sleep 30) | ocre attach c")
