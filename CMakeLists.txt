@@ -16,6 +16,9 @@ set(WAMR_BUILD_PLATFORM linux)
 # By default, the programs use the build directory
 option(OCRE_SYSTEM_PATHS "Use /var/lib/ocre and /run/ocre by default, to install the programs in the system" OFF)
 
+# This adds options for the compiler, so it is before the libraries
+include (cmake/sbom.cmake)
+
 # The images of the demo are only built together with it
 include (src/samples/demo/demo_containers.cmake)
 
