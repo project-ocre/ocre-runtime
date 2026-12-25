@@ -676,10 +676,28 @@ static int test_freopen(void)
 	return 0;
 }
 
+static bool has_content(const char *path, const char *content)
+{
+	char buffer[32];
+	int fd = open(path, O_RDONLY);
+	ssize_t len = fd < 0 ? -1 : read(fd, buffer, sizeof(buffer));
+
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	return len == (ssize_t)strlen(content) && !memcmp(buffer, content, len);
+}
+
+/* /dev/null=null, /test=test, /file: a file of the host with "host" */
+
 static int test_limit(void)
 {
 	int fds[1024];
 	int count = 0;
+	int server = open("/test/server", O_RDWR);
+
+	CHECK(server >= 0);
 
 	while (count < 1024 && (fds[count] = open("/dev/null", O_RDONLY)) >= 0) {
 		count++;
@@ -687,6 +705,28 @@ static int test_limit(void)
 
 	CHECK(errno == EMFILE);
 	CHECK(count >= 8 && count < 1024);
+
+	/* The drivers do not notice what fails: no client is lost, and the file keeps what it has */
+
+	CHECK(FAILS(accept(server, NULL, NULL), EMFILE));
+	CHECK(FAILS(open("/test/messages", O_RDONLY), EMFILE));
+	CHECK(FAILS(open("/test", O_RDONLY | O_DIRECTORY), EMFILE));
+	CHECK(FAILS(open("/file", O_WRONLY | O_TRUNC), EMFILE));
+	CHECK(!close(fds[--count]));
+	CHECK(has_content("/file", "host"));
+
+	/* What fails for another reason does not use one of them */
+
+	for (int i = 0; i < 3; i++) {
+		CHECK(FAILS(open("/test/slow-error", O_RDONLY), ECONNREFUSED));
+	}
+
+	int client = accept(server, NULL, NULL);
+	CHECK(client >= 0);
+	CHECK(send(client, "ping", 4, 0) == 4);
+	CHECK(FAILS(open("/dev/null", O_RDONLY), EMFILE));
+	CHECK(!close(client));
+	CHECK(!close(server));
 
 	while (count) {
 		CHECK(!close(fds[--count]));
@@ -975,19 +1015,6 @@ static int test_tcp_name(void)
 	return 0;
 }
 
-static bool has_content(const char *path, const char *content)
-{
-	char buffer[32];
-	int fd = open(path, O_RDONLY);
-	ssize_t len = fd < 0 ? -1 : read(fd, buffer, sizeof(buffer));
-
-	if (fd >= 0) {
-		close(fd);
-	}
-
-	return len == (ssize_t)strlen(content) && !memcmp(buffer, content, len);
-}
-
 /* /file, /file-ro: the same file of the host, which contains "host" */
 
 static int test_bind_file(void)
@@ -1175,6 +1202,7 @@ static bool try_accept(void)
 	int client = fd < 0 ? -1 : accept(fd, NULL, NULL);
 
 	if (client >= 0) {
+		send(client, "ping", 4, 0);
 		close(client);
 	}
 

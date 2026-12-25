@@ -116,7 +116,8 @@ struct wasi_vfs {
 	pthread_mutex_t lock;
 	struct fd_entry_vfs *fds;
 	size_t fds_count;
-	size_t files_count;
+	size_t files_count;    /* What CONFIG_OCRE_VFS_MAX_FILES limits, with the reserved ones */
+	size_t reserved_count; /* There is room for them in the table, but they are not there yet */
 	wasi_fd_t next_fd;
 
 	struct preopen *preopens;
@@ -324,58 +325,92 @@ static struct fd_entry_vfs *find_fd_locked(struct wasi_vfs *wasi, wasi_fd_t fd)
 	return NULL;
 }
 
-/* Takes ownership of what entry has, also if it fails. If the fd is negative, chooses one. */
+/* Makes room for one more, in addition to the reserved ones */
 
-static int add_fd_locked(struct wasi_vfs *wasi, struct fd_entry_vfs *entry)
+static bool grow_locked(struct wasi_vfs *wasi)
 {
-	int rc = -ENOMEM;
+	struct fd_entry_vfs *fds = realloc(wasi->fds, (wasi->fds_count + wasi->reserved_count + 1) * sizeof(*fds));
 
-	/* Directories of the host are already limited by WAMR */
-
-	if (entry->type != FD_HOST_DIRECTORY && !entry->preopened && wasi->files_count >= CONFIG_OCRE_VFS_MAX_FILES) {
-		rc = -EMFILE;
-		goto error;
-	}
-
-	struct fd_entry_vfs *fds = realloc(wasi->fds, (wasi->fds_count + 1) * sizeof(*fds));
 	if (!fds) {
-		goto error;
+		return false;
 	}
 
 	wasi->fds = fds;
 
-	if (entry->fd < 0) {
-		do {
-			entry->fd = wasi->next_fd;
-			wasi->next_fd = wasi->next_fd == INT32_MAX ? FIRST_VIRTUAL_FD : wasi->next_fd + 1;
-		} while (find_fd_locked(wasi, entry->fd));
+	return true;
+}
+
+/* Adds a directory of the host, which is already limited by the runtime engine, or a preopened one. Takes ownership of
+ * what entry has, also if it fails. */
+
+static int add_directory_fd(struct wasi_vfs *wasi, const struct fd_entry_vfs *entry)
+{
+	pthread_mutex_lock(&wasi->lock);
+	bool has_room = grow_locked(wasi);
+
+	if (has_room) {
+		wasi->fds[wasi->fds_count++] = *entry;
 	}
 
-	if (entry->type != FD_HOST_DIRECTORY && !entry->preopened) {
+	pthread_mutex_unlock(&wasi->lock);
+
+	if (!has_room) {
+		free(entry->path);
+	}
+
+	return has_room ? 0 : -ENOMEM;
+}
+
+/* Everything that can fail in the table has to happen before the driver opens or accepts something. If not, the driver
+ * would already have changed something, such as the size of a file, and a client that it accepted would be lost.
+ *
+ * After this, call either add_reserved() or cancel_reserved(). */
+
+static int reserve_fd(struct wasi_vfs *wasi)
+{
+	int rc = 0;
+
+	pthread_mutex_lock(&wasi->lock);
+
+	if (wasi->files_count >= CONFIG_OCRE_VFS_MAX_FILES) {
+		rc = -EMFILE;
+	} else if (!grow_locked(wasi)) {
+		rc = -ENOMEM;
+	} else {
 		wasi->files_count++;
+		wasi->reserved_count++;
 	}
 
-	wasi->fds[wasi->fds_count++] = *entry;
-
-	return 0;
-
-error:
-	if (entry->file) {
-		ocre_vfs_close(entry->file);
-	}
-
-	free(entry->path);
+	pthread_mutex_unlock(&wasi->lock);
 
 	return rc;
 }
 
-static int add_fd(struct wasi_vfs *wasi, struct fd_entry_vfs *entry)
+static void cancel_reserved(struct wasi_vfs *wasi)
 {
 	pthread_mutex_lock(&wasi->lock);
-	int rc = add_fd_locked(wasi, entry);
+	wasi->files_count--;
+	wasi->reserved_count--;
+	pthread_mutex_unlock(&wasi->lock);
+}
+
+/* Takes ownership of what entry has, and returns its number */
+
+static wasi_fd_t add_reserved(struct wasi_vfs *wasi, struct fd_entry_vfs *entry)
+{
+	pthread_mutex_lock(&wasi->lock);
+
+	do {
+		entry->fd = wasi->next_fd;
+		wasi->next_fd = wasi->next_fd == INT32_MAX ? FIRST_VIRTUAL_FD : wasi->next_fd + 1;
+	} while (find_fd_locked(wasi, entry->fd));
+
+	wasi->reserved_count--;
+	wasi->fds[wasi->fds_count++] = *entry;
+
 	pthread_mutex_unlock(&wasi->lock);
 
-	return rc;
+	return entry->fd;
 }
 
 /* The caller has to release what the entry has */
@@ -1049,20 +1084,21 @@ WASI_FUNCTION(sock_accept, (wasm_exec_env_t exec_env, wasi_fd_t fd, uint32_t fla
 
 	if (is_valid(exec_env, new_fd, sizeof(*new_fd))) {
 		struct fd_entry_vfs client = {
-			.fd = -1,
 			.type = FD_FILE,
 			.file_type = OCRE_VFS_SOCKET_STREAM,
 			.inode = entry.inode,
 			.flags = flags & __WASI_FDFLAG_NONBLOCK,
 		};
-		int rc = ocre_vfs_accept(entry.file, entry.flags & __WASI_FDFLAG_NONBLOCK, exec_env, &client.file);
+		int rc = reserve_fd(wasi);
 
 		if (!rc) {
-			rc = add_fd(wasi, &client);
-		}
+			rc = ocre_vfs_accept(entry.file, entry.flags & __WASI_FDFLAG_NONBLOCK, exec_env, &client.file);
 
-		if (!rc) {
-			*new_fd = client.fd;
+			if (rc) {
+				cancel_reserved(wasi);
+			} else {
+				*new_fd = add_reserved(wasi, &client);
+			}
 		}
 
 		err = to_wasi_errno(rc);
@@ -1525,7 +1561,7 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 {
 	struct wasi_vfs *wasi = get_wasi_vfs(exec_env);
 	struct ocre_vfs_stat st = {.type = OCRE_VFS_DIRECTORY};
-	struct fd_entry_vfs entry = {.fd = -1, .inode = to_inode(location->full)};
+	struct fd_entry_vfs entry = {.inode = to_inode(location->full)};
 	int rc = 0;
 
 	if (location->place == PLACE_VIRTUAL) {
@@ -1546,6 +1582,7 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 		}
 
 		entry.type = FD_DIRECTORY;
+		rc = rc ? rc : reserve_fd(wasi);
 	} else if (!rc && (oflags & __WASI_O_DIRECTORY)) {
 		rc = -ENOTDIR;
 	} else if (!rc) {
@@ -1558,8 +1595,16 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 		entry.type = FD_FILE;
 		entry.file_type = st.type;
 		entry.flags = fdflags & (__WASI_FDFLAG_APPEND | __WASI_FDFLAG_NONBLOCK);
-		rc = ocre_vfs_open(wasi->vfs, location->mount, location->relative, flags,
-				   fdflags & __WASI_FDFLAG_NONBLOCK, exec_env, &entry.file);
+		rc = reserve_fd(wasi);
+
+		if (!rc) {
+			rc = ocre_vfs_open(wasi->vfs, location->mount, location->relative, flags,
+					   fdflags & __WASI_FDFLAG_NONBLOCK, exec_env, &entry.file);
+
+			if (rc) {
+				cancel_reserved(wasi);
+			}
+		}
 	}
 
 	if (rc) {
@@ -1571,12 +1616,9 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 		location->full = NULL;
 	}
 
-	rc = add_fd(wasi, &entry);
-	if (!rc) {
-		*fd = entry.fd;
-	}
+	*fd = add_reserved(wasi, &entry);
 
-	return to_wasi_errno(rc);
+	return __WASI_ESUCCESS;
 }
 
 static wasi_errno_t (*host_path_open)(wasm_exec_env_t exec_env, wasi_fd_t dirfd, uint32_t dirflags, const char *path,
@@ -1632,7 +1674,7 @@ static wasi_errno_t track_directory(wasm_exec_env_t exec_env, struct location *l
 
 	location->full = NULL;
 
-	int rc = add_fd(get_wasi_vfs(exec_env), &entry);
+	int rc = add_directory_fd(get_wasi_vfs(exec_env), &entry);
 	if (rc) {
 		host_fd_close(exec_env, fd);
 	}
@@ -2780,6 +2822,7 @@ static void detach_locked(struct wasi_vfs *wasi)
 	wasi->fds = NULL;
 	wasi->fds_count = 0;
 	wasi->files_count = 0;
+	wasi->reserved_count = 0;
 	wasi->attached = false;
 	wasi->failed = false;
 	close_event(wasi);
@@ -2803,7 +2846,7 @@ static bool add_preopens(struct wasi_vfs *wasi)
 			.path = strdup(is_root ? "/" : wasi->preopens[i].path),
 		};
 
-		if (!entry.path || add_fd(wasi, &entry)) {
+		if (!entry.path || add_directory_fd(wasi, &entry)) {
 			LOG_ERR("Failed to allocate memory for the directories");
 			return false;
 		}

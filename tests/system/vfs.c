@@ -67,6 +67,8 @@ static const char *const messages[] = {"one", "three"};
 
 static char file_contents[] = "0123456789";
 static int mounted, opened;
+static int messages_opened;
+static int clients_lost; /* Accepted, but the container never got them, because it writes to all of them */
 static volatile bool inside, broken;
 
 struct test_file {
@@ -77,6 +79,7 @@ struct test_file {
 	pthread_t thread;
 	pthread_mutex_t lock;
 	bool ready;
+	bool written;
 };
 
 static void enter(void)
@@ -201,6 +204,7 @@ static int test_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 		pthread_mutex_init(&data->lock, NULL);
 		file->data = data;
 		opened++;
+		messages_opened += data->kind == 1;
 
 		if (!data->ready) {
 			pthread_create(&data->thread, NULL, slow_thread, file);
@@ -224,6 +228,7 @@ static void test_close(struct ocre_vfs_file *file)
 		pthread_join(data->thread, NULL);
 	}
 
+	clients_lost += data->kind < 0 && !data->written;
 	pthread_mutex_destroy(&data->lock);
 	free(data);
 	opened--;
@@ -287,6 +292,8 @@ static ssize_t test_write(struct ocre_vfs_file *file, const void *buffer, size_t
 	struct test_file *data = file->data;
 
 	enter();
+
+	data->written = true;
 
 	if (data->kind == 5) {
 		return leave(-EAGAIN);
@@ -650,11 +657,6 @@ void test_timer(void)
 {
 	run(LIST("timer"), NULL, NULL,
 	    LIST("/dev/tick=timer", "/dev/every=timer,every=30", "/dev/after=timer,every=30s,after=20ms"));
-}
-
-void test_limit(void)
-{
-	run(LIST("limit"), NULL, NULL, LIST("/dev/null=null"));
 }
 
 void test_driver(void)
@@ -1079,6 +1081,24 @@ static void remove_directory(const char *directory)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+void test_limit(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char file[128];
+
+	create_directory(directory);
+	snprintf(file, sizeof(file), "/file=bind,src=%s/data", directory);
+	messages_opened = 0;
+	clients_lost = 0;
+
+	run(LIST("limit"), NULL, NULL, LIST("/dev/null=null", "/test=test", file));
+
+	TEST_ASSERT_EQUAL_INT(0, messages_opened);
+	TEST_ASSERT_EQUAL_INT(0, clients_lost);
+	expect_host(directory, "data", "host");
+	remove_directory(directory);
+}
+
 void test_bind_file(void)
 {
 	char directory[] = HOST_DIRECTORY;
@@ -1489,6 +1509,8 @@ void test_no_memory(void)
 
 	int failures = 0;
 
+	clients_lost = 0;
+
 	for (int operation = 0, code = 0; code != 51; operation++) {
 		code = 0;
 
@@ -1519,6 +1541,7 @@ void test_no_memory(void)
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(20, failures);
+	TEST_ASSERT_EQUAL_INT(0, clients_lost);
 
 	/* An aborted container can leave a directory */
 
