@@ -430,6 +430,25 @@ class SbomTest(unittest.TestCase):
                           "./crypto/aes.c": "MIT", "./crypto/aes.h": "MIT"}, files)
         self.check()
 
+        # The file for the board also has the images
+        image = self.build / "modules/ocre/ocre-core/var/lib/ocre/images/hello.wasm"
+        image.parent.mkdir(parents=True)
+        image.write_text("image")
+        self.licenses.write_text(
+            LICENSES + "[file *.wasm]\nlicense = MIT\nreason = A test\n")
+        for name in ("merged.hex", "merged.bin"):
+            with self.subTest(name):
+                merged = self.build / "zephyr" / name
+                merged.write_text(name)
+                result = create()
+                self.assertEqual(0, result.returncode, result.stdout)
+                document = json.loads(self.output.read_text())
+                self.assertEqual(
+                    name, document["packages"][0]["packageFileName"])
+                self.assertTrue([file for file in document["files"]
+                                 if file["fileName"].endswith("/hello.wasm")])
+                merged.unlink()
+
         # If nobody knows it, it must not be missing in silence
         self.output.unlink()
         (self.root / "deps").write_text("\n".join((main, unused)))
