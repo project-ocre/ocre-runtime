@@ -32,6 +32,7 @@
 #define CONFIG_OCRE_VFS				1
 #define CONFIG_OCRE_VFS_MAX_FILES		256
 #define CONFIG_OCRE_VFS_NULL			1
+#define CONFIG_OCRE_VFS_TIMER			1
 
 /* How much of the output of each container is kept. It can be set in the build. Without logs, it is 0. */
 #ifndef CONFIG_OCRE_CONTAINER_LOG_SIZE

@@ -83,6 +83,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     programs/test_restart
     vfs/test_vfs
     vfs/test_vfs_null
+    vfs/test_vfs_timer
 )
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)

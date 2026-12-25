@@ -15,13 +15,15 @@ The option `-D` of `ocre run` and `ocre create` adds one virtual file. Use it ag
 -D PATH=DRIVER[,OPTION[=VALUE]]...
 ```
 
-| Part | Example | Rules |
-|------|---------|-------|
-| Path in the container | `/dev/null` | It is absolute. The directories that lead to it do not need to exist. `.`, `..` and repeated `/` are removed |
-| Driver | `null` | One of the [list](README.md#the-drivers), or one that [your application adds](WritingDrivers.md#register-it) |
-| Options | `unit=celsius` | In any order, each one only once. The page of each driver has them. Some have no value |
+For example, in `-D /dev/tick=timer,every=10s,after=1s`:
 
-A number is decimal, or hexadecimal if it starts with `0x`.
+| Part | Here | Rules |
+|------|------|-------|
+| Path in the container | `/dev/tick` | It is absolute. The directories that lead to it do not need to exist. `.`, `..` and repeated `/` are removed |
+| Driver | `timer` | One of the [list](README.md#the-drivers), or one that [your application adds](WritingDrivers.md#register-it) |
+| Options | `every=10s` and `after=1s` | In any order, each one only once. The page of each driver has them. Some have no value |
+
+A number is decimal, or hexadecimal if it starts with `0x`. The [times of a timer](drivers/timer.md#options) have their own form.
 
 ### Special characters
 
@@ -112,7 +114,7 @@ For the last one, the messages of Ocre say more. Without a daemon, they are in t
 
 The virtual files are a part of the container, like its other options. They are there again each time that it starts, also after a restart of the system. To change them, remove the container and create it again.
 
-Each time that the container starts, its files are open for the first time. What a driver keeps is only lost when the container is removed, or when the process of Ocre ends.
+Each time that the container starts, its files are open for the first time. For example, a timer starts again from the beginning. What a driver keeps is only lost when the container is removed, or when the process of Ocre ends.
 
 ## Security
 

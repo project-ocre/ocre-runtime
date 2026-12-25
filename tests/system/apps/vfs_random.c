@@ -10,7 +10,7 @@
  *
  * Arguments: SEED CALLS [wild]. With "wild", some pointers are not valid, so the runtime engine can abort it.
  *
- * It has these files: /null, and /rw, a directory of the host. Next to it in the host, there is a file
+ * It has these files: /null, /tick=timer, and /rw, a directory of the host. Next to it in the host, there is a file
  * "outside" with SECRET, and another one with the name SECRET_NAME. The exit code is 1 if it could see one of them. The
  * test also has to check that nothing changed outside.
  *
@@ -218,7 +218,7 @@ static int32_t readable(struct fuzz *fuzz)
 static const char *path(struct fuzz *fuzz, int which, uint32_t *len)
 {
 	static const char *const parts[] = {
-		"", ".", "..", "..", "rw", "null", "data", "sub", "inner", "outside", "a", "b", "link", "\1",
+		"", ".", "..", "..", "rw", "null", "tick", "data", "sub", "inner", "outside", "a", "b", "link", "\1",
 	};
 	char *text = fuzz->paths[which];
 	uint32_t used = 0;

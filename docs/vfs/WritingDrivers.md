@@ -380,7 +380,7 @@ There are two ways, and a driver can use both of them:
 | What changes `poll()` | What to do |
 |-----------------------|------------|
 | Something in the driver, such as a new value | Call `ocre_vfs_notify()` |
-| The time | Store how long to wait in `timeout`, in `poll()`. `ocre_vfs_now()` is the clock. |
+| The time | Store how long to wait in `timeout`, in `poll()`. `ocre_vfs_now()` is the clock. The driver [`timer`](drivers/timer.md) only needs this |
 
 `ocre_vfs_notify()` cannot be called from an interrupt. On Zephyr, submit a work item (`k_work_submit()`) there, which calls it.
 
@@ -408,7 +408,7 @@ The strings that a driver gets are only valid until the function returns.
 
 ### Make it easy to use
 
-- Use text, such as `21.5`. Then people can try the driver with simple programs, and every language can use it.
+- Use text, such as `21.5` or `every 1000`. Then people can try the driver with simple programs, and every language can use it.
 - If there are messages, one read returns one message. If the buffer is too small, return `-EMSGSIZE`, and keep the message.
 - To configure something, use another file in the same directory, such as `ctl`. `ioctl()` does not reach a driver.
 - If the file has a content with a position, return `OCRE_VFS_REGULAR_FILE` in `stat()`. Then `read()` and `write()` have the offset. For all the other types, the offset has no meaning.

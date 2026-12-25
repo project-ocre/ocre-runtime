@@ -323,6 +323,13 @@ class TestCase(unittest.TestCase):
         self.assertEqual((expected, "cli.wasm"),
                          self.containers(terminal)[name])
 
+    def wait_for_log(self, name, text):
+        for _ in range(100):
+            if self.ok(f"ocre logs {name}") == text:
+                return
+            first.wait(0.1)
+        self.fail(f"The log of '{name}' is not '{text}'")
+
     def run_and_wait(self, arguments):
         """Run a container. Returns its output and how it ended."""
         output, _ = first.run(f"ocre run -n c {arguments}")
@@ -491,6 +498,7 @@ class General(TestCase):
             "-D a=null cli.wasm": "path must be absolute",
             "-D /a=nothing cli.wasm": "Failed to create container",
             "-D /a=null,nothing=1 cli.wasm": "Failed to create container",
+            "-D /a=timer,every=x cli.wasm": "Failed to create container",
             "-D /a=null -D /a=null cli.wasm": "Failed to create container",
         }
         for command in ("create", "run"):
@@ -1578,6 +1586,13 @@ class SharedMemory(TestCase):
 class Devices(TestCase):
     """Virtual files, which are served by drivers"""
 
+    def test_timer(self):
+        start = time.monotonic()
+        # Each time that it is opened, it is another timer
+        self.assertEqual("1\n1\n", self.ok("ocre run --rm -D /dev/tick=timer,once=300 cli.wasm "
+                                           "read /dev/tick read /dev/tick"))
+        self.assertGreater(time.monotonic() - start, 0.6)
+
     def test_null(self):
         options = "-D /dev/null=null -D /empty=null"
         self.assertEqual("end\n", self.ok(f"ocre run --rm {options} cli.wasm "
@@ -1601,10 +1616,13 @@ class Devices(TestCase):
                 ("-D /a=missing", "There is no driver 'missing'"),
                 ("-D /a=null,x",
                  "The driver 'null' does not have the option 'x'"),
+                ("-D /a=timer,once=1,once=1",
+                 "The option 'once' was given twice"),
                 ("-D /a=null -D /a=null", "There are two devices in '/a'"),
                 (f"-v {one}:/a -D /a=null",
                  "Something else is mounted on '/a'"),
-                ("-D /=null", "Only a directory can be mounted on '/'")):
+                ("-D /=null", "Only a directory can be mounted on '/'"),
+                ("-D /a=timer,once=0", "Failed to mount the device '/a=timer,once=0': rc=-22")):
             with self.subTest(options):
                 output, success = first.run(f"ocre create {options} cli.wasm")
                 self.assertFalse(success, output)
@@ -1619,6 +1637,74 @@ class Devices(TestCase):
                 "write /dev/null nothing read /dev/null write /a.txt hello read /a.txt")
         for _ in range(3):
             self.assertEqual("hello\nc\n", self.ok("ocre start c"))
+
+    def test_kill(self):
+        # It waits for one hour
+        self.ok(
+            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm out ready read /dev/tick")
+        for _ in range(2):
+            self.wait_for_log("c", "ready\n")
+            self.assertStatus("RUNNING", "c")
+            self.ok("ocre kill c")
+            self.assertEqual("137\n", self.ok("ocre wait c"))
+            self.ok("ocre start c")
+        self.ok("ocre kill c")
+
+    def test_stop(self):
+        # While it waits for one hour. The handler runs immediately, and not only when the container is killed.
+        self.ok("ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm "
+                "on-stop continue out ready read /dev/tick exit 3")
+        self.wait_for_log("c", "ready\n")
+        start = time.monotonic()
+        self.ok("ocre stop c")
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual("3\n", self.ok("ocre wait c"))
+        self.assertEqual("ready\nstopping\n", self.ok("ocre logs c"))
+        self.ok("ocre rm c")
+        # Without a handler
+        self.ok(
+            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm out ready read /dev/tick")
+        self.wait_for_log("c", "ready\n")
+        self.ok("ocre stop c")
+        self.assertEqual("143\n", self.ok("ocre wait c"))
+
+    def test_pause(self):
+        # It writes how many times the timer has expired since the last time. This is 1 if it is fast enough.
+        self.ok(
+            "ocre run -d -n c -D /dev/tick=timer,every=200 cli.wasm read /dev/tick")
+        first.wait(1)
+        for _ in range(2):
+            self.ok("ocre pause c")
+            self.assertStatus("PAUSED", "c")
+            first.wait(0.3)
+            before = self.ok("ocre logs c")
+            first.wait(2)
+            self.assertEqual(before, self.ok("ocre logs c"))
+            self.ok("ocre unpause c")
+            first.wait(1)
+            after = self.ok("ocre logs c")
+            self.assertTrue(after.startswith(before), after)
+            # The file is still open, and nothing was lost. The read that waited can have got one of them already.
+            counts = [int(line) for line in after[len(before):].splitlines()]
+            self.assertGreaterEqual(max(counts[:2]), 8, counts)
+            self.assertGreater(len(counts), 2)
+
+    def test_kill_while_paused(self):
+        self.ok(
+            "ocre run -d -n c -D /dev/tick=timer,every=200 cli.wasm read /dev/tick")
+        for _ in range(2):
+            first.wait(1)
+            self.ok("ocre pause c")
+            first.wait(0.3)
+            before = self.ok("ocre logs c")
+            self.assertNotEqual("", before)
+            self.ok("ocre kill c")
+            self.assertEqual("137\n", self.ok("ocre wait c"))
+            self.assertEqual(before, self.ok("ocre logs c"))
+            # The next time, it is not paused anymore
+            self.ok("ocre start c")
+            self.assertStatus("RUNNING", "c")
+        self.ok("ocre kill c")
 
 
 class Documentation(TestCase):

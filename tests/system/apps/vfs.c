@@ -72,6 +72,16 @@ static int count_entries(const char *path, const char *name, int *type)
 	return count;
 }
 
+static int check_timer_read(int fd, const char *expected)
+{
+	char buffer[32] = "";
+
+	CHECK(read(fd, buffer, sizeof(buffer) - 1) == (ssize_t)strlen(expected));
+	CHECK(!strcmp(buffer, expected));
+
+	return 0;
+}
+
 /* /dev/null=null and /dev/sub/null=null */
 
 static int test_list(void)
@@ -160,6 +170,108 @@ static int test_null(void)
 	return 0;
 }
 
+/* /dev/tick=timer, /dev/every=timer,every=30 and /dev/after=timer,every=30s,after=20ms */
+
+static int test_timer(void)
+{
+	int fd = open("/dev/tick", O_RDWR);
+	CHECK(fd >= 0);
+
+	/* Not running: the end of the file */
+
+	CHECK(!check_timer_read(fd, ""));
+
+	/* A read waits until it expires */
+
+	long long start = now_ms();
+	CHECK(write(fd, "once 100\n", 9) == 9);
+	CHECK(!check_timer_read(fd, "1\n"));
+	CHECK(now_ms() - start >= 99);
+	CHECK(!check_timer_read(fd, ""));
+
+	/* poll() */
+
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	start = now_ms();
+	CHECK(write(fd, "once 200", 8) == 8);
+	CHECK(poll(&pfd, 1, 0) == 0);
+	CHECK(poll(&pfd, 1, 50) == 0);
+	CHECK(now_ms() - start >= 49);
+	CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == POLLIN);
+	CHECK(now_ms() - start >= 199);
+	CHECK(!check_timer_read(fd, "1\n"));
+
+	/* Without waiting */
+
+	CHECK(!fcntl(fd, F_SETFL, O_NONBLOCK));
+	CHECK(write(fd, "every 20", 8) == 8);
+	char buffer[16] = "";
+	CHECK(FAILS(read(fd, buffer, sizeof(buffer)), EAGAIN));
+
+	/* It counts the times that nobody was reading */
+
+	usleep(90000);
+	CHECK(read(fd, buffer, sizeof(buffer) - 1) > 0);
+	CHECK(atoi(buffer) >= 4);
+	CHECK(write(fd, "stop", 4) == 4);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+
+	CHECK(FAILS(write(fd, "every", 5), EINVAL));
+	CHECK(FAILS(write(fd, "every 0", 7), EINVAL));
+	CHECK(FAILS(write(fd, "every -1", 8), EINVAL));
+	CHECK(FAILS(write(fd, "every 1x", 8), EINVAL));
+	CHECK(FAILS(write(fd, "every 1sx", 9), EINVAL));
+	CHECK(FAILS(write(fd, "once 1 after 1", 14), EINVAL));
+	CHECK(FAILS(write(fd, "every 1 after", 13), EINVAL));
+	CHECK(FAILS(write(fd, "every 1 after 0", 15), EINVAL));
+	CHECK(FAILS(write(fd, "every 1 after 1 ", 16), EINVAL));
+	CHECK(FAILS(write(fd, "every 99999999999999999999", 26), EINVAL));
+	CHECK(!close(fd));
+
+	/* Started by its options, and read with the C library */
+
+	FILE *file = fopen("/dev/every", "r");
+	CHECK(file);
+
+	start = now_ms();
+	for (int i = 0; i < 3; i++) {
+		char line[16];
+
+		CHECK(fgets(line, sizeof(line), file));
+		CHECK(atoi(line) >= 1);
+	}
+	CHECK(now_ms() - start >= 80);
+	CHECK(!fclose(file));
+
+	/* The first time is not the same as the others */
+
+	start = now_ms();
+	fd = open("/dev/after", O_RDWR);
+	pfd.fd = fd;
+	CHECK(fd >= 0);
+	CHECK(!check_timer_read(fd, "1\n"));
+	CHECK(now_ms() - start >= 19 && now_ms() - start < 10000);
+	CHECK(poll(&pfd, 1, 50) == 0);
+
+	start = now_ms();
+	CHECK(write(fd, "every 80ms after 10ms", 21) == 21);
+	CHECK(!check_timer_read(fd, "1\n"));
+	CHECK(poll(&pfd, 1, 5000) == 1);
+	CHECK(now_ms() - start >= 89);
+
+	/* Shorter than a millisecond */
+
+	CHECK(write(fd, "every 500us", 11) == 11);
+	usleep(100000);
+	memset(buffer, 0, sizeof(buffer));
+	CHECK(read(fd, buffer, sizeof(buffer) - 1) > 0);
+	CHECK(atoi(buffer) >= 199);
+	CHECK(!close(fd));
+
+	return 0;
+}
+
 /* What the documentation says about every file that is not a regular one (docs/vfs/Mounting.md) */
 
 static int check_every_device(const char *path, mode_t type)
@@ -210,7 +322,7 @@ static int check_every_device(const char *path, mode_t type)
 	return 0;
 }
 
-/* /dev/null=null. The container does not have other files. */
+/* /dev/null=null, /dev/tick=timer. The container does not have other files. */
 
 static int test_every_device(void)
 {
@@ -218,6 +330,7 @@ static int test_every_device(void)
 	struct pollfd pfd = {.events = POLLIN | POLLOUT};
 
 	CHECK(!check_every_device("/dev/null", S_IFCHR));
+	CHECK(!check_every_device("/dev/tick", S_IFCHR));
 
 	/* The directories that lead to them */
 
@@ -238,6 +351,107 @@ static int test_every_device(void)
 	pfd.fd = fd;
 	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
 
+	/* A timer that is not running, and one that is */
+
+	fd = open("/dev/tick", O_RDWR);
+	CHECK(fd >= 0);
+	pfd.fd = fd;
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
+	CHECK(write(fd, "once 100", 8) == 8);
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == POLLOUT);
+	usleep(110000);
+	CHECK(FAILS(read(fd, buffer, 1), EMSGSIZE));
+	CHECK(read(fd, buffer, 2) == 2);
+
+	return 0;
+}
+
+/* /dev/tick=timer. stdin is a socket: the test writes "x" after it gets "ready". */
+
+static int test_poll_mixed(void)
+{
+	char buffer[16];
+	int fd = open("/dev/tick", O_RDWR);
+	CHECK(fd >= 0);
+
+	struct pollfd pfds[] = {{.fd = 0, .events = POLLIN}, {.fd = fd, .events = POLLIN}};
+
+	/* Neither */
+
+	long long start = now_ms();
+	CHECK(write(fd, "once 300", 8) == 8);
+	CHECK(poll(pfds, 2, 50) == 0);
+	CHECK(now_ms() - start >= 49);
+
+	/* The virtual one */
+
+	CHECK(poll(pfds, 2, 5000) == 1);
+	CHECK(!pfds[0].revents && pfds[1].revents == POLLIN);
+	CHECK(now_ms() - start >= 299 && now_ms() - start < 3000);
+	CHECK(!check_timer_read(fd, "1\n"));
+
+	/* The one of the host */
+
+	CHECK(write(fd, "once 60000", 10) == 10);
+	CHECK(write(1, "ready", 5) == 5);
+	start = now_ms();
+	CHECK(poll(pfds, 2, 20000) == 1);
+	CHECK(pfds[0].revents == POLLIN && !pfds[1].revents);
+	CHECK(now_ms() - start < 10000);
+
+	/* Both */
+
+	CHECK(write(fd, "stop", 4) == 4);
+	CHECK(poll(pfds, 2, 5000) == 2);
+	CHECK(read(0, buffer, sizeof(buffer)) == 1);
+
+	/* Closed */
+
+	CHECK(!close(fd));
+	CHECK(poll(pfds, 2, 5000) == 1);
+	CHECK(pfds[1].revents == POLLNVAL);
+
+	return 0;
+}
+
+/* /dev/tick=timer. The C library only asks for relative times, so this does not use it. */
+
+static int test_poll_absolute(void)
+{
+	int fd = open("/dev/tick", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "once 3600000", 12) == 12);
+
+	static const __wasi_clockid_t clocks[] = {__WASI_CLOCKID_MONOTONIC, __WASI_CLOCKID_REALTIME};
+
+	for (int i = 0; i < 2; i++) {
+		const long long start = now_ms();
+		__wasi_event_t events[2];
+		__wasi_timestamp_t now;
+		__wasi_size_t count;
+		__wasi_subscription_t subscriptions[] = {
+			{.userdata = 1, .u = {.tag = __WASI_EVENTTYPE_FD_READ, .u.fd_read.file_descriptor = fd}},
+			{.userdata = 2,
+			 .u = {.tag = __WASI_EVENTTYPE_CLOCK,
+			       .u.clock = {.id = clocks[i], .flags = __WASI_SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME}}},
+		};
+
+		/* In the future */
+
+		CHECK(!__wasi_clock_time_get(clocks[i], 1, &now));
+		subscriptions[1].u.u.clock.timeout = now + 200000000;
+		CHECK(!__wasi_poll_oneoff(subscriptions, events, 2, &count));
+		CHECK(count == 1 && events[0].userdata == 2 && !events[0].error);
+		CHECK(now_ms() - start >= 199 && now_ms() - start < 5000);
+
+		/* In the past */
+
+		subscriptions[1].u.u.clock.timeout = now;
+		CHECK(!__wasi_poll_oneoff(subscriptions, events, 2, &count));
+		CHECK(count == 1 && events[0].userdata == 2 && !events[0].error);
+		CHECK(now_ms() - start < 5000);
+	}
+
 	return 0;
 }
 
@@ -252,7 +466,7 @@ static void handle_stop(int number)
 /* Waits forever in one function. The test kills the container, or stops it. Then the handler runs, and the function
  * fails with EINTR.
  *
- * /test=test, where "never" is never ready. */
+ * /dev/tick=timer, /test=test, where "never" is never ready. The others only exist if the test uses them. */
 
 static int test_wait(const char *operation, bool stop)
 {
@@ -266,6 +480,9 @@ static int test_wait(const char *operation, bool stop)
 		{"accept", "/test/never", O_RDWR},
 		{"poll", "/test/never", O_RDWR},
 		{"poll-mixed", "/test/never", O_RDWR},
+		{"read-timer", "/dev/tick", O_RDWR},
+		{"poll-timer", "/dev/tick", O_RDWR},
+		{"poll-mixed-timer", "/dev/tick", O_RDWR},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -281,6 +498,10 @@ static int test_wait(const char *operation, bool stop)
 			fd = open(files[i].path, files[i].flags);
 			CHECK(fd >= 0);
 		}
+	}
+
+	if (strstr(operation, "timer")) {
+		CHECK(write(fd, "once 3600000", 12) == 12);
 	}
 
 	struct pollfd pfds[] = {{.fd = fd, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
@@ -527,11 +748,11 @@ static int test_driver_poll_mixed(void)
 	return 0;
 }
 
-/* Everything is opened, and nothing is closed. /dev/null, /test and /data */
+/* Everything is opened, and nothing is closed. /dev/null, /dev/tick, /test and /data */
 
 static int test_open_all(void)
 {
-	static const char *const paths[] = {"/dev/null", "/test/file", "/data/data"};
+	static const char *const paths[] = {"/dev/null", "/dev/tick", "/test/file", "/data/data"};
 
 	for (int i = 0; i < 2; i++) {
 		for (size_t j = 0; j < sizeof(paths) / sizeof(paths[0]); j++) {
@@ -701,6 +922,9 @@ int main(int argc, char **argv)
 	} tests[] = {
 		{"list", test_list},
 		{"null", test_null},
+		{"timer", test_timer},
+		{"poll_mixed", test_poll_mixed},
+		{"poll_absolute", test_poll_absolute},
 		{"every_device", test_every_device},
 		{"filesystem", test_filesystem},
 		{"freopen", test_freopen},

@@ -28,3 +28,9 @@ ocre_add_unit_test(vfs_null
     SOURCES null.c
     LIBRARIES OcreTestVfs OcrePlatform
 )
+
+ocre_add_unit_test(vfs_timer
+    SOURCES timer.c
+    LIBRARIES OcreTestVfs OcrePlatform
+    WRAP clock_gettime
+)

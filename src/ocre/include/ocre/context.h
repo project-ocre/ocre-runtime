@@ -134,6 +134,7 @@ struct ocre_container_args {
 	 * @code
 	 * const char *devices[] = {
 	 *     "/dev/null=null",
+	 *     "/dev/tick=timer,every=1000",
 	 *     NULL
 	 * };
 	 * @endcode

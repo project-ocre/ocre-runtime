@@ -244,6 +244,12 @@ config OCRE_VFS_NULL
     help
       A file which is always empty, and that discards what is written to it.
 
+config OCRE_VFS_TIMER
+    bool "Driver 'timer'"
+    default y
+    help
+      A file which can be read each time that a timer expires.
+
 endif # OCRE_VFS
 
 comment "Control Interface"
