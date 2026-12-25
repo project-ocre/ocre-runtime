@@ -618,9 +618,6 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	return context;
 
-error_module:
-	wasm_runtime_unload(context->module);
-
 error:
 	if (context) {
 		if (context->module) {
