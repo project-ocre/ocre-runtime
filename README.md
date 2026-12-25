@@ -11,23 +11,44 @@ SPDX-License-Identifier: Apache-2.0 -->
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/9691/badge)](https://www.bestpractices.dev/projects/9691)
 [![slack](https://img.shields.io/badge/slack-ocre-brightgreen.svg?logo=slack)](https://lfedge.slack.com/archives/C07F190CC3X)
 
-Powered by WebAssembly, the Ocre runtime is available in both Zephyr and Linux variants and supports OCI-like application containers. It is much lighter than traditional container runtimes like Docker.
+Powered by WebAssembly, the Ocre runtime is available for Linux, Zephyr and NuttX, and supports OCI-like application containers. It is much lighter than traditional container runtimes like Docker.
 
-With Ocre, developers can run the exact same application container binaries written in choice of programming language on both the Linux and Zephyr-based runtime versions spanning CPU and MCU-based devices.
+With Ocre, developers can run the exact same application container binaries written in choice of programming language on all of them, from CPU to MCU-based devices.
 
 Our mission is to make it as easy to develop and securely deploy apps for the billions of embedded devices in the physical world as it is in the cloud.
 
 ## What it can do
 
-|  | Linux | Zephyr |
-| --- | :---: | :---: |
-| Run containers, several at the same time | ✅ | ✅ |
-| [Command line](docs/OcreCli.md): `run`, `ps`, `logs`, `attach`, `stop` and more | ✅ | ✅ |
-| Download images | `http`, `https` | `http`, `https` |
-| Files, mounts and named volumes | ✅ | ✅ |
-| Network | ✅ | ✅ |
-| Start a container again after it fails | ✅ | Not yet |
-| One process for each container | ✅ | Not applicable |
+|  | [Linux](docs/GetStartedLinux.md) | [Zephyr](docs/GetStartedZephyr.md) | [NuttX](docs/GetStartedNuttx.md) |
+| --- | :---: | :---: | :---: |
+| **How to run it** | | | |
+| Daemon: `ocred` runs the containers, and `ocre` controls it | ✅ [docs](docs/programs/daemon.md) | No | ✅ [docs](docs/programs/nuttx.md) |
+| Daemonless: only `ocre` | ✅ [docs](docs/programs/daemonless.md) | No | Not yet |
+| Firmware: everything in one program, with `ocre` in its shell | No | ✅ [docs](docs/samples/firmware.md) | With the daemon |
+| Library in your own application | ✅ [docs](docs/EmbeddingOcre.md) | ✅ [docs](docs/CustomZephyrApplication.md) | ✅ |
+| Packages and OCI image | ✅ [docs](docs/Packages.md) | No | No |
+| **Containers** | | | |
+| Several at the same time | ✅ | ✅ | ✅ |
+| Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
+| Start again after a failure | ✅ | Not yet | Not yet |
+| Start when the system starts | ✅ | Not yet | Not yet |
+| Remove in the background when it ends (`-d --rm`) | ✅ | Not yet | Not yet |
+| Images compiled ahead of time ([AOT](docs/WritingContainers.md#aot-images)) | ✅ | ✅ | Not tested |
+| Each one is a | Process | Thread | Thread |
+| **What a container can use** | | | |
+| Files, mounts and named volumes | ✅ | ✅ | ✅ |
+| Network | ✅ | ✅ | ✅ |
+| [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, `bind` and `tcp_client` | ✅ | ✅ | ✅ |
+| [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
+| **[Command line](docs/OcreCli.md)** | | | |
+| `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
+| Logs | In files | In RAM | In RAM |
+| Download images | `http`, `https` | `http`, `https` | `http` |
+| Pipes and files as input and output | ✅ | No | ✅ |
+| Several terminals at the same time | ✅ | ✅ | ✅ |
+| **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Simulator, QEMU |
+
+[^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/WritingContainers.md#aot-images).
 
 The containers are WebAssembly programs with WASI. They can be written in any language that compiles to it, such as C, C++ or Rust. Ocre cannot run the images made for Docker.
 

@@ -19,7 +19,7 @@ flowchart TB
     containers -- WASI --> engine[Runtime engine]
     engine --- library[Ocre Library]
     library --> platform[Ocre Platform]
-    platform --> zephyr[Zephyr] & linux[Linux]
+    platform --> zephyr[Zephyr] & nuttx[NuttX] & linux[Linux]
 ```
 
 A container only knows [WASI](https://wasi.dev), a small standard interface for files, clocks, random numbers and sockets. It does not know on which operating system it runs, so the same image works on all of them.
@@ -29,11 +29,12 @@ The library does not run by itself. There is always a program around it:
 | Program | Where the containers run | Who controls them |
 |---------|--------------------------|-------------------|
 | [`firmware` sample](samples/firmware.md) on Zephyr | One thread for each container, all in the firmware | The `ocre` command, in the shells of Zephyr |
+| [`ocred`](programs/nuttx.md) on NuttX | One thread for each container, all in `ocred` | The `ocre` command, in the shells of NuttX |
 | [Daemon](programs/daemon.md) on Linux | One process for each container | `ocre`, through the `ocred` daemon |
 | [Daemonless](programs/daemonless.md) on Linux | One process for each container | `ocre` itself |
-| [Your application](EmbeddingOcre.md), on both | One thread for each container, all in your process | Your code |
+| [Your application](EmbeddingOcre.md), on all of them | One thread for each container, all in your process | Your code |
 
-The first three have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
+All but the last one have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
 
 ## What is behind a file
 
@@ -74,6 +75,8 @@ flowchart LR
 - The [logs](OcreCli.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context. So a container that was started in the console can be stopped with telnet.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](WritingContainers.md#aot-images) for which they do not work.
+
+With NuttX, it is almost the same. The difference is that [`ocred`](programs/nuttx.md) is a program that has to be started, and all the containers end with it.
 
 If your product does not need a shell, leave it out, and call the library from your own code. Check [Custom Zephyr application](CustomZephyrApplication.md).
 

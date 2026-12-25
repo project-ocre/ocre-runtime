@@ -67,24 +67,24 @@ An image can also be compiled to native code before it is used (AOT). It is fast
 
 The compiler is `wamrc`, and it must come from the same version of WAMR as Ocre. There is an example for a board in [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md#aot).
 
-On Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. An image that is not compiled does not have these limits, and on Linux there are none, because each container has its own process.
+On Zephyr and NuttX, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. An image that is not compiled does not have these limits, and on Linux there are none, because each container has its own process.
 
 ## Arguments, environment, input and output
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
 - The container only gets the environment variables that were given to it. It does not see the ones of the host.
-- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr, the output goes to the console, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input is always empty.
+- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr and NuttX, the output goes to the shell where the command was typed, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input comes from [`ocre attach`](OcreCli.md#container-attach). On NuttX, it is the one of the `ocre` command if the container is not detached.
 
 ## Capabilities
 
 By default, a container can compute, read the clocks, get random numbers, and use its standard input, output and error. Files, network addresses and shared memory need a capability, a mount or a [virtual file](vfs/README.md):
 
-| Capability | What it gives | Zephyr option |
-|------------|---------------|---------------|
+| Capability | What it gives | Zephyr and NuttX option |
+|------------|---------------|-------------------------|
 | `filesystem` | A private root directory that can be written | `CONFIG_OCRE_FILESYSTEM` |
 | `networking` | IPv4 sockets and names (DNS) | `CONFIG_OCRE_NETWORKING` |
 | `ocre:shared_heap` | A memory area that is common to all the containers that have this capability | `CONFIG_OCRE_SHARED_HEAP` |
-| `ocre:api` | Deprecated: do not use it in new containers | |
+| `ocre:api` | Deprecated: do not use it in new containers | Zephyr only: `CONFIG_OCRE_API` |
 
 On Linux, all of them are available in the Ocre Library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs run each container in its own process. So they refuse `ocre:api`.
 

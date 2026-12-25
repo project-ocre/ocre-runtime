@@ -9,13 +9,13 @@ System Tests are tests designed to test the entire system as a black box,
 including all components and dependencies.
 We usually build it in release mode, so we test exactly what we are delivering.
 
-Currently, these are available for POSIX and Zephyr platforms.
+Currently, these are available for POSIX, Zephyr and NuttX platforms.
 
 However, these are also sometimes reused for memory [leak checks](LeakChecks.md) and [source code coverage generation](CoverageReports.md).
 In these cases, Ocre needs to be built with instrumentation so it is not testing the release build.
 For more information on those, refer to their specific documentation.
 
-This page has two of the [three levels](README.md#three-levels): the system tests of the library, for [Linux](#linux) and [Zephyr](#zephyr), which call its API, and the [end-to-end tests](#end-to-end-tests), which use the finished programs. The first level is the [unit tests](UnitTests.md), for one component without the others.
+This page has two of the [three levels](README.md#three-levels): the system tests of the library, for [Linux](#linux), [Zephyr](#zephyr) and [NuttX](#nuttx), which call its API, and the [end-to-end tests](#end-to-end-tests), which use the finished programs. The first level is the [unit tests](UnitTests.md), for one component without the others.
 
 These tests are configured in the CI workflows as a quality gate. All PRs must pass all of them.
 
@@ -129,6 +129,8 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | Daemon in the [OCI image](../OciImage.md), with the `ocre` of the host | Two pseudo-terminals |
 | `firmware` sample, on `native_sim` and in QEMU | The console, and telnet |
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
+| [`ocred` on NuttX](../programs/nuttx.md), in its simulator | The console, and telnet |
+| `ocred` on NuttX, on an emulated Arm Cortex-A7 in QEMU | The console, and telnet |
 
 It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
@@ -171,6 +173,17 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build
 For `native_sim`, the board is `native_sim/native/64`.
 
 `build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
+
+### On NuttX
+
+From the root of the repository, with the [tools for NuttX](#nuttx):
+
+```sh
+tests/system/nuttx/build.sh sim cli build/sim-cli
+tests/system/cli/test_cli.py nuttx sim build/sim-cli
+```
+
+For QEMU, the board is `qemu-armv7a`. The other tests use `mps2-an521`, but NuttX has no driver for its network.
 
 ### On a real board
 
@@ -287,6 +300,58 @@ program and the images, and read the result on the serial port.
 ### Details
 
 Each test is a separate program. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
+
+## NuttX
+
+### Build and run
+
+Use the `nuttx` [Devcontainer](../Devcontainers.md), or a Linux host with the packages of its Dockerfile. Build one test for the simulator, and run it:
+
+```sh
+tests/system/nuttx/build.sh sim context
+tests/system/nuttx/run.sh sim
+```
+
+The first time, `build.sh` downloads NuttX to the `build` directory. After that, only what changed is built again. Use a different directory for each board, as the last argument of both scripts. Otherwise, everything is built again when the board changes.
+
+To build and run all of them, and also the [end-to-end tests](#end-to-end-tests):
+
+```sh
+tests/system/nuttx/run_suites.sh sim
+```
+
+These are the tests:
+
+- `lib`, `ocre`, `context`, `container` and `input_output`: the same as on the other platforms
+- `programs`: programs that use Ocre one after the other
+- `download`: the download of images, from a server in the same device
+
+And these are the boards:
+
+- `sim`: the simulator, which is a program for Linux
+- `mps2-an521`: an emulated Arm Cortex-M33 in QEMU, the same one that is used for Zephyr
+- `qemu-armv7a`: an emulated Arm Cortex-A7 in QEMU, only for the [end-to-end tests](#end-to-end-tests)
+
+NuttX does not exit when the tests finish. So, `run.sh` stops it when they print the result. It fails if a test fails, or if there is no result in 120 seconds.
+
+### Details
+
+The versions of NuttX and of its applications are at the top of `build.sh`. The options for all the boards are in `configs/common.conf`, and the ones for each board are in the other files of that directory. They are added to the `nsh` configuration of NuttX for the board.
+
+The `patches` directory has corrections that NuttX does not have yet: for the network of the simulator, and for the pipes and redirections of the shell. `build.sh` applies them after the download.
+
+The `apps` directory is copied over the one of the NuttX applications:
+
+- `system/ocre` builds the Ocre Library, `ocred` and `ocre` for NuttX. It is here until it is part of the NuttX applications.
+- `testing/ocre` is the program that NuttX starts, instead of a shell. It writes the images to a file system in RAM, and runs the tests. For the end-to-end tests, NuttX starts its shell, and this program only writes the image. There are also a few commands for the pipes, which this shell does not have: `yes`, `seq`, `head` and `tail`.
+
+All the programs of NuttX are linked together, so each build has only one test.
+
+The `ocre:api` capability is not available on NuttX. So its tests are not there, and the others use `sleep5_return0.wasm` as the container that runs until it is killed.
+
+If a commit changes the `wasm-micro-runtime` submodule, also set `SYSTEM_OCRE_WAMR_VERSION` in `apps/system/ocre/Kconfig`. `build.sh` checks this.
+
+With QEMU 9.2 or newer, remove the two lines for the interrupts of the serial port from `configs/mps2-an521.conf`. Ubuntu 24.04 has an older one.
 
 ## Examples of the documentation
 

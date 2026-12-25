@@ -21,7 +21,7 @@ Install the devcontainer extension for VS Code. Open the root of this repository
 
 Select "Reopen in Container" in the pop-up notification or select "Reopen in container" in the command pallete.
 
-The select `linux` or `zephyr` from the command palette. The container will be built and started.
+Then select `linux`, `zephyr` or `nuttx` from the command palette. The container will be built and started.
 
 More information can be found at [VS code extension](https://code.visualstudio.com/docs/devcontainers/containers).
 
@@ -39,7 +39,7 @@ Open a terminal in the root of this repository.
 
 Build the devcontainer. This needs to be done only once.
 
-In the next steps, you can replace `.devcontainer/linux/devcontainer.json` with `.devcontainer/zephyr/devcontainer.json` if you want to use the Zephyr devcontainer.
+In the next steps, you can replace `.devcontainer/linux/devcontainer.json` with `.devcontainer/zephyr/devcontainer.json` if you want to use the Zephyr devcontainer, or with `.devcontainer/nuttx/devcontainer.json` for the NuttX one.
 
 ```sh
 devcontainer build --workspace-folder . --config .devcontainer/linux/devcontainer.json
@@ -75,3 +75,4 @@ To continue development, follow the instructions for Ocre build and development:
 
 - [Get started with Linux](GetStartedLinux.md)
 - [Get started with Zephyr](GetStartedZephyr.md)
+- [Get started with NuttX](GetStartedNuttx.md)

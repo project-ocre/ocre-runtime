@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that can be read each time that a timer expires. Use it to do something regularly, or to wait for a timer and for other files together with `poll()`. The program does not need to calculate how long to sleep, and it does not drift: if it is slow, it is told how many times the timer expired.
 
-It works in the same way on Linux and on Zephyr. There, it needs `CONFIG_OCRE_VFS_TIMER`, which is enabled by default with `CONFIG_OCRE_VFS`.
+It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_TIMER`, which is enabled by default with `CONFIG_OCRE_VFS`.
 
 ## Options
 
@@ -144,7 +144,7 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o work.wasm work.c
 ```
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm -D /dev/tick=timer,every=500 -D /dev/end=timer work.wasm

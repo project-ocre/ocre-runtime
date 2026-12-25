@@ -78,7 +78,7 @@ int main(void)
 
 4. Run it. The [driver `timer`](drivers/timer.md) writes a line to `/dev/tick` each second:
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm -D /dev/tick=timer,every=1000 tick.wasm
@@ -94,7 +94,7 @@ tick 3
 
 Without the option `-D`, there is no such file:
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm tick.wasm
@@ -120,14 +120,14 @@ tick 2
 
 ## The drivers
 
-| Driver                                | What the file is                                       | Linux | Zephyr |
-|---------------------------------------|--------------------------------------------------------|-------|--------|
-| [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
-| [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    |
-| [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    |
-| [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    |
+| Driver                                | What the file is                                       | Linux | Zephyr | NuttX |
+|---------------------------------------|--------------------------------------------------------|-------|--------|-------|
+| [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    | Yes   |
+| [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
+| [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    | Yes   |
 
-On Linux, all of them are always there. On Zephyr, each one has an [option](#zephyr).
+On Linux, all of them are always there. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
 
 If there is no driver for what you need, [write one](WritingDrivers.md).
 
@@ -159,6 +159,10 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |
 
 The [limits](../ZephyrConfiguration.md#limits) say what else each container with virtual files needs.
+
+## NuttX
+
+The options have the same names, but `CONFIG_OCRE_VFS` is enabled by default. It enables `CONFIG_EVENT_FD`, because each container with virtual files needs one event. If more than two threads of a container wait at the same time, increase `CONFIG_EVENT_FD_NPOLLWAITERS`.
 
 ## More
 
