@@ -207,15 +207,29 @@ static void client_close_fds(struct client *client)
 	client->fd_count = 0;
 }
 
-static void client_free(struct server *server, struct client *client)
+static void client_free(struct client *client)
 {
-	LL_DELETE(server->clients, client);
-
 	client_close_fds(client);
 	close(client->socket);
 	free(client->rx);
 	free(client->tx);
 	free(client);
+}
+
+static void free_closed_clients(struct server *server)
+{
+	struct client **next = &server->clients;
+
+	while (*next) {
+		struct client *client = *next;
+
+		if (client->state == CLIENT_CLOSED) {
+			*next = client->next;
+			client_free(client);
+		} else {
+			next = &client->next;
+		}
+	}
 }
 
 static void client_send(struct client *client)
@@ -473,7 +487,7 @@ void ocred_server_process(struct server *server, const struct pollfd *others, si
 {
 	nfds_t count = 1;
 	size_t active = 0;
-	struct client *client, *tmp;
+	struct client *client;
 	int64_t now = ocred_server_now();
 
 	struct pollfd *pfds = get_pfds(server, other_count);
@@ -536,12 +550,7 @@ void ocred_server_process(struct server *server, const struct pollfd *others, si
 		accept_client(server, now);
 	}
 
-	LL_FOREACH_SAFE(server->clients, client, tmp)
-	{
-		if (client->state == CLIENT_CLOSED) {
-			client_free(server, client);
-		}
-	}
+	free_closed_clients(server);
 }
 
 void ocred_server_drain(struct server *server)
