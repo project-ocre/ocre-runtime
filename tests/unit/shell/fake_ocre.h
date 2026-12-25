@@ -34,6 +34,10 @@ struct fake_ocre {
 	bool create_fails;
 	bool list_fails;
 	bool ignores_stop; /**< The containers only end if they are killed */
+	int kill_delay_ms; /**< How long a container still runs after it was killed */
+	int kill_time_ms;  /**< When the killed container ends */
+	struct ocre_container *killed;
+	int time_ms; /**< usleep() only changes this */
 
 	/** Everything that was called to change something, for example "create(...) start(id) " */
 	char calls[4096];

@@ -15,8 +15,15 @@
 
 #include "../command.h"
 
-#define DEFAULT_TIMEOUT_S 10
-#define POLL_INTERVAL_MS  50
+#define DEFAULT_TIMEOUT_S  10
+#define POLL_INTERVAL_MS   50
+#define CTRL_C		   0x03
+
+/* A container that was killed usually ends at once. Until this time, what the user types is for the next command. */
+#define INTERRUPT_AFTER_MS 1000
+
+/* For who cannot press Ctrl-C, for example with MCUmgr */
+#define GIVE_UP_AFTER_MS   10000
 
 static int usage(const struct ocre_shell_session *session)
 {
@@ -72,6 +79,40 @@ static bool wait_until_stopped(const struct ocre_shell_session *session, const c
 	return true;
 }
 
+static bool is_interrupted(const struct ocre_shell_session *session)
+{
+	char keys[16];
+
+	/* This does not wait. On Linux, Ctrl-C ends the whole program instead. */
+
+	ssize_t len = session->io->interrupt >= 0 ? read(session->io->interrupt, keys, sizeof(keys)) : 0;
+
+	if (len < 0) {
+		/* The user could be gone */
+
+		return errno != EAGAIN && errno != EINTR;
+	}
+
+	return len > 0 && memchr(keys, CTRL_C, len);
+}
+
+int ocre_shell_wait_until_killed(const struct ocre_shell_session *session, const char *id)
+{
+	for (int elapsed = 0; is_running(session, id); elapsed += POLL_INTERVAL_MS) {
+		/* This can take forever, for example with an AOT image on Zephyr that never calls the system */
+
+		if ((elapsed >= INTERRUPT_AFTER_MS && is_interrupted(session)) ||
+		    (elapsed >= GIVE_UP_AFTER_MS && session->io->in < 0)) {
+			ocre_shell_message(session, "Container '%s' was killed, but it has not ended yet\n", id);
+			return -1;
+		}
+
+		usleep(POLL_INTERVAL_MS * 1000);
+	}
+
+	return 0;
+}
+
 int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int seconds = DEFAULT_TIMEOUT_S;
@@ -114,7 +155,9 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 			ocre_container_kill(container);
 		}
 
-		wait_until_stopped(session, id, INT_MAX);
+		if (ocre_shell_wait_until_killed(session, id)) {
+			return -1;
+		}
 	}
 
 	ocre_shell_print(session, "%s\n", id);

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "fake_ocre.h"
 
@@ -19,6 +20,14 @@ struct ocre_context *const fake_context = (struct ocre_context *)&context_addres
 void fake_ocre_reset(void)
 {
 	memset(&fake, 0, sizeof(fake));
+}
+
+/* This replaces the one of the C library, so the tests do not have to wait */
+int usleep(useconds_t usec)
+{
+	fake.time_ms += (int)(usec / 1000);
+
+	return 0;
 }
 
 static void record(const char *fmt, ...)
@@ -256,7 +265,8 @@ int ocre_container_kill(struct ocre_container *container)
 	int rc = change("kill", container);
 
 	if (!rc) {
-		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+		fake.kill_time_ms = fake.time_ms + fake.kill_delay_ms;
+		fake.killed = container;
 	}
 
 	return rc;
@@ -283,6 +293,11 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 ocre_container_status_t ocre_container_get_status(struct ocre_container *container)
 {
+	if (container == fake.killed && fake.time_ms >= fake.kill_time_ms) {
+		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+		fake.killed = NULL;
+	}
+
 	return container->status;
 }
 

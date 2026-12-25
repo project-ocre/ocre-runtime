@@ -231,7 +231,6 @@ class TestCase(unittest.TestCase):
                             "The terminal cannot be used anymore") from e
             for name in self.containers():
                 first.run(f"ocre kill {name}")
-                first.run(f"ocre wait {name}")
                 first.run(f"ocre rm {name}")
             for name in self.volumes():
                 first.run(f"ocre volume rm {name}")
@@ -525,12 +524,10 @@ class Images(TestCase):
         self.ok("ocre run -d -n c used.wasm out hello wait")
         self.fails("ocre image rm used.wasm", message)
         self.ok("ocre kill c")
-        self.ok("ocre wait c")
         self.fails("ocre image rm used.wasm", message)
         # So it can be started again
         self.ok("ocre start c")
         self.ok("ocre kill c")
-        self.ok("ocre wait c")
         self.ok("ocre rm c")
         self.ok("ocre image rm used.wasm")
         self.assertNotIn("used.wasm", self.images())
@@ -565,6 +562,42 @@ class Containers(TestCase):
         self.assertEqual("c\n", self.ok("ocre kill c"))
         self.assertEqual("137\n", self.ok("ocre wait c"))
         self.fails("ocre kill c", "is not running")
+
+    def test_kill_waits(self):
+        # The container has ended when "ocre kill" returns, so the next command never has to wait
+        for _ in range(20):
+            self.ok("ocre create -d -n c cli.wasm wait")
+            for _ in range(2):
+                self.ok("ocre start c")
+                self.ok("ocre kill c")
+            self.ok("ocre rm c")
+        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre pause c")
+        self.ok("ocre kill c")
+        self.assertStatus("STOPPED", "c")
+        if target.has_detached_removal:
+            self.ok("ocre run -d --rm -n removed cli.wasm wait")
+            self.ok("ocre kill removed")
+            self.assertEqual(["c"], list(self.containers()))
+
+    @needs("has_supervisor")
+    def test_kill_takes_too_long(self):
+        self.ok("ocre run -d -n c cli.wasm out ready wait")
+        self.wait_until_ready()
+        supervisors = target.supervisors()
+        target.send_signal(signal.SIGSTOP, supervisors)
+        try:
+            first.start_command("ocre kill c")
+            first.wait(0.5)
+            self.assertEqual("", first.screen.strip())
+            # The others can still use Ocre
+            self.ok("ocre images", second)
+            first.type(CTRL_C)
+            self.assertFalse(first.finish_command()[1])
+        finally:
+            target.send_signal(signal.SIGCONT, supervisors)
+        first.run("ocre kill c")
+        self.assertEqual("137\n", self.ok("ocre wait c"))
 
     def test_exit_status(self):
         for code in (0, 1, 42, 255):
@@ -1066,7 +1099,6 @@ class Pause(TestCase):
                 self.assertStatus("RUNNING", "c")
                 self.fails("ocre unpause c", "is not paused")
                 self.ok("ocre kill c")
-                self.ok("ocre wait c")
                 self.ok("ocre rm c")
 
     @needs("has_restart")
@@ -1124,7 +1156,6 @@ class Volumes(TestCase):
         self.fails("ocre volume rm data", message)
         # It could be started again
         self.ok("ocre kill c")
-        self.ok("ocre wait c")
         self.fails("ocre volume rm data", message)
         # Nothing was removed
         self.assertEqual("hello\n", self.ok(
@@ -1488,7 +1519,6 @@ class Crash(TestCase):
                 self.wait_for_log("hello\n", name)
                 if name != policy:
                     self.ok(f"ocre kill {name}")
-                    self.ok(f"ocre wait {name}")
         # Somebody who only looks at a container does not stop it
         second.start_command("ocre attach unless-stopped")
         second.expect("Ctrl-C kills it.\n")

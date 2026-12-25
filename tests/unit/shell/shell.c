@@ -388,6 +388,58 @@ static void test_stop(void)
 	ASSERT_ACCEPTED("stop -t 0 c", "stop(c) kill(c) ");
 }
 
+static void test_kill_waits(void)
+{
+	int ends[2];
+	struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+	char *argv[] = {"ocre", "kill", "c", NULL};
+
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+	fake.kill_delay_ms = 7000;
+	ASSERT_ACCEPTED("kill c", "kill(c) ");
+	TEST_ASSERT_EQUAL_INT(7000, fake.time_ms);
+
+	/* Also if "ocre stop" has to kill it */
+
+	fake.ignores_stop = true;
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t 1 c", "stop(c) kill(c) ");
+	TEST_ASSERT_EQUAL_INT(15000, fake.time_ms);
+
+	/* It does not end. The first time, nobody can press Ctrl-C. The second time, the user has done it, and before
+	 * this has typed something for the next command.
+	 */
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+
+	for (int i = 0; i < 2; i++) {
+		fake.kill_delay_ms = 1000000;
+		fake.time_ms = 0;
+		fake.calls[0] = '\0';
+		fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+
+		if (i) {
+			io.in = io.interrupt = ends[0];
+			TEST_ASSERT_EQUAL_INT(4, write(ends[1], "abc\x03", 4));
+		}
+
+		optind = 0;
+		capture_start();
+		int rc = ocre_shell(fake_context, &io, 3, argv);
+		capture_stop();
+
+		TEST_ASSERT_NOT_EQUAL(0, rc);
+		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
+		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+		TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "has not ended yet"));
+		TEST_ASSERT_EQUAL_INT(i ? 1000 : 10000, fake.time_ms);
+	}
+
+	close(ends[0]);
+	close(ends[1]);
+}
+
 static void test_container_commands_report_failure(void)
 {
 	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
@@ -884,6 +936,7 @@ int main(void)
 	RUN_TEST(test_run_failure);
 	RUN_TEST(test_container_commands_in_each_status);
 	RUN_TEST(test_stop);
+	RUN_TEST(test_kill_waits);
 	RUN_TEST(test_container_commands_report_failure);
 	RUN_TEST(test_container_commands_wrong_arguments);
 	RUN_TEST(test_wait);
