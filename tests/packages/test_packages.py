@@ -34,6 +34,11 @@ INSTALL_SYSTEMD = {
            "rm -f /usr/sbin/policy-rc.d",
     "rpm": "dnf install -y systemd procps-ng man-db",
 }
+# Sometimes, a mirror of the distribution has a wrong file. Later, there can be another mirror.
+FORGET_MIRRORS = {
+    "deb": "apt-get clean",
+    "rpm": "dnf clean all",
+}
 START_SYSTEMD = "mount -o remount,rw /sys/fs/cgroup && exec /sbin/init"
 
 args = None
@@ -67,13 +72,15 @@ class PackageTest:
         docker("rm", "-f", self.machine, check=False)
         self.addCleanup(docker, "rm", "-f", self.machine, check=False)
         platform = ["--platform", args.platform] if args.platform else []
+        install = (f"for i in 1 2 3; do {{ {INSTALL_SYSTEMD[args.kind]}; }} && break; "
+                   f"{FORGET_MIRRORS[args.kind]}; sleep 20; done")
         # What systemd needs, and not more. The other services of the image are not useful here.
         docker("run", "-d", "--name", self.machine, *platform, "--cap-add", "SYS_ADMIN", "--security-opt",
                "apparmor=unconfined", "--security-opt", "seccomp=unconfined", "--cgroupns", "private",
                "--tmpfs", "/run", "--tmpfs", "/run/lock", "--stop-signal", "SIGRTMIN+3",
                "--add-host", "host.docker.internal:host-gateway", "-e", "container=docker",
                "-v", f"{args.directory}:/packages:ro", image, "sh", "-c",
-               f"[ -x /sbin/init ] || {{ {INSTALL_SYSTEMD[args.kind]}; }}; {START_SYSTEMD}")
+               f"[ -x /sbin/init ] || {{ {install}; }}; {START_SYSTEMD}")
         self.wait_for_system(600)
 
     def run_command(self, command, check=True, user="root"):
@@ -101,7 +108,9 @@ class PackageTest:
             return state in ("running", "degraded")
         deadline = time.monotonic() + timeout
         while not is_ready():
-            if time.monotonic() > deadline:
+            running = docker("inspect", "-f", "{{.State.Running}}",
+                             self.machine).stdout.strip() == "true"
+            if not running or time.monotonic() > deadline:
                 self.fail("systemd does not start:\n" +
                           docker("logs", self.machine).stdout)
             time.sleep(0.5)
