@@ -403,6 +403,11 @@ static void test_container_commands_report_failure(void)
 			fake.containers[0].status = status;
 			snprintf(command, sizeof(command), "container %s c", container_commands[i].command);
 			TEST_ASSERT_NOT_EQUAL_MESSAGE(0, run(command), command);
+
+			/* It must not look as if it had worked */
+
+			TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, command);
+			TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', captured_stderr[0], command);
 		}
 	}
 }

@@ -504,6 +504,29 @@ class Containers(TestCase):
             self.assertEqual(("", f"{code}\n"), self.run_and_wait(
                 f"cli.wasm exit {code}"))
 
+    @needs("has_supervisor")
+    def test_failed_start(self):
+        # It is as if nobody had tried to start it
+        image = os.path.join(target.workdir, "images", "cli.wasm")
+        self.ok("ocre create -n c cli.wasm exit 3")
+        for status in ("CREATED", "STOPPED"):
+            with self.subTest(status):
+                # Somebody removes the file, and not with "ocre image rm", which refuses it
+                os.rename(image, f"{image}.moved")
+                try:
+                    self.fails("ocre start c",
+                               "Failed to start container 'c'\n")
+                    self.assertStatus(status, "c")
+                    if status == "STOPPED":
+                        # From the last time that it could start
+                        self.assertEqual("3\n", self.ok("ocre wait c"))
+                    else:
+                        self.fails("ocre wait c", "")
+                finally:
+                    os.rename(f"{image}.moved", image)
+                first.run("ocre start c")
+                self.assertEqual("3\n", self.ok("ocre wait c"))
+
     def test_not_executed(self):
         # The directory does not exist
         first.run("ocre run -n c -v /does/not/exist:/mnt cli.wasm")

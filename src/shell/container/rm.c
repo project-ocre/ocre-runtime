@@ -33,11 +33,14 @@ int ocre_shell_cmd_container_rm(const struct ocre_shell_session *session, int ar
 			return -1;
 		}
 
-		int rc = ocre_context_remove_container(session->context, container);
+		if (ocre_context_remove_container(session->context, container)) {
+			ocre_shell_message(session, "Failed to remove container '%s'\n", argv[1]);
+			return -1;
+		}
 
 		ocre_shell_print(session, "%s\n", argv[1]);
 
-		return rc;
+		return 0;
 	} else {
 		ocre_shell_message(session, "'%s container rm' requires exactly one argument\n\n", session->name);
 		return usage(session);
