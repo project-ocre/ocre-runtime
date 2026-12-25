@@ -15,13 +15,15 @@
 #include <ocre/platform/stream.h>
 #include <ocre/shell/zephyr.h>
 
-static void write_to_shell(void *arg, const void *data, size_t len)
+static bool write_to_shell(void *arg, const void *data, size_t len)
 {
 	shell_fprintf(arg, SHELL_NORMAL, "%.*s", (int)len, (const char *)data);
+
+	return true;
 }
 
 /* While a command runs, its shell does not read what the user types */
-static size_t read_from_shell(void *arg, void *data, size_t size)
+static ssize_t read_from_shell(void *arg, void *data, size_t size)
 {
 	size_t len = 0;
 	const struct shell *sh = arg;

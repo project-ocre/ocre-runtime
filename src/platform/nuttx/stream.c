@@ -29,18 +29,16 @@ static ssize_t stream_read(struct file *filep, char *buffer, size_t size)
 		return -EBADF;
 	}
 
-	size_t len = stream->read(stream->arg, buffer, size);
+	ssize_t len = stream->read(stream->arg, buffer, size);
 
-	return len ? (ssize_t)len : -EAGAIN;
+	return len ? len : -EAGAIN;
 }
 
 static ssize_t stream_write(struct file *filep, const char *buffer, size_t size)
 {
 	const struct ocre_platform_stream *stream = filep->f_priv;
 
-	stream->write(stream->arg, buffer, size);
-
-	return size;
+	return stream->write(stream->arg, buffer, size) ? (ssize_t)size : -EPIPE;
 }
 
 /* The copies of the file descriptor have the same file, so this is only called for the last one */

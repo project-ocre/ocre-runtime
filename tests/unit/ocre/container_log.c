@@ -53,18 +53,19 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 }
 
 /* What happens when the container writes to its standard output (1) or error (2) */
-static void fake_write(const struct fake_container *f, int number, const char *text)
+static bool fake_write(const struct fake_container *f, int number, const char *text)
 {
 	/* The same file descriptor can be used again later, so the last one is the correct one */
 
 	for (int i = stream_count - 1; i >= 0; i--) {
 		if (streams[i].fd == f->fds[number]) {
-			streams[i].functions.write(streams[i].functions.arg, text, strlen(text));
-			return;
+			return streams[i].functions.write(streams[i].functions.arg, text, strlen(text));
 		}
 	}
 
 	TEST_FAIL_MESSAGE("The output of the container is not logged");
+
+	return false;
 }
 
 /* The user has a keyboard, and sees two different streams */
@@ -249,6 +250,39 @@ static void test_logs_follow_until_ctrl_c(void)
 	finish_container(container, f);
 }
 
+static void test_logs_follow_until_user_is_gone(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	/* It is not possible to read from this end */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, true, keyboard[1], screen[1], errors[1]));
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+}
+
+static void test_logs_until_reader_is_gone(void)
+{
+	int closed[2];
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	open_pipe(closed);
+	close(closed[0]);
+	fake_write(f, 1, "text\n");
+
+	/* For example, "head" got enough lines. This is not an error, and the container still runs. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, false, -1, closed[1], errors[1]));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, true, keyboard[0], closed[1], errors[1]));
+	ASSERT_STATUS(RUNNING, container);
+
+	close(closed[1]);
+	finish_container(container, f);
+}
+
 static void test_logs_cannot_be_written(void)
 {
 	struct ocre_container *container = start_container("c");
@@ -347,8 +381,8 @@ static void test_foreground(void)
 
 	/* The user sees the output immediately, and it is also in the log */
 
-	fake_write(f, 1, "out\n");
-	fake_write(f, 2, "err\n");
+	TEST_ASSERT_TRUE(fake_write(f, 1, "out\n"));
+	TEST_ASSERT_TRUE(fake_write(f, 2, "err\n"));
 	expect(screen[0], "out\n");
 	expect(errors[0], "err\n");
 
@@ -373,7 +407,10 @@ static void test_foreground_is_closed(void)
 
 	worker_start(&worker, start_worker, container);
 	fake_wait_executing(f, 1);
-	fake_write(f, 1, "out\n");
+
+	/* The container is told */
+
+	TEST_ASSERT_FALSE(fake_write(f, 1, "out\n"));
 	fake_exit(f, 0);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 	close(closed[1]);
@@ -558,6 +595,45 @@ static void test_attach_leave(void)
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 }
 
+static void test_attach_user_is_gone(void)
+{
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	/* It is not possible to read from this end */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_attach(container, keyboard[1], screen[1], errors[1], NULL));
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_attach(container, keyboard[1], screen[1], errors[1], ""));
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+}
+
+static int attach_raw_worker(void *container)
+{
+	return ocre_container_attach(container, keyboard[0], screen[1], errors[1], "");
+}
+
+/* The input is not a terminal, so everything is for the container */
+static void test_attach_raw(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	type("a" CTRL_X "d" CTRL_C "b");
+	worker_start(&worker, attach_raw_worker, container);
+	expect(f->fds[0], "a" CTRL_X "d" CTRL_C "b");
+	type("\r");
+	expect(f->fds[0], "\r");
+	expect_nothing(screen[0]);
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
 static void test_attach_ctrl_c(void)
 {
 	struct worker worker;
@@ -571,13 +647,13 @@ static void test_attach_ctrl_c(void)
 	ASSERT_EXIT_CODE(0, container);
 }
 
-static void test_attach_output_cannot_be_written(void)
+static void test_attach_until_reader_is_gone(void)
 {
 	struct ocre_container *container = start_interactive();
 	struct fake_container *f = fake_last();
 	struct worker worker;
 
-	/* The user sees nothing, but the error stream is still there */
+	/* As if the user left. The container still runs. */
 
 	close(screen[0]);
 	worker_start(&worker, attach_worker, container);
@@ -587,7 +663,8 @@ static void test_attach_output_cannot_be_written(void)
 		usleep(1000);
 	}
 
-	TEST_ASSERT_EQUAL_INT(-1, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	ASSERT_STATUS(RUNNING, container);
 	screen[0] = open("/dev/null", O_RDONLY);
 
 	finish_container(container, f);
@@ -635,6 +712,8 @@ int main(void)
 	RUN_TEST(test_logs_full);
 	RUN_TEST(test_logs_follow_until_exit);
 	RUN_TEST(test_logs_follow_until_ctrl_c);
+	RUN_TEST(test_logs_follow_until_user_is_gone);
+	RUN_TEST(test_logs_until_reader_is_gone);
 	RUN_TEST(test_logs_cannot_be_written);
 	RUN_TEST(test_logs_without_memory);
 	RUN_TEST(test_explicit_output_has_no_logs);
@@ -647,8 +726,10 @@ int main(void)
 	RUN_TEST(test_attach_container_does_not_read);
 	RUN_TEST(test_attach_not_interactive);
 	RUN_TEST(test_attach_leave);
+	RUN_TEST(test_attach_user_is_gone);
+	RUN_TEST(test_attach_raw);
 	RUN_TEST(test_attach_ctrl_c);
-	RUN_TEST(test_attach_output_cannot_be_written);
+	RUN_TEST(test_attach_until_reader_is_gone);
 	RUN_TEST(test_attach_errors);
 	RUN_TEST(test_remove_while_following);
 	RUN_TEST(test_null_container);

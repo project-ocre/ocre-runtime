@@ -780,6 +780,9 @@ static void test_attach(void)
 	ASSERT_ACCEPTED("attach c", "attach(c fds=0,1,2 keys=-) ");
 	ASSERT_ACCEPTED("container attach --detach-keys ctrl-p,ctrl-q c", "attach(c fds=0,1,2 keys=ctrl-p,ctrl-q) ");
 	ASSERT_REFUSED("attach --detach-keys c");
+	fake.calls[0] = '\0';
+	TEST_ASSERT_NOT_EQUAL(0, run_args((const char *[]){"attach", "--detach-keys", "", "c", NULL}));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	ASSERT_REFUSED("attach -x c");
 	ASSERT_REFUSED("attach c d");
 
