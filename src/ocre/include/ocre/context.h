@@ -128,7 +128,7 @@ struct ocre_container_args {
 	 * form "PATH=DRIVER[,OPTION[=VALUE]]...". To use one of the characters '=', ',' or '\' in a path, name or
 	 * value, write a '\' before it.
 	 *
-	 * On Zephyr, this needs CONFIG_OCRE_VFS. Without it, the container is not created.
+	 * On Zephyr and NuttX, this needs CONFIG_OCRE_VFS. Without it, the container is not created.
 	 *
 	 * Example:
 	 * @code
@@ -243,7 +243,7 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name);
  * CONFIG_OCRE_DOWNLOAD.
  *
  * @param context A pointer to the context that will have the image
- * @param url Where to download it from. Zephyr only supports http, Linux also https.
+ * @param url Where to download it from. Zephyr and NuttX only support http, Linux also https.
  * @param name The name of the image
  * @param messages_fd The file descriptor for the reason of a failure, and for the progress if it is a terminal
  *
