@@ -713,6 +713,22 @@ static void test_signals_while_paused(void)
 	finish_container(container, f);
 }
 
+/* The library for Linux does not have this. For the variant of the firmware, check container_log.c. */
+static void test_logs_and_attach_are_not_supported(void)
+{
+	const struct ocre_container_args args = {.interactive = true};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, fake_last()->fds[0]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_logs(container, true, -1, STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, -1, STDOUT_FILENO, STDERR_FILENO, NULL));
+
+	finish_container(container, fake_last());
+}
+
 static void test_null_container(void)
 {
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(NULL));
@@ -765,6 +781,7 @@ int main(void)
 	RUN_TEST(test_signals_before_start_fail);
 	RUN_TEST(test_signals_after_exit_fail);
 	RUN_TEST(test_signals_while_paused);
+	RUN_TEST(test_logs_and_attach_are_not_supported);
 	RUN_TEST(test_null_container);
 	return UNITY_END();
 }

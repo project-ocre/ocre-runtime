@@ -1,0 +1,656 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The logs of a container and who is attached to it, as in the firmware: the log is in RAM, and there is no terminal of
+ * an operating system. The platform for Linux does not have this, so this program builds container.c again.
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <ocre/platform/stream.h>
+
+#include "ocre_fixture.h"
+
+#define CTRL_C	"\x03"
+#define CTRL_X	"\x18"
+
+/* The file descriptors that call functions. Here, only fake_write() calls them. */
+
+#define STREAMS 32
+
+static struct {
+	int fd;
+	struct ocre_platform_stream functions;
+} streams[STREAMS];
+static int stream_count;
+static bool open_stream_fails;
+
+int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
+{
+	if (open_stream_fails || stream_count == STREAMS) {
+		errno = ENFILE;
+		return -1;
+	}
+
+	int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+	streams[stream_count].fd = fd;
+	streams[stream_count].functions = *stream;
+	stream_count++;
+
+	return fd;
+}
+
+/* What happens when the container writes to its standard output (1) or error (2) */
+static void fake_write(const struct fake_container *f, int number, const char *text)
+{
+	/* The same file descriptor can be used again later, so the last one is the correct one */
+
+	for (int i = stream_count - 1; i >= 0; i--) {
+		if (streams[i].fd == f->fds[number]) {
+			streams[i].functions.write(streams[i].functions.arg, text, strlen(text));
+			return;
+		}
+	}
+
+	TEST_FAIL_MESSAGE("The output of the container is not logged");
+}
+
+/* The user has a keyboard, and sees two different streams */
+
+static int keyboard[2];
+static int screen[2];
+static int errors[2];
+
+static void open_pipe(int ends[2])
+{
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+}
+
+static void close_pipe(int ends[2])
+{
+	close(ends[0]);
+	close(ends[1]);
+}
+
+static void type(const char *keys)
+{
+	TEST_ASSERT_EQUAL_INT(strlen(keys), write(keyboard[1], keys, strlen(keys)));
+}
+
+/* Wait until exactly this arrives */
+static void expect(int fd, const char *text)
+{
+	char data[1024];
+	size_t len = 0;
+
+	for (int i = 0; i < 5000 && len < strlen(text); i++) {
+		ssize_t n = read(fd, data + len, sizeof(data) - 1 - len);
+		if (n > 0) {
+			len += n;
+		} else {
+			usleep(1000);
+		}
+	}
+
+	data[len] = '\0';
+	TEST_ASSERT_EQUAL_STRING(text, data);
+}
+
+static void expect_nothing(int fd)
+{
+	char data[16];
+
+	TEST_ASSERT_EQUAL_INT(-1, read(fd, data, sizeof(data)));
+}
+
+void setUp(void)
+{
+	signal(SIGPIPE, SIG_IGN);
+	stream_count = 0;
+	open_stream_fails = false;
+	open_pipe(keyboard);
+	open_pipe(screen);
+	open_pipe(errors);
+	ocre_fixture_set_up();
+}
+
+void tearDown(void)
+{
+	open_stream_fails = false;
+	ocre_fixture_tear_down();
+	close_pipe(keyboard);
+	close_pipe(screen);
+	close_pipe(errors);
+}
+
+/* Logs */
+
+static int logs(struct ocre_container *container)
+{
+	return ocre_container_logs(container, false, -1, screen[1], errors[1]);
+}
+
+static int follow_worker(void *container)
+{
+	return ocre_container_logs(container, true, keyboard[0], screen[1], errors[1]);
+}
+
+static void test_logs(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "out\n");
+	fake_write(f, 2, "err\n");
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+
+	/* Everything again, also after it exits */
+
+	fake_write(f, 1, "more\n");
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "out\nmore\n");
+	expect(errors[0], "err\n");
+}
+
+static void test_logs_of_the_last_start(void)
+{
+	struct ocre_container *container = create_container("c");
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect_nothing(screen[0]);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	fake_write(f, 1, "first\n");
+	finish_container(container, f);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	fake_write(f, 1, "second\n");
+	finish_container(container, f);
+
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "second\n");
+}
+
+static void test_logs_full(void)
+{
+	char expected[1024] = "";
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	/* The oldest output is dropped. Only the end of the last lines is sure to be there. */
+
+	for (int i = 0; i < 200; i++) {
+		char line[16];
+
+		snprintf(line, sizeof(line), "line %d\n", i);
+		fake_write(f, 1, line);
+	}
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+
+	ssize_t len = read(screen[0], expected, sizeof(expected) - 1);
+	TEST_ASSERT_GREATER_THAN_INT(0, len);
+	TEST_ASSERT_LESS_OR_EQUAL_INT(CONFIG_OCRE_CONTAINER_LOG_SIZE, len);
+	TEST_ASSERT_NULL(strstr(expected, "line 0\n"));
+	TEST_ASSERT_NOT_NULL(strstr(expected, "line 198\nline 199\n"));
+}
+
+static void test_logs_follow_until_exit(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "before\n");
+	worker_start(&worker, follow_worker, container);
+	expect(screen[0], "before\n");
+	fake_write(f, 2, "after\n");
+	expect(errors[0], "after\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_logs_follow_until_ctrl_c(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "text\n");
+	worker_start(&worker, follow_worker, container);
+	expect(screen[0], "text\n");
+
+	/* It only stops following. The container still runs. */
+
+	type("x" CTRL_C);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+}
+
+static void test_logs_cannot_be_written(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "text\n");
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_logs(container, false, -1, -1, -1));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_logs(container, true, -1, -1, -1));
+
+	finish_container(container, f);
+}
+
+static void test_logs_without_memory(void)
+{
+	struct ocre_container *container = create_container("c");
+	struct fake_container *f = fake_last();
+
+	/* The container is more important than its log. The first allocation is for the start, and the second for the
+	 * log.
+	 */
+
+	fail_alloc_start(2);
+	int rc = ocre_container_start(container);
+	fail_alloc_stop();
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	fake_write(f, 1, "lost\n");
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect_nothing(screen[0]);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, keyboard[0], screen[1], errors[1], NULL));
+
+	finish_container(container, f);
+}
+
+static void test_explicit_output_has_no_logs(void)
+{
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", true, false,
+									 NULL, -1, screen[1], errors[1]);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, stream_count);
+	TEST_ASSERT_EQUAL_INT(-1, logs(container));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, keyboard[0], screen[1], errors[1], NULL));
+}
+
+static void test_output_cannot_be_opened(void)
+{
+	open_stream_fails = true;
+	TEST_ASSERT_NULL(
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+static void test_input_cannot_be_opened(void)
+{
+	const struct ocre_container_args args = {.interactive = true};
+	int fds[64];
+	int count = 0;
+	struct rlimit old, limit;
+
+	/* No more file descriptors */
+
+	TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &old));
+	limit = old;
+	limit.rlim_cur = count_open_fds() + 8;
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &limit));
+
+	while (count < 64 && (fds[count] = dup(STDIN_FILENO)) >= 0) {
+		count++;
+	}
+
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", true, false,
+									 &args, -1, screen[1], errors[1]);
+
+	while (count > 0) {
+		close(fds[--count]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &old));
+	TEST_ASSERT_NULL(container);
+}
+
+/* In the foreground */
+
+static void test_foreground(void)
+{
+	struct worker worker;
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, -1, -1, -1);
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
+
+	/* The user sees the output immediately, and it is also in the log */
+
+	fake_write(f, 1, "out\n");
+	fake_write(f, 2, "err\n");
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+}
+
+static void test_foreground_is_closed(void)
+{
+	int closed[2];
+	struct worker worker;
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, -1, -1, -1);
+	struct fake_container *f = fake_last();
+
+	open_pipe(closed);
+	close(closed[0]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, closed[1], closed[1]));
+
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
+	fake_write(f, 1, "out\n");
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	close(closed[1]);
+
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "out\n");
+}
+
+/* Attach */
+
+static struct ocre_container *start_interactive(void)
+{
+	const struct ocre_container_args args = {.interactive = true};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(fake_last()->fds[0], F_SETFL, O_NONBLOCK));
+
+	return container;
+}
+
+static int attach_worker(void *container)
+{
+	return ocre_container_attach(container, keyboard[0], screen[1], errors[1], NULL);
+}
+
+/* The output from before is not shown. So write until something arrives, to know that it is attached. */
+static void start_attach(struct worker *worker, struct ocre_container *container)
+{
+	char data[256];
+	ssize_t len = -1;
+
+	worker_start(worker, attach_worker, container);
+
+	for (int i = 0; i < 5000 && len <= 0; i++) {
+		fake_write(fake_last(), 1, ".");
+		usleep(1000);
+		len = read(screen[0], data, sizeof(data));
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(0, len);
+
+	/* The rest of them */
+
+	fake_write(fake_last(), 1, "\n");
+
+	do {
+		usleep(1000);
+		len = read(screen[0], data, sizeof(data));
+	} while (len <= 0 || data[len - 1] != '\n');
+}
+
+static void test_attach_output(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "before\n");
+	start_attach(&worker, container);
+	fake_write(f, 1, "out\n");
+	fake_write(f, 2, "err\n");
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_attach_input(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+
+	/* The container only gets complete lines */
+
+	type("helo\blo");
+	expect(screen[0], "helo\b \blo");
+	expect_nothing(f->fds[0]);
+	type("\r");
+	expect(screen[0], "\n");
+	expect(f->fds[0], "hello\n");
+
+	type("again\r");
+	expect(f->fds[0], "again\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_attach_container_does_not_read(void)
+{
+	char data[4096];
+	size_t total = 0;
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	/* Fill the input from the other side, so that there is no room for the line */
+
+	memset(data, 'x', sizeof(data));
+
+	for (int fd = 0; fd < 256; fd++) {
+		/* Only the end of Ocre does not block and is a socket */
+
+		int type;
+		socklen_t len = sizeof(type);
+
+		if (fd == f->fds[0] || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len)) {
+			continue;
+		}
+
+		ssize_t n;
+		while ((n = write(fd, data, sizeof(data))) > 0 || (n = write(fd, data, 1)) > 0) {
+			total += n;
+		}
+	}
+
+	TEST_ASSERT_GREATER_THAN_size_t(0, total);
+
+	start_attach(&worker, container);
+	type("line\r");
+	expect(screen[0], "line\n");
+
+	/* What is typed in the meantime is lost, but the line arrives when the container reads again */
+
+	type("lost");
+	usleep(100000);
+	expect_nothing(screen[0]);
+
+	while (total) {
+		ssize_t n = read(f->fds[0], data, total < sizeof(data) ? total : sizeof(data));
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		total -= n;
+	}
+
+	expect(f->fds[0], "line\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_attach_not_interactive(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+	type("ignored\r");
+	usleep(100000);
+	expect_nothing(screen[0]);
+
+	/* This still works */
+
+	type(CTRL_X "d");
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+
+	finish_container(container, f);
+}
+
+static void test_attach_leave(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+	type(CTRL_X "d");
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	ASSERT_STATUS(RUNNING, container);
+
+	/* And come back */
+
+	start_attach(&worker, container);
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_attach_ctrl_c(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+	type(CTRL_C);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(1, f->killed);
+	ASSERT_EXIT_CODE(0, container);
+}
+
+static void test_attach_output_cannot_be_written(void)
+{
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+	struct worker worker;
+
+	/* The user sees nothing, but the error stream is still there */
+
+	close(screen[0]);
+	worker_start(&worker, attach_worker, container);
+
+	while (!__atomic_load_n(&worker.finished, __ATOMIC_SEQ_CST)) {
+		fake_write(f, 1, "text\n");
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(-1, worker_join(&worker));
+	screen[0] = open("/dev/null", O_RDONLY);
+
+	finish_container(container, f);
+}
+
+static void test_attach_errors(void)
+{
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, keyboard[0], screen[1], errors[1], "ctrl-1"));
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, keyboard[0], screen[1], errors[1], NULL));
+}
+
+/* The memory of the container must be there until everybody stopped reading */
+static void test_remove_while_following(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "text\n");
+	worker_start(&worker, follow_worker, container);
+	expect(screen[0], "text\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void test_null_container(void)
+{
+	TEST_ASSERT_EQUAL_INT(-1, logs(NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(NULL, keyboard[0], screen[1], errors[1], NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_set_foreground(NULL, screen[1], errors[1]));
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_logs);
+	RUN_TEST(test_logs_of_the_last_start);
+	RUN_TEST(test_logs_full);
+	RUN_TEST(test_logs_follow_until_exit);
+	RUN_TEST(test_logs_follow_until_ctrl_c);
+	RUN_TEST(test_logs_cannot_be_written);
+	RUN_TEST(test_logs_without_memory);
+	RUN_TEST(test_explicit_output_has_no_logs);
+	RUN_TEST(test_output_cannot_be_opened);
+	RUN_TEST(test_input_cannot_be_opened);
+	RUN_TEST(test_foreground);
+	RUN_TEST(test_foreground_is_closed);
+	RUN_TEST(test_attach_output);
+	RUN_TEST(test_attach_input);
+	RUN_TEST(test_attach_container_does_not_read);
+	RUN_TEST(test_attach_not_interactive);
+	RUN_TEST(test_attach_leave);
+	RUN_TEST(test_attach_ctrl_c);
+	RUN_TEST(test_attach_output_cannot_be_written);
+	RUN_TEST(test_attach_errors);
+	RUN_TEST(test_remove_while_following);
+	RUN_TEST(test_null_container);
+	return UNITY_END();
+}
