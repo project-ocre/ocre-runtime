@@ -250,6 +250,7 @@ class General(TestCase):
     def test_version(self):
         output = self.ok("ocre version")
         self.assertRegex(output, r"^Ocre version: \d+\.\d+")
+        self.assertIn(f"\nMode: {target.mode}\n", output)
         for text in ("Commit ID: ", "Build information: ", "Build date: "):
             self.assertIn(f"\n{text}", output)
 

@@ -34,6 +34,11 @@
 static int print_version(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	ocre_shell_print(session, "Ocre version: %s\n", ocre_build_configuration.version);
+
+	if (session->io->mode) {
+		ocre_shell_print(session, "Mode: %s\n", session->io->mode);
+	}
+
 	ocre_shell_print(session, "Commit ID: %s\n", ocre_build_configuration.commit_id);
 	ocre_shell_print(session, "Build information: %s\n", ocre_build_configuration.build_info);
 	ocre_shell_print(session, "Build date: %s\n", ocre_build_configuration.build_date);

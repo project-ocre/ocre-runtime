@@ -20,6 +20,9 @@ from terminal import ConsoleTerminal, LinuxTerminal, SerialTerminal, TelnetTermi
 class Target:
     # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails.
 
+    #: What "ocre version" shows
+    mode = None
+
     #: Containers can have a restart policy
     has_restart = True
 
@@ -113,12 +116,16 @@ class Linux(Target):
 
 
 class Daemonless(Linux):
+    mode = "daemonless"
+
     def start(self):
         super().start()
         self.options = f"-w {self.workdir}"
 
 
 class Daemon(Linux):
+    mode = "daemon"
+
     def __init__(self, ocre, ocred):
         super().__init__(ocre)
         self.ocred = os.path.abspath(ocred)
@@ -160,6 +167,7 @@ class Daemon(Linux):
 
 
 class Zephyr(Target):
+    mode = "firmware"
     has_restart = False
     has_detached_removal = False
     log_size = 4096

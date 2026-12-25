@@ -118,6 +118,9 @@ static void test_version(void)
 {
 	ASSERT_ACCEPTED("version", "");
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.version));
+
+	/* This program does not tell what it is */
+	TEST_ASSERT_NULL(strstr(captured_stdout, "Mode:"));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.commit_id));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_info));
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_date));

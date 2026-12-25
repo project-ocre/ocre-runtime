@@ -52,6 +52,7 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		.terminal = terminal,
 		.out = fd,
 		.err = fd,
+		.mode = "firmware",
 	};
 
 	/* The shell only does this for the commands that run in its own thread */

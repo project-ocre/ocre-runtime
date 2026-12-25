@@ -13,7 +13,7 @@
 #include <ocre/ocre.h>
 
 /**
- * @brief What the commands read from and write to, as file descriptors
+ * @brief What the commands read from and write to, as file descriptors, and the program they are in
  *
  * On Zephyr, there can be more than one shell at the same time, such as the console and telnet.
  */
@@ -23,6 +23,9 @@ struct ocre_shell_io {
 	bool terminal; /**< The user sees the messages and types, so tell them what they can do */
 	int out;       /**< The result of the commands */
 	int err;       /**< Messages for the user */
+
+	/** What kind of program this is, such as "daemon". It is in the output of "ocre version". Can be NULL. */
+	const char *mode;
 };
 
 /**
