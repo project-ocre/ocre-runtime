@@ -56,7 +56,7 @@ While the container runs, its supervisor listens on a control socket, `container
 
 The working directory cannot be in use by a daemon at the same time. But the daemon can be started later in the same directory, even if there are containers running: from then on, it controls them.
 
-If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies.
+If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image](../OciImage.md) of Ocre does not need this, because it has the daemon.
 
 ### Signals of the operating system
 

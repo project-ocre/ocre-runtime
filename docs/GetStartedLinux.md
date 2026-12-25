@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Get Started with Linux
 
-This is about how to build Ocre. To only use it, [install a package](Packages.md).
+This is about how to build Ocre. To only use it, [install a package](Packages.md), or use the [OCI image](OciImage.md) with Docker or Podman.
 
 The samples we currently provide for Linux are the following. Check their specific instruction for
 detailed explanation for each sample:
@@ -24,7 +24,7 @@ We also provide tests. Please refer to their specific instructions for detailed 
 - [`tests/system`: System tests](tests/SystemTests.md)
 - [`tests/unit`: Unit tests](tests/UnitTests.md)
 - [`tests/leaks`: Memory leak checks](tests/LeakChecks.md)
-- [`tests/packages`: Tests of the packages](tests/PackageTests.md)
+- [`tests/packages`: Tests of the packages and of the OCI image](tests/PackageTests.md)
 
 To look for bugs without running the code, there is also a [static analysis](tests/StaticAnalysis.md).
 

@@ -28,6 +28,7 @@ On Linux, this is also for small systems where Docker needs too much memory or s
 
 ## I want to try Ocre
 
+- [OCI image](OciImage.md): the quickest way, if you have Docker or Podman
 - [Install on Linux](Packages.md): packages for Debian, Ubuntu, Raspberry Pi OS and Fedora
 - [Get started with Linux](GetStartedLinux.md): build it yourself
 - [Get started with Zephyr](GetStartedZephyr.md)

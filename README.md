@@ -60,7 +60,7 @@ ocre images
 
 Next: [write your own container](docs/CreateAndRunCustomContainer.md), or read about [all the commands](docs/OcreCli.md).
 
-To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora.
+To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. There is also an [OCI image](docs/OciImage.md) with Ocre inside, for Docker and Podman.
 
 ## Try it on Zephyr
 

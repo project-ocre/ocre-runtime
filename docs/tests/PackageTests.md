@@ -34,3 +34,28 @@ Each container has systemd, so the services are really used:
 They do not test the start of a real computer. A `docker kill` also does not lose what was not written to the disk yet.
 
 systemd needs the capability `SYS_ADMIN`, and to write to its own control groups. So do not run other programs in these containers that you do not trust.
+
+## OCI image
+
+`tests/packages/test_image.py` tests the [OCI image](../OciImage.md). Build it first, with any name:
+
+```sh
+packages/oci/build.sh ocre:test
+tests/packages/test_image.py ocre:test
+```
+
+Both use Docker, or Podman if there is no Docker. To choose one, set `CONTAINER_ENGINE`, for example `export CONTAINER_ENGINE=podman`.
+
+To only run some of the tests, add for example `ImageTest.test_stop`.
+
+It uses the image in the way that the documentation says:
+
+- The version, the user, the labels, and that nothing is left of the processes that end.
+- `docker stop`, with containers that end by themselves and with ones that do not, and also if Docker or Podman does not wait for them.
+- Which containers start after `docker restart`, `docker kill`, and with a new OCI container on the same volume.
+- A container that is a web server, on a port that is published.
+- `ocre pull` with `https`, with a certificate that is trusted and with one that is not.
+- Another user, a file system that is read-only, and an image that adds other files to this one.
+- The common test of the [command line](SystemTests.md#command-line), inside of the image. This is the only one that uses the C library of Alpine Linux, which is musl.
+
+It also needs `openssl`. The names of all the containers, volumes and images that it creates start with `ocre-img-test`, and it removes them at the end.

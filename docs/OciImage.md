@@ -1,0 +1,213 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# OCI image
+
+The OCI image has Ocre ready to use, for Docker, Podman and other programs that run OCI containers. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
+
+On a small device, [install a package](Packages.md) instead. Then nothing else is necessary.
+
+This page uses the command `docker`. **Podman has the same commands, so replace `docker` with `podman`**, or install the package `podman-docker`, which does it for you.
+
+```
+ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+The tags are the version, such as `0.8.0`, and `latest`.
+
+> **Note:** The first one will be published with the next release of Ocre. Until then, [build it](#build-the-image) with this name. The rest of this page is the same.
+
+## Try it
+
+Start Ocre:
+
+```sh
+docker run -d --name ocre ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+There are two kinds of containers here. This one is the OCI container, and it has the [`ocred` daemon](programs/daemon.md). The containers of Ocre are WebAssembly programs that run inside of it, and `docker exec ocre ocre` controls them:
+
+```sh
+docker exec ocre ocre ps
+```
+
+There are no programs in it yet. Write one in the file `hello.c`:
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+	printf("Hello from Ocre!\n");
+	return 0;
+}
+```
+
+Compile it, for example with the OCI image of the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), copy it to Ocre and run it:
+
+```sh
+docker run --rm -v "$PWD:/work:z" -w /work ghcr.io/webassembly/wasi-sdk:wasi-sdk-29 \
+    /opt/wasi-sdk/bin/clang -Os -o hello.wasm hello.c
+docker cp hello.wasm ocre:/var/lib/ocre/images/
+docker exec ocre ocre run hello.wasm
+```
+
+If the program is on a web server, download it with `docker exec ocre ocre pull https://example.com/hello.wasm` instead. For a web server on your own computer, the address is `host.docker.internal` in Docker Desktop, and `host.containers.internal` in Podman.
+
+To remove everything, also the containers of Ocre:
+
+```sh
+docker rm -f -v ocre
+```
+
+Next, check [all the commands](OcreCli.md), and how to [write containers](WritingContainers.md).
+
+## Commands
+
+With an alias, the commands are the same as in the rest of the documentation:
+
+```sh
+alias ocre="docker exec -i ocre ocre"
+ocre run -d -n web --restart always web.wasm
+ocre logs web
+```
+
+`docker logs ocre` only has the messages of the daemon. The output of each container is in `ocre logs`.
+
+`ocre attach` needs a terminal: `docker exec -it ocre ocre attach web`. Press Ctrl-X and then D to leave it.
+
+If you interrupt a `docker exec` without `-t`, the command continues inside. Use `ocre kill` to end a container that you started in this way.
+
+## Run it as a service
+
+```sh
+docker run -d --name ocre --restart unless-stopped --stop-timeout 20 -v ocre:/var/lib/ocre \
+    ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+Or with Docker Compose:
+
+```yaml
+services:
+  ocre:
+    image: ghcr.io/project-ocre/ocre-runtime/ocre
+    container_name: ocre
+    restart: unless-stopped
+    stop_grace_period: 20s
+    volumes:
+      - ocre:/var/lib/ocre
+
+volumes:
+  ocre:
+```
+
+There are two restart policies. The one of the OCI container starts Ocre with the computer. With Podman, this also needs `systemctl enable podman-restart`, or a [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) file. Then Ocre starts its own containers, if they were created with [`--restart always` or `--restart unless-stopped`](OcreCli.md#start-at-boot).
+
+| What happens | Containers of Ocre |
+|--------------|--------------------|
+| `docker stop`, `docker restart` | They are asked to end. The next time, the ones with the policies `always` and `unless-stopped` start again |
+| `docker kill`, or the computer loses its power | They end immediately. The next time, the same ones start |
+| `docker rm`, and a new container with the same volume | The same, so this is how to [update](#update) |
+| `docker rm`, without a volume | They are lost, together with the images |
+| The daemon crashes | They end, and everything starts again because of the policy of the OCI container. Without an OCI container, they would keep running |
+
+### Time to stop
+
+When the OCI container has to stop, the daemon sends `SIGTERM` to the containers of Ocre, so they can [finish their work](WritingContainers.md#stop). After 10 seconds, it kills the ones that are still running.
+
+But Docker and Podman also have a limit for the whole container, and kill everything after it. The default is usually 10 seconds, but it can be shorter in Docker Desktop. So always set it to more than the 10 seconds of Ocre, as above. If they are first, nothing is damaged, but the containers have less time to save their data.
+
+## Files
+
+Everything is in `/var/lib/ocre`: [images, containers and volumes](StateInformation.md). Keep it in a volume, as above. Only one Ocre can use it at the same time, and another one with the same volume does not start.
+
+Ocre runs as the user `ocre` (1000), and not as root. If you use a directory of your computer and not a volume, it must belong to this user. Or run Ocre as the user that it belongs to:
+
+```sh
+docker run -d --name ocre --user "$(id -u):$(id -g)" -v "$PWD/state:/var/lib/ocre" \
+    ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+Create the directory first, because Docker would create it for root. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`. If the system uses SELinux, as Fedora does, add `:z` to the directory: `-v "$PWD/state:/var/lib/ocre:z"`. The error for a wrong one is `Failed to use working directory '/var/lib/ocre': Permission denied`.
+
+A container of Ocre can only get the directories that are inside of the OCI container. So to give it one of your computer, there are two steps:
+
+```sh
+docker run -d --name ocre -v /srv/data:/data ghcr.io/project-ocre/ocre-runtime/ocre
+docker exec ocre ocre run -v /data:/mnt program.wasm
+```
+
+To write there, the user of Ocre needs the permission for it.
+
+## Network
+
+The containers of Ocre use the network of the OCI container, if they have the `networking` capability. To reach one from outside, publish its port when you start Ocre:
+
+```sh
+docker run -d --name ocre -p 8080:8080 ghcr.io/project-ocre/ocre-runtime/ocre
+docker exec ocre ocre run -d -n web -k networking web.wasm
+```
+
+They share this network, so only one of them can use each port.
+
+`ocre pull` accepts the servers with a certificate of a public authority. For your own authority, mount a file with its certificate, which replaces all the others: `-v /path/to/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro`. For a proxy, set `-e https_proxy=http://proxy.example.com:3128`.
+
+## An image with your programs
+
+The image has no WebAssembly programs. To add yours, use this `Containerfile` or `Dockerfile`:
+
+```dockerfile
+FROM ghcr.io/project-ocre/ocre-runtime/ocre
+COPY hello.wasm /var/lib/ocre/images/
+```
+
+They are only copied to the volume if it is new and empty.
+
+## Health
+
+The daemon answers after it has started the containers. To check this regularly, add these options, and `docker ps` shows if Ocre is healthy:
+
+```sh
+docker run -d --name ocre --health-cmd "ocre ps" --health-interval 30s --health-start-period 30s \
+    ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+They are not in the image, because the format of OCI does not have them. This says nothing about the containers of Ocre: use `ocre ps` for them.
+
+## Security
+
+Whoever can use `docker exec` controls Ocre, and has the permissions of Ocre inside of the OCI container, but not more. Ocre needs no special permissions, so you can take away the default ones:
+
+```sh
+docker run -d --name ocre --read-only --tmpfs /run/ocre --cap-drop ALL --security-opt no-new-privileges \
+    -v ocre:/var/lib/ocre ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+## Update
+
+Download the new image, and start a new container with the same volume and options:
+
+```sh
+docker pull ghcr.io/project-ocre/ocre-runtime/ocre
+docker stop ocre
+docker rm ocre
+```
+
+Then use the command of [the service](#run-it-as-a-service) again.
+
+## Build the image
+
+This needs Docker or Podman, and the submodules of the repository:
+
+```sh
+git submodule update --init --recursive
+packages/oci/build.sh ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+If you have both, it uses Docker. To choose Podman, set `CONTAINER_ENGINE=podman`.
+
+For another processor, add for example `linux/arm64`. To test the image, check [Package tests](tests/PackageTests.md#oci-image).
+
+It is based on [Alpine Linux](https://alpinelinux.org), and only has the daemon and its command line. The [daemonless](programs/daemonless.md) program is not there, because an OCI container needs a program that is always running.
