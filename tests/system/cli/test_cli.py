@@ -1626,7 +1626,7 @@ class Documentation(TestCase):
 
     def setUp(self):
         super().setUp()
-        if not os.path.exists("/opt/wasi-sdk") and "CI" not in os.environ:
+        if not target.has_wasi_sdk:
             self.skipTest("This needs the WASI SDK")
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
