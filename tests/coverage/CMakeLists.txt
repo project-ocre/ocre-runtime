@@ -103,3 +103,8 @@ add_custom_target(report.md
     DEPENDS default.profdata
     VERBATIM
 )
+
+# To get both, use this target. With "make coverage report.md", the tests would run twice.
+add_custom_target(reports
+    DEPENDS coverage report.md
+)

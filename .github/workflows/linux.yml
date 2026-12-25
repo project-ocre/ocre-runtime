@@ -181,7 +181,7 @@ jobs:
       - name: Build and run
         run: |
           cmake -S tests/coverage -B build
-          make -C build -j "$(nproc)" coverage report.md
+          make -C build -j "$(nproc)" reports
 
       - name: Upload coverage report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

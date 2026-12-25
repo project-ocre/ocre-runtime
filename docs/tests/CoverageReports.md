@@ -40,3 +40,5 @@ To get a summary with the coverage of each file in `report.md`, execute:
 ```sh
 make report.md
 ```
+
+Each of these commands runs all the tests. To get both reports with a single run, use `make reports`.
