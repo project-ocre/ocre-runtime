@@ -87,13 +87,14 @@ static void send_response(int client, const struct ocre_ipc_response *response)
 static enum ocre_ipc_error check_request(const struct ocre_ipc_request *request, size_t fd_count, bool can_wait)
 {
 	const bool start = request->command == OCRE_IPC_CONTAINER_START;
+	const bool logs = request->command == OCRE_IPC_CONTAINER_LOGS;
 
-	if ((start || request->command == OCRE_IPC_CONTAINER_ATTACH) && fd_count != OCRE_IPC_STDIO_COUNT) {
+	if ((start || logs || request->command == OCRE_IPC_CONTAINER_ATTACH) && fd_count != OCRE_IPC_STDIO_COUNT) {
 		fprintf(stderr, "Expected %d file descriptors, but got %zu\n", OCRE_IPC_STDIO_COUNT, fd_count);
 		return OCRE_IPC_ERROR_MALFORMED;
 	}
 
-	if ((start || request->command == OCRE_IPC_CONTAINER_WAIT) && !can_wait) {
+	if ((start || logs || request->command == OCRE_IPC_CONTAINER_WAIT) && !can_wait) {
 		fprintf(stderr, "Too many clients are waiting for containers\n");
 		return OCRE_IPC_ERROR_FAILED;
 	}

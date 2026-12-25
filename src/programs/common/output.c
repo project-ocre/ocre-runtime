@@ -28,7 +28,7 @@
 #define OLD_LOG_FILE	   "log.old"
 #define FILE_MAX	   (CONFIG_OCRE_CONTAINER_LOG_SIZE / 2)
 
-#define FOLLOW_INTERVAL_US 100000
+#define FOLLOW_INTERVAL_MS 100
 
 /* If poll() says that a pipe is writable, then this much does not block */
 #define CHUNK_SIZE	   4096
@@ -601,9 +601,24 @@ void ocre_output_close(struct ocre_output *output)
 
 struct reader {
 	int fd;
+	int client;
+	bool unread; /* Nobody reads the targets anymore */
 	off_t offset;
 	int targets[STREAM_COUNT];
 };
+
+/* Wait until it is possible to write. Returns false if the client is gone before this, because then nobody else would
+ * end us.
+ */
+static bool wait_to_write(const struct reader *reader, int fd)
+{
+	struct pollfd pfds[] = {{.fd = fd, .events = POLLOUT}, {.fd = reader->client}};
+
+	while (poll(pfds, 2, -1) < 0 && errno == EINTR) {
+	}
+
+	return !pfds[1].revents;
+}
 
 /* Print the complete records. Returns how many, or negative on failure. */
 static int print_records(struct reader *reader)
@@ -625,8 +640,20 @@ static int print_records(struct reader *reader)
 		}
 
 		for (size_t done = 0; done < record.len;) {
-			ssize_t written = write(reader->targets[record.stream - 1], buffer + done, record.len - done);
-			if (written < 0 && errno != EINTR) {
+			const int target = reader->targets[record.stream - 1];
+
+			if (!wait_to_write(reader, target)) {
+				reader->unread = true;
+				return -1;
+			}
+
+			ssize_t written = write(target, buffer + done, record.len - done);
+			if (written < 0 && errno == EPIPE) {
+				reader->unread = true;
+				return -1;
+			}
+
+			if (written < 0 && errno != EINTR && errno != EAGAIN) {
 				perror("Failed to write the container log");
 				return -1;
 			}
@@ -693,10 +720,10 @@ static bool has_supervisor(const char *dir)
 	return locked;
 }
 
-int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd)
+int ocre_output_print(const char *dir, bool follow, int client, int stdout_fd, int stderr_fd)
 {
 	int ret = -1;
-	struct reader reader = {.fd = -1, .targets = {stdout_fd, stderr_fd}};
+	struct reader reader = {.fd = -1, .client = client, .targets = {stdout_fd, stderr_fd}};
 	char *path = log_path(dir, LOG_FILE);
 	char *old_path = log_path(dir, OLD_LOG_FILE);
 
@@ -715,6 +742,7 @@ int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd
 
 		int count = reader.fd >= 0 ? print_records(&reader) : 0;
 		if (count < 0) {
+			ret = reader.unread ? 0 : -1;
 			close_fd(&next);
 			goto finish;
 		}
@@ -726,7 +754,11 @@ int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd
 		} else if (!count && !running) {
 			break;
 		} else if (!count) {
-			usleep(FOLLOW_INTERVAL_US);
+			struct pollfd pfd = {.fd = client};
+
+			if (poll(&pfd, 1, FOLLOW_INTERVAL_MS) > 0) {
+				break;
+			}
 		}
 	}
 

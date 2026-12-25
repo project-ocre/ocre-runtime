@@ -37,6 +37,7 @@
 #include "../../ocre/util/unique_random_id.h"
 #include "../../ocre/volume.h"
 #include "local.h"
+#include "output.h"
 #include "process.h"
 #include "restart.h"
 #include "store.h"
@@ -544,6 +545,25 @@ static int pull(const struct local *local, const struct ocre_ipc_request *reques
 			       fd_count == OCRE_IPC_STDIO_COUNT ? fds[STDERR_FILENO] : -1);
 }
 
+static void print_logs(const struct local *local, const struct ocre_ipc_request *request, const int *fds, int client,
+		       struct ocre_ipc_response *response)
+{
+	struct store_entry entry;
+
+	if (ocre_store_open(local->containers_dir, request->id, &entry)) {
+		response->error = OCRE_IPC_ERROR_NOT_FOUND;
+		return;
+	}
+
+	ocre_store_close(&entry);
+
+	char *dir = ocre_store_path(local->containers_dir, request->id);
+
+	response->result = dir ? ocre_output_print(dir, request->follow, client, fds[1], fds[2]) : -1;
+
+	free(dir);
+}
+
 /* Start the supervisor of a container, and wait until it is ready. This closes the container.
  *
  * Returns the socket to send a request to it, or negative on failure.
@@ -741,6 +761,9 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 			return 0;
 		case OCRE_IPC_PULL_IMAGE:
 			response->result = pull(local, request, fds, fd_count, client);
+			return 0;
+		case OCRE_IPC_CONTAINER_LOGS:
+			print_logs(local, request, fds, client, response);
 			return 0;
 		default:
 			break;

@@ -81,6 +81,8 @@ enum ocre_ipc_command {
 
 	/* The ID is the name of the new image */
 	OCRE_IPC_PULL_IMAGE = 21,
+
+	OCRE_IPC_CONTAINER_LOGS = 22,
 };
 
 /** Reasons for which a request could not be served. These are sent to the client in the response. */
@@ -124,6 +126,9 @@ struct ocre_ipc_request {
 	 * and false if it is just the standard one of the client process.
 	 */
 	bool explicit_stdio[OCRE_IPC_STDIO_COUNT];
+
+	/* OCRE_IPC_CONTAINER_LOGS */
+	bool follow;
 };
 
 struct ocre_ipc_response {

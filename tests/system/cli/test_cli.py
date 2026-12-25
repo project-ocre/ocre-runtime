@@ -1120,6 +1120,13 @@ class Logs(TestCase):
         self.assertEqual("one\n", self.ok("ocre logs c 2> /dev/null"))
         self.assertEqual("two\n", self.ok("ocre logs c > /dev/null"))
 
+    @needs("has_redirection")
+    def test_reader_gone(self):
+        self.ok("ocre run -d -n c cli.wasm repeat 50000", timeout=60)
+        self.ok("ocre wait c", timeout=60)
+        # Who only wants the beginning does not get a message
+        self.assertEqual(1, self.ok("ocre logs c | head -n 1").count("\n"))
+
     @needs("has_two_terminals")
     def test_follow(self):
         self.ok("ocre run -d -n c cli.wasm tick")

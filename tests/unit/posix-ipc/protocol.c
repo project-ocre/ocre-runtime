@@ -341,6 +341,19 @@ void test_request_pull(void)
 	}
 }
 
+void test_request_logs(void)
+{
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_ipc_request in = {.command = OCRE_IPC_CONTAINER_LOGS, .id = "id", .follow = i};
+
+		round_trip_request(&in);
+		TEST_ASSERT_EQUAL_STRING("id", request.id);
+		TEST_ASSERT_EQUAL(i, request.follow);
+		tearDown();
+		setUp();
+	}
+}
+
 void test_request_start(void)
 {
 	const struct ocre_ipc_request in = {
@@ -537,6 +550,7 @@ int main(void)
 	RUN_TEST(test_request_without_memory);
 	RUN_TEST(test_request_get_containers);
 	RUN_TEST(test_request_pull);
+	RUN_TEST(test_request_logs);
 	RUN_TEST(test_request_start);
 	RUN_TEST(test_request_size_limit);
 	RUN_TEST(test_request_version_mismatch);

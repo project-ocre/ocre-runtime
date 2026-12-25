@@ -124,11 +124,12 @@ void ocre_output_close(struct ocre_output *output);
  *
  * @param dir Directory of the log
  * @param follow Also write the new output, until the container has no supervisor
+ * @param client Give up if this socket is disconnected. Negative to not check this.
  * @param stdout_fd Where to write what came from stdout
  * @param stderr_fd Where to write what came from stderr
  *
- * @return Zero on success, also if there is no log
+ * @return Zero on success, also if there is no log, or if nobody reads it anymore
  */
-int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd);
+int ocre_output_print(const char *dir, bool follow, int client, int stdout_fd, int stderr_fd);
 
 #endif /* OCRE_OUTPUT_H */

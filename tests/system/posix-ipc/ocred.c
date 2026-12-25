@@ -1888,6 +1888,70 @@ void test_pull(void)
 	http_server_stop();
 }
 
+static int count_daemon_children(void)
+{
+	char command[64];
+	char output[64];
+
+	snprintf(command, sizeof(command), "pgrep -c -P %d", (int)daemon_pid);
+	run(command, output, sizeof(output));
+
+	return atoi(output);
+}
+
+/* The daemon writes the logs. If the client is gone, it must not continue forever. */
+void test_logs_client_gone(void)
+{
+	char output[16];
+
+	start_sleep("id");
+	const int children = count_daemon_children();
+
+	/* While there is nothing new, and while nobody reads what there is */
+
+	for (int i = 0; i < 2; i++) {
+		int fds[2];
+		TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_CLOEXEC));
+
+		if (i == 1) {
+			TEST_ASSERT_EQUAL_INT(0, fcntl(fds[1], F_SETFL, O_NONBLOCK));
+			while (write(fds[1], "x", 1) == 1) {
+			}
+			TEST_ASSERT_EQUAL_INT(0, fcntl(fds[1], F_SETFL, 0));
+			TEST_ASSERT_EQUAL_INT(0, run("printf '\\1\\0\\0\\0\\2\\0\\0\\0hi' >> " WORKDIR
+						     "/containers/id/log",
+						     output, sizeof(output)));
+		}
+
+		posix_spawn_file_actions_t actions;
+		pid_t pid;
+
+		posix_spawn_file_actions_init(&actions);
+		posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+		TEST_ASSERT_EQUAL_INT(0, posix_spawn(&pid, OCRE_CLI_PATH, &actions, NULL,
+						     (char *[]){OCRE_CLI_PATH, "logs", "-f", "id", NULL}, environ));
+		posix_spawn_file_actions_destroy(&actions);
+
+		for (int j = 0; j < POLL_COUNT && count_daemon_children() == children; j++) {
+			usleep(POLL_INTERVAL_US);
+		}
+
+		usleep(300000);
+		TEST_ASSERT_EQUAL_INT(children + 1, count_daemon_children());
+
+		kill(pid, SIGKILL);
+		daemon_wait(pid);
+
+		for (int j = 0; j < POLL_COUNT && count_daemon_children() != children; j++) {
+			usleep(POLL_INTERVAL_US);
+		}
+
+		TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
+		close(fds[0]);
+		close(fds[1]);
+	}
+}
+
 int main(void)
 {
 	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
@@ -1964,5 +2028,6 @@ int main(void)
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_pull);
+	RUN_TEST(test_logs_client_gone);
 	return UNITY_END();
 }
