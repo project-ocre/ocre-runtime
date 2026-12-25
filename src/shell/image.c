@@ -24,8 +24,15 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 	return -1;
 }
 
+static int help(const struct ocre_shell_session *session, int argc, char **argv)
+{
+	print_usage(session, argc, argv);
+
+	return 0;
+}
+
 static const struct ocre_command commands[] = {
-	{"help", print_usage},
+	{"help", help},
 	{"ls", ocre_shell_cmd_image_ls},
 	{"pull", ocre_shell_cmd_image_pull},
 	{"rm", ocre_shell_cmd_image_rm},

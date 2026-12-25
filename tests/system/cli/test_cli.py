@@ -343,8 +343,9 @@ class General(TestCase):
         self.assertEqual(self.ok("ocre images"), self.ok("ocre image ls"))
 
     def test_help(self):
-        for command in ("ocre", "ocre help", "ocre container", "ocre image", "ocre volume",
-                        "ocre container help", "ocre image help", "ocre volume help"):
+        for command in ("ocre help", "ocre container help", "ocre image help", "ocre volume help"):
+            self.assertIn("Usage: ", self.ok(command), command)
+        for command in ("ocre", "ocre container", "ocre image", "ocre volume"):
             self.assertIn("Usage: ", first.run(command)[0], command)
 
     def test_service_commands(self):
@@ -1771,9 +1772,8 @@ def compare_with_documentation():
     documented = page.names()
     used = page.parse(f"ocre {target.options}")
     for command, success in Terminal.finished:
-        # The help always exits with an error
-        used |= {name for name in page.parse(command)
-                 if success or name.endswith(" help")}
+        if success:
+            used |= page.parse(command)
     not_everywhere = {name for names in NOT_EVERYWHERE.values()
                       for name in names}
     missing = {name for attribute, names in NOT_EVERYWHERE.items()
