@@ -97,9 +97,10 @@ class Terminal:
     def finish_command(self, timeout=TIMEOUT_S):
         """Returns the output of the last command, and if it succeeded"""
         output = self.expect(self.prompt, timeout)
-        self.type(self.status_command + "\r")
+        command = self.command
+        self.start_command(self.status_command)
         success = self.expect(self.prompt).strip() == "0"
-        self.finished.append((self.command, success))
+        self.finished.append((command, success))
         return output.removeprefix("\n"), success
 
     def synchronize(self):
@@ -240,8 +241,11 @@ class SerialTerminal(ZephyrShell, Terminal):
         os.close(self.fd)
 
 
-class TelnetTerminal(ZephyrShell, Terminal):
-    prompt = "~$ "
+class SocketTerminal(Terminal):
+    """A telnet client"""
+
+    # The Enter key
+    enter = b"\r\0"
 
     def __init__(self, host, port, in_use=False):
         super().__init__()
@@ -264,8 +268,61 @@ class TelnetTerminal(ZephyrShell, Terminal):
         return data
 
     def write(self, data):
-        # The Enter key of a telnet client
-        self.socket.sendall(data.replace(b"\r", b"\r\0"))
+        self.socket.sendall(data.replace(b"\r", self.enter))
 
     def close(self):
         self.socket.close()
+
+
+class TelnetTerminal(ZephyrShell, SocketTerminal):
+    prompt = "~$ "
+
+
+class NuttxShell:
+    prompt = "nsh> "
+    status_command = "echo $?"
+
+    # It tells the number of each program that it starts for a pipe
+    background = re.compile(r"^sh \[\d+:\d+\]\n", re.MULTILINE)
+
+    def setup(self):
+        self.type("\r")
+        self.expect(self.prompt, 60)
+        self.synchronize()
+        # The files of the test
+        self.run("cd /tmp")
+
+    def finish_command(self, timeout=TIMEOUT_S):
+        output, success = super().finish_command(timeout)
+        return self.background.sub("", output), success
+
+
+class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
+    """The console of the simulator or of QEMU"""
+    is_paused = False
+
+    def __init__(self, command):
+        super().__init__(command, raw=True)
+        self.setup()
+
+    @contextlib.contextmanager
+    def paused(self):
+        self.is_paused = True
+        with ConsoleTerminal.paused(self):
+            yield
+        self.is_paused = False
+        self.skip_echo()
+
+    def start_command(self, command):
+        super().start_command(command)
+        if not self.is_paused:
+            self.skip_echo()
+
+    def skip_echo(self):
+        # It repeats what is typed. A telnet client does this by itself.
+        self.expect(self.command + "\n")
+
+
+class NuttxTelnetTerminal(NuttxShell, SocketTerminal):
+    # The telnet server of NuttX only knows this form
+    enter = b"\r\n"

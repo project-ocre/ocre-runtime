@@ -18,7 +18,8 @@ import tempfile
 import time
 
 import certificates
-from terminal import ConsoleTerminal, LinuxTerminal, SerialTerminal, TelnetTerminal
+from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxTelnetTerminal, SerialTerminal,
+                      TelnetTerminal)
 
 
 class Target:
@@ -58,11 +59,17 @@ class Target:
     #: A detached container can be removed automatically
     has_detached_removal = True
 
+    #: Ctrl-C ends a command that waits for a container
+    has_foreground_interrupt = True
+
     #: How much of the output is kept, in bytes
     log_size = 1024 * 1024
 
-    #: The standard error of a command is separate, and can be redirected
+    #: The input and output of a command can be files or other programs
     has_redirection = True
+
+    #: The end of the input of "ocre attach" is also the end of the input of the container
+    has_attach_end = True
 
     #: It can download images. Otherwise, cli.wasm is already there.
     has_network = True
@@ -73,6 +80,9 @@ class Target:
 
     #: There is the WASI SDK, to compile programs. In CI, it must not be missing.
     has_wasi_sdk = "CI" in os.environ or os.path.exists("/opt/wasi-sdk")
+
+    #: "ocre pull" also follows a redirection that does not have the complete URL
+    has_relative_redirections = True
 
     #: It can download images with https. "certificates" is then the directory of the authorities that it trusts.
     has_https = True
@@ -111,6 +121,9 @@ class Target:
     #: The system has users, with permissions for each directory
     has_users = True
 
+    #: Writes the keys that leave "ocre attach"
+    leave_command = r"printf '\030d\n'"
+
     #: Where the containers find the servers of the test
     server = "127.0.0.1"
 
@@ -144,6 +157,14 @@ class Target:
         with socket.socket() as s:
             s.bind(("", 0))
             return s.getsockname()[1]
+
+    def group(self, terminal, *commands):
+        """Several commands, to be used like one of them, for example in a pipe"""
+        return f"({'; '.join(commands)})"
+
+    def file_size(self, terminal, name):
+        """The size of a file in the directory of the terminals"""
+        raise NotImplementedError
 
     def reopen_terminal(self, terminal):
         """Close it without warning, and open a new one"""
@@ -208,6 +229,9 @@ class Linux(Target):
     def run_as(self, prefix, directory):
         """What limited_user() needs for this program. Returns the command, without the prefix."""
         raise NotImplementedError
+
+    def file_size(self, terminal, name):
+        return os.path.getsize(os.path.join(self.directory, name))
 
     def processes(self):
         """All the ones of Ocre, with their parents"""
@@ -471,6 +495,8 @@ class Zephyr(Target):
     has_supervisor = False
     has_users = False
     has_detached_removal = False
+    has_foreground_interrupt = False
+    has_attach_end = False
     log_size = 4096
     has_redirection = False
     has_proxy = False
@@ -563,3 +589,104 @@ class Board(Zephyr):
             self.console_used = True
             return SerialTerminal(self.serial)
         return TelnetTerminal(self.address, self.port)
+
+
+class Nuttx(Target):
+    """ocred and the ocre command in NuttX, where everything is in RAM"""
+    examples = ("nuttx",)
+
+    mode = "daemon"
+    port = 2323
+    container_port = 2324
+    has_restart = False
+    has_supervisor = False
+    has_detached_removal = False
+    has_attach_end = False
+    has_users = False
+    has_proxy = False
+    has_https = False
+    has_relative_redirections = False
+    log_size = 4096
+    leave_command = r"printf \\x18 d \\n"
+    keeps_images = False
+    keeps_containers = False
+
+    def __init__(self, board, build_dir):
+        nuttx = os.path.join(build_dir, "nuttx", "nuttx")
+        self.is_qemu = board != "sim"
+        if not self.is_qemu:
+            self.command = [nuttx]
+        else:
+            # Inside of QEMU, this is the computer
+            self.server = "10.0.2.2"
+            ports = {self.port: 23, self.container_port: self.container_port}
+            forwards = "".join(f",hostfwd=tcp:{self.address}:{outside}-:{inside}"
+                               for outside, inside in ports.items())
+            self.command = [
+                "qemu-system-arm", "-M", "virt,virtualization=off,gic-version=2", "-cpu", "cortex-a7", "-m", "128",
+                "-nographic", "-global", "virtio-mmio.force-legacy=false",
+                "-netdev", f"user,id=net{forwards}",
+                "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0", "-kernel", nuttx]
+        self.scripts = 0
+
+    def start(self):
+        self.console = NuttxConsoleTerminal(self.command)
+        self.console_used = False
+        self.start_daemon()
+
+    def start_daemon(self):
+        self.console.start_command("ocred &")
+        self.console.expect("Ocre daemon started")
+        self.console.synchronize()
+
+    def stop_daemon(self):
+        """Returns when it has ended"""
+        self.console.start_command("pkill -15 ocred")
+        self.console.expect("Ocre daemon stopping")
+        self.console.synchronize()
+        while self.is_daemon_running():
+            self.console.wait(0.2)
+
+    def is_daemon_running(self):
+        return self.console.run("pidof ocred")[1]
+
+    def stop(self):
+        self.console.close()
+
+    def choose_port(self):
+        # QEMU only forwards this one
+        return self.container_port if self.is_qemu else super().choose_port()
+
+    def crash(self, first, second):
+        second.close()
+        self.console.close()
+        self.start()
+        return self.open_terminal(), self.open_terminal()
+
+    def open_terminal(self):
+        if not self.console_used:
+            self.console_used = True
+            return self.console
+        return NuttxTelnetTerminal(self.address, self.port)
+
+    def make_directory(self, terminal, name):
+        path = f"/tmp/{name}"
+        # It can be there from the last time
+        terminal.run(f"mkdir {path}")
+        return path
+
+    def group(self, terminal, *commands):
+        # The shell has no parentheses, but it can run a file
+        self.scripts += 1
+        path = f"/tmp/script{self.scripts}"
+        for i, command in enumerate(commands):
+            command = command.replace("\\", "\\\\")
+            output, success = terminal.run(
+                f'echo "{command}" {">>" if i else ">"} {path}')
+            assert success, output
+        return f"sh {path}"
+
+    def file_size(self, terminal, name):
+        output, success = terminal.run(f"ls -l {name}")
+        assert success, output
+        return int(output.split()[2])
