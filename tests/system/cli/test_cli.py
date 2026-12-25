@@ -84,13 +84,18 @@ class ImageServer:
         """With a context from the ssl module, it only accepts https"""
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                name = self.path.removeprefix("/")
-                requests.append(name)
-                if name == "insecure.wasm":
-                    self.send_response(302)
-                    self.send_header("Location", server.url("cli.wasm"))
-                    self.send_header("Content-Length", "0")
+                requests.append(self.path)
+                name = self.path.split("?")[0].removeprefix("/")
+                if name in redirections:
+                    status, location = redirections[name]
+                    # The text must not be in the image
+                    text = b"It is in another place. " * 100
+                    self.send_response(status)
+                    if location is not None:
+                        self.send_header("Location", location)
+                    self.send_header("Content-Length", str(len(text)))
                     self.end_headers()
+                    self.wfile.write(text)
                     return
                 if name == "closed.wasm":
                     # Not even a status
@@ -150,8 +155,10 @@ class ImageServer:
         self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         self.port = self.server.server_address[1]
         self.scheme = "http"
-        #: The files that were requested
+        #: The paths that were requested
         self.requests = requests = []
+        #: The status and the Location for the files that are in another place
+        self.redirections = redirections = {}
         #: The names that the clients expected to find here
         self.names = names = []
         if context:
@@ -595,6 +602,97 @@ class Images(TestCase):
         self.assertEqual({}, self.containers())
 
 
+class Redirections(TestCase):
+    """Images that are in another place"""
+
+    def setUp(self):
+        super().setUp()
+        server.requests.clear()
+        self.addCleanup(server.redirections.clear)
+        # If a test fails, the next one can still use this name
+        self.addCleanup(lambda: first.run("ocre image rm moved.wasm"))
+
+    def assertPulled(self, path, requests):
+        self.ok(f"ocre pull {server.url(path)} moved.wasm")
+        data = images["cli.wasm"]
+        self.assertEqual((hashlib.sha256(data).hexdigest(),
+                         len(data)), self.images()["moved.wasm"])
+        self.assertEqual(requests, server.requests)
+        self.ok("ocre image rm moved.wasm")
+        server.requests.clear()
+
+    def assertRefused(self, path, message, requests=1):
+        before = self.images()
+        self.fails(f"ocre pull {server.url(path)} moved.wasm", message)
+        self.assertEqual(before, self.images())
+        self.assertEqual(requests, len(server.requests))
+        server.requests.clear()
+
+    @needs("has_network")
+    def test_status(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status):
+                server.redirections["old"] = (status, server.url("cli.wasm"))
+                self.assertPulled("old", ["/old", "/cli.wasm"])
+
+    @needs("has_network")
+    def test_relative(self):
+        address = f"//{target.server}:{server.port}/cli.wasm"
+        for location, path in {"/cli.wasm": "/cli.wasm", "../cli.wasm?a=/../b": "/cli.wasm?a=/../b",
+                               "../../../cli.wasm": "/cli.wasm", address: "/cli.wasm",
+                               "/cli.wasm#end": "/cli.wasm"}.items():
+            with self.subTest(location):
+                server.redirections["a/old"] = (302, location)
+                self.assertPulled("a/old?b=/c/", ["/a/old?b=/c/", path])
+        server.redirections["a/old"] = (302, "new")
+        server.redirections["a/new"] = (302, "/cli.wasm")
+        self.assertPulled("a/old", ["/a/old", "/a/new", "/cli.wasm"])
+
+    @needs("has_network")
+    def test_several(self):
+        # As many as possible
+        for i in range(1, 10):
+            server.redirections[f"r{i}"] = (302, f"r{i + 1}")
+        server.redirections["r10"] = (302, "cli.wasm")
+        requests = [f"/r{i}" for i in range(1, 11)] + ["/cli.wasm"]
+        self.assertPulled("r1", requests)
+        # And one more
+        server.redirections["r0"] = (302, "r1")
+        self.assertRefused("r0", target.too_many_redirections, 11)
+
+    @needs("has_network")
+    def test_loop(self):
+        server.redirections["loop"] = (301, "loop")
+        self.assertRefused("loop", target.too_many_redirections, 11)
+
+    @needs("has_network")
+    def test_long(self):
+        # The storage services have a signature there
+        path = "/cli.wasm?signature=" + "x" * 2000
+        server.redirections["long"] = (302, path)
+        self.assertPulled("long", ["/long", path])
+        path += "x" * 2000
+        server.redirections["long"] = (302, path)
+        if target.has_long_urls:
+            self.assertPulled("long", ["/long", path])
+        else:
+            self.assertRefused("long", "is too long")
+
+    @needs("has_network")
+    def test_invalid(self):
+        for location in (None, "ftp://127.0.0.1/x", "file:///etc/passwd", "mailto:a", "http://"):
+            with self.subTest(location):
+                server.redirections["old"] = (302, location)
+                self.assertRefused("old", "Failed to download image")
+
+    @needs("has_network")
+    def test_ends_badly(self):
+        server.redirections["old"] = (302, "missing.wasm")
+        self.assertRefused("old", "404", 2)
+        server.redirections["old"] = (302, "closed.wasm")
+        self.assertRefused("old", "Failed to download image", 2)
+
+
 class Https(TestCase):
     """Images from a server that has a certificate"""
 
@@ -684,13 +782,41 @@ class Https(TestCase):
             self.assertPulled(https.url("cli.wasm"))
 
     @needs("has_https")
-    def test_redirect_to_http(self):
+    def test_redirection(self):
         https = self.serve(self.trusted("ec"))
+        other = self.serve(self.trusted("rsa"), "rsa")
+        self.addCleanup(server.redirections.clear)
+        server.redirections["old"] = (302, https.url("old"))
+        https.redirections["old"] = (302, other.url("cli.wasm"))
+        self.assertPulled(server.url("old"))
+        self.assertPulled(https.url("old"))
+        self.assertEqual(["/cli.wasm"] * 2, other.requests)
+
+    @needs("has_https")
+    def test_redirection_to_http(self):
+        https = self.serve(self.trusted("ec"))
+        https.redirections["old"] = (302, server.url("cli.wasm"))
         before = len(server.requests)
-        self.fails(f"ocre pull {https.url('insecure.wasm')}",
-                   "Failed to download image")
-        self.assertEqual(["insecure.wasm"], https.requests)
+        self.fails(f"ocre pull {https.url('old')} https.wasm",
+                   target.not_encrypted)
+        self.assertEqual(["/old"], https.requests)
         self.assertEqual(before, len(server.requests))
+
+    @needs("has_https")
+    def test_redirection_to_other_certificates(self):
+        # The first server is fine, but this must not be enough
+        https = self.serve(self.trusted("ec"))
+        with tempfile.TemporaryDirectory(prefix="ocre-cli-") as directory:
+            certificates.create_authority(directory, "ec")
+            unknown = self.serve(directory)
+        wrong = self.serve(self.trusted(
+            "ec"), names="DNS:other.example,IP:192.0.2.1")
+        for other, message in ((unknown, target.not_trusted), (wrong, target.wrong_name)):
+            with self.subTest(message):
+                https.redirections["old"] = (302, other.url("cli.wasm"))
+                self.fails(
+                    f"ocre pull {https.url('old')} https.wasm", message)
+                self.assertEqual([], other.requests)
 
 
 class Containers(TestCase):
