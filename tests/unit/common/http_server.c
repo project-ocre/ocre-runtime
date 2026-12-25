@@ -85,6 +85,8 @@ static void serve(int s)
 		respond(s, "302 Found", "Location: /file\r\n", 0, 0);
 	} else if (starts_with(request, "GET /redirect-local ")) {
 		respond(s, "302 Found", "Location: file:///etc/passwd\r\n", 0, 0);
+	} else if (starts_with(request, "GET /redirect-nowhere ")) {
+		respond(s, "302 Found", "", body_size, body_size);
 	} else if (starts_with(request, "GET /incomplete ")) {
 		respond(s, "200 OK", "", body_size / 2, body_size);
 	} else if (starts_with(request, "GET /stall ")) {

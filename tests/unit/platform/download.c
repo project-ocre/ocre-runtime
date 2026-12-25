@@ -192,7 +192,7 @@ static void test_download_same_image_twice(void)
 
 static void test_download_errors(void)
 {
-	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local"};
+	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local", "/redirect-nowhere"};
 	int fds = count_open_fds();
 
 	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {

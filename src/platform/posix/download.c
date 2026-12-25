@@ -107,6 +107,17 @@ static int download(const char *url, FILE *file, int messages)
 		}
 	}
 
+	/* libcurl only fails if the status is an error. But a redirection without a new URL has no file either, only a
+	 * text that explains it.
+	 */
+
+	long status = 0;
+
+	if (rc == CURLE_OK && !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
+		snprintf(message, sizeof(message), "The server answered with the status %ld", status);
+		rc = CURLE_HTTP_RETURNED_ERROR;
+	}
+
 	if (rc != CURLE_OK) {
 		dprintf(messages, "Failed to download '%s': %s\n", url,
 			interrupted  ? "interrupted"
