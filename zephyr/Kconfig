@@ -122,8 +122,16 @@ config OCRE_FILESYSTEM
     help
       Enable support for containers to access the filesystem
 
+config OCRE_API
+    bool "Enable the ocre:api capability (deprecated)"
+    default y
+    help
+        Enable the functions of the Ocre API for the containers that have the
+        ocre:api capability. The timers, messaging, GPIO and sensors need it.
+
 config OCRE_TIMER
     bool "Enable OCRE Timer Driver"
+    depends on OCRE_API
     select OCRE_CONTAINER_MESSAGING
     default n
     help
@@ -140,6 +148,7 @@ endif # OCRE_TIMER
 
 config OCRE_CONTAINER_MESSAGING
     bool "Enable OCRE Container Messaging support"
+    depends on OCRE_API
     default n
     help
       Enable support for OCRE Container Messaging
@@ -391,6 +400,7 @@ comment "Container hardware drivers"
 
 config OCRE_GPIO
     bool "Enable OCRE GPIO Driver"
+    depends on OCRE_API
     default n
     help
       Enable the OCRE GPIO driver that provides a portable API layer
@@ -420,6 +430,7 @@ endif # OCRE_GPIO
 
 config OCRE_SENSORS
     bool "Enable OCRE Sensors support"
+    depends on OCRE_API
     default n
     depends on SENSOR
     help
