@@ -242,7 +242,9 @@ static void test_download_interrupted(void)
 
 	if (!pid) {
 		setpgid(0, 0);
-		_exit(ocre_platform_download_file(url, path, STDERR_FILENO) ? 42 : 0);
+		/* With _exit(), this process would not be in the coverage report */
+
+		exit(ocre_platform_download_file(url, path, STDERR_FILENO) ? 42 : 0);
 	}
 
 	for (int i = 0; i < 3000 && !strstr(http_server_last_request(), "/stall"); i++) {

@@ -51,6 +51,21 @@ ocre_add_unit_test(container
     WRAP pthread_create pthread_join pthread_cond_wait
 )
 
+# The logs and attach in the firmware. This container.c replaces the one of the library.
+ocre_add_unit_test(container_log
+    SOURCES container_log.c ../../../src/ocre/container.c
+    LIBRARIES OcreTestLibrary OcrePlatform uthash
+)
+
+target_include_directories(test_container_log PRIVATE
+    ../../../src/ocre
+)
+
+target_compile_definitions(test_container_log PRIVATE
+    CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+    CONFIG_OCRE_CONTAINER_LOG_SIZE=512
+)
+
 # These are not a part of the public interface
 ocre_add_unit_test(util
     SOURCES util.c
