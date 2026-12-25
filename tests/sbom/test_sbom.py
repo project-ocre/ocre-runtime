@@ -18,6 +18,7 @@ SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "sbom"
 sys.path.insert(0, str(SCRIPTS))
 
 from licenses import Licenses  # noqa: E402
+from zephyr import WestDocuments  # noqa: E402
 
 LICENSES = """
 [accepted]
@@ -299,6 +300,56 @@ class SbomTest(unittest.TestCase):
     def test_empty_document(self):
         self.output.write_text('{"files": []}')
         self.check("There are no files")
+
+    def test_west_spdx(self):
+        """The files of the firmware, from the three documents. Here, they refer to each other."""
+        def file(name, license, identifier):
+            return (f"FileName: ./{name}\nSPDXID: SPDXRef-File-{identifier}\nLicenseConcluded: {license}\n"
+                    f"FileCopyrightText: <text>\nFileName: ./not-this\n</text>\n")
+
+        def related(name, kind, other):
+            return f"Relationship: SPDXRef-File-{name} {kind} {other}\n"
+
+        documents = {
+            "app": ["PackageName: app-sources\n", file("main.c", "Apache-2.0", "main")],
+            "zephyr": [
+                "PackageName: hal-sources\nSPDXID: SPDXRef-hal\nPackageVersion: 1.2\n",
+                "PackageDownloadLocation: git+https://example.com/hal@1\n",
+                "ExternalRef: PACKAGE-MANAGER purl pkg:github/somebody/hal@1\n",
+                file("hal.c", "(Apache-2.0 WITH LLVM-exception)", "hal-c"),
+                file("other.c", "NOASSERTION", "other"),
+                file("tool.c", "GPL-2.0-only", "tool"),
+            ],
+            "build": [
+                "PackageName: kernel\n",
+                file("libkernel.a", "NOASSERTION", "kernel"),
+                related("kernel", "GENERATED_FROM",
+                        "DocumentRef-zephyr:SPDXRef-File-hal-c"),
+                related("kernel", "GENERATED_FROM",
+                        "DocumentRef-zephyr:SPDXRef-File-other"),
+                "PackageName: zephyr_final\n",
+                file("zephyr/zephyr.elf", "NOASSERTION", "elf"),
+                related("elf", "STATIC_LINK", "SPDXRef-File-kernel"),
+                related("elf", "GENERATED_FROM",
+                        "DocumentRef-app:SPDXRef-File-main"),
+                "PackageName: tool\n",
+                file("tool.elf", "NOASSERTION", "tool-elf"),
+                related("tool-elf", "GENERATED_FROM",
+                        "DocumentRef-zephyr:SPDXRef-File-tool"),
+            ],
+        }
+        for name, parts in documents.items():
+            text = "SPDXVersion: SPDX-2.3\n" + "".join(parts)
+            (self.root / f"{name}.spdx").write_text(text)
+
+        west = WestDocuments(self.root)
+        self.assertEqual({("app", "./main.c", "Apache-2.0"), ("hal", "./other.c", None),
+                          ("hal", "./hal.c", "Apache-2.0 WITH LLVM-exception")},
+                         set(west.find_sources("./zephyr/zephyr.elf")))
+        self.assertEqual({"versionInfo": "1.2", "downloadLocation": "git+https://example.com/hal@1",
+                          "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                                            "referenceLocator": "pkg:github/somebody/hal@1"}]},
+                         west.packages["hal"])
 
     def test_configuration(self):
         """The real one can be read, and what it says about this repository exists"""
