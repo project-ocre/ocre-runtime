@@ -122,9 +122,21 @@ class ZephyrSbom(Sbom):
         return components
 
     def add_firmware(self):
-        files = {(self.directories[file.module] / file.name).resolve(): file.license
-                 for file in self.documents.find_sources("./zephyr/zephyr.elf")}
-        for path in self._find_headers(files):
+        compiled = self._read_dependencies()
+        files = {}
+        for file in self.documents.find_sources("./zephyr/zephyr.elf"):
+            path = (self.directories[file.module] / file.name).resolve()
+            license = file.license
+            # For "west spdx", the objects of an object library of CMake are the sources of the library that has them.
+            # But there, it does not tell where they come from.
+            if self.build in path.parents and path.suffix in (".o", ".obj"):
+                if path not in compiled:
+                    raise SbomError(
+                        f"{path} is in the firmware, but neither west spdx nor ninja know its source file")
+                path = compiled[path][0]
+                license = None
+            files[path] = files.get(path) or license
+        for path in self._find_headers(files, compiled.values()):
             files.setdefault(path, None)
         # The images are only in this file, together with the firmware
         if (self.build / "zephyr/merged.hex").exists():
@@ -133,19 +145,28 @@ class ZephyrSbom(Sbom):
         self.add_program(self.build / "zephyr/zephyr.elf", files,
                          find_static_libraries(self.build / "zephyr/zephyr.map", self.build))
 
-    def _find_headers(self, sources):
+    def _read_dependencies(self):
+        """The files that each object was made from, with the source file first"""
+        result = {}
+        for part in run("ninja", "-C", self.build, "-t", "deps").split("\n\n"):
+            lines = part.splitlines()
+            paths = [pathlib.Path(os.path.realpath(self.build / line.strip())) for line in lines
+                     if line.startswith("    ")]
+            if paths:
+                name = lines[0].partition(": #deps")[0]
+                result[(self.build / name).resolve()] = paths
+        return result
+
+    def _find_headers(self, sources, compiled):
         compiler = pathlib.Path(self.cache["CMAKE_C_COMPILER"]).resolve()
         toolchain = [compiler.parents[1]]
         sdk = self.cache.get("ZEPHYR_SDK_INSTALL_DIR")
         if sdk:
             toolchain.append(pathlib.Path(sdk).resolve())
         headers = set()
-        # Each part is a compiled file, with the source file first
-        for part in run("ninja", "-C", self.build, "-t", "deps").split("\n\n"):
-            paths = [pathlib.Path(os.path.realpath(self.build / line.strip())) for line in part.splitlines()
-                     if line.startswith("    ")]
-            if paths and paths[0] in sources:
-                headers.update(paths[1:])
+        for source, *others in compiled:
+            if source in sources:
+                headers.update(others)
         return {path for path in headers
                 if self.find_component(path) or not any(directory in path.parents for directory in toolchain)}
 

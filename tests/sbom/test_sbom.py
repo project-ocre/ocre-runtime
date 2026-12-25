@@ -7,6 +7,7 @@
 """Test the scripts for the SBOM, with a very small program. Check docs/Sbom.md."""
 
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -78,8 +79,8 @@ FILES = {
 }
 
 
-def run(*command, directory=None):
-    return subprocess.run([str(argument) for argument in command], cwd=directory, text=True,
+def run(*command, directory=None, environment=None):
+    return subprocess.run([str(argument) for argument in command], cwd=directory, env=environment, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
@@ -370,6 +371,73 @@ class SbomTest(unittest.TestCase):
                           "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
                                             "referenceLocator": "pkg:github/somebody/hal@1"}]},
                          west.packages["hal"])
+
+    def test_firmware(self):
+        """The complete script, with a west and a ninja that only write what they are told"""
+        crypto = self.root / "modules" / "crypto"
+        for path, text in {
+            self.source / "src/common/version.h": FILES["src/common/version.h"],
+            self.source / "src/main.c": APACHE,
+            self.source / "src/main.h": APACHE,
+            self.source / "other/unused.h": MIT,
+            crypto / "aes.c": MIT,
+            crypto / "aes.h": MIT,
+            crypto / "unused.h": MIT,
+            self.build / "crypto/aes.c.obj": "",
+            self.build / "zephyr/zephyr.elf": "elf",
+            self.build / "zephyr/zephyr.map": "",
+            self.build / "zephyr_modules.txt": f'"crypto":"{crypto}":""\n',
+            self.build / "CMakeCache.txt": f"BOARD:STRING=a/b\nZEPHYR_BASE:PATH={self.root}/zephyr\n"
+            f"CMAKE_HOME_DIRECTORY:INTERNAL={self.source}\n"
+            "CMAKE_C_COMPILER:FILEPATH=/opt/sdk/bin/cc\n",
+            self.build / "spdx/app.spdx":
+                "PackageName: app-sources\nFileName: ./src/main.c\nSPDXID: SPDXRef-main\n"
+                "LicenseConcluded: Apache-2.0\n",
+            self.build / "spdx/zephyr.spdx": "PackageName: crypto-sources\nPackageVersion: 1.2\n",
+            # It only knows the object of the library
+            self.build / "spdx/build.spdx":
+                "PackageName: zephyr_final\n"
+                "FileName: ./zephyr/zephyr.elf\nSPDXID: SPDXRef-elf\nLicenseConcluded: NOASSERTION\n"
+                "FileName: ./crypto/aes.c.obj\nSPDXID: SPDXRef-object\nLicenseConcluded: NOASSERTION\n"
+                "Relationship: SPDXRef-elf GENERATED_FROM DocumentRef-app:SPDXRef-main\n"
+                "Relationship: SPDXRef-elf STATIC_LINK SPDXRef-object\n",
+            self.root / "bin/west": "#!/bin/sh\n",
+            self.root / "bin/ninja": f'#!/bin/sh\ncat "{self.root}/deps"\n',
+        }.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        for name in ("west", "ninja"):
+            (self.root / "bin" / name).chmod(0o755)
+        main = f"main.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
+            self.source}/src/main.c\n    {self.source}/src/main.h\n"
+        aes = f"crypto/aes.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
+            crypto}/aes.c\n    {crypto}/aes.h\n"
+        unused = f"unused.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
+            crypto}/unused.c\n    {crypto}/unused.h\n"
+        environment = {**os.environ,
+                       "PATH": f"{self.root}/bin:{os.environ['PATH']}"}
+
+        def create():
+            return run(sys.executable, SCRIPTS / "zephyr.py", "--source", self.source, "--build", self.build,
+                       "--licenses", self.licenses, "--output", self.output, environment=environment)
+
+        (self.root / "deps").write_text("\n".join((main, aes, unused)))
+        result = create()
+        self.assertEqual(0, result.returncode, result.stdout)
+        files = {file["fileName"]: file["licenseConcluded"]
+                 for file in json.loads(self.output.read_text())["files"]}
+        self.assertEqual({"./src/main.c": "Apache-2.0", "./src/main.h": "Apache-2.0",
+                          "./crypto/aes.c": "MIT", "./crypto/aes.h": "MIT"}, files)
+        self.check()
+
+        # If nobody knows it, it must not be missing in silence
+        self.output.unlink()
+        (self.root / "deps").write_text("\n".join((main, unused)))
+        result = create()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("aes.c.obj is in the firmware, but neither",
+                      result.stdout)
+        self.assertFalse(self.output.exists())
 
     def test_configuration(self):
         """The real one can be read, and what it says about this repository exists"""
