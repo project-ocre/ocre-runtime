@@ -140,6 +140,8 @@ After you flash it and connect to the network:
 ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
 ```
 
+It takes less than a second to connect to each server, and there are two for GitHub releases. An image of 150 KB needs about 9 seconds in total. During the download, 46 KB of the internal RAM are used, and about 260 KB are still free.
+
 ### Save the password
 
 The password is not saved, so connect again after each reset. Zephyr can save it, with these options:
