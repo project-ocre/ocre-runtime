@@ -1,0 +1,4 @@
+# The administrator chooses the users for the service, so nothing starts by itself
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi

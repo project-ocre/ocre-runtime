@@ -6,10 +6,6 @@
 
 set -e
 
-if [ "$1" = remove ]; then
-    if [ -d /run/systemd/system ]; then
-        deb-systemd-invoke stop @OCRE_SERVICE@ > /dev/null || true
-    fi
-
-    @OCRE_STOP_CONTAINERS@
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop ocred.service > /dev/null || true
 fi

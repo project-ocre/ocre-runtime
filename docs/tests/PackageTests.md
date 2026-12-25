@@ -20,16 +20,22 @@ tests/packages/test_packages.py deb --image debian:12 Daemonless
 
 ## What they test
 
-Each container has systemd, so the services are really used:
+Each container has systemd, so the services are really used, and several users:
 
 - The package installs with the libraries of the distribution, and the service starts.
-- Only root can use the containers and the control socket.
+- The commands to install it are the ones of the [documentation](../Packages.md#install).
+- The daemon and its containers run as the user `ocre`. The permissions of its files and of the control socket are right.
+- A member of the group can use all the commands. Another user cannot, and gets a message that tells how to join the group.
+- A daemon that another user has started is not trusted.
+- A mount that the user `ocre` cannot read is refused, but the service does not hide any directory.
+- What the documentation says about ports and devices.
+- With daemonless, each user has different containers, also root, and `sudo` never leaves files of root in the home of the user.
 - When the system restarts, the right containers start. This is a restart of the Docker container, where systemd ends all the programs.
 - The same if the power is lost, which is a `docker kill`.
 - If the daemon crashes, the containers continue, and there is a new daemon.
 - After an update, everything uses the new version.
-- The other package replaces the first one, and finds its containers.
-- When the package is removed, nothing runs anymore, and the data is still there.
+- The other package replaces the first one, and does not touch its containers. They are still there after the way back.
+- When the package is removed, its services do not run anymore, and the data is still there.
 
 They do not test the start of a real computer. A `docker kill` also does not lose what was not written to the disk yet.
 

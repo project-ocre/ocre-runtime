@@ -16,7 +16,21 @@ ocre \- run WebAssembly containers, with the Ocre daemon
 .B ocre
 controls the containers of the
 .BR ocred (8)
-daemon. Only root can connect to the one that is a service of the system.
+daemon. For the one that is a service of the system, only root and the members of the group
+.B ocre
+can do it. To join it, run this command, and log in again:
+.PP
+.nf
+.RS
+sudo usermod \-aG ocre "$USER"
+.RE
+.fi
+.PP
+The containers run as the user
+.BR ocre ,
+and not as the one who types the command. So the directories of
+.B \-v
+are the ones that this user can read.
 .SH OPTIONS
 .TP
 .BI \-H " SOCKET_PATH"

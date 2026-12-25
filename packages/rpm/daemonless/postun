@@ -1,0 +1,7 @@
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+    # After an update, the containers use the new version
+    if [ $1 -ge 1 ]; then
+        systemctl try-restart 'ocre@*.service' || :
+    fi
+fi

@@ -12,6 +12,8 @@ ocred \- the Ocre daemon
 .IR WORKDIR ]
 .RB [ \-H
 .IR SOCKET_PATH ]
+.RB [ \-G
+.IR GROUP ]
 .RB [ \-P
 .IR PID_FILE ]
 .RB [ \-l
@@ -30,8 +32,13 @@ that the user has not stopped. When it is stopped, it stops all the containers. 
 the next daemon controls them.
 .PP
 Normally, it is the service
-.IR ocred.service .
-Whoever can connect to the control socket has the permissions of the daemon, so only its own user and root can do it.
+.IR ocred.service ,
+which runs as the user
+.BR ocre .
+Whoever can connect to the control socket has the permissions of the daemon, so only its own user, root, and the members
+of the group
+.B ocre
+can do it.
 .SH OPTIONS
 .TP
 .B \-v
@@ -42,6 +49,9 @@ Working directory, with the images, the containers and the volumes.
 .TP
 .BI \-H " SOCKET_PATH"
 Control socket.
+.TP
+.BI \-G " GROUP"
+The members of this group can also use the control socket. By default, only the user that runs the daemon and root can.
 .TP
 .BI \-P " PID_FILE"
 Write the process ID of the daemon to this file. By default, there is none. This is for systems without

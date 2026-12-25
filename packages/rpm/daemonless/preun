@@ -1,0 +1,6 @@
+if [ $1 -eq 0 ] && [ -d /run/systemd/system ]; then
+    systemctl stop 'ocre@*.service' || :
+fi
+if [ $1 -eq 0 ]; then
+    rm -f /etc/systemd/system/multi-user.target.wants/ocre@*.service
+fi

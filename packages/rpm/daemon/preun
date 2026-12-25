@@ -1,4 +1,1 @@
-%systemd_preun @OCRE_SERVICE@
-if [ $1 -eq 0 ]; then
-    @OCRE_STOP_CONTAINERS@
-fi
+%systemd_preun ocred.service
