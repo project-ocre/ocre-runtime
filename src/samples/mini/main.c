@@ -31,7 +31,7 @@ static int create_sample_file(char *path)
 	}
 
 	ssize_t bytes_written = write(fd, ocre_mini_sample_image, ocre_mini_sample_image_len);
-	if (bytes_written != ocre_mini_sample_image_len) {
+	if (bytes_written != (ssize_t)ocre_mini_sample_image_len) {
 		perror("Failed to write to sample file");
 		close(fd);
 		return -1;

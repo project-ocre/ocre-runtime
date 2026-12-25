@@ -166,6 +166,29 @@ jobs:
       - name: Run with sanitizer
         run: make -C build-sanitizer run-systests
 
+  static-analysis:
+    name: Static analysis
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Run cppcheck and clang-tidy
+        run: sh scripts/check_static_analysis.sh
+
   coverage:
     name: Coverage
     runs-on: ubuntu-24.04

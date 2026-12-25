@@ -98,7 +98,6 @@ static int list_images(const struct ocre_shell_session *session, const char *pat
 	return ret;
 }
 
-/* cppcheck-suppress constParameterPointer */
 int ocre_shell_cmd_image_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int ret = 0;
