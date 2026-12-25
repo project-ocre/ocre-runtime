@@ -18,6 +18,7 @@
  * - /file and everything that starts with it: the data
  * - /redirect: redirects to /file
  * - /redirect-local: redirects to file:///etc/passwd
+ * - /redirect-nowhere: a redirection without a new URL, but with the data as its text
  * - /incomplete: closes the connection in the middle of the data
  * - /stall: sends the first half of the data, and then nothing until the client is gone
  * - anything else: error 404
