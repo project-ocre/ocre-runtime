@@ -626,6 +626,14 @@ class Containers(TestCase):
         self.assertEqual("args\none\ntwo words\n-d\n--rm\n",
                          self.ok('ocre run --rm cli.wasm args one "two words" -d --rm'))
 
+    def test_long_line(self):
+        # Nothing is lost, also if the user pastes it
+        text = "0123456789" * 20
+        for _ in range(3):
+            with first.paused():
+                first.start_command(f"ocre run --rm cli.wasm out {text}")
+            self.assertEqual((f"{text}\n", True), first.finish_command())
+
     def test_environment(self):
         self.assertEqual("A=1\nEMPTY=\nB=x=y\n", self.ok(
             "ocre run --rm -e A=1 -e EMPTY= -e B=x=y cli.wasm env"))
