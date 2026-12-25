@@ -13,11 +13,11 @@ case "$1" in
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
         apt-get install -y --no-install-recommends build-essential ca-certificates cmake dpkg-dev file git \
-            libcurl4-openssl-dev
+            libcurl4-openssl-dev python3
         GENERATOR=DEB
         ;;
     rpm)
-        dnf install -y --setopt=install_weak_deps=False cmake gcc gcc-c++ git libcurl-devel make rpm-build \
+        dnf install -y --setopt=install_weak_deps=False cmake gcc gcc-c++ git libcurl-devel make python3 rpm-build \
             systemd-rpm-macros
         GENERATOR=RPM
         ;;
@@ -30,12 +30,27 @@ tar -C /ocre --exclude=./build -cf - . | tar -C /source -xf -
 # The files belong to another user
 git config --global --add safe.directory '*'
 
-cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON
+cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON \
+    -DOCRE_SBOM=ON
 CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" cmake --build /build --target ocred ocre_cli ocre
 
 cd /build
 cpack -G "$GENERATOR" -B /build/packages
 
-cp /build/packages/*."$1" /packages
+# What is in each package, and with which license
+create_sbom() {
+    PACKAGE=$(ls "packages/$1"[-_][0-9]*."$FORMAT")
+    NAME="$1"
+    shift
+    python3 -B /source/scripts/sbom/linux.py --build /build --name "$NAME" --package "$PACKAGE" \
+        --output "$PACKAGE.spdx.json" "$@"
+}
+
+FORMAT="$1"
+create_sbom ocre-daemon src/programs/daemon/ocred/ocred src/programs/daemon/ocre
+create_sbom ocre-daemonless src/programs/daemonless/ocre
+python3 -B /source/scripts/sbom/check.py packages/*.spdx.json
+
+cp /build/packages/*."$1" /build/packages/*.spdx.json /packages
 chown -R "$OWNER" /packages
 ls -l /packages
