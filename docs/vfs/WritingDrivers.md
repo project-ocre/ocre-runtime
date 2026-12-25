@@ -261,7 +261,7 @@ const struct ocre_vfs_driver temperature_driver = {
 };
 ```
 
-Only the functions that make sense are needed. The smallest driver, [`null`](null.md), has only `read()` and `write()`.
+Only the functions that make sense are needed. The smallest driver, [`null`](drivers/null.md), has only `read()` and `write()`.
 
 ## Register it
 

@@ -22,7 +22,7 @@ In this container, everything that is written to `/var/log/app.log` is discarded
 
 ## The first example
 
-The program is in the page of the [driver `null`](null.md#example). It writes messages to `/var/log/app.log`, and only its result to the output. Save it as `verbose.c`.
+The program is in the page of the [driver `null`](drivers/null.md#example). It writes messages to `/var/log/app.log`, and only its result to the output. Save it as `verbose.c`.
 
 1. Compile it with the WASI SDK, which is in the [Devcontainers](../Devcontainers.md):
 
@@ -77,9 +77,9 @@ ocre run --rm verbose.wasm
 
 ## The drivers
 
-| Driver                        | What the file is                                       | Linux | Zephyr |
-|-------------------------------|--------------------------------------------------------|-------|--------|
-| [`null`](null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
+| Driver                                | What the file is                                       | Linux | Zephyr |
+|---------------------------------------|--------------------------------------------------------|-------|--------|
+| [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
 
 On Linux, all of them are always there. On Zephyr, each one has an [option](#zephyr).
 
@@ -89,7 +89,7 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 
 | The container needs | Use |
 |---------------------|-----|
-| To write to a file that nobody needs | The driver [`null`](null.md) |
+| To write to a file that nobody needs | The driver [`null`](drivers/null.md) |
 | The network | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
