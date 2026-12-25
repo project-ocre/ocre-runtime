@@ -42,6 +42,10 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[]);
  * Creating multiple Ocre Contexts is allowed, but each context must have its own working directory. Using the same
  * working directory for multiple contexts will result in an error.
  *
+ * With CONFIG_OCRE_KEEP_CONTAINERS, this loads the containers that were in the working directory the last time. If one
+ * of them cannot be used, for example because this version does not have its runtime engine, its status is ERROR, and
+ * it can only be removed. Check ocre_context_start_at_boot() to start them.
+ *
  * @param workdir The working directory for the new context. Absolute path, NULL for default.
  *
  * @return a pointer to the newly created Ocre Context on success, NULL on failure
@@ -51,7 +55,11 @@ struct ocre_context *ocre_create_context(const char *workdir);
 /**
  * @brief Destroys an Ocre Context
  *
- * Destroys an Ocre Context. If there are any running containers, they will be killed and removed.
+ * Destroys an Ocre Context. If there are any running containers, they will be killed and removed. To let them finish
+ * first, call ocre_context_stop_containers().
+ *
+ * With CONFIG_OCRE_KEEP_CONTAINERS, they are only killed, and the next context with the same working directory has them
+ * again. Only the ones that were created with auto_remove are removed.
  *
  * @param context A pointer to the Ocre Context to destroy.
  *

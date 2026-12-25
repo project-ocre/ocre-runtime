@@ -37,10 +37,91 @@ void setUp(void)
 void tearDown(void)
 {
 	int rc = ocre_destroy_context(context);
+
+#ifdef CONFIG_OCRE_KEEP_CONTAINERS
+	/* The next test must not find them */
+
+	struct ocre_container *container;
+
+	context = ocre_create_context(NULL);
+	while (context && ocre_context_get_containers(context, &container, 1) == 1 &&
+	       !ocre_context_remove_container(context, container)) {
+	}
+
+	rc = rc || ocre_context_get_container_count(context) || ocre_destroy_context(context);
+#endif
+
 	ocre_deinitialize();
 
 	TEST_ASSERT_EQUAL_INT(0, rc);
 }
+
+#ifdef CONFIG_OCRE_KEEP_CONTAINERS
+/* As after a reset */
+static void reopen(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
+}
+
+static ocre_container_status_t get_status(const char *id)
+{
+	struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(container, id);
+
+	return ocre_container_get_status(container);
+}
+
+void test_ocre_context_keep_containers(void)
+{
+	static const char *const ids[] = {"always", "unless-stopped", "no"};
+
+	for (int i = 0; i < 3; i++) {
+		/* Only one container at a time can use the timer of blinky.wasm */
+
+		const struct ocre_container_args args = {.restart = ids[i]};
+		struct ocre_container *container = ocre_context_create_container(
+			context, "sleep5_return0.wasm", NULL, ids[i], true, false, &args, -1, -1, -1);
+
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	}
+
+	for (int i = 0; i < 3; i++) {
+		reopen();
+		TEST_ASSERT_EQUAL_INT(3, ocre_context_get_container_count(context));
+
+		for (int j = 0; j < 3; j++) {
+			TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_CONTAINER_STATUS_CREATED, get_status(ids[j]), ids[j]);
+		}
+
+		/* In the second round, the user has killed it. In the third one, this is still so. */
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
+		TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_RUNNING, get_status("always"));
+		TEST_ASSERT_EQUAL_INT(i ? OCRE_CONTAINER_STATUS_CREATED : OCRE_CONTAINER_STATUS_RUNNING,
+				      get_status("unless-stopped"));
+		TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_CREATED, get_status("no"));
+
+		if (!i) {
+			struct ocre_container *container = ocre_context_get_container_by_id(context, "unless-stopped");
+
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		} else {
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, 1000));
+			TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, get_status("always"));
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "always")));
+	reopen();
+	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
+}
+#endif
 
 void test_ocre_context_initialized(void)
 {
@@ -890,5 +971,8 @@ int main(void)
 	RUN_TEST(test_ocre_context_auto_remove_while_waiting);
 	RUN_TEST(test_ocre_context_restart);
 	RUN_TEST(test_ocre_context_stress);
+#ifdef CONFIG_OCRE_KEEP_CONTAINERS
+	RUN_TEST(test_ocre_context_keep_containers);
+#endif
 	return UNITY_END();
 }

@@ -23,6 +23,7 @@
 #include "fail_alloc.h"
 #include "files.h"
 
+static struct ocre_container_config config;
 static char **ids;
 static bool fail_fsync, fail_rename;
 
@@ -59,6 +60,7 @@ int __wrap_rename(const char *old, const char *new)
 void setUp(void)
 {
 	tmp_dir_create();
+	memset(&config, 0, sizeof(config));
 	ids = NULL;
 	fail_fsync = false;
 	fail_rename = false;
@@ -68,6 +70,7 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
+	ocre_container_config_clear(&config);
 	ocre_util_string_array_free(ids);
 	tmp_dir_remove();
 }
@@ -149,6 +152,56 @@ static void test_failed_write(void)
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
+static int read_config(const char *id)
+{
+	ocre_container_config_clear(&config);
+
+	return ocre_container_store_read_config(tmp_path(id), &config);
+}
+
+static void test_read(void)
+{
+	bool failed = true;
+	const int fds = count_open_fds();
+
+	tmp_mkdir("c");
+	TEST_ASSERT_EQUAL_INT(0, write_config("c", "a.wasm"));
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+		const int rc = read_config("c");
+		const int error = errno;
+		failed = fail_alloc_stop();
+
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
+		if (failed) {
+			TEST_ASSERT_EQUAL_INT(ENOMEM, error);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_STRING("a.wasm", config.image);
+	TEST_ASSERT_EQUAL_STRING("two", config.argv[1]);
+	TEST_ASSERT_NULL(config.argv[2]);
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+static void test_invalid_config(void)
+{
+	static const char *const invalid[] = {"", "arg=a", "image=a\0detached=x", "image=a\0image=b"};
+	static const size_t sizes[] = {0, 5, 18, 15};
+
+	tmp_mkdir("c");
+
+	for (int i = 0; i < 4; i++) {
+		tmp_write("c/config", invalid[i], sizes[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, read_config("c"), invalid[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(EINVAL, errno, invalid[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(-1, read_config("missing"));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+}
+
 /* The first one is the oldest, but if step is 0, all of them have the same time */
 static void create_containers(const char *const names[4], int step)
 {
@@ -204,6 +257,45 @@ static void test_list_of_nothing(void)
 	TEST_ASSERT_NULL(ids);
 }
 
+static void test_restart(void)
+{
+	bool failed = true;
+
+	tmp_mkdir("c");
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_store_get_restart(tmp_path("c")));
+
+	/* It is fine if nothing changes */
+
+	for (int restart = 0; restart < 2; restart++) {
+		for (int i = 0; i < 2; i++) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_store_set_restart(tmp_path("c"), restart));
+			TEST_ASSERT_EQUAL_INT(restart, ocre_container_store_get_restart(tmp_path("c")));
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_store_set_restart(tmp_path("c"), false));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_store_get_restart(tmp_path("c")));
+
+	/* An error is not the same as "no" */
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_store_set_restart(tmp_path("missing"), true));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+	tmp_write("file", "", 0);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_store_get_restart(tmp_path("file")));
+	TEST_ASSERT_EQUAL_INT(ENOTDIR, errno);
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+		const int set = ocre_container_store_set_restart(tmp_path("c"), true);
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, set);
+
+		fail_alloc_start(i);
+		const int get = ocre_container_store_get_restart(tmp_path("c"));
+		TEST_ASSERT_EQUAL_INT(fail_alloc_stop() ? -1 : 1, get);
+	}
+}
+
 static void test_no_memory(void)
 {
 	bool failed = true;
@@ -251,9 +343,12 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_write);
 	RUN_TEST(test_failed_write);
+	RUN_TEST(test_read);
+	RUN_TEST(test_invalid_config);
 	RUN_TEST(test_list);
 	RUN_TEST(test_list_without_times);
 	RUN_TEST(test_list_of_nothing);
+	RUN_TEST(test_restart);
 	RUN_TEST(test_no_memory);
 	return UNITY_END();
 }

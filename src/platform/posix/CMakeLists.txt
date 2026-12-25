@@ -34,6 +34,11 @@ if (DEFINED OCRE_CONTAINER_LOG_SIZE)
     target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_CONTAINER_LOG_SIZE=${OCRE_CONTAINER_LOG_SIZE})
 endif()
 
+# The Ocre Library loads the containers again after a restart. The programs for Linux do this in another way.
+if (OCRE_KEEP_CONTAINERS)
+    target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_KEEP_CONTAINERS=1)
+endif()
+
 # For the packages of the distributions
 if (OCRE_SYSTEM_PATHS)
     target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY="/var/lib/ocre")

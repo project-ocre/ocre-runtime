@@ -8,6 +8,8 @@
 #ifndef CONTAINER_STORE_H
 #define CONTAINER_STORE_H
 
+#include <stdbool.h>
+
 #include "container_config.h"
 
 /*
@@ -27,6 +29,32 @@
  * @return 0 on success, -1 on error
  */
 int ocre_container_store_write_config(const char *dir, const struct ocre_container_config *config);
+
+/**
+ * @brief Read the settings of a container
+ *
+ * @param dir The directory of the container
+ * @param[out] config Should be cleared with ocre_container_config_clear(), even on failure
+ *
+ * @return 0 on success, -1 on error. If the settings are not valid, errno is EINVAL.
+ */
+int ocre_container_store_read_config(const char *dir, struct ocre_container_config *config);
+
+/**
+ * @brief Remember if the container has to start after a reset
+ *
+ * @param dir The directory of the container
+ *
+ * @return 0 on success, -1 on error
+ */
+int ocre_container_store_set_restart(const char *dir, bool restart);
+
+/**
+ * @brief Check what was remembered by ocre_container_store_set_restart()
+ *
+ * @return 1 if the container has to start, 0 if not, -1 on error
+ */
+int ocre_container_store_get_restart(const char *dir);
 
 /**
  * @brief Get the IDs of the containers

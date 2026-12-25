@@ -92,7 +92,99 @@ if (container && !ocre_context_hold_container(context, container)) {
 
 The same is necessary if several threads use the containers, and one of them can remove what another one is using. The `ocre` command does this too.
 
-After a restart of the device, your application has to create the containers again, also the ones with a restart policy.
+## Containers after a restart
+
+By default, the containers are only in RAM. After a restart of the device, your application has to create them again, also the ones with a restart policy.
+
+With `CONFIG_OCRE_KEEP_CONTAINERS=y`, they are saved in the working directory, except for the ones with `auto_remove`:
+
+- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this firmware does not have its runtime engine, it is in the state **Error**, and it can only be removed.
+- `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](OcreCli.md#start-at-boot). Call it once, when your drivers and the network are ready.
+- `ocre_destroy_context()` kills the containers, but does not remove the ones that are saved.
+
+So look if a container is already there before you create it:
+
+```c
+struct ocre_context *context = ocre_create_context(NULL);
+
+/* Only the first time. Then the container is in the flash. */
+
+if (!ocre_context_get_container_by_id(context, "sensor")) {
+    const struct ocre_container_args args = {.restart = "always"};
+    struct ocre_container *container = ocre_context_create_container(context, "sensor.wasm", NULL, "sensor", true,
+                                                                     false, &args, -1, -1, -1);
+
+    if (container) {
+        ocre_container_start(container);
+    }
+}
+
+/* ... start the network ... */
+
+if (ocre_context_start_at_boot(context)) {
+    printf("Some of the containers did not start\n");
+}
+```
+
+File descriptors cannot be saved. After a restart, the containers use the default ones, as if they had been created with `-1`.
+
+### A container that resets the device
+
+If a container resets the device each time that it runs, for example because of a bug in a driver, it does so again after each restart. So give the user some time to remove it before you call `ocre_context_start_at_boot()`. The firmware sample waits for 5 seconds. You can also leave the containers out if the watchdog has reset the device:
+
+```c
+#include <zephyr/drivers/hwinfo.h>
+
+uint32_t cause = 0;
+
+hwinfo_get_reset_cause(&cause);
+hwinfo_clear_reset_cause();
+
+if (!(cause & RESET_WATCHDOG)) {
+    ocre_context_start_at_boot(context);
+}
+```
+
+This needs `CONFIG_HWINFO=y`, and a driver for your chip.
+
+### Before you reset the device
+
+There are two ways to stop a container, and they do not mean the same:
+
+| Function | What it means | After the restart, with `unless-stopped` |
+|----------|---------------|-------------------------------------------|
+| `ocre_container_stop()` and `ocre_container_kill()` | The user does not want this container to run anymore | It does not start |
+| `ocre_context_stop_containers()` | All the containers have to end now, because the device or the application ends | It starts again, if it was running |
+
+A container with `always` starts again in both cases. So before a reset, use the second one:
+
+```c
+/* They have 10 seconds to save their data. Then they are killed. */
+
+ocre_context_stop_containers(context, 10000);
+sys_reboot(SYS_REBOOT_COLD);
+```
+
+Without this call, nothing is lost except for what the containers did not save: it is the same as if the power was lost.
+
+### What is written to the flash
+
+| What happens | What is written |
+|--------------|-----------------|
+| A container is created | A directory and a small file |
+| A container with `always` or `unless-stopped` is started | An empty file, only if it is not there yet |
+| A container with `unless-stopped` is stopped or killed | The empty file is removed |
+| A container is removed | Its directory is removed |
+| A container exits, fails, or starts again by itself, and the device restarts | **Nothing** |
+| Anything with a container with `auto_remove` | Nothing, except for its own files |
+
+In littlefs, a directory needs two blocks. So each container needs 8 KB of the storage partition if the blocks have 4 KB. If its settings have more than 256 bytes, which is the `cache-size` in `fstab.overlay`, it needs one more block. A container with the `filesystem` capability also has a directory for its files.
+
+The exit codes and the logs are not saved, because this would be a write each time that a container exits.
+
+If the flash is full, `ocre_context_create_container()` fails and nothing is left. If the power is lost in the middle, the container is there completely or not at all.
+
+**The settings are not encrypted, and Zephyr has no users.** The environment variables are a part of them, so who can read the flash can also read the passwords and keys that are there.
 
 ## More information
 

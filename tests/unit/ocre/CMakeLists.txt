@@ -58,6 +58,21 @@ ocre_add_unit_test(container_restart
     WRAP clock_gettime pthread_cond_timedwait
 )
 
+# Containers that survive a reset. These two files replace the ones of the library.
+ocre_add_unit_test(keep_containers
+    SOURCES keep_containers.c ../../../src/ocre/context.c ../../../src/ocre/ocre.c
+    LIBRARIES OcreTestLibrary OcrePlatform uthash
+    WRAP fsync
+)
+
+target_include_directories(test_keep_containers PRIVATE
+    ../../../src/ocre
+)
+
+target_compile_definitions(test_keep_containers PRIVATE
+    CONFIG_OCRE_KEEP_CONTAINERS
+)
+
 # The logs and attach in the firmware. This container.c replaces the one of the library.
 ocre_add_unit_test(container_log
     SOURCES container_log.c ../../../src/ocre/container.c

@@ -42,6 +42,7 @@ By default, containers can only compute and write to the console. Everything els
 | Option | What it enables | Capability of the container |
 |--------|-----------------|-----------------------------|
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
+| `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](CustomZephyrApplication.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None |
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md#zephyr). Without it, a container that needs them is not created | None. Use the option `-D` |

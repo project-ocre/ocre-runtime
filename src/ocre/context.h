@@ -19,10 +19,14 @@ struct ocre_container_config;
 
 /* shared_heap is the memory for the ocre:shared_heap capability, with shared_heap_size bytes. The
  * context does not free it. If it is NULL, the context allocates it when a container needs it.
+ *
+ * If keep_containers is true, and also CONFIG_OCRE_KEEP_CONTAINERS is set, this loads the containers that are in the
+ * working directory, and saves the new ones there. Otherwise, only the caller knows about them.
  */
-struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size);
+struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size,
+					 bool keep_containers);
 
-/* Kills and removes all the containers, and closes the context */
+/* Kills all the containers, removes the ones that are not kept, and closes the context */
 int ocre_context_destroy(struct ocre_context *context);
 
 /* Frees the structure, and the ones of the containers. Everything stays in the working directory, so the containers can

@@ -25,6 +25,8 @@
 #define O_CLOEXEC 0
 #endif
 
+#define RESTART_FILE "restart"
+
 static char *get_path(const char *dir, const char *name, const char *file)
 {
 	const size_t size = strlen(dir) + strlen(name) + strlen(file) + 3;
@@ -90,6 +92,146 @@ int ocre_container_store_write_config(const char *dir, const struct ocre_contain
 	free(new_path);
 	free(path);
 	free(data);
+	errno = error;
+
+	return ret;
+}
+
+/* Returns the content of a file, to be freed, or NULL on error */
+static char *read_file(const char *path, size_t *len)
+{
+	struct stat st;
+	char *data = NULL;
+
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return NULL;
+	}
+
+	if (!fstat(fd, &st) && !(data = malloc(st.st_size + 1))) {
+		errno = ENOMEM;
+	}
+
+	if (data) {
+		/* On Zephyr, pread() only works for shared memory. For files, fs_read() has no offset. */
+
+		const ssize_t count = read(fd, data, st.st_size);
+
+		if (count != st.st_size) {
+			errno = count < 0 ? errno : EIO;
+			free(data);
+			data = NULL;
+		}
+
+		*len = st.st_size;
+	}
+
+	const int error = errno;
+
+	close(fd);
+	errno = error;
+
+	return data;
+}
+
+int ocre_container_store_read_config(const char *dir, struct ocre_container_config *config)
+{
+	int ret = -1;
+	size_t len;
+
+	memset(config, 0, sizeof(*config));
+
+	char *path = get_path(dir, OCRE_CONTAINER_CONFIG_FILE, "");
+	if (!path) {
+		errno = ENOMEM;
+		return -1;
+	}
+
+	char *data = read_file(path, &len);
+	if (data) {
+		ret = ocre_container_config_decode(data, len, config);
+	}
+
+	if (!ret && !config->image) {
+		errno = EINVAL;
+		ret = -1;
+	}
+
+	const int error = errno;
+
+	free(data);
+	free(path);
+	errno = error;
+
+	return ret;
+}
+
+/* On Linux, a new or a removed file is only on the disk after this. It is not an error if the system does not need it.
+ */
+static void sync_directory(const char *dir)
+{
+#ifdef O_DIRECTORY
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	if (fd >= 0) {
+		(void)fsync(fd);
+		close(fd);
+	}
+#else
+	(void)dir;
+#endif
+}
+
+int ocre_container_store_set_restart(const char *dir, bool restart)
+{
+	int ret;
+
+	char *path = get_path(dir, RESTART_FILE, "");
+	if (!path) {
+		errno = ENOMEM;
+		return -1;
+	}
+
+	/* The file is empty. It exists or not, so it does not need another name while it is written. */
+
+	if (restart) {
+		int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+
+		ret = fd < 0 || close(fd) ? -1 : 0;
+	} else {
+		ret = unlink(path) && errno != ENOENT ? -1 : 0;
+	}
+
+	const int error = errno;
+
+	if (!ret) {
+		sync_directory(dir);
+	}
+
+	free(path);
+	errno = error;
+
+	return ret;
+}
+
+int ocre_container_store_get_restart(const char *dir)
+{
+	int ret = 1;
+	struct stat st;
+
+	char *path = get_path(dir, RESTART_FILE, "");
+	if (!path) {
+		errno = ENOMEM;
+		return -1;
+	}
+
+	if (stat(path, &st)) {
+		ret = errno == ENOENT ? 0 : -1;
+	}
+
+	const int error = errno;
+
+	free(path);
 	errno = error;
 
 	return ret;

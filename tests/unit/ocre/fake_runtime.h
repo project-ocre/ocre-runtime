@@ -45,7 +45,7 @@ struct fake_container {
 
 	/* Number of calls */
 	atomic_int executed;
-	int stopped;
+	atomic_int stopped;
 	int killed;
 	int paused;
 	int unpaused;
