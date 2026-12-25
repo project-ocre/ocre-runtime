@@ -16,7 +16,9 @@
 #include <ocre/ipc/protocol.h>
 
 /** Path of the control socket, if nothing else is specified */
+#ifndef OCRE_IPC_DEFAULT_SOCKET_PATH
 #define OCRE_IPC_DEFAULT_SOCKET_PATH "/tmp/ocre.sock"
+#endif
 
 /**
  * @brief Set an UNIX domain socket address

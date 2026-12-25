@@ -32,7 +32,9 @@
 #include "pid_file.h"
 #include "server.h"
 
-#define DEFAULT_PID_FILE    "ocre.pid"
+#ifndef DEFAULT_PID_FILE
+#define DEFAULT_PID_FILE "ocre.pid"
+#endif
 
 /* Each client has a helper for as long as it is connected. Half of them can wait for containers. */
 #define MAX_HELPERS	    1024

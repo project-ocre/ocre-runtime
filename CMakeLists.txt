@@ -13,6 +13,9 @@ set(CMAKE_C_STANDARD 99)
 
 set(WAMR_BUILD_PLATFORM linux)
 
+# By default, the programs use the build directory
+option(OCRE_SYSTEM_PATHS "Use /var/lib/ocre and /run/ocre by default, to install the programs in the system" OFF)
+
 # The images of the demo are only built together with it
 include (src/samples/demo/demo_containers.cmake)
 
@@ -51,3 +54,6 @@ add_subdirectory(src/programs/daemon)
 
 # the containers are managed by the ocre command line itself
 add_subdirectory(src/programs/daemonless)
+
+# how to install the programs
+include (cmake/install.cmake)

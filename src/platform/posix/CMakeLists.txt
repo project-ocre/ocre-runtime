@@ -33,6 +33,11 @@ if (DEFINED OCRE_CONTAINER_LOG_SIZE)
     target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_CONTAINER_LOG_SIZE=${OCRE_CONTAINER_LOG_SIZE})
 endif()
 
+# For the packages of the distributions
+if (OCRE_SYSTEM_PATHS)
+    target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY="/var/lib/ocre")
+endif()
+
 # Separate, because only the shell needs it. So the Ocre Library does not depend on libcurl.
 find_package(CURL REQUIRED)
 

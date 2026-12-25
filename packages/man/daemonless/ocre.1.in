@@ -1,0 +1,57 @@
+.\" @copyright Copyright (c) contributors to Project Ocre,
+.\" which has been established as Project Ocre a Series of LF Projects, LLC
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OCRE 1 "" "Ocre @OCRE_VERSION@" "User Commands"
+.SH NAME
+ocre \- run WebAssembly containers, without a daemon
+.SH SYNOPSIS
+.B ocre
+.RB [ \-w
+.IR WORKDIR ]
+.RB [ \-v ]
+.I COMMAND
+.RI [ ARG ...]
+.SH DESCRIPTION
+.B ocre
+runs containers. There is no daemon: each container has its own processes, and everything else is in the working
+directory. The default one belongs to root. Another user can have their own containers in another directory, with
+.BR \-w .
+.PP
+The service
+.I ocre.service
+starts the containers with a restart policy when the system starts. This is only for the default working directory.
+.SH OPTIONS
+.TP
+.BI \-w " WORKDIR"
+Working directory, with the images, the containers and the volumes. It must be the first option. The default is
+.IR /var/lib/ocre .
+.TP
+.B \-v
+Show more messages.
+@OCRE_MAN_COMMANDS@.SH COMMANDS OF THE SERVICE
+.TP
+.B boot
+Start the containers that should be running, according to their
+.BR \-\-restart .
+The service uses it when the system starts.
+.TP
+.B shutdown
+Stop all the containers. The ones with a restart policy start again with
+.BR boot .
+The service uses it when the system stops.
+.SH FILES
+.TP
+.I /var/lib/ocre
+The default working directory.
+.SH ENVIRONMENT
+.TP
+.BR http_proxy ", " https_proxy ", " no_proxy
+Proxy for
+.BR pull .
+.SH SEE ALSO
+.BR systemctl (1)
+.PP
+The complete documentation is in
+.UR https://github.com/project\-ocre/ocre\-runtime/tree/main/docs
+.UE .
