@@ -222,6 +222,10 @@ int main(void)
 	RUN_TEST(test_download_invalid_urls);
 	RUN_TEST(test_download_without_directory);
 	RUN_TEST(test_download_without_memory);
+#if !__has_feature(thread_sanitizer)
+	/* The thread sanitizer does not support a new process in a program with threads */
+
 	RUN_TEST(test_download_interrupted);
+#endif
 	return UNITY_END();
 }

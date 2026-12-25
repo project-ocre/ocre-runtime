@@ -93,7 +93,7 @@ The tests for the [daemon](../programs/daemon.md) are in `tests/system/posix-ipc
 
 `test_context`, `test_container` and `test_input_output` are the same as above, but use the client library instead of the Ocre Library. There is also `test_ocred`, which tests the behavior of the daemon and of the command line. A new daemon is started for each test case, and it has to exit cleanly in the end.
 
-To also check for memory errors and leaks in the daemon and in the client, configure it with:
+To also check for memory errors, leaks and undefined behavior in the daemon and in the client, configure it with:
 
 ```sh
 cmake -DSANITIZER=ON ..

@@ -15,6 +15,13 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+/* The thread sanitizer does not support the threads that the system creates for the timers of the Ocre API */
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#define OCRE_TEST_THREAD_SANITIZER 1
+#endif
+#endif
+
 #include "apps/environ_wasm.h"
 #include "apps/image.h"
 
@@ -526,7 +533,9 @@ int main(void)
 	RUN_TEST(test_ocre_container_kill_reading);
 	RUN_TEST(test_ocre_container_kill_writing);
 #ifndef OCRE_TEST_NO_OCRE_API
+#ifndef OCRE_TEST_THREAD_SANITIZER
 	RUN_TEST(test_ocre_container_timer_events);
+#endif
 #endif
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);

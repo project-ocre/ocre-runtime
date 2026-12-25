@@ -14,11 +14,11 @@
 
 #include <unity.h>
 
-/* The address sanitizer uses much more memory than Ocre */
+/* The sanitizers use much more memory than Ocre */
 #if defined(__SANITIZE_ADDRESS__)
 #define OCRE_TEST_SANITIZER 1
 #elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
 #define OCRE_TEST_SANITIZER 1
 #endif
 #endif

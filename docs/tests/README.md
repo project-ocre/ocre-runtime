@@ -79,9 +79,20 @@ make -C build/posix
 make -C build/posix run-systests
 ```
 
-For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. For all the system tests, add `-DSANITIZER=ON` to the first command to also look for memory errors.
+For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. Add a [sanitizer](#sanitizers) to find more errors.
 
 If a test fails, its output is printed. Check the [system tests](SystemTests.md#build-and-run) for the files with the logs.
+
+## Sanitizers
+
+They are options of the compiler, which look for errors while the tests run. Add one of them to the first `cmake` command:
+
+| Option | Finds |
+|--------|-------|
+| `-DSANITIZER=ON` | Memory errors, leaks and undefined behavior. The unit tests always have it |
+| `-DSANITIZER=thread` | Data races: two threads use the same memory at the same time, without a lock. For the unit tests, and the system tests of the library |
+
+The runtime engine is not checked for undefined behavior, because it is not our code.
 
 ## Formatting and licenses
 
