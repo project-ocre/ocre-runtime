@@ -11,6 +11,7 @@ images come from a web server of the test. Check docs/tests/SystemTests.md.
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import http.server
@@ -18,6 +19,8 @@ import os
 import pathlib
 import re
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -143,7 +146,7 @@ class ImageServer:
 def setUpModule():
     global images, server, first, second
     images = {
-        "cli.wasm": read_app("cli"),
+        **{f"{name}.wasm": read_app(name) for name in ("cli", "network")},
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
@@ -183,10 +186,22 @@ def needs(name):
     return decorator
 
 
+@contextlib.contextmanager
+def serve(handler):
+    """Run a server of the module socketserver in this computer. Returns its port."""
+    with socketserver.ThreadingTCPServer(("0.0.0.0", 0), handler) as tcp_server:
+        threading.Thread(target=tcp_server.serve_forever, daemon=True).start()
+        try:
+            yield tcp_server.server_address[1]
+        finally:
+            tcp_server.shutdown()
+
+
 class TestCase(unittest.TestCase):
     maxDiff = None
 
     def setUp(self):
+        self.pulled = []
         self.addCleanup(self.clean)
 
     def clean(self):
@@ -210,6 +225,8 @@ class TestCase(unittest.TestCase):
                 first.run(f"ocre rm {name}")
             for name in self.volumes():
                 first.run(f"ocre volume rm {name}")
+            for name in self.pulled:
+                first.run(f"ocre image rm {name}")
             self.assertEqual({}, self.containers())
             self.assertEqual([], self.volumes())
         except Ended:
@@ -243,6 +260,11 @@ class TestCase(unittest.TestCase):
         lines = self.ok("ocre volume ls").splitlines()
         self.assertEqual("NAME", lines[0])
         return sorted(lines[1:])
+
+    def pull(self, name):
+        """Download a program that is only for this test"""
+        self.pulled.append(name)
+        self.ok(f"ocre pull {server.url(name)}")
 
     def wait_until_ready(self, name="c"):
         """Wait until the program has written this. Then the handler is there."""
@@ -1036,6 +1058,81 @@ class Volumes(TestCase):
         else:
             self.fail("The other container does not see the file")
         self.assertStatus("RUNNING", "c")
+
+
+class Network(TestCase):
+    """Containers with the networking capability"""
+
+    @needs("has_network")
+    def test_client(self):
+        lines = []
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                line = self.rfile.readline()
+                lines.append(line)
+                self.wfile.write(b"The server got: " + line)
+
+        self.pull("network.wasm")
+        with serve(Handler) as port:
+            arguments = f"network.wasm connect {target.server} {port} hello"
+            self.assertEqual(("The server got: hello\n", "0\n"),
+                             self.run_and_wait(f"-k networking {arguments}"))
+            self.assertEqual([b"hello\n"], lines)
+            # Without the capability, the error is EACCES
+            self.assertEqual(("", "2\n"), self.run_and_wait(arguments))
+            self.assertEqual(("", "2\n"), self.run_and_wait(
+                f"-k filesystem {arguments}"))
+            self.assertEqual([b"hello\n"], lines)
+
+    def exchange(self, client, text):
+        client.sendall(text)
+        data = b""
+        while len(data) < len(text):
+            received = client.recv(4096)
+            self.assertTrue(received, "The connection was closed")
+            data += received
+        self.assertEqual(text, data)
+
+    @needs("has_network")
+    def test_server(self):
+        self.pull("network.wasm")
+        port = target.choose_port()
+        self.assertEqual(("", "2\n"), self.run_and_wait(
+            f"network.wasm listen {port} 3"))
+        self.ok(
+            f"ocre run -d -n c -k networking network.wasm listen {port} 3")
+        self.wait_until_ready()
+        for text in (b"one\n", b"two\n" * 1000):
+            with socket.create_connection((target.address, port), 10) as client:
+                self.exchange(client, text)
+                self.exchange(client, text)
+        with socket.create_connection((target.address, port), 10) as client:
+            self.exchange(client, b"before\n")
+            self.ok("ocre pause c")
+            client.sendall(b"during\n")
+            client.settimeout(1)
+            with self.assertRaises(socket.timeout):
+                client.recv(4096)
+            # It waited for this the whole time, and gets what arrived in the meantime
+            self.ok("ocre unpause c")
+            client.settimeout(10)
+            self.assertEqual(b"during\n", client.recv(4096))
+            self.exchange(client, b"after\n")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+
+    @needs("has_network")
+    @needs("can_interrupt_accept")
+    def test_end_without_clients(self):
+        self.pull("network.wasm")
+        for command, status in (("kill", "137\n"), ("stop", "143\n")):
+            with self.subTest(command):
+                self.ok("ocre run -d -n c -k networking network.wasm "
+                        f"listen {target.choose_port()} 1")
+                self.wait_until_ready()
+                self.ok(f"ocre {command} c")
+                self.assertEqual(status, self.ok("ocre wait c"))
+                self.ok("ocre rm c")
 
 
 class Restart(TestCase):
