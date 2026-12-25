@@ -22,6 +22,10 @@ ROOT=$(cd "$CLI/../../.." && pwd)
 BOARD="$1"
 shift
 
+# test_cli.py creates the certificates of its servers with these
+python3 "$CLI/test_cli.py" certificates build.certificates
+set -- "-DOCRE_HTTPS_CA_FILES=$PWD/build.certificates/ec/ca.pem;$PWD/build.certificates/rsa/ca.der" "$@"
+
 case "$BOARD" in
     native_sim*)
         set -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;$CLI/firmware.conf;$CLI/native_sim.conf" "$@"
