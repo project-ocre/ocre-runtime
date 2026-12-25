@@ -78,6 +78,7 @@ struct command {
 struct input {
 	char *id;
 	int fd;
+	bool used;     /* A command waits for the container, and only it can change or close the file descriptor */
 	bool checking; /* Only the thread that has set this can remove it */
 	struct input *next;
 	struct input *next_checked;
@@ -188,6 +189,13 @@ static void clean_inputs(void)
 
 	LL_FOREACH_SAFE2(removed, input, tmp, next_checked)
 	{
+		if (input->used) {
+			/* The next time */
+
+			input->checking = false;
+			continue;
+		}
+
 		LL_DELETE(inputs, input);
 		close(input->fd);
 		free(input->id);
@@ -197,10 +205,10 @@ static void clean_inputs(void)
 	pthread_mutex_unlock(&mutex);
 }
 
-static int get_input(const char *id)
+/* Returns NULL if another command waits for the container. It has to keep the input. */
+static struct input *use_input(const char *id)
 {
-	int fd = -1;
-	const struct input *input;
+	struct input *input;
 
 	pthread_mutex_lock(&mutex);
 
@@ -209,14 +217,21 @@ static int get_input(const char *id)
 		if (!strcmp(input->id, id)) {
 			/* This is the newest one. An older container with the same ID could still have one too. */
 
-			fd = input->fd;
 			break;
 		}
 	}
 
+	if (input && input->used) {
+		input = NULL;
+	}
+
+	if (input) {
+		input->used = true;
+	}
+
 	pthread_mutex_unlock(&mutex);
 
-	return fd;
+	return input;
 }
 
 /* The next functions are for the shell. Check shell.h. */
@@ -313,9 +328,11 @@ int ocred_container_start(struct ocre_container *container)
 
 	/* The shell holds the container until the command ends */
 
-	const int input_fd = get_input(ocre_container_get_id(container));
+	struct input *input = use_input(ocre_container_get_id(container));
 
-	set_input(input_fd, command->fds[STDIN_FILENO]);
+	if (input) {
+		set_input(input->fd, command->fds[STDIN_FILENO]);
+	}
 
 	pthread_mutex_lock(&mutex);
 	command->foreground = container;
@@ -333,9 +350,15 @@ int ocred_container_start(struct ocre_container *container)
 
 	pthread_mutex_unlock(&mutex);
 
-	/* The user has to get it back, also if the container is still there */
+	if (input) {
+		/* The user has to get it back, also if the container is still there */
 
-	set_input(input_fd, -1);
+		set_input(input->fd, -1);
+
+		pthread_mutex_lock(&mutex);
+		input->used = false;
+		pthread_mutex_unlock(&mutex);
+	}
 
 	return rc;
 }

@@ -1328,6 +1328,22 @@ class NuttxDaemon(TestCase):
                 self.ok("ocre rm foreground")
 
     @needs("has_two_terminals")
+    def test_input_while_containers_disappear(self):
+        # The next command closes the input of a container that was removed, and then uses its number again. But who
+        # started the container could still be about to give it back.
+        for i in range(10):
+            second.start_command("ocre run --rm cli.wasm")
+            second.wait(i * 0.02)
+            first.start_command("ocre run --rm cli.wasm out ready cat")
+            first.expect("ready\n")
+            self.assertTrue(second.finish_command()[1])
+            for text in ("one", "two"):
+                first.type(text + "\r")
+                first.expect(f"{text}\n{text}\n", 5)
+            first.type(CTRL_C)
+            self.assertFalse(first.finish_command()[1])
+
+    @needs("has_two_terminals")
     def test_commands_when_it_stops(self):
         self.ok("ocre run -d -n c cli.wasm tick")
         second.start_command("ocre logs -f c")
