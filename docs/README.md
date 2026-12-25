@@ -70,7 +70,7 @@ The programs for Linux:
 ## I want to use my own board
 
 - [Add a Zephyr board](AddZephyrBoard.md)
-- Boards with their own page: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
+- Boards with their own page: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
 
 ## I want to change Ocre
 
