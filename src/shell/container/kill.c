@@ -22,7 +22,7 @@ static int usage(const struct ocre_shell_session *session)
 int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	if (argc == 2) {
-		struct ocre_container *container = ocre_context_get_container_by_id(session->context, argv[1]);
+		struct ocre_container *container = ocre_shell_get_container(session, argv[1]);
 		if (!container) {
 			ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 			return -1;
@@ -39,7 +39,7 @@ int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int 
 			return -1;
 		}
 
-		if (ocre_shell_wait_until_killed(session, argv[1])) {
+		if (ocre_shell_wait_until_killed(session, container)) {
 			return -1;
 		}
 

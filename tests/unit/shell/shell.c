@@ -60,6 +60,10 @@ static int run_args(const char *const *args)
 			   argc, argv);
 	capture_stop();
 
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake.containers[i].held, "The container was not released");
+	}
+
 	return result;
 }
 
@@ -493,6 +497,20 @@ static void test_container_commands_wrong_arguments(void)
 	ASSERT_REFUSED("ps missing");
 }
 
+/* Somebody else can remove the container after we have found it */
+static void test_container_is_gone(void)
+{
+	static const char *const commands[] = {"start c",   "kill c", "rm c",	"stop c",   "pause c",
+					       "unpause c", "wait c", "logs c", "attach c", "ps c"};
+
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+	fake.containers[0].gone = true;
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		ASSERT_REFUSED(commands[i]);
+	}
+}
+
 static void test_wait(void)
 {
 	static const ocre_container_status_t statuses[] = {
@@ -650,6 +668,13 @@ static void test_ps_failures(void)
 	add_container("first", OCRE_CONTAINER_STATUS_UNKNOWN);
 	add_container("second", OCRE_CONTAINER_STATUS_RUNNING);
 	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
+	TEST_ASSERT_FALSE(has_line("first", "", ""));
+	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "image.wasm"));
+
+	/* This one was removed in the meantime, which is not a failure */
+
+	fake.containers[0].gone = true;
+	ASSERT_ACCEPTED("ps", "");
 	TEST_ASSERT_FALSE(has_line("first", "", ""));
 	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "image.wasm"));
 
@@ -969,6 +994,7 @@ int main(void)
 	RUN_TEST(test_kill_waits);
 	RUN_TEST(test_container_commands_report_failure);
 	RUN_TEST(test_container_commands_wrong_arguments);
+	RUN_TEST(test_container_is_gone);
 	RUN_TEST(test_wait);
 	RUN_TEST(test_shortcuts);
 	RUN_TEST(test_ps);

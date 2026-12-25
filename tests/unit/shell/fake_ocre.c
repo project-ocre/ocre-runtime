@@ -119,6 +119,26 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 	return NULL;
 }
 
+int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container)
+{
+	check_context(context);
+
+	if (container->gone) {
+		return -1;
+	}
+
+	container->held++;
+
+	return 0;
+}
+
+void ocre_container_release(struct ocre_container *container)
+{
+	if (container) {
+		container->held--;
+	}
+}
+
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
 {
 	check_context(context);

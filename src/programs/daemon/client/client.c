@@ -39,6 +39,7 @@ struct ocre_container {
 	struct image *images; /**< Owns the strings returned to the user. NULL until needed. */
 	int stdio[OCRE_IPC_STDIO_COUNT];
 	bool explicit_stdio[OCRE_IPC_STDIO_COUNT];
+	int references; /**< The context is one of them */
 	struct ocre_container *next;
 };
 
@@ -83,9 +84,14 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	return context;
 }
 
-static void free_container(struct ocre_container *container)
+/* The mutex must be locked, if somebody else could still use the handle */
+static void release_container(struct ocre_container *container)
 {
 	struct image *image, *tmp;
+
+	if (--container->references) {
+		return;
+	}
 
 	LL_FOREACH_SAFE(container->images, image, tmp)
 	{
@@ -110,7 +116,7 @@ int ocre_destroy_context(struct ocre_context *context)
 	LL_FOREACH_SAFE(context->containers, container, tmp)
 	{
 		LL_DELETE(context->containers, container);
-		free_container(container);
+		release_container(container);
 	}
 
 	pthread_mutex_destroy(&context->mutex);
@@ -230,6 +236,7 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 	}
 
 	container->context = context;
+	container->references = 1;
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		container->stdio[i] = i;
@@ -329,6 +336,21 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 	return container;
 }
 
+/* The handle could already be freed, so this only compares the pointers */
+static bool has_handle_locked(const struct ocre_context *context, const struct ocre_container *container)
+{
+	const struct ocre_container *elt;
+
+	LL_FOREACH(context->containers, elt)
+	{
+		if (elt == container) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
 {
 	if (!context || !container) {
@@ -343,23 +365,47 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 
 	/* It would be freed while it is still in the list of the other context */
 
-	const struct ocre_container *elt;
-	LL_FOREACH(context->containers, elt)
-	{
-		if (elt == container) {
-			break;
-		}
-	}
-
-	int rc = elt ? call_simple(context, OCRE_IPC_REMOVE_CONTAINER, container, -1) : -1;
+	int rc = has_handle_locked(context, container) ? call_simple(context, OCRE_IPC_REMOVE_CONTAINER, container, -1)
+						       : -1;
 	if (!rc) {
 		LL_DELETE(context->containers, container);
-		free_container(container);
+		release_container(container);
 	}
 
 	pthread_mutex_unlock(&context->mutex);
 
 	return rc;
+}
+
+int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container)
+{
+	if (!context || !container) {
+		return -1;
+	}
+
+	pthread_mutex_lock(&context->mutex);
+
+	const bool found = has_handle_locked(context, container);
+	if (found) {
+		container->references++;
+	}
+
+	pthread_mutex_unlock(&context->mutex);
+
+	return found ? 0 : -1;
+}
+
+void ocre_container_release(struct ocre_container *container)
+{
+	if (!container) {
+		return;
+	}
+
+	pthread_mutex_t *mutex = &container->context->mutex;
+
+	pthread_mutex_lock(mutex);
+	release_container(container);
+	pthread_mutex_unlock(mutex);
 }
 
 static int remove_by_name(const struct ocre_context *context, uint32_t command, const char *name)

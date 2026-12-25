@@ -47,7 +47,7 @@ int ocre_shell_cmd_container_logs(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
+	struct ocre_container *container = ocre_shell_get_container(session, id);
 	if (!container) {
 		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;

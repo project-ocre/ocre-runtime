@@ -66,13 +66,12 @@ struct ocre_container {
 	pthread_cond_t cond_stop;
 	void *runtime_context;
 	pthread_t thread;
-	pthread_attr_t attr;
-	struct thread_info *tinfo;
 	char **argv;
 	char **envp;
 	int exit_code;
 	struct waiter *waiting;		  /* Threads that wait for it to exit */
-	int waiters;			  /* Threads in ocre_container_wait() */
+	int references;			  /* Who still uses this structure. The context is one of them. */
+	int readers;			  /* Threads that read its log */
 	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
 	struct ocre_log_buffer *log;	  /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
@@ -198,9 +197,69 @@ static void close_log(struct ocre_container *container)
 	ocre_log_buffer_destroy(container->log);
 }
 
+static void free_container(struct ocre_container *container)
+{
+	int rc = pthread_mutex_destroy(&container->mutex);
+	if (rc) {
+		LOG_ERR("Failed to deinitialize mutex: rc=%d", rc);
+	}
+
+	rc = sem_destroy(&container->sem_start);
+	if (rc) {
+		LOG_ERR("Failed to deinitialize start semaphore: rc=%d", rc);
+	}
+
+	rc = pthread_cond_destroy(&container->cond_stop);
+	if (rc) {
+		LOG_ERR("Failed to deinitialize stop conditional variable: rc=%d", rc);
+	}
+
+	free(container->id);
+	free(container->image);
+	free(container);
+}
+
+/* Unlock the container, which can be gone after this */
+static void release_locked(struct ocre_container *container)
+{
+	const bool last = !--container->references;
+
+	int rc = pthread_mutex_unlock(&container->mutex);
+	if (rc) {
+		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
+	}
+
+	if (last) {
+		free_container(container);
+	}
+}
+
+static void notify_all(struct ocre_container *container)
+{
+	int rc = pthread_cond_broadcast(&container->cond_stop);
+	if (rc) {
+		LOG_WRN("Failed to broadcast conditional variable: rc=%d", rc);
+	}
+}
+
+/* Tell the exit status to who waits for it */
+static void notify_waiting_locked(struct ocre_container *container)
+{
+	struct waiter *waiter;
+
+	LL_FOREACH(container->waiting, waiter)
+	{
+		waiter->exit_code = container->exit_code;
+		waiter->exited = true;
+	}
+
+	container->waiting = NULL;
+
+	notify_all(container);
+}
+
 static void *container_thread(void *arg)
 {
-	int rc;
 	struct container_thread_params *params = arg;
 	struct ocre_container *container = params->container;
 
@@ -221,43 +280,27 @@ static void *container_thread(void *arg)
 
 	free(params);
 
-	rc = pthread_mutex_lock(&container->mutex);
+	int rc = pthread_mutex_lock(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to lock mutex: rc=%d", rc);
 		return NULL;
 	}
 
-	/* Here is the **only** place where we should set the status to EXITED */
-
-	container->status = OCRE_CONTAINER_STATUS_EXITED;
 	container->exit_code = result;
-
-	struct waiter *waiter;
-	LL_FOREACH(container->waiting, waiter)
-	{
-		waiter->exit_code = result;
-		waiter->exited = true;
-	}
-	container->waiting = NULL;
 
 	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
 
-	/* Notify any waiting threads */
+	/* Here is the **only** place where we should set the status to EXITED. After this, somebody can wait for this
+	 * thread with the mutex locked, so do not lock it again.
+	 */
 
-	rc = pthread_cond_broadcast(&container->cond_stop);
-	if (rc) {
-		LOG_WRN("Failed to broadcast conditional variable: rc=%d", rc);
-	}
+	container->status = OCRE_CONTAINER_STATUS_EXITED;
 
-	rc = pthread_mutex_unlock(&container->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
-		return NULL;
-	}
+	notify_waiting_locked(container);
 
-	/* Cast result int to void pointer so we can return it from the thread */
+	release_locked(container);
 
-	return (void *)(intptr_t)result;
+	return NULL;
 }
 
 static ocre_container_status_t ocre_container_status_locked(struct ocre_container *container)
@@ -279,13 +322,6 @@ static ocre_container_status_t ocre_container_status_locked(struct ocre_containe
 		if (rc) {
 			LOG_ERR("Failed to join thread: rc=%d", rc);
 			return OCRE_CONTAINER_STATUS_UNKNOWN;
-		}
-
-		/* It looks like we should keep the attr available for the whole life of the thread */
-
-		rc = pthread_attr_destroy(&container->attr);
-		if (rc) {
-			LOG_ERR("Failed to destroy thread attributes: rc=%d", rc);
 		}
 
 		/* Now the container is really stopped */
@@ -400,6 +436,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	container->input = -1;
+	container->references = 1;
 
 	/* Strip the image name from the path, just to make it look nicer */
 
@@ -553,55 +590,83 @@ int ocre_container_destroy(struct ocre_container *container)
 		return -1;
 	}
 
-	/* It has already exited, but there can be other threads that are just about to know it */
+	/* From now on, nobody can use it. It has already exited, but there can be other threads that are just about to
+	 * know it.
+	 */
 
-	while (container->waiters) {
+	container->status = OCRE_CONTAINER_STATUS_UNKNOWN;
+
+	while (container->readers) {
 		rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
 		if (rc) {
 			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
-			pthread_mutex_unlock(&container->mutex);
-			return -1;
+			break;
 		}
-	}
-
-	rc = pthread_mutex_unlock(&container->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
 	}
 
 	container->runtime->destroy(container->runtime_context);
 	close_log(container);
-
-	rc = pthread_mutex_destroy(&container->mutex);
-	if (rc) {
-		LOG_ERR("Failed to deinitialize mutex: rc=%d", rc);
-	}
-
-	rc = sem_destroy(&container->sem_start);
-	if (rc) {
-		LOG_ERR("Failed to deinitialize start semaphore: rc=%d", rc);
-	}
-
-	rc = pthread_cond_destroy(&container->cond_stop);
-	if (rc) {
-		LOG_ERR("Failed to deinitialize stop conditional variable: rc=%d", rc);
-	}
 
 	ocre_util_string_array_free(container->argv);
 	ocre_util_string_array_free(container->envp);
 
 	LOG_INF("Removed container '%s'", container->id);
 
-	free(container->id);
-	free(container->image);
-	free(container);
+	release_locked(container);
 
 	return 0;
+}
+
+void ocre_container_hold(struct ocre_container *container)
+{
+	pthread_mutex_lock(&container->mutex);
+	container->references++;
+	pthread_mutex_unlock(&container->mutex);
+}
+
+void ocre_container_release(struct ocre_container *container)
+{
+	if (!container) {
+		return;
+	}
+
+	int rc = pthread_mutex_lock(&container->mutex);
+	if (rc) {
+		LOG_ERR("Failed to lock mutex: rc=%d", rc);
+		return;
+	}
+
+	release_locked(container);
 }
 
 void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context)
 {
 	container->auto_remove = context;
+}
+
+static int create_thread(pthread_t *thread, struct container_thread_params *params)
+{
+#ifdef CONFIG_OCRE_CONTAINER_STACK_SIZE
+	pthread_attr_t attr;
+
+	int rc = pthread_attr_init(&attr);
+	if (rc) {
+		return rc;
+	}
+
+	rc = pthread_attr_setstacksize(&attr, CONFIG_OCRE_CONTAINER_STACK_SIZE);
+	if (!rc) {
+		rc = pthread_create(thread, &attr, container_thread, params);
+	}
+
+	pthread_attr_destroy(&attr);
+
+	return rc;
+#else
+	/* In Zephyr, the stack belongs to the attributes. Without them, it is freed together with the thread. */
+
+	return pthread_create(thread, NULL, container_thread, params);
+#endif
 }
 
 static int start_container(struct ocre_container *container, bool *in_use)
@@ -620,41 +685,32 @@ static int start_container(struct ocre_container *container, bool *in_use)
 		goto unlock_mutex;
 	}
 
-	rc = pthread_attr_init(&container->attr);
-	if (rc) {
-		LOG_ERR("Failed to initialize pthread attribute: rc=%d", rc);
-		goto error_status;
-	}
-
-#ifdef CONFIG_OCRE_CONTAINER_STACK_SIZE
-	rc = pthread_attr_setstacksize(&container->attr, CONFIG_OCRE_CONTAINER_STACK_SIZE);
-	if (rc) {
-		LOG_ERR("Failed to set the stack size: rc=%d", rc);
-		goto error_attr;
-	}
-#endif
-
 	struct container_thread_params *params;
 	params = malloc(sizeof(struct container_thread_params));
 	if (!params) {
 		LOG_ERR("Failed to allocate memory (size=%zu) for thread parameters: errno=%d",
 			sizeof(struct container_thread_params), errno);
-		goto error_attr;
+		goto error_status;
 	}
 
 	memset(params, 0, sizeof(struct container_thread_params));
 	params->container = container;
 	params->func = container->runtime->thread_execute;
 	params->sem = &container->sem_start;
+
 	container->status = OCRE_CONTAINER_STATUS_RUNNING;
 
 	start_log(container);
 
-	rc = pthread_create(&container->thread, &container->attr, container_thread, params);
+	rc = create_thread(&container->thread, params);
 	if (rc) {
 		LOG_ERR("Failed to create thread: rc=%d", rc);
 		goto error_params;
 	}
+
+	/* The thread also uses the container */
+
+	container->references++;
 
 	LOG_INF("Waiting for container '%s' to start", container->id);
 
@@ -697,12 +753,6 @@ static int start_container(struct ocre_container *container, bool *in_use)
 error_params:
 	free(params);
 
-error_attr:
-	rc = pthread_attr_destroy(&container->attr);
-	if (rc) {
-		LOG_ERR("Failed to destroy thread attributes: rc=%d", rc);
-	}
-
 error_status:
 	/* Only for a container that is not running, otherwise it could be removed while in use */
 
@@ -727,7 +777,9 @@ int ocre_container_start(struct ocre_container *container)
 		return -1;
 	}
 
-	/* This does not change after the container is created, but the container can be gone after it is started */
+	/* Somebody else can remove it before we are done with it */
+
+	ocre_container_hold(container);
 
 	struct ocre_context *context = container->auto_remove;
 
@@ -737,8 +789,10 @@ int ocre_container_start(struct ocre_container *container)
 
 	if (context && !in_use && ocre_context_remove_container(context, container)) {
 		LOG_ERR("Failed to automatically remove container");
-		return -1;
+		rc = -1;
 	}
+
+	ocre_container_release(container);
 
 	return rc;
 }
@@ -980,7 +1034,9 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		goto unlock_mutex;
 	}
 
-	container->waiters++;
+	/* It can be removed before this thread runs again */
+
+	container->references++;
 
 	/* If it exits, somebody else could start it again before we get the mutex. So, the status is not enough. */
 
@@ -999,7 +1055,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		if (rc) {
 			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
 			LL_DELETE(container->waiting, &waiter);
-			goto unlock_waiters;
+			goto release;
 		}
 	}
 
@@ -1007,7 +1063,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		LOG_INF("Container '%s' was exited", container->id);
 		if (ocre_container_status_locked(container) != OCRE_CONTAINER_STATUS_STOPPED) {
 			LOG_ERR("Container '%s' status did not go from exited to stopped", container->id);
-			goto unlock_waiters;
+			goto release;
 		}
 	}
 
@@ -1018,17 +1074,10 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 		*status = waiter.exit_code;
 	}
 
-unlock_waiters:
-	container->waiters--;
+release:
+	release_locked(container);
 
-	if (!container->waiters) {
-		/* Someone could be waiting for us to remove the container */
-
-		rc = pthread_cond_broadcast(&container->cond_stop);
-		if (rc) {
-			LOG_WRN("Failed to broadcast conditional variable: rc=%d", rc);
-		}
-	}
+	return ret;
 
 unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
@@ -1137,21 +1186,27 @@ static int begin_reading(struct ocre_container *container)
 		return -1;
 	}
 
-	container->waiters++;
+	const bool exists = container->status != OCRE_CONTAINER_STATUS_UNKNOWN;
+
+	if (exists) {
+		container->readers++;
+	}
 
 	pthread_mutex_unlock(&container->mutex);
 
-	return 0;
+	return exists ? 0 : -1;
 }
 
 static void end_reading(struct ocre_container *container)
 {
 	pthread_mutex_lock(&container->mutex);
 
-	container->waiters--;
+	container->readers--;
 
-	if (!container->waiters) {
-		pthread_cond_broadcast(&container->cond_stop);
+	if (!container->readers) {
+		/* Somebody could be waiting for us to remove the container */
+
+		notify_all(container);
 	}
 
 	pthread_mutex_unlock(&container->mutex);

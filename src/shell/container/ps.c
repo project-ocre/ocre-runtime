@@ -74,21 +74,27 @@ static int list_containers(const struct ocre_shell_session *session)
 	}
 
 	for (int i = 0; i < num_containers; i++) {
-		if (!list_container(session, containers[i])) {
+		if (ocre_context_hold_container(session->context, containers[i])) {
+			/* It was removed in the meantime. This is not an error. */
+
 			continue;
 		}
 
-		/* It can be removed at any moment, by itself or by somebody else. This is not an error. There can also
-		 * already be another one with this ID.
-		 */
+		if (list_container(session, containers[i])) {
+			/* It can also be removed now, by itself or by somebody else. There can already be another one
+			 * with this ID.
+			 */
 
-		const char *id = ocre_container_get_id(containers[i]);
-		struct ocre_container *container = id ? ocre_context_get_container_by_id(session->context, id) : NULL;
+			const char *id = ocre_container_get_id(containers[i]);
+			struct ocre_container *container = id ? ocre_shell_get_container(session, id) : NULL;
 
-		if (container && list_container(session, container)) {
-			ocre_shell_message(session, "Failed to list container %d\n", i);
-			num_failed++;
+			if (container && list_container(session, container)) {
+				ocre_shell_message(session, "Failed to list container %d\n", i);
+				num_failed++;
+			}
 		}
+
+		ocre_container_release(containers[i]);
 	}
 
 	ret = num_failed ? -1 : 0;
@@ -106,7 +112,7 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 			return list_containers(session);
 		}
 		case 2: {
-			struct ocre_container *container = ocre_context_get_container_by_id(session->context, argv[1]);
+			struct ocre_container *container = ocre_shell_get_container(session, argv[1]);
 			if (!container) {
 				ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 				return -1;

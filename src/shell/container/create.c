@@ -284,10 +284,12 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	struct ocre_container *container = ocre_context_create_container(
 		session->context, argv[optind], runtime, container_id, detached, auto_remove, &arguments, -1, -1, -1);
 
-	if (!container) {
+	if (!container || ocre_context_hold_container(session->context, container)) {
 		ocre_shell_message(session, "Failed to create container\n");
 		goto cleanup;
 	}
+
+	*session->held = container;
 
 	if (!strcmp(argv[0], "run")) {
 		ocre_container_set_foreground(container, session->io->out, session->io->err);
