@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <time.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -413,19 +414,31 @@ static void test_stress(void)
 	}
 }
 
-static void *do_nothing(void *arg)
+static void *get_id(void *arg)
 {
-	return arg;
+	*(long *)arg = syscall(SYS_gettid);
+
+	return NULL;
 }
 
 int main(void)
 {
 	pthread_t thread;
+	long id;
+	char path[64];
 
-	/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads. */
+	/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads, so
+	 * they also have to wait until the system has removed this one, which can be a moment after pthread_join().
+	 */
 
-	if (pthread_create(&thread, NULL, do_nothing, NULL) || pthread_join(thread, NULL)) {
+	if (pthread_create(&thread, NULL, get_id, &id) || pthread_join(thread, NULL)) {
 		return 1;
+	}
+
+	snprintf(path, sizeof(path), "/proc/self/task/%ld", id);
+
+	while (!access(path, F_OK)) {
+		usleep(1000);
 	}
 
 	UNITY_BEGIN();
