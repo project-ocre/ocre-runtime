@@ -346,10 +346,17 @@ void test_ocre_context_create_no_ocre_api(void)
 
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
+#ifdef OCRE_TEST_OCRE_API_NOT_BUILT
+	/* Check return status. The functions do not exist, so it is aborted when it calls the first one. */
+
+	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
+#else
 	/* Check return status. It ends by itself, because its main() returns -1. */
 
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(255, OCRE_WEXITSTATUS(status));
+#endif
 
 	/* Cannot kill stopped container */
 
