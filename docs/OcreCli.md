@@ -96,7 +96,7 @@ With `--rm`, the container is also removed if it fails to start. `container wait
 
 With `--restart`, the container starts again by itself after it exits. It needs `-d`.
 
-**`--restart` and `--rm` cannot be used together**, because a container cannot be removed and start again when it exits. The command fails, and no container is created. This is the same with the daemon, the daemonless program and the firmware. Only `--restart no`, which is the default, can be used with `--rm`.
+**`--restart` and `--rm` cannot be used together**, because a container cannot be removed and start again when it exits. The command fails, and no container is created. This is the same on Linux, Zephyr and NuttX. Only `--restart no`, which is the default, can be used with `--rm`.
 
 | Policy | The container starts again |
 |--------|----------------------------|
@@ -116,7 +116,7 @@ On Linux, the user that runs the container must be allowed to read the source, a
 
 #### Start at boot
 
-This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr, there are no containers after a restart of the device.
+This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr and NuttX, there are no containers after a restart of the device.
 
 The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:
 
