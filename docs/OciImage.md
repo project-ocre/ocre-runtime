@@ -80,6 +80,32 @@ ocre logs web
 
 If you interrupt a `docker exec` without `-t`, the command continues inside. Use `ocre kill` to end a container that you started in this way.
 
+## Use it from the host
+
+On Linux, the `ocre` command of your computer can also control the daemon in the OCI container, through its [control socket](programs/daemon.md#daemon-options). Then pipes, files and the terminal work as if Ocre was installed there. This does not work with Docker Desktop on macOS and Windows, because the socket cannot leave its virtual machine.
+
+You need `ocre` in the same version as the image. It is in the [`ocre-daemon` package](Packages.md), or [build it](programs/daemon.md#building). The package also starts a daemon on your computer. This is another one, with other containers.
+
+Start Ocre with three directories of your computer: one for the socket, one for its state, and one for the files that the containers of Ocre can use:
+
+```sh
+mkdir -p ~/ocre/run ~/ocre/state ~/ocre/data
+docker run -d --name ocre --user "$(id -u):$(id -g)" \
+    -v ~/ocre/run:/run/ocre -v ~/ocre/state:/var/lib/ocre -v ~/ocre/data:"$HOME/ocre/data" \
+    ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+Then tell `ocre` where the socket is, with `-H` or with the environment variable `OCRE_SOCKET`:
+
+```sh
+ocre -H ~/ocre/run/ocre.sock ps
+```
+
+- **The user must be the same.** `ocre` only trusts a daemon that runs as your own user, or as root. This is why there is `--user`, and why the state is in a directory of yours. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`.
+- **Mount the directory of the socket,** and not the socket. The daemon creates a new one each time that it starts.
+- **The paths are the ones in the OCI container.** With `ocre run -v /path:/data`, the daemon looks for `/path` there, and not on your computer. In the example, `~/ocre/data` has the same path on both sides, so it does not matter.
+- **The daemon does the downloads.** So `ocre pull` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
+
 ## Run it as a service
 
 ```sh
