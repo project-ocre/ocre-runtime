@@ -119,7 +119,8 @@ struct ocre_runtime_vtable {
 	 * @brief Stop a runtime instance
 	 *
 	 * This function is called when a runtime instance is requested to stop. This is guaranteed
-	 * to be called only when the container is running or paused.
+	 * to be called only when the container is running or paused. If it is paused, unpause is
+	 * called after this function.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure
@@ -130,8 +131,8 @@ struct ocre_runtime_vtable {
 	 * @brief Kill a runtime instance
 	 *
 	 * This function is called when a runtime instance is requested to be killed. This is
-	 * guaranteed to be called only when the container is running. This should terminate the
-	 * container immediately.
+	 * guaranteed to be called only when the container is running or paused. This should terminate
+	 * the container immediately. If it is paused, unpause is called after this function.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure
@@ -153,7 +154,8 @@ struct ocre_runtime_vtable {
 	 * @brief Unpause a runtime instance
 	 *
 	 * This function is called when a runtime instance is requested to be unpaused. This is
-	 * guaranteed to be called only when the container is paused.
+	 * guaranteed to be called only when the container is paused. If the container has just ended,
+	 * for example because it was killed, this must not fail.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure

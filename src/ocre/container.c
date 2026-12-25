@@ -719,6 +719,29 @@ ocre_container_status_t ocre_container_get_status(struct ocre_container *contain
 	return status;
 }
 
+static bool is_running_or_paused(const struct ocre_container *container)
+{
+	return container->status == OCRE_CONTAINER_STATUS_RUNNING || container->status == OCRE_CONTAINER_STATUS_PAUSED;
+}
+
+/* A paused container cannot end. To be called after asking for it, so the container does not do anything else first. */
+static int continue_locked(struct ocre_container *container)
+{
+	if (container->status != OCRE_CONTAINER_STATUS_PAUSED) {
+		return 0;
+	}
+
+	int rc = container->runtime->unpause(container->runtime_context);
+	if (rc) {
+		LOG_ERR("Failed to unpause container '%s': rc=%d", container->id, rc);
+		return rc;
+	}
+
+	container->status = OCRE_CONTAINER_STATUS_RUNNING;
+
+	return 0;
+}
+
 int ocre_container_stop(struct ocre_container *container)
 {
 	int ret = -1;
@@ -734,7 +757,7 @@ int ocre_container_stop(struct ocre_container *container)
 		return -1;
 	}
 
-	if (container->status != OCRE_CONTAINER_STATUS_RUNNING) {
+	if (!is_running_or_paused(container)) {
 		LOG_ERR("Container '%s' is not running", container->id);
 		goto unlock_mutex;
 	}
@@ -747,6 +770,9 @@ int ocre_container_stop(struct ocre_container *container)
 	LOG_INF("Sending stop signal to container '%s'", container->id);
 
 	ret = container->runtime->stop(container->runtime_context);
+	if (!ret) {
+		ret = continue_locked(container);
+	}
 
 unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
@@ -772,12 +798,15 @@ int ocre_container_kill(struct ocre_container *container)
 		return -1;
 	}
 
-	if (container->status != OCRE_CONTAINER_STATUS_RUNNING) {
+	if (!is_running_or_paused(container)) {
 		LOG_ERR("Container '%s' is not running", container->id);
 		goto unlock_mutex;
 	}
 
 	ret = container->runtime->kill(container->runtime_context);
+	if (!ret) {
+		ret = continue_locked(container);
+	}
 
 	LOG_INF("Sent kill signal to container '%s'", container->id);
 
@@ -908,7 +937,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 	struct waiter waiter = {.exit_code = container->exit_code, .exited = true};
 
-	if (container->status == OCRE_CONTAINER_STATUS_RUNNING || container->status == OCRE_CONTAINER_STATUS_PAUSED) {
+	if (is_running_or_paused(container)) {
 		waiter.exited = false;
 
 		/* cppcheck-suppress autoVariables ; it is not in the list anymore when this function returns */
@@ -1070,8 +1099,7 @@ static bool get_log(struct ocre_container *container, struct ocre_log_buffer **l
 {
 	pthread_mutex_lock(&container->mutex);
 
-	const bool running =
-		container->status == OCRE_CONTAINER_STATUS_RUNNING || container->status == OCRE_CONTAINER_STATUS_PAUSED;
+	const bool running = is_running_or_paused(container);
 
 	*log = container->log;
 

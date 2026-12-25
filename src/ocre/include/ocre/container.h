@@ -190,7 +190,8 @@ int ocre_container_unpause(struct ocre_container *container);
  * @brief Gracefully stop a container
  * @memberof ocre_container
  *
- * Stops a container in the context. The container must be in the RUNNING state, otherwise it will fail.
+ * Stops a container in the context. The container must be in the RUNNING or PAUSED state, otherwise it will fail. If it
+ * is paused, it continues.
  *
  * This asks the container to end, as SIGTERM does for a program of the operating system, and returns. If the
  * application has a handler for the signal, it can finish its work first, and it decides when to end and with which
@@ -208,7 +209,7 @@ int ocre_container_stop(struct ocre_container *container);
  * @brief Forcefully terminate a container
  * @memberof ocre_container
  *
- * Terminates a container in the context. The container must be in the RUNNING state, otherwise it will fail.
+ * Terminates a container in the context. The container must be in the RUNNING or PAUSED state, otherwise it will fail.
  *
  * @param container A pointer to the container to terminate
  *
