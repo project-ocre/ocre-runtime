@@ -1,0 +1,19 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The images, the containers and the volumes stay in /var/lib/ocre, also with "purge", because they can have the data of
+# the user, and the other package of Ocre can use them
+
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload > /dev/null || true
+fi
+
+if [ "$1" = purge ] && command -v deb-systemd-helper > /dev/null; then
+    deb-systemd-helper purge @OCRE_SERVICE@ > /dev/null || true
+    deb-systemd-helper unmask @OCRE_SERVICE@ > /dev/null || true
+fi
