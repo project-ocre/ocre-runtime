@@ -14,6 +14,7 @@
 
 extern const struct ocre_vfs_driver ocre_vfs_null_driver;
 extern const struct ocre_vfs_driver ocre_vfs_timer_driver;
+extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver;
 extern const struct ocre_vfs_driver ocre_vfs_bind_driver;
 
 #endif /* OCRE_VFS_DRIVERS_H */

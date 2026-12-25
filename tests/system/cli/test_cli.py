@@ -1623,6 +1623,8 @@ class Devices(TestCase):
                  "The driver 'null' does not have the option 'x'"),
                 ("-D /a=timer,once=1,once=1",
                  "The option 'once' was given twice"),
+                ("-D /a=tcp_client,dst=x,port=0",
+                 "Invalid value for the option 'port': '0'"),
                 ("-D /a=null -D /a=null", "There are two devices in '/a'"),
                 (f"-v {one}:/a -D /a=null",
                  "Something else is mounted on '/a'"),
@@ -1743,6 +1745,17 @@ class Devices(TestCase):
         self.assertEqual("hello\n", self.ok(
             f"ocre run --rm {options} cli.wasm read /rw/a.txt"))
 
+    @needs("has_network")
+    def test_tcp_client(self):
+        # The container does not have the network, only this server
+        web = f"/net/web=tcp_client,dst={target.server},port={server.port}"
+        output = self.ok(
+            f"ocre run --rm -D {web} cli.wasm talk /net/web 'GET /text.wasm' out '' out end")
+        self.assertEqual("This is not WebAssembly\nend\n", output)
+        refused = f"/net/refused=tcp_client,dst={target.server},port=1"
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"-D {refused} cli.wasm read /net/refused"))
+
 
 class Documentation(TestCase):
     """The examples of the virtual files, as they are in docs/vfs"""
@@ -1768,6 +1781,8 @@ class Documentation(TestCase):
 
     def prepare(self, command):
         """What is different from the computer of a reader"""
+        command = command.replace("dst=127.0.0.1", f"dst={target.server}")
+        command = command.replace("port=8000", f"port={server.port}")
         if target.examples == ("linux",):
             command = command.replace("/tmp/", f"{target.directory}/")
         return command
@@ -2359,7 +2374,8 @@ NOT_EVERYWHERE = {
     "has_workdir_option": ["ocre -w WORKDIR"],
     "has_service_commands": ["ocre boot", "ocre shutdown"],
     "has_restart": ["ocre container create --restart POLICY", "ocre container run --restart POLICY"],
-    "has_network": ["ocre pull", "ocre image pull"],
+    "has_network": ["ocre pull", "ocre image pull",
+                    "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT"],
 }
 
 

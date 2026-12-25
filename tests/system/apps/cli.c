@@ -14,6 +14,7 @@
  * repeat COUNT        Write "line N" this many times
  * write FILE TEXT     Write a line to a new file. The path is absolute.
  * read FILE           Write the content of a file to the output
+ * talk FILE TEXT      Write a line and an empty one to a file, and then its answer to the output
  * tick                Write "tick N" every 200 ms, forever
  * wait                Wait forever
  * busy                Use the processor forever
@@ -339,6 +340,14 @@ void _start(void)
 			cat(fd);
 			fd_close(fd);
 			i++;
+		} else if (equal(strings[i], "talk") && i + 2 < count) {
+			const int32_t fd = open_file(next, 0, RIGHT_READ | RIGHT_WRITE);
+
+			write_line(fd, strings[i + 2]);
+			write_line(fd, "");
+			cat(fd);
+			fd_close(fd);
+			i += 2;
 		} else if (equal(strings[i], "tick")) {
 			tick();
 		} else if (equal(strings[i], "wait")) {

@@ -81,7 +81,7 @@ In the Zephyr shell, a command can only have `CONFIG_SHELL_CMD_BUFF_SIZE` charac
 
 - If a path is inside of another one, the longest one is used. For example, with `/data=bind,src=/srv` and `/data/null=null`, the driver `null` serves `/data/null`, and `bind` serves everything else in `/data`.
 - The same path cannot be used twice, also not by a virtual file and a mount. The container is not created.
-- The same file of the host can be used in more than one path, and in more than one container. The page of each driver says what this means.
+- The same file of the host or server can be used in more than one path, and in more than one container. The page of each driver says what this means.
 
 ## What hides what
 
@@ -107,7 +107,7 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
 | `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
-| `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices, they fail with `ESPIPE` |
+| `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices and connections, they fail with `ESPIPE` |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND` |
 | `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind` |
@@ -157,7 +157,7 @@ For the last one, the messages of Ocre say more. Without a daemon, they are in t
 | `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
 | `Failed to initialize the virtual files: rc=12` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
 
-If the file does not work later, for example because the host has removed a file, the container starts, and its functions fail. The page of each driver has the errors.
+If the file does not work later, for example because a server does not answer, the container starts, and its functions fail. The page of each driver has the errors.
 
 ## What is kept
 
