@@ -110,9 +110,27 @@ static const struct ocre_command commands[] = {
 	{"pull", ocre_shell_cmd_image_pull},
 };
 
+struct ocre_container *ocre_shell_get_container(const struct ocre_shell_session *session, const char *id)
+{
+	ocre_container_release(*session->held);
+	*session->held = NULL;
+
+	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
+	if (!container || ocre_context_hold_container(session->context, container)) {
+		return NULL;
+	}
+
+	*session->held = container;
+
+	/* In the meantime, it could have been replaced by another one with the same address */
+
+	return strcmp(ocre_container_get_id(container), id) ? NULL : container;
+}
+
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[])
 {
-	const struct ocre_shell_session arguments = {.context = ctx, .io = io, .name = argv[0]};
+	struct ocre_container *held = NULL;
+	const struct ocre_shell_session arguments = {.context = ctx, .io = io, .name = argv[0], .held = &held};
 	const struct ocre_shell_session *session = &arguments;
 
 	/* The commands use getopt() for their own options. This does not, because on Zephyr it is not possible to begin
@@ -157,7 +175,11 @@ int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int arg
 
 			optind = 0;
 
-			return commands[i].func(session, argc - first, &argv[first]);
+			int rc = commands[i].func(session, argc - first, &argv[first]);
+
+			ocre_container_release(held);
+
+			return rc;
 		}
 	}
 

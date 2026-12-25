@@ -25,3 +25,6 @@ int ocre_container_destroy(struct ocre_container *container);
 
 /* The container is removed from the context by ocre_container_start(), when it exits or if it fails to start */
 void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context);
+
+/* The structure is only freed after one more ocre_container_release() */
+void ocre_container_hold(struct ocre_container *container);

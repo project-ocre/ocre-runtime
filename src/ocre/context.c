@@ -61,6 +61,17 @@ static void free_node(struct ocre_context *context, struct container_node *node)
 	free(node);
 }
 
+static int lock_context(struct ocre_context *context)
+{
+	int rc = pthread_mutex_lock(&context->mutex);
+	if (rc) {
+		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int ocre_context_remove_container_locked(struct ocre_context *context, struct ocre_container *container)
 {
 	int rc;
@@ -164,7 +175,11 @@ int ocre_context_destroy(struct ocre_context *context)
 {
 	struct container_node *node, *tmp;
 
-	/* Send kill event to all containers */
+	if (lock_context(context)) {
+		return -1;
+	}
+
+	/* Send kill event to all containers. */
 
 	LL_FOREACH(context->containers, node)
 	{
@@ -174,9 +189,12 @@ int ocre_context_destroy(struct ocre_context *context)
 
 		if (ocre_container_kill(node->container) &&
 		    ocre_container_get_status(node->container) == OCRE_CONTAINER_STATUS_PAUSED) {
+			pthread_mutex_unlock(&context->mutex);
 			return -1;
 		}
 	}
+
+	pthread_mutex_unlock(&context->mutex);
 
 	/* Wait for all containers to exit */
 
@@ -294,9 +312,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		return NULL;
 	}
 
-	rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return NULL;
 	}
 
@@ -510,9 +526,7 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 		return -1;
 	}
 
-	rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return -1;
 	}
 
@@ -528,6 +542,32 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	}
 
 	return rc;
+}
+
+int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container)
+{
+	const struct container_node *node = NULL;
+
+	if (!context || !container) {
+		LOG_ERR("Invalid arguments");
+		return -1;
+	}
+
+	if (lock_context(context)) {
+		return -1;
+	}
+
+	/* If it is not there, it could already be freed, so do not use it before */
+
+	LL_SEARCH_SCALAR(context->containers, node, container, container);
+
+	if (node) {
+		ocre_container_hold(container);
+	}
+
+	pthread_mutex_unlock(&context->mutex);
+
+	return node ? 0 : -1;
 }
 
 static bool uses_volume(const struct container_node *node, const char *name)
@@ -555,9 +595,7 @@ static int remove_unused(struct ocre_context *context, const char *name,
 
 	/* No container can be created until it is removed */
 
-	int rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return -1;
 	}
 
@@ -574,7 +612,7 @@ static int remove_unused(struct ocre_context *context, const char *name,
 		ret = remove_it(context->working_directory, name);
 	}
 
-	rc = pthread_mutex_unlock(&context->mutex);
+	int rc = pthread_mutex_unlock(&context->mutex);
 	if (rc) {
 		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
 		return -1;
@@ -627,9 +665,7 @@ int ocre_context_get_container_count(struct ocre_context *context)
 		return -1;
 	}
 
-	rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return -1;
 	}
 
@@ -666,9 +702,7 @@ int ocre_context_get_containers(struct ocre_context *context, struct ocre_contai
 		return -1;
 	}
 
-	rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return -1;
 	}
 
@@ -699,9 +733,7 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 		return NULL;
 	}
 
-	rc = pthread_mutex_lock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
+	if (lock_context(context)) {
 		return NULL;
 	}
 

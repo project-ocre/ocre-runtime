@@ -359,6 +359,50 @@ static void test_auto_remove_detached_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
 }
 
+/* Hold */
+
+static void test_hold(void)
+{
+	struct ocre_container *container = start_container("c");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, container));
+	finish_container(container, fake_last());
+
+	/* This does not prevent the container from being removed */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(context, container));
+
+	/* Another one with the same ID is not this one */
+
+	struct ocre_container *other = create_container("c");
+
+	TEST_ASSERT_TRUE(other != container);
+	TEST_ASSERT_EQUAL_STRING("c", ocre_container_get_id(container));
+	TEST_ASSERT_EQUAL_STRING("image.wasm", ocre_container_get_image(container));
+	ASSERT_STATUS(UNKNOWN, container);
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(context, container));
+	ocre_container_release(container);
+
+	ASSERT_STATUS(CREATED, other);
+}
+
+static void test_hold_invalid(void)
+{
+	struct ocre_container *container = create_container("c");
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(NULL, container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_hold_container(context, NULL));
+	ocre_container_release(NULL);
+}
+
 /* Wait */
 
 /* The same status has to mean the same for us and for the system */
@@ -824,6 +868,8 @@ int main(void)
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);
 	RUN_TEST(test_auto_remove_detached_fails);
+	RUN_TEST(test_hold);
+	RUN_TEST(test_hold_invalid);
 	RUN_TEST(test_exit_status_is_the_same_as_posix);
 	RUN_TEST(test_wait_exit_codes);
 	RUN_TEST(test_wait_again_returns_the_same);

@@ -204,9 +204,30 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
  * @param context A pointer to the context in which to get the container.
  * @param id The ID of the container to get.
  *
- * @return A pointer to the container, or NULL if not found
+ * @return A pointer to the container, or NULL if not found. It is valid until the container is removed. Check
+ * ocre_context_hold_container() if this can happen at any time.
  */
 struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id);
+
+/**
+ * @brief Keep the pointer to a container valid
+ * @memberof ocre_context
+ *
+ * A pointer to a container is valid until the container is removed. This is not enough if somebody else can remove it
+ * in the meantime from another thread. So call this before using the pointer, and ocre_container_release() afterwards.
+ *
+ * This does not prevent the container from being removed. If this happens, its ID and its image can still be read, its
+ * status is UNKNOWN, and the other functions fail.
+ *
+ * If the container was removed before this call, a new one could have the same address. If you need a certain
+ * container, compare the ID after this.
+ *
+ * @param context A pointer to the context of the container
+ * @param container A pointer to the container. It can already be invalid.
+ *
+ * @return 0 on success, non-zero if there is no such container in the context anymore
+ */
+int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container);
 
 /**
  * @brief Remove a container

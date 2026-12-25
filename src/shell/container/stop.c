@@ -53,22 +53,17 @@ static int parse_timeout(const char *text, int *seconds)
 	return 0;
 }
 
-/* The container can be removed by somebody else, or automatically, so always look for it again */
-static bool is_running(const struct ocre_shell_session *session, const char *id)
+/* This is also false if the container was removed by somebody else, or automatically */
+static bool is_running(struct ocre_container *container)
 {
-	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
-	if (!container) {
-		return false;
-	}
-
 	ocre_container_status_t status = ocre_container_get_status(container);
 
 	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
 }
 
-static bool wait_until_stopped(const struct ocre_shell_session *session, const char *id, int timeout_ms)
+static bool wait_until_stopped(struct ocre_container *container, int timeout_ms)
 {
-	for (int elapsed = 0; is_running(session, id); elapsed += POLL_INTERVAL_MS) {
+	for (int elapsed = 0; is_running(container); elapsed += POLL_INTERVAL_MS) {
 		if (elapsed >= timeout_ms) {
 			return false;
 		}
@@ -96,14 +91,15 @@ static bool is_interrupted(const struct ocre_shell_session *session)
 	return len > 0 && memchr(keys, CTRL_C, len);
 }
 
-int ocre_shell_wait_until_killed(const struct ocre_shell_session *session, const char *id)
+int ocre_shell_wait_until_killed(const struct ocre_shell_session *session, struct ocre_container *container)
 {
-	for (int elapsed = 0; is_running(session, id); elapsed += POLL_INTERVAL_MS) {
+	for (int elapsed = 0; is_running(container); elapsed += POLL_INTERVAL_MS) {
 		/* This can take forever, for example with an AOT image on Zephyr that never calls the system */
 
 		if ((elapsed >= INTERRUPT_AFTER_MS && is_interrupted(session)) ||
 		    (elapsed >= GIVE_UP_AFTER_MS && session->io->in < 0)) {
-			ocre_shell_message(session, "Container '%s' was killed, but it has not ended yet\n", id);
+			ocre_shell_message(session, "Container '%s' was killed, but it has not ended yet\n",
+					   ocre_container_get_id(container));
 			return -1;
 		}
 
@@ -129,7 +125,7 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 
 	const char *id = argv[argc - 1];
 
-	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
+	struct ocre_container *container = ocre_shell_get_container(session, id);
 	if (!container) {
 		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;
@@ -146,16 +142,12 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (!wait_until_stopped(session, id, seconds * 1000)) {
-		container = ocre_context_get_container_by_id(session->context, id);
-
+	if (!wait_until_stopped(container, seconds * 1000)) {
 		/* If this fails, it has just ended */
 
-		if (container) {
-			ocre_container_kill(container);
-		}
+		ocre_container_kill(container);
 
-		if (ocre_shell_wait_until_killed(session, id)) {
+		if (ocre_shell_wait_until_killed(session, container)) {
 			return -1;
 		}
 	}
