@@ -79,7 +79,7 @@ The accepted licenses are permissive, so Ocre can be a part of a product that is
 1. Look for its license, and check that it is accepted.
 2. Do not remove its copyright and license.
 3. Put it in its own directory with its `LICENSE` file, or add it as a submodule.
-4. Add a `[component ...]` to `licenses.conf`. If the code is in the programs for Linux, also add the license to `OCRE_LICENSES` in `cmake/install.cmake`, because it has to be in the packages.
+4. Add a `[component ...]` to `licenses.conf`. If the code is in the programs for Linux, also add the license with `ocre_add_license()` in `cmake/install.cmake`, because it has to be in the packages.
 5. Create the SBOM.
 
 If you update code that was copied to the repository, also change its `version` in `licenses.conf`.
