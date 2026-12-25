@@ -158,6 +158,8 @@ def setUpModule():
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
+        # The name that the examples of the documentation use
+        "hello-world.wasm": read_app("cli"),
         URL_FOR_PROXY: read_app("cli"),
     }
     server = ImageServer(images)
@@ -349,6 +351,29 @@ class General(TestCase):
             self.assertIn("Usage: ", self.ok(command), command)
         for command in ("ocre", "ocre container", "ocre image", "ocre volume"):
             self.assertIn("Usage: ", first.run(command)[0], command)
+
+    @needs("has_network")
+    def test_examples(self):
+        # The ones at the end of the page, in this order
+        page = (ROOT / "docs/OcreCli.md").read_text(encoding="utf-8")
+        section = page.split("\n## Examples\n")[1]
+        commands = [line for line in section.split("```sh\n")[1].split("```")[0].splitlines()
+                    if line.startswith("ocre ")]
+        self.pulled.append("hello-world.wasm")
+        expected = {
+            "pull": "\nhello-world.wasm\n",
+            "images": "\thello-world.wasm\n",
+            "run": "mycontainer\n",
+            "ps": "\thello-world.wasm\n",
+            "wait": "0\n",
+            "rm": "mycontainer\n",
+        }
+        self.assertEqual(list(expected), [command.split()[1]
+                         for command in commands])
+        for command in commands:
+            output = self.ok(command.replace(
+                "http://example.com/", server.url("")))
+            self.assertIn(expected[command.split()[1]], output, command)
 
     def test_service_commands(self):
         if not target.has_service_commands:
