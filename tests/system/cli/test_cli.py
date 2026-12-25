@@ -1015,9 +1015,10 @@ class Logs(TestCase):
             output = self.ok("ocre logs c")
             size, start, end = len(output), output.splitlines()[
                 1], output.splitlines()[-1]
-        # Only the end is still there
+        # Only the end is still there. The log can be only half full, and each block has 8 more bytes. If each line is a
+        # block, then 12 of 20 bytes are text, which is 30% of the size.
         self.assertLessEqual(int(size), target.log_size)
-        self.assertGreater(int(size), target.log_size // 3)
+        self.assertGreater(int(size), target.log_size // 4)
         self.assertGreater(start, "line 000100")
         self.assertEqual(f"line {count:06}", end)
 
