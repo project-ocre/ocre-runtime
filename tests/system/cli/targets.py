@@ -191,6 +191,9 @@ class Linux(Target):
         return {parent for process, parent in parents.items()
                 if parent in parents and process not in parents.values()} - self.daemons()
 
+    def container_processes(self):
+        return self.processes().keys() - self.daemons() - self.supervisors()
+
     def send_signal(self, number, processes):
         for process in processes:
             try:
