@@ -146,7 +146,7 @@ class ImageServer:
 def setUpModule():
     global images, server, first, second
     images = {
-        **{f"{name}.wasm": read_app(name) for name in ("cli", "network")},
+        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap")},
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
@@ -1133,6 +1133,27 @@ class Network(TestCase):
                 self.ok(f"ocre {command} c")
                 self.assertEqual(status, self.ok("ocre wait c"))
                 self.ok("ocre rm c")
+
+
+class SharedMemory(TestCase):
+    """Containers with the ocre:shared_heap capability"""
+
+    @needs("has_network")
+    def test_shared(self):
+        # Each one adds one to the same byte, and exits with the value from before
+        self.pull("shared_heap.wasm")
+        for name in ("a", "b"):
+            self.ok(
+                f"ocre create -n {name} -k ocre:shared_heap shared_heap.wasm")
+        values = []
+        for name in ("a", "b", "a"):
+            first.run(f"ocre start {name}")
+            values.append(int(self.ok(f"ocre wait {name}")))
+        # On Linux, the memory stays there after the test
+        self.assertEqual(
+            [(values[0] + i) % 256 for i in range(3)], values)
+        # Without the capability, there is no memory at this address
+        self.assertEqual("134\n", self.run_and_wait("shared_heap.wasm")[1])
 
 
 class Restart(TestCase):
