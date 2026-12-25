@@ -101,7 +101,13 @@ config SYSTEM_OCRE_DAEMON_PRIORITY
 
 config SYSTEM_OCRE_DAEMON_STACKSIZE
 	int "Stack size of ocred"
+	range 8192 1048576
+	default 8192 if DEFAULT_TASK_STACKSIZE < 8192
 	default DEFAULT_TASK_STACKSIZE
+	---help---
+		With the default of NuttX, 2 KB, ocred crashes when it starts on an
+		ESP32-S3. There, it used up to 2512 bytes in our tests. The rest is for
+		what the tests do not reach, and for interrupts.
 
 config SYSTEM_OCRE_STACKSIZE
 	int "Stack size of the ocre command"
