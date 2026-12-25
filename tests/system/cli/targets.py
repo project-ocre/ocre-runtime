@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 
+import certificates
 from terminal import ConsoleTerminal, LinuxTerminal, SerialTerminal, TelnetTerminal
 
 
@@ -72,6 +73,20 @@ class Target:
 
     #: There is the WASI SDK, to compile programs. In CI, it must not be missing.
     has_wasi_sdk = "CI" in os.environ or os.path.exists("/opt/wasi-sdk")
+
+    #: It can download images with https. "certificates" is then the directory of the authorities that it trusts.
+    has_https = True
+    certificates = None
+
+    #: It knows the date, so it notices that a certificate has expired
+    has_date = True
+
+    #: It can find the address of "localhost"
+    has_localhost = True
+
+    #: Why the certificate of a server is refused
+    not_trusted = "certificate"
+    wrong_name = "certificate"
 
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
@@ -141,6 +156,16 @@ class Linux(Target):
         os.mkdir(self.workdir)
         # Everything that starts from now on has this, also the daemon. So it does not matter who downloads the images.
         os.environ.update(http_proxy=self.proxy, no_proxy=self.server)
+
+        self.certificates = os.path.join(self.directory, "certificates")
+        certificates.create_authorities(self.certificates)
+        # The terminals and the daemon get this too
+        bundle = os.path.join(self.directory, "certificates.pem")
+        with open(bundle, "wb") as output:
+            for path in glob.glob(os.path.join(self.certificates, "*", "ca.pem")):
+                with open(path, "rb") as f:
+                    output.write(f.read())
+        os.environ["SSL_CERT_FILE"] = bundle
 
     def stop(self):
         shutil.rmtree(self.directory)
@@ -337,6 +362,8 @@ class OciImage(Daemon):
     has_users = False
     # The computers of CI that build the image do not have it
     has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
+    # There, this is the OCI container, and not this computer
+    has_localhost = False
 
     name = "ocre-img-test-end-to-end"
     documentation = pathlib.Path(
@@ -374,7 +401,8 @@ class OciImage(Daemon):
         replacements = {
             "docker run": f"{self.engine} run",
             "--name ocre ": f"--name {self.name} -p {self.address}:{self.port}:{self.port} "
-            f"-e http_proxy={self.proxy} -e no_proxy={self.server} ",
+            f"-e http_proxy={self.proxy} -e no_proxy={self.server} "
+            f"-v {self.directory}/certificates.pem:/certificates.pem:ro -e SSL_CERT_FILE=/certificates.pem ",
             "ghcr.io/project-ocre/ocre-runtime/ocre": self.image,
         }
         if "podman" in self.engine and os.geteuid():
@@ -437,6 +465,9 @@ class Zephyr(Target):
     log_size = 4096
     has_redirection = False
     has_proxy = False
+    has_date = False
+    not_trusted = "The certificate of the server is not trusted"
+    wrong_name = "The certificate of the server is not for"
     has_persistent_terminals = True
     keeps_containers = False
 
@@ -461,6 +492,10 @@ class Firmware(Zephyr):
         # Inside of QEMU, this is the computer
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
             qemu = "CONFIG_NET_QEMU_USER=y\n" in f
+        self.has_localhost = not qemu
+        # Check build.sh
+        self.certificates = os.path.join(
+            build_dir, "..", "build.certificates")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
@@ -497,8 +532,12 @@ class Board(Zephyr):
     port = 23
     can_crash = False
 
-    def __init__(self, serial, address, server):
+    has_localhost = False
+
+    def __init__(self, serial, address, server, certificates):
         self.serial = serial
+        self.has_https = certificates is not None
+        self.certificates = certificates
         self.address = address
         self.has_network = address is not None
         self.has_two_terminals = address is not None

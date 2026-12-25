@@ -130,7 +130,7 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | `firmware` sample, on `native_sim` and in QEMU | The console, and telnet |
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
 
-It downloads the images with `ocre pull`, from a web server in the test. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
 Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 
@@ -170,6 +170,8 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build
 
 For `native_sim`, the board is `native_sim/native/64`.
 
+`build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
+
 ### On a real board
 
 CI cannot do this, so do it if your change depends on the hardware. It works with any board that has the `firmware` sample. It only needs Python and the serial port, and takes about a minute after the board is flashed.
@@ -192,8 +194,10 @@ The tests that need a network or a second terminal are skipped. If the board has
 
 ```sh
 ocre-runtime/tests/system/cli/build.sh b_u585i_iot02a -DSHIELD=wiznet_w5500 -DCONFIG_SHELL_BACKEND_TELNET=y -DCONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
-ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
+ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build.certificates
 ```
+
+Without `--certificates`, the tests of https are skipped. The firmware needs [`CONFIG_OCRE_DOWNLOAD_HTTPS`](../ZephyrConfiguration.md#downloads-with-https) for them.
 
 If the board has [Wi-Fi](../boards/zephyr/pico_plus2.md#wi-fi), connect it in its console before you run the test.
 

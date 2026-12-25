@@ -28,6 +28,7 @@ import threading
 import time
 import unittest
 
+import certificates
 import targets
 from documented import Page
 from terminal import Ended, Terminal
@@ -79,10 +80,18 @@ URL_FOR_PROXY = "http://ocre.invalid/cli.wasm"
 
 
 class ImageServer:
-    def __init__(self, images):
+    def __init__(self, images, context=None):
+        """With a context from the ssl module, it only accepts https"""
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 name = self.path.removeprefix("/")
+                requests.append(name)
+                if name == "insecure.wasm":
+                    self.send_response(302)
+                    self.send_header("Location", server.url("cli.wasm"))
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if name == "closed.wasm":
                     # Not even a status
                     return
@@ -140,10 +149,22 @@ class ImageServer:
         self.stop_event = stop = threading.Event()
         self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         self.port = self.server.server_address[1]
+        self.scheme = "http"
+        #: The files that were requested
+        self.requests = requests = []
+        #: The names that the clients expected to find here
+        self.names = names = []
+        if context:
+            # The handshake is done for one client at a time. If it fails, the server ignores it.
+            self.scheme = "https"
+            context.sni_callback = lambda socket, name, context: names.append(
+                name)
+            self.server.socket = context.wrap_socket(
+                self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def url(self, name):
-        return f"http://{target.server}:{self.port}/{name}"
+    def url(self, name, host=None):
+        return f"{self.scheme}://{host or target.server}:{self.port}/{name}"
 
     def stop(self):
         self.stop_event.set()
@@ -572,6 +593,104 @@ class Images(TestCase):
         self.fails("ocre image rm missing.wasm", "Failed to remove image")
         self.fails("ocre image ls missing.wasm", "Failed to stat image")
         self.assertEqual({}, self.containers())
+
+
+class Https(TestCase):
+    """Images from a server that has a certificate"""
+
+    def serve(self, authority, key="ec", names=None, **dates):
+        """Start a web server with a new certificate, until the end of the test"""
+        names = names or f"DNS:localhost,IP:{target.server}"
+        context = certificates.create_server(authority, key, names, **dates)
+        https = ImageServer(images, context)
+        self.addCleanup(https.stop)
+        # If a test fails, the next one can still use this name
+        self.addCleanup(lambda: first.run("ocre image rm https.wasm"))
+        return https
+
+    def trusted(self, key):
+        """The directory of an authority that the target trusts"""
+        return str(pathlib.Path(target.certificates, key).resolve())
+
+    def assertPulled(self, url):
+        self.ok(f"ocre pull {url} https.wasm", timeout=60)
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm https.wasm out hello"))
+        self.ok("ocre image rm https.wasm")
+
+    def assertRefused(self, https, message):
+        before = self.images()
+        self.fails(f"ocre pull {https.url('cli.wasm')} https.wasm", message)
+        self.assertEqual(before, self.images())
+        # Not even the name of the image was sent
+        self.assertEqual([], https.requests)
+
+    @needs("has_https")
+    def test_pull(self):
+        for key in certificates.KEYS:
+            with self.subTest(key):
+                https = self.serve(self.trusted(key), key)
+                self.assertPulled(https.url("cli.wasm"))
+                self.assertPulled(https.url("chunked.wasm"))
+                self.fails(
+                    f"ocre pull {https.url('missing.wasm')}", "404")
+
+    @needs("has_https")
+    def test_large_pull(self):
+        https = self.serve(self.trusted("ec"))
+        self.ok(f"ocre pull {https.url('data.wasm')}", timeout=60)
+        self.assertEqual(hashlib.sha256(images["data.wasm"]).hexdigest(),
+                         self.images()["data.wasm"][0])
+        self.ok("ocre image rm data.wasm")
+
+    @needs("has_https")
+    def test_lost_connection(self):
+        # Anybody in the network can close a connection
+        https = self.serve(self.trusted("ec"))
+        before = self.images()
+        for name in ("closed.wasm", "incomplete.wasm"):
+            self.fails(f"ocre pull {https.url(name)}",
+                       "Failed to download image")
+        self.assertEqual(before, self.images())
+
+    @needs("has_https")
+    @needs("has_localhost")
+    def test_name(self):
+        # A server with several names needs to know which one it is
+        https = self.serve(self.trusted("ec"), names="DNS:localhost")
+        self.assertPulled(https.url("cli.wasm", "localhost"))
+        self.assertEqual(["localhost"], https.names)
+
+    @needs("has_https")
+    def test_unknown_authority(self):
+        with tempfile.TemporaryDirectory(prefix="ocre-cli-") as directory:
+            # It has the same name as one that is trusted
+            certificates.create_authority(directory, "ec")
+            self.assertRefused(self.serve(directory), target.not_trusted)
+
+    @needs("has_https")
+    def test_wrong_name(self):
+        https = self.serve(self.trusted(
+            "ec"), names="DNS:other.example,IP:192.0.2.1")
+        self.assertRefused(https, target.wrong_name)
+
+    @needs("has_https")
+    def test_expired(self):
+        https = self.serve(self.trusted(
+            "ec"), start="20200101000000Z", end="20200201000000Z")
+        if target.has_date:
+            self.assertRefused(https, "certificate has expired")
+        else:
+            self.assertPulled(https.url("cli.wasm"))
+
+    @needs("has_https")
+    def test_redirect_to_http(self):
+        https = self.serve(self.trusted("ec"))
+        before = len(server.requests)
+        self.fails(f"ocre pull {https.url('insecure.wasm')}",
+                   "Failed to download image")
+        self.assertEqual(["insecure.wasm"], https.requests)
+        self.assertEqual(before, len(server.requests))
 
 
 class Containers(TestCase):
@@ -2013,15 +2132,25 @@ def main():
         "--address", help="address of the board, if it has a network and telnet")
     board.add_argument(
         "--server", help="address of this computer, if the board has a network")
+    board.add_argument(
+        "--certificates", help="directory from build.sh, if the board has a network and https")
 
     image = programs.add_parser("image")
     image.add_argument(
         "file", help="where to write the image for a board without a network")
 
+    authorities = programs.add_parser("certificates")
+    authorities.add_argument(
+        "directory", help="where to create the authorities that the firmware has to trust")
+
     args, others = parser.parse_known_args()
 
     if args.target == "image":
         pathlib.Path(args.file).write_bytes(read_app("cli"))
+        return
+
+    if args.target == "certificates":
+        certificates.create_authorities(args.directory)
         return
 
     if args.target == "daemonless":
@@ -2033,7 +2162,10 @@ def main():
     elif args.target == "board":
         if (args.address is None) != (args.server is None):
             parser.error("--address and --server need each other")
-        target = targets.Board(args.serial, args.address, args.server)
+        if args.certificates and not args.address:
+            parser.error("--certificates needs --address")
+        target = targets.Board(
+            args.serial, args.address, args.server, args.certificates)
     else:
         target = targets.Firmware(args.build_dir)
 
