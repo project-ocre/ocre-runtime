@@ -19,6 +19,7 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/access.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/stream.h>
@@ -309,6 +310,44 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 	return default_runtime;
 }
 
+static int check_mount(const char *mount)
+{
+	char user[64];
+
+	const char *error = ocre_check_mount(mount);
+	if (error) {
+		LOG_ERR("Invalid mount format: '%s': %s", mount, error);
+		return -1;
+	}
+
+	if (mount[0] != '/') {
+		/* A volume, which is in the working directory */
+
+		return 0;
+	}
+
+	char *source = strdup(mount);
+	if (!source) {
+		LOG_ERR("Failed to allocate memory for mount");
+		return -1;
+	}
+
+	*strchr(source, ':') = '\0';
+
+	/* The runtime engine would fail later, but it does not tell why. The permissions can change, so this is also
+	 * checked each time that a process loads the container to start it.
+	 */
+
+	const bool allowed = ocre_platform_may_read_directory(source, user, sizeof(user));
+	if (!allowed) {
+		LOG_ERR("The user '%s' cannot read '%s'", user, source);
+	}
+
+	free(source);
+
+	return allowed ? 0 : -1;
+}
+
 struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *volumes_dir,
 					     void *shared_heap, size_t shared_heap_size, const char *runtime,
 					     const char *container_id, bool detached,
@@ -330,9 +369,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	for (const char **mount = arguments ? arguments->mounts : NULL; mount && *mount; mount++) {
-		const char *error = ocre_check_mount(*mount);
-		if (error) {
-			LOG_ERR("Invalid mount format: '%s': %s", *mount, error);
+		if (check_mount(*mount)) {
 			return NULL;
 		}
 	}

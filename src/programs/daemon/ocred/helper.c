@@ -5,10 +5,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _GNU_SOURCE
+
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
@@ -17,6 +21,9 @@
 
 /* How long the client can take to send the request, or to receive the response. Then the signal ends the process. */
 #define CLIENT_TIMEOUT_S 10
+
+/* How much to tell the client about a failure. The rest is only in the messages of the daemon. */
+#define MESSAGES_MAX	 2048
 
 /* Returns an error to be sent to the client. If the client is gone, this does not return. */
 static enum ocre_ipc_error receive_request(int client, struct ocre_ipc_request *request, int *fds, size_t *fd_count)
@@ -102,6 +109,97 @@ static enum ocre_ipc_error check_request(const struct ocre_ipc_request *request,
 	return OCRE_IPC_OK;
 }
 
+/* From now on, keep the messages of this process, and of the ones that it starts. Returns where they are, or negative
+ * on failure. Then they are not lost, but the client does not get them.
+ */
+static int hold_messages(int *old_stderr)
+{
+	int fd = memfd_create("ocre-messages", MFD_CLOEXEC);
+
+	*old_stderr = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0);
+
+	if (fd >= 0 && *old_stderr >= 0 && dup2(fd, STDERR_FILENO) >= 0) {
+		return fd;
+	}
+
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	if (*old_stderr >= 0) {
+		close(*old_stderr);
+	}
+
+	return -1;
+}
+
+/* Write the messages to where they belong. Returns the ones that are interesting if there was a failure. This closes
+ * both files.
+ */
+static char *release_messages(int fd, int old_stderr)
+{
+	char *line = NULL;
+	size_t size = 0;
+	size_t len = 0;
+	char *messages = calloc(1, MESSAGES_MAX);
+
+	dup2(old_stderr, STDERR_FILENO);
+	close(old_stderr);
+
+	FILE *file = fdopen(fd, "r");
+	if (!file) {
+		/* cppcheck-suppress doubleFree ; if fdopen() fails, it does not close the file descriptor */
+		close(fd);
+		return messages;
+	}
+
+	rewind(file);
+
+	while (getline(&line, &size, file) > 0) {
+		const size_t line_len = strlen(line);
+
+		fputs(line, stderr);
+
+		if (messages && strncmp(line, "<inf>", 5) && strncmp(line, "<dbg>", 5) &&
+		    len + line_len < MESSAGES_MAX) {
+			strcpy(messages + len, line);
+			len += line_len;
+		}
+	}
+
+	free(line);
+	fclose(file);
+
+	return messages;
+}
+
+/* The client does not see the messages of the daemon. So if a container cannot be created or started, send the reason.
+ */
+static int call_with_messages(struct local *local, const struct ocre_ipc_request *request, const int *fds,
+			      size_t fd_count, int client, struct ocre_ipc_response *response)
+{
+	int old_stderr;
+	int messages = -1;
+
+	if (request->command == OCRE_IPC_CREATE_CONTAINER || request->command == OCRE_IPC_CONTAINER_START) {
+		messages = hold_messages(&old_stderr);
+	}
+
+	int rc = ocre_local_call(local, request, fds, fd_count, client, response);
+
+	if (messages >= 0) {
+		char *string = release_messages(messages, old_stderr);
+
+		if ((rc || response->error || response->result) && string && string[0] && !response->string) {
+			response->string = string;
+		} else {
+			free(string);
+		}
+	}
+
+	return rc;
+}
+
 void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose)
 {
 	int fds[OCRE_IPC_STDIO_COUNT];
@@ -123,7 +221,7 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 			request.id ? request.id : "none");
 	}
 
-	if (!error && ocre_local_call(local, &request, fds, fd_count, client, &response)) {
+	if (!error && call_with_messages(local, &request, fds, fd_count, client, &response)) {
 		/* Either the client is gone, or the process of the container */
 
 		error = OCRE_IPC_ERROR_FAILED;

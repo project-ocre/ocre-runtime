@@ -5,8 +5,10 @@
 
 """What is tested, and how each one is different from the others."""
 
+import contextlib
 import glob
 import os
+import pwd
 import shutil
 import signal
 import socket
@@ -63,6 +65,9 @@ class Target:
     keeps_images = True
     keeps_containers = True
 
+    #: The system has users, with permissions for each directory
+    has_users = True
+
     #: Where the containers find the web server of the test
     server = "127.0.0.1"
 
@@ -115,6 +120,29 @@ class Linux(Target):
         path = os.path.join(self.directory, name)
         os.makedirs(path, exist_ok=True)
         return path
+
+    @contextlib.contextmanager
+    def limited_user(self):
+        """A user who is not allowed to read everything. Returns the name, and how to run ocre as this user."""
+        # The tests in containers run as root, who can read everything
+        user = pwd.getpwnam("nobody") if os.geteuid() == 0 else pwd.getpwuid(
+            os.geteuid())
+        prefix = []
+        if os.geteuid() == 0:
+            prefix = ["setpriv", f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups",
+                      # This user cannot write the profiles of the coverage
+                      "env", "LLVM_PROFILE_FILE=/dev/null"]
+        # To be able to enter the directories of the mounts, which are in this one
+        os.chmod(self.directory, 0o711)
+        with tempfile.TemporaryDirectory(prefix="ocre-cli-user-") as directory:
+            os.chown(directory, user.pw_uid, user.pw_gid)
+            os.chmod(directory, 0o755)
+            with self.run_as(prefix, directory) as command:
+                yield user.pw_name, " ".join([*prefix, command])
+
+    def run_as(self, prefix, directory):
+        """What limited_user() needs for this program. Returns the command, without the prefix."""
+        raise NotImplementedError
 
     def processes(self):
         """All the ones of Ocre, with their parents"""
@@ -186,6 +214,10 @@ class Daemonless(Linux):
         super().start()
         self.options = f"-w {self.workdir}"
 
+    @contextlib.contextmanager
+    def run_as(self, prefix, directory):
+        yield f"{self.ocre} -w {directory}/work"
+
     def boot(self, terminal):
         terminal.synchronize()
         output, success = terminal.run("ocre boot")
@@ -214,14 +246,28 @@ class Daemon(Linux):
     def daemons(self):
         return {self.process.pid}
 
+    @contextlib.contextmanager
+    def run_as(self, prefix, directory):
+        path = f"{directory}/ocre.sock"
+        with subprocess.Popen([*prefix, self.ocred, "-w", f"{directory}/work", "-H", path],
+                              stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log) as process:
+            try:
+                self.wait_for_daemon(process, path)
+                yield f"{self.ocre} -H {path}"
+            finally:
+                process.terminate()
+
     def start_daemon(self, path):
         self.process = subprocess.Popen(
             [self.ocred, "-w", self.workdir, "-H", path,
                 "-P", os.path.join(self.directory, "pid")],
             stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
+        self.wait_for_daemon(self.process, path)
+
+    def wait_for_daemon(self, process, path):
         deadline = time.monotonic() + 10
         while not self.is_ready(path):
-            if self.process.poll() is not None or time.monotonic() > deadline:
+            if process.poll() is not None or time.monotonic() > deadline:
                 raise AssertionError("The daemon does not start")
             time.sleep(0.05)
 
@@ -241,6 +287,7 @@ class Zephyr(Target):
     mode = "firmware"
     has_restart = False
     has_supervisor = False
+    has_users = False
     has_detached_removal = False
     log_size = 4096
     has_redirection = False
