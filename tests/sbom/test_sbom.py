@@ -267,6 +267,26 @@ class SbomTest(unittest.TestCase):
         self.create()
         self.check("other/macro.h: 'GPL-2.0-only' is not accepted")
 
+    def test_license_that_spdx_does_not_know(self):
+        """The document has to describe it"""
+        self.files["other/used.c"] = self.files["other/used.c"].replace(
+            "MIT", "LicenseRef-Strange")
+        self.licenses.write_text(
+            LICENSES + "[exception other/used.c]\nlicense = LicenseRef-Strange\nreason = It is in LICENSE.txt\n")
+        self.compile()
+        document = self.create()
+        self.check()
+        self.assertEqual([{"licenseId": "LicenseRef-Strange", "name": "Strange", "extractedText": "It is in LICENSE.txt"}],
+                         document["hasExtractedLicensingInfos"])
+
+        # Better with the complete text
+        (self.source / "strange.txt").write_text("Do what you want\n")
+        self.licenses.write_text(
+            self.licenses.read_text() + "text = strange.txt\n")
+        document = self.create()
+        self.assertEqual("Do what you want\n",
+                         document["hasExtractedLicensingInfos"][0]["extractedText"])
+
     def test_reasons(self):
         self.compile()
         self.create()

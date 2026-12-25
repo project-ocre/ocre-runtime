@@ -62,7 +62,7 @@ Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
 | `[component NAME]` | Other projects in the repository, or that the build downloads. The modules of Zephyr are not necessary here |
 | `[library NAME]` | Shared libraries, and parts of the compiler |
 | `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it |
-| `[exception PATH]` | Files with a license that is only accepted for them, and why |
+| `[exception PATH]` | Files with a license that is only accepted for them, and why. If SPDX does not know the license, `text` is the path of the file with its text, for the SBOM |
 
 The accepted licenses are permissive, so Ocre can be a part of a product that is not open source. But most of them want their text in the documentation of the product.
 
