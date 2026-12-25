@@ -463,9 +463,9 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, volumes_dir, shared_heap,
-					  shared_heap ? context->shared_heap_size : 0, runtime, computed_container_id,
-					  detached, arguments, stdin_fd, stdout_fd, stderr_fd);
+	container = ocre_container_create(image_path, container_rootfs, context->working_directory, volumes_dir,
+					  shared_heap, shared_heap ? context->shared_heap_size : 0, runtime,
+					  computed_container_id, detached, arguments, stdin_fd, stdout_fd, stderr_fd);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;

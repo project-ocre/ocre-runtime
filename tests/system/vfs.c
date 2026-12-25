@@ -476,7 +476,7 @@ void test_find(void)
 	const struct ocre_vfs_mount *outer, *inner, *mount;
 	const char *relative;
 	char name[8];
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL, NULL);
 
 	TEST_ASSERT_NOT_NULL(vfs);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/b/host"));
@@ -603,7 +603,7 @@ void test_invalid_devices(void)
 
 void test_escaped_options(void)
 {
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a\\=b\\,c=test,flag,text=a\\,b=c\\\\"), NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a\\=b\\,c=test,flag,text=a\\,b=c\\\\"), NULL, NULL);
 	const struct ocre_vfs_mount *mount;
 	const char *relative;
 

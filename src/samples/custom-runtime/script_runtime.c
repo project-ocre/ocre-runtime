@@ -152,12 +152,15 @@ static bool init_cond(pthread_cond_t *cond)
 }
 
 static void *script_create(const char *container_id, const char *img_path, const char *workdir,
-			   const char **capabilities, const char **argv, const char **envp, const char **mounts,
-			   const char **devices, void *shared_heap, size_t shared_heap_size, int stdin_fd,
-			   int stdout_fd, int stderr_fd)
+			   const char *context_workdir, const char **capabilities, const char **argv, const char **envp,
+			   const char **mounts, const char **devices, void *shared_heap, size_t shared_heap_size,
+			   int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	/* The scripts have no use for the arguments, the environment and the input, so these are ignored. But whoever
 	 * asks for a capability, a mount or a device expects the container to have it.
+	 *
+	 * context_workdir is only for what connects the containers of a context. A runtime engine that supports the
+	 * virtual files of Ocre gives it to ocre_vfs_create().
 	 */
 
 	if ((capabilities && *capabilities) || (mounts && *mounts) || (devices && *devices)) {

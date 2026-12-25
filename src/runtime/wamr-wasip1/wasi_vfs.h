@@ -26,11 +26,13 @@ struct wasi_vfs;
 bool ocre_wasi_vfs_init(void);
 void ocre_wasi_vfs_deinit(void);
 
-/* dir_map_list, which ends with NULL, is the list of directories for WAMR. The directories of the devices are added to
+/* context_workdir is the working directory of the context.
+ *
+ * dir_map_list, which ends with NULL, is the list of directories for WAMR. The directories of the devices are added to
  * it. It has to be given to WAMR after this, without changes.
  */
-struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, char ***dir_map_list,
-				      size_t *dir_map_list_len);
+struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
+				      char ***dir_map_list, size_t *dir_map_list_len);
 void ocre_wasi_vfs_destroy(struct wasi_vfs *wasi);
 
 /* For all of these, NULL means that the container does not have virtual files.

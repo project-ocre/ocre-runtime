@@ -125,6 +125,7 @@ static void test_create_defaults(void)
 	TEST_ASSERT_EQUAL_STRING("my-id", f->id);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("images/image.wasm"), f->image_path);
 	TEST_ASSERT_FALSE(f->has_workdir);
+	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("", f->mounts);
 	TEST_ASSERT_EQUAL_STRING("", f->devices);
@@ -172,6 +173,7 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_EQUAL_STRING(tmp_path("images/a_b-c.0"), f->image_path);
 	TEST_ASSERT_TRUE(f->has_workdir);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("containers/id/rootfs"), f->workdir);
+	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem ocre:api", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("/dev:/dev /tmp:/a/b", f->mounts);

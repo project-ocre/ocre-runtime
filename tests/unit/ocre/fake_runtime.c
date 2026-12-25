@@ -147,9 +147,9 @@ static void join(char *out, const char **strings)
 }
 
 static void *create(const struct ocre_runtime_vtable *runtime, const char *container_id, const char *img_path,
-		    const char *workdir, const char **capabilities, const char **argv, const char **envp,
-		    const char **mounts, const char **devices, void *shared_heap, size_t shared_heap_size, int stdin_fd,
-		    int stdout_fd, int stderr_fd)
+		    const char *workdir, const char *context_workdir, const char **capabilities, const char **argv,
+		    const char **envp, const char **mounts, const char **devices, void *shared_heap,
+		    size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	pthread_mutex_lock(&fake.mutex);
 
@@ -165,6 +165,7 @@ static void *create(const struct ocre_runtime_vtable *runtime, const char *conta
 	snprintf(container->image_path, sizeof(container->image_path), "%s", img_path);
 	container->has_workdir = workdir != NULL;
 	snprintf(container->workdir, sizeof(container->workdir), "%s", workdir ? workdir : "");
+	snprintf(container->context_workdir, sizeof(container->context_workdir), "%s", context_workdir);
 	join(container->capabilities, capabilities);
 	join(container->mounts, mounts);
 	join(container->devices, devices);
@@ -181,25 +182,26 @@ static void *create(const struct ocre_runtime_vtable *runtime, const char *conta
 	return container;
 }
 
-static void *fake_create(const char *container_id, const char *img_path, const char *workdir, const char **capabilities,
-			 const char **argv, const char **envp, const char **mounts, const char **devices,
-			 void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+static void *fake_create(const char *container_id, const char *img_path, const char *workdir,
+			 const char *context_workdir, const char **capabilities, const char **argv, const char **envp,
+			 const char **mounts, const char **devices, void *shared_heap, size_t shared_heap_size,
+			 int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	if (fake.init_count != fake.deinit_count + 1) {
 		misuse("create() was called without init()");
 	}
 
-	return create(&wamr_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts, devices,
-		      shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
+	return create(&wamr_vtable, container_id, img_path, workdir, context_workdir, capabilities, argv, envp, mounts,
+		      devices, shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 }
 
 static void *fake_minimal_create(const char *container_id, const char *img_path, const char *workdir,
-				 const char **capabilities, const char **argv, const char **envp, const char **mounts,
-				 const char **devices, void *shared_heap, size_t shared_heap_size, int stdin_fd,
-				 int stdout_fd, int stderr_fd)
+				 const char *context_workdir, const char **capabilities, const char **argv,
+				 const char **envp, const char **mounts, const char **devices, void *shared_heap,
+				 size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
-	return create(&fake_minimal_vtable, container_id, img_path, workdir, capabilities, argv, envp, mounts, devices,
-		      shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
+	return create(&fake_minimal_vtable, container_id, img_path, workdir, context_workdir, capabilities, argv, envp,
+		      mounts, devices, shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 }
 
 static int fake_destroy(void *runtime_context)

@@ -287,7 +287,7 @@ void tearDown(void)
 
 static struct ocre_vfs *create(const char *device)
 {
-	return ocre_vfs_create(LIST(device), give_up);
+	return ocre_vfs_create(LIST(device), NULL, give_up);
 }
 
 static struct ocre_vfs_file *open_file(const char *path, int flags, bool nonblock)
@@ -407,11 +407,11 @@ static void test_invalid_devices(void)
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		/* The one before has to be unmounted */
 
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST("/ok=fake", invalid[i]), NULL), invalid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST("/ok=fake", invalid[i]), NULL, NULL), invalid[i]);
 		TEST_ASSERT_EQUAL_INT_MESSAGE(0, driver.mounted, invalid[i]);
 	}
 
-	TEST_ASSERT_NULL(ocre_vfs_create(LIST("/a/b=fake", "/a//./b/=fake"), NULL));
+	TEST_ASSERT_NULL(ocre_vfs_create(LIST("/a/b=fake", "/a//./b/=fake"), NULL, NULL));
 
 	driver.mount_result = -EPERM;
 	TEST_ASSERT_NULL(create("/f=fake"));
@@ -549,7 +549,7 @@ static void test_find(void)
 	for (int i = 0; i < 2; i++) {
 		vfs = ocre_vfs_create(i ? LIST("/a/b=fake", "/a/b/c/d=fake", "//e/./f/=fake")
 					: LIST("/e/f=fake", "/a/b/c/d=fake", "/a/b=fake"),
-				      NULL);
+				      NULL, NULL);
 		TEST_ASSERT_NOT_NULL(vfs);
 		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/b/host"));
 		TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_reserve(vfs, "/a/b"));
@@ -578,7 +578,7 @@ static void test_children(void)
 {
 	char name[6];
 
-	vfs = ocre_vfs_create(LIST("/a/b=fake", "/a/c/d=fake", "/a/c/e=fake", "/longer=fake"), NULL);
+	vfs = ocre_vfs_create(LIST("/a/b=fake", "/a/c/d=fake", "/a/c/e=fake", "/longer=fake"), NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/host"));
 
@@ -611,7 +611,7 @@ static void test_directory(void)
 
 	driver.directory = "/host/one";
 	driver.read_only = true;
-	vfs = ocre_vfs_create(LIST("/null=null", "/one=fake"), NULL);
+	vfs = ocre_vfs_create(LIST("/null=null", "/one=fake"), NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	TEST_ASSERT_EQUAL_STRING("/host/one", ocre_vfs_directory(vfs, 0, &path, &read_only));
@@ -637,11 +637,11 @@ static void test_directory(void)
 
 static void test_create_without_devices(void)
 {
-	vfs = ocre_vfs_create(NULL, NULL);
+	vfs = ocre_vfs_create(NULL, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 	assert_place(OCRE_VFS_OUTSIDE, "/", NULL);
 	ocre_vfs_destroy(vfs);
-	vfs = ocre_vfs_create((const char *[]){NULL}, NULL);
+	vfs = ocre_vfs_create((const char *[]){NULL}, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	ocre_vfs_destroy(NULL);
@@ -656,7 +656,7 @@ static void test_create_fails(void)
 
 	while (failed) {
 		fail_alloc_start(++count);
-		vfs = ocre_vfs_create(LIST("/a=fake,value=1", "/b/c=fake", "/d=fake,flag"), NULL);
+		vfs = ocre_vfs_create(LIST("/a=fake,value=1", "/b/c=fake", "/d=fake,flag"), NULL, NULL);
 		failed = fail_alloc_stop();
 		TEST_ASSERT_TRUE_MESSAGE(failed == !vfs, "Without memory, it has to fail");
 		TEST_ASSERT_EQUAL_INT(failed ? 0 : 3, driver.mounted);
@@ -756,7 +756,7 @@ static void test_small_drivers(void)
 	int64_t timeout = 0;
 	char name[8];
 
-	vfs = ocre_vfs_create(LIST("/empty=empty", "/plain=plain", "/f=fake"), NULL);
+	vfs = ocre_vfs_create(LIST("/empty=empty", "/plain=plain", "/f=fake"), NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	/* Nothing can be done with it, but it is there */

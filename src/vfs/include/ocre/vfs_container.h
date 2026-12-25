@@ -27,11 +27,15 @@ enum ocre_vfs_place {
 
 /* Mounts all the devices, "PATH=DRIVER[,OPTION[=VALUE]]...". A '\' takes away the meaning of the next character.
  *
+ * context_workdir is the working directory of the context, for the drivers that connect its containers. Can be NULL,
+ * and then these cannot be used.
+ *
  * give_up() tells if the thread that waits has to stop waiting, which then fails with -EINTR. It gets the caller given
  * to the functions that wait. If the answer changes, call ocre_vfs_wake(). Without this, it takes up to one second. Can
  * be NULL. */
 
-struct ocre_vfs *ocre_vfs_create(const char *const *devices, bool (*give_up)(void *caller));
+struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir,
+				 bool (*give_up)(void *caller));
 void ocre_vfs_destroy(struct ocre_vfs *vfs);
 
 /* Reserves a path which is not served by a driver, like a directory of the host. It is only listed. */

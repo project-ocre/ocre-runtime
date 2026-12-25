@@ -507,9 +507,9 @@ static int runtime_deinit(void)
 }
 
 static void *instance_create(const char *container_id, const char *img_path, const char *workdir,
-			     const char **capabilities, const char **argv, const char **envp, const char **mounts,
-			     const char **devices, void *shared_heap, size_t shared_heap_size, int stdin_fd,
-			     int stdout_fd, int stderr_fd)
+			     const char *context_workdir, const char **capabilities, const char **argv,
+			     const char **envp, const char **mounts, const char **devices, void *shared_heap,
+			     size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	struct wamr_context *context = NULL;
 	char **new_dir_map_list = NULL;
@@ -704,7 +704,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	if (devices && *devices) {
 #if CONFIG_OCRE_VFS
-		context->vfs = ocre_wasi_vfs_create(context->module, devices, &context->dir_map_list,
+		context->vfs = ocre_wasi_vfs_create(context->module, devices, context_workdir, &context->dir_map_list,
 						    &context->dir_map_list_len);
 		if (!context->vfs) {
 			goto error;
