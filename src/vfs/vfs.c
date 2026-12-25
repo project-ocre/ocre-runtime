@@ -172,13 +172,14 @@ int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *n
 
 	for (const char *c = hex ? text + 2 : text; *c; c++) {
 		static const char digits[] = "0123456789abcdef";
-		const char *digit = strchr(digits, tolower((unsigned char)*c));
+		const char *position = strchr(digits, tolower((unsigned char)*c));
+		const unsigned int digit = position ? (unsigned int)(position - digits) : base;
 
-		if (!digit || digit - digits >= base || number > (UINT64_MAX - (digit - digits)) / base) {
+		if (digit >= base || number > (UINT64_MAX - digit) / base) {
 			goto error;
 		}
 
-		number = number * base + (digit - digits);
+		number = number * base + digit;
 	}
 
 	if (number < min || number > max) {
