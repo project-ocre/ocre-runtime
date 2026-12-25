@@ -24,7 +24,7 @@ struct ocre_platform_stream {
 /**
  * @brief Open a file descriptor that calls functions
  *
- * This is only available on Zephyr.
+ * This is only available on Zephyr and NuttX.
  *
  * If there is nothing to read, read() fails with EAGAIN. It is not possible to wait for it with poll().
  *
