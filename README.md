@@ -105,6 +105,7 @@ These boards are supported. Others can work too: check [how to add one](docs/Add
 | [Simulator](docs/boards/zephyr/native_sim.md) | `native_sim/native/64`, `native_sim` |
 | [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) | `pico_plus2/rp2350b/m33_0/w` |
 | [ST B-U585I-IOT02A](docs/boards/zephyr/b_u585i_iot02a.md) | `b_u585i_iot02a` |
+| [Espressif ESP32-S3-DevKitC](docs/boards/zephyr/esp32s3_devkitc.md) | `esp32s3_devkitc/esp32s3/procpu` |
 
 ## Documentation
 

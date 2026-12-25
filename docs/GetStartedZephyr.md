@@ -56,6 +56,8 @@ west packages pip --install
 west sdk install -t x86_64-zephyr-elf aarch64-zephyr-elf arm-zephyr-eabi
 ```
 
+For the ESP32-S3, also install `xtensa-espressif_esp32s3_zephyr-elf`.
+
 ### Native host development setup
 
 The Zephyr build can be done in two ways. We provide a west project with the minimal amount of Zephyr modules,
@@ -137,6 +139,7 @@ Please refer to the board specific instructions for more details:
 - `native_sim`
 - `pico_plus2/rp2350b/m33_0/w`
 - `b_u585i_iot02a`
+- `esp32s3_devkitc/esp32s3/procpu`
 
 You can replace `src/samples/firmware` with any other supported sample.
 Please refer to the sample specific instructions for more details:
