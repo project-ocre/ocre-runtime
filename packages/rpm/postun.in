@@ -1,0 +1,2 @@
+# After an update, the containers use the new version
+%systemd_postun_with_restart @OCRE_SERVICE@

@@ -57,3 +57,8 @@ add_subdirectory(src/programs/daemonless)
 
 # how to install the programs
 include (cmake/install.cmake)
+
+# the packages of the distributions. "cpack -G DEB" or "cpack -G RPM" creates them.
+if (OCRE_SYSTEM_PATHS)
+    include (cmake/packages.cmake)
+endif()

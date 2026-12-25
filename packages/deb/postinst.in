@@ -1,0 +1,33 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The same as what debhelper does for a service
+
+set -e
+
+case "$1" in
+    configure | abort-upgrade | abort-deconfigure | abort-remove)
+        deb-systemd-helper unmask @OCRE_SERVICE@ > /dev/null || true
+
+        # Keep it disabled if the user wants this
+        if deb-systemd-helper --quiet was-enabled @OCRE_SERVICE@; then
+            deb-systemd-helper enable @OCRE_SERVICE@ > /dev/null || true
+        else
+            deb-systemd-helper update-state @OCRE_SERVICE@ > /dev/null || true
+        fi
+
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload > /dev/null || true
+
+            # After an update, the containers use the new version. This only starts again the ones with a restart policy.
+            if [ -n "$2" ]; then
+                deb-systemd-invoke restart @OCRE_SERVICE@ > /dev/null || true
+            else
+                deb-systemd-invoke start @OCRE_SERVICE@ > /dev/null || true
+            fi
+        fi
+        ;;
+esac
