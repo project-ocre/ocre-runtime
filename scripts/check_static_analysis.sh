@@ -52,6 +52,7 @@ ERROR_FOUND=0
 echo "Checking $FILE_COUNT files with $(cppcheck --version)."
 
 # With "information", it also tells which cppcheck-suppress comments are not needed anymore
+# Without __GNUC__, it cannot read the headers of the runtime engine, and does not report what it finds in them
 #
 # These checks are disabled, because they do not find bugs:
 # - constParameterPointer: the parameters of our API and of the commands of the shell
@@ -61,6 +62,7 @@ echo "Checking $FILE_COUNT files with $(cppcheck --version)."
 # - usleepCalled: usleep() does what we need
 cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
     --project="$DATABASE_DIR/compile_commands.json" \
+    -D__GNUC__ \
     --library=posix \
     --check-level=exhaustive \
     --enable=warning,style,performance,portability,information,missingInclude \
@@ -68,7 +70,8 @@ cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
     --suppress=missingIncludeSystem \
     --suppress=checkersReport \
     --suppress=readdirCalled \
-    --suppress=usleepCalled || ERROR_FOUND=1
+    --suppress=usleepCalled \
+    "--suppress=*:*/wasm-micro-runtime/*" || ERROR_FOUND=1
 
 echo "Checking $FILE_COUNT files with clang-tidy $(clang-tidy --version | grep -o 'version .*')."
 

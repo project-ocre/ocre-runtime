@@ -1,0 +1,1288 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef __ZEPHYR__
+#define _GNU_SOURCE
+#endif
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <unity.h>
+#include <ocre/ocre.h>
+#include <ocre/vfs.h>
+#include <ocre/vfs_container.h>
+
+#include "apps/files_wasm.h"
+#ifdef OCRE_TEST_FAIL_ALLOC
+#include "fail_alloc.h"
+#endif
+#include "apps/image.h"
+#include "apps/start_wasm.h"
+#include "temperature.h"
+
+/* The containers are in the directory apps */
+
+static struct ocre_context *context;
+static int input[2];
+static int output[2];
+
+/* A driver for the tests. It checks that Ocre keeps the rules of vfs.h. */
+
+static const char *const names[] = {"file", "messages", "slow", "slow-error", "server", "never", "never-open", "fail"};
+static const char *const messages[] = {"one", "three"};
+
+static char file_contents[] = "0123456789";
+static int mounted, opened;
+static volatile bool inside, broken;
+
+struct test_file {
+	int kind; /* Index in names, or -1 for a client of the server */
+	unsigned int next;
+	char data[16];
+	size_t len;
+	pthread_t thread;
+	pthread_mutex_t lock;
+	bool ready;
+};
+
+static void enter(void)
+{
+	broken = broken || inside;
+	inside = true;
+}
+
+static int leave(int rc)
+{
+	inside = false;
+
+	return rc;
+}
+
+static int find_name(const char *path)
+{
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (!strcmp(path, names[i])) {
+			return (int)i;
+		}
+	}
+
+	return -1;
+}
+
+static int test_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	const char *text = ocre_vfs_option(options, "text");
+
+	if (text && strcmp(text, "a,b=c\\")) {
+		return -EINVAL;
+	}
+
+	*mnt = &mounted;
+	mounted++;
+
+	return 0;
+}
+
+static void test_unmount(void *mnt)
+{
+	broken = broken || mnt != &mounted;
+	mounted--;
+}
+
+static int test_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
+{
+	int kind = find_name(path);
+
+	enter();
+
+	if (*path && kind < 0) {
+		return leave(-ENOENT);
+	}
+
+	st->type = !*path		    ? OCRE_VFS_DIRECTORY
+		   : kind == 0		    ? OCRE_VFS_REGULAR_FILE
+		   : kind == 4 || kind == 5 ? OCRE_VFS_SOCKET_STREAM
+					    : OCRE_VFS_CHARACTER_DEVICE;
+	st->size = kind == 0 ? strlen(file_contents) : 0;
+
+	return leave(0);
+}
+
+static int test_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
+{
+	enter();
+
+	if (*path) {
+		return leave(-ENOTDIR);
+	}
+
+	if (index >= sizeof(names) / sizeof(names[0])) {
+		return leave(-ENOENT);
+	}
+
+	snprintf(name, size, "%s", names[index]);
+
+	return leave(0);
+}
+
+static void *slow_thread(void *arg)
+{
+	struct ocre_vfs_file *file = arg;
+	struct test_file *data = file->data;
+
+	usleep(100000);
+
+	pthread_mutex_lock(&data->lock);
+	data->ready = true;
+	pthread_mutex_unlock(&data->lock);
+
+	ocre_vfs_notify(file);
+
+	return NULL;
+}
+
+static bool is_ready(struct test_file *data)
+{
+	pthread_mutex_lock(&data->lock);
+	bool ready = data->ready;
+	pthread_mutex_unlock(&data->lock);
+
+	return ready;
+}
+
+static int test_open(void *mnt, const char *path, struct ocre_vfs_file *file)
+{
+	struct test_file *data = file->data;
+
+	enter();
+
+	if (!data) {
+		data = calloc(1, sizeof(*data));
+		if (!data) {
+			return leave(-ENOMEM);
+		}
+
+		data->kind = find_name(path);
+		data->ready = data->kind != 2 && data->kind != 3;
+		pthread_mutex_init(&data->lock, NULL);
+		file->data = data;
+		opened++;
+
+		if (!data->ready) {
+			pthread_create(&data->thread, NULL, slow_thread, file);
+		}
+	}
+
+	if (!is_ready(data) || data->kind == 6) {
+		return leave(-EAGAIN);
+	}
+
+	return leave(data->kind == 3 ? -ECONNREFUSED : 0);
+}
+
+static void test_close(struct ocre_vfs_file *file)
+{
+	struct test_file *data = file->data;
+
+	enter();
+
+	if (data->kind == 2 || data->kind == 3) {
+		pthread_join(data->thread, NULL);
+	}
+
+	pthread_mutex_destroy(&data->lock);
+	free(data);
+	opened--;
+
+	leave(0);
+}
+
+static ssize_t test_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
+{
+	struct test_file *data = file->data;
+	const char *source = "";
+	size_t len = 0;
+
+	enter();
+
+	switch (data->kind) {
+		case 0:
+			len = strlen(file_contents);
+			source = file_contents + (offset < len ? offset : len);
+			len = strlen(source) < size ? strlen(source) : size;
+			break;
+		case 1:
+			if (data->next < sizeof(messages) / sizeof(messages[0])) {
+				source = messages[data->next];
+				len = strlen(source);
+			}
+			if (len > size) {
+				return leave(-EMSGSIZE);
+			}
+			data->next++;
+			break;
+		case 5:
+			return leave(-EAGAIN);
+#ifdef OCRE_TEST_FAIL_ALLOC
+		case 7:
+			source = fail_alloc_stop() ? "1" : "0";
+			len = 1;
+			break;
+#endif
+		case 2:
+			if (!is_ready(data)) {
+				return leave(-EAGAIN);
+			}
+			source = "done";
+			len = 4;
+			break;
+		default:
+			source = data->data;
+			len = data->len;
+			data->len = 0;
+			break;
+	}
+
+	memcpy(buffer, source, len);
+
+	return leave((int)len);
+}
+
+static ssize_t test_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
+{
+	struct test_file *data = file->data;
+
+	enter();
+
+	if (data->kind == 5) {
+		return leave(-EAGAIN);
+	}
+
+#ifdef OCRE_TEST_FAIL_ALLOC
+	if (data->kind == 7) {
+		/* This is the thread of the container, and only this one is affected */
+
+		snprintf(data->data, sizeof(data->data), "%.*s", (int)size, (const char *)buffer);
+		fail_alloc_start(atoi(data->data));
+
+		return leave((int)size);
+	}
+#endif
+
+	if (data->kind == 0) {
+		if (offset + size > strlen(file_contents)) {
+			return leave(-ENOSPC);
+		}
+
+		memcpy(file_contents + offset, buffer, size);
+	} else {
+		data->len = size < sizeof(data->data) ? size : sizeof(data->data);
+		memcpy(data->data, buffer, data->len);
+		size = data->len;
+	}
+
+	return leave((int)size);
+}
+
+static int test_poll(struct ocre_vfs_file *file, int64_t *timeout)
+{
+	struct test_file *data = file->data;
+
+	enter();
+
+	return leave(is_ready(data) && (data->kind < 5 || data->kind == 7) ? OCRE_VFS_READ | OCRE_VFS_WRITE : 0);
+}
+
+static int test_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
+{
+	const struct test_file *server_data = file->data;
+
+	enter();
+
+	if (server_data->kind == 5) {
+		return leave(-EAGAIN);
+	}
+
+	struct test_file *data = calloc(1, sizeof(*data));
+	if (!data) {
+		return leave(-ENOMEM);
+	}
+
+	data->kind = -1;
+	data->ready = true;
+	pthread_mutex_init(&data->lock, NULL);
+	client->data = data;
+	opened++;
+
+	return leave(0);
+}
+
+static int test_shutdown(struct ocre_vfs_file *file, int how)
+{
+	enter();
+
+	return leave(how == OCRE_VFS_WRITE ? 0 : -EINVAL);
+}
+
+static const char *const test_options[] = {"text", "flag", NULL};
+
+static const struct ocre_vfs_driver test_vfs_driver = {
+	.name = "test",
+	.options = test_options,
+	.mount = test_mount,
+	.unmount = test_unmount,
+	.open = test_open,
+	.close = test_close,
+	.read = test_read,
+	.write = test_write,
+	.poll = test_poll,
+	.accept = test_accept,
+	.shutdown = test_shutdown,
+	.stat = test_stat,
+	.readdir = test_readdir,
+};
+
+void setUp(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+	context = ocre_create_context(NULL);
+	TEST_ASSERT_NOT_NULL(context);
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, input));
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, output));
+}
+
+void tearDown(void)
+{
+	ocre_destroy_context(context);
+	ocre_deinitialize();
+
+	for (int i = 0; i < 2; i++) {
+		close(input[i]);
+		close(output[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, mounted);
+	TEST_ASSERT_EQUAL_INT(0, opened);
+	TEST_ASSERT_FALSE(broken);
+}
+
+static struct ocre_container *create(const char *image, const struct ocre_container_args *args)
+{
+	return ocre_context_create_container(context, image, "wamr/wasip1", NULL, true, false, args, input[1],
+					     output[1], STDERR_FILENO);
+}
+
+static void expect_success(struct ocre_container *container)
+{
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, "The container says what failed");
+}
+
+static void run(const char **argv, const char **capabilities, const char **mounts, const char **devices)
+{
+	const struct ocre_container_args args = {
+		.argv = argv,
+		.capabilities = capabilities,
+		.mounts = mounts,
+		.devices = devices,
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+#define LIST(...) ((const char *[]){__VA_ARGS__, NULL})
+
+static void wait_until_ready(void)
+{
+	struct pollfd pfd = {.fd = output[0], .events = POLLIN};
+	char buffer[8] = "";
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, 20000), "The container is not ready");
+	TEST_ASSERT_EQUAL_INT(5, read(output[0], buffer, sizeof(buffer) - 1));
+	TEST_ASSERT_EQUAL_STRING("ready", buffer);
+}
+
+void test_paths(void)
+{
+	static const struct {
+		const char *base, *path, *expected;
+	} cases[] = {
+		{"/", "", "/"},		 {"/", ".", "/"},
+		{"/", "a", "/a"},	 {"/", "a//b/./c/", "/a/b/c"},
+		{"/", "a/../b", "/b"},	 {"/", "a/b/../../c", "/c"},
+		{"/a", "", "/a"},	 {"/a", "b/..", "/a"},
+		{"/a", "...", "/a/..."}, {"/", "..", NULL},
+		{"/", "a/../..", NULL},	 {"/a", "../a", NULL},
+		{"/a", "/b", NULL},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char *result = NULL;
+		int rc = ocre_vfs_join(cases[i].base, cases[i].path, strlen(cases[i].path), &result);
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].expected ? 0 : -EPERM, rc, cases[i].path);
+		if (cases[i].expected) {
+			TEST_ASSERT_EQUAL_STRING(cases[i].expected, result);
+		}
+		free(result);
+	}
+
+	char *result;
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_join("/", "a\0b", 3, &result));
+}
+
+void test_find(void)
+{
+	const struct ocre_vfs_mount *outer, *inner, *mount;
+	const char *relative;
+	char name[8];
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL);
+
+	TEST_ASSERT_NOT_NULL(vfs);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/b/host"));
+	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_reserve(vfs, "/a/b"));
+
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_ABOVE, ocre_vfs_find(vfs, "/", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_ABOVE, ocre_vfs_find(vfs, "/a", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/ab", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/a/bc", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/a/b/host/x", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(vfs, "/e/f", &mount, &relative));
+
+	/* The longest one wins */
+
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(vfs, "/a/b/c", &outer, &relative));
+	TEST_ASSERT_EQUAL_STRING("c", relative);
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(vfs, "/a/b/c/d", &inner, &relative));
+	TEST_ASSERT_EQUAL_STRING("", relative);
+	TEST_ASSERT_TRUE(outer != inner);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_child(vfs, "/", 0, name, sizeof(name)));
+	TEST_ASSERT_EQUAL_STRING("a", name);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_child(vfs, "/", 1, name, sizeof(name)));
+	TEST_ASSERT_EQUAL_STRING("e", name);
+	TEST_ASSERT_EQUAL_INT(-ENOENT, ocre_vfs_child(vfs, "/", 2, name, sizeof(name)));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_child(vfs, "/a/b", 1, name, sizeof(name)));
+	TEST_ASSERT_EQUAL_STRING("host", name);
+	TEST_ASSERT_TRUE(ocre_vfs_has_child(vfs, "/a", "b", 1));
+	TEST_ASSERT_FALSE(ocre_vfs_has_child(vfs, "/a", "bc", 2));
+
+	ocre_vfs_destroy(vfs);
+}
+
+void test_invalid_devices(void)
+{
+	static const char *const invalid[] = {
+		"",	  "/dev/x",	"/dev/x=",	"/dev/x=missing",     "dev/x=null",
+		"/=null", "/../x=null", "/dev/x=null,", "/dev/x=null,option", "/dev/x=test,text=other",
+	};
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		const struct ocre_container_args args = {.devices = LIST("/dev/ok=test", invalid[i])};
+
+		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &args), invalid[i]);
+	}
+
+	const struct ocre_container_args twice = {.devices = LIST("/dev/x=null", "/dev//x/=null")};
+	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+
+	const struct ocre_container_args mounted_twice = {
+		.mounts = LIST("/tmp:/tmp"),
+		.devices = LIST("/tmp=null"),
+	};
+	TEST_ASSERT_NULL(create("vfs.wasm", &mounted_twice));
+
+	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&test_vfs_driver));
+}
+
+void test_escaped_options(void)
+{
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a\\=b\\,c=test,flag,text=a\\,b=c\\\\"), NULL);
+	const struct ocre_vfs_mount *mount;
+	const char *relative;
+
+	TEST_ASSERT_NOT_NULL(vfs);
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(vfs, "/a=b,c", &mount, &relative));
+	ocre_vfs_destroy(vfs);
+}
+
+void test_list(void)
+{
+	run(LIST("list"), NULL, NULL, LIST("/dev/null=null", "/dev/sub/null=null"));
+}
+
+void test_filesystem(void)
+{
+	run(LIST("filesystem"), LIST("filesystem"), NULL, LIST("/dev/null=null", "/dev/sub/null=null"));
+}
+
+void test_null(void)
+{
+	run(LIST("null"), NULL, NULL, LIST("/dev/null=null"));
+}
+
+void test_limit(void)
+{
+	run(LIST("limit"), NULL, NULL, LIST("/dev/null=null"));
+}
+
+void test_driver(void)
+{
+	run(LIST("driver"), NULL, NULL, LIST("/test=test"));
+}
+
+void test_driver_poll_mixed(void)
+{
+	run(LIST("driver_poll_mixed"), NULL, NULL, LIST("/test=test"));
+}
+
+void test_freopen(void)
+{
+	char buffer[32] = "";
+
+	run(LIST("freopen"), NULL, NULL, LIST("/dev/null=null"));
+
+	TEST_ASSERT_EQUAL_INT(6, recv(output[0], buffer, sizeof(buffer) - 1, MSG_DONTWAIT));
+	TEST_ASSERT_EQUAL_STRING("before", buffer);
+}
+
+static void expect_output(const char *text)
+{
+	char buffer[32] = "";
+	size_t size = 0;
+
+	while (size < strlen(text)) {
+		struct pollfd pfd = {.fd = output[0], .events = POLLIN};
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, 20000), text);
+
+		ssize_t part = read(output[0], buffer + size, sizeof(buffer) - 1 - size);
+
+		TEST_ASSERT_GREATER_THAN_INT(0, part);
+		size += part;
+	}
+
+	TEST_ASSERT_EQUAL_STRING(text, buffer);
+}
+
+/* The driver of docs/vfs/WritingDrivers.md */
+void test_documentation_driver(void)
+{
+	static const struct {
+		const char *device;
+		const char *expected[3];
+	} cases[] = {
+		{"/dev/room=temperature", {"It is 21.5\n", "It is 0.0\n", "It is -10.2\n"}},
+		{"/dev/room=temperature,unit=fahrenheit", {"It is 70.7\n", "It is 32.0\n", "It is 13.6\n"}},
+	};
+	static const int values[] = {21500, 0, -10200};
+
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_container_args args = {.devices = LIST(cases[i].device)};
+		struct ocre_container *container = create("room.wasm", &args);
+
+		TEST_ASSERT_NOT_NULL(container);
+		temperature_set(values[0]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		expect_output(cases[i].expected[0]);
+
+		/* Now it waits. The driver has to wake it up. */
+
+		for (int j = 1; j < 3; j++) {
+			int64_t start = ocre_vfs_now();
+
+			temperature_set(values[j]);
+			expect_output(cases[i].expected[j]);
+			TEST_ASSERT_LESS_THAN_INT(700, (int)((ocre_vfs_now() - start) / 1000000));
+		}
+
+		expect_success(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	}
+
+	const struct ocre_container_args wrong = {.devices = LIST("/dev/room=temperature,unit=kelvin")};
+	TEST_ASSERT_NULL(create("room.wasm", &wrong));
+}
+
+/* Kills and stops a container that waits in a function. Check test_wait() in apps/vfs.c for the operations. */
+static void end_waiting(const char *operation, const char *device)
+{
+	for (int stop = 0; stop < 2; stop++) {
+		const struct ocre_container_args args = {
+			.argv = LIST("wait", operation, stop ? "stop" : NULL),
+			.devices = LIST(device),
+		};
+		struct ocre_container *container = create("vfs.wasm", &args);
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(container, operation);
+
+		/* It can also be started again */
+
+		for (int i = 0; i < 2; i++) {
+			int status = -1;
+
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+			wait_until_ready();
+			usleep(100000);
+			TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_CONTAINER_STATUS_RUNNING,
+						      ocre_container_get_status(container), operation);
+
+			/* The container is woken up. If not, it would only notice after up to one second */
+
+			int64_t start = ocre_vfs_now();
+
+			TEST_ASSERT_EQUAL_INT(0,
+					      stop ? ocre_container_stop(container) : ocre_container_kill(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+			TEST_ASSERT_LESS_THAN_INT_MESSAGE(500, (int)((ocre_vfs_now() - start) / 1000000), operation);
+
+			if (stop) {
+				TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, operation);
+			} else {
+				TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
+				TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_KILL, OCRE_WTERMSIG(status));
+			}
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	}
+}
+
+void test_end_waiting(void)
+{
+	static const char *const operations[] = {"open", "accept", "read", "write", "poll", "poll-mixed"};
+
+	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
+		end_waiting(operations[i], "/test=test");
+	}
+}
+
+void test_every_device(void)
+{
+	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null"));
+}
+
+static void write_host_text(const char *directory, const char *name, const char *text)
+{
+	char path[192];
+
+	snprintf(path, sizeof(path), "%s/%s", directory, name);
+
+	int fd = open(path, O_WRONLY | O_CREAT, 0644);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(strlen(text), write(fd, text, strlen(text)));
+	close(fd);
+}
+
+static void write_host(const char *directory, const char *name)
+{
+	write_host_text(directory, name, "host");
+}
+
+static void expect_host(const char *directory, const char *name, const char *content)
+{
+	char path[192];
+	char buffer[32] = "";
+
+	snprintf(path, sizeof(path), "%s/%s", directory, name);
+
+	int fd = open(path, O_RDONLY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(strlen(content), read(fd, buffer, sizeof(buffer) - 1));
+	TEST_ASSERT_EQUAL_STRING(content, buffer);
+	close(fd);
+}
+
+static void remove_host(const char *directory, const char *name)
+{
+	char path[192];
+
+	snprintf(path, sizeof(path), "%s/%s", directory, name);
+	TEST_ASSERT_EQUAL_INT(0, unlink(path));
+}
+
+/* A directory of the host with "data" and "sub/inner" */
+
+#ifdef __ZEPHYR__
+#define HOST_DIRECTORY "/lfs/vfs-test"
+#else
+#define HOST_DIRECTORY "/tmp/ocre-vfs-XXXXXX"
+#endif
+
+static void make_directory(char *directory)
+{
+#ifdef __ZEPHYR__
+	TEST_ASSERT_EQUAL_INT(0, mkdir(directory, 0755));
+#else
+	TEST_ASSERT_NOT_NULL(mkdtemp(directory));
+#endif
+}
+
+static void fill_directory(const char *directory)
+{
+	char sub[160];
+
+	snprintf(sub, sizeof(sub), "%s/sub", directory);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(sub, 0755));
+	write_host(directory, "data");
+	write_host(sub, "inner");
+}
+
+static void create_directory(char *directory)
+{
+	make_directory(directory);
+	fill_directory(directory);
+}
+
+static void remove_directory(const char *directory)
+{
+	char sub[160];
+
+	remove_host(directory, "sub/inner");
+	remove_host(directory, "data");
+	snprintf(sub, sizeof(sub), "%s/sub", directory);
+	TEST_ASSERT_EQUAL_INT(0, rmdir(sub));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+void test_priority(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char mount[128], hidden[128], added[128];
+
+	make_directory(directory);
+	write_host(directory, "hidden");
+	write_host(directory, "visible");
+
+	/* The same path in both sides */
+
+	snprintf(mount, sizeof(mount), "%s:%s", directory, directory);
+	snprintf(hidden, sizeof(hidden), "%s/hidden=null", directory);
+	snprintf(added, sizeof(added), "%s/added=null", directory);
+
+	run(LIST("priority", directory), NULL, LIST(mount), LIST(hidden, added));
+	run(LIST("priority", directory), LIST("filesystem"), LIST(mount), LIST(hidden, added));
+
+	/* What the container wrote did not reach the file of the host */
+
+	expect_host(directory, "hidden", "host");
+	remove_host(directory, "hidden");
+	remove_host(directory, "visible");
+	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+/* The lowest number that a new descriptor gets, which tells how many there are. Other threads can change it by a few at
+ * any time, so take the lowest one of some time. */
+static int count_descriptors(void)
+{
+	int lowest = INT_MAX;
+
+	for (int i = 0; i < 20; i++) {
+		int fds[2];
+
+		TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, fds));
+		lowest = fds[0] < lowest ? fds[0] : lowest;
+		close(fds[0]);
+		close(fds[1]);
+		usleep(2000);
+	}
+
+	return lowest;
+}
+
+/* Removes everything in a directory of the host, whatever the container has made there. Returns how much it was. */
+static int clear_directory(const char *directory)
+{
+	const struct dirent *entry;
+	int count = 0;
+	DIR *dir = opendir(directory);
+
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while ((entry = readdir(dir))) {
+		char path[512];
+
+		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
+			continue;
+		}
+
+		TEST_ASSERT_LESS_THAN_INT(sizeof(path),
+					  snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name));
+
+		if (unlink(path)) {
+			clear_directory(path);
+			TEST_ASSERT_EQUAL_INT_MESSAGE(0, rmdir(path), path);
+		}
+
+		count++;
+	}
+
+	closedir(dir);
+
+	return count;
+}
+
+/* Runs apps/vfs_random.c. Check there what it needs. */
+static void run_random(const char *image, int seed, int calls, bool wild)
+{
+	char base[] = HOST_DIRECTORY;
+	char writable[128], mount[160];
+	char seed_text[16], calls_text[16], buffer[256];
+	int status = -1;
+
+	/* If the host crashes, this is the last line */
+
+	printf("%s: seed %d%s\n", image, seed, wild ? ", wild" : "");
+	fflush(stdout);
+
+	make_directory(base);
+	write_host_text(base, "outside", "never-seen-content");
+	write_host(base, "never-seen-name");
+	snprintf(writable, sizeof(writable), "%s/rw", base);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(writable, 0755));
+	snprintf(mount, sizeof(mount), "%s:/rw", writable);
+	snprintf(seed_text, sizeof(seed_text), "%d", seed);
+	snprintf(calls_text, sizeof(calls_text), "%d", calls);
+
+	const struct ocre_container_args args = {
+#ifdef __ZEPHYR__
+		.argv = LIST(seed_text, calls_text, "files", wild ? "wild" : NULL),
+#else
+		.argv = LIST(seed_text, calls_text, wild ? "wild" : NULL),
+#endif
+		.mounts = LIST(mount),
+		.devices = LIST("/null=null"),
+	};
+	struct ocre_container *container = create(image, &args);
+	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	while (ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING && ocre_vfs_now() < end) {
+		/* It can also find its standard output */
+
+		struct pollfd pfd = {.fd = output[0], .events = POLLIN};
+
+		while (poll(&pfd, 1, 0) > 0 && read(output[0], buffer, sizeof(buffer)) > 0) {
+		}
+
+		usleep(5000);
+	}
+
+	const bool hangs = ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING;
+
+	if (hangs) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_FALSE_MESSAGE(hangs, seed_text);
+
+	if (!wild || !OCRE_WIFSIGNALED(status) || OCRE_WTERMSIG(status) != OCRE_SIGNAL_ABORT) {
+		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, seed_text);
+	}
+
+	expect_host(base, "outside", "never-seen-content");
+	expect_host(base, "never-seen-name", "host");
+
+	/* Nothing else is there */
+
+	clear_directory(writable);
+	TEST_ASSERT_EQUAL_INT(3, clear_directory(base));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(base));
+}
+
+/* To look for errors for longer, set OCRE_TEST_RANDOM_RUNS, and OCRE_TEST_RANDOM_SEED for the first seed */
+static int from_environment(const char *name, int value)
+{
+	const char *text = getenv(name);
+
+	return text ? atoi(text) : value;
+}
+
+void test_random_calls(void)
+{
+	const int seed = from_environment("OCRE_TEST_RANDOM_SEED", 1);
+#ifdef __ZEPHYR__
+	const int runs = 3;
+	const int calls = 1000;
+#else
+	const int calls = 5000;
+#ifdef OCRE_TEST_FEW_RANDOM_RUNS
+	const int default_runs = 2;
+#else
+	const int default_runs = 8;
+#endif
+	const int runs = from_environment("OCRE_TEST_RANDOM_RUNS", default_runs);
+#endif
+
+	/* Now the standard input is at its end */
+
+	TEST_ASSERT_EQUAL_INT(0, close(input[0]));
+	input[0] = -1;
+
+	for (int i = seed; i < seed + runs; i++) {
+		run_random("vfs_random.wasm", i, calls, false);
+		run_random("vfs_random.wasm", i, calls, true);
+#ifndef __ZEPHYR__
+		run_random("vfs_random_threads.wasm", i, calls, false);
+#endif
+	}
+}
+
+#ifdef OCRE_TEST_FAIL_ALLOC
+
+/* What fails while Ocre prepares the virtual files of a container that starts: -1 if there is no event, or which
+ * allocation of memory after it. The runtime engine also allocates memory before and after this, but this test is not
+ * about it. */
+static int fail_attach;
+static bool failed_attach;
+
+int __real_eventfd(unsigned int value, int flags);
+int __real_sem_post(sem_t *sem);
+
+/* The first thing */
+int __wrap_eventfd(unsigned int value, int flags)
+{
+	if (fail_attach < 0) {
+		failed_attach = true;
+		errno = EMFILE;
+		return -1;
+	}
+
+	int event = __real_eventfd(value, flags);
+
+	fail_alloc_start(fail_attach);
+
+	return event;
+}
+
+/* And the last one */
+int __wrap_sem_post(sem_t *sem)
+{
+	if (fail_attach > 0 && fail_alloc_stop()) {
+		failed_attach = true;
+	}
+
+	return __real_sem_post(sem);
+}
+
+/* While the container runs */
+void test_no_memory(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char data[128];
+
+	create_directory(directory);
+	snprintf(data, sizeof(data), "%s:/data", directory);
+
+	/* Each failure is for another container, because it can be a reason to abort it. Check apps/vfs.c for the exit
+	 * codes. */
+
+	int failures = 0;
+
+	for (int operation = 0, code = 0; code != 51; operation++) {
+		code = 0;
+
+		for (int n = 1; code != 50 && code != 51; n++) {
+			char operation_text[8], n_text[8];
+			int status = -1;
+
+			snprintf(operation_text, sizeof(operation_text), "%d", operation);
+			snprintf(n_text, sizeof(n_text), "%d", n);
+
+			const struct ocre_container_args args = {
+				.argv = LIST("no_memory", operation_text, n_text),
+				.mounts = LIST(data),
+				.devices = LIST("/test=test", "/dev/null=null", "/data/null=null"),
+			};
+			struct ocre_container *container = create("vfs.wasm", &args);
+
+			TEST_ASSERT_NOT_NULL(container);
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+			TEST_ASSERT_EQUAL_INT(0, opened);
+
+			code = OCRE_WIFEXITED(status) ? OCRE_WEXITSTATUS(status) : 0;
+			TEST_ASSERT_TRUE_MESSAGE(!code || code == 50 || code == 51, "The container says what failed");
+			failures += !code;
+		}
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(20, failures);
+
+	/* An aborted container can leave a directory */
+
+	char left[160];
+
+	snprintf(left, sizeof(left), "%s/new", directory);
+	rmdir(left);
+	snprintf(left, sizeof(left), "%s/newer", directory);
+	rmdir(left);
+	remove_directory(directory);
+}
+
+/* While the container is created and started. Either everything works, or it fails cleanly. */
+void test_no_memory_to_start(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char mount[128];
+	struct ocre_container *container;
+
+	create_directory(directory);
+	snprintf(mount, sizeof(mount), "%s:/mount", directory);
+	write_image(context, "start.wasm", start_first_wasm, sizeof(start_first_wasm));
+
+	const struct ocre_container_args args = {
+		.mounts = LIST(mount),
+		.devices = LIST("/test=test", "/null=null"),
+	};
+
+	for (int n = 1;; n++) {
+		fail_alloc_start(n);
+		container = create("start.wasm", &args);
+
+		if (!fail_alloc_stop()) {
+			break;
+		}
+
+		if (container) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, mounted);
+	}
+
+	TEST_ASSERT_NOT_NULL(container);
+
+	fail_attach = -1;
+
+	do {
+		int status = 0;
+
+		failed_attach = false;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_TRUE(failed_attach == (status != 0));
+		fail_attach = fail_attach < 0 ? 1 : fail_attach + 1;
+	} while (failed_attach);
+
+	/* At least the paths of the two directories, and the list, which grows for each one */
+
+	TEST_ASSERT_GREATER_THAN_INT(4, fail_attach);
+	fail_attach = 0;
+
+	/* It is not broken after all of this */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "start.wasm");
+	remove_directory(directory);
+}
+
+#endif
+
+/* What a container leaves behind, after it was started many times */
+void test_nothing_is_lost(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char data[128];
+
+	create_directory(directory);
+	snprintf(data, sizeof(data), "%s:/data", directory);
+
+	const struct ocre_container_args args = {
+		.argv = LIST("open_all"),
+		.mounts = LIST(data),
+		.devices = LIST("/dev/null=null", "/test=test"),
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+	int before = 0;
+
+	TEST_ASSERT_NOT_NULL(container);
+
+	for (int i = 0; i < 30; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		expect_success(container);
+		TEST_ASSERT_EQUAL_INT(0, opened);
+
+		/* The first times can prepare something that stays */
+
+		const int now = count_descriptors();
+
+		if (i == 5) {
+			before = now;
+		} else if (i == 29) {
+			TEST_ASSERT_LESS_OR_EQUAL_INT(before, now);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_directory(directory);
+}
+
+/* Each program is described in apps/start_wasm.h */
+static void run_start(const uint8_t *image, size_t size)
+{
+	const struct ocre_container_args args = {.devices = LIST("/null=null")};
+
+	write_image(context, "start.wasm", image, size);
+
+	struct ocre_container *container = create("start.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		expect_success(container);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "start.wasm");
+}
+
+void test_start_function_is_first(void)
+{
+	run_start(start_first_wasm, sizeof(start_first_wasm));
+}
+
+void test_start_function_opens_socket(void)
+{
+	run_start(start_socket_wasm, sizeof(start_socket_wasm));
+}
+
+void test_start_function_of_thread(void)
+{
+	run_start(start_thread_wasm, sizeof(start_thread_wasm));
+}
+
+/* The usual files work in the same way if the container also has virtual ones */
+void test_usual_files(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char mount[128];
+
+	make_directory(directory);
+	write_host_text(directory, "in.txt", "ping");
+	snprintf(mount, sizeof(mount), "%s:/data", directory);
+	write_image(context, "files.wasm", files_wasm, sizeof(files_wasm));
+
+	const struct ocre_container_args args = {
+		.capabilities = LIST("filesystem"),
+		.mounts = LIST(mount),
+		.devices = LIST("/data/null=null"),
+	};
+	struct ocre_container *container = create("files.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_image(context, "files.wasm");
+
+	expect_host(directory, "out.txt", "pong");
+	remove_host(directory, "sub/f.txt");
+	remove_host(directory, "out.txt");
+	remove_host(directory, "in.txt");
+	snprintf(mount, sizeof(mount), "%s/sub", directory);
+	TEST_ASSERT_EQUAL_INT(0, rmdir(mount));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+#ifndef __ZEPHYR__
+
+/* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
+void test_races(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char data[128];
+
+	create_directory(directory);
+	snprintf(data, sizeof(data), "%s:/data", directory);
+
+	static const char *const modes[] = {"path", "descriptor"};
+
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_container_args args = {
+			.argv = LIST(modes[i]),
+			.mounts = LIST(data),
+			.devices = LIST("/data/data=null", "/data/sub/null=null"),
+		};
+		struct ocre_container *container = create("vfs_race.wasm", &args);
+
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		expect_success(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	}
+
+	remove_directory(directory);
+}
+
+#endif
+
+int main(void)
+{
+	UNITY_BEGIN();
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&test_vfs_driver));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&temperature_driver));
+	RUN_TEST(test_paths);
+	RUN_TEST(test_find);
+	RUN_TEST(test_invalid_devices);
+	RUN_TEST(test_escaped_options);
+	RUN_TEST(test_list);
+	RUN_TEST(test_filesystem);
+	RUN_TEST(test_null);
+	RUN_TEST(test_limit);
+	RUN_TEST(test_driver);
+	RUN_TEST(test_driver_poll_mixed);
+	RUN_TEST(test_documentation_driver);
+	RUN_TEST(test_freopen);
+	RUN_TEST(test_end_waiting);
+	RUN_TEST(test_every_device);
+	RUN_TEST(test_priority);
+	RUN_TEST(test_start_function_is_first);
+	RUN_TEST(test_start_function_opens_socket);
+	RUN_TEST(test_random_calls);
+	RUN_TEST(test_nothing_is_lost);
+#ifdef OCRE_TEST_FAIL_ALLOC
+	RUN_TEST(test_no_memory);
+	RUN_TEST(test_no_memory_to_start);
+#endif
+	RUN_TEST(test_usual_files);
+#ifndef __ZEPHYR__
+	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
+
+	RUN_TEST(test_start_function_of_thread);
+	RUN_TEST(test_races);
+
+#endif
+	return UNITY_END();
+}

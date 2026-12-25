@@ -119,6 +119,27 @@ struct ocre_container_args {
 	 */
 	const char **mounts;
 
+	/** @brief Virtual files for the container
+	 *
+	 * Files that are served by drivers of Ocre. The container uses them like any other file. If there is a file
+	 * with the same path in the container, the virtual file hides it. Check docs/vfs/README.md for the drivers.
+	 *
+	 * This is a NULL-terminated array of pointers to standard (zero-terminated) character C strings and is in the
+	 * form "PATH=DRIVER[,OPTION[=VALUE]]...". To use one of the characters '=', ',' or '\' in a path, name or
+	 * value, write a '\' before it.
+	 *
+	 * On Zephyr, this needs CONFIG_OCRE_VFS. Without it, the container is not created.
+	 *
+	 * Example:
+	 * @code
+	 * const char *devices[] = {
+	 *     "/dev/null=null",
+	 *     NULL
+	 * };
+	 * @endcode
+	 */
+	const char **devices;
+
 	/** @brief When to start the container again after it exits
 	 *
 	 * NULL is the same as "no". The others are "on-failure", "on-failure:MAX_RETRIES", "always" and

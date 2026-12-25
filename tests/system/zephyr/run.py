@@ -50,7 +50,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("build_dir", nargs="?", default="build")
     parser.add_argument("-t", "--timeout", type=float,
-                        default=60, help="in seconds (default: %(default)s)")
+                        default=180, help="in seconds (default: %(default)s)")
     args = parser.parse_args()
 
     # With a terminal, the simulator prints each line immediately

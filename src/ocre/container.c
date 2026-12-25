@@ -356,6 +356,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 {
 	int rc;
 	const char **capabilities = NULL;
+	const char **devices = NULL;
 	char **mounts = NULL;
 
 	if (!runtime) {
@@ -370,6 +371,14 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	for (const char **mount = arguments ? arguments->mounts : NULL; mount && *mount; mount++) {
 		if (check_mount(*mount)) {
+			return NULL;
+		}
+	}
+
+	for (const char **device = arguments ? arguments->devices : NULL; device && *device; device++) {
+		const char *error = ocre_check_device(*device);
+		if (error) {
+			LOG_ERR("Invalid device format: '%s': %s", *device, error);
 			return NULL;
 		}
 	}
@@ -415,6 +424,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	if (arguments) {
 		capabilities = arguments->capabilities;
+		devices = arguments->devices;
 
 		container->argv = ocre_util_string_array_deep_dup(arguments->argv);
 		container->envp = ocre_util_string_array_deep_dup(arguments->envp);
@@ -474,7 +484,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	container->runtime_context = container->runtime->create(
 		container_id, img_path, workdir, capabilities, (const char **)container->argv,
-		(const char **)container->envp, (const char **)mounts, shared_heap, shared_heap_size, stdin_fd,
+		(const char **)container->envp, (const char **)mounts, devices, shared_heap, shared_heap_size, stdin_fd,
 		stdout_fd, stderr_fd);
 
 	ocre_util_string_array_free(mounts);

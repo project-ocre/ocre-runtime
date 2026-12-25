@@ -1,0 +1,17 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef OCRE_VFS_DRIVERS_H
+#define OCRE_VFS_DRIVERS_H
+
+#include <ocre/vfs.h>
+
+/* The drivers of Ocre */
+
+extern const struct ocre_vfs_driver ocre_vfs_null_driver;
+
+#endif /* OCRE_VFS_DRIVERS_H */

@@ -1,0 +1,78 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <string.h>
+
+#include <unity.h>
+
+#include "mounted.h"
+
+struct ocre_vfs *mounted_vfs;
+
+bool mounted_create(const char *device)
+{
+	char text[256];
+
+	TEST_ASSERT_NULL(mounted_vfs);
+	snprintf(text, sizeof(text), MOUNTED_PATH "=%s", device);
+	mounted_vfs = ocre_vfs_create((const char *[]){text, NULL}, NULL);
+
+	if (mounted_vfs) {
+		ocre_vfs_start(mounted_vfs);
+	}
+
+	return mounted_vfs;
+}
+
+void mounted_destroy(void)
+{
+	ocre_vfs_destroy(mounted_vfs);
+	mounted_vfs = NULL;
+}
+
+static const struct ocre_vfs_mount *find(void)
+{
+	const struct ocre_vfs_mount *mount;
+	const char *relative;
+
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(mounted_vfs, MOUNTED_PATH, &mount, &relative));
+
+	return mount;
+}
+
+int mounted_open(int flags, bool nonblock, struct ocre_vfs_file **file)
+{
+	return ocre_vfs_open(mounted_vfs, find(), "", flags, nonblock, NULL, file);
+}
+
+struct ocre_vfs_file *mounted_file(int flags, bool nonblock)
+{
+	struct ocre_vfs_file *file = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, mounted_open(flags, nonblock, &file));
+
+	return file;
+}
+
+int mounted_stat(const char *path, struct ocre_vfs_stat *st)
+{
+	return ocre_vfs_stat(mounted_vfs, find(), path, st);
+}
+
+void mounted_expect(struct ocre_vfs_file *file, const char *text)
+{
+	char buffer[64] = "";
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(strlen(text), ocre_vfs_read(file, buffer, sizeof(buffer) - 1, 0, true, NULL),
+				      text);
+	TEST_ASSERT_EQUAL_STRING(text, buffer);
+}
+
+int mounted_write(struct ocre_vfs_file *file, const char *text)
+{
+	return (int)ocre_vfs_write(file, text, strlen(text), 0, true, NULL);
+}

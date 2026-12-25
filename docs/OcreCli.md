@@ -79,6 +79,8 @@ Options:
   -r RUNTIME               Specifies the runtime engine to use
   -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
+  -D PATH=DRIVER[,OPTION[=VALUE]]...
+                           Adds a virtual file, served by a driver, to the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
@@ -86,7 +88,7 @@ Options:
                            on-failure[:MAX_RETRIES], always or unless-stopped
 ```
 
-Options '-v', '-e', and '-k' can be supplied multiple times.
+Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 
@@ -137,6 +139,8 @@ Options:
   -r RUNTIME               Specifies the runtime engine to use
   -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
+  -D PATH=DRIVER[,OPTION[=VALUE]]...
+                           Adds a virtual file, served by a driver, to the container
   -k CAPABILITY            Adds a capability to the container
   -e VAR=VALUE             Sets an environment variable in the container
   --rm                     Removes the container when it exits
@@ -144,7 +148,7 @@ Options:
                            on-failure[:MAX_RETRIES], always or unless-stopped
 ```
 
-Options '-v', '-e', and '-k' can be supplied multiple times.
+Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
 

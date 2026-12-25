@@ -51,6 +51,9 @@ The programs for Linux:
 
 - [Create and run a custom container](CreateAndRunCustomContainer.md)
 - [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
+- [Virtual files](vfs/README.md): files that are served by drivers of Ocre
+  - [Mounting](vfs/Mounting.md): paths, options, quotes, errors and security
+  - The drivers: [null](vfs/null.md)
 - [Ocre CLI](OcreCli.md): all the commands and options
 
 ## I want to use Ocre in my application
@@ -58,6 +61,7 @@ The programs for Linux:
 - [Linux application](EmbeddingOcre.md)
 - [Zephyr application](CustomZephyrApplication.md)
 - [Custom runtime engine](CustomRuntime.md): how to run something that is not WebAssembly
+- [Virtual files in the library](vfs/Library.md), and how to [write your own driver](vfs/WritingDrivers.md) for them
 - [Configuration for Zephyr](ZephyrConfiguration.md): the options, the memory, and what to do if something fails
 - [Architecture](Architecture.md): how the parts work together, on a microcontroller and on Linux
 - [Design](Design.md): the inside of the Ocre Library, and the life of a container in it
@@ -75,6 +79,7 @@ The programs for Linux:
 - Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [static analysis](tests/StaticAnalysis.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
 - [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md)
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
+- [How virtual files work](vfs/Internals.md): from the program in a container to the driver
 - [Versioning](Versioning.md)
 - [SBOM and licenses](Sbom.md): what is in the programs and in the firmware, and which licenses are accepted
 - [GitHub Workflows](GithubWorkflows.md): what CI does with a pull request

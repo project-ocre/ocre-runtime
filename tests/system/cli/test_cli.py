@@ -33,6 +33,9 @@ from documented import Page
 from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path.append(str(ROOT / "tests/system/docs"))
+
+import examples  # noqa: E402 pylint: disable=wrong-import-position
 APPS = ROOT / "tests/system/apps"
 
 CTRL_C = "\x03"
@@ -430,6 +433,12 @@ class General(TestCase):
             "-v /a cli.wasm": "must be <source>:<destination>",
             "-v /a:b cli.wasm": "destination must be absolute path",
             "-v /a:/ cli.wasm": "destination must not be '/'",
+            "-D": "Invalid option",
+            "-D /a cli.wasm": "must be PATH=DRIVER[,OPTION[=VALUE]]...",
+            "-D a=null cli.wasm": "path must be absolute",
+            "-D /a=nothing cli.wasm": "Failed to create container",
+            "-D /a=null,nothing=1 cli.wasm": "Failed to create container",
+            "-D /a=null -D /a=null cli.wasm": "Failed to create container",
         }
         for command in ("create", "run"):
             for options, message in cases.items():
@@ -1294,6 +1303,96 @@ class SharedMemory(TestCase):
             [(values[0] + i) % 256 for i in range(3)], values)
         # Without the capability, there is no memory at this address
         self.assertEqual("134\n", self.run_and_wait("shared_heap.wasm")[1])
+
+
+class Devices(TestCase):
+    """Virtual files, which are served by drivers"""
+
+    def test_null(self):
+        options = "-D /dev/null=null -D /empty=null"
+        self.assertEqual("end\n", self.ok(f"ocre run --rm {options} cli.wasm "
+                                          "write /dev/null hello read /dev/null read /empty out end"))
+        # Only the containers that have it
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            "cli.wasm read /dev/null"))
+
+    def test_errors(self):
+        # The messages are the ones of docs/vfs/Mounting.md
+        one = target.make_directory(first, "one")
+        for device, message in (
+                ("/a", "must be PATH=DRIVER[,OPTION[=VALUE]]..."),
+                ("/a=", "must be PATH=DRIVER[,OPTION[=VALUE]]..."),
+                ("/a=,ro", "must be PATH=DRIVER[,OPTION[=VALUE]]..."),
+                ("a=null", "path must be absolute")):
+            with self.subTest(device):
+                self.fails(f"ocre create -D {device} cli.wasm",
+                           f"Invalid device format: '{device}': {message}")
+        for options, message in (
+                ("-D /a=missing", "There is no driver 'missing'"),
+                ("-D /a=null,x",
+                 "The driver 'null' does not have the option 'x'"),
+                ("-D /a=null -D /a=null", "There are two devices in '/a'"),
+                (f"-v {one}:/a -D /a=null",
+                 "Something else is mounted on '/a'"),
+                ("-D /=null", "Only a directory can be mounted on '/'")):
+            with self.subTest(options):
+                output, success = first.run(f"ocre create {options} cli.wasm")
+                self.assertFalse(success, output)
+                self.assertIn("Failed to create container", output)
+                # The others have them in their log
+                if target.mode == "daemonless":
+                    self.assertIn(message, output)
+
+    def test_saved(self):
+        # The devices are still there each time that it is started
+        self.ok("ocre create -n c -D /dev/null=null -k filesystem cli.wasm "
+                "write /dev/null nothing read /dev/null write /a.txt hello read /a.txt")
+        for _ in range(3):
+            self.assertEqual("hello\nc\n", self.ok("ocre start c"))
+
+
+class Documentation(TestCase):
+    """The examples of the virtual files, as they are in docs/vfs"""
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists("/opt/wasi-sdk") and "CI" not in os.environ:
+            self.skipTest("This needs the WASI SDK")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.examples = examples.Examples()
+        self.examples.build(directory.name)
+        self.programs = {path.name: path.read_bytes()
+                         for path in pathlib.Path(directory.name).glob("*.wasm")}
+        images.update(self.programs)
+        self.addCleanup(self.remove_programs)
+
+    def remove_programs(self):
+        for name in self.programs:
+            del images[name]
+
+    def run_example(self, example):
+        names = {word for command in example.commands for word in command.split()
+                 if word in self.programs}
+        for name in names:
+            self.ok(f"ocre pull {server.url(name)}", timeout=60)
+        # The exit code of the last one can be the one of a program that shows an error
+        for command in example.commands[:-1]:
+            self.ok(command)
+        output, _ = first.run(example.commands[-1])
+        self.assertEqual(example.output, output)
+        for name in names:
+            self.ok(f"ocre image rm {name}")
+
+    @needs("has_network")
+    def test_examples(self):
+        count = 0
+        for example in self.examples.runs:
+            if set(target.examples) & set(example.targets):
+                count += 1
+                with self.subTest(example.commands[-1], page=example.page):
+                    self.run_example(example)
+        self.assertGreater(count, 0)
 
 
 class Restart(TestCase):

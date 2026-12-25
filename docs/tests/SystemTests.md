@@ -78,14 +78,28 @@ The individual test binaries:
 - `test_context`
 - `test_container`
 - `test_input_output`
+- `test_vfs`
+- `test_docs`
 
 Follow a similar pattern. `test_lib` is testing the general library initialization functions.
 `test_ocre` initializes the Ocre library, and tests the functionality of management of contexts.
 `test_context` instantiates a context and tests its functionality, creating and managing the lifetime of the containers.
 `test_container` tests the specific functionality of a specific container.
 `test_input_output` tests the redirection of the standard streams of the containers.
+`test_vfs` tests the [virtual files](../vfs/README.md), also with [random calls](#random-calls).
+`test_docs` runs the [examples of the documentation](#examples-of-the-documentation).
 
 Please, refer to their source code for more details.
+
+### Random calls
+
+In `test_vfs`, a container calls the functions for files with random arguments. After each run, the test checks that the host still works, and that nothing outside of the container has changed. The numbers come from a seed, which is in the output, so the same run can be repeated. To look for errors for longer, use other seeds, and also a [sanitizer](README.md#sanitizers):
+
+```sh
+OCRE_TEST_RANDOM_SEED=1000 OCRE_TEST_RANDOM_RUNS=500 ../test_vfs
+```
+
+With threads, a run is not exactly the same each time.
 
 ### Daemon and client
 
@@ -213,7 +227,7 @@ To build the Zephyr system tests for the `native_sim_64` board:
 west build -p always -b native_sim/native/64 tests/system/zephyr/context
 ```
 
-Replace `context` with `container`, `input_output`, `lib`, `ocre` or `shell` to build different tests:
+Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell` or `vfs` to build different tests:
 
 - `tests/system/zephyr/lib` - Tests the general library initialization functions
 - `tests/system/zephyr/ocre` - Tests the Ocre library and management of contexts
@@ -221,6 +235,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre` or `shell` to 
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 - `tests/system/zephyr/shell` - Tests the `ocre` command of the firmware, with several shells at the same time
+- `tests/system/zephyr/vfs` - Tests the [virtual files](../vfs/README.md)
 
 To run the test:
 
@@ -248,7 +263,7 @@ west build -t run
 The flash is simulated in RAM, and it is lost when QEMU exits. To exit from QEMU, press `Ctrl-a` and then `x`.
 
 Zephyr does not exit when the tests finish. To stop automatically, in QEMU or in `native_sim`, use this instead of
-`west build -t run`. It fails if a test fails, or if the tests do not finish in 60 seconds:
+`west build -t run`. It fails if a test fails, or if the tests do not finish in 180 seconds:
 
 ```sh
 tests/system/zephyr/run.py
@@ -267,6 +282,22 @@ program and the images, and read the result on the serial port.
 
 Each test is a separate program. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
 
+## Examples of the documentation
+
+The programs and commands in `docs/vfs` are tests. `tests/system/docs/examples.py` reads the pages, and a comment before each block says what it is. The comments are described in this file. A program or an `ocre run` without a comment is an error, so a new example cannot be forgotten.
+
+| Examples | Tested by |
+|----------|-----------|
+| Commands with `ocre run`, and their output | The class `Documentation` of the [end-to-end tests](#end-to-end-tests) |
+| Applications that use the Ocre Library | `test_docs`, on Linux |
+| The driver of [Writing a driver](../vfs/WritingDrivers.md) | `vfs.c`, on Linux and Zephyr |
+
+They need the WASI SDK. To run only the commands:
+
+```sh
+python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Documentation
+```
+
 ## Programs for the containers
 
 Most tests use the containers from `ocre-sdk`. When these are not enough, there are small programs in `tests/system/apps`. Each `NAME.c` has a `NAME_wasm.h` with the program in the array `NAME_wasm`. The tests include it, so the same test also works on a board.
@@ -278,5 +309,7 @@ make test-apps
 ```
 
 To add a program, write its source, and add its name to the list in `tests/system/apps/apps.cmake`.
+
+The programs that use the C library, such as `vfs.c`, are too large for this. They are in `libc_apps.cmake`, and are built together with the tests.
 
 The CI does the same, and fails if this changes a header. Another version of the WASI SDK can build something different, so use the one of the [devcontainer](../Devcontainers.md).

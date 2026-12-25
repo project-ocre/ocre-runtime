@@ -1,0 +1,732 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Container used by vfs.c of the system tests. It only uses the C library, like any program would.
+ *
+ * The first argument is the name of the test. The exit code is 0 on success. Otherwise, the standard error has the line
+ * of the check that failed.
+ */
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <wasi/api.h>
+
+#define CHECK(condition)                                                                                               \
+	do {                                                                                                           \
+		if (!(condition)) {                                                                                    \
+			fprintf(stderr, "line %d: %s (errno %d)\n", __LINE__, #condition, errno);                      \
+			return 1;                                                                                      \
+		}                                                                                                      \
+	} while (0)
+
+#define FAILS(call, error) (errno = 0, (call) < 0 && errno == (error))
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+
+	return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+/* How many times name is in the directory. type is the one of the entry. */
+
+static int count_entries(const char *path, const char *name, int *type)
+{
+	DIR *dir = opendir(path);
+	struct dirent *entry;
+	int count = 0;
+
+	if (!dir) {
+		return -1;
+	}
+
+	while ((entry = readdir(dir))) {
+		if (!strcmp(entry->d_name, name)) {
+			count++;
+			*type = entry->d_type;
+		}
+	}
+
+	closedir(dir);
+
+	return count;
+}
+
+/* /dev/null=null and /dev/sub/null=null */
+
+static int test_list(void)
+{
+	struct stat st;
+	int type = -1;
+
+	CHECK(count_entries("/", "dev", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/dev", "null", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries("/dev", "sub", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/dev/sub", "null", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries("/dev/sub", "sub", &type) == 0);
+	CHECK(count_entries("/dev/null", "x", &type) < 0 && errno == ENOTDIR);
+	CHECK(count_entries("/missing", "x", &type) < 0 && errno == ENOENT);
+
+	CHECK(!stat("/dev", &st) && S_ISDIR(st.st_mode));
+	CHECK(!stat("/dev/null", &st) && S_ISCHR(st.st_mode));
+	CHECK(!stat("/dev/sub/../null", &st) && S_ISCHR(st.st_mode));
+	CHECK(FAILS(stat("/dev/missing", &st), ENOENT));
+	CHECK(FAILS(stat("/dev/null/x", &st), ENOTDIR));
+
+	/* Relative to a directory that is open */
+
+	int dir = open("/dev", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+	CHECK(!fstat(dir, &st) && S_ISDIR(st.st_mode));
+	int fd = openat(dir, "sub/null", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(!close(fd));
+	CHECK(FAILS(openat(dir, "missing", O_RDONLY), ENOENT));
+	CHECK(!close(dir));
+
+	/* These cannot be changed */
+
+	CHECK(FAILS(unlink("/dev/null"), EBUSY));
+	CHECK(FAILS(rmdir("/dev"), EBUSY));
+	CHECK(FAILS(rename("/dev", "/other"), EBUSY));
+	CHECK(FAILS(mkdir("/dev", 0777), EEXIST));
+	CHECK(FAILS(open("/dev/null", O_WRONLY | O_CREAT | O_EXCL, 0666), EEXIST));
+	CHECK(FAILS(open("/dev/null", O_RDONLY | O_DIRECTORY), ENOTDIR));
+
+	return 0;
+}
+
+static int test_null(void)
+{
+	char buffer[16];
+	struct stat st;
+
+	int fd = open("/dev/null", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(write(fd, "hello", 5) == 5);
+	CHECK(FAILS(lseek(fd, 0, SEEK_SET), ESPIPE));
+	CHECK(!isatty(fd));
+	CHECK(!fstat(fd, &st) && S_ISCHR(st.st_mode));
+	CHECK(!close(fd));
+	CHECK(FAILS(close(fd), EBADF));
+	CHECK(FAILS(write(fd, "x", 1), EBADF));
+
+	fd = open("/dev/null", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(FAILS(write(fd, "x", 1), EBADF));
+	CHECK(!close(fd));
+
+	/* With the buffers of the C library */
+
+	FILE *file = fopen("/dev/null", "w");
+	CHECK(file);
+	CHECK(fprintf(file, "%s %d\n", "hello", 1) == 8);
+	CHECK(!fclose(file));
+
+	file = fopen("/dev/null", "r");
+	CHECK(file);
+	CHECK(fgetc(file) == EOF && feof(file));
+	CHECK(!fclose(file));
+
+	/* All the files are different, and they can be opened many times */
+
+	for (int i = 0; i < 2000; i++) {
+		fd = open("/dev/null", O_RDWR);
+		CHECK(fd >= 0);
+		CHECK(!close(fd));
+	}
+
+	return 0;
+}
+
+/* What the documentation says about every file that is not a regular one (docs/vfs/Mounting.md) */
+
+static int check_every_device(const char *path, mode_t type)
+{
+	const struct timespec times[2] = {{.tv_sec = 1}, {.tv_sec = 1}};
+	char buffer[4];
+	char below[64];
+	struct stat st;
+
+	snprintf(below, sizeof(below), "%s/x", path);
+	CHECK(!stat(path, &st) && (st.st_mode & S_IFMT) == type && !st.st_size);
+	CHECK(!st.st_mtim.tv_sec && !st.st_atim.tv_sec && !st.st_ctim.tv_sec);
+	CHECK(FAILS(open(below, O_RDONLY), ENOTDIR));
+	CHECK(FAILS(open(path, O_RDONLY | O_DIRECTORY), ENOTDIR));
+	CHECK(FAILS(open(path, O_RDWR | O_CREAT | O_EXCL, 0666), EEXIST));
+
+	CHECK(FAILS(unlink(path), EBUSY));
+	CHECK(FAILS(rename(path, "/other"), EBUSY));
+	CHECK(FAILS(mkdir(path, 0777), EEXIST));
+	CHECK(FAILS(symlink("x", path), EEXIST));
+	CHECK(FAILS(link(path, "/other"), EXDEV));
+	CHECK(FAILS(readlink(path, buffer, sizeof(buffer)), EINVAL));
+	CHECK(FAILS(utimensat(AT_FDCWD, path, times, 0), EPERM));
+
+	/* These two flags do nothing */
+
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+	CHECK(fd >= 0);
+	CHECK(!fstat(fd, &st) && (st.st_mode & S_IFMT) == type && !st.st_size);
+	CHECK(!isatty(fd));
+	CHECK(read(fd, buffer, 0) == 0);
+	CHECK(write(fd, buffer, 0) == 0);
+	CHECK(FAILS(lseek(fd, 0, SEEK_CUR), ESPIPE));
+	CHECK(FAILS(lseek(fd, 0, SEEK_END), ESPIPE));
+	CHECK(FAILS(pread(fd, buffer, 1, 0), ESPIPE));
+	CHECK(FAILS(pwrite(fd, buffer, 1, 0), ESPIPE));
+	CHECK(FAILS(ftruncate(fd, 0), EINVAL));
+	CHECK(FAILS(futimens(fd, times), EPERM));
+	CHECK(posix_fallocate(fd, 0, 1) == ENOTSUP);
+	CHECK(!fsync(fd) && !fdatasync(fd));
+
+	CHECK(!(fcntl(fd, F_GETFL) & (O_NONBLOCK | O_APPEND)));
+	CHECK(!fcntl(fd, F_SETFL, O_NONBLOCK | O_APPEND));
+	CHECK((fcntl(fd, F_GETFL) & (O_NONBLOCK | O_APPEND)) == (O_NONBLOCK | O_APPEND));
+	CHECK(!fcntl(fd, F_SETFL, 0));
+	CHECK(!close(fd));
+
+	return 0;
+}
+
+/* /dev/null=null. The container does not have other files. */
+
+static int test_every_device(void)
+{
+	char buffer[4] = "";
+	struct pollfd pfd = {.events = POLLIN | POLLOUT};
+
+	CHECK(!check_every_device("/dev/null", S_IFCHR));
+
+	/* The directories that lead to them */
+
+	CHECK(FAILS(open("/dev/new", O_WRONLY | O_CREAT, 0666), EROFS));
+	CHECK(FAILS(mkdir("/dev/new", 0777), EROFS));
+	CHECK(FAILS(unlink("/dev/new"), EROFS));
+	CHECK(FAILS(open("/dev", O_RDONLY | O_CREAT, 0666), EISDIR));
+	CHECK(FAILS(symlink("x", "/dev"), EEXIST));
+
+	/* The functions for sockets */
+
+	int fd = open("/dev/null", O_RDWR | O_NONBLOCK);
+	CHECK(fd >= 0);
+	CHECK(FAILS(send(fd, "x", 1, 0), ENOTSOCK));
+	CHECK(FAILS(recv(fd, buffer, 1, 0), ENOTSOCK));
+	CHECK(FAILS(shutdown(fd, SHUT_RDWR), ENOTSOCK));
+	CHECK(FAILS(accept(fd, NULL, NULL), ENOTSOCK));
+	pfd.fd = fd;
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
+
+	return 0;
+}
+
+static volatile sig_atomic_t stopped;
+
+static void handle_stop(int number)
+{
+	(void)number;
+	stopped = 1;
+}
+
+/* Waits forever in one function. The test kills the container, or stops it. Then the handler runs, and the function
+ * fails with EINTR.
+ *
+ * /test=test, where "never" is never ready. */
+
+static int test_wait(const char *operation, bool stop)
+{
+	static const struct {
+		const char *operation, *path;
+		int flags;
+	} files[] = {
+		/* clang-format off */
+		{"read", "/test/never", O_RDWR},
+		{"write", "/test/never", O_RDWR},
+		{"accept", "/test/never", O_RDWR},
+		{"poll", "/test/never", O_RDWR},
+		{"poll-mixed", "/test/never", O_RDWR},
+		/* clang-format on */
+	};
+	char buffer[16];
+	ssize_t rc = -1;
+	int fd = -1;
+
+	if (stop) {
+		CHECK(signal(SIGTERM, handle_stop) != SIG_ERR);
+	}
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		if (!strcmp(files[i].operation, operation)) {
+			fd = open(files[i].path, files[i].flags);
+			CHECK(fd >= 0);
+		}
+	}
+
+	struct pollfd pfds[] = {{.fd = fd, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
+
+	CHECK(write(1, "ready", 5) == 5);
+	errno = 0;
+
+	if (!strcmp(operation, "open")) {
+		rc = open("/test/never-open", O_RDWR);
+	} else if (!strcmp(operation, "accept")) {
+		rc = accept(fd, NULL, NULL);
+	} else if (!strcmp(operation, "write")) {
+		rc = write(fd, "x", 1);
+	} else if (!strncmp(operation, "poll", 4)) {
+		rc = poll(pfds, strstr(operation, "mixed") ? 2 : 1, -1);
+	} else {
+		rc = read(fd, buffer, sizeof(buffer));
+	}
+
+	CHECK(stop && rc < 0 && errno == EINTR && stopped);
+
+	return 0;
+}
+
+/* The directory of the second argument is mounted from the host, with the files "hidden" and "visible", that contain
+ * "host". There is a null driver on "hidden", and another one on "added". */
+
+static int test_priority(const char *directory)
+{
+	char path[256];
+	char buffer[16] = "";
+	int type;
+
+	snprintf(path, sizeof(path), "%s/visible", directory);
+	int fd = open(path, O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "host", 4));
+	CHECK(!close(fd));
+
+	snprintf(path, sizeof(path), "%s/hidden", directory);
+	fd = open(path, O_RDWR | O_TRUNC);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(write(fd, "container", 9) == 9);
+	CHECK(!close(fd));
+	CHECK(FAILS(unlink(path), EBUSY));
+
+	CHECK(count_entries(directory, "visible", &type) == 1 && type == DT_REG);
+	CHECK(count_entries(directory, "hidden", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries(directory, "added", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries(directory, ".", &type) <= 1); /* Zephyr does not have it */
+
+	/* Many entries, so that they do not fit in one call */
+
+	for (int i = 0; i < 60; i++) {
+		snprintf(path, sizeof(path), "%s/file-with-a-longer-name-%d", directory, i);
+		fd = open(path, O_WRONLY | O_CREAT, 0666);
+		CHECK(fd >= 0);
+		CHECK(!close(fd));
+	}
+
+	for (int i = 0; i < 60; i += 19) {
+		snprintf(path, sizeof(path), "file-with-a-longer-name-%d", i);
+		CHECK(count_entries(directory, path, &type) == 1);
+	}
+
+	CHECK(count_entries(directory, "hidden", &type) == 1);
+
+	for (int i = 0; i < 60; i++) {
+		snprintf(path, sizeof(path), "%s/file-with-a-longer-name-%d", directory, i);
+		CHECK(!unlink(path));
+	}
+
+	/* Through a directory that is open */
+
+	int dir = open(directory, O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+	fd = openat(dir, "hidden", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(!close(fd));
+	CHECK(!close(dir));
+
+	return 0;
+}
+
+/* With the filesystem capability, the own files continue to work */
+
+static int test_filesystem(void)
+{
+	char buffer[16] = "";
+	int type;
+
+	int fd = open("/own.txt", O_RDWR | O_CREAT | O_TRUNC, 0666);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "own", 3) == 3);
+	CHECK(lseek(fd, 0, SEEK_SET) == 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 3 && !strcmp(buffer, "own"));
+	CHECK(!close(fd));
+
+	CHECK(count_entries("/", "own.txt", &type) == 1 && type == DT_REG);
+	CHECK(!unlink("/own.txt"));
+
+	return test_list();
+}
+
+/* What was written to stdout before is seen by the test, and the rest not */
+
+static int test_freopen(void)
+{
+	printf("before");
+	fflush(stdout);
+	CHECK(freopen("/dev/null", "w", stdout));
+	CHECK(fileno(stdout) == 1);
+	printf("after");
+	CHECK(!fflush(stdout));
+	CHECK(FAILS(lseek(1, 0, SEEK_CUR), ESPIPE));
+	CHECK(!fclose(stdout));
+
+	return 0;
+}
+
+static int test_limit(void)
+{
+	int fds[1024];
+	int count = 0;
+
+	while (count < 1024 && (fds[count] = open("/dev/null", O_RDONLY)) >= 0) {
+		count++;
+	}
+
+	CHECK(errno == EMFILE);
+	CHECK(count >= 8 && count < 1024);
+
+	while (count) {
+		CHECK(!close(fds[--count]));
+	}
+
+	int fd = open("/dev/null", O_RDONLY);
+	CHECK(fd >= 0);
+
+	return 0;
+}
+
+/* /test=test: the driver is in the test. See there what it does. */
+
+static int test_driver(void)
+{
+	char buffer[64] = "";
+	struct stat st;
+	int type;
+
+	/* It is a directory */
+
+	CHECK(!stat("/test", &st) && S_ISDIR(st.st_mode));
+	CHECK(!stat("/test/file", &st) && S_ISREG(st.st_mode) && st.st_size == 10);
+	CHECK(FAILS(stat("/test/missing", &st), ENOENT));
+	CHECK(count_entries("/test", "file", &type) == 1 && type == DT_REG);
+	CHECK(count_entries("/test", "messages", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries("/test", ".", &type) == 1);
+	CHECK(FAILS(open("/test", O_WRONLY), EISDIR));
+
+	/* A file with a position */
+
+	int fd = open("/test/file", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, 4) == 4 && !memcmp(buffer, "0123", 4));
+	CHECK(read(fd, buffer, 64) == 6 && !memcmp(buffer, "456789", 6));
+	CHECK(read(fd, buffer, 64) == 0);
+	CHECK(lseek(fd, -2, SEEK_END) == 8);
+	CHECK(read(fd, buffer, 1) == 1 && buffer[0] == '8');
+	CHECK(lseek(fd, 0, SEEK_CUR) == 9);
+	CHECK(FAILS(lseek(fd, -100, SEEK_CUR), EINVAL));
+	CHECK(pread(fd, buffer, 2, 3) == 2 && !memcmp(buffer, "34", 2));
+	CHECK(pwrite(fd, "ab", 2, 0) == 2);
+	CHECK(lseek(fd, 0, SEEK_CUR) == 9);
+	CHECK(pread(fd, buffer, 3, 0) == 3 && !memcmp(buffer, "ab2", 3));
+	CHECK(pwrite(fd, "01", 2, 0) == 2);
+	CHECK(!close(fd));
+
+	/* Each read is a message, also when the C library uses two buffers. A message that does not fit is not lost. */
+
+	fd = open("/test/messages", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 3 && !memcmp(buffer, "one", 3));
+	CHECK(FAILS(read(fd, buffer, 2), EMSGSIZE));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "three", 5));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(!close(fd));
+
+	/* Opening takes time, and another thread of the driver tells when it finishes */
+
+	long long start = now_ms();
+	fd = open("/test/slow", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(now_ms() - start >= 99 && now_ms() - start < 900);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "done", 4));
+	CHECK(!close(fd));
+
+	fd = open("/test/slow", O_RDONLY | O_NONBLOCK);
+	CHECK(fd >= 0);
+	CHECK(FAILS(read(fd, buffer, sizeof(buffer)), EAGAIN));
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+	CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == POLLIN);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 4);
+	CHECK(!close(fd));
+
+	CHECK(FAILS(open("/test/slow-error", O_RDONLY), ECONNREFUSED));
+
+	/* A server */
+
+	fd = open("/test/server", O_RDWR);
+	CHECK(fd >= 0);
+	int client = accept(fd, NULL, NULL);
+	CHECK(client >= 0);
+	CHECK(send(client, "ping", 4, 0) == 4);
+	CHECK(recv(client, buffer, sizeof(buffer), 0) == 4 && !memcmp(buffer, "ping", 4));
+	CHECK(!shutdown(client, SHUT_WR));
+	CHECK(!close(client));
+	CHECK(!close(fd));
+
+	/* Files left open are closed by Ocre */
+
+	CHECK(open("/test/messages", O_RDONLY) >= 0);
+
+	return 0;
+}
+
+/* /test=test. The driver wakes up poll() also when it is waiting for a file of the host. If not, it takes one second.
+ */
+
+static int test_driver_poll_mixed(void)
+{
+	for (int i = 0; i < 3; i++) {
+		int fd = open("/test/slow", O_RDONLY | O_NONBLOCK);
+		CHECK(fd >= 0);
+		struct pollfd pfds[] = {{.fd = 0, .events = POLLIN}, {.fd = fd, .events = POLLIN}};
+		long long start = now_ms();
+		CHECK(poll(pfds, 2, 5000) == 1 && pfds[1].revents == POLLIN);
+		CHECK(now_ms() - start < 700);
+		CHECK(!close(fd));
+	}
+
+	return 0;
+}
+
+/* Everything is opened, and nothing is closed. /dev/null, /test and /data */
+
+static int test_open_all(void)
+{
+	static const char *const paths[] = {"/dev/null", "/test/file", "/data/data"};
+
+	for (int i = 0; i < 2; i++) {
+		for (size_t j = 0; j < sizeof(paths) / sizeof(paths[0]); j++) {
+			CHECK(open(paths[j], O_RDWR) >= 0);
+		}
+	}
+
+	CHECK(open("/dev", O_RDONLY | O_DIRECTORY) >= 0);
+
+	int dir = open("/data", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0 && openat(dir, "sub/inner", O_RDONLY) >= 0);
+
+	return 0;
+}
+
+/* Each operation of test_no_memory(). They return if it worked, and leave everything as it was. */
+
+static bool try_open(void)
+{
+	int fd = open("/dev/null", O_RDWR);
+
+	return fd >= 0 && !close(fd);
+}
+
+static bool try_open_directory(void)
+{
+	int fd = open("/data/sub", O_RDONLY | O_DIRECTORY);
+
+	return fd >= 0 && !close(fd);
+}
+
+static bool try_open_virtual_directory(void)
+{
+	int fd = open("/dev", O_RDONLY | O_DIRECTORY);
+
+	return fd >= 0 && !close(fd);
+}
+
+static bool try_stat(void)
+{
+	struct stat st;
+
+	return !stat("/data/data", &st) && !stat("/dev/null", &st);
+}
+
+static bool try_list(void)
+{
+	static char entries[2048];
+	__wasi_size_t used;
+	int fd = open("/data", O_RDONLY | O_DIRECTORY);
+
+	if (fd < 0) {
+		return false;
+	}
+
+	__wasi_errno_t error = __wasi_fd_readdir(fd, (uint8_t *)entries, sizeof(entries), 0, &used);
+
+	close(fd);
+	errno = error;
+
+	return !error;
+}
+
+static bool try_change(void)
+{
+	return !mkdir("/data/new", 0777) && !rename("/data/new", "/data/newer") && !rmdir("/data/newer");
+}
+
+static bool try_vectors(void)
+{
+	struct iovec vectors[] = {{"ab", 2}, {"cd", 2}};
+	int fd = open("/dev/null", O_RDWR);
+
+	if (fd < 0) {
+		return false;
+	}
+
+	ssize_t size = writev(fd, vectors, 2);
+
+	close(fd);
+
+	return size == 4;
+}
+
+static bool try_poll(void)
+{
+	int fd = open("/dev/null", O_RDWR);
+	struct pollfd pfds[] = {{.fd = fd, .events = POLLIN}, {.fd = 1, .events = POLLOUT}};
+
+	if (fd < 0) {
+		return false;
+	}
+
+	int count = poll(pfds, 2, -1);
+
+	close(fd);
+
+	return count > 0;
+}
+
+static bool try_accept(void)
+{
+	int fd = open("/test/server", O_RDWR);
+	int client = fd < 0 ? -1 : accept(fd, NULL, NULL);
+
+	if (client >= 0) {
+		close(client);
+	}
+
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	return client >= 0;
+}
+
+/* /test=test, /dev/null=null, /data: a directory of the host with "data", "sub/inner" and a null driver on "null".
+ *
+ * After writing a number to /test/fail, this allocation of memory in the host fails. A read tells if it happened. Then
+ * the function fails too, or the runtime engine aborts the container. The exit code is NO_FAILURE if there are not so
+ * many allocations, and NO_OPERATION if there is no operation with this number. */
+
+#define NO_FAILURE   50
+#define NO_OPERATION 51
+
+static int test_no_memory(const char *operation, const char *number)
+{
+	static bool (*const operations[])(void) = {
+		try_open, try_open_directory, try_open_virtual_directory, try_stat, try_list, try_change, try_vectors,
+		try_poll, try_accept,
+	};
+	size_t index = atoi(operation);
+	char failed[2] = "";
+
+	if (index >= sizeof(operations) / sizeof(operations[0])) {
+		return NO_OPERATION;
+	}
+
+	int control = open("/test/fail", O_RDWR);
+
+	/* What is only allocated the first time does not count */
+
+	CHECK(control >= 0 && operations[index]());
+	CHECK(write(control, number, strlen(number)) == (ssize_t)strlen(number));
+	errno = 0;
+
+	bool worked = operations[index]();
+	int error = errno;
+
+	CHECK(read(control, failed, 1) == 1);
+	CHECK(worked || (failed[0] == '1' && error == ENOMEM));
+
+	/* And everything still works */
+
+	rmdir("/data/new");
+	rmdir("/data/newer");
+	CHECK(operations[index]());
+
+	return failed[0] == '1' ? 0 : NO_FAILURE;
+}
+
+int main(int argc, char **argv)
+{
+	static const struct {
+		const char *name;
+		int (*function)(void);
+	} tests[] = {
+		{"list", test_list},
+		{"null", test_null},
+		{"every_device", test_every_device},
+		{"filesystem", test_filesystem},
+		{"freopen", test_freopen},
+		{"limit", test_limit},
+		{"driver", test_driver},
+		{"driver_poll_mixed", test_driver_poll_mixed},
+		{"open_all", test_open_all},
+	};
+
+	if (argc == 3 && !strcmp(argv[1], "priority")) {
+		return test_priority(argv[2]);
+	}
+
+	if (argc == 4 && !strcmp(argv[1], "no_memory")) {
+		return test_no_memory(argv[2], argv[3]);
+	}
+
+	if (argc >= 3 && !strcmp(argv[1], "wait")) {
+		return test_wait(argv[2], argc > 3);
+	}
+
+	for (size_t i = 0; argc == 2 && i < sizeof(tests) / sizeof(tests[0]); i++) {
+		if (!strcmp(tests[i].name, argv[1])) {
+			return tests[i].function();
+		}
+	}
+
+	return 1;
+}

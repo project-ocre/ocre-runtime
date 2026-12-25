@@ -53,4 +53,17 @@ int ocre_is_valid_name(const char *id);
  */
 const char *ocre_check_mount(const char *mount);
 
+/**
+ * @brief Check if a device has the right form
+ * @memberof ocre_context
+ *
+ * The form is "PATH=DRIVER[,OPTION[=VALUE]]...", where the path is absolute. This does not check if the driver exists
+ * or accepts the options, because only the program that runs the containers knows that.
+ *
+ * @param device The device to check. Must not be NULL.
+ *
+ * @return NULL if it is valid, or a constant string that says what is wrong
+ */
+const char *ocre_check_device(const char *device);
+
 #endif /* OCRE_COMMON_H */

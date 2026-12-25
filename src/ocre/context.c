@@ -489,6 +489,7 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 		.envp = (const char **)config->envp,
 		.capabilities = (const char **)config->capabilities,
 		.mounts = (const char **)config->mounts,
+		.devices = (const char **)config->devices,
 	};
 
 	if (!container_id) {

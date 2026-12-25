@@ -115,6 +115,7 @@ struct ocre_ipc_request {
 	char **envp;
 	char **capabilities;
 	char **mounts;
+	char **devices;
 
 	/* OCRE_IPC_GET_CONTAINERS */
 	int32_t max_size;

@@ -29,6 +29,7 @@ add_subdirectory(src/uthash)
 add_subdirectory(src/common)
 add_subdirectory(src/ocre)
 add_subdirectory(src/runtime)
+add_subdirectory(src/vfs)
 
 # runtime
 include (cmake/wamr.cmake)

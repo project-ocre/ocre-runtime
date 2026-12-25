@@ -200,6 +200,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		.envp = request->envp,
 		.capabilities = request->capabilities,
 		.mounts = request->mounts,
+		.devices = request->devices,
 	};
 
 	response->error = OCRE_IPC_ERROR_FAILED;

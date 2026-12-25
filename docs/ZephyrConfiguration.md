@@ -44,6 +44,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
+| `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md#zephyr). Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
 | `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images over HTTP. Link the application to `OcrePull` | None |
@@ -133,9 +134,9 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 
 | Sample | Flash | RAM |
 |--------|-------|-----|
-| `mini` | 275116 | 89904 |
-| `demo` | 313340 | 94976 |
-| `firmware` | 602192 | 144068 |
+| `mini` | 281352 | 73220 |
+| `demo` | 319980 | 78316 |
+| `firmware` | 650040 | 134360 |
 
 The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
@@ -160,8 +161,8 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | Option | Default | Needed |
 |--------|---------|--------|
 | `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application |
-| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container |
-| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container. Also 3 for each container with virtual files |
+| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 1 for each container with virtual files |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses one |
 | `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one |
@@ -217,6 +218,7 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `Failed to initialize stop conditional variable: rc=12` | Increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `Failed to create thread: rc=11` | Increase `CONFIG_POSIX_THREAD_THREADS_MAX` |
 | `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
+| `Failed to initialize the virtual files: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |

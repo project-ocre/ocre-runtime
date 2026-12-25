@@ -74,6 +74,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	record_strings("capabilities", arguments ? arguments->capabilities : NULL);
 	record_strings("mounts", arguments ? arguments->mounts : NULL);
 
+	if (arguments && arguments->devices && arguments->devices[0]) {
+		record_strings("devices", arguments->devices);
+	}
+
 	if (arguments && arguments->restart) {
 		record(" restart=%s", arguments->restart);
 	}

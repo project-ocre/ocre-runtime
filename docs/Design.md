@@ -13,6 +13,7 @@ This page is for developers who use the Ocre Library, or change it. It describes
 |-----------|-----------|-------------|
 | **Ocre Core** | `src/ocre` | The library itself: contexts, containers, images, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
 | **Ocre Runtime** | `src/runtime` | The interface of the [runtime engines](CustomRuntime.md), and the built-in one, `wamr/wasip1`. It uses [WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) to run WebAssembly with WASI preview 1 |
+| **Ocre VFS** | `src/vfs` | The [virtual files](vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
 | **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md) |
 | **Ocre Common** | `src/common` | The [version](Versioning.md), and what all the others use |
 | **Ocre Shell** | `src/shell` | The [`ocre` command line](OcreCli.md), for all the programs |
@@ -26,7 +27,8 @@ flowchart TB
     core --> interface[Interface of the runtime engines]
     builtin[wamr/wasip1] -. implements .-> interface
     custom[Your runtime engine] -. implements .-> interface
-    core & builtin --> platform[Ocre Platform]
+    builtin --> vfs[Ocre VFS]
+    core & builtin & vfs --> platform[Ocre Platform]
 ```
 
 ## Library, contexts and containers
@@ -35,13 +37,17 @@ The library has **contexts**, and each context has **containers**:
 
 - `ocre_initialize()` comes first. It prepares the built-in runtime engine, and the ones that your application adds. `ocre_deinitialize()` is the opposite, and also destroys the contexts that are left.
 - `ocre_create_context()` creates a context. It belongs to a [working directory](StateInformation.md), with the images, the volumes and the files of the containers. Two contexts cannot use the same directory at the same time.
-- `ocre_context_create_container()` creates a container in a context, from an image and its settings: arguments, environment variables, [capabilities](WritingContainers.md#capabilities) and mounts.
+- `ocre_context_create_container()` creates a container in a context, from an image and its settings: arguments, environment variables, [capabilities](WritingContainers.md#capabilities), mounts and [virtual files](vfs/README.md).
 
 When a context is destroyed, its containers are killed and removed. The images and the volumes stay.
 
 Each container runs in a thread of your application. The API can be used from several threads at the same time.
 
 All the functions are in the header files `ocre/library.h`, `ocre/context.h` and `ocre/container.h`, and in the API reference of the [rendered documentation](RenderDocs.md). [Linux application](EmbeddingOcre.md) and [Zephyr application](CustomZephyrApplication.md) show how to use them.
+
+## Virtual files
+
+The built-in runtime engine replaces the functions of WASI for files, in `src/runtime/wamr-wasip1/wasi_vfs.c`. The new ones serve the virtual files with Ocre VFS, and call the original ones for everything else. [How virtual files work](vfs/Internals.md) has the details.
 
 ## Life of a container
 

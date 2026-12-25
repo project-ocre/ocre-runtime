@@ -213,6 +213,38 @@ config OCRE_DOWNLOAD
     help
         Enable ocre_context_pull_image(), which downloads an image over HTTP. The Ocre Shell needs it.
 
+config OCRE_VFS
+    bool "Enable virtual files for containers"
+    default n
+    help
+      Enable files that are served by drivers of Ocre. The containers use
+      them like any other file.
+
+if OCRE_VFS
+
+# Each container with virtual files that is running needs one eventfd. It also has at least one thread.
+
+config ZVFS_EVENTFD_ADD_SIZE_OCRE_VFS
+    int "Number of eventfds used by the virtual files"
+    default POSIX_THREAD_THREADS_MAX
+
+config ZVFS_OPEN_ADD_SIZE_OCRE_VFS
+    int "Number of file descriptors used by the virtual files"
+    default ZVFS_EVENTFD_ADD_SIZE_OCRE_VFS
+
+config OCRE_VFS_MAX_FILES
+    int "Maximum number of open virtual files for each container"
+    default 16
+    range 1 1024
+
+config OCRE_VFS_NULL
+    bool "Driver 'null'"
+    default y
+    help
+      A file which is always empty, and that discards what is written to it.
+
+endif # OCRE_VFS
+
 comment "Control Interface"
 
 config OCRE_SHELL

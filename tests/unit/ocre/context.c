@@ -127,6 +127,7 @@ static void test_create_defaults(void)
 	TEST_ASSERT_FALSE(f->has_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("", f->mounts);
+	TEST_ASSERT_EQUAL_STRING("", f->devices);
 	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
 	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, f->fds[1]);
 	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, f->fds[2]);
@@ -145,11 +146,13 @@ static void test_create_with_everything(void)
 	const char *envp[] = {env, "EMPTY=", NULL};
 	const char *capabilities[] = {"networking", "filesystem", "ocre:api", NULL};
 	const char *mounts[] = {"/dev:/dev", "/tmp:/a/b", NULL};
+	const char *devices[] = {"/dev/null=null", "/a=x,y=z", NULL};
 	const struct ocre_container_args args = {
 		.argv = argv,
 		.envp = envp,
 		.capabilities = capabilities,
 		.mounts = mounts,
+		.devices = devices,
 	};
 
 	struct ocre_container *container =
@@ -172,6 +175,7 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem ocre:api", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("/dev:/dev /tmp:/a/b", f->mounts);
+	TEST_ASSERT_EQUAL_STRING("/dev/null=null /a=x,y=z", f->devices);
 	TEST_ASSERT_EQUAL_STRING("arg 1", f->argv[0]);
 	TEST_ASSERT_EQUAL_STRING("", f->argv[1]);
 	TEST_ASSERT_EQUAL_STRING("--arg3", f->argv[2]);
@@ -274,6 +278,22 @@ static void test_create_rejects_invalid_mounts(void)
 	}
 
 	TEST_ASSERT_FALSE(tmp_exists("volumes"));
+
+	assert_count(0);
+	TEST_ASSERT_EQUAL_INT(0, fake.count);
+}
+
+static void test_create_rejects_invalid_devices(void)
+{
+	static const char *const devices[] = {
+		"", "/", "/dev/x", "/dev/x=", "/dev/x=,a", "dev/x=null", "=null", "/x\\=y"};
+
+	for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+		const char *two[] = {"/dev/null=null", devices[i], NULL};
+		const struct ocre_container_args args = {.devices = two};
+
+		TEST_ASSERT_NULL_MESSAGE(create_with_args("id", &args), devices[i]);
+	}
 
 	assert_count(0);
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
@@ -994,6 +1014,7 @@ int main(void)
 	RUN_TEST(test_create_rejects_invalid_names);
 	RUN_TEST(test_create_rejects_invalid_mounts);
 	RUN_TEST(test_create_rejects_unreadable_mounts);
+	RUN_TEST(test_create_rejects_invalid_devices);
 	RUN_TEST(test_create_with_volumes);
 	RUN_TEST(test_remove_volume);
 	RUN_TEST(test_remove_image);

@@ -1,0 +1,30 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+add_subdirectory(../../../src/vfs OcreVfs)
+
+add_library(OcreTestVfs STATIC
+    mounted.c
+)
+
+target_include_directories(OcreTestVfs PUBLIC
+    .
+)
+
+target_link_libraries(OcreTestVfs PUBLIC
+    OcreVfs
+    OcreTestCommon
+)
+
+ocre_add_unit_test(vfs
+    SOURCES vfs.c
+    LIBRARIES OcreTestVfs OcrePlatform
+    WRAP pthread_mutex_init pthread_cond_init pthread_condattr_init
+)
+
+ocre_add_unit_test(vfs_null
+    SOURCES null.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)

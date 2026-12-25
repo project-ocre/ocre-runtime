@@ -25,6 +25,7 @@
 #define ENVIRONMENT "env"
 #define CAPABILITY  "capability"
 #define MOUNT	    "mount"
+#define DEVICE	    "device"
 
 /* Add a setting to the data. If data is NULL, only count. Returns the new length. */
 static size_t put(char *data, size_t len, const char *name, const char *value)
@@ -65,6 +66,7 @@ static size_t put_all(char *data, const struct ocre_container_config *config)
 	len = put_array(data, len, ENVIRONMENT, config->envp);
 	len = put_array(data, len, CAPABILITY, config->capabilities);
 	len = put_array(data, len, MOUNT, config->mounts);
+	len = put_array(data, len, DEVICE, config->devices);
 
 	return len;
 }
@@ -157,6 +159,8 @@ static int get(struct ocre_container_config *config, const char *setting)
 		return get_array(&config->capabilities, value);
 	} else if (IS(MOUNT)) {
 		return get_array(&config->mounts, value);
+	} else if (IS(DEVICE)) {
+		return get_array(&config->devices, value);
 	}
 
 #undef IS
@@ -195,6 +199,7 @@ void ocre_container_config_clear(struct ocre_container_config *config)
 	ocre_util_string_array_free(config->envp);
 	ocre_util_string_array_free(config->capabilities);
 	ocre_util_string_array_free(config->mounts);
+	ocre_util_string_array_free(config->devices);
 
 	memset(config, 0, sizeof(*config));
 }
