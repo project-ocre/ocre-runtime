@@ -82,7 +82,7 @@ These boards are supported. Others can work too: check [how to add one](docs/Add
 | Board | Name in Zephyr |
 | --- | --- |
 | [Simulator](docs/boards/zephyr/native_sim.md) | `native_sim/native/64`, `native_sim` |
-| [Pimoroni Pico Plus 2](docs/boards/zephyr/pico_plus2.md) | `pico_plus2/rp2350b/m33_0` |
+| [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) | `pico_plus2/rp2350b/m33_0/w` |
 | [ST B-U585I-IOT02A](docs/boards/zephyr/b_u585i_iot02a.md) | `b_u585i_iot02a` |
 
 ## Documentation

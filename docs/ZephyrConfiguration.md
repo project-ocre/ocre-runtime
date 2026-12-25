@@ -146,7 +146,7 @@ With `CONFIG_SHARED_MULTI_HEAP=y`, the images and the memory of the containers a
 
 Something has to add the external RAM to the shared multi heap when the board starts. Some drivers of Zephyr do it, such as `CONFIG_MEMC_STM32_OSPI_PSRAM` for the `b_u585i_iot02a` board. If nobody does it, Ocre cannot start, and the firmware can crash in `ocre_initialize()`. In this case, disable `CONFIG_SHARED_MULTI_HEAP`.
 
-On the boards with an RP2350 and external RAM, Ocre enables this option if Zephyr has the driver. Check the [pico_plus2](boards/zephyr/pico_plus2.md#external-ram) board.
+On the boards with an RP2350 and external RAM, such as the [Pico Plus 2 W](boards/zephyr/pico_plus2.md), Ocre enables this option and the driver. Zephyr 4.5.1 does not have the driver, so it is one of our [changes in Zephyr](BuildSystemZephyr.md#changes-in-zephyr).
 
 ### Stacks
 

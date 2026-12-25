@@ -19,6 +19,12 @@ manifest:
           - hal_st
           - hal_nordic
           - hal_rpi_pico
+          - hal_infineon
           - cmsis_6
+    # Only for the firmware of the Wi-Fi chip of the Pico Plus 2 W
+    - name: cyw43-driver
+      revision: bed438f119cfba03f75957fceb6a5623ef95e6d9 # v2.0.0
+      url: https://github.com/georgerobotics/cyw43-driver
+      path: modules/lib/cyw43-driver
   self:
     path: ocre-runtime
