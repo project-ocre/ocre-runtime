@@ -50,3 +50,11 @@ target_link_libraries(OcreShell
     zephyr_interface
     OcreCore
 )
+
+if(CONFIG_WIFI_ESP32)
+    # Who gets the firmware has to get these too: the license of the libraries, and of the part with source code
+    configure_file(${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/zephyr/blobs/license.txt
+        ${CMAKE_BINARY_DIR}/LICENSE-hal_espressif.txt COPYONLY)
+    configure_file(${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/wpa_supplicant/README
+        ${CMAKE_BINARY_DIR}/LICENSE-wpa_supplicant.txt COPYONLY)
+endif()

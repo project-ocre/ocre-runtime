@@ -58,6 +58,28 @@ config ESP_SPIRAM_HEAP_SIZE
 	default 3145728 if ESP_SPIRAM_SIZE = 4194304
 	default 1572864 if ESP_SPIRAM_SIZE = 2097152
 
+# The internal RAM is small, and the containers need some of it too
+
+choice ESP_WIFI_HEAP
+	default ESP_WIFI_HEAP_SPIRAM if ESP_SPIRAM
+endchoice
+
+config ESP32_WIFI_NET_ALLOC_SPIRAM
+	bool
+	depends on WIFI_ESP32 && ESP_SPIRAM
+	default y
+
+# Xtensa needs more stack than other processors for the same functions. Measured on the ESP32-S3 with the end-to-end test
+# over telnet: 944 bytes for the work queue (the default of Zephyr is 1024), and 1376 for the socket service (1200).
+
+config SYSTEM_WORKQUEUE_STACK_SIZE
+	default 2048 if XTENSA && NET_SOCKETS_SERVICE
+
+config NET_SOCKETS_SERVICE_STACK_SIZE
+	int
+	depends on NET_SOCKETS_SERVICE
+	default 2048 if XTENSA
+
 comment "Storage partition"
 
 config OCRE_STORAGE_PARTITION
