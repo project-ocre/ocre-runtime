@@ -17,7 +17,8 @@
 #include "fake_http.h"
 
 struct fake_answer fake_answer;
-char fake_request[256];
+char fake_request[4096];
+int fake_requests;
 
 void http_parser_url_init(struct http_parser_url *u)
 {
@@ -47,7 +48,7 @@ int http_parser_parse_url(const char *buf, size_t len, int is_connect, struct ht
 	set(u, UF_SCHEMA, 0, host - buf);
 	host += strlen("://");
 
-	size_t host_len = strcspn(host, ":/");
+	size_t host_len = strcspn(host, ":/?");
 	const char *port = host + host_len;
 	size_t port_len = *port == ':' ? strcspn(++port, "/") : 0;
 
@@ -56,20 +57,61 @@ int http_parser_parse_url(const char *buf, size_t len, int is_connect, struct ht
 	set(u, UF_PATH, port + port_len - buf, strlen(port + port_len));
 	u->port = atoi(port);
 
-	return 0;
+	/* As in Zephyr, what is before the first invalid character is there. It checks many more. */
+
+	return strpbrk(buf, " \r\n") != NULL;
+}
+
+/* Each part is the content of the buffer, so a name or a value can be in several of them. Negative if we do not
+ * continue. */
+static int send_headers(struct http_request *req, struct http_response *response, void *user_data)
+{
+	const char *headers = fake_answer.headers ? fake_answer.headers : "";
+	const size_t part = fake_answer.headers_part ? fake_answer.headers_part : strlen(headers);
+	bool in_value = false;
+
+	for (size_t sent = 0; sent < strlen(headers); sent += part) {
+		const char *at = headers + sent;
+		const char *end = at + strnlen(at, part);
+
+		while (at < end) {
+			const size_t len = strcspn(at, in_value ? "\n" : ":");
+			const bool complete = at + len < end;
+			const size_t available = complete ? len : (size_t)(end - at);
+
+			if (available) {
+				(in_value ? req->http_cb->on_header_value
+					  : req->http_cb->on_header_field)(&req->internal.parser, at, available);
+			}
+
+			at += available;
+
+			if (complete) {
+				at++;
+				in_value = !in_value;
+			}
+		}
+
+		if (sent + part < strlen(headers) && req->response(response, HTTP_DATA_MORE, user_data) < 0) {
+			return -ECONNABORTED;
+		}
+	}
+
+	return req->http_cb->on_headers_complete(&req->internal.parser);
 }
 
 /* As in Zephyr: the result of the callback is ignored for the last part, and if there was no answer at all */
-int http_client_req(int sock, struct http_request *req, int32_t timeout, void *user_data)
+static int answer(struct http_request *req, void *user_data)
 {
 	int total = 0;
 
-	(void)timeout;
+	if (fake_answer.parts) {
+		struct http_response response = {.recv_buf = req->recv_buf, .recv_buf_len = req->recv_buf_len};
 
-	snprintf(fake_request, sizeof(fake_request), "%s %s", req->host, req->url);
+		req->internal.parser.status_code = fake_answer.status;
+		response.http_status_code = fake_answer.status;
 
-	if (req->payload_cb) {
-		int rc = req->payload_cb(sock, req, user_data);
+		int rc = send_headers(req, &response, user_data);
 		if (rc < 0) {
 			return rc;
 		}
@@ -110,4 +152,28 @@ int http_client_req(int sock, struct http_request *req, int32_t timeout, void *u
 	}
 
 	return fake_answer.result ? fake_answer.result : total;
+}
+
+int http_client_req(int sock, struct http_request *req, int32_t timeout, void *user_data)
+{
+	(void)timeout;
+
+	snprintf(fake_request, sizeof(fake_request), "%s %s", req->host, req->url);
+	fake_requests++;
+	req->internal.user_data = user_data;
+
+	if (req->payload_cb) {
+		int rc = req->payload_cb(sock, req, user_data);
+		if (rc < 0) {
+			return rc;
+		}
+	}
+
+	int rc = answer(req, user_data);
+
+	if (fake_answer.next) {
+		fake_answer = *fake_answer.next;
+	}
+
+	return rc;
 }

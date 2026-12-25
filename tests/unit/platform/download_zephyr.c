@@ -41,12 +41,12 @@ void setUp(void)
 
 	tmp_dir_create();
 
-	/* It only accepts the connection */
+	/* Nobody accepts the connections, so all the ones of a test have to fit in the queue */
 
 	listener = socket(AF_INET, SOCK_STREAM, 0);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, listener);
 	TEST_ASSERT_EQUAL_INT(0, bind(listener, (struct sockaddr *)&address, len));
-	TEST_ASSERT_EQUAL_INT(0, listen(listener, 5));
+	TEST_ASSERT_EQUAL_INT(0, listen(listener, SOMAXCONN));
 	TEST_ASSERT_EQUAL_INT(0, getsockname(listener, (struct sockaddr *)&address, &len));
 	port = ntohs(address.sin_port);
 
@@ -157,7 +157,7 @@ static void test_not_found(void)
 
 static void test_other_status(void)
 {
-	static const int statuses[] = {204, 301, 403, 500, 503};
+	static const int statuses[] = {204, 300, 304, 403, 500, 503};
 
 	for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
 		char expected[8];
@@ -261,6 +261,241 @@ static void test_schema_in_capital_letters(void)
 	assert_content("abc");
 }
 
+static const struct fake_answer image = {.status = 200, .parts = (const char *const[]){"abc", NULL}};
+
+/* Answer with this Location, and then with the image. There is also a text, which must not be in the file. */
+static void redirect_to(const char *location)
+{
+	static char headers[8192];
+	static const char *const text[] = {"Moved", " to another place", NULL};
+
+	snprintf(headers, sizeof(headers), "Server:fake\nLocation:%s\nX-Other:value\n", location);
+	fake_answer = (struct fake_answer){
+		.status = 302,
+		.headers = headers,
+		.parts = text,
+		.next = &image,
+	};
+	fake_requests = 0;
+}
+
+static void test_redirection(void)
+{
+	static const int statuses[] = {301, 302, 303, 307, 308};
+
+	for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		/* The headers can be cut anywhere, also in the name */
+
+		for (size_t part = 0; part <= 60; part++) {
+			char location[64];
+
+			snprintf(location, sizeof(location), "http://127.0.0.1:%d/other?a=1&b=:/#fragment", port);
+			redirect_to(location);
+			fake_answer.status = statuses[i];
+			fake_answer.headers_part = part;
+
+			TEST_ASSERT_EQUAL_INT(0, download());
+			TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+			TEST_ASSERT_EQUAL_INT(2, fake_requests);
+			TEST_ASSERT_EQUAL_STRING("127.0.0.1 /other?a=1&b=:/", fake_request);
+			assert_content("abc");
+		}
+	}
+
+	/* The text can also arrive together with the headers, or not at all */
+
+	redirect_to("/other");
+	fake_answer.parts = (const char *const[]){"Moved", NULL};
+	TEST_ASSERT_EQUAL_INT(0, download());
+	assert_content("abc");
+	redirect_to("/other");
+	fake_answer.parts = (const char *const[]){"", NULL};
+	TEST_ASSERT_EQUAL_INT(0, download());
+	assert_content("abc");
+}
+
+static void test_redirection_relative(void)
+{
+	static const struct {
+		const char *location;
+		const char *path;
+	} cases[] = {
+		{"/", "/"},
+		{"/x/y", "/x/y"},
+		{"x", "/a/b/x"},
+		{"x/y?z=../w", "/a/b/x/y?z=../w"},
+		{"./x", "/a/b/x"},
+		{"../x", "/a/x"},
+		{"../../x", "/x"},
+		{"../../../x", "/x"},
+		{".././../x", "/x"},
+		{"..x", "/a/b/..x"},
+		{"?other=/", "/a/b/c?other=/"},
+		{"x?time=1:2", "/a/b/x?time=1:2"},
+		{"//127.0.0.1/x", "/x"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char url[128];
+		char location[128];
+		char expected[128];
+
+		/* The last one needs the port of the server of this test */
+
+		snprintf(location, sizeof(location), "%s", cases[i].location);
+		if (!strncmp(location, "//", 2)) {
+			snprintf(location, sizeof(location), "//127.0.0.1:%d/x", port);
+		}
+
+		redirect_to(location);
+		snprintf(url, sizeof(url), "http://127.0.0.1:%d/a/b/c?query=/d/", port);
+		snprintf(expected, sizeof(expected), "127.0.0.1 %s", cases[i].path);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url(url), cases[i].location);
+		TEST_ASSERT_EQUAL_STRING(expected, fake_request);
+		TEST_ASSERT_EQUAL_INT(2, fake_requests);
+	}
+}
+
+static void test_redirection_headers(void)
+{
+	static const struct {
+		const char *headers;
+		const char *path; /* NULL if there is no Location */
+	} cases[] = {
+		{"location:/a\n", "/a"},
+		{"LOCATION:/a\nLocation:/b\n", "/a"},
+		{"Locations:/x\nLocation:/a\nLoc:/y\n", "/a"},
+		{"", NULL},
+		{"Location:\n", NULL},
+		{"Content-Location:/x\nLocation-X:/y\nLoc:/z\nLocatio:n\n", NULL},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		for (size_t part = 0; part < 20; part++) {
+			char expected[64];
+
+			fake_answer = (struct fake_answer){.status = 301,
+							   .headers = cases[i].headers,
+							   .headers_part = part,
+							   .parts = image.parts,
+							   .next = &image};
+			fake_requests = 0;
+			int result = download();
+
+			if (cases[i].path) {
+				TEST_ASSERT_EQUAL_INT_MESSAGE(0, result, captured_stderr);
+				snprintf(expected, sizeof(expected), "127.0.0.1 %s", cases[i].path);
+				TEST_ASSERT_EQUAL_STRING(expected, fake_request);
+				TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+			} else {
+				assert_failed(result, "The server redirects, but not to where");
+				TEST_ASSERT_EQUAL_INT(1, fake_requests);
+			}
+		}
+	}
+
+	/* This is only for the redirections */
+
+	fake_answer = image;
+	fake_answer.headers = "Location:/other\n";
+	fake_requests = 0;
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_INT(1, fake_requests);
+	assert_content("abc");
+}
+
+static void test_redirection_long(void)
+{
+	char location[2050];
+
+	memset(location, 'x', sizeof(location));
+	location[0] = '/';
+	location[2048] = '\0';
+
+	redirect_to(location);
+	fake_answer.headers_part = 236;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING(location, fake_request + strlen("127.0.0.1 "));
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	location[2048] = 'x';
+	location[2049] = '\0';
+
+	for (size_t part = 0; part < 300; part += 100) {
+		redirect_to(location);
+		fake_answer.headers_part = part;
+		assert_failed(download(), "too long. The maximum is 2048 characters");
+		TEST_ASSERT_EQUAL_INT(1, fake_requests);
+	}
+}
+
+static void test_redirection_refused(void)
+{
+	static const struct {
+		const char *location;
+		const char *message;
+	} cases[] = {
+		{"ftp://127.0.0.1/a", "Unsupported URL schema: 'ftp'"},
+		{"file:///etc/passwd", "Unsupported URL schema: 'file'"},
+		{"http://127.0.0.1", "Missing URL path"},
+		{"/with a space", "Invalid URL"},
+#ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
+		{"https://127.0.0.1/a", "https is not enabled in this firmware"},
+#endif
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		redirect_to(cases[i].location);
+		assert_failed(download(), cases[i].message);
+		TEST_ASSERT_EQUAL_INT(1, fake_requests);
+	}
+}
+
+static void test_redirection_limit(void)
+{
+	struct fake_answer answers[11];
+
+	redirect_to("/again");
+
+	for (int i = 0; i < 11; i++) {
+		answers[i] = fake_answer;
+		answers[i].next = i < 10 ? &answers[i + 1] : &image;
+	}
+
+	/* 10 are fine, and one more is not */
+
+	fake_answer = answers[1];
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(11, fake_requests);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	fake_answer = answers[0];
+	fake_requests = 0;
+	assert_failed(download(), "Too many redirections. The maximum is 10");
+	TEST_ASSERT_EQUAL_INT(11, fake_requests);
+}
+
+static void test_redirection_without_memory(void)
+{
+	/* Each allocation of a download with a redirection */
+
+	bool failed = true;
+
+	for (int i = 1; failed; i++) {
+		redirect_to("/other");
+		fail_alloc_start(i);
+		int result = download();
+		failed = fail_alloc_stop();
+
+		if (failed) {
+			assert_failed(result, "");
+		} else {
+			TEST_ASSERT_EQUAL_INT(0, result);
+			TEST_ASSERT_GREATER_THAN_INT(6, i);
+		}
+	}
+}
+
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 static int download_https(void)
 {
@@ -328,7 +563,7 @@ static void test_https_certificate_not_accepted(void)
 		uint32_t problems;
 		const char *message;
 	} cases[] = {
-		{MBEDTLS_X509_BADCERT_NOT_TRUSTED, "is not trusted"},
+		{MBEDTLS_X509_BADCERT_NOT_TRUSTED, "The certificate of '127.0.0.1' is not trusted"},
 		{MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not trusted"},
 		{MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not for '127.0.0.1'"},
 		{MBEDTLS_X509_BADCERT_EXPIRED, "has expired"},
@@ -367,8 +602,68 @@ static void test_https_connection_lost(void)
 	assert_failed(download_https(), "Failed to receive");
 }
 
+/* The certificate and the name are verified again for each server */
+static void test_https_redirection(void)
+{
+	char location[64];
+
+	fake_tls = (struct fake_tls){0};
+	snprintf(location, sizeof(location), "https://localhost:%d/other", port);
+
+	redirect_to(location);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.handshakes);
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.discarded);
+	TEST_ASSERT_EQUAL_STRING("localhost", fake_tls.hostname);
+	TEST_ASSERT_EQUAL_INT(TLS_PEER_VERIFY_REQUIRED, fake_tls.verify);
+
+	redirect_to(location);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https(), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(3, fake_tls.handshakes);
+	TEST_ASSERT_EQUAL_STRING("localhost", fake_tls.hostname);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	fake_tls.problems = MBEDTLS_X509_BADCERT_CN_MISMATCH;
+	redirect_to(location);
+	assert_failed(download(), "is not for 'localhost'");
+	TEST_ASSERT_EQUAL_INT(1, fake_requests);
+	fake_tls.problems = 0;
+
+	/* Without encryption, anybody in the network could change the image */
+
+	snprintf(location, sizeof(location), "http://127.0.0.1:%d/other", port);
+	redirect_to(location);
+	assert_failed(download_https(), "from https to http, which is not allowed");
+	TEST_ASSERT_EQUAL_INT(1, fake_requests);
+
+	/* Also if it was http in the beginning */
+
+	struct fake_answer second;
+	char headers[128];
+
+	snprintf(headers, sizeof(headers), "Location:%s\n", location);
+	second = (struct fake_answer){.status = 302, .headers = headers, .parts = image.parts, .next = &image};
+	snprintf(location, sizeof(location), "https://127.0.0.1:%d/other", port);
+	redirect_to(location);
+	fake_answer.next = &second;
+	assert_failed(download(), "from https to http, which is not allowed");
+	TEST_ASSERT_EQUAL_INT(2, fake_requests);
+}
+
 static void test_https_too_slow(void)
 {
+	/* The limit is for all the requests together */
+
+	struct fake_answer again;
+
+	redirect_to("/again");
+	again = fake_answer;
+	again.next = &again;
+	fake_answer = again;
+	fake_tls = (struct fake_tls){.delay = 15};
+	assert_failed(download_https(), "takes too long");
+	fake_answer = (struct fake_answer){.status = 200};
+
 	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
 
 	fake_tls = (struct fake_tls){.delay = 15};
@@ -403,11 +698,19 @@ int main(void)
 	RUN_TEST(test_invalid_urls);
 	RUN_TEST(test_no_directory);
 	RUN_TEST(test_schema_in_capital_letters);
+	RUN_TEST(test_redirection);
+	RUN_TEST(test_redirection_relative);
+	RUN_TEST(test_redirection_headers);
+	RUN_TEST(test_redirection_long);
+	RUN_TEST(test_redirection_refused);
+	RUN_TEST(test_redirection_limit);
+	RUN_TEST(test_redirection_without_memory);
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	RUN_TEST(test_https);
 	RUN_TEST(test_https_certificates_of_the_application);
 	RUN_TEST(test_https_certificate_not_accepted);
 	RUN_TEST(test_https_connection_lost);
+	RUN_TEST(test_https_redirection);
 	RUN_TEST(test_https_too_slow);
 	RUN_TEST(test_https_connection_fails);
 #endif

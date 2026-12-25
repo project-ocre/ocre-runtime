@@ -43,8 +43,11 @@
 
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
-/* For the complete answer */
+/* For the complete download, with all the redirections */
 #define TIMEOUT_MS			   (60 * MSEC_PER_SEC)
+
+/* The ones of GitHub releases have about 950 characters. Other storage services also have a signature there. */
+#define LOCATION_MAX_LEN		   2048
 
 /* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
  * The name of an image cannot begin with a dot.
@@ -54,13 +57,26 @@
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
 struct download {
-	int fd;
+	int fd; /* -1 until we need it */
 	int messages;
+	time_t start;
+	int redirections;
+
+	/* The last request */
 	int sock;
 	bool https;
-	time_t start;
+	bool headers_complete;
+	bool redirected;
 	bool complete; /* We got everything, and it is in the file */
 	bool failed;
+
+	/* Its Location header, only for the redirections */
+	size_t name_len; /* How much of the name of the current header is the same */
+	bool in_value;
+	bool in_location;
+	bool too_long;
+	char *location;
+	size_t location_len;
 };
 
 static void message(int fd, const char *format, ...)
@@ -142,12 +158,106 @@ static int request_sent_cb(int sock, struct http_request *req, void *user_data)
 	return wait_for_data(user_data);
 }
 
+static bool is_redirection(int status)
+{
+	return status == HTTP_301_MOVED_PERMANENTLY || status == HTTP_302_FOUND || status == HTTP_303_SEE_OTHER ||
+	       status == HTTP_307_TEMPORARY_REDIRECT || status == HTTP_308_PERMANENT_REDIRECT;
+}
+
+/* In the same way as the WebSocket client of Zephyr */
+static struct download *get_download(struct http_parser *parser)
+{
+	return CONTAINER_OF(parser, struct http_request, internal.parser)->internal.user_data;
+}
+
+/* A name or a value can arrive in several parts */
+static int header_field_cb(struct http_parser *parser, const char *at, size_t len)
+{
+	static const char name[] = "Location";
+	struct download *download = get_download(parser);
+
+	if (download->in_value) {
+		download->in_value = false;
+		download->name_len = 0;
+	}
+
+	if (download->name_len + len <= strlen(name) && !strncasecmp(at, name + download->name_len, len)) {
+		download->name_len += len;
+	} else {
+		/* Longer than the name, so nothing that comes later can match */
+
+		download->name_len = sizeof(name);
+	}
+
+	download->in_location = download->name_len == strlen(name);
+
+	return 0;
+}
+
+static int header_value_cb(struct http_parser *parser, const char *at, size_t len)
+{
+	struct download *download = get_download(parser);
+
+	if (!download->in_value) {
+		download->in_value = true;
+
+		/* If there are more than one, use the first, as on Linux */
+
+		if (download->location || !is_redirection(parser->status_code)) {
+			download->in_location = false;
+		}
+	}
+
+	if (!download->in_location || download->too_long || download->failed) {
+		return 0;
+	}
+
+	if (download->location_len + len > LOCATION_MAX_LEN) {
+		download->too_long = true;
+		return 0;
+	}
+
+	char *location = realloc(download->location, download->location_len + len + 1);
+	if (!location) {
+		message(download->messages, "Failed to allocate memory for the redirection\n");
+		download->failed = true;
+		return 0;
+	}
+
+	memcpy(location + download->location_len, at, len);
+	download->location = location;
+	download->location_len += len;
+	location[download->location_len] = '\0';
+
+	return 0;
+}
+
+static int headers_complete_cb(struct http_parser *parser)
+{
+	get_download(parser)->headers_complete = true;
+
+	return 0;
+}
+
 /* The HTTP client ignores the result if this is the last part of the response, so also remember it */
 static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)
 {
 	struct download *download = user_data;
 
 	if (download->failed) {
+		return -1;
+	}
+
+	/* Everything before the body can also arrive in several parts */
+
+	if (!download->headers_complete && final_data == HTTP_DATA_MORE) {
+		return wait_for_data(download);
+	}
+
+	/* It can have a body with an explanation, which must not be in the file. So end here. */
+
+	if (is_redirection(rsp->http_status_code)) {
+		download->redirected = true;
 		return -1;
 	}
 
@@ -229,13 +339,14 @@ static void explain_tls_failure(uint32_t problems, const char *hostname, int mes
 	const int error = errno;
 
 	if (problems & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
-		message(messages, "The certificate of the server is not trusted\n");
+		message(messages, "The certificate of '%.64s' is not trusted\n", hostname);
 	} else if (problems & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
 		message(messages, "The certificate of the server is not for '%.64s'\n", hostname);
 	} else if (problems & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
-		message(messages, "The certificate of the server has expired, or is not valid yet\n");
+		message(messages, "The certificate of '%.64s' has expired, or is not valid yet\n", hostname);
 	} else if (problems) {
-		message(messages, "The certificate of the server is not accepted: 0x%x\n", (unsigned int)problems);
+		message(messages, "The certificate of '%.64s' is not accepted: 0x%x\n", hostname,
+			(unsigned int)problems);
 	} else if (error == ECONNABORTED) {
 		message(messages, "The TLS handshake failed. The server may need another version of TLS\n");
 	} else {
@@ -301,28 +412,80 @@ static bool has_schema(const char *url, const struct http_parser_url *parsed, co
 	       !strncasecmp(url + parsed->field_data[UF_SCHEMA].off, schema, strlen(schema));
 }
 
-static int download_file(const char *url, const char *filepath, int messages)
+/* Make a complete URL from a Location header, which can leave out the parts that do not change. The current URL has at
+ * least a path. Returns NULL if there is not enough memory.
+ */
+static char *resolve_location(const char *url, char *location)
+{
+	const char *host = strstr(url, "://") + strlen("://");
+	const size_t root = host - url + strcspn(host, "/");
+	size_t keep;
+
+	/* This is only for the browser */
+
+	location[strcspn(location, "#")] = '\0';
+
+	if (location[strcspn(location, ":/?")] == ':') {
+		keep = 0;
+	} else if (!strncmp(location, "//", strlen("//"))) {
+		keep = host - url - strlen("//");
+	} else if (*location == '/') {
+		keep = root;
+	} else {
+		keep = strcspn(url, "?#");
+
+		if (*location != '?') {
+			/* From the directory of the current file */
+
+			while (url[keep - 1] != '/') {
+				keep--;
+			}
+
+			while (*location == '.') {
+				if (!strncmp(location, "./", strlen("./"))) {
+					location += strlen("./");
+				} else if (!strncmp(location, "../", strlen("../"))) {
+					location += strlen("../");
+
+					while (keep > root + 1 && url[--keep - 1] != '/') {
+					}
+				} else {
+					break;
+				}
+			}
+		}
+	}
+
+	char *result = malloc(keep + strlen(location) + 1);
+	if (result) {
+		memcpy(result, url, keep);
+		strcpy(result + keep, location);
+	}
+
+	return result;
+}
+
+/* Send one request. If this succeeds, the file is complete, or the server has redirected us. */
+static int send_request(struct download *download, const char *url, const char *filepath)
 {
 	int rc = -1;
-	int fd = -1;
 	int sock = -1;
 	char *hostname = NULL;
 	struct addrinfo *res = NULL;
 	char *response = NULL;
+	const int messages = download->messages;
 
 	/* Parse URL */
 
 	struct http_parser_url parsed_url;
 	http_parser_url_init(&parsed_url);
-	http_parser_parse_url(url, strlen(url), 0, &parsed_url);
+	const bool invalid = http_parser_parse_url(url, strlen(url), 0, &parsed_url);
 
-	if (!(parsed_url.field_set & (1 << UF_SCHEMA))) {
+	/* The parser takes the first letters, even if nothing after them says that they are the schema */
+
+	if (!(parsed_url.field_set & (1 << UF_SCHEMA)) ||
+	    url[parsed_url.field_data[UF_SCHEMA].off + parsed_url.field_data[UF_SCHEMA].len] != ':') {
 		message(messages, "Missing URL schema. Use 'http:// in URL\n");
-		goto finish;
-	}
-
-	if (!(parsed_url.field_set & (1 << UF_PATH))) {
-		message(messages, "Missing URL path. Use 'http://<url>/<path> in URL\n");
 		goto finish;
 	}
 
@@ -340,7 +503,20 @@ static int download_file(const char *url, const char *filepath, int messages)
 	} else if (has_schema(url, &parsed_url, "http")) {
 		strcpy(port_str, "80");
 	} else {
-		message(messages, "Unsupported URL schema: '%s'\n", url + parsed_url.field_data[UF_SCHEMA].off);
+		message(messages, "Unsupported URL schema: '%.*s'\n", MIN(parsed_url.field_data[UF_SCHEMA].len, 32),
+			url + parsed_url.field_data[UF_SCHEMA].off);
+		goto finish;
+	}
+
+	/* Without encryption, anybody in the network could change the image */
+
+	if (download->https && !https) {
+		message(messages, "The server redirects from https to http, which is not allowed\n");
+		goto finish;
+	}
+
+	if (!(parsed_url.field_set & (1 << UF_PATH))) {
+		message(messages, "Missing URL path. Use 'http://<url>/<path> in URL\n");
 		goto finish;
 	}
 
@@ -356,6 +532,11 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 	if (!(parsed_url.field_set & (1 << UF_HOST))) {
 		message(messages, "Missing URL host. Use 'http://<url> in URL\n");
+		goto finish;
+	}
+
+	if (invalid) {
+		message(messages, "Invalid URL: '%.64s'\n", url);
 		goto finish;
 	}
 
@@ -391,10 +572,12 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 	/* Create file */
 
-	fd = open(filepath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-	if (fd < 0) {
-		message(messages, "Failed to create file '%s'\n", filepath);
-		goto finish;
+	if (download->fd < 0) {
+		download->fd = open(filepath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+		if (download->fd < 0) {
+			message(messages, "Failed to create file '%s'\n", filepath);
+			goto finish;
+		}
 	}
 
 	/* Connection */
@@ -406,6 +589,11 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 	/* HTTP Request */
 
+	static const struct http_parser_settings callbacks = {
+		.on_header_field = header_field_cb,
+		.on_header_value = header_value_cb,
+		.on_headers_complete = headers_complete_cb,
+	};
 	struct http_request req;
 
 	memset(&req, 0, sizeof(req));
@@ -415,19 +603,31 @@ static int download_file(const char *url, const char *filepath, int messages)
 	req.host = hostname;
 	req.protocol = "HTTP/1.1";
 	req.response = response_cb;
+	req.http_cb = &callbacks;
 	req.recv_buf = (uint8_t *)response;
 	req.recv_buf_len = OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE;
 	req.payload_cb = request_sent_cb;
 
-	struct download download = {.fd = fd, .messages = messages, .sock = sock, .https = https, .start = uptime()};
+	download->sock = sock;
+	download->https = https;
+	download->headers_complete = false;
+	download->redirected = false;
+	download->name_len = 0;
+	download->in_value = false;
 
-	st = http_client_req(sock, &req, TIMEOUT_MS, &download);
-	if (st < 0) {
+	const int32_t left = TIMEOUT_MS - (int32_t)(uptime() - download->start) * MSEC_PER_SEC;
+	if (left <= 0) {
+		message(messages, "The download takes too long\n");
+		goto finish;
+	}
+
+	st = http_client_req(sock, &req, left, download);
+	if (st < 0 && !download->redirected) {
 		message(messages, "HTTP Client error %d\n", st);
 		goto finish;
 	}
 
-	if (download.failed || !download.complete) {
+	if (download->failed || (!download->complete && !download->redirected)) {
 		goto finish;
 	}
 
@@ -435,19 +635,19 @@ static int download_file(const char *url, const char *filepath, int messages)
 
 finish:
 
-	/* This writes what is still in the buffers, so it can fail too */
-
-	if (fd >= 0 && close(fd) && !rc) {
-		message(messages, "Failed to write file: errno=%d\n", errno);
-		rc = -1;
-	}
-
 	if (sock >= 0) {
-		close(sock);
-	}
+		/* If the server still has something to send, we do not want it. Otherwise, Zephyr keeps the connection
+		 * for some time, and a few redirections are enough to use all the ones that it has. If this is not
+		 * possible, only that happens.
+		 */
 
-	if (rc) {
-		unlink(filepath);
+		const struct linger discard = {.l_onoff = 1, .l_linger = 0};
+
+		if (!download->complete) {
+			setsockopt(sock, SOL_SOCKET, SO_LINGER, &discard, sizeof(discard));
+		}
+
+		close(sock);
 	}
 
 	if (res) {
@@ -457,6 +657,63 @@ finish:
 	free(hostname);
 
 	free(response);
+
+	return rc;
+}
+
+static int download_file(const char *url, const char *filepath, int messages)
+{
+	int rc;
+	char *current = NULL; /* The URL after a redirection */
+	struct download download = {.fd = -1, .messages = messages, .start = uptime()};
+
+	while (!(rc = send_request(&download, current ? current : url, filepath)) && download.redirected) {
+		rc = -1;
+
+		if (download.redirections++ == OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
+			message(messages, "Too many redirections. The maximum is %d\n",
+				OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
+			break;
+		}
+
+		if (download.too_long) {
+			message(messages, "The URL of the redirection is too long. The maximum is %d characters\n",
+				LOCATION_MAX_LEN);
+			break;
+		}
+
+		if (!download.location_len) {
+			message(messages, "The server redirects, but not to where\n");
+			break;
+		}
+
+		char *next = resolve_location(current ? current : url, download.location);
+		if (!next) {
+			message(messages, "Failed to allocate memory for the redirection\n");
+			break;
+		}
+
+		free(current);
+		current = next;
+
+		free(download.location);
+		download.location = NULL;
+		download.location_len = 0;
+	}
+
+	free(current);
+	free(download.location);
+
+	/* This writes what is still in the buffers, so it can fail too */
+
+	if (download.fd >= 0 && close(download.fd) && !rc) {
+		message(messages, "Failed to write file: errno=%d\n", errno);
+		rc = -1;
+	}
+
+	if (rc) {
+		unlink(filepath);
+	}
 
 	return rc;
 }
