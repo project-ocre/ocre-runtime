@@ -73,11 +73,19 @@ static int list_containers(const struct ocre_shell_session *session)
 		goto finish;
 	}
 
-	/* A container can be removed by somebody else in the meantime. Do not let it prevent us from listing the
-	 * others. */
-
 	for (int i = 0; i < num_containers; i++) {
-		if (list_container(session, containers[i])) {
+		if (!list_container(session, containers[i])) {
+			continue;
+		}
+
+		/* It can be removed at any moment, by itself or by somebody else. This is not an error. There can also
+		 * already be another one with this ID.
+		 */
+
+		const char *id = ocre_container_get_id(containers[i]);
+		struct ocre_container *container = id ? ocre_context_get_container_by_id(session->context, id) : NULL;
+
+		if (container && list_container(session, container)) {
 			ocre_shell_message(session, "Failed to list container %d\n", i);
 			num_failed++;
 		}
@@ -105,7 +113,13 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 			}
 
 			header(session);
-			return list_container(session, container);
+
+			if (list_container(session, container)) {
+				ocre_shell_message(session, "Failed to list container '%s'\n", argv[1]);
+				return -1;
+			}
+
+			return 0;
 		}
 		default:
 			ocre_shell_message(session, "'%s container ps' requires at most one argument\n\n",

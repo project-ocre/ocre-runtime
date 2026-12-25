@@ -107,7 +107,7 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 	check_context(context);
 
 	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
-		if (fake.containers[i].id && !strcmp(fake.containers[i].id, id)) {
+		if (fake.containers[i].id && !fake.containers[i].removed && !strcmp(fake.containers[i].id, id)) {
 			return &fake.containers[i];
 		}
 	}
@@ -308,5 +308,5 @@ const char *ocre_container_get_id(const struct ocre_container *container)
 
 const char *ocre_container_get_image(const struct ocre_container *container)
 {
-	return container->image;
+	return container->removed ? NULL : container->image;
 }

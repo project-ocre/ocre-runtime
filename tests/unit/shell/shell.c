@@ -603,6 +603,24 @@ static void test_ps(void)
 	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "other.wasm"));
 }
 
+static void test_ps_while_removed(void)
+{
+	add_container("first", OCRE_CONTAINER_STATUS_RUNNING);
+	add_container("gone", OCRE_CONTAINER_STATUS_RUNNING);
+	add_container("last", OCRE_CONTAINER_STATUS_STOPPED);
+	fake.containers[1].removed = true;
+	ASSERT_ACCEPTED("ps", "");
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nfirst\tRUNNING\timage.wasm\nlast\tSTOPPED\timage.wasm\n",
+				 captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+	ASSERT_REFUSED("ps gone");
+
+	/* In the meantime, there is another one with the same name */
+
+	add_container("gone", OCRE_CONTAINER_STATUS_CREATED);
+	ASSERT_ACCEPTED("ps gone", "");
+}
+
 static void test_ps_statuses(void)
 {
 	static const char *const names[] = {NULL, "CREATED", "RUNNING", "PAUSED", "EXITED", "STOPPED", "ERROR"};
@@ -618,7 +636,7 @@ static void test_ps_statuses(void)
 
 static void test_ps_failures(void)
 {
-	/* This one was removed in the meantime. The others should still be there. */
+	/* There is something wrong with this one. The others should still be there. */
 
 	add_container("first", OCRE_CONTAINER_STATUS_UNKNOWN);
 	add_container("second", OCRE_CONTAINER_STATUS_RUNNING);
@@ -942,6 +960,7 @@ int main(void)
 	RUN_TEST(test_wait);
 	RUN_TEST(test_shortcuts);
 	RUN_TEST(test_ps);
+	RUN_TEST(test_ps_while_removed);
 	RUN_TEST(test_ps_statuses);
 	RUN_TEST(test_ps_failures);
 	RUN_TEST(test_image_ls);
