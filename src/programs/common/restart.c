@@ -90,3 +90,17 @@ bool ocre_restart_next(struct restart *restart, int exit_status, int64_t run_ms)
 
 	return true;
 }
+
+bool ocre_restart_at_boot(const struct restart *restart, bool started, bool stopped)
+{
+	switch (restart->policy) {
+		case RESTART_ALWAYS:
+			return started;
+		case RESTART_UNLESS_STOPPED:
+			return started && !stopped;
+		default:
+			/* Even if it was running. This is the same as in Docker. */
+
+			return false;
+	}
+}

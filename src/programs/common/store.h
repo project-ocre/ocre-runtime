@@ -90,8 +90,15 @@ void ocre_store_clear_status(const struct store_entry *entry);
 
 /**
  * @brief Remember if the user wants the container to be running, with its restart policy
+ *
+ * This is still known if the power is lost just after it returns.
  */
 void ocre_store_set_restart(const struct store_entry *entry, bool restart);
+
+/**
+ * @brief Check what was remembered by ocre_store_set_restart()
+ */
+bool ocre_store_get_restart(const struct store_entry *entry);
 
 /**
  * @brief Remove a container and all its files. The caller must have the exclusive lock.

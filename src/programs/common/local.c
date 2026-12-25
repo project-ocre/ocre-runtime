@@ -429,38 +429,123 @@ static int remove_unused(const struct local *local, uint32_t command, const char
 	return ret;
 }
 
-/* Start the supervisor of a container, and send the request to it */
-static int start(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
-		 const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
+/* Start the supervisor of a container, and wait until it is ready. This closes the container.
+ *
+ * Returns the socket to send a request to it, or negative on failure.
+ */
+static int start_supervisor(const struct local *local, const char *id, struct store_entry *entry, bool boot)
 {
-	int ret = 0;
 	int pair[2];
 	char ready;
+	ssize_t len = -1;
 
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) {
 		perror("socketpair");
+		ocre_store_close(entry);
 		return -1;
 	}
 
-	int rc = ocre_supervisor_start(local->workdir, request->id, entry, pair[1]);
+	int rc = ocre_supervisor_start(local->workdir, id, entry, pair[1], boot);
 
 	/* Now only the supervisor has the lock, and the other end of the socket */
 
 	ocre_store_close(entry);
 	close(pair[1]);
 
-	if (!rc && read(pair[0], &ready, 1) == 1) {
-		ret = ocre_ipc_exchange(pair[0], request, fds, fd_count, client, response);
-		if (ret > 0) {
-			fprintf(stderr, "The supervisor of container '%s' ended unexpectedly\n", request->id);
-			ret = -1;
-		}
-	} else {
-		fprintf(stderr, "Failed to start container '%s'\n", request->id);
-		response->result = -1;
+	if (!rc) {
+		do {
+			len = read(pair[0], &ready, 1);
+		} while (len < 0 && errno == EINTR);
 	}
 
-	close(pair[0]);
+	if (len != 1) {
+		fprintf(stderr, "Failed to start container '%s'\n", id);
+		close(pair[0]);
+		return -1;
+	}
+
+	return pair[0];
+}
+
+/* Start the supervisor of a container, and send the request to it */
+static int start(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
+		 const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
+{
+	int s = start_supervisor(local, request->id, entry, false);
+	if (s < 0) {
+		response->result = -1;
+		return 0;
+	}
+
+	int ret = ocre_ipc_exchange(s, request, fds, fd_count, client, response);
+	if (ret > 0) {
+		fprintf(stderr, "The supervisor of container '%s' ended unexpectedly\n", request->id);
+		ret = -1;
+	}
+
+	close(s);
+
+	return ret;
+}
+
+static bool should_boot(const struct store_entry *entry)
+{
+	int exit_status;
+	struct restart restart;
+	struct ocre_container_config config;
+
+	const bool started = !ocre_store_read_status(entry, &exit_status);
+
+	bool ret = !ocre_store_read_config(entry, &config) && !ocre_restart_parse(config.restart, &restart) &&
+		   ocre_restart_at_boot(&restart, started, !ocre_store_get_restart(entry));
+
+	ocre_container_config_clear(&config);
+
+	return ret;
+}
+
+int ocre_local_boot(struct local *local)
+{
+	int ret = 0;
+	const struct ocre_ipc_request get_containers = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
+	struct ocre_ipc_response response = {0};
+
+	list(local, &get_containers, &response);
+	if (response.error) {
+		return -1;
+	}
+
+	/* From the oldest to the newest */
+
+	for (int i = 0; i < response.result; i++) {
+		int s;
+		struct store_entry entry;
+		const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START,
+							 .id = response.strings[i]};
+
+		enum ocre_ipc_error error = find(local, &request, false, &entry, &s);
+		if (error) {
+			/* It is fine if somebody has removed it in the meantime */
+
+			ret = error == OCRE_IPC_ERROR_NOT_FOUND ? ret : -1;
+			continue;
+		}
+
+		if (s < 0 && should_boot(&entry)) {
+			fprintf(stderr, "Starting container '%s'\n", request.id);
+
+			s = start_supervisor(local, request.id, &entry, true);
+			ret = s < 0 ? -1 : ret;
+		}
+
+		if (s >= 0) {
+			close(s);
+		}
+
+		ocre_store_close(&entry);
+	}
+
+	ocre_ipc_response_clear(&response);
 
 	return ret;
 }
@@ -591,7 +676,8 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 	return ret;
 }
 
-bool ocre_local_shut_down(struct local *local, const char *id, bool force)
+/* Returns true if there was still a supervisor */
+static bool shut_down(const struct local *local, const char *id, bool force)
 {
 	struct ucred peer;
 	struct store_entry entry;
@@ -615,6 +701,25 @@ bool ocre_local_shut_down(struct local *local, const char *id, bool force)
 	}
 
 	ocre_store_close(&entry);
+
+	return running;
+}
+
+int ocre_local_shut_down(struct local *local, bool force)
+{
+	int running = 0;
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
+	struct ocre_ipc_response response = {0};
+
+	list(local, &request, &response);
+
+	for (int i = 0; i < response.result; i++) {
+		if (shut_down(local, response.strings[i], force)) {
+			running++;
+		}
+	}
+
+	ocre_ipc_response_clear(&response);
 
 	return running;
 }

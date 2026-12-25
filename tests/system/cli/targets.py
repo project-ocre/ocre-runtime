@@ -35,6 +35,9 @@ class Target:
     #: Each container has a supervisor, which gets the signals of the system
     has_supervisor = True
 
+    #: There are commands to start and stop all the containers together with the system
+    has_service_commands = False
+
     #: A detached container can be removed automatically
     has_detached_removal = True
 
@@ -75,6 +78,10 @@ class Target:
 
     def crash(self, first, second):
         """End everything at the same time, and start again. Returns the new terminals."""
+        raise NotImplementedError
+
+    def shut_down(self, first, second):
+        """The same, but the system tells everything to end, and waits for it"""
         raise NotImplementedError
 
     def make_directory(self, terminal, name):
@@ -145,18 +152,44 @@ class Linux(Target):
     def crash(self, first, second):
         for _ in range(3):
             self.send_signal(signal.SIGKILL, self.processes())
+        # "ocre attach" could not restore the terminal
+        for terminal in (first, second):
+            terminal.type("stty sane -echo\n")
+        self.boot(first)
         first.synchronize()
         second.synchronize()
         return first, second
+
+    def shut_down(self, first, second):
+        self.send_signal(signal.SIGTERM, self.processes())
+        deadline = time.monotonic() + 20
+        while self.processes():
+            if time.monotonic() > deadline:
+                raise AssertionError("There are still processes")
+            time.sleep(0.05)
+        self.boot(first)
+        first.synchronize()
+        second.synchronize()
+        return first, second
+
+    def boot(self, terminal):
+        """What the service does when the system starts"""
+        raise NotImplementedError
 
 
 class Daemonless(Linux):
     mode = "daemonless"
     verbose_message = "\n<inf> "
+    has_service_commands = True
 
     def start(self):
         super().start()
         self.options = f"-w {self.workdir}"
+
+    def boot(self, terminal):
+        terminal.synchronize()
+        output, success = terminal.run("ocre boot")
+        assert success, output
 
 
 class Daemon(Linux):
@@ -174,11 +207,9 @@ class Daemon(Linux):
         self.log = open(os.path.join(self.directory, "log"), "ab")
         self.start_daemon(path)
 
-    def crash(self, first, second):
-        super().crash(first, second)
+    def boot(self, terminal):
         self.process.wait()
         self.start_daemon(os.path.join(self.directory, "ocre.sock"))
-        return first, second
 
     def daemons(self):
         return {self.process.pid}

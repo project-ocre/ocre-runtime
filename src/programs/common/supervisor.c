@@ -238,14 +238,18 @@ static void respond_waiting(uint32_t command, enum ocre_ipc_error error, int32_t
 	}
 }
 
+/* From now on, our messages do not go to who started the container */
+static void redirect_messages(void)
+{
+	dup2(ocre_output_get_messages_fd(output), STDOUT_FILENO);
+	dup2(ocre_output_get_messages_fd(output), STDERR_FILENO);
+}
+
 static void container_started(void)
 {
 	started = true;
 
-	/* From now on, our messages do not go to who started the container */
-
-	dup2(ocre_output_get_messages_fd(output), STDOUT_FILENO);
-	dup2(ocre_output_get_messages_fd(output), STDERR_FILENO);
+	redirect_messages();
 
 	if (config.detached) {
 		respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, 0);
@@ -584,7 +588,24 @@ static bool step(void)
 	return running || (!terminated && (restart_time != NEVER || starting));
 }
 
-static int run(int client)
+/* The system or the daemon has started. The output is added to the log, because the user did not start the container.
+ */
+static int start_at_boot(void)
+{
+	if (ocre_restart_parse(config.restart, &restart)) {
+		return -1;
+	}
+
+	redirect_messages();
+	ocre_store_set_restart(&entry, true);
+
+	requested = true;
+	restart_time = ocred_server_now();
+
+	return 0;
+}
+
+static int run(int client, bool boot)
 {
 	char dir[64];
 	char control[80];
@@ -612,7 +633,7 @@ static int run(int client)
 	started_before = !ocre_store_read_status(&entry, &previous_status);
 
 	if (ocre_store_read_config(&entry, &config) || ocred_server_listen(&server, control) ||
-	    ocred_server_add_client(&server, client)) {
+	    ocred_server_add_client(&server, client) || (boot && start_at_boot())) {
 		return 1;
 	}
 
@@ -641,7 +662,7 @@ static int run(int client)
 }
 
 int ocre_supervisor_start(const char *absolute_workdir, const char *id, const struct store_entry *locked_entry,
-			  int client)
+			  int client, bool boot)
 {
 	const int keep[] = {locked_entry->dir, locked_entry->config, client};
 
@@ -654,5 +675,5 @@ int ocre_supervisor_start(const char *absolute_workdir, const char *id, const st
 	workdir = absolute_workdir;
 	container_id = id;
 
-	exit(run(client));
+	exit(run(client, boot));
 }

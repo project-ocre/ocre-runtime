@@ -1528,7 +1528,52 @@ void test_restart_policy(void)
 	TEST_ASSERT_EQUAL_INT(0, run("wc -c < " WORKDIR "/containers/id/log", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(size, atoi(output));
 
+	/* The next daemon starts them, and adds the output to the log */
+
+	TEST_ASSERT_EQUAL_INT(0,
+			      run("grep -a -o marker " WORKDIR "/containers/id/log | wc -l", output, sizeof(output)));
+	int runs = atoi(output);
+
 	daemon_start();
+	TEST_ASSERT_TRUE(wait_for_runs(runs + 3));
+
+	/* But not if the user has stopped them */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " kill id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	daemon_start();
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " kill id 2> /dev/null", output, sizeof(output)));
+}
+
+/* The daemon has to serve its clients anyway */
+void test_boot_fails(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run("cp " WORKDIR "/images/" SLEEP_IMAGE " " WORKDIR "/images/copy.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " run -d -n missing --restart always copy.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(
+		0, run(OCRE_CLI_PATH " run -d -n other --restart always " SLEEP_IMAGE, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/copy.wasm"));
+
+	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	daemon_start();
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING,
+			  ocre_container_get_status(ocre_context_get_container_by_id(context, "other")));
+
+	/* It tries again until the image is there, and tells why in the log */
+
+	usleep(500000);
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs missing 2>&1 | grep -c copy.wasm", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(
+		0, run("cp " WORKDIR "/images/" SLEEP_IMAGE " " WORKDIR "/images/copy.wasm", output, sizeof(output)));
+	wait_for_status("missing", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/copy.wasm"));
 }
 
 void test_daemon_restart_after_crash(void)
@@ -1815,6 +1860,7 @@ int main(void)
 	RUN_TEST(test_image_is_not_a_file);
 	RUN_ATTACH_TESTS();
 	RUN_TEST(test_restart_policy);
+	RUN_TEST(test_boot_fails);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);
 	RUN_TEST(test_leftovers_are_removed);
