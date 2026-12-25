@@ -151,7 +151,9 @@ A response is this list, always with all the elements:
 | string  | string or nil          | Depends on the command, or nil                    |
 | strings | list of strings or nil | Depends on the command, or nil                    |
 
-The other elements are only valid if the error is 0:
+The other elements are only valid if the error is 0. The exception is the failure to create or to start a container: then `string` can have the messages that tell why, also if the error is not 0.
+
+The errors are:
 
 | Error | Meaning                                                                |
 | ----- | ---------------------------------------------------------------------- |

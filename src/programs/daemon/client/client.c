@@ -132,6 +132,16 @@ static bool is_expected(const struct ocre_ipc_request *request, const struct ocr
 	       (request->command == OCRE_IPC_GET_CONTAINER || request->command == OCRE_IPC_CONTAINER_GET_STATUS);
 }
 
+/* Tell the user why something has failed. This comes from the daemon, so nothing strange goes to the terminal. */
+static void print_messages(const char *messages)
+{
+	for (; *messages; messages++) {
+		const unsigned char c = *messages;
+
+		fputc((c < ' ' && c != '\n') || c == 0x7f ? '?' : c, stderr);
+	}
+}
+
 /* Send a request. Returns zero only if it was served. */
 static int call_with_fds(const struct ocre_context *context, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response)
@@ -144,7 +154,9 @@ static int call_with_fds(const struct ocre_context *context, const struct ocre_i
 	}
 
 	if (response->error) {
-		if (!is_expected(request, response)) {
+		if (response->string) {
+			print_messages(response->string);
+		} else if (!is_expected(request, response)) {
 			fprintf(stderr, "Error: %s\n", ocre_ipc_strerror(response->error));
 		}
 
@@ -591,6 +603,11 @@ int ocre_container_start(struct ocre_container *container)
 	if (!replace_closed_fds(fds, &null_fd) &&
 	    !call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
 		ret = response.result;
+
+		if (ret && response.string) {
+			print_messages(response.string);
+		}
+
 		ocre_ipc_response_clear(&response);
 	}
 

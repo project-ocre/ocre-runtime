@@ -338,6 +338,10 @@ static void container_ended(void)
 	if (!stopped && !terminated && started_before &&
 	    ocre_restart_next(&restart, started ? exit_status : -1, run_ms)) {
 		restart_time = ocred_server_now() + restart.delay_ms;
+
+		/* If it did not start this time, they are still for who has tried it */
+
+		redirect_messages();
 	} else {
 		if (!terminated) {
 			ocre_store_set_restart(&entry, false);

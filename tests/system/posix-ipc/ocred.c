@@ -292,6 +292,7 @@ void test_error_start_with_too_many_fds(void)
 
 		struct ocre_ipc_response response = raw_response(s);
 		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+		ocre_ipc_response_clear(&response);
 	}
 
 	/* In different messages */
@@ -303,6 +304,7 @@ void test_error_start_with_too_many_fds(void)
 
 	struct ocre_ipc_response response = raw_response(s);
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+	ocre_ipc_response_clear(&response);
 
 	free(frame);
 
@@ -442,6 +444,7 @@ void test_partial_request(void)
 	struct ocre_ipc_response response = raw_response(s);
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
 	TEST_ASSERT_EQUAL_INT32(0, response.result);
+	ocre_ipc_response_clear(&response);
 }
 
 void test_idle_client(void)
@@ -492,6 +495,7 @@ void test_many_clients(void)
 	for (int i = 0; i < count; i++) {
 		struct ocre_ipc_response response = raw_response(sockets[i]);
 		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+		ocre_ipc_response_clear(&response);
 	}
 }
 
@@ -647,6 +651,7 @@ void test_half_closed_client(void)
 
 	struct ocre_ipc_response response = raw_response(s);
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+	ocre_ipc_response_clear(&response);
 }
 
 void test_many_waiters(void)
@@ -668,6 +673,7 @@ void test_many_waiters(void)
 	for (int i = 0; i < count; i++) {
 		struct ocre_ipc_response response = raw_response(sockets[i]);
 		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
+		ocre_ipc_response_clear(&response);
 	}
 }
 
@@ -691,6 +697,7 @@ void test_too_many_waiters(void)
 	for (int i = 0; i < count; i++) {
 		struct ocre_ipc_response response = raw_response(sockets[i]);
 		refused += response.error != OCRE_IPC_OK;
+		ocre_ipc_response_clear(&response);
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(0, refused);
@@ -1536,6 +1543,7 @@ void test_image_is_not_a_file(void)
 
 	struct ocre_ipc_response response = raw_response(s);
 	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
+	ocre_ipc_response_clear(&response);
 }
 
 #define OCRE_CLI OCRE_CLI_PATH

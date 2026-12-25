@@ -14,7 +14,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include "capture.h"
 #include "container_config.h"
 #include "context.h"
 
@@ -213,6 +217,46 @@ static void test_create_rejects_invalid_names(void)
 
 	assert_count(0);
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
+}
+
+/* The message is what the user sees. Nothing else is told by the runtime engine. */
+static void test_create_rejects_unreadable_mounts(void)
+{
+	int status;
+	char mount[300];
+	char expected[400];
+
+	tmp_mkdir("private");
+	snprintf(mount, sizeof(mount), "%s:/data", tmp_path("private"));
+	snprintf(expected, sizeof(expected), "The user 'nobody' cannot read '%s'\n", tmp_path("private"));
+	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("private"), 0700));
+
+	const char *mounts[] = {"/dev:/dev", mount, NULL};
+	const struct ocre_container_args args = {.mounts = mounts};
+
+	if (geteuid() != 0) {
+		TEST_IGNORE_MESSAGE("Only root can use more than one user");
+	}
+
+	/* Root can read everything */
+
+	TEST_ASSERT_NOT_NULL(create_with_args("root", &args));
+
+	pid_t pid = fork();
+	if (!pid) {
+		if (setgid(65534) || setuid(65534)) {
+			_exit(2);
+		}
+
+		capture_start();
+		const bool created = create_with_args("id", &args);
+		capture_stop();
+
+		_exit(!created && strstr(captured_stderr, expected) ? 0 : 1);
+	}
+
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 }
 
 static void test_create_rejects_invalid_mounts(void)
@@ -949,6 +993,7 @@ int main(void)
 	RUN_TEST(test_create_uses_the_runtime_by_name);
 	RUN_TEST(test_create_rejects_invalid_names);
 	RUN_TEST(test_create_rejects_invalid_mounts);
+	RUN_TEST(test_create_rejects_unreadable_mounts);
 	RUN_TEST(test_create_with_volumes);
 	RUN_TEST(test_remove_volume);
 	RUN_TEST(test_remove_image);

@@ -619,6 +619,43 @@ class Containers(TestCase):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "cli.wasm read /one/a.txt"))
 
+    @needs("has_users")
+    @needs("has_network")
+    def test_mount_without_permission(self):
+        directory = target.make_directory(first, "private")
+        inside = target.make_directory(first, "private/inside")
+        self.addCleanup(os.chmod, directory, 0o755)
+        with target.limited_user() as (user, ocre):
+            self.ok(f"{ocre} pull {server.url('cli.wasm')}")
+            os.chmod(directory, 0)
+            for path in (directory, inside):
+                for command in ("create", "run", "run -d"):
+                    self.fails(f"{ocre} {command} -n c -v {path}:/data cli.wasm",
+                               f"The user '{user}' cannot read '{path}'\n")
+            self.assertEqual("ID\tSTATUS\tIMAGE\n", self.ok(f"{ocre} ps"))
+            # It is checked again each time that the container starts
+            os.chmod(directory, 0o755)
+            for options in ("", "-d"):
+                with self.subTest(options):
+                    self.ok(f"{ocre} create {options} -n c -v {directory}:/data "
+                            "cli.wasm out hello")
+                    os.chmod(directory, 0)
+                    self.fails(f"{ocre} start c",
+                               f"The user '{user}' cannot read '{directory}'\n")
+                    self.assertIn("c\tCREATED\t", self.ok(f"{ocre} ps"))
+                    os.chmod(directory, 0o755)
+                    self.ok(f"{ocre} start c")
+                    self.assertEqual("0\n", self.ok(f"{ocre} wait c"))
+                    self.assertEqual("hello\n", self.ok(f"{ocre} logs c"))
+                    self.ok(f"{ocre} rm c")
+            # To read is enough. The container finds out that it cannot write.
+            os.chmod(directory, 0o555)
+            self.ok(
+                f"{ocre} create -n c -v {directory}:/data cli.wasm write /data/a.txt hello")
+            first.run(f"{ocre} start c")
+            self.assertEqual("104\n", self.ok(f"{ocre} wait c"))
+            self.ok(f"{ocre} rm c")
+
     def test_filesystem(self):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "cli.wasm write /a.txt hello"))
