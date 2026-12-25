@@ -18,8 +18,8 @@ import tempfile
 import time
 
 import certificates
-from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxTelnetTerminal, SerialTerminal,
-                      TelnetTerminal)
+from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxTelnetTerminal,
+                      SerialTerminal, TelnetTerminal)
 
 
 class Target:
@@ -638,9 +638,13 @@ class Nuttx(Target):
         self.scripts = 0
 
     def start(self):
+        with socket.socket() as s:
+            # Otherwise, the second terminal would be the one of the other system
+            if not s.connect_ex((self.address, self.port)):
+                raise AssertionError(
+                    f"Something else already uses the port {self.port}, for example another NuttX")
         self.console = NuttxConsoleTerminal(self.command)
         self.console_used = False
-        self.start_daemon()
 
     def start_daemon(self):
         self.console.start_command("ocred &")
@@ -651,9 +655,12 @@ class Nuttx(Target):
         """Returns when it has ended"""
         self.console.start_command("pkill -15 ocred")
         self.console.expect("Ocre daemon stopping")
-        self.console.synchronize()
-        while self.is_daemon_running():
-            self.console.wait(0.2)
+        while True:
+            # The commands that wait for a container also end now, and their output can be in the middle of a command
+            self.console.wait(0.5)
+            self.console.synchronize()
+            if not self.is_daemon_running():
+                break
 
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]
@@ -698,3 +705,28 @@ class Nuttx(Target):
         output, success = terminal.run(f"ls -l {name}")
         assert success, output
         return int(output.split()[2])
+
+
+class NuttxBoard(Nuttx):
+    """The same on a real board, where the images are in the flash"""
+    port = 23
+    can_crash = False
+    keeps_images = True
+
+    has_localhost = False
+
+    def __init__(self, serial, address, server):  # pylint: disable=super-init-not-called
+        self.serial = serial
+        self.address = address
+        self.has_network = address is not None
+        self.has_two_terminals = address is not None
+        self.server = server
+        self.is_qemu = False
+        self.scripts = 0
+
+    def start(self):
+        self.console = NuttxSerialTerminal(self.serial)
+        self.console_used = False
+
+    def stop(self):
+        """The terminals are already closed"""
