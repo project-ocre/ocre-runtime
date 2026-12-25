@@ -119,6 +119,11 @@ struct ocre_ipc_response {
 };
 
 /**
+ * @brief Get the name of a command
+ */
+const char *ocre_ipc_strcommand(uint32_t command);
+
+/**
  * @brief Get a description of an error
  */
 const char *ocre_ipc_strerror(uint32_t error);

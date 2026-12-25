@@ -118,7 +118,8 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 	alarm(0);
 
 	if (verbose) {
-		fprintf(stderr, "Request: command=%u id=%s\n", request.command, request.id ? request.id : "(none)");
+		fprintf(stderr, "Request: %s (id=%s)\n", ocre_ipc_strcommand(request.command),
+			request.id ? request.id : "none");
 	}
 
 	if (!error && ocre_local_call(local, &request, fds, fd_count, client, &response)) {
@@ -140,7 +141,7 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 	}
 
 	if (verbose || response.error) {
-		fprintf(stderr, "Response: command=%u error=%u (%s) result=%d\n", response.command, response.error,
+		fprintf(stderr, "Response: %s: %s (result=%d)\n", ocre_ipc_strcommand(response.command),
 			ocre_ipc_strerror(response.error), response.result);
 	}
 

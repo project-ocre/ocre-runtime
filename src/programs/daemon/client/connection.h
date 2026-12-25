@@ -10,7 +10,8 @@
 
 #include <stddef.h>
 
-#include <ocre/ipc/protocol.h>
+struct ocre_ipc_request;
+struct ocre_ipc_response;
 
 /*
  * Who serves the requests of the client. Each program has its own implementation: it is either the daemon, or the
@@ -33,5 +34,10 @@ void ocre_connection_close(struct connection *connection);
  */
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response);
+
+/**
+ * @brief From now on, write more messages to the standard error
+ */
+void ocre_connection_set_verbose(void);
 
 #endif /* OCRE_CLIENT_CONNECTION_H */

@@ -26,6 +26,48 @@
 #define CBOR_ADDITIONAL_INFO(byte) ((byte) & 0x1f)
 #define CBOR_BYTE_STRING	   2
 
+const char *ocre_ipc_strcommand(uint32_t command)
+{
+	switch (command) {
+		case OCRE_IPC_CREATE_CONTAINER:
+			return "create container";
+		case OCRE_IPC_GET_CONTAINER:
+			return "get container";
+		case OCRE_IPC_REMOVE_CONTAINER:
+			return "remove container";
+		case OCRE_IPC_GET_CONTAINER_COUNT:
+			return "get container count";
+		case OCRE_IPC_GET_CONTAINERS:
+			return "get containers";
+		case OCRE_IPC_GET_WORKING_DIRECTORY:
+			return "get working directory";
+		case OCRE_IPC_CONTAINER_START:
+			return "start container";
+		case OCRE_IPC_CONTAINER_GET_STATUS:
+			return "get container status";
+		case OCRE_IPC_CONTAINER_GET_IMAGE:
+			return "get container image";
+		case OCRE_IPC_CONTAINER_IS_DETACHED:
+			return "is container detached";
+		case OCRE_IPC_CONTAINER_PAUSE:
+			return "pause container";
+		case OCRE_IPC_CONTAINER_UNPAUSE:
+			return "unpause container";
+		case OCRE_IPC_CONTAINER_STOP:
+			return "stop container";
+		case OCRE_IPC_CONTAINER_KILL:
+			return "kill container";
+		case OCRE_IPC_CONTAINER_WAIT:
+			return "wait for container";
+		case OCRE_IPC_CONTAINER_ATTACH:
+			return "attach to container";
+		case OCRE_IPC_REMOVE_VOLUME:
+			return "remove volume";
+		default:
+			return "unknown command";
+	}
+}
+
 const char *ocre_ipc_strerror(uint32_t error)
 {
 	switch (error) {

@@ -256,6 +256,14 @@ class General(TestCase):
 
     def test_verbose(self):
         self.assertIn("Using context: ", self.ok("ocre -v ps"))
+        output = self.ok("ocre -v run -n c cli.wasm out hello")
+        self.assertIn(target.verbose_message, output)
+        self.assertIn("hello\n", output)
+        # The messages are only for the user
+        self.assertEqual("hello\n", self.ok("ocre logs c"))
+        self.ok("ocre rm c")
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm cli.wasm out hello"))
 
     def test_long_forms(self):
         self.assertEqual("c\n", self.ok(

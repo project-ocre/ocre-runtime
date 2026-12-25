@@ -455,6 +455,19 @@ void test_response_error(void)
 	TEST_ASSERT_EQUAL_STRING("container not found", ocre_ipc_strerror(response.error));
 }
 
+void test_command_names(void)
+{
+	/* If there is a new command, it needs a name */
+
+	for (uint32_t command = OCRE_IPC_CREATE_CONTAINER; command <= OCRE_IPC_REMOVE_VOLUME; command++) {
+		TEST_ASSERT_NOT_EQUAL(0, strcmp("unknown command", ocre_ipc_strcommand(command)));
+	}
+
+	TEST_ASSERT_EQUAL_STRING("wait for container", ocre_ipc_strcommand(OCRE_IPC_CONTAINER_WAIT));
+	TEST_ASSERT_EQUAL_STRING("unknown command", ocre_ipc_strcommand(0));
+	TEST_ASSERT_EQUAL_STRING("unknown command", ocre_ipc_strcommand(OCRE_IPC_REMOVE_VOLUME + 1));
+}
+
 void test_response_malformed(void)
 {
 	const uint8_t message[] = {0x9f, OCRE_IPC_VERSION, 0x04, 0xff};
@@ -485,6 +498,7 @@ int main(void)
 	RUN_TEST(test_response_result);
 	RUN_TEST(test_response_strings);
 	RUN_TEST(test_response_error);
+	RUN_TEST(test_command_names);
 	RUN_TEST(test_response_malformed);
 	return UNITY_END();
 }

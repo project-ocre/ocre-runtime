@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
 #include "../common/local.h"
@@ -15,7 +16,8 @@
 
 struct connection *ocre_connection_open(const char *workdir)
 {
-	/* The messages go to the user, so only use them for errors. This is also for the processes of the containers.
+	/* The messages go to the user, so only use them for errors, unless the user wants more. This is also for the
+	 * processes of the containers.
 	 */
 
 	__ocre_log_level = 1;
@@ -32,4 +34,9 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_re
 			 size_t fd_count, struct ocre_ipc_response *response)
 {
 	return ocre_local_call((struct local *)connection, request, fds, fd_count, -1, response);
+}
+
+void ocre_connection_set_verbose(void)
+{
+	__ocre_log_level = CONFIG_OCRE_LOG_LEVEL_DEFAULT;
 }

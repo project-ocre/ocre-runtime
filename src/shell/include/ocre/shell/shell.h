@@ -26,6 +26,9 @@ struct ocre_shell_io {
 
 	/** What kind of program this is, such as "daemon". It is in the output of "ocre version". Can be NULL. */
 	const char *mode;
+
+	/** Called before the command if the user asks for the verbose mode. Can be NULL. */
+	void (*set_verbose)(void);
 };
 
 /**

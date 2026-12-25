@@ -14,6 +14,8 @@
 
 #include <ocre/shell/shell.h>
 
+#include "client/connection.h"
+
 int main(int argc, char *argv[])
 {
 	/* This option only makes sense for the client, so the shell does not know about it */
@@ -54,7 +56,8 @@ int main(int argc, char *argv[])
 					 .terminal = isatty(STDIN_FILENO),
 					 .out = STDOUT_FILENO,
 					 .err = STDERR_FILENO,
-					 .mode = "daemon"};
+					 .mode = "daemon",
+					 .set_verbose = ocre_connection_set_verbose};
 
 	int ret = ocre_shell(context, &io, argc, argv);
 

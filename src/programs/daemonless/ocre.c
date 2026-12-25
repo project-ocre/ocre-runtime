@@ -13,6 +13,8 @@
 
 #include <ocre/shell/shell.h>
 
+#include "../daemon/client/connection.h"
+
 int main(int argc, char *argv[])
 {
 	const char *workdir = NULL;
@@ -49,7 +51,8 @@ int main(int argc, char *argv[])
 					 .terminal = isatty(STDIN_FILENO),
 					 .out = STDOUT_FILENO,
 					 .err = STDERR_FILENO,
-					 .mode = "daemonless"};
+					 .mode = "daemonless",
+					 .set_verbose = ocre_connection_set_verbose};
 
 	int rc = ocre_shell(context, &io, argc, argv);
 
