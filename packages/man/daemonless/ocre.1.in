@@ -68,6 +68,11 @@ If it is set, the default working directory is
 .BR http_proxy ", " https_proxy ", " no_proxy
 Proxy for
 .BR pull .
+.TP
+.B SSL_CERT_FILE
+File with the certificates that
+.B pull
+trusts for https, instead of the ones of the system.
 .SH SEE ALSO
 .BR systemctl (1)
 .PP

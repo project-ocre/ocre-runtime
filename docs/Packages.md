@@ -165,7 +165,7 @@ The daemon cannot use the ports below 1024 or the devices of the computer. The a
 
 Then run `sudo systemctl restart ocred.service`. This is for all the containers of the daemon.
 
-`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`.
+`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](OcreCli.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
 
 ## Files
 
