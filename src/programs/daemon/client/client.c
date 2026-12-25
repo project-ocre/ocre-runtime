@@ -381,6 +381,79 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
 	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name);
 }
 
+/* Everything here is shown to the user, so do not trust it */
+static bool parse_image(char *const *strings, struct ocre_image *image)
+{
+	char *end;
+
+	for (int i = 0; i < OCRE_IPC_IMAGE_STRINGS; i++) {
+		if (!strings[i]) {
+			return false;
+		}
+	}
+
+	image->name = strings[0];
+	image->size = strtoull(strings[1], &end, 10);
+	image->sha256 = strings[2];
+
+	return ocre_is_valid_name(image->name) && strings[1][0] >= '0' && strings[1][0] <= '9' && *end == '\0' &&
+	       strspn(image->sha256, "0123456789abcdef") == strlen(image->sha256);
+}
+
+int ocre_context_get_images(struct ocre_context *context, const char *name,
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+{
+	struct ocre_image image;
+	struct ocre_ipc_response response;
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_IMAGES, .id = (char *)name};
+
+	if (!context || !callback || call_with_fds(context, &request, NULL, 0, &response)) {
+		return -1;
+	}
+
+	int ret = response.result < 0 ? -1 : 0;
+
+	for (char **strings = response.strings; !ret && strings && *strings; strings += OCRE_IPC_IMAGE_STRINGS) {
+		if (!parse_image(strings, &image)) {
+			fprintf(stderr, "Invalid response: invalid image\n");
+			ret = -1;
+			break;
+		}
+
+		callback(arg, &image);
+	}
+
+	ocre_ipc_response_clear(&response);
+
+	return ret;
+}
+
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg)
+{
+	struct ocre_ipc_response response;
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_VOLUMES};
+
+	if (!context || !callback || call_with_fds(context, &request, NULL, 0, &response)) {
+		return -1;
+	}
+
+	int ret = response.result < 0 ? -1 : 0;
+
+	for (char **name = response.strings; !ret && name && *name; name++) {
+		if (!ocre_is_valid_name(*name)) {
+			fprintf(stderr, "Invalid response: invalid volume\n");
+			ret = -1;
+			break;
+		}
+
+		callback(arg, *name);
+	}
+
+	ocre_ipc_response_clear(&response);
+
+	return ret;
+}
+
 int ocre_context_get_container_count(struct ocre_context *context)
 {
 	if (!context) {

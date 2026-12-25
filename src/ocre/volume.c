@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,27 +101,86 @@ bool ocre_volume_is_in_mounts(char *const *mounts, const char *name)
 	return false;
 }
 
+/* Get the path of a volume, or of the directory with all of them if name is NULL */
+static char *get_path(const char *workdir, const char *name)
+{
+	size_t size = strlen(workdir) + strlen("/" OCRE_VOLUMES_DIR "/") + (name ? strlen(name) : 0) + 1;
+
+	char *path = malloc(size);
+	if (!path) {
+		LOG_ERR("Failed to allocate memory for volume path");
+		return NULL;
+	}
+
+	snprintf(path, size, "%s/" OCRE_VOLUMES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
+
+	return path;
+}
+
+static bool is_directory(const char *path)
+{
+	struct stat st;
+
+	return !stat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char *name), void *arg)
+{
+	int ret = 0;
+	const struct dirent *entry;
+
+	char *path = get_path(workdir, NULL);
+	if (!path) {
+		return -1;
+	}
+
+	/* It is only created with the first volume */
+
+	DIR *d = opendir(path);
+	if (!d && errno != ENOENT) {
+		LOG_ERR("Failed to open directory '%s': errno=%d", path, errno);
+		ret = -1;
+	}
+
+	free(path);
+
+	while (d && !ret && (entry = readdir(d))) {
+		if (!ocre_is_valid_name(entry->d_name)) {
+			continue;
+		}
+
+		path = get_path(workdir, entry->d_name);
+		if (!path) {
+			ret = -1;
+		} else if (is_directory(path)) {
+			callback(arg, entry->d_name);
+		}
+
+		free(path);
+	}
+
+	if (d) {
+		closedir(d);
+	}
+
+	return ret;
+}
+
 int ocre_volume_remove(const char *workdir, const char *name)
 {
 	int ret = -1;
-	struct stat st;
 
 	if (!ocre_is_valid_name(name)) {
 		LOG_ERR("Invalid volume name");
 		return -1;
 	}
 
-	size_t size = strlen(workdir) + strlen("/" OCRE_VOLUMES_DIR "/") + strlen(name) + 1;
-
-	char *path = malloc(size);
+	char *path = get_path(workdir, name);
 	if (!path) {
-		LOG_ERR("Failed to allocate memory for volume path");
 		return -1;
 	}
 
-	snprintf(path, size, "%s/" OCRE_VOLUMES_DIR "/%s", workdir, name);
-
-	if (stat(path, &st) || !S_ISDIR(st.st_mode)) {
+	if (!is_directory(path)) {
 		LOG_ERR("Volume '%s' does not exist", name);
 	} else if (ocre_util_rm_rf(path)) {
 		LOG_ERR("Failed to remove volume '%s'", name);

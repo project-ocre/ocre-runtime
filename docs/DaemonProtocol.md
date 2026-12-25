@@ -73,6 +73,10 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 16      | Attach to container   | required |             | `result` is 1 if it gets the input, 0 if not, and negative on failure |
 | 17      | Remove volume         | required |             | `result` is 0 on success, 1 if a container uses it, and negative on failure |
 | 18      | Remove image          | required |             | `result` is 0 on success, 1 if a container uses it, and negative on failure |
+| 19      | Get images            | optional |             | `result` is how many, or negative on failure. `strings` has 3 strings for each image: name, size in bytes, and SHA-256 |
+| 20      | Get volumes           | ignored  |             | `result` is how many, or negative on failure. `strings` are the names |
+
+Get images only returns the one with this name if there is an ID, and fails if it does not exist. The SHA-256 is 64 hexadecimal digits, or empty if the image is empty.
 
 The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`. The exit status must be read with the `OCRE_WIFEXITED()` family of macros from `ocre/container.h`.
 

@@ -5,17 +5,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdlib.h>
-#include <dirent.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <ocre/ocre.h>
 
-#include "../../ocre/util/sha256_file.h"
 #include "../command.h"
 
 static int usage(const struct ocre_shell_session *session)
@@ -25,155 +19,60 @@ static int usage(const struct ocre_shell_session *session)
 	return -1;
 }
 
-static void header(const struct ocre_shell_session *session)
+struct listing {
+	const struct ocre_shell_session *session;
+	bool has_header;
+};
+
+/* If the first image cannot be listed, there is only the message about it */
+static void print_header(struct listing *listing)
 {
-	ocre_shell_print(session, "SHA-256\t\t\t\t\t\t\t\t\tSIZE\tNAME\n");
+	if (!listing->has_header) {
+		ocre_shell_print(listing->session, "SHA-256\t\t\t\t\t\t\t\t\tSIZE\tNAME\n");
+		listing->has_header = true;
+	}
 }
 
-static int list_image(const struct ocre_shell_session *session, const char *name, const char *path)
+static void print_image(void *arg, const struct ocre_image *image)
 {
-	struct stat st;
+	struct listing *listing = arg;
 
-	if (!path) {
-		ocre_shell_message(session, "Invalid image path\n");
-		return -1;
-	}
-
-	if (stat(path, &st)) {
-		ocre_shell_message(session, "Failed to stat image '%s'\n", path);
-		return -1;
-	}
-
-	if (S_ISREG(st.st_mode)) {
-		char hash[65] = {0}; /* hash[64] is null-byte */
-
-		ocre_util_sha256_file(path, hash);
-
-		ocre_shell_print(session, "%s\t%ju\t%s\n", hash, (uintmax_t)st.st_size, name);
-	}
-
-	return 0;
-}
-
-static int list_images(const struct ocre_shell_session *session, const char *path)
-{
-	int ret = 0;
-	DIR *d;
-	const struct dirent *dir;
-
-	d = opendir(path);
-	if (!d) {
-		ocre_shell_message(session, "Failed to open directory '%s'\n", path);
-		return -1;
-	}
-
-	while ((dir = readdir(d)) != NULL) {
-		/* For example, a download that has not finished */
-
-		if (!ocre_is_valid_name(dir->d_name)) {
-			continue;
-		}
-
-		char *image_path = malloc(strlen(path) + strlen(dir->d_name) + 2);
-		if (!image_path) {
-			ocre_shell_message(session, "Failed to allocate memory for image path\n");
-			ret = -1;
-			break;
-		}
-
-		strcpy(image_path, path);
-		strcat(image_path, "/");
-		strcat(image_path, dir->d_name);
-
-		if (list_image(session, dir->d_name, image_path)) {
-			ocre_shell_message(session, "Failed to list image '%s'\n", image_path);
-			ret = -1;
-		}
-
-		free(image_path);
-	}
-
-	closedir(d);
-
-	return ret;
+	print_header(listing);
+	ocre_shell_print(listing->session, "%s\t%ju\t%s\n", image->sha256, (uintmax_t)image->size, image->name);
 }
 
 int ocre_shell_cmd_image_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	int ret = 0;
-
-	switch (argc) {
-		case 1: {
-			const char *working_directory = ocre_context_get_working_directory(session->context);
-			if (!working_directory) {
-				ocre_shell_message(session, "Failed to get the working directory\n");
-				return -1;
-			}
-
-			char *image_dir = malloc(strlen(working_directory) + strlen("/images") + 1);
-			if (!image_dir) {
-				ocre_shell_message(session, "Failed to allocate memory for image directory path\n");
-				return -1;
-			}
-
-			strcpy(image_dir, working_directory);
-			strcat(image_dir, "/images");
-
-			header(session);
-
-			if (list_images(session, image_dir)) {
-				ocre_shell_message(session, "Failed to list images in directory '%s'\n", image_dir);
-				ret = -1;
-			}
-
-			free(image_dir);
-
-			break;
-		}
-		case 2: {
-			const char *working_directory = ocre_context_get_working_directory(session->context);
-			if (!working_directory) {
-				ocre_shell_message(session, "Failed to get the working directory\n");
-				return -1;
-			}
-
-			/* Check if the provided image ID is valid */
-
-			if (!ocre_is_valid_name(argv[1])) {
-				ocre_shell_message(
-					session,
-					"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase "
-					"alphanumeric) and cannot start with '.'\n",
-					argv[1]);
-				return -1;
-			}
-
-			char *image_path = malloc(strlen(working_directory) + strlen("/images") + strlen(argv[1]) + 2);
-			if (!image_path) {
-				ocre_shell_message(session, "Failed to allocate memory for image path\n");
-				return -1;
-			}
-
-			strcpy(image_path, working_directory);
-			strcat(image_path, "/images/");
-			strcat(image_path, argv[1]);
-
-			header(session);
-
-			if (list_image(session, argv[1], image_path)) {
-				ocre_shell_message(session, "Failed to list image '%s'\n", image_path);
-				ret = -1;
-			}
-
-			free(image_path);
-
-			break;
-		}
-		default: {
-			ocre_shell_message(session, "'%s image ls' requires at most one argument\n\n", session->name);
-			return usage(session);
-		}
+	if (argc > 2) {
+		ocre_shell_message(session, "'%s image ls' requires at most one argument\n\n", session->name);
+		return usage(session);
 	}
 
-	return ret;
+	const char *name = argc == 2 ? argv[1] : NULL;
+
+	/* Check if the provided image ID is valid */
+
+	if (name && !ocre_is_valid_name(name)) {
+		ocre_shell_message(session,
+				   "Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase "
+				   "alphanumeric) and cannot start with '.'\n",
+				   name);
+		return -1;
+	}
+
+	struct listing listing = {.session = session};
+
+	if (ocre_context_get_images(session->context, name, print_image, &listing)) {
+		if (name) {
+			ocre_shell_message(session, "Failed to stat image '%s'\n", name);
+		} else {
+			ocre_shell_message(session, "Failed to list images\n");
+		}
+
+		return -1;
+	}
+
+	print_header(&listing);
+
+	return 0;
 }

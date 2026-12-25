@@ -14,11 +14,13 @@ target_sources(OcreCore
     image.c
     log_buffer.c
     ocre.c
+    sha256/sha256.c
     util/detach_keys.c
     util/directory.c
     util/line.c
     util/names.c
     util/rm_rf.c
+    util/sha256_file.c
     util/string_array.c
     util/unique_random_id.c
     volume.c

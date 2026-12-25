@@ -429,6 +429,8 @@ static enum ocre_ipc_error get_parameters(zcbor_state_t *state, struct ocre_ipc_
 		case OCRE_IPC_CONTAINER_ATTACH:
 		case OCRE_IPC_REMOVE_VOLUME:
 		case OCRE_IPC_REMOVE_IMAGE:
+		case OCRE_IPC_GET_IMAGES:
+		case OCRE_IPC_GET_VOLUMES:
 			return OCRE_IPC_OK;
 		default:
 			return OCRE_IPC_ERROR_COMMAND;
@@ -437,8 +439,17 @@ static enum ocre_ipc_error get_parameters(zcbor_state_t *state, struct ocre_ipc_
 
 static bool needs_id(uint32_t command)
 {
-	return command != OCRE_IPC_CREATE_CONTAINER && command != OCRE_IPC_GET_CONTAINER_COUNT &&
-	       command != OCRE_IPC_GET_CONTAINERS && command != OCRE_IPC_GET_WORKING_DIRECTORY;
+	switch (command) {
+		case OCRE_IPC_CREATE_CONTAINER:
+		case OCRE_IPC_GET_CONTAINER_COUNT:
+		case OCRE_IPC_GET_CONTAINERS:
+		case OCRE_IPC_GET_WORKING_DIRECTORY:
+		case OCRE_IPC_GET_IMAGES:
+		case OCRE_IPC_GET_VOLUMES:
+			return false;
+		default:
+			return true;
+	}
 }
 
 enum ocre_ipc_error ocre_ipc_request_decode(const uint8_t *message, size_t len, struct ocre_ipc_request *request)

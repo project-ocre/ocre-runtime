@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -436,6 +437,65 @@ static int remove_unused(const struct local *local, uint32_t command, const char
 	return ret;
 }
 
+/* An array of strings that grows */
+struct strings {
+	char **array;
+	size_t count;
+	bool failed;
+};
+
+static void add_string(struct strings *strings, const char *string)
+{
+	char *copy = strings->failed ? NULL : strdup(string);
+	char **array = copy ? realloc(strings->array, (strings->count + 2) * sizeof(char *)) : NULL;
+
+	if (!array) {
+		strings->failed = true;
+		free(copy);
+		return;
+	}
+
+	array[strings->count++] = copy;
+	array[strings->count] = NULL;
+	strings->array = array;
+}
+
+static void add_image(void *arg, const struct ocre_image *image)
+{
+	char size[32];
+
+	snprintf(size, sizeof(size), "%ju", (uintmax_t)image->size);
+
+	add_string(arg, image->name);
+	add_string(arg, size);
+	add_string(arg, image->sha256);
+}
+
+static void add_volume(void *arg, const char *name)
+{
+	add_string(arg, name);
+}
+
+/* List the images or the volumes. The result is how many, or negative on failure. */
+static void list_storage(const struct local *local, const struct ocre_ipc_request *request,
+			 struct ocre_ipc_response *response)
+{
+	const bool images = request->command == OCRE_IPC_GET_IMAGES;
+	struct strings strings = {0};
+
+	int rc = images ? ocre_image_list(local->workdir, request->id, add_image, &strings)
+			: ocre_volume_list(local->workdir, add_volume, &strings);
+
+	if (rc || strings.failed) {
+		ocre_ipc_strings_free(strings.array);
+		response->result = -1;
+		return;
+	}
+
+	response->strings = strings.array;
+	response->result = strings.count / (images ? OCRE_IPC_IMAGE_STRINGS : 1);
+}
+
 /* Start the supervisor of a container, and wait until it is ready. This closes the container.
  *
  * Returns the socket to send a request to it, or negative on failure.
@@ -626,6 +686,10 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		case OCRE_IPC_REMOVE_VOLUME:
 		case OCRE_IPC_REMOVE_IMAGE:
 			response->result = remove_unused(local, request->command, request->id);
+			return 0;
+		case OCRE_IPC_GET_IMAGES:
+		case OCRE_IPC_GET_VOLUMES:
+			list_storage(local, request, response);
 			return 0;
 		default:
 			break;

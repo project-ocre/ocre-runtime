@@ -8,6 +8,16 @@
 #ifndef IMAGE_H
 #define IMAGE_H
 
+struct ocre_image;
+
+/**
+ * List the images. Check ocre_context_get_images()
+ *
+ * @param workdir The working directory
+ */
+int ocre_image_list(const char *workdir, const char *name, void (*callback)(void *arg, const struct ocre_image *image),
+		    void *arg);
+
 /**
  * Remove an image. The caller must make sure that no container uses it.
  *

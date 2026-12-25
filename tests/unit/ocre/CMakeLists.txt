@@ -66,6 +66,11 @@ target_compile_definitions(test_container_log PRIVATE
     CONFIG_OCRE_CONTAINER_LOG_SIZE=512
 )
 
+ocre_add_unit_test(storage
+    SOURCES storage.c
+    LIBRARIES OcreTestLibrary
+)
+
 # These are not a part of the public interface
 ocre_add_unit_test(util
     SOURCES util.c
