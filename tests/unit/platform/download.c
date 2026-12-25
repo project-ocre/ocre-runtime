@@ -364,6 +364,27 @@ static void test_download_https(void)
 	assert_downloaded();
 }
 
+/* Without encryption, anybody in the network could change the image */
+static void test_download_https_redirect(void)
+{
+	char response[256];
+
+	https_server_start();
+	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
+
+	int len = sprintf(response, "HTTP/1.0 302 Found\r\nLocation: https://127.0.0.1:%d/file\r\n\r\n", https_port);
+	tmp_write("redirect", response, len);
+	tmp_write("file", "HTTP/1.0 200 OK\r\n\r\nabc", strlen("HTTP/1.0 200 OK\r\n\r\nabc"));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/redirect"), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("images/a")));
+
+	len = sprintf(response, "HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:%d/file\r\n\r\n", port);
+	tmp_write("redirect", response, len);
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/redirect"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "http"), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
+	assert_nothing_left();
+}
 #endif
 
 int main(void)
@@ -384,6 +405,7 @@ int main(void)
 
 	RUN_TEST(test_download_interrupted);
 	RUN_TEST(test_download_https);
+	RUN_TEST(test_download_https_redirect);
 #endif
 	return UNITY_END();
 }

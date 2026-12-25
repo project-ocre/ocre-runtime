@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -76,12 +77,17 @@ static int download(const char *url, FILE *file, int messages)
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
 	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_fd);
 
-	/* This is also for the redirections, which could be to a file of this computer. Without it, do not continue. */
+	/* This is also for the redirections, which could be to a file of this computer, or from https to http, where
+	 * anybody in the network can change the image. Without it, do not continue.
+	 */
+
+	const bool https = !strncasecmp(url, "https:", strlen("https:"));
 
 #if LIBCURL_VERSION_NUM >= 0x075500
-	CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+	CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, https ? "https" : "http,https");
 #else
-	CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+	CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROTOCOLS,
+				       (long)(https ? CURLPROTO_HTTPS : CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #endif
 
 	/* The certificates to trust, instead of the file of the system. The curl program does the same, but not always
