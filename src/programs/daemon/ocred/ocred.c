@@ -32,10 +32,6 @@
 #include "pid_file.h"
 #include "server.h"
 
-#ifndef DEFAULT_PID_FILE
-#define DEFAULT_PID_FILE "ocre.pid"
-#endif
-
 /* Each client has a helper for as long as it is connected. Half of them can wait for containers. */
 #define MAX_HELPERS	    1024
 
@@ -55,7 +51,7 @@ static int usage(const char *argv0)
 	fprintf(stderr, "  -w WORKDIR               Specifies a working directory\n");
 	fprintf(stderr, "  -H SOCKET_PATH           Listen on this UNIX domain socket (default: %s)\n",
 		OCRE_IPC_DEFAULT_SOCKET_PATH);
-	fprintf(stderr, "  -P PID_FILE              Use a PID file (default: %s)\n", DEFAULT_PID_FILE);
+	fprintf(stderr, "  -P PID_FILE              Write the process ID to this file (default: none)\n");
 	fprintf(stderr, "  -l LOG_FILE              Append the messages of the daemon to this file\n");
 	fprintf(stderr, "  -h                       Display this help message\n");
 
@@ -304,10 +300,6 @@ int main(int argc, char *argv[])
 		return usage(argv[0]);
 	}
 
-	if (!pid_file) {
-		pid_file = DEFAULT_PID_FILE;
-	}
-
 	if (!socket_path) {
 		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
 	}
@@ -327,7 +319,7 @@ int main(int argc, char *argv[])
 		sigdelset(&wait_mask, SIGHUP);
 	}
 
-	if (ocred_pid_file_acquire(pid_file)) {
+	if (pid_file && ocred_pid_file_acquire(pid_file)) {
 		return 1;
 	}
 

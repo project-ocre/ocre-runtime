@@ -44,7 +44,8 @@ Working directory, with the images, the containers and the volumes.
 Control socket.
 .TP
 .BI \-P " PID_FILE"
-File with the process ID of the daemon.
+Write the process ID of the daemon to this file. By default, there is none. This is for systems without
+.BR systemd (1).
 .TP
 .BI \-l " LOG_FILE"
 Append the messages to this file, and not to the standard error. After a
@@ -61,9 +62,6 @@ Working directory.
 .TP
 .I /run/ocre/ocre.sock
 Control socket.
-.TP
-.I /run/ocre/ocred.pid
-PID file.
 .SH SEE ALSO
 .BR ocre (1),
 .BR systemctl (1),

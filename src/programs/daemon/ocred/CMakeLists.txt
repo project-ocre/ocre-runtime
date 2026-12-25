@@ -16,8 +16,3 @@ target_link_libraries(ocred
     PRIVATE
     OcreContainerProcess
 )
-
-# For the packages of the distributions
-if (OCRE_SYSTEM_PATHS)
-    target_compile_definitions(ocred PRIVATE DEFAULT_PID_FILE="/run/ocre/ocred.pid")
-endif()

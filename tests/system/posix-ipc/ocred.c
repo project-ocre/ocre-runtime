@@ -1088,6 +1088,38 @@ void test_daemon_working_directory_option(void)
 			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id")));
 }
 
+/* They have the same current directory. Without the option for a PID file, the working directory and the socket are
+ * enough to refuse another one.
+ */
+void test_two_daemons_without_pid_file(void)
+{
+	char cwd[512];
+	char command[2048];
+	char output[4096];
+
+	TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+
+	/* Without --foreground, timeout sends each signal twice, and the second one ends the daemon immediately */
+
+	snprintf(command, sizeof(command),
+		 "rm -rf ./two && mkdir ./two && cd ./two && "
+		 "ocred() { exec timeout --foreground 60 '%s/" OCRED_PATH "' \"$@\" 2>&1; }; "
+		 "ocre() { '%s/" OCRE_CLI_PATH "' \"$@\" 2>&1; }; "
+		 "ready() { for i in $(seq 100); do ocre -H $1 ps > /dev/null && break; sleep 0.1; done; }; "
+		 "ocred -w a -H a.sock > /dev/null & a=$!; ocred -w b -H b.sock > /dev/null & b=$!; "
+		 "ready a.sock; ready b.sock; "
+		 "(ocred -w a -H c.sock) | grep -o 'is in use by a daemon'; "
+		 "(ocred -w c -H a.sock) | grep -o 'already a daemon listening'; "
+		 "ls -A; "
+		 "kill $a; wait $a; echo $?; ocre -H b.sock volume ls; "
+		 "kill $b; wait $b; echo $?; ls -A",
+		 cwd, cwd);
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("is in use by a daemon\nalready a daemon listening\n"
+				 "a\na.sock\nb\nb.sock\n0\nNAME\n0\na\nb\n",
+				 output);
+}
+
 void test_cli_without_daemon(void)
 {
 	/* They must fail, but not crash. The shell reports a crash as 128 or more, so use it to get the status. */
@@ -2003,6 +2035,7 @@ int main(void)
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_daemon_invalid_options);
 	RUN_TEST(test_daemon_working_directory_option);
+	RUN_TEST(test_two_daemons_without_pid_file);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);
 	RUN_TEST(test_second_daemon_same_socket);
