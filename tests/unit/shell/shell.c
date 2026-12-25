@@ -124,13 +124,12 @@ static void test_version(void)
 	TEST_ASSERT_NOT_NULL(strstr(captured_stdout, ocre_build_configuration.build_date));
 }
 
-/* The exit status is not defined, so it is not checked */
 static void test_help(void)
 {
 	static const char *const commands[] = {"help", "container help", "image help", "volume help"};
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		run(commands[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(commands[i]), commands[i]);
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Usage: ocre"), commands[i]);
 		TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	}
