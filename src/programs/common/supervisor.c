@@ -392,6 +392,31 @@ static int32_t handle_kill(void)
 	return 0;
 }
 
+/* Ask the container to end. Who requests this has to kill it if it takes too long. */
+static int32_t handle_stop(void)
+{
+	if (!pid) {
+		return handle_kill();
+	}
+
+	if (stopped) {
+		/* It was already requested */
+
+		return 0;
+	}
+
+	stopped = true;
+	ocre_store_set_restart(&entry, false);
+
+	/* If the container has not started yet, the process receives the signal when it has */
+
+	if (kill(pid, SIGTERM)) {
+		return -1;
+	}
+
+	return 0;
+}
+
 /* The result is 1 if the container has an input */
 static void handle_attach(struct client *client)
 {
@@ -465,6 +490,8 @@ static void handle_request(struct client *client, const struct ocre_ipc_request 
 			response.result = handle_kill();
 			break;
 		case OCRE_IPC_CONTAINER_STOP:
+			response.result = handle_stop();
+			break;
 		case OCRE_IPC_CONTAINER_PAUSE:
 		case OCRE_IPC_CONTAINER_UNPAUSE:
 			/* The runtime engine does not support these yet */

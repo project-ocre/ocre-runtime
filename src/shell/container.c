@@ -31,7 +31,7 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 	ocre_shell_message(session, "  run       Created and starts a new container\n");
 	ocre_shell_message(session, "  create    Create a new container\n");
 	ocre_shell_message(session, "  start     Start a container\n");
-	// ocre_shell_message(session, "  stop      Stop a running or paused container\n");
+	ocre_shell_message(session, "  stop      Stop a running or paused container\n");
 	ocre_shell_message(session, "  kill      Kill a running or paused container\n");
 	// ocre_shell_message(session, "  pause     Pause a running container\n");
 	// ocre_shell_message(session, "  unpause   Resume a paused container\n");

@@ -984,8 +984,7 @@ void test_cli_socket_option(void)
 /* The runtime engine cannot do these. They must fail, and the container must keep running. */
 void test_cli_not_supported_by_the_runtime(void)
 {
-	static const char *const commands[] = {"container stop id", "container pause id", "stop id", "pause id",
-					       "container unpause id"};
+	static const char *const commands[] = {"container pause id", "pause id", "container unpause id"};
 	char command[256];
 	char output[1024];
 

@@ -188,7 +188,9 @@ An Ocre container can be in one of the following states:
 - **Stopped**: The container has been stopped and the exit status has been collected.
 - **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`.
 
-The runtime engine may not support all the operations. The built-in WAMR engine does not support `ocre_container_stop()`, `ocre_container_pause()` and `ocre_container_unpause()`, which always fail. Use `ocre_container_kill()` to end one of its containers.
+`ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. The first one returns before the container has ended, and it is possible that it never does, so wait for some time and then kill it.
+
+The runtime engine may not support all the operations. The built-in one does not support `ocre_container_pause()` and `ocre_container_unpause()`, which always fail.
 
 The exit status given by `ocre_container_wait()` tells how the container ended. It has the same format as the one of `waitpid()`, and it is read with similar macros, which are available on all the platforms:
 
@@ -200,7 +202,8 @@ if (ocre_container_wait(container, &status) == 0) {
         /* It ended by itself */
         printf("exit code %d\n", OCRE_WEXITSTATUS(status));
     } else if (OCRE_WIFSIGNALED(status)) {
-        /* OCRE_SIGNAL_KILL if it was killed, OCRE_SIGNAL_ABORT if it was aborted by an error */
+        /* OCRE_SIGNAL_KILL if it was killed, OCRE_SIGNAL_TERM if it was stopped, and OCRE_SIGNAL_ABORT if it was
+         * aborted by an error */
         printf("terminated by signal %d\n", OCRE_WTERMSIG(status));
     }
 }

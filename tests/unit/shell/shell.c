@@ -343,7 +343,7 @@ static const struct {
 	{"start", "start(c) ", {false, true, false, false, false, true, false}},
 	{"kill", "kill(c) ", {false, false, true, false, false, true, false}},
 	{"rm", "remove(c) ", {false, true, false, false, false, true, true}},
-	{"stop", "stop(c) ", {false, false, true, false, false, false, false}},
+	{"stop", "stop(c) ", {false, false, true, true, false, true, false}},
 	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},
 	{"unpause", "unpause(c) ", {false, false, false, true, false, false, false}},
 };
@@ -369,6 +369,26 @@ static void test_container_commands_in_each_status(void)
 			}
 		}
 	}
+}
+
+static void test_stop(void)
+{
+	static const char *const invalid[] = {"stop -t c",    "stop -t 1",	    "stop -t -1 c", "stop -t x c",
+					      "stop -t 1x c", "stop -t 99999999 c", "stop -x c",    "stop c -t 1"};
+
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		ASSERT_REFUSED(invalid[i]);
+	}
+
+	/* It is only killed if it does not end in time */
+
+	ASSERT_ACCEPTED("stop -t 60 c", "stop(c) ");
+
+	fake.ignores_stop = true;
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t 0 c", "stop(c) kill(c) ");
 }
 
 static void test_container_commands_report_failure(void)
@@ -947,6 +967,7 @@ int main(void)
 	RUN_TEST(test_run);
 	RUN_TEST(test_run_failure);
 	RUN_TEST(test_container_commands_in_each_status);
+	RUN_TEST(test_stop);
 	RUN_TEST(test_container_commands_report_failure);
 	RUN_TEST(test_container_commands_wrong_arguments);
 	RUN_TEST(test_wait);

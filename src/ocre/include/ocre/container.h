@@ -57,6 +57,9 @@
 /** Terminated by ocre_container_kill(). Same value as SIGKILL. */
 #define OCRE_SIGNAL_KILL	      9
 
+/** Terminated by ocre_container_stop(), without a handler in the application. Same value as SIGTERM. */
+#define OCRE_SIGNAL_TERM	      15
+
 /** The exit code of a container that could not be executed. Same value as in the POSIX shell and posix_spawn(). */
 #define OCRE_EXIT_CODE_NOT_EXECUTED   127
 
@@ -187,10 +190,11 @@ int ocre_container_unpause(struct ocre_container *container);
  *
  * Stops a container in the context. The container must be in the RUNNING state, otherwise it will fail.
  *
- * The operation will signal the container to stop, and after a grace period, it will be forcefully terminated if not
- * exited.
+ * This asks the container to end, as SIGTERM does for a program of the operating system, and returns. If the
+ * application has a handler for the signal, it can finish its work first, and it decides when to end and with which
+ * exit code. If not, the container ends immediately, and its exit status is OCRE_SIGNAL_TERM.
  *
- * Note: This is currently not supported in WAMR containers.
+ * It is possible that a container does not end. So wait for some time, and then use ocre_container_kill().
  *
  * @param container A pointer to the container to stop
  *

@@ -57,6 +57,10 @@ INVALID_IMAGES = {
              + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\4\1\2\0\x0b",
 }
 
+# (module (memory (export "memory") 1) (func (export "_start") (loop br 0)))
+LOOP = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
+        + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\x09\1\7\0\3\x40\x0c\0\x0b\x0b")
+
 
 class ImageServer:
     def __init__(self, images):
@@ -136,6 +140,7 @@ def setUpModule():
     images = {
         "cli.wasm": read_app("cli"),
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
+        "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
     }
     server = ImageServer(images)
@@ -307,7 +312,7 @@ class General(TestCase):
             "ocre attach --nothing c": "Invalid option",
             "ocre attach --detach-keys": "Invalid option",
         }
-        for command in ("start", "kill", "wait", "rm", "logs", "attach"):
+        for command in ("start", "stop", "kill", "wait", "rm", "logs", "attach"):
             message = "requires exactly one argument"
             cases[f"ocre {command}"] = message
             cases[f"ocre {command} a b"] = message
@@ -607,6 +612,91 @@ class Containers(TestCase):
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
         self.assertEqual(("137\n", True), second.finish_command())
+
+
+class Stop(TestCase):
+    def wait_until_ready(self):
+        """Wait until the program has written this. Then the handler is there."""
+        for _ in range(100):
+            if "ready\n" in self.ok("ocre logs c"):
+                return
+            first.wait(0.1)
+        self.fail("The program is not ready")
+
+    def test_handler(self):
+        # It can finish its work, and choose the exit code
+        for command in ("wait", "tick", "cat"):
+            with self.subTest(command):
+                options = "-i" if command == "cat" else ""
+                first.run("ocre rm c")
+                self.ok(f"ocre run -d {options} -n c cli.wasm "
+                        f"on-stop continue out ready {command} out goodbye exit 3")
+                self.wait_until_ready()
+                self.assertEqual("c\n", self.ok("ocre stop c"))
+                self.assertStatus("STOPPED", "c")
+                self.assertEqual("3\n", self.ok("ocre wait c"))
+                output = self.ok("ocre logs c")
+                self.assertTrue(output.startswith("ready\n"), output)
+                self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
+
+    def test_no_handler(self):
+        self.ok("ocre run -d -n c cli.wasm wait")
+        self.assertEqual("c\n", self.ok("ocre container stop c"))
+        self.assertEqual("143\n", self.ok("ocre wait c"))
+        self.fails("ocre stop c", "is not running")
+        # The next time, it is not stopped
+        self.ok("ocre start c")
+        self.assertStatus("RUNNING", "c")
+
+    @needs("has_network")
+    @needs("has_preemption")
+    def test_without_raise(self):
+        # A program that does not have the function for it, and never calls the system
+        self.ok(f"ocre pull {server.url('loop.wasm')}")
+        self.ok("ocre run -d -n c loop.wasm")
+        self.ok("ocre stop c")
+        self.assertEqual("143\n", self.ok("ocre wait c"))
+        self.ok("ocre rm c")
+        self.ok("ocre image rm loop.wasm")
+
+    def test_too_long(self):
+        commands = ["on-stop ignore out ready wait"]
+        if target.has_preemption:
+            commands.append("on-stop continue out ready busy")
+        for command in commands:
+            with self.subTest(command):
+                first.run("ocre rm c")
+                self.ok(f"ocre run -d -n c cli.wasm {command}")
+                self.wait_until_ready()
+                self.ok("ocre stop -t 1 c")
+                self.assertEqual("137\n", self.ok("ocre wait c"))
+
+    @needs("has_restart")
+    def test_restart_policy(self):
+        self.ok("ocre run -d -n c --restart always cli.wasm out again wait")
+        self.ok("ocre stop c")
+        first.wait(1)
+        self.assertStatus("STOPPED", "c")
+        self.assertEqual("again\n", self.ok("ocre logs c"))
+        # While it waits to start again
+        self.ok("ocre rm c")
+        self.ok("ocre run -d -n c --restart always cli.wasm out again")
+        first.wait(1)
+        self.ok("ocre stop c")
+        count = self.ok("ocre logs c").count("again")
+        first.wait(2)
+        self.assertEqual(count, self.ok("ocre logs c").count("again"))
+
+    @needs("has_detached_removal")
+    def test_automatic_removal(self):
+        self.ok("ocre run -d --rm -n c cli.wasm wait")
+        self.assertEqual("c\n", self.ok("ocre stop c"))
+        self.assertEqual({}, self.containers())
+
+    def test_wrong_arguments(self):
+        for options in ("-t c", "-t x c", "-t -1 c", "-x c"):
+            with self.subTest(options):
+                self.fails(f"ocre stop {options}", "Usage: ")
 
 
 class Volumes(TestCase):

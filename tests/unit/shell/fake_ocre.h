@@ -31,6 +31,7 @@ struct fake_ocre {
 	bool create_fails;
 	bool list_fails;
 	bool download_fails;
+	bool ignores_stop; /**< The containers only end if they are killed */
 
 	/** Everything that was called to change something, for example "create(...) start(id) " */
 	char calls[4096];

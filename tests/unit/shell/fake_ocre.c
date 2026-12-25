@@ -181,7 +181,13 @@ int ocre_container_start(struct ocre_container *container)
 
 int ocre_container_stop(struct ocre_container *container)
 {
-	return change("stop", container);
+	int rc = change("stop", container);
+
+	if (!rc && !fake.ignores_stop) {
+		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+	}
+
+	return rc;
 }
 
 int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
@@ -210,7 +216,13 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 
 int ocre_container_kill(struct ocre_container *container)
 {
-	return change("kill", container);
+	int rc = change("kill", container);
+
+	if (!rc) {
+		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+	}
+
+	return rc;
 }
 
 int ocre_container_pause(struct ocre_container *container)

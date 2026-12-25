@@ -67,7 +67,7 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 	ocre_shell_message(session, "  create    container create\n");
 	ocre_shell_message(session, "  run       container run\n");
 	ocre_shell_message(session, "  start     container start\n");
-	// ocre_shell_message(session, "  stop      container stop\n");
+	ocre_shell_message(session, "  stop      container stop\n");
 	ocre_shell_message(session, "  wait      container wait\n");
 	ocre_shell_message(session, "  kill      container kill\n");
 	// ocre_shell_message(session, "  pause     container pause\n");
