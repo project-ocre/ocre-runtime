@@ -1368,20 +1368,15 @@ class Logs(TestCase):
         # There is nothing to wait for
         self.assertEqual(self.ok("ocre logs c"), self.ok("ocre logs -f c"))
 
-    @needs("has_redirection")
+    @needs("has_supervisor")
     def test_errors(self):
-        # It waits for the end of the input, and then does something wrong. If this is right after the start, the
-        # message can go to another place.
-        self.ok("ocre run -d -i -n c cli.wasm out ready cat trap")
-        self.wait_until_ready()
-        first.start_command("ocre attach c")
-        first.expect("Ctrl-C kills it.\n")
-        first.wait(0.3)
-        first.type("\x04")
-        first.finish_command()
-        self.assertEqual("134\n", self.ok("ocre wait c"))
-        self.assertEqual("ready\n", self.ok("ocre logs c 2> /dev/null"))
-        self.assertIn("unreachable", self.ok("ocre logs c > /dev/null"))
+        # The runtime engine tells what went wrong, also if this is right after the start
+        for _ in range(10):
+            self.ok("ocre run -d -n c cli.wasm out before trap")
+            self.assertEqual("134\n", self.ok("ocre wait c"))
+            self.assertEqual("before\n", self.ok("ocre logs c 2> /dev/null"))
+            self.assertIn("unreachable", self.ok("ocre logs c > /dev/null"))
+            self.ok("ocre rm c")
 
     def test_not_detached(self):
         self.ok("ocre run -n c cli.wasm out hello")

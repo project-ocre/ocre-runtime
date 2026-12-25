@@ -161,11 +161,16 @@ static int run(const struct process_params *params, int messages)
 
 	struct ocre_container *container = load(params);
 
-	/* Only the errors are interesting in the log. This is before the start, because the container already writes
-	 * there while we redirect our messages.
+	/* Only the errors are interesting in the log. This is before the start, because a container can fail at once.
+	 * If it is not detached, the start only returns when it has ended, and until then the messages are for who has
+	 * started it.
 	 */
 
 	__ocre_log_level = 1;
+
+	if (container && params->config->detached) {
+		redirect_messages(params);
+	}
 
 	if (!container || ocre_container_start(container)) {
 		goto finish;

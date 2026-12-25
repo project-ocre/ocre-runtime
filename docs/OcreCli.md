@@ -234,7 +234,7 @@ These are the last lines that the container wrote since the user last started it
 | Daemon and daemonless | In the [directory of the container](StateInformation.md#containers) | 1 MB. Set it when you [build Ocre](BuildSystemLinux.md#build-time-variables) |
 | Firmware on Zephyr | In RAM, so they are lost when the device restarts | 4 KB. Set it in the [configuration](ZephyrConfiguration.md#logs-of-the-containers) |
 
-On Linux, the logs also have the errors of the runtime engine. If the output of the container was redirected by an application that uses the API, there are no logs.
+On Linux, the logs of a detached container also have the errors of the runtime engine, for example why it was aborted. For the other containers, these go to the standard error of `ocre` in daemonless, and to the log of the daemon. If the output of the container was redirected by an application that uses the API, there are no logs.
 
 On Zephyr, press Ctrl-C to stop `-f`. It is not possible with MCUmgr, because there is no keyboard.
 
