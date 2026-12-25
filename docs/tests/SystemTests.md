@@ -209,7 +209,7 @@ If only some targets have a feature, add an attribute to `targets.py`, and `@nee
 
 The test uses everything that [Ocre CLI](../OcreCli.md) documents. When all the cases have passed, it reads that page, and compares it with the commands that the cases have typed. It fails in these cases:
 
-- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case.
+- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case. The same is true for the [drivers](../vfs/README.md#the-drivers) of the virtual files, with the options in the table of each page.
 - One was used, but is not documented.
 
 For example, if there is no case for `-r`:

@@ -367,6 +367,8 @@ class OciImage(Daemon):
     # Its processes are in the OCI container. The test of the daemon has these cases.
     has_supervisor = False
     has_users = False
+    # The daemon does not see the files in /tmp and the devices of this computer
+    examples = ()
     # The computers of CI that build the image do not have it
     has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
     # There, this is the OCI container, and not this computer

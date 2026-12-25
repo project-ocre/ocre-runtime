@@ -3,9 +3,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What docs/OcreCli.md documents, to find out what the test never used.
+"""What docs/OcreCli.md and docs/vfs document, to find out what the test never used.
 
-Everything has a name, as in "ocre ps", "ocre -v" or "ocre container run -k CAPABILITY".
+Everything has a name, as in "ocre ps", "ocre -v", "ocre container run -k CAPABILITY", or "-D timer,every=TIME".
 """
 
 import re
@@ -113,6 +113,38 @@ class Page:
             if command in self.commands:
                 names |= self.parse_options(
                     command, args[len(name.split()):])
+        return names
+
+
+class Drivers:
+    """The drivers in the table of docs/vfs/README.md, and the options in the table of each page"""
+
+    def __init__(self, directory):
+        self.names = set()
+        text = (directory / "README.md").read_text(encoding="utf-8")
+        for driver, page in re.findall(r"^\| \[`(\w+)`\]\((drivers/\w+\.md)\)", text, re.MULTILINE):
+            self.names.add(f"-D {driver}")
+            text = (directory / page).read_text(encoding="utf-8")
+            section = text.split("\n## Options\n")[1].split("\n## ")[0]
+            for cell in re.findall(r"^\| (`[^|]*)", section, re.MULTILINE):
+                self.names |= {f"-D {driver},{option}"
+                               for option in re.findall("`(.+?)`", cell)}
+
+    def parse(self, line):
+        """Returns the names of the drivers and options that this line uses"""
+        names = set()
+        for quoted, plain in re.findall(r" -D (?:'(.+?)'|(\S+))", line):
+            driver, *options = re.split(r"(?<!\\),",
+                                        (quoted or plain).split("=", 1)[1])
+            names.add(f"-D {driver}")
+            for option in options:
+                name = f"-D {driver},{option}"
+                if name not in self.names:
+                    # The value can be anything. The documentation has a word in capital letters instead.
+                    key = name.split("=")[0]
+                    name = next((other for other in self.names
+                                 if re.fullmatch(rf"{key}=[A-Z_]+", other)), name)
+                names.add(name)
         return names
 
 
