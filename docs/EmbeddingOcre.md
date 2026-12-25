@@ -157,4 +157,31 @@ Now you can run your application:
 
 And it should run the `hello.wasm` container.
 
+## Containers after a restart of your application
+
+By default, `ocre_destroy_context()` removes the containers, and what is left of the containers after a crash is removed by the next `ocre_create_context()`. Build with `OCRE_KEEP_CONTAINERS` to keep them in the working directory:
+
+```sh
+cmake .. -DOCRE_KEEP_CONTAINERS=ON
+```
+
+Then `ocre_create_context()` loads the containers of the last time, except for the ones that were created with `auto_remove`. They are not running yet. Two functions belong to this:
+
+- `ocre_context_start_at_boot()` starts the containers that have to run, according to their [restart policy](OcreCli.md#start-at-boot). Call it once, when your application is ready.
+- `ocre_context_stop_containers()` stops all of them, because your application ends. The ones that do not end in the given time are killed. The next time, `ocre_context_start_at_boot()` starts the same containers again.
+
+This is different from `ocre_container_stop()`, which means that the user does not want this container to run anymore. A container with the policy `unless-stopped` then also does not start the next time.
+
+```c
+/* At the end of your application. The containers have 10 seconds to save their data. */
+
+ocre_context_stop_containers(ocre, 10000);
+ocre_destroy_context(ocre);
+ocre_deinitialize();
+```
+
+[Custom Zephyr Application](CustomZephyrApplication.md#containers-after-a-restart) has more details, which are the same on Linux. The settings of the containers, with their environment variables, are saved in files that only the user of your application can read.
+
+The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs also keep their containers, but in another way, so they do not need this option.
+
 For more information, check the [Linux Build system](BuildSystemLinux.md) documentation. To run something that is not WebAssembly, check [Custom runtime engine](CustomRuntime.md).

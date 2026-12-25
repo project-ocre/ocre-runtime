@@ -53,7 +53,8 @@ static struct ocre_container *load(const struct process_params *params)
 		return NULL;
 	}
 
-	context = ocre_context_create(params->workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0);
+	context = ocre_context_create(params->workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0,
+				      false);
 	if (!context) {
 		return NULL;
 	}

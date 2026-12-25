@@ -281,7 +281,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	ocre_delete_container_workdirs(add->working_directory);
 #endif
 
-	context = ocre_context_create(add->working_directory, NULL, 0);
+	context = ocre_context_create(add->working_directory, NULL, 0, true);
 	if (!context) {
 		LOG_ERR("Failed to create Ocre context");
 		goto error;

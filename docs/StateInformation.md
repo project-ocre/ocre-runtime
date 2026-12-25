@@ -44,7 +44,17 @@ This is used to provide a non-volatile storage to the container. It gets removed
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
 
-What is left here by a process that did not exit cleanly is removed when the Ocre Library creates a new context, or when the daemon starts.
+What is left here by a process that did not exit cleanly is removed when the Ocre Library creates a new context, or when the daemon starts. Only the directories with a `config` file stay.
+
+#### Ocre Library
+
+If the option to keep the containers is set, which is `CONFIG_OCRE_KEEP_CONTAINERS` on Zephyr and `OCRE_KEEP_CONTAINERS` on [Linux](EmbeddingOcre.md#containers-after-a-restart-of-your-application), there is a subdirectory for every container, except for the ones that were created with `auto_remove`. It has these files:
+
+- `config`: The settings of the container, in the same [format](#settings-of-a-container) as on Linux.
+- `restart`: Only if the container has the restart policy `always` or `unless-stopped`, and has to start after a restart of the device. It is empty. For `always`, it is written the first time that the container is started, and it stays. For `unless-stopped`, it is removed if the user stops the container.
+- `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
+
+This is less than what the programs for Linux save, because each write wears out the flash. [What is written](CustomZephyrApplication.md#what-is-written-to-the-flash) explains when this happens.
 
 #### Daemon and daemonless on Linux
 

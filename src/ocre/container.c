@@ -28,6 +28,7 @@
 
 #include "ocre.h"
 #include "container.h"
+#include "container_store.h"
 #include "context.h"
 #include "log_buffer.h"
 #include "restart.h"
@@ -79,6 +80,9 @@ struct ocre_container {
 	int references;			  /* Who still uses this structure. The context is one of them. */
 	int readers;			  /* Threads that read its log */
 	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
+	const char *directory;		  /* Where it is saved. NULL if it is not. */
+	bool starts_at_boot;		  /* The same as in the directory, once it was read */
+	bool directory_read;
 	struct restart restart;
 	int64_t start_time;	     /* In milliseconds */
 	int64_t restart_time;	     /* If it is restarting */
@@ -372,6 +376,23 @@ static void notify_waiting_locked(struct ocre_container *container)
 	notify_all(container);
 }
 
+/* Remember what the user wants, for after a reset. This only writes to the flash if it changes. */
+static int set_start_at_boot_locked(struct ocre_container *container, bool start)
+{
+	if (!container->directory || container->starts_at_boot == start) {
+		return 0;
+	}
+
+	if (ocre_container_store_set_restart(container->directory, start)) {
+		LOG_ERR("Failed to save if container '%s' starts after a reset: errno=%d", container->id, errno);
+		return -1;
+	}
+
+	container->starts_at_boot = start;
+
+	return 0;
+}
+
 static void set_running_locked(struct ocre_container *container)
 {
 	container->status = OCRE_CONTAINER_STATUS_RUNNING;
@@ -627,14 +648,16 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 					     const char *volumes_dir, void *shared_heap, size_t shared_heap_size,
 					     const char *runtime, const char *container_id, bool detached,
 					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
-					     int stderr_fd)
+					     int stderr_fd, bool usable)
 {
 	int rc;
 	const char **capabilities = NULL;
 	const char **devices = NULL;
 	char **mounts = NULL;
 
-	if (!runtime) {
+	if (!usable) {
+		arguments = NULL;
+	} else if (!runtime) {
 		runtime = ocre_find_best_matching_runtime(img_path);
 		if (!runtime) {
 			LOG_ERR("Failed to find best matching runtime engine. Please specify a valid runtime engine.");
@@ -717,8 +740,8 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		}
 	}
 
-	container->runtime = ocre_get_runtime(runtime);
-	if (!container->runtime) {
+	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
+	if (usable && !container->runtime) {
 		LOG_ERR("Invalid runtime engine '%s'", runtime);
 		goto error_free;
 	}
@@ -742,6 +765,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	container->detached = detached;
+
+	if (!usable) {
+		container->status = OCRE_CONTAINER_STATUS_ERROR;
+		return container;
+	}
 
 	if (stdin_fd < 0) {
 		stdin_fd = detached && arguments && arguments->interactive ? open_input(container) : STDIN_FILENO;
@@ -851,7 +879,10 @@ int ocre_container_destroy(struct ocre_container *container)
 		}
 	}
 
-	container->runtime->destroy(container->runtime_context);
+	if (container->runtime) {
+		container->runtime->destroy(container->runtime_context);
+	}
+
 	close_log(container);
 
 	ocre_util_string_array_free(container->argv);
@@ -889,6 +920,24 @@ void ocre_container_release(struct ocre_container *container)
 void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context)
 {
 	container->auto_remove = context;
+}
+
+void ocre_container_set_directory(struct ocre_container *container, const char *directory)
+{
+	pthread_mutex_lock(&container->mutex);
+
+	container->directory = directory;
+
+	if (directory && !container->directory_read) {
+		/* After an error, it is not known. Then the next start writes it again. */
+
+		const int restart = ocre_container_store_get_restart(directory);
+
+		container->starts_at_boot = restart == 1;
+		container->directory_read = restart >= 0;
+	}
+
+	pthread_mutex_unlock(&container->mutex);
 }
 
 static int create_thread(pthread_t *thread, struct container_thread_params *params)
@@ -979,6 +1028,15 @@ static int start_container(struct ocre_container *container, bool *in_use)
 		goto unlock_mutex;
 	}
 
+	/* Before it runs, because it could reset the device */
+
+	const bool started_at_boot = container->starts_at_boot;
+
+	if ((container->restart.policy == RESTART_ALWAYS || container->restart.policy == RESTART_UNLESS_STOPPED) &&
+	    set_start_at_boot_locked(container, true)) {
+		goto unlock_mutex;
+	}
+
 	struct container_thread_params *params;
 	params = malloc(sizeof(struct container_thread_params));
 	if (!params) {
@@ -1048,6 +1106,10 @@ error_status:
 
 	LOG_INF("Setting container '%s' status to ERROR", container->id);
 	container->status = OCRE_CONTAINER_STATUS_ERROR;
+
+	if (!started_at_boot) {
+		set_start_at_boot_locked(container, false);
+	}
 
 unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
@@ -1179,6 +1241,12 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 	return rc;
 }
 
+/* Returns 0 if this also stays so after a reset */
+static int stopped_by_user_locked(struct ocre_container *container)
+{
+	return container->restart.policy == RESTART_UNLESS_STOPPED ? set_start_at_boot_locked(container, false) : 0;
+}
+
 int ocre_container_stop(struct ocre_container *container)
 {
 	int ret = -1;
@@ -1195,7 +1263,7 @@ int ocre_container_stop(struct ocre_container *container)
 	}
 
 	if (cancel_restart_locked(container)) {
-		ret = 0;
+		ret = stopped_by_user_locked(container);
 		goto unlock_mutex;
 	}
 
@@ -1212,6 +1280,9 @@ int ocre_container_stop(struct ocre_container *container)
 	LOG_INF("Sending stop signal to container '%s'", container->id);
 
 	ret = end_locked(container, container->runtime->stop);
+	if (!ret) {
+		ret = stopped_by_user_locked(container);
+	}
 
 unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
@@ -1238,7 +1309,7 @@ int ocre_container_kill(struct ocre_container *container)
 	}
 
 	if (cancel_restart_locked(container)) {
-		ret = 0;
+		ret = stopped_by_user_locked(container);
 		goto unlock_mutex;
 	}
 
@@ -1248,6 +1319,9 @@ int ocre_container_kill(struct ocre_container *container)
 	}
 
 	ret = end_locked(container, container->runtime->kill);
+	if (!ret) {
+		ret = stopped_by_user_locked(container);
+	}
 
 	LOG_INF("Sent kill signal to container '%s'", container->id);
 

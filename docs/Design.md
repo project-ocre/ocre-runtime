@@ -39,7 +39,7 @@ The library has **contexts**, and each context has **containers**:
 - `ocre_create_context()` creates a context. It belongs to a [working directory](StateInformation.md), with the images, the volumes and the files of the containers. Two contexts cannot use the same directory at the same time.
 - `ocre_context_create_container()` creates a container in a context, from an image and its settings: arguments, environment variables, [capabilities](WritingContainers.md#capabilities), mounts and [virtual files](vfs/README.md).
 
-When a context is destroyed, its containers are killed and removed. The images and the volumes stay.
+When a context is destroyed, its containers are killed and removed. The images and the volumes stay. With `CONFIG_OCRE_KEEP_CONTAINERS`, the containers also stay in the working directory, except for the ones with `auto_remove`, and the next context has them again.
 
 Each container runs in a thread of your application. The API can be used from several threads at the same time.
 
@@ -58,7 +58,7 @@ An Ocre container can be in one of the following states:
 - **Paused**: The container has been paused and is not running.
 - **Exited**: The container has exited but the exit status has not been collected yet (transient; resolved by `ocre_container_wait()`).
 - **Stopped**: The container has been stopped and the exit status has been collected.
-- **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`.
+- **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. A container that was [kept](StateInformation.md#ocre-library) and cannot be used anymore is also in this state.
 
 `ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it.
 

@@ -156,6 +156,24 @@ config OCRE_FILESYSTEM
     help
       Enable support for containers to access the filesystem
 
+config OCRE_KEEP_CONTAINERS
+    bool "Keep the containers after a reset"
+    default n
+    depends on OCRE_FILESYSTEM
+    help
+        Save the containers in the working directory, except for the ones that
+        remove themselves. ocre_create_context() loads them again, and
+        ocre_context_start_at_boot() starts the ones with a restart policy that
+        were running.
+
+        The flash is only written when a container is created or removed, and
+        when a container with the restart policy "always" or "unless-stopped" is
+        started or stopped by the user. It is not written when a container exits
+        or starts again by itself.
+
+        The environment variables of the containers are also saved, and they are
+        not encrypted.
+
 config OCRE_API
     bool "Enable the ocre:api capability (deprecated)"
     default y

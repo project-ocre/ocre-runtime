@@ -150,8 +150,8 @@ struct ocre_container_args {
 	 * Between two runs, the container is STOPPED. It does not start again after ocre_container_stop() or
 	 * ocre_container_kill(), which can also be used then, until ocre_container_start().
 	 *
-	 * With the Ocre Library, the containers do not survive a restart of the system, so "always" and
-	 * "unless-stopped" do the same.
+	 * After a restart of the system, "always" and "unless-stopped" are different. Check
+	 * ocre_context_start_at_boot(). If the containers are not kept, they do the same.
 	 */
 	const char *restart;
 
@@ -246,6 +246,54 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
  * @return 0 on success, non-zero on failure
  */
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container);
+
+/**
+ * @brief Start the containers that have to run after a restart of the system
+ * @memberof ocre_context
+ *
+ * This is only for CONFIG_OCRE_KEEP_CONTAINERS. Without this option, it does nothing.
+ *
+ * With the option, all the containers are kept in the working directory, except for the ones that were created with
+ * auto_remove. ocre_create_context() loads them, but does not start them, so all of them are CREATED. Call this once
+ * when the application is ready for them, for example after its drivers were initialized and the network is there. It
+ * starts these containers, if they have run before:
+ * - the ones with the restart policy "always".
+ * - the ones with "unless-stopped", except if the last thing that was done with them was ocre_container_stop() or
+ * ocre_container_kill().
+ *
+ * If a container cannot be started, this continues with the next one. A container that was already started is not
+ * changed.
+ *
+ * The clients of the daemon do not have this function. The daemon starts its containers by itself.
+ *
+ * @param context A pointer to the context with the containers
+ *
+ * @return 0 on success, non-zero if one of them could not be started
+ */
+int ocre_context_start_at_boot(struct ocre_context *context);
+
+/**
+ * @brief Stop all the containers, because the system or the application ends
+ * @memberof ocre_context
+ *
+ * It asks all the containers to stop, and waits for them. The ones that are still running after the timeout are killed.
+ * No container starts again because of its restart policy.
+ *
+ * This is different from ocre_container_stop() for each container. That one means that the user does not want the
+ * container to run anymore. This one means that the containers have to end now, but it does not change what the user
+ * wants. So ocre_context_start_at_boot() starts the same ones again the next time.
+ *
+ * Call this before you reset the device, or before ocre_destroy_context(), which kills the containers without asking
+ * them. Do not start containers from other threads in the meantime.
+ *
+ * The clients of the daemon do not have this function.
+ *
+ * @param context A pointer to the context with the containers
+ * @param timeout_ms How long they can take, in milliseconds. With 0, they are killed immediately.
+ *
+ * @return 0 if no container is running anymore, non-zero on failure
+ */
+int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms);
 
 /**
  * @brief Remove a volume and all the files in it

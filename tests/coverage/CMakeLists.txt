@@ -67,6 +67,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     ocre/test_container
     ocre/test_container_log
     ocre/test_container_restart
+    ocre/test_keep_containers
     ocre/test_restart
     ocre/test_util
     ocre/test_container_config
