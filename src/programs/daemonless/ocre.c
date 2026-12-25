@@ -48,7 +48,8 @@ int main(int argc, char *argv[])
 					 .interrupt = -1,
 					 .terminal = isatty(STDIN_FILENO),
 					 .out = STDOUT_FILENO,
-					 .err = STDERR_FILENO};
+					 .err = STDERR_FILENO,
+					 .mode = "daemonless"};
 
 	int rc = ocre_shell(context, &io, argc, argv);
 
