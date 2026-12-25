@@ -187,7 +187,7 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 |--------|-------|-----|
 | `mini` | 281352 | 73220 |
 | `demo` | 319980 | 78316 |
-| `firmware`, with https | 743492 | 132020 |
+| `firmware`, with https | 768516 | 142092 |
 
 The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
