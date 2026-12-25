@@ -8,17 +8,31 @@
 
 set -e
 
+install_deb() {
+    apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates cmake dpkg-dev file git \
+        libcurl4-openssl-dev python3
+}
+
+install_rpm() {
+    dnf install -y --setopt=install_weak_deps=False "$@" cmake gcc gcc-c++ git libcurl-devel make python3 rpm-build \
+        systemd-rpm-macros
+}
+
+# Sometimes, a mirror of the distribution has a wrong file, or does not answer. Later, there can be another mirror.
 case "$1" in
     deb)
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update
-        apt-get install -y --no-install-recommends build-essential ca-certificates cmake dpkg-dev file git \
-            libcurl4-openssl-dev python3
+        install_deb || { sleep 10 && apt-get clean && install_deb; } || { sleep 30 && apt-get clean && install_deb; }
         GENERATOR=DEB
         ;;
     rpm)
-        dnf install -y --setopt=install_weak_deps=False cmake gcc gcc-c++ git libcurl-devel make python3 rpm-build \
-            systemd-rpm-macros
+        # The last time, use the main server of Fedora, and not the list of the mirrors
+        FEDORA=https://dl.fedoraproject.org/pub/fedora/linux
+        install_rpm || { sleep 10 && dnf clean all && install_rpm; } || {
+            sleep 30 && dnf clean all && install_rpm --repo=fedora --repo=updates \
+                --setopt=fedora.metalink= --setopt="fedora.baseurl=$FEDORA/releases/\$releasever/Everything/\$basearch/os/" \
+                --setopt=updates.metalink= --setopt="updates.baseurl=$FEDORA/updates/\$releasever/Everything/\$basearch/"
+        }
         GENERATOR=RPM
         ;;
 esac
