@@ -29,7 +29,8 @@ import time
 import unittest
 
 import targets
-from terminal import Ended
+from documented import Page
+from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 APPS = ROOT / "tests/system/apps"
@@ -165,6 +166,8 @@ def setUpModule():
         # It can be there from the last time
         first.run("ocre image rm cli.wasm")
         pull_program()
+    # This does not test anything
+    Terminal.finished.clear()
 
 
 def pull_program():
@@ -211,6 +214,7 @@ class TestCase(unittest.TestCase):
         self.addCleanup(self.clean)
 
     def clean(self):
+        count = len(Terminal.finished)
         try:
             if not self._outcome.success:
                 # Something can still be running in the terminals
@@ -239,6 +243,9 @@ class TestCase(unittest.TestCase):
             # Nothing else can work
             self._outcome.result.stop()
             raise
+        finally:
+            # Only what the tests do counts as tested
+            del Terminal.finished[count:]
 
     def ok(self, command, terminal=None, timeout=20):
         """Run a command that has to succeed. Returns its output."""
@@ -1734,6 +1741,41 @@ class Attach(TestCase):
         self.fails("ocre attach c", "is not running")
 
 
+# What docs/OcreCli.md documents, but not every target has, with the attribute of the target that tells it
+NOT_EVERYWHERE = {
+    "has_socket_option": ["ocre -H SOCKET_PATH"],
+    "has_workdir_option": ["ocre -w WORKDIR"],
+    "has_service_commands": ["ocre boot", "ocre shutdown"],
+    "has_restart": ["ocre container create --restart POLICY", "ocre container run --restart POLICY"],
+    "has_network": ["ocre pull", "ocre image pull"],
+}
+
+
+def compare_with_documentation():
+    """Compare what the tests used with what is documented. Returns the differences, as text for the user."""
+    page = Page((ROOT / "docs/OcreCli.md").read_text(encoding="utf-8"))
+    documented = page.names()
+    used = page.parse(f"ocre {target.options}")
+    for command, success in Terminal.finished:
+        # The help always exits with an error
+        used |= {name for name in page.parse(command)
+                 if success or name.endswith(" help")}
+    not_everywhere = {name for names in NOT_EVERYWHERE.values()
+                      for name in names}
+    missing = {name for attribute, names in NOT_EVERYWHERE.items()
+               if not getattr(target, attribute) for name in names}
+    differences = (
+        (documented - used - missing,
+         "docs/OcreCli.md documents this, but no test used it with success. Add a case to test_cli.py. If this target "
+         "does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:"),
+        (used - documented,
+         "The tests used this with success, but docs/OcreCli.md does not document it:"),
+        (not_everywhere - documented,
+         "NOT_EVERYWHERE has this, but docs/OcreCli.md does not document it:"),
+    )
+    return "\n".join("\n  ".join([text, *sorted(names)]) for names, text in differences if names)
+
+
 def main():
     global target
 
@@ -1788,6 +1830,16 @@ def main():
     success = test.result.wasSuccessful() and test.result.testsRun > 0
     skipped = len(test.result.skipped)
     total = test.result.testsRun
+    if success and not test.testNames and not test.testNamePatterns:
+        # All the tests, and not only some of them
+        total += 1
+        differences = compare_with_documentation()
+        if differences:
+            print(f"\n{differences}", file=sys.stderr)
+            failures += 1
+            success = False
+    sys.stderr.flush()
+    print("\n-----------------------")
     print(f"{total} Tests {failures} Failures {skipped} Ignored")
     print("OK" if success else "FAIL")
     sys.exit(0 if success else 1)
