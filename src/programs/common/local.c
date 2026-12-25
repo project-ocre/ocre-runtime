@@ -29,6 +29,7 @@
 #include <ocre/platform/log.h>
 
 #include "../../ocre/container_directory.h"
+#include "../../ocre/container_store.h"
 #include "../../ocre/image.h"
 #include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
@@ -184,6 +185,32 @@ static int lock_containers(const struct local *local, bool shared)
 	return fd;
 }
 
+static int save(const char *dir, const struct ocre_container_config *config)
+{
+	struct timespec times[2];
+
+	int rc = ocre_container_store_write_config(dir, config);
+
+	char *path = rc ? NULL : ocre_store_path(dir, OCRE_CONTAINER_CONFIG_FILE);
+	if (path) {
+		/* The containers are listed by this time. The one set by the kernel can be the same for files that were
+		 * created one after the other. Without this, only their order is lost.
+		 */
+
+		clock_gettime(CLOCK_REALTIME, &times[0]);
+		times[1] = times[0];
+		utimensat(AT_FDCWD, path, times, 0);
+		free(path);
+	}
+
+	if (rc) {
+		fprintf(stderr, "Failed to write file '" OCRE_CONTAINER_CONFIG_FILE "' of the container: %s\n",
+			strerror(errno));
+	}
+
+	return rc;
+}
+
 static void create(const struct local *local, const struct ocre_ipc_request *request,
 		   struct ocre_ipc_response *response)
 {
@@ -243,8 +270,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 
 	response->string = strdup(id);
 
-	if (response->string && !ocre_process_check(local->workdir, id, &config) &&
-	    !ocre_store_write_config(dir, &config)) {
+	if (response->string && !ocre_process_check(local->workdir, id, &config) && !save(dir, &config)) {
 		response->error = OCRE_IPC_OK;
 	} else {
 		free(response->string);
@@ -338,8 +364,9 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	char **ids;
 	int count = 0;
 
-	int total = ocre_store_list(local->containers_dir, &ids);
+	int total = ocre_container_store_list(local->containers_dir, &ids);
 	if (total < 0) {
+		fprintf(stderr, "Failed to open '%s': %s\n", local->containers_dir, strerror(errno));
 		response->error = OCRE_IPC_ERROR_FAILED;
 		return;
 	}

@@ -9,7 +9,6 @@
 #define OCRE_STORE_H
 
 #include <stdbool.h>
-#include <time.h>
 
 #include "../../ocre/container_config.h"
 
@@ -60,11 +59,6 @@ void ocre_store_close(struct store_entry *entry);
 int ocre_store_lock(const struct store_entry *entry, bool exclusive);
 
 /**
- * @brief Save the configuration. From now on, the directory is a container.
- */
-int ocre_store_write_config(const char *dir, const struct ocre_container_config *config);
-
-/**
  * @brief Read the configuration
  *
  * @param[out] config Should be cleared with ocre_container_config_clear(), even on failure
@@ -104,14 +98,5 @@ bool ocre_store_get_restart(const struct store_entry *entry);
  * @brief Remove a container and all its files. The caller must have the exclusive lock.
  */
 int ocre_store_remove(const char *containers_dir, const char *id);
-
-/**
- * @brief Get the containers, from the oldest to the newest
- *
- * @param[out] ids NULL-terminated array. Should be freed with ocre_util_string_array_free().
- *
- * @return The number of containers, or negative on failure
- */
-int ocre_store_list(const char *containers_dir, char ***ids);
 
 #endif /* OCRE_STORE_H */

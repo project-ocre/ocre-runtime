@@ -7,10 +7,8 @@
 
 #define _GNU_SOURCE
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,20 +93,9 @@ static int replace_file(int dir, const char *name, const void *data, size_t len)
 
 	snprintf(new_name, sizeof(new_name), ".%s", name);
 
-	/* The configuration can have secrets in the environment variables */
-
 	int fd = openat(dir, new_name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 
-	/* The containers are listed by the time of the configuration. The one set by the kernel can be the same for
-	 * files that were created one after the other.
-	 */
-
-	struct timespec times[2];
-	clock_gettime(CLOCK_REALTIME, &times[0]);
-	times[1] = times[0];
-
-	int rc = fd < 0 || write(fd, data, len) != (ssize_t)len || futimens(fd, times) || fsync(fd) ||
-		 renameat(dir, new_name, dir, name);
+	int rc = fd < 0 || write(fd, data, len) != (ssize_t)len || fsync(fd) || renameat(dir, new_name, dir, name);
 	if (rc) {
 		fprintf(stderr, "Failed to write file '%s' of the container: %s\n", name, strerror(errno));
 	}
@@ -118,28 +105,6 @@ static int replace_file(int dir, const char *name, const void *data, size_t len)
 	}
 
 	return rc ? -1 : 0;
-}
-
-int ocre_store_write_config(const char *dir, const struct ocre_container_config *config)
-{
-	int ret = -1;
-	size_t len;
-
-	char *data = ocre_container_config_encode(config, &len);
-	if (!data) {
-		fprintf(stderr, "Failed to allocate memory for the configuration of the container\n");
-		return -1;
-	}
-
-	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (fd >= 0) {
-		ret = replace_file(fd, OCRE_CONTAINER_CONFIG_FILE, data, len);
-		close(fd);
-	}
-
-	free(data);
-
-	return ret;
 }
 
 int ocre_store_read_config(const struct store_entry *entry, struct ocre_container_config *config)
@@ -230,86 +195,4 @@ int ocre_store_remove(const char *containers_dir, const char *id)
 	free(path);
 
 	return rc;
-}
-
-struct listed {
-	char *id;
-	struct timespec created;
-};
-
-static int compare(const void *a, const void *b)
-{
-	const struct listed *x = a, *y = b;
-
-	if (x->created.tv_sec != y->created.tv_sec) {
-		return x->created.tv_sec < y->created.tv_sec ? -1 : 1;
-	}
-
-	return (x->created.tv_nsec > y->created.tv_nsec) - (x->created.tv_nsec < y->created.tv_nsec);
-}
-
-int ocre_store_list(const char *containers_dir, char ***ids)
-{
-	int count = 0;
-	struct stat st;
-	const struct dirent *entry;
-	struct listed *list = NULL;
-	char config[NAME_MAX + sizeof("/" OCRE_CONTAINER_CONFIG_FILE)];
-
-	*ids = NULL;
-
-	DIR *dir = opendir(containers_dir);
-	if (!dir) {
-		fprintf(stderr, "Failed to open '%s': %s\n", containers_dir, strerror(errno));
-		return -1;
-	}
-
-	while ((entry = readdir(dir))) {
-		snprintf(config, sizeof(config), "%s/" OCRE_CONTAINER_CONFIG_FILE, entry->d_name);
-
-		if (!ocre_is_valid_name(entry->d_name) || fstatat(dirfd(dir), config, &st, 0)) {
-			continue;
-		}
-
-		struct listed *new_list = realloc(list, (count + 1) * sizeof(*list));
-		char *id = strdup(entry->d_name);
-		if (!new_list || !id) {
-			list = new_list ? new_list : list;
-			free(id);
-			goto error;
-		}
-
-		list = new_list;
-		list[count++] = (struct listed){.id = id, .created = st.st_mtim};
-	}
-
-	*ids = calloc(count + 1, sizeof(char *));
-	if (!*ids) {
-		goto error;
-	}
-
-	if (count) {
-		qsort(list, count, sizeof(*list), compare);
-	}
-
-	for (int i = 0; i < count; i++) {
-		(*ids)[i] = list[i].id;
-	}
-
-	free(list);
-	closedir(dir);
-
-	return count;
-
-error:
-	fprintf(stderr, "Failed to allocate memory for the list of containers\n");
-
-	while (count) {
-		free(list[--count].id);
-	}
-
-	free(list);
-	closedir(dir);
-
-	return -1;
 }
