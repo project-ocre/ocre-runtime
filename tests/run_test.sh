@@ -15,6 +15,8 @@
 #   NAME.testpass  copy of the log, only if it passed
 #   NAME.testfail  copy of the log, only if it failed
 #
+# It prints the names of the tests, or the complete output if something failed.
+#
 # Fails if the command fails, does not finish in time, or does not report success in the last line.
 
 if [ $# -lt 3 ]; then
@@ -42,6 +44,12 @@ STATUS=$?
 
 if [ $STATUS -eq 0 ] && [ "$(tail -n 1 "$NAME.log")" = "OK" ]; then
     cp "$NAME.log" "$NAME.testpass"
+
+    # The names of the tests, so that it is possible to see in the log of CI what has run. The ones of Unity are in the
+    # output, and the ones of Python in the error.
+    echo "===== $NAME: passed ====="
+    grep -hE ':(PASS|IGNORE)|\.\.\. (ok|skipped)' "$NAME.log" "$NAME.err" | sed 's#^.*/tests/##' || true
+    grep -hE '^[0-9]+ Tests ' "$NAME.log" || true
     exit 0
 fi
 
