@@ -48,7 +48,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Download images | `http`, `https` | `http`, `https` | `http` |
 | Pipes and files as input and output | ✅ | No | ✅ |
 | Several terminals at the same time | ✅ | ✅ | ✅ |
-| **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Simulator, QEMU |
+| **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
 
 [^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/WritingContainers.md#aot-images).
 
@@ -100,14 +100,14 @@ In the shell that appears:
 ocre:~$ ocre run hello-world.wasm
 ```
 
-These boards are supported. Others can work too: check [how to add one](docs/AddZephyrBoard.md).
+These boards are supported. Others can work too: check how to add one for [Zephyr](docs/AddZephyrBoard.md) or [NuttX](docs/samples/firmware.md#nuttx).
 
-| Board | Name in Zephyr |
-| --- | --- |
-| [Simulator](docs/boards/zephyr/native_sim.md) | `native_sim/native/64`, `native_sim` |
-| [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) | `pico_plus2/rp2350b/m33_0/w` |
-| [ST B-U585I-IOT02A](docs/boards/zephyr/b_u585i_iot02a.md) | `b_u585i_iot02a` |
-| [Espressif ESP32-S3-DevKitC](docs/boards/zephyr/esp32s3_devkitc.md) | `esp32s3_devkitc/esp32s3/procpu` |
+| Board | With Zephyr | With NuttX |
+| --- | --- | --- |
+| Simulator | [`native_sim/native/64`, `native_sim`](docs/boards/zephyr/native_sim.md) | [`sim`, `qemu-armv7a`](docs/boards/nuttx/simulator.md) |
+| Pimoroni Pico Plus 2 W | [`pico_plus2/rp2350b/m33_0/w`](docs/boards/zephyr/pico_plus2.md) | [`pimoroni-pico-plus-2-w`](docs/boards/nuttx/pico_plus2_w.md) |
+| Espressif ESP32-S3-DevKitC-1 | [`esp32s3_devkitc/esp32s3/procpu`](docs/boards/zephyr/esp32s3_devkitc.md) | [`esp32s3-devkit`](docs/boards/nuttx/esp32s3_devkitc.md) |
+| ST B-U585I-IOT02A | [`b_u585i_iot02a`](docs/boards/zephyr/b_u585i_iot02a.md) | No |
 
 ## Documentation
 

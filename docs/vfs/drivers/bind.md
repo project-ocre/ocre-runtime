@@ -250,4 +250,51 @@ How many files can be open is [limited](../../ZephyrConfiguration.md#limits) for
 
 ## NuttX
 
-The paths are the ones of NuttX, such as `/data/app.conf`. [Symbolic links](#symbolic-links) are handled as on Linux. A device, such as a serial port, was not tested.
+The paths are the ones of NuttX, such as `/data/app.conf`. [Symbolic links](#symbolic-links) are handled as on Linux. A serial port was not tested.
+
+### GPIO
+
+With `CONFIG_DEV_GPIO=y`, and if the board supports it, NuttX has a device for each pin, such as `/dev/gpio2`. `ls /dev` shows them. NuttX decides which pins are for input or output, and the container cannot change this.
+
+| Function | What it does |
+|----------|--------------|
+| `read()` | Returns `0` or `1` as text, without an end of the line. After that, it returns 0 bytes until the device is opened again |
+| `write()` | Changes the pin to `0` or `1`. It writes only one byte, and ignores the others. Something else fails with `EINVAL`, and a pin for input with `EACCES` |
+| `poll()` | Does not see that a pin changes. NuttX only reports this if another of its programs has enabled the interrupt of the pin |
+
+This program turns on an output for one second. Save it as `pulse.c`:
+
+<!-- file: pulse.c -->
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void)
+{
+	int fd = open("/dev/output", O_WRONLY);
+
+	if (fd < 0 || write(fd, "1", 1) != 1) {
+		perror("/dev/output");
+		return 1;
+	}
+
+	sleep(1);
+	write(fd, "0", 1);
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o pulse.wasm pulse.c
+```
+
+<!-- not run: it needs a board with GPIO -->
+
+```sh
+ocre run --rm -D /dev/output=bind,src=/dev/gpio2 pulse.wasm
+```
+
+For `poll()`, set `CONFIG_DEV_GPIO_NPOLLWAITERS` to 2 or more. Ocre itself needs one of them. With the default of 1, `poll()` returns immediately with `POLLHUP`.

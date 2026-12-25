@@ -7,53 +7,81 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 Ocre runs on [Apache NuttX](https://nuttx.apache.org) in two ways: with the same [`ocre` command](OcreCli.md) as on the other systems, or as a library in your own application.
 
-It is tested in the simulator of NuttX, and on an emulated Arm Cortex-M33 and Cortex-A7 in QEMU. No test runs on real hardware.
+It is tested in the simulator of NuttX, on an emulated Arm Cortex-M33 and Cortex-A7 in QEMU, and on [real boards](#boards).
+
+## Tools
+
+Use the `nuttx` [Devcontainer](Devcontainers.md). It has the compilers for all the boards. Or use a Linux host with the packages of `.devcontainer/nuttx/Dockerfile`, and the [WASI SDK](NativeBuild.md#wasi-sdk) to build images.
+
+You do not have to install NuttX. The builds here download it, always in the same version.
 
 ## Try it
 
-You need the `nuttx` [Devcontainer](Devcontainers.md), or a Linux host with the packages of `.devcontainer/nuttx/Dockerfile` and the [WASI SDK](NativeBuild.md#wasi-sdk). From the root of this repository, build the simulator with the configuration of the [end-to-end tests](tests/SystemTests.md#end-to-end-tests), and start it. The first time, this downloads NuttX to the `build` directory:
+From the root of this repository, build the [firmware](samples/firmware.md#nuttx) sample for the simulator, with an image, and start it:
 
 ```sh
 git submodule update --init --recursive
-tests/system/nuttx/build.sh sim cli
-build/nuttx/nuttx
+src/samples/firmware/nuttx/build.sh -i hello-world sim
+build/firmware/nuttx
 ```
 
-This is the shell of NuttX. `ocre_test` creates the working directory with a small image, and `ocred` is the program that runs the containers:
+This is the shell of NuttX, with the `ocre` command:
 
 ```
-nsh> ocre_test
-nsh> ocred &
-nsh> ocre run cli.wasm out hello
-hello
-nsh> ocre run -d -n ticks cli.wasm tick
-ticks
-nsh> ocre logs ticks
-tick 001
-tick 002
-nsh> echo hello | ocre run cli.wasm cat
-hello
-nsh> ocre kill ticks
-ticks
-nsh> poweroff
+nsh> ocre run hello-world.wasm
+nsh> ocre ps
 ```
 
-The simulator uses the network of your computer. So `ocre pull` can download other images, but only with `http`. [The page of the programs](programs/nuttx.md) explains what is different from Linux.
+`poweroff` ends the simulator. [Its page](boards/nuttx/simulator.md) explains how to use the network of your computer, for example to download images. [The page of the programs](programs/nuttx.md) explains what is different from Linux.
+
+## Boards
+
+There is a firmware for these boards. Each page explains how to build and flash it, and how to connect to the board:
+
+| Board | Name in NuttX |
+|-------|---------------|
+| [Simulator and QEMU](boards/nuttx/simulator.md) | `sim`, `qemu-armv7a` |
+| [Pimoroni Pico Plus 2 W](boards/nuttx/pico_plus2_w.md) | `pimoroni-pico-plus-2-w` |
+| [Espressif ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md) | `esp32s3-devkit` |
+
+For another board of NuttX, give your own configuration to the [same script](samples/firmware.md#nuttx).
 
 ## Add it to your own system
 
-You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/install.html), with the `nuttx` and `apps` directories. The versions that we test are at the top of `tests/system/nuttx/build.sh`.
+You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/install.html), with the `nuttx` and `apps` directories.
+
+**Ocre needs a version that is newer than the release 13.1.** With 13.1.1, it does not build. Until there is a newer release, use the master branch. We test these commits, which are at the top of `src/samples/firmware/nuttx/build.sh`:
+
+| Repository | Commit |
+|------------|--------|
+| [nuttx](https://github.com/apache/nuttx) | `9ce0720bab6a1258be2e5eaa812bab4df0294776` |
+| [nuttx-apps](https://github.com/apache/nuttx-apps) | `957fe41842e4178a7392f0ae54372069386f9661` |
+
+Some corrections are not in NuttX yet, so they are in `nuttx/patches` of this repository. Our own builds apply them. For your system, apply them once:
+
+```sh
+git -C nuttx apply "$PWD"/ocre-runtime/nuttx/patches/nuttx-*.patch
+git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
+```
+
+| Patch | Without it |
+|-------|------------|
+| `nuttx-readlink.patch` ([24192](https://github.com/apache/nuttx/pull/24192)) | **Containers cannot open files in a file system without symbolic links,** such as littlefs or FAT. This is what most boards have |
+| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
+| `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 
    ```sh
-   cp -r ocre-runtime/tests/system/nuttx/apps/system/ocre apps/system/
+   cp -r ocre-runtime/nuttx/ocre apps/system/
    git clone --recursive https://github.com/project-ocre/ocre-runtime.git apps/system/ocre/ocre
    ```
 
    Without the second command, the build downloads the versions of `CONFIG_SYSTEM_OCRE_VERSION` and `CONFIG_SYSTEM_OCRE_WAMR_VERSION`.
 
-2. In `nuttx`, configure your board as usual. Then run `make menuconfig`, and enable "Ocre container runtime" in "Application Configuration", "System Libraries and NSH Add-Ons". It only appears if its [dependencies](#options) are enabled.
+2. In `nuttx`, configure your board as usual. Then run `make menuconfig`, and enable "Ocre container runtime" in "Application Configuration", "System Libraries and NSH Add-Ons". It only appears if its [dependencies](#options) are right.
+
+   **Do not enable "Webassembly Micro Runtime" (`CONFIG_INTERPRETERS_WAMR`) in "Interpreters".** This is the same runtime engine, but Ocre brings its own version of it. In one firmware, both would have the same functions. So if it is enabled, "Ocre container runtime" is not in the menu, and NuttX does not tell why.
 
 3. Choose the working directory, for example on a flash or an SD card. It is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY`, or an option of `ocred`.
 
@@ -72,6 +100,7 @@ These options of NuttX are needed:
 | `CONFIG_BUILD_FLAT` | It is the only build that is supported |
 | `CONFIG_NET`, `CONFIG_NET_LOCAL`, and `CONFIG_NET_IPv4` or `CONFIG_NET_IPv6` | Input of the containers, and sockets. A network device is not necessary |
 | `CONFIG_DEV_URANDOM` or `CONFIG_DEV_RANDOM` | Random numbers |
+| `CONFIG_INTERPRETERS_WAMR` | **It must be disabled**, because Ocre brings its own version of this runtime engine |
 | `CONFIG_FS_LOCK_BUCKET_SIZE` | Lock of the working directory. For example, `8` |
 | `CONFIG_RR_INTERVAL` | Milliseconds. If it is 0, a container that only computes never lets anything else run. For example, `10` |
 
@@ -88,7 +117,7 @@ And these ones for the `ocre` command:
 
 For the [network of the containers](WritingContainers.md#capabilities), `CONFIG_OCRE_NETWORKING` enables what they need, also to be a server: `CONFIG_NET_SOCKOPTS`, `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. NuttX has a limit for the connections of all the programs together: `CONFIG_NET_TCP_PREALLOC_CONNS`, which is 8 by default.
 
-`tests/system/nuttx/configs` has the complete configuration of the tests, for all the boards and for each one.
+`src/samples/firmware/nuttx` has complete configurations: `prj.conf` is for all the boards, and the directory `boards` has a file for each one.
 
 These are the options of Ocre:
 

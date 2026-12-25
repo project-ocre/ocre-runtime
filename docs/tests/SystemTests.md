@@ -214,6 +214,20 @@ Without `--certificates`, the tests of https are skipped. The firmware needs [`C
 
 If the board has [Wi-Fi](../boards/zephyr/pico_plus2.md#wi-fi), connect it in its console before you run the test.
 
+With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md) or the [ESP32-S3-DevKitC-1](../boards/nuttx/esp32s3_devkitc.md). The test needs a few more commands in the firmware, so build it with:
+
+```sh
+tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
+```
+
+Flash `build/firmware`, and connect the Wi-Fi in the console. Type `telnetd &` there, and run the test:
+
+```sh
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
+```
+
+It takes about 8 minutes, because writing to the flash is slow. Without the addresses, the tests that need a network are skipped, and also the ones with a second terminal.
+
 ### Add a case
 
 Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After each case, the containers and volumes are removed.
@@ -336,20 +350,16 @@ NuttX does not exit when the tests finish. So, `run.sh` stops it when they print
 
 ### Details
 
-The versions of NuttX and of its applications are at the top of `build.sh`. The options for all the boards are in `configs/common.conf`, and the ones for each board are in the other files of that directory. They are added to the `nsh` configuration of NuttX for the board.
+`build.sh` uses the script of the [firmware](../samples/firmware.md#nuttx) sample, with the same configurations. So the end-to-end tests check the same firmware that a user builds. It adds:
 
-The `patches` directory has corrections that NuttX does not have yet: for the network of the simulator, and for the pipes and redirections of the shell. `build.sh` applies them after the download.
-
-The `apps` directory is copied over the one of the NuttX applications:
-
-- `system/ocre` builds the Ocre Library, `ocred` and `ocre` for NuttX. It is here until it is part of the NuttX applications.
-- `testing/ocre` is the program that NuttX starts, instead of a shell. It writes the images to a file system in RAM, and runs the tests. For the end-to-end tests, NuttX starts its shell, and this program only writes the image. There are also a few commands for the pipes, which this shell does not have: `yes`, `seq`, `head` and `tail`.
+- The options in `configs`. `cli.conf` is for the end-to-end tests, and `suite.conf` for the others. `mps2-an521.conf` is for a board that is only for tests.
+- The program in `apps/testing/ocre`. NuttX starts it instead of the shell, and it runs one of the tests, with everything in RAM. For the end-to-end tests, there are only a few commands for the pipes, which the shell of NuttX does not have: `yes`, `seq`, `head` and `tail`.
 
 All the programs of NuttX are linked together, so each build has only one test.
 
 The `ocre:api` capability is not available on NuttX. So its tests are not there, and the others use `sleep5_return0.wasm` as the container that runs until it is killed.
 
-If a commit changes the `wasm-micro-runtime` submodule, also set `SYSTEM_OCRE_WAMR_VERSION` in `apps/system/ocre/Kconfig`. `build.sh` checks this.
+If a commit changes the `wasm-micro-runtime` submodule, also set `SYSTEM_OCRE_WAMR_VERSION` in `nuttx/ocre/Kconfig`. `build.sh` checks this.
 
 With QEMU 9.2 or newer, remove the two lines for the interrupts of the serial port from `configs/mps2-an521.conf`. Ubuntu 24.04 has an older one.
 

@@ -1,0 +1,112 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# NuttX board: `pimoroni-pico-plus-2-w`
+
+The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-plus-2-w) is a small board with the Raspberry Pi **RP2350B** microcontroller and Wi-Fi. More information can be found in the [NuttX documentation](https://nuttx.apache.org/docs/latest/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.html). Ocre also supports it [with Zephyr](../zephyr/pico_plus2.md).
+
+| Feature | In Ocre |
+|---------|---------|
+| Two Arm Cortex-M33 cores | One is used |
+| Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
+| 16 MB of flash | 4 MB for the firmware, and 12 MB for the images and volumes, with littlefs in `/data` |
+| 520 KB of internal RAM and 8 MB of external RAM (PSRAM) | One heap together, for NuttX and for the containers |
+| Wi-Fi | For `ocre pull` and for the containers |
+| Bluetooth | Not supported by NuttX |
+
+## Build
+
+Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the repository, with the images that you need:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world pimoroni-pico-plus-2-w
+```
+
+The result is in `build/firmware`. The firmware needs about 710 KB of flash, without the images.
+
+It has the firmware of the Wi-Fi chip, a CYW43439 of Infineon. The build downloads it from [cyw43-driver](https://github.com/georgerobotics/cyw43-driver), in the same version as for Zephyr. This is binary code with [its own license](../../../src/samples/firmware/zephyr/cyw43439/LICENCE.cypress), which allows to distribute it for this chip. If you give your firmware to others, also give them `build/firmware/LICENCE.cypress`.
+
+## Flash
+
+### With USB
+
+1. Hold the BOOT button while you connect the board to the computer. It appears as a USB disk.
+2. Copy `build/firmware/nuttx.uf2` to it.
+
+### With a debug probe
+
+Connect a probe, such as the [Raspberry Pi Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html), to the debug connector of the board, and install [probe-rs](https://probe.rs):
+
+```sh
+probe-rs download --chip RP235x --binary-format hex build/firmware/nuttx.hex
+probe-rs reset --chip RP235x
+```
+
+Both ways only write the firmware, which takes less than a minute. The images and volumes in `/data` stay. The first time, NuttX formats this part of the flash.
+
+To remove everything from it, type this in the [console](#serial-console), and reset the board:
+
+```
+nsh> pkill -15 ocred
+nsh> umount /data
+nsh> mount -t littlefs -o forceformat /dev/rpflash /data
+```
+
+## Serial console
+
+The console is not in the USB connector of the board. It is a UART of 3.3 V, with a speed of 115200 baud. Connect it to a serial adapter, or to the UART connector of the debug probe:
+
+| Board | Adapter |
+|-------|---------|
+| GP0 (TX) | RX |
+| GP1 (RX) | TX |
+| GND | GND |
+
+```sh
+picocom -b 115200 /dev/ttyACM0
+```
+
+The name of the device can be different on your computer. Press Enter to see the prompt, and run a container. `ocred` is already running:
+
+```
+nsh> ocre run hello-world.wasm
+```
+
+## Wi-Fi
+
+Connect to your network. The chip only supports 2.4 GHz:
+
+```
+nsh> ifup wlan0
+nsh> wapi psk wlan0 "PASSWORD" 3 2
+nsh> wapi essid wlan0 "NETWORK" 1
+nsh> renew wlan0
+```
+
+`3 2` is WPA2 with CCMP. `wapi help` shows the other values, and `wapi scan wlan0` the networks. The last command gets an address with DHCP, and `ifconfig` shows it. If it fails, the board is not connected yet: repeat the last two commands. The password is visible in the console. It is not saved, so connect again after each reset.
+
+Then download an image, and run it. `ocre pull` only supports `http` on NuttX:
+
+```
+nsh> ocre pull http://192.168.1.2:8000/hello-world.wasm
+nsh> ocre run hello-world.wasm
+```
+
+For this example, start a web server on your computer, in a directory with the image:
+
+```sh
+python3 -m http.server 8000
+```
+
+`telnetd &` allows more terminals with the network. It has no password and no encryption, so only use it in a network that you trust.
+
+## Test
+
+To check that everything works on your board, run the [end-to-end tests](../../tests/SystemTests.md#on-a-real-board).
+
+## Limitations
+
+- After each reset, the clock starts in the past. `date` shows and changes it.
+- Containers with [AOT](../../WritingContainers.md#aot-images) images were not tested on this board.
