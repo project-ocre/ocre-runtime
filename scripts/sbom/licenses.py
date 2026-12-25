@@ -42,7 +42,8 @@ def split(expression):
 
 
 class Licenses:
-    def __init__(self, path=CONFIGURATION):
+    def __init__(self, path=CONFIGURATION, root=CONFIGURATION.parents[2]):
+        self.root = root
         parser = configparser.ConfigParser(
             delimiters=("=",), interpolation=None)
         parser.optionxform = str
@@ -84,6 +85,13 @@ class Licenses:
         """The license that somebody found out by reading the file, or None"""
         rule = self._find(self.files, name)
         return rule and rule["license"]
+
+    def describe(self, name):
+        """The text of the license of a file with an exception, or at least what we know about it"""
+        rule = self._find(self.exceptions, name)
+        if rule and "text" in rule:
+            return (self.root / rule["text"]).read_text(encoding="utf-8")
+        return rule and rule["reason"]
 
     def find_library(self, name):
         """What we know about a file that comes from the compiler or from the distribution"""

@@ -75,7 +75,7 @@ class Sbom:
         self.source = source.resolve()
         self.build = build.resolve()
         self.cache = read_cache(self.build)
-        self.licenses = Licenses(configuration)
+        self.licenses = Licenses(configuration, self.source)
         version = (self.source / "src/common/version.h").read_text()
         self.version = re.search(r'OCRE_VERSION_STRING "(.*)"', version)[1]
         self.components = self._find_components()
@@ -98,7 +98,13 @@ class Sbom:
         """The ones of licenses.conf"""
         components = []
         for name, values in self.licenses.components.items():
-            if "fetched" in values:
+            if "variable" in values:
+                # Only some builds have it
+                if values["variable"] not in self.cache:
+                    continue
+                path = pathlib.Path(self.cache[values["variable"]]).resolve()
+                prefix = name
+            elif "fetched" in values:
                 key = f"FETCHCONTENT_SOURCE_DIR_{values['fetched'].upper()}"
                 base = self.cache.get("FETCHCONTENT_BASE_DIR")
                 path = pathlib.Path(base or self.build / "_deps",
@@ -196,6 +202,11 @@ class Sbom:
             "copyrightText": "\n".join(dict.fromkeys(copyrights)) or "NOASSERTION",
         }
         self.files[path] = file
+        for part in split(file["licenseConcluded"]):
+            # A license that is not in the list of SPDX, so the document has to say what it is
+            if part.startswith("LicenseRef-"):
+                self.extracted.setdefault(
+                    part, self.licenses.describe(name) or "Check the files with this license")
         package = self._add_package("Component", component.name, {
             "primaryPackagePurpose": "SOURCE", **component.package, "filesAnalyzed": True, "hasFiles": []})
         package["hasFiles"].append(file["SPDXID"])
