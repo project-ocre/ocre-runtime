@@ -47,6 +47,11 @@ jobs:
       - name: West blobs
         run: |
           . /opt/zephyr-venv/bin/activate
+          # GitHub sometimes refuses some of them. The next attempt only downloads the ones that are missing.
+          for delay in 20 60 120; do
+            west blobs fetch hal_espressif && exit 0
+            sleep "$delay"
+          done
           west blobs fetch hal_espressif
 
       # A single file, because an artifact with many small files is slow, and does not keep the permissions
