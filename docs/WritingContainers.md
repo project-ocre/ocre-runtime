@@ -77,7 +77,7 @@ On Zephyr, an AOT image must not calculate forever without calling the system, f
 
 ## Capabilities
 
-By default, a container can compute, read the clocks, get random numbers, and use its standard input, output and error. Files, network addresses and shared memory need a capability or a mount:
+By default, a container can compute, read the clocks, get random numbers, and use its standard input, output and error. Files, network addresses and shared memory need a capability, a mount or a [virtual file](vfs/README.md):
 
 | Capability | What it gives | Zephyr option |
 |------------|---------------|---------------|
@@ -92,7 +92,7 @@ On Linux, all of them are available in the Ocre Library. The [daemon](programs/d
 
 ## Files
 
-A container without the `filesystem` capability and without mounts has no files at all: every `open()` fails.
+A container without the `filesystem` capability, without mounts and without [virtual files](#virtual-files) has no files at all: every `open()` fails.
 
 With `filesystem`:
 
@@ -117,6 +117,10 @@ A container cannot leave these directories, not even with `..` or a symbolic lin
 Mounts of a directory use the paths of the Zephyr file system, such as `/lfs/data:/data`.
 
 The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
+
+### Virtual files
+
+A container can also have [virtual files](vfs/README.md), which are not in any filesystem. A driver of Ocre serves them. The program opens the path, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`.
 
 ## Network
 

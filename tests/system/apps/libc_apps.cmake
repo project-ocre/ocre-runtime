@@ -1,0 +1,52 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The programs of this directory that use the C library. They are too large to have them in the repository, like the ones
+# of apps.cmake. So this builds them when CMake is configured, and adds them to the preloaded images. Include it before
+# Ocre.
+
+set(OCRE_LIBC_APPS_DIR ${CMAKE_BINARY_DIR}/libc_apps)
+file(MAKE_DIRECTORY ${OCRE_LIBC_APPS_DIR})
+
+function(ocre_libc_app name)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${name}.c)
+
+    execute_process(
+        COMMAND /opt/wasi-sdk/bin/clang -Os -s -Wall -Wextra -Werror ${ARGN}
+            -o ${OCRE_LIBC_APPS_DIR}/${name}.wasm ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${name}.c
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+endfunction()
+
+
+# With the handler for SIGTERM, check docs/WritingContainers.md
+ocre_libc_app(vfs --target=wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal -Wl,--export=raise)
+ocre_libc_app(vfs_random --target=wasm32-wasip1)
+
+set(OCRE_LIBC_THREADS --target=wasm32-wasip1-threads -pthread
+    -Wl,--import-memory,--export-memory,--max-memory=1048576 -Wl,-z,stack-size=8192)
+ocre_libc_app(vfs_random_threads ${OCRE_LIBC_THREADS})
+ocre_libc_app(vfs_race ${OCRE_LIBC_THREADS})
+
+# The programs in the pages about virtual files, also the ones for the host. They are tested as they are there.
+set(OCRE_DOCS_EXAMPLES_DIR ${CMAKE_BINARY_DIR}/docs_examples)
+find_program(OCRE_DOCS_PYTHON NAMES python3 REQUIRED)
+
+execute_process(
+    COMMAND ${OCRE_DOCS_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/../docs/examples.py build ${OCRE_DOCS_EXAMPLES_DIR}
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
+file(GLOB OCRE_DOCS_PAGES ${CMAKE_CURRENT_LIST_DIR}/../../../docs/vfs/*.md)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OCRE_DOCS_PAGES})
+
+list(APPEND OCRE_PRELOADED_IMAGES
+    ${OCRE_LIBC_APPS_DIR}/vfs.wasm
+    ${OCRE_LIBC_APPS_DIR}/vfs_race.wasm
+    ${OCRE_LIBC_APPS_DIR}/vfs_random.wasm
+    ${OCRE_LIBC_APPS_DIR}/vfs_random_threads.wasm
+    ${OCRE_DOCS_EXAMPLES_DIR}/room.wasm
+    ${OCRE_DOCS_EXAMPLES_DIR}/verbose.wasm
+)

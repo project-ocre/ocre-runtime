@@ -26,6 +26,7 @@ struct ocre_container_config {
 	char **envp;
 	char **capabilities;
 	char **mounts;
+	char **devices;
 };
 
 /**

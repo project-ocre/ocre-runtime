@@ -240,6 +240,7 @@ void test_request_create_minimal(void)
 	TEST_ASSERT_NULL(request.envp);
 	TEST_ASSERT_NULL(request.capabilities);
 	TEST_ASSERT_NULL(request.mounts);
+	TEST_ASSERT_NULL(request.devices);
 }
 
 void test_request_create_full(void)
@@ -257,6 +258,7 @@ void test_request_create_full(void)
 		.envp = (char *[]){"A=B", NULL},
 		.capabilities = (char *[]){NULL},
 		.mounts = (char *[]){"/a:/b", "/c:/d", NULL},
+		.devices = (char *[]){"/dev/null=null", NULL},
 	};
 
 	round_trip_request(&in);
@@ -270,6 +272,7 @@ void test_request_create_full(void)
 	assert_equal_strings(in.envp, request.envp);
 	assert_equal_strings(in.capabilities, request.capabilities);
 	assert_equal_strings(in.mounts, request.mounts);
+	assert_equal_strings(in.devices, request.devices);
 }
 
 /* Fail each of the allocations until there is nothing else to fail. The sanitizer checks that nothing is leaked. */
@@ -437,6 +440,7 @@ void test_request_corrupted(void)
 		.argv = (char *[]){"a", "b", NULL},
 		.envp = (char *[]){"A=B", NULL},
 		.mounts = (char *[]){"/a:/b", NULL},
+		.devices = (char *[]){"/c=null", NULL},
 	};
 
 	size_t offset, len;

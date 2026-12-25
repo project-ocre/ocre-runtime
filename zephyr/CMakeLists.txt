@@ -21,6 +21,11 @@ add_subdirectory(../src/uthash "uthash")
 add_subdirectory(../src/common "ocre-common")
 add_subdirectory(../src/ocre "ocre-core")
 add_subdirectory(../src/runtime "ocre-runtime")
+
+if(CONFIG_OCRE_VFS)
+    add_subdirectory(../src/vfs "ocre-vfs")
+endif()
+
 add_subdirectory(../src/runtime/wamr-wasip1 "ocre-runtime-wamr-wasip1")
 add_subdirectory(../src/platform/zephyr "ocre-zephyr")
 

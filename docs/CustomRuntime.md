@@ -137,6 +137,7 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, and of `C
 | `argv` | Arguments, without the name of the program | Yes |
 | `envp` | Environment variables, as `NAME=value` | Yes |
 | `mounts` | [Host directories](#mounts) for the container | Yes |
+| `devices` | [Virtual files](#virtual-files) for the container | Yes |
 | `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
 | `stdin_fd`, `stdout_fd`, `stderr_fd` | File descriptors for the input and output | Never negative |
 
@@ -146,7 +147,7 @@ The lists end with `NULL`. A list can also be there, but be empty.
 
 | Valid until | Arguments |
 |-------------|-----------|
-| `create()` returns | `container_id`, `img_path`, `workdir`, `capabilities`, `mounts` |
+| `create()` returns | `container_id`, `img_path`, `workdir`, `capabilities`, `mounts`, `devices` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
 
 The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.
@@ -167,6 +168,12 @@ You can define your own capabilities. **If you do not know one, let `create()` f
 Each one is `SOURCE:DESTINATION`. Ocre checks that both are absolute paths, and that the destination is not `/`. It does not check if the source exists.
 
 If your containers cannot have mounts, let `create()` fail when there are any.
+
+### Virtual files
+
+Each one is `PATH=DRIVER[,OPTION[=VALUE]]...`, as described in [Virtual files](vfs/Mounting.md). Ocre checks that the path is absolute and that there is a driver, but not if the driver exists.
+
+The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. If your containers cannot have virtual files, let `create()` fail when there are any.
 
 ### Shared heap
 

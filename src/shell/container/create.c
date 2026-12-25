@@ -43,13 +43,16 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	ocre_shell_message(session, "  -r RUNTIME               Specifies the runtime engine to use\n");
 	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
 	ocre_shell_message(session, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
+	ocre_shell_message(session, "  -D PATH=DRIVER[,OPTION[=VALUE]]...\n");
+	ocre_shell_message(session,
+			   "                           Adds a virtual file, served by a driver, to the container\n");
 	ocre_shell_message(session, "  -k CAPABILITY            Adds a capability to the container\n");
 	ocre_shell_message(session, "  -e VAR=VALUE             Sets an environment variable in the container\n");
 	ocre_shell_message(session, "  --rm                     Removes the container when it exits\n");
 	ocre_shell_message(session,
 			   "  --restart POLICY         Starts the container again when it exits: no (default),\n");
 	ocre_shell_message(session, "                           on-failure[:MAX_RETRIES], always or unless-stopped\n");
-	ocre_shell_message(session, "\nOptions '-v' and '-e' and '-k' can be supplied multiple times.\n");
+	ocre_shell_message(session, "\nOptions '-v', '-D', '-e' and '-k' can be supplied multiple times.\n");
 
 	return -1;
 }
@@ -72,13 +75,15 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	const char **capabilities = NULL;
 	const char **environment = NULL;
 	const char **mounts = NULL;
+	const char **devices = NULL;
 
 	size_t capabilities_count = 0;
 	size_t environment_count = 0;
 	size_t mounts_count = 0;
+	size_t devices_count = 0;
 
 	int opt;
-	while ((opt = getopt_long(argc, argv, "+de:ik:n:r:v:", long_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+dD:e:ik:n:r:v:", long_options, NULL)) != -1) {
 		switch (opt) {
 			case 'd': {
 				if (detached) {
@@ -162,6 +167,23 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				mounts[mounts_count++] = optarg;
 				continue;
 			}
+			case 'D': {
+				const char *error = ocre_check_device(optarg);
+				if (error) {
+					ocre_shell_message(session, "Invalid device format: '%s': %s\n", optarg, error);
+					goto cleanup;
+				}
+
+				const char **new_devices = realloc(devices, sizeof(char *) * (devices_count + 1));
+				if (!new_devices) {
+					goto cleanup;
+				}
+
+				devices = new_devices;
+
+				devices[devices_count++] = optarg;
+				continue;
+			}
 			case 'k': {
 				const char **new_capabilities =
 					realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
@@ -223,6 +245,14 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	mounts = terminated_mounts;
 	mounts[mounts_count++] = NULL;
 
+	const char **terminated_devices = realloc(devices, sizeof(char *) * (devices_count + 1));
+	if (!terminated_devices) {
+		goto cleanup;
+	}
+
+	devices = terminated_devices;
+	devices[devices_count++] = NULL;
+
 	if (optind >= argc) {
 		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
 				   session->name, argv[0]);
@@ -246,6 +276,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		.capabilities = capabilities,
 		.envp = environment,
 		.mounts = mounts,
+		.devices = devices,
 		.restart = restart,
 		.interactive = interactive,
 	};
@@ -277,6 +308,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 
 cleanup:
 	free(mounts);
+	free(devices);
 	free(capabilities);
 	free(environment);
 

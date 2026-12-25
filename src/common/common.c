@@ -76,3 +76,24 @@ const char *ocre_check_mount(const char *mount)
 
 	return NULL;
 }
+
+const char *ocre_check_device(const char *device)
+{
+	const char *c = device;
+
+	/* A '\' takes away the meaning of the next character */
+
+	while (*c && *c != '=') {
+		c += c[0] == '\\' && c[1] ? 2 : 1;
+	}
+
+	if (!c[0] || !c[1] || c[1] == ',') {
+		return "must be PATH=DRIVER[,OPTION[=VALUE]]...";
+	}
+
+	if (device[0] != '/') {
+		return "path must be absolute";
+	}
+
+	return NULL;
+}

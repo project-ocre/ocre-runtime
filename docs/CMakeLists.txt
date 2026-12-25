@@ -36,6 +36,7 @@ doxygen_add_docs(doxygen
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/context.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/container.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/runtime/include/ocre/runtime/vtable.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/vfs/include/ocre/vfs.h
 )
 
 # Sphinx finds what changed by itself, so this always runs

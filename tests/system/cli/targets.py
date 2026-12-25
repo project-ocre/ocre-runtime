@@ -20,6 +20,9 @@ from terminal import ConsoleTerminal, LinuxTerminal, SerialTerminal, TelnetTermi
 
 
 class Target:
+    #: The examples in docs/vfs that can run on it. Check tests/system/docs/examples.py.
+    examples = ()
+
     # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails.
 
     #: What "ocre version" shows
@@ -123,6 +126,8 @@ class Target:
 
 
 class Linux(Target):
+    examples = ("linux",)
+
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
 
@@ -351,6 +356,7 @@ class Firmware(Zephyr):
         self.is_qemu = qemu
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
+        self.examples = ("firmware",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
 

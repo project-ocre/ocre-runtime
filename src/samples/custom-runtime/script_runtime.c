@@ -153,14 +153,15 @@ static bool init_cond(pthread_cond_t *cond)
 
 static void *script_create(const char *container_id, const char *img_path, const char *workdir,
 			   const char **capabilities, const char **argv, const char **envp, const char **mounts,
-			   void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+			   const char **devices, void *shared_heap, size_t shared_heap_size, int stdin_fd,
+			   int stdout_fd, int stderr_fd)
 {
 	/* The scripts have no use for the arguments, the environment and the input, so these are ignored. But whoever
-	 * asks for a capability or a mount expects the container to have it.
+	 * asks for a capability, a mount or a device expects the container to have it.
 	 */
 
-	if ((capabilities && *capabilities) || (mounts && *mounts)) {
-		fprintf(stderr, "Scripts do not support capabilities and mounts\n");
+	if ((capabilities && *capabilities) || (mounts && *mounts) || (devices && *devices)) {
+		fprintf(stderr, "Scripts do not support capabilities, mounts and devices\n");
 		return NULL;
 	}
 

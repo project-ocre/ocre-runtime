@@ -267,6 +267,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.envp = arguments ? (char **)arguments->envp : NULL,
 		.capabilities = arguments ? (char **)arguments->capabilities : NULL,
 		.mounts = arguments ? (char **)arguments->mounts : NULL,
+		.devices = arguments ? (char **)arguments->devices : NULL,
 	};
 
 	if (call_with_fds(context, &request, NULL, 0, &response)) {

@@ -207,9 +207,10 @@ static void test_create_all_options(void)
 {
 	ASSERT_ACCEPTED(
 		"container create -d -n my-id -r some/runtime -v /a:/b -v vol_1.x:/e/f -k networking -k ocre:api "
-		"-e A=1 -e B= --rm image.wasm one two",
+		"-e A=1 -e B= -D /dev/null=null -D /a\\=b=driver,option=5 --rm image.wasm one two",
 		"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
-		"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|vol_1.x:/e/f]) ");
+		"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|vol_1.x:/e/f] "
+		"devices=[/dev/null=null|/a\\=b=driver,option=5]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
 
@@ -280,6 +281,14 @@ static void test_create_invalid_options(void)
 		"-v /a:/ image",
 		"-v /a: image",
 		"-v :/a image",
+		/* Devices */
+		"-D",
+		"-D /dev/null image",
+		"-D /dev/null= image",
+		"-D /dev/null=,a image",
+		"-D dev/null=null image",
+		"-D =null image",
+		"-D /a\\=null image",
 	};
 
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {

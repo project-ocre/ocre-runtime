@@ -35,6 +35,24 @@ The library does not run by itself. There is always a program around it:
 
 The first three have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
 
+## What is behind a file
+
+A program in a container opens files with its C library, as any other program. Ocre decides what is behind each path when the container is created:
+
+```mermaid
+flowchart LR
+    program[Program in the container] -- WASI --> ocre{Which path?}
+    ocre --> own[Its own directory]
+    ocre --> mount[A directory or a volume of the host]
+    ocre --> driver[A driver of Ocre]
+```
+
+- **Its own directory**, with the `filesystem` [capability](WritingContainers.md#capabilities).
+- **A mount:** a [directory or volume](WritingContainers.md#files), which other containers can use too.
+- **A [virtual file](vfs/README.md):** there is no file in a file system. A *driver*, which is a part of Ocre or of your application, answers each `open()`, `read()`, `write()` and `poll()`.
+
+So virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
+
 ## On a microcontroller
 
 There is one program, the firmware. It has the drivers, Zephyr, the Ocre Library, and usually the shell:
@@ -123,7 +141,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](WritingContainers.md#capabilities) and each mount is given when it is created.
+- It starts with nothing: no files, no network. Each [capability](WritingContainers.md#capabilities), mount and [virtual file](vfs/README.md) is given when it is created.
 
 What this does not do:
 

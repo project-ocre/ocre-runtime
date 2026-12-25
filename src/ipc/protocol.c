@@ -189,7 +189,8 @@ static bool put_request(zcbor_state_t *state, const struct ocre_ipc_request *req
 			       zcbor_bool_put(state, request->auto_remove) &&
 			       zcbor_bool_put(state, request->interactive) && put_string(state, request->restart) &&
 			       put_strings(state, request->argv) && put_strings(state, request->envp) &&
-			       put_strings(state, request->capabilities) && put_strings(state, request->mounts);
+			       put_strings(state, request->capabilities) && put_strings(state, request->mounts) &&
+			       put_strings(state, request->devices);
 		case OCRE_IPC_GET_CONTAINERS:
 			return zcbor_int32_put(state, request->max_size);
 		case OCRE_IPC_PULL_IMAGE:
@@ -396,7 +397,8 @@ static enum ocre_ipc_error get_create_parameters(zcbor_state_t *state, struct oc
 	    (error = get_strings_or_nil(state, &request->argv)) ||
 	    (error = get_strings_or_nil(state, &request->envp)) ||
 	    (error = get_strings_or_nil(state, &request->capabilities)) ||
-	    (error = get_strings_or_nil(state, &request->mounts))) {
+	    (error = get_strings_or_nil(state, &request->mounts)) ||
+	    (error = get_strings_or_nil(state, &request->devices))) {
 		return error;
 	}
 
@@ -487,6 +489,7 @@ void ocre_ipc_request_clear(struct ocre_ipc_request *request)
 	ocre_ipc_strings_free(request->envp);
 	ocre_ipc_strings_free(request->capabilities);
 	ocre_ipc_strings_free(request->mounts);
+	ocre_ipc_strings_free(request->devices);
 
 	memset(request, 0, sizeof(*request));
 }

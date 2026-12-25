@@ -96,6 +96,7 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | envp         | list of strings or nil | Environment variables, as `NAME=value`             |
 | capabilities | list of strings or nil | Capabilities                                       |
 | mounts       | list of strings or nil | Mounts, as `source:destination`                    |
+| devices      | list of strings or nil | [Virtual files](vfs/Mounting.md), as `path=driver,option=value` |
 
 If the ID is nil, the daemon chooses a random one.
 
@@ -177,7 +178,7 @@ The daemon only accepts requests with its own version of the protocol, and there
 `ocre create -n hello -e A=1 hello-world.wasm` sends this request:
 
 ```text
-58 2c                                               frame: 44 bytes
+58 2e                                               frame: 46 bytes
 9f                                                  list, indefinite length
    01                                               version 1
    01                                               command 1, create container
@@ -192,6 +193,7 @@ The daemon only accepts requests with its own version of the protocol, and there
    9f 63 41 3d 31 ff                                envp, "A=1"
    9f ff                                            capabilities, empty
    9f ff                                            mounts, empty
+   9f ff                                            devices, empty
 ff                                                  end of the list
 ```
 

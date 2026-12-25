@@ -10,7 +10,7 @@ add_custom_command(OUTPUT user_data.bin
         --block-size ${CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE}
         --fs-size ${CONFIG_OCRE_STORAGE_PARTITION_SIZE}
         ocre-core/var/lib user_data.bin
-    DEPENDS ${OCRE_SDK_PRELOADED_IMAGES}
+    DEPENDS ${OCRE_SDK_PRELOADED_IMAGES} ${OCRE_PRELOADED_IMAGES} OcreCore
     COMMENT "Generating user_data.bin"
     VERBATIM
 )

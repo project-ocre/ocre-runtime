@@ -32,6 +32,7 @@ static const struct ocre_container_config full = {
 	.envp = (char *[]){"A=B=C", NULL},
 	.capabilities = (char *[]){"filesystem", "networking", NULL},
 	.mounts = (char *[]){"/a:/b", NULL},
+	.devices = (char *[]){"/dev/null=null", "/a=driver,option=5", NULL},
 };
 
 /* There are files with this. If this fails, a new version cannot load the containers that an old one saved. */
@@ -47,7 +48,9 @@ static const char full_encoded[] = "image=image.wasm\0"
 				   "env=A=B=C\0"
 				   "capability=filesystem\0"
 				   "capability=networking\0"
-				   "mount=/a:/b";
+				   "mount=/a:/b\0"
+				   "device=/dev/null=null\0"
+				   "device=/a=driver,option=5";
 
 void setUp(void)
 {
@@ -111,6 +114,7 @@ static void test_decode(void)
 	assert_equal_arrays(full.envp, config.envp);
 	assert_equal_arrays(full.capabilities, config.capabilities);
 	assert_equal_arrays(full.mounts, config.mounts);
+	assert_equal_arrays(full.devices, config.devices);
 }
 
 static void test_defaults(void)

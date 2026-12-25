@@ -27,8 +27,8 @@ class Page:
             if line.startswith("```"):
                 is_code = not is_code
             elif is_code:
-                # In a list of options, there are at least two spaces before the description
-                if match := re.match(r"  (--?[\w-]+)(?: (\S+))?  ", line):
+                # In a list of options, there are at least two spaces before the description, or it is in the next line
+                if match := re.match(r"  (--?[\w-]+)(?: (\S+))?(?:  |$)", line):
                     self.add_option(command, *match.groups())
             elif line.startswith("#"):
                 match = re.fullmatch(r"#+ `(.+)`", line)

@@ -43,6 +43,8 @@ Start with the quickest one that covers your change:
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
 | `src/shell`, `docs/OcreCli.md` | Unit, end-to-end for all the targets |
+| `src/vfs`, `src/platform/zephyr/vfs` | Unit, system on Linux and Zephyr |
+| `docs/vfs` | System on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) |
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
