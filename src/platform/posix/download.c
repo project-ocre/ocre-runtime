@@ -14,14 +14,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
 
 #include <ocre/platform/download.h>
-
-#define TEMPORARY_SUFFIX	".XXXXXX"
 
 #define CONNECT_TIMEOUT_SECONDS 30L
 
@@ -124,77 +123,120 @@ static int download_interruptible(const char *url, FILE *file, int messages)
 	return rc;
 }
 
+/* Open the temporary file, and lock it for as long as it is open. If the system crashed during the last download of the
+ * same image, the file is still there, and this one replaces it.
+ */
+static int open_temporary(const char *path, int messages)
+{
+	while (true) {
+		struct stat ours, current;
+
+		int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+		if (fd < 0) {
+			dprintf(messages, "Failed to create file '%s': %s\n", path, strerror(errno));
+			return -1;
+		}
+
+		if (flock(fd, LOCK_EX | LOCK_NB)) {
+			if (errno == EWOULDBLOCK) {
+				dprintf(messages, "Another download of this image is still running\n");
+			} else {
+				dprintf(messages, "Failed to lock file '%s': %s\n", path, strerror(errno));
+			}
+
+			close(fd);
+			return -1;
+		}
+
+		/* Another download could have finished just before we got the lock, and then this is not the temporary
+		 * file anymore
+		 */
+
+		if (!fstat(fd, &ours) && !stat(path, &current) && ours.st_dev == current.st_dev &&
+		    ours.st_ino == current.st_ino) {
+			return fd;
+		}
+
+		close(fd);
+	}
+}
+
+/* Download to an open file. It stays open. */
+static int download_to_fd(const char *url, int fd, int messages)
+{
+	int rc = -1;
+
+	/* fclose() closes the duplicate, which does not release the lock */
+
+	int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+	FILE *file = copy < 0 || ftruncate(fd, 0) ? NULL : fdopen(copy, "wb");
+	if (!file) {
+		dprintf(messages, "Failed to open the temporary file: %s\n", strerror(errno));
+
+		if (copy >= 0) {
+			close(copy);
+		}
+
+		return -1;
+	}
+
+	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
+		dprintf(messages, "Failed to initialize libcurl\n");
+	} else {
+		rc = download_interruptible(url, file, messages);
+		curl_global_cleanup();
+	}
+
+	/* This writes what is still in the buffer, so it can fail too */
+
+	if (fclose(file) && !rc) {
+		dprintf(messages, "Failed to write the temporary file: %s\n", strerror(errno));
+		rc = -1;
+	}
+
+	return rc;
+}
+
 int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
 	int ret = -1;
-	FILE *file = NULL;
 
-	/* If the download fails, there must be no file with the final name. Not even for a moment. */
+	/* If the download fails, there must be no file with the final name. Not even for a moment. The name of an image
+	 * cannot begin with a dot.
+	 */
 
-	char *temporary = malloc(strlen(filepath) + strlen(".") + strlen(TEMPORARY_SUFFIX) + 1);
+	char *temporary = malloc(strlen(filepath) + strlen(".") + 1);
 	if (!temporary) {
 		dprintf(messages, "Failed to allocate memory for the path of the file\n");
 		return -1;
 	}
 
-	/* If the system crashes, this file is still there. The name of an image cannot begin with a dot. */
-
 	const char *name = strrchr(filepath, '/');
 	name = name ? name + 1 : filepath;
 
-	sprintf(temporary, "%.*s.%s" TEMPORARY_SUFFIX, (int)(name - filepath), filepath, name);
+	sprintf(temporary, "%.*s.%s", (int)(name - filepath), filepath, name);
 
-	int fd = mkostemp(temporary, O_CLOEXEC);
+	int fd = open_temporary(temporary, messages);
 	if (fd < 0) {
-		dprintf(messages, "Failed to create file '%s': %s\n", temporary, strerror(errno));
-		free(temporary);
-		return -1;
-	}
-
-	/* A temporary file is only for its owner. Use the same permissions of any other file. */
-
-	mode_t mask = umask(0);
-	umask(mask);
-
-	if (fchmod(fd, 0666 & ~mask) || !(file = fdopen(fd, "wb"))) {
-		dprintf(messages, "Failed to open file '%s': %s\n", temporary, strerror(errno));
-		close(fd);
 		goto finish;
 	}
 
-	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-		dprintf(messages, "Failed to initialize libcurl\n");
-		fclose(file);
-		goto finish;
+	if (!download_to_fd(url, fd, messages)) {
+		ret = rename(temporary, filepath);
+		if (ret) {
+			dprintf(messages, "Failed to create file '%s': %s\n", filepath, strerror(errno));
+		}
 	}
 
-	int rc = download_interruptible(url, file, messages);
-
-	curl_global_cleanup();
-
-	/* This writes what is still in the buffer, so it can fail too */
-
-	if (fclose(file) && !rc) {
-		dprintf(messages, "Failed to write file '%s': %s\n", temporary, strerror(errno));
-		rc = -1;
-	}
-
-	if (rc) {
-		goto finish;
-	}
-
-	if (rename(temporary, filepath)) {
-		dprintf(messages, "Failed to create file '%s': %s\n", filepath, strerror(errno));
-		goto finish;
-	}
-
-	ret = 0;
-
-finish:
 	if (ret) {
 		unlink(temporary);
 	}
 
+	/* Only now somebody else can use the temporary file */
+
+	close(fd);
+
+finish:
 	free(temporary);
 
 	return ret;

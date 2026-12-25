@@ -7,10 +7,12 @@
 
 /* ocre_platform_download_file() for Linux */
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -135,6 +137,50 @@ static void test_download_permissions(void)
 	TEST_ASSERT_EQUAL_HEX(0640, st.st_mode & 0777);
 }
 
+/* The system crashed during the last download */
+static void test_download_replaces_leftovers(void)
+{
+	static char leftover[sizeof(data) + 1000];
+
+	tmp_write("images/.a", leftover, sizeof(leftover));
+
+	TEST_ASSERT_EQUAL_INT(0, download("/file"));
+	assert_downloaded();
+
+	tmp_write("images/.a", leftover, sizeof(leftover));
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, download("/missing"));
+	assert_nothing_left();
+}
+
+static void test_download_same_image_twice(void)
+{
+	/* As another process that downloads it */
+
+	tmp_write("images/.a", "abc", 3);
+
+	int fd = open(tmp_path("images/.a"), O_RDONLY | O_CLOEXEC);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(0, flock(fd, LOCK_EX));
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, download("/file"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "still running"));
+	TEST_ASSERT_FALSE(tmp_exists("images/a"));
+
+	/* It was not modified */
+
+	struct stat st;
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("images/.a"), &st));
+	TEST_ASSERT_EQUAL_INT(3, st.st_size);
+
+	/* It crashes */
+
+	close(fd);
+
+	TEST_ASSERT_EQUAL_INT(0, download("/file"));
+	assert_downloaded();
+}
+
 static void test_download_errors(void)
 {
 	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local"};
@@ -218,6 +264,8 @@ int main(void)
 	RUN_TEST(test_download_redirect);
 	RUN_TEST(test_download_special_characters);
 	RUN_TEST(test_download_permissions);
+	RUN_TEST(test_download_replaces_leftovers);
+	RUN_TEST(test_download_same_image_twice);
 	RUN_TEST(test_download_errors);
 	RUN_TEST(test_download_invalid_urls);
 	RUN_TEST(test_download_without_directory);
