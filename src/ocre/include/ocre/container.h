@@ -245,15 +245,15 @@ int ocre_container_wait(struct ocre_container *container, int *status);
  * The logs have the end of the output of the container since the user last started it. The output is not logged if its
  * file descriptors were explicitly set in ocre_context_create_container().
  *
- * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr if
- * CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero. The Ocre Library on Linux does not support it, because the containers
- * write directly to the standard output.
+ * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr and
+ * NuttX if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero. The Ocre Library on Linux does not support it, because the
+ * containers write directly to the standard output.
  *
  * @param container A pointer to the container to get the logs of
  * @param follow Also write the new output, and only return when the container is not running, and is not going to start
  * again because of its restart policy
- * @param stdin_fd Only on Zephyr: a file descriptor that does not block, to stop following if the user types Ctrl-C.
- * Negative if there is none.
+ * @param stdin_fd Only on Zephyr and NuttX: a file descriptor that does not block, to stop following if the user types
+ * Ctrl-C. Negative if there is none.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  *
@@ -273,11 +273,12 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
  *
  * If the input is a terminal, the container is killed with Ctrl-C, and there are keys to leave without stopping it.
  *
- * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr if
- * CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
+ * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr and
+ * NuttX if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
  *
  * @param container A pointer to the container
- * @param stdin_fd The file descriptor to read the input from. On Zephyr, it must not block, and is always a terminal.
+ * @param stdin_fd The file descriptor to read the input from. On Zephyr and NuttX, it must not block, and is always
+ * a terminal.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is

@@ -7,7 +7,7 @@
 
 #include <stdio.h>
 
-#include "config.h"
+#include <ocre/platform/config.h>
 
 #define LOG_MODULE_REGISTER(module, ...) static const char *const __ocre_log_module = #module
 #define LOG_MODULE_DECLARE(module, ...)	 static const char *const __ocre_log_module = #module
