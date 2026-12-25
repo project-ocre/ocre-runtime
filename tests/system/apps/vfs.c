@@ -525,6 +525,9 @@ static int test_wait(const char *operation, bool stop)
 		{"receive", "/net/echo", O_RDWR},
 		{"send", "/net/full", O_RDWR},
 		{"read-button", "/dev/button", O_RDONLY},
+		{"read-messages", "/bus/a", O_RDONLY},
+		{"poll-messages", "/bus/a", O_RDONLY},
+		{"poll-mixed-messages", "/bus/a", O_RDONLY},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -1491,6 +1494,344 @@ static int test_gpio_more(void)
 	return 0;
 }
 
+static int count_all(const char *path)
+{
+	DIR *dir = opendir(path);
+	int count = 0;
+
+	while (dir && readdir(dir)) {
+		count++;
+	}
+
+	if (dir) {
+		closedir(dir);
+	}
+
+	return count;
+}
+
+/* /bus=messages, /topic=messages,topic=one, /ro=messages,ro, /wo=messages,wo, /other=messages,bus=other */
+
+static int test_messages(void)
+{
+	char large[1025];
+	char buffer[1100];
+	char name[80] = "/bus/";
+	struct stat st;
+	int type = -1;
+
+	/* Any valid name can be opened, also if nobody uses it, and it looks the same */
+
+	CHECK(!stat("/bus", &st) && S_ISDIR(st.st_mode));
+	CHECK(!stat("/topic", &st) && S_ISCHR(st.st_mode));
+	CHECK(!stat("/bus/nobody", &st) && S_ISCHR(st.st_mode));
+	CHECK(!stat("/bus/.all", &st) && S_ISCHR(st.st_mode));
+	CHECK(FAILS(stat("/bus/Upper", &st), EINVAL));
+	CHECK(FAILS(stat("/bus/.hidden", &st), EINVAL));
+	CHECK(FAILS(open("/bus/a,b", O_RDONLY), EINVAL));
+	CHECK(FAILS(open("/bus/a b", O_RDONLY | O_CREAT, 0666), EINVAL));
+	CHECK(FAILS(open("/bus/one/two", O_RDONLY), ENOTDIR));
+	CHECK(FAILS(open("/topic/one", O_RDONLY), ENOTDIR));
+	CHECK(FAILS(open("/bus", O_WRONLY), EISDIR));
+	CHECK(FAILS(open("/bus/x", O_WRONLY | O_CREAT | O_EXCL, 0666), EEXIST));
+	CHECK(FAILS(unlink("/bus/one"), EBUSY));
+	CHECK(FAILS(mkdir("/bus/one", 0777), EEXIST));
+	memset(name + 5, 'a', 65);
+	CHECK(FAILS(open(name, O_RDONLY), ENAMETOOLONG));
+	name[5 + 64] = '\0';
+	int longest = open(name, O_RDONLY);
+	CHECK(longest >= 0);
+	CHECK(count_entries("/bus", name + 5, &type) == 1 && type == DT_CHR);
+
+	/* What is open is listed, once, also if it is only open for writing. ".all" is not a topic. */
+
+	CHECK(!close(longest));
+	CHECK(count_all("/bus") == 2);
+	int one = open("/bus/one", O_RDONLY);
+	int two = open("/topic", O_RDONLY | O_NONBLOCK);
+	int out = open("/wo/one", O_WRONLY);
+	int only_out = open("/wo/two", O_WRONLY);
+	int all = open("/ro/.all", O_RDONLY);
+	int other = open("/other/one", O_RDONLY | O_NONBLOCK);
+	CHECK(one >= 0 && two >= 0 && out >= 0 && only_out >= 0 && all >= 0 && other >= 0);
+	CHECK(count_entries("/ro", "one", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries("/bus", "two", &type) == 1);
+	CHECK(count_all("/bus") == 4);
+	CHECK(count_all("/other") == 3);
+	CHECK(!close(only_out));
+	CHECK(count_all("/bus") == 3);
+
+	/* The options. Not even the names can be read with wo. */
+
+	CHECK(FAILS(open("/ro/one", O_WRONLY), EACCES));
+	CHECK(FAILS(open("/ro/one", O_RDWR), EACCES));
+	CHECK(FAILS(open("/wo/one", O_RDONLY), EACCES));
+	CHECK(FAILS(open("/wo/one", O_RDWR), EACCES));
+	CHECK(FAILS(open("/wo/.all", O_RDONLY), ENOENT));
+	CHECK(FAILS(stat("/wo/.all", &st), ENOENT));
+	CHECK(FAILS(open("/bus/.all", O_WRONLY), EACCES));
+	CHECK(FAILS(open("/bus/.all", O_RDWR), EACCES));
+	DIR *dir = opendir("/wo");
+	errno = 0;
+	CHECK(!dir || (!readdir(dir) && errno == EACCES));
+	CHECK(!dir || !closedir(dir));
+	CHECK(FAILS(write(one, "x", 1), EBADF));
+	CHECK(FAILS(read(out, buffer, 1), EBADF));
+
+	/* One write is one message, and one read too. All the readers get it. */
+
+	struct pollfd pfds[] = {{.fd = one, .events = POLLIN}, {.fd = out, .events = POLLIN | POLLOUT}};
+
+	CHECK(FAILS(read(two, buffer, sizeof(buffer)), EAGAIN));
+	CHECK(poll(pfds, 1, 50) == 0);
+	CHECK(poll(pfds, 2, 50) == 1 && pfds[1].revents == POLLOUT);
+	CHECK(write(out, "a", 1) == 1);
+	CHECK(write(out, "bcd", 3) == 3);
+	CHECK(poll(pfds, 1, 5000) == 1 && pfds[0].revents == POLLIN);
+	CHECK(read(one, buffer, sizeof(buffer)) == 1 && buffer[0] == 'a');
+	CHECK(read(one, buffer, sizeof(buffer)) == 3 && !memcmp(buffer, "bcd", 3));
+	CHECK(poll(pfds, 1, 50) == 0);
+	CHECK(read(two, buffer, sizeof(buffer)) == 1);
+	CHECK(FAILS(read(other, buffer, sizeof(buffer)), EAGAIN));
+
+	/* If it does not fit, it is not lost */
+
+	CHECK(FAILS(read(two, buffer, 2), EMSGSIZE));
+	CHECK(FAILS(read(two, buffer, 2), EMSGSIZE));
+	pfds[0].fd = two;
+	CHECK(poll(pfds, 1, 0) == 1);
+	CHECK(read(two, buffer, 3) == 3 && !memcmp(buffer, "bcd", 3));
+	CHECK(FAILS(read(two, buffer, 3), EAGAIN));
+
+	/* The first line is the topic. A message can have more lines. */
+
+	CHECK(read(all, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "one\na", 5));
+	CHECK(read(all, buffer, sizeof(buffer)) == 7 && !memcmp(buffer, "one\nbcd", 7));
+	out = open(name, O_WRONLY);
+	CHECK(out >= 0);
+	CHECK(write(out, "\nx\n", 3) == 3);
+	CHECK(read(all, buffer, sizeof(buffer)) == 68 && !memcmp(buffer, name + 5, 64) &&
+	      !memcmp(buffer + 64, "\n\nx\n", 4));
+
+	/* The largest message, also with the longest name */
+
+	memset(large, 'l', sizeof(large));
+	large[1023] = 'e';
+	CHECK(FAILS(write(out, large, 1025), EMSGSIZE));
+	CHECK(write(out, large, 1024) == 1024);
+	CHECK(FAILS(read(all, buffer, 1088), EMSGSIZE));
+	CHECK(read(all, buffer, 1089) == 1089 && !memcmp(buffer + 65, large, 1024));
+	CHECK(write(out, "", 0) == 0);
+	CHECK(!close(out));
+
+	/* Who sends also gets it, if it reads. Each open file has its own queue. */
+
+	int both = open("/bus/one", O_RDWR);
+	CHECK(both >= 0);
+	CHECK(write(both, "mine", 4) == 4);
+	CHECK(read(both, buffer, sizeof(buffer)) == 4);
+	CHECK(read(one, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "mine", 4));
+	CHECK(read(two, buffer, sizeof(buffer)) == 4);
+	CHECK(read(all, buffer, sizeof(buffer)) == 8);
+
+	/* Only the last 16 are kept, for each reader */
+
+	for (int i = 0; i < 20; i++) {
+		if (i == 10) {
+			CHECK(read(one, buffer, sizeof(buffer)) == 1 && buffer[0] == 'a');
+		}
+		buffer[0] = (char)('a' + i);
+		CHECK(write(both, buffer, 1) == 1);
+	}
+	for (int i = 4; i < 20; i++) {
+		CHECK(read(one, buffer, sizeof(buffer)) == 1 && buffer[0] == 'a' + i);
+		CHECK(read(two, buffer, sizeof(buffer)) == 1 && buffer[0] == 'a' + i);
+		CHECK(read(all, buffer, sizeof(buffer)) == 5 && buffer[4] == 'a' + i);
+	}
+	CHECK(FAILS(read(two, buffer, sizeof(buffer)), EAGAIN));
+	pfds[0].fd = all;
+	CHECK(poll(pfds, 1, 0) == 0);
+
+	/* With the C library: several pieces are one message */
+
+	FILE *file = fopen("/bus/one", "r+");
+	CHECK(file);
+	CHECK(fprintf(file, "%s %d\n", "temperature", 21) == 15 && !fflush(file));
+	CHECK(fgets(buffer, sizeof(buffer), file) && !strcmp(buffer, "temperature 21\n"));
+	CHECK(read(one, buffer, sizeof(buffer)) == 15);
+	CHECK(!fclose(file));
+
+	/* Without readers, it is lost */
+
+	/* The file /wo/one of the beginning is still open, so the topic is in the list */
+
+	CHECK(!close(one) && !close(two) && !close(both) && !close(all));
+	CHECK(count_all("/bus") == 3);
+	out = open("/topic", O_WRONLY);
+	CHECK(out >= 0 && write(out, "x", 1) == 1);
+	one = open("/bus/one", O_RDONLY | O_NONBLOCK);
+	CHECK(one >= 0 && FAILS(read(one, buffer, sizeof(buffer)), EAGAIN));
+
+	/* The files that are still open are closed at the end */
+
+	return 0;
+}
+
+/* Reads a message with the option lost. expected is all that it has to return. */
+
+static int check_lost(int fd, const char *expected)
+{
+	char buffer[1200] = "";
+
+	CHECK(read(fd, buffer, sizeof(buffer) - 1) == (ssize_t)strlen(expected));
+	CHECK(!strcmp(buffer, expected));
+
+	return 0;
+}
+
+static int send_letters(int fd, char first, int count)
+{
+	for (int i = 0; i < count; i++) {
+		char letter = (char)(first + i);
+
+		CHECK(write(fd, &letter, 1) == 1);
+	}
+
+	return 0;
+}
+
+/* /bus=messages, /lost=messages,lost, /topic=messages,topic=one,ro,lost */
+
+static int test_messages_lost(void)
+{
+	char large[1024];
+	char buffer[1200];
+	char name[80] = "/lost/";
+	int out = open("/bus/one", O_WRONLY);
+	int one = open("/lost/one", O_RDWR | O_NONBLOCK);
+	int topic = open("/topic", O_RDONLY | O_NONBLOCK);
+	int all = open("/lost/.all", O_RDONLY | O_NONBLOCK);
+	int without = open("/bus/one", O_RDONLY | O_NONBLOCK);
+
+	CHECK(out >= 0 && one >= 0 && topic >= 0 && all >= 0 && without >= 0);
+	CHECK(FAILS(open("/topic", O_WRONLY), EACCES));
+	CHECK(FAILS(read(one, buffer, sizeof(buffer)), EAGAIN));
+
+	/* Nothing is lost. The message can have more lines. */
+
+	CHECK(write(out, "a\nb\n", 4) == 4);
+	CHECK(!check_lost(one, "0\na\nb\n"));
+	CHECK(!check_lost(topic, "0\na\nb\n"));
+	CHECK(!check_lost(all, "one\n0\na\nb\n"));
+	CHECK(!check_lost(without, "a\nb\n"));
+
+	/* What was lost comes with the next message, and only once */
+
+	CHECK(!send_letters(out, 'a', 16));
+	CHECK(!check_lost(one, "0\na"));
+	CHECK(!send_letters(out, 'q', 4));
+	CHECK(!check_lost(one, "3\ne"));
+	CHECK(!check_lost(one, "0\nf"));
+	CHECK(!check_lost(topic, "4\ne"));
+	CHECK(!check_lost(all, "one\n4\ne"));
+	CHECK(!check_lost(without, "e"));
+
+	/* Several times, also while there are still numbers in the queue */
+
+	for (int i = 0; i < 10; i++) {
+		CHECK(!send_letters(out, 'A', 1));
+	}
+	CHECK(!check_lost(topic, "9\no"));
+	CHECK(!check_lost(without, "o"));
+	CHECK(!send_letters(out, 'B', 25));
+	CHECK(!check_lost(topic, "24\nK"));
+	CHECK(!check_lost(topic, "0\nL"));
+	CHECK(!check_lost(without, "K"));
+
+	/* If it does not fit, the number is not lost, and it is not counted twice. The message stays the same one. */
+
+	while (read(one, buffer, sizeof(buffer)) > 0) {
+	}
+	CHECK(errno == EAGAIN);
+	CHECK(!send_letters(out, 'a', 20));
+	CHECK(FAILS(read(one, buffer, 2), EMSGSIZE));
+	CHECK(FAILS(read(one, buffer, 1), EMSGSIZE));
+	CHECK(!send_letters(out, 'u', 5));
+	CHECK(FAILS(read(one, buffer, 2), EMSGSIZE));
+	CHECK(!check_lost(one, "8\ne"));
+	CHECK(!check_lost(one, "0\nj"));
+
+	/* The largest one */
+
+	while (read(one, buffer, sizeof(buffer)) > 0) {
+	}
+	memset(large, 'l', sizeof(large));
+	CHECK(write(out, large, sizeof(large)) == sizeof(large));
+	CHECK(FAILS(read(one, buffer, 1025), EMSGSIZE));
+	CHECK(read(one, buffer, 1026) == 1026 && !memcmp(buffer, "0\nl", 3) && buffer[1025] == 'l');
+	while (read(all, buffer, sizeof(buffer)) > 0) {
+	}
+	memset(name + 6, 'n', 64);
+	out = open(name, O_WRONLY);
+	CHECK(out >= 0 && write(out, large, sizeof(large)) == sizeof(large));
+	CHECK(FAILS(read(all, buffer, 1090), EMSGSIZE));
+	CHECK(read(all, buffer, 1091) == 1091 && !memcmp(buffer + 64, "\n0\nl", 4));
+
+	/* Who opens it later did not lose anything */
+
+	int late = open("/lost/one", O_RDWR | O_NONBLOCK);
+	CHECK(late >= 0 && write(late, "x", 1) == 1);
+	CHECK(!check_lost(late, "0\nx"));
+
+	return 0;
+}
+
+/* Two containers. The first one sends something, and the second one, which was already waiting, sends it back. */
+
+static int exchange(const char *in_path, const char *out_path, bool first)
+{
+	char buffer[16] = "";
+	int in = open(in_path, O_RDONLY);
+	int out = open(out_path, O_WRONLY);
+
+	CHECK(in >= 0 && out >= 0);
+	CHECK(write(1, "ready", 5) == 5);
+
+	long long start = now_ms();
+
+	for (int i = 0; i < 20; i++) {
+		struct pollfd pfd = {.fd = in, .events = POLLIN};
+		char expected = (char)('a' + i);
+
+		if (first) {
+			CHECK(write(out, &expected, 1) == 1);
+		}
+
+		CHECK(i % 2 || poll(&pfd, 1, 5000) == 1);
+		CHECK(read(in, buffer, sizeof(buffer)) == 1 && buffer[0] == expected);
+
+		if (!first) {
+			CHECK(write(out, &expected, 1) == 1);
+		}
+	}
+
+	/* If who waits is not woken up, each one takes one second */
+
+	CHECK(now_ms() - start < 5000);
+
+	return 0;
+}
+
+static int test_messages_first(void)
+{
+	return exchange("/bus/b", "/bus/a", true);
+}
+
+static int test_messages_second(void)
+{
+	return exchange("/bus/a", "/bus/b", false);
+}
+
 /* /dev/regs: 8 registers of 32 bits, with their numbers. /dev/regs-ro: the same, only to read. /dev/bytes: only the
  * first one, but as 4 registers of 8 bits. */
 
@@ -1599,6 +1940,10 @@ int main(int argc, char **argv)
 		{"gpio_more", test_gpio_more},
 		{"mmio", test_mmio},
 		{"gpio_register", test_gpio_register},
+		{"messages", test_messages},
+		{"messages_lost", test_messages_lost},
+		{"messages_first", test_messages_first},
+		{"messages_second", test_messages_second},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

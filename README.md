@@ -38,7 +38,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **What a container can use** | | | |
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
 | Network | ✅ | ✅ | ✅ |
-| [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, `bind` and `tcp_client` | ✅ | ✅ | ✅ |
+| [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, `bind`, `tcp_client` and [`messages`](docs/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
 | The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | No |
 | The driver [`mmio`](docs/vfs/drivers/mmio.md): the registers of a device as a virtual file | No | ✅ | No |
 | [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |

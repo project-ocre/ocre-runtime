@@ -136,6 +136,9 @@ class Target:
     #: The driver mmio, and the board mps2
     has_mmio = False
 
+    #: There can be containers in another working directory at the same time
+    has_other_context = False
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -180,6 +183,7 @@ class Target:
 
 class Linux(Target):
     examples = ("linux",)
+    has_other_context = True
 
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
@@ -238,6 +242,15 @@ class Linux(Target):
 
     def file_size(self, terminal, name):
         return os.path.getsize(os.path.join(self.directory, name))
+
+    @contextlib.contextmanager
+    def other_context(self):
+        """Another working directory with the same images. Gives the command to use it, instead of "ocre"."""
+        with tempfile.TemporaryDirectory(prefix="ocre-cli-other-") as directory:
+            shutil.copytree(os.path.join(self.workdir, "images"),
+                            os.path.join(directory, "work/images"))
+            with self.run_as([], directory) as command:
+                yield command
 
     def processes(self):
         """All the ones of Ocre, with their parents"""
@@ -397,6 +410,7 @@ class OciImage(Daemon):
     # Its processes are in the OCI container. The test of the daemon has these cases.
     has_supervisor = False
     has_users = False
+    has_other_context = False
     # The daemon does not see the files in /tmp and the devices of this computer
     examples = ()
     # The computers of CI that build the image do not have it

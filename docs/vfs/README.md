@@ -126,6 +126,7 @@ tick 2
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
 | [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
 | [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    | Yes   |
+| [`messages`](drivers/messages.md)     | A topic: messages from one container to others          | Yes   | Yes    | Yes   |
 | [`gpio`](drivers/gpio.md)             | A pin of the board                                     | No    | Yes    | No    |
 | [`mmio`](drivers/mmio.md)             | The registers of a device                              | No    | Yes    | No    |
 
@@ -144,6 +145,7 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
 | Only one file of the host, or something read-only | The driver [`bind`](drivers/bind.md) |
 | A serial port or another device of Linux | The driver [`bind`](drivers/bind.md#devices-of-linux) |
+| To send something to other containers, or to get it | The driver [`messages`](drivers/messages.md) |
 | A pin | The driver [`gpio`](drivers/gpio.md) |
 | A device without a driver | The driver [`mmio`](drivers/mmio.md), if you trust who creates the containers |
 
@@ -160,6 +162,8 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
 | `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
 | `CONFIG_OCRE_VFS_TCP_CLIENT` | With `CONFIG_NET_TCP`                             |
+| `CONFIG_OCRE_VFS_MESSAGES`   | Yes                                               |
+| `CONFIG_OCRE_VFS_MESSAGES_SIZE`, `CONFIG_OCRE_VFS_MESSAGES_QUEUE` | 1024 bytes for a message, and 16 messages for each reader. Check the [limits](drivers/messages.md#limits) |
 | `CONFIG_OCRE_VFS_GPIO`       | With `CONFIG_GPIO`                                |
 | `CONFIG_OCRE_VFS_MMIO`       | No. Check its [risks](drivers/mmio.md#security) first     |
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |

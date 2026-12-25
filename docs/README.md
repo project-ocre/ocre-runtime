@@ -54,9 +54,9 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 
 - [Create and run a custom container](CreateAndRunCustomContainer.md)
 - [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
-- [Virtual files](vfs/README.md): how to give timers, connections, files and devices to a container
+- [Virtual files](vfs/README.md): how to give timers, connections, files, devices and messages to a container
   - [Mounting](vfs/Mounting.md): paths, options, quotes, errors and security
-  - The drivers: [null](vfs/drivers/null.md), [timer](vfs/drivers/timer.md), [tcp_client](vfs/drivers/tcp_client.md), [bind](vfs/drivers/bind.md), [gpio](vfs/drivers/gpio.md) and [mmio](vfs/drivers/mmio.md)
+  - The drivers: [null](vfs/drivers/null.md), [timer](vfs/drivers/timer.md), [tcp_client](vfs/drivers/tcp_client.md), [bind](vfs/drivers/bind.md), [messages](vfs/drivers/messages.md), [gpio](vfs/drivers/gpio.md) and [mmio](vfs/drivers/mmio.md)
 - [Ocre CLI](OcreCli.md): all the commands and options
 
 ## I want to use Ocre in my application

@@ -1,0 +1,276 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <ocre/platform/config.h>
+#include <ocre/platform/log.h>
+
+#include "../drivers.h"
+#include "bus.h"
+#include "messages.h"
+
+LOG_MODULE_REGISTER(vfs_messages, CONFIG_OCRE_LOG_LEVEL);
+
+/*
+ * Messages between containers. A topic is a file: everybody who has it open for reading gets what others write to it.
+ * With the option "topic" the mount is this file. Without it, it is a directory, where each name is a topic.
+ *
+ * One write is one message, and one read too. Who writes never waits: if a reader is too slow, it loses its oldest
+ * messages. With the option "lost", it knows how many.
+ */
+
+/* In the directory of a bus, the messages of all its topics. It cannot be the name of a topic, because of the dot. */
+
+#define ALL ".all"
+
+struct messages_mount {
+	struct ocre_vfs_bus bus;
+	char *topic; /* NULL if it is a directory */
+	bool read_only;
+	bool write_only;
+	bool tell_lost;
+};
+
+struct messages_file {
+	const struct messages_mount *mount;
+	struct ocre_vfs_member *member;
+	char *topic; /* NULL for ALL */
+};
+
+static void messages_unmount(void *mnt)
+{
+	struct messages_mount *mount = mnt;
+
+	ocre_vfs_bus_deinit(&mount->bus);
+	free(mount->topic);
+	free(mount);
+}
+
+static int messages_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	const char *topic = ocre_vfs_option(options, "topic");
+	const char *read_only = ocre_vfs_option(options, "ro");
+	const char *write_only = ocre_vfs_option(options, "wo");
+
+	const char *lost = ocre_vfs_option(options, "lost");
+
+	if ((read_only && *read_only) || (write_only && *write_only) || (lost && *lost) ||
+	    (write_only && (read_only || lost))) {
+		LOG_ERR("The options are topic=NAME, bus=NAME, and wo or any of ro and lost");
+		return -EINVAL;
+	}
+
+	if (topic && ocre_vfs_bus_check_name(topic)) {
+		LOG_ERR("Invalid name of a topic: '%s'", topic);
+		return -EINVAL;
+	}
+
+	struct messages_mount *mount = calloc(1, sizeof(*mount));
+	if (!mount) {
+		return -ENOMEM;
+	}
+
+	mount->read_only = read_only != NULL;
+	mount->write_only = write_only != NULL;
+	mount->tell_lost = lost != NULL;
+
+	int rc = ocre_vfs_bus_init(&mount->bus, options);
+	if (!rc && topic) {
+		mount->topic = strdup(topic);
+		rc = mount->topic ? 0 : -ENOMEM;
+	}
+
+	if (rc) {
+		messages_unmount(mount);
+		return rc;
+	}
+
+	*mnt = mount;
+
+	return 0;
+}
+
+/* Finds what is in a path. topic is NULL for ALL. */
+
+static int find_topic(const struct messages_mount *mount, const char *path, const char **topic)
+{
+	if (mount->topic) {
+		*topic = mount->topic;
+		return *path ? -ENOTDIR : 0;
+	}
+
+	if (strchr(path, '/')) {
+		return -ENOTDIR;
+	}
+
+	if (!strcmp(path, ALL)) {
+		/* It would tell the names of the topics */
+
+		*topic = NULL;
+		return mount->write_only ? -ENOENT : 0;
+	}
+
+	*topic = path;
+
+	return ocre_vfs_bus_check_name(path);
+}
+
+static int messages_open(void *mnt, const char *path, struct ocre_vfs_file *file)
+{
+	const struct messages_mount *mount = mnt;
+	const char *topic;
+	int rc = find_topic(mount, path, &topic);
+
+	if (rc) {
+		return rc;
+	}
+
+	if (((file->flags & OCRE_VFS_READ) && mount->write_only) ||
+	    ((file->flags & OCRE_VFS_WRITE) && (mount->read_only || !topic))) {
+		return -EACCES;
+	}
+
+	struct messages_file *data = calloc(1, sizeof(*data));
+	if (!data) {
+		return -ENOMEM;
+	}
+
+	data->mount = mount;
+	data->topic = topic ? strdup(topic) : NULL;
+	rc = topic && !data->topic ? -ENOMEM : 0;
+
+	if (!rc) {
+		rc = ocre_vfs_messages_join(mount->bus.directory, topic, mount->tell_lost, file, &data->member);
+	}
+
+	if (rc) {
+		free(data->topic);
+		free(data);
+		return rc;
+	}
+
+	file->data = data;
+
+	return 0;
+}
+
+static void messages_close(struct ocre_vfs_file *file)
+{
+	struct messages_file *data = file->data;
+
+	ocre_vfs_messages_leave(data->member);
+	free(data->topic);
+	free(data);
+}
+
+ssize_t ocre_vfs_messages_copy(void *buffer, size_t size, const char *data, size_t data_size, bool has_topic,
+			       const uint32_t *lost)
+{
+	char line[12];
+	char *out = buffer;
+	size_t line_size = 0;
+	size_t first = 0; /* What is before the line */
+
+	if (lost) {
+		const char *end = has_topic ? memchr(data, '\n', data_size) : NULL;
+
+		first = end ? (size_t)(end - data) + 1 : 0;
+		line_size = (size_t)snprintf(line, sizeof(line), "%lu\n", (unsigned long)*lost);
+	}
+
+	if (data_size + line_size > size) {
+		return -EMSGSIZE;
+	}
+
+	memcpy(out, data, first);
+	memcpy(out + first, line, line_size);
+	memcpy(out + first + line_size, data + first, data_size - first);
+
+	return (ssize_t)(data_size + line_size);
+}
+
+static ssize_t messages_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
+{
+	const struct messages_file *data = file->data;
+
+	return ocre_vfs_messages_receive(data->member, buffer, size);
+}
+
+static ssize_t messages_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
+{
+	const struct messages_file *data = file->data;
+
+	if (size > CONFIG_OCRE_VFS_MESSAGES_SIZE) {
+		return -EMSGSIZE;
+	}
+
+	int rc = ocre_vfs_messages_send(data->mount->bus.directory, data->topic, buffer, size);
+
+	return rc ? rc : (ssize_t)size;
+}
+
+static int messages_poll(struct ocre_vfs_file *file, int64_t *timeout)
+{
+	const struct messages_file *data = file->data;
+	int events = file->flags & OCRE_VFS_WRITE;
+
+	if ((file->flags & OCRE_VFS_READ) && ocre_vfs_messages_poll(data->member, timeout)) {
+		events |= OCRE_VFS_READ;
+	}
+
+	return events;
+}
+
+static int messages_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
+{
+	const struct messages_mount *mount = mnt;
+	const char *topic;
+
+	if (!mount->topic && !*path) {
+		st->type = OCRE_VFS_DIRECTORY;
+		return 0;
+	}
+
+	/* The same for all the names, because all of them can be opened. It must not tell who uses them. */
+
+	return find_topic(mount, path, &topic);
+}
+
+static int messages_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
+{
+	struct messages_mount *mount = mnt;
+
+	if (mount->topic || *path) {
+		return -ENOTDIR;
+	}
+
+	if (mount->write_only) {
+		return -EACCES;
+	}
+
+	return ocre_vfs_bus_readdir(&mount->bus, ocre_vfs_messages_list, index, name, size);
+}
+
+static const char *const messages_options[] = {"topic", "bus", "ro", "wo", "lost", NULL};
+
+const struct ocre_vfs_driver ocre_vfs_messages_driver = {
+	.name = "messages",
+	.options = messages_options,
+	.mount = messages_mount,
+	.unmount = messages_unmount,
+	.open = messages_open,
+	.close = messages_close,
+	.read = messages_read,
+	.write = messages_write,
+	.poll = messages_poll,
+	.stat = messages_stat,
+	.readdir = messages_readdir,
+};

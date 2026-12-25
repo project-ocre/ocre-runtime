@@ -15,6 +15,10 @@
  * write FILE TEXT     Write a line to a new file. The path is absolute.
  * read FILE           Write the content of a file to the output
  * talk FILE TEXT      Write a line and an empty one to a file, and then its answer to the output
+ * ls DIR              Write the names in a directory, one in each line
+ * open FILE           Open a file for reading, and keep it open for next
+ * next FILE COUNT     Read this many times from a file that is open, and write what each read returns to the output
+ * send FILE COUNT     Open a file, and write "line N" to it this many times
  * tick                Write "tick N" every 200 ms, forever
  * wait                Wait forever
  * busy                Use the processor forever
@@ -53,6 +57,13 @@ struct event {
 	uint64_t data[4];
 };
 
+struct dirent {
+	uint64_t next;
+	uint64_t inode;
+	uint32_t name_len;
+	uint32_t type;
+};
+
 IMPORT(args_sizes_get) int32_t args_sizes_get(uint32_t *count, uint32_t *size);
 IMPORT(args_get) int32_t args_get(char **args, char *data);
 IMPORT(environ_sizes_get) int32_t environ_sizes_get(uint32_t *count, uint32_t *size);
@@ -65,6 +76,8 @@ IMPORT(fd_prestat_dir_name) int32_t fd_prestat_dir_name(int32_t fd, char *path, 
 IMPORT(path_open)
 int32_t path_open(int32_t fd, uint32_t dirflags, const char *path, uint32_t path_len, uint32_t oflags, uint64_t base,
 		  uint64_t inheriting, uint32_t fdflags, int32_t *opened);
+IMPORT(fd_readdir)
+int32_t fd_readdir(int32_t fd, void *buf, uint32_t buf_len, uint64_t cookie, uint32_t *used);
 IMPORT(poll_oneoff)
 int32_t poll_oneoff(const struct subscription *in, struct event *out, uint32_t count, uint32_t *events);
 IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
@@ -73,9 +86,11 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define EINTR		27
 #define FIRST_DIR	3
 #define O_CREAT		1
+#define O_DIRECTORY	2
 #define O_TRUNC		8
 #define RIGHT_READ	0x2ULL
 #define RIGHT_WRITE	0x40ULL
+#define RIGHT_READDIR	0x4000ULL
 #define MS_NS		1000000ULL
 #define MAX_STRINGS	32
 
@@ -243,7 +258,69 @@ static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
 	return fd;
 }
 
-static void repeat(int32_t count)
+static void list(int32_t fd)
+{
+	static char entries[2048];
+	uint32_t used = 0;
+
+	/* All of them have to fit */
+
+	if (fd_readdir(fd, entries, sizeof(entries), 0, &used) || used == sizeof(entries)) {
+		proc_exit(105);
+	}
+
+	for (uint32_t i = 0; i + sizeof(struct dirent) <= used;) {
+		struct dirent entry;
+		char *name = entries + i + sizeof(entry);
+
+		__builtin_memcpy(&entry, entries + i, sizeof(entry));
+		i += sizeof(entry) + entry.name_len;
+
+		/* End the name here, but only for now, because the next entry follows */
+
+		const char first = name[entry.name_len];
+
+		name[entry.name_len] = '\0';
+		if (!equal(name, ".") && !equal(name, "..")) {
+			write_line(1, name);
+		}
+		name[entry.name_len] = first;
+	}
+}
+
+/* The files that open keeps */
+static struct {
+	const char *path;
+	int32_t fd;
+} kept[8];
+static uint32_t kept_count;
+
+static void read_next(const char *path, int32_t count)
+{
+	static char message[2048];
+	uint32_t i = 0;
+
+	while (i < kept_count && !equal(kept[i].path, path)) {
+		i++;
+	}
+
+	if (i == kept_count) {
+		proc_exit(106);
+	}
+
+	for (; count > 0; count--) {
+		uint32_t n = 0;
+		const struct buffer buffer = {message, sizeof(message)};
+
+		if (fd_read(kept[i].fd, &buffer, 1, &n)) {
+			proc_exit(107);
+		}
+
+		write_all(1, message, n);
+	}
+}
+
+static void repeat(int32_t fd, int32_t count)
 {
 	for (int32_t n = 1; n <= count; n++) {
 		char text[] = "line 000000";
@@ -254,7 +331,7 @@ static void repeat(int32_t count)
 			rest /= 10;
 		}
 
-		write_line(1, text);
+		write_line(fd, text);
 	}
 }
 
@@ -326,8 +403,27 @@ void _start(void)
 		} else if (equal(strings[i], "cat")) {
 			cat(0);
 		} else if (equal(strings[i], "repeat")) {
-			repeat(number(next));
+			repeat(1, number(next));
 			i++;
+		} else if (equal(strings[i], "ls")) {
+			const int32_t fd = open_file(next, O_DIRECTORY, RIGHT_READDIR);
+
+			list(fd);
+			fd_close(fd);
+			i++;
+		} else if (equal(strings[i], "open") && kept_count < sizeof(kept) / sizeof(kept[0])) {
+			kept[kept_count].path = next;
+			kept[kept_count++].fd = open_file(next, 0, RIGHT_READ);
+			i++;
+		} else if (equal(strings[i], "next") && i + 2 < count) {
+			read_next(next, number(strings[i + 2]));
+			i += 2;
+		} else if (equal(strings[i], "send") && i + 2 < count) {
+			const int32_t fd = open_file(next, 0, RIGHT_WRITE);
+
+			repeat(fd, number(strings[i + 2]));
+			fd_close(fd);
+			i += 2;
 		} else if (equal(strings[i], "write") && i + 2 < count) {
 			const int32_t fd = open_file(next, O_CREAT | O_TRUNC, RIGHT_WRITE);
 
