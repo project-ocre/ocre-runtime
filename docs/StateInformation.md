@@ -14,7 +14,7 @@ It can be customized by passing a different workspace directory to the `ocre_cre
 When this function is called with `NULL` workspace, the default is:
 
 - Zephyr: `/lfs/ocre`
-- Linux: `src/ocre/var/lib/ocre`, relative to the current directory
+- Linux: `src/ocre/var/lib/ocre`, relative to the current directory. In the [packages](Packages.md), it is `/var/lib/ocre`
 
 ## Structure
 

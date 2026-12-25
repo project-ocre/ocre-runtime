@@ -9,6 +9,8 @@ The `ocred` daemon manages the containers, and the `ocre` command line controls 
 
 The command line without a daemon is a different program with the same name and the same commands. Both keep the containers in the working directory in the same way, so it is possible to use one after the other.
 
+To install it as a service of the system, use the [`ocre-daemon` package](../Packages.md). This page describes a build from the source, where the paths are different.
+
 ## Building
 
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
@@ -82,8 +84,8 @@ The `ocre:api` capability is refused, because it needs all the containers to be 
 
 - `-v`: Enable verbose logging.
 - `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
-- `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`.
-- `-P PID_FILE`: Path of the PID file. The default is `ocre.pid` in the current directory.
+- `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the package.
+- `-P PID_FILE`: Path of the PID file. The default is `ocre.pid` in the current directory, or `/run/ocre/ocred.pid` in the package.
 - `-l LOG_FILE`: Append the messages of the daemon to this file. By default, they go to the standard error. If the daemon does not start, the reason is still in the standard error.
 
 To rotate the log file, rename it and send a `SIGHUP` to the daemon, which then creates a new one. This does not disturb the containers. Without the `-l` option, `SIGHUP` terminates the daemon.
@@ -101,7 +103,7 @@ If the control socket is not the default, the client needs to know about it, eit
 OCRE_SOCKET=/run/ocre.sock ./src/programs/daemon/ocre ps
 ```
 
-Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon can connect to it.
+Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon and root can connect to it.
 
 ## Input and output of the containers
 

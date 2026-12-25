@@ -44,6 +44,6 @@ Since in POSIX or Linux there is no standard tiered memory API, these are implem
 
 This file, in the platform is required to define the following macro:
 
-- `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is set to `src/ocre/var/lib/ocre`, since we currently do not build a production build.
+- `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is set to `src/ocre/var/lib/ocre`, or to `/var/lib/ocre` for the [packages](Packages.md).
 
 The other options are also defined in this file. Since in Linux the memory impact of these features is negligible, everything that works on Linux is enabled. GPIO and sensors are not.
