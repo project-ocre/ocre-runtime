@@ -136,7 +136,7 @@ It downloads the images with `ocre pull`, from a web server in the test. For htt
 
 Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 
-The differences between the targets are in `targets.py`. For example, the firmware has no restart policy. If something else is different, a test fails.
+The differences between the targets are in `targets.py`. For example, the firmware does not start containers at boot. If something else is different, a test fails.
 
 The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
 

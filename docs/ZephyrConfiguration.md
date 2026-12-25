@@ -178,6 +178,8 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 
+A container that waits to start again because of its [restart policy](OcreCli.md#container-create) keeps a stack, but not the rest of what a running container needs. When a container with a restart policy or with `--rm` and `-d` exits, it uses one more thread and one more stack for a moment, but only if there is memory for them. The stack of the last detached container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
+
 The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
 
 To reduce the memory of a container, check [Writing containers](WritingContainers.md#memory).

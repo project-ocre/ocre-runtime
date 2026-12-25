@@ -64,6 +64,10 @@ An Ocre container can be in one of the following states:
 
 Both also work for a paused container: it continues, so that it can end.
 
+A detached container can have a restart policy, but not together with `auto_remove`: then it is not created. After it exits, it is **Stopped**, and a new thread waits until it is time to run it again. All the functions can be used in the meantime. `ocre_container_stop()` and `ocre_container_kill()` end this, and `ocre_container_start()` does not wait.
+
+A container that was created with `auto_remove` is removed when it exits. `ocre_container_start()` does this, or the thread of the container if it is detached. A detached container is **Running** until it is gone, and only then `ocre_container_wait()` returns. A pointer to a container is valid until the container is removed. To use a detached container with `auto_remove` after it was started, call `ocre_context_hold_container()` **before** `ocre_container_start()`, because it can already be gone when this returns. If another thread can remove the container, call it as soon as you have the pointer. It fails if the container is already gone. Call `ocre_container_release()` when you do not need the pointer anymore.
+
 `ocre_container_pause()` does not wait until the container has stopped. The built-in runtime engine stops each of its threads at the next jump or call in the code, or at the end of the call to the system that it is waiting for. With the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md), the system suspends the process of the container instead.
 
 A runtime engine may not support `ocre_container_stop()`, `ocre_container_pause()` and `ocre_container_unpause()`. Then they fail. The built-in one supports all of them, with a limit for [AOT images](WritingContainers.md#aot-images).
@@ -97,6 +101,9 @@ stateDiagram-v2
     Running --> Exited : ocre_container_kill()
     Running --> Exited : ocre_container_stop()
     Exited --> Stopped : ocre_container_wait()
+    Running --> Stopped : exit, with a restart policy
+    Stopped --> Running : restart policy
+    Running --> [*] : exit, with auto_remove
     Created --> Error : failed to start
     Stopped --> Error : failed to start
     Created --> [*] : ocre_context_remove_container()
