@@ -92,5 +92,5 @@ A file has a counter of its users. A function that is using it keeps it alive, a
 1. Write it in `src/vfs/drivers` if it is for all the systems, or in `src/platform/zephyr/vfs` if it is only for Zephyr. Follow the [rules](WritingDrivers.md#the-rules).
 2. Add it to `src/vfs/CMakeLists.txt`, `src/vfs/drivers.h`, and the list `builtin_drivers` in `src/vfs/vfs.c`.
 3. Add its option `CONFIG_OCRE_VFS_...` to `zephyr/Kconfig`, and to `src/platform/posix/include/ocre/platform/config.h` if it also works on Linux.
-4. Write its page in `docs/vfs`, with the same parts as the others, and add it to the [list of drivers](README.md#the-drivers) and to `docs/README.md`.
+4. Write its page in `docs/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](README.md#the-drivers) and to `docs/README.md`.
 5. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../tests/SystemTests.md#examples-of-the-documentation).

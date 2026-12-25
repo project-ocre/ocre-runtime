@@ -29,7 +29,7 @@ It has none:
 | `stat()`, `fstat()` | A character device, with the size 0 |
 | `ftruncate()` | Fails with `EINVAL` |
 
-It never waits. There are no other errors than the [usual ones](Mounting.md#what-the-container-can-do).
+It never waits. There are no other errors than the [usual ones](../Mounting.md#what-the-container-can-do).
 
 ## Example
 

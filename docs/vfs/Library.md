@@ -54,7 +54,7 @@ int main(void)
 }
 ```
 
-With the image `verbose.wasm` of the [driver `null`](null.md#example) in the directory `images` of the [working directory](../StateInformation.md), the containers and the application write:
+With the image `verbose.wasm` of the [driver `null`](drivers/null.md#example) in the directory `images` of the [working directory](../StateInformation.md), the containers and the application write:
 
 <!-- output: library -->
 

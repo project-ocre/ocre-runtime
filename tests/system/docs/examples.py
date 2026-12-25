@@ -15,7 +15,8 @@ A comment in the page, which readers do not see, says what the next block is:
 
 The commands that compile a program for a container are found without it. If
 there is another program or "ocre run" without such a comment, it is an error.
-So nobody can forget to test a new example.
+So nobody can forget to test a new example. It is also an error if a page has a
+link to another one that is not there, or if no page has a link to it.
 """
 
 import argparse
@@ -47,14 +48,23 @@ class Examples:
         self.builds = []
         self.runs = []
         self.outputs = {}
-        for path in sorted(PAGES.glob("*.md")):
+        self.links = {PAGES / "README.md"}
+        pages = set(PAGES.rglob("*.md"))
+        for path in sorted(pages):
             self.read(path)
+        if pages != self.links:
+            raise ValueError("Pages that are missing, or without a link: "
+                             f"{sorted(map(str, pages ^ self.links))}")
         for run in self.runs:
             if run.output is None:
                 raise ValueError(f"{run.page}: no output for {run.commands}")
 
     def read(self, path):
         text = path.read_text(encoding="utf-8")
+        for link in re.findall(r"\]\(([\w./]+\.md)[#)]", text):
+            other = (path.parent / link).resolve()
+            if PAGES in other.parents and other != path:
+                self.links.add(other)
         files = {}
         last_run = None
         kind = value = ""
@@ -71,7 +81,7 @@ class Examples:
                 previous = files.get(value)
                 files[value] = f"{previous}\n{block}" if previous else block
             elif kind == "run":
-                last_run = Run(path.name, value.split(", "),
+                last_run = Run(str(path.relative_to(PAGES)), value.split(", "),
                                block.splitlines())
                 self.runs.append(last_run)
             elif kind == "output":
