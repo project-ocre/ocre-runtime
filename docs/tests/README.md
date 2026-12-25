@@ -21,6 +21,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux | [Package tests](PackageTests.md) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
+| Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../tests_hw/README.md) |
 
 Start with the quickest one that covers your change:
@@ -58,7 +59,13 @@ These packages are needed for the formatting checks:
 sudo apt install clang-format yamllint python3-autopep8 markdownlint
 ```
 
-Other versions of these tools can format the files in a different way, and then CI fails. The ones of Ubuntu 24.04 are the reference.
+And these ones for the [static analysis](StaticAnalysis.md):
+
+```sh
+sudo apt install cppcheck clang-tidy jq
+```
+
+Other versions of these tools can format the files in a different way, or find other problems, and then CI fails. The ones of Ubuntu 24.04 are the reference.
 
 For Zephyr, check [Get Started with Zephyr](../GetStartedZephyr.md).
 
@@ -81,6 +88,9 @@ make -C build/unit -j run-unittests
 cmake -S tests/system/posix -B build/posix
 make -C build/posix
 make -C build/posix run-systests
+
+# Static analysis
+sh scripts/check_static_analysis.sh
 ```
 
 For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. Add a [sanitizer](#sanitizers) to find more errors.

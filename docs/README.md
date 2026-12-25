@@ -71,7 +71,7 @@ The programs for Linux:
 
 - [Contributing](../.github/CONTRIBUTING.md)
 - Build system: [Linux](BuildSystemLinux.md) and [Zephyr](BuildSystemZephyr.md)
-- Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
+- Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [static analysis](tests/StaticAnalysis.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
 - [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md)
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
 - [Versioning](Versioning.md)

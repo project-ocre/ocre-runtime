@@ -26,6 +26,8 @@ We also provide tests. Please refer to their specific instructions for detailed 
 - [`tests/leaks`: Memory leak checks](tests/LeakChecks.md)
 - [`tests/packages`: Tests of the packages](tests/PackageTests.md)
 
+To look for bugs without running the code, there is also a [static analysis](tests/StaticAnalysis.md).
+
 We can also generate source code coverage reports:
 
 - [`tests/coverage`: Source code coverage reports](tests/CoverageReports.md)
