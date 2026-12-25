@@ -7,6 +7,16 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This document helps you to choose which tests to run for a change, and explains what CI runs.
 
+## Three levels
+
+| Level | What it tests | How |
+|-------|---------------|-----|
+| [Unit](UnitTests.md) | One component | It calls the functions of the component, with fakes around it |
+| [System, of the library](SystemTests.md) | The Ocre Library with real containers, on Linux and on Zephyr | It calls the functions of the API |
+| [End-to-end](SystemTests.md#end-to-end-tests) | The finished programs, the firmware, the packages, and the OCI image | It types commands in a terminal, as a user does, and calls no code of Ocre |
+
+The system tests of the daemon and of daemonless are between the last two: they use the API, and also start the programs. There, `make run-systests` also runs the end-to-end tests.
+
 ## Which test for which change
 
 | Tests | Directory | What they test | More information |
@@ -15,11 +25,11 @@ This document helps you to choose which tests to run for a change, and explains 
 | System, Linux | `tests/system/posix` | The Ocre Library with real containers | [System Tests](SystemTests.md#linux) |
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System Tests](SystemTests.md#daemon-and-client) |
 | System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System Tests](SystemTests.md#daemonless) |
-| System, command line | `tests/system/cli` | The `ocre` command, in the same way for the daemon, daemonless and the firmware | [System Tests](SystemTests.md#command-line) |
 | System, Zephyr | `tests/system/zephyr` | The Ocre Library on `native_sim` and in QEMU | [System Tests](SystemTests.md#zephyr) |
+| End-to-end | `tests/system/cli` | The finished programs and the firmware, used with the `ocre` command as a user does. The same test for the daemon, daemonless and the firmware | [End-to-end tests](SystemTests.md#end-to-end-tests) |
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
-| Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image | [Package tests](PackageTests.md) |
+| Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../tests_hw/README.md) |
@@ -32,7 +42,7 @@ Start with the quickest one that covers your change:
 | `src/runtime`, `wasm-micro-runtime` | System on Linux and Zephyr, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
-| `src/shell` | Unit, system of the command line for all the targets |
+| `src/shell`, `docs/OcreCli.md` | Unit, end-to-end for all the targets |
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |

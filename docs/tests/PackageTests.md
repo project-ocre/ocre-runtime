@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Package tests
 
-They install the [packages for Linux](../Packages.md) in clean containers of Docker, and use them there. This needs Docker and Python. First, build the packages:
+They install the [packages for Linux](../Packages.md) in clean containers of Docker, and use them there as a user does. So they are end-to-end tests, as the [ones of the command line](SystemTests.md#end-to-end-tests). This needs Docker and Python. First, build the packages:
 
 ```sh
 packages/build.sh deb
@@ -62,6 +62,6 @@ It uses the image in the way that the documentation says:
 - A container that is a web server, on a port that is published.
 - `ocre pull` with `https`, with a certificate that is trusted and with one that is not.
 - Another user, a file system that is read-only, and an image that adds other files to this one.
-- The common test of the [command line](SystemTests.md#command-line), inside of the image. This is the only one that uses the C library of Alpine Linux, which is musl.
+- The [end-to-end tests](SystemTests.md#end-to-end-tests) of the command line, inside of the image. This is the only one that uses the C library of Alpine Linux, which is musl.
 
 It also needs `openssl`. The names of all the containers, volumes and images that it creates start with `ocre-img-test`, and it removes them at the end.
