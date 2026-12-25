@@ -31,7 +31,10 @@ sudo systemctl enable \-\-now ocre@\fIUSER\fR.service
 .SH OPTIONS
 .TP
 .BI \-w " WORKDIR"
-Working directory, with the images, the containers and the volumes. It must be the first option.
+Working directory, with the images, the containers and the volumes. It must be the first option. Without it, the
+environment variable
+.B OCRE_WORKDIR
+is used, and then the default one.
 .TP
 .B \-v
 Show more messages.
@@ -51,6 +54,12 @@ The service uses it when the system stops.
 .I ~/.local/share/ocre
 The default working directory. It is created if it does not exist. Only this user can read it.
 .SH ENVIRONMENT
+.TP
+.B OCRE_WORKDIR
+Working directory, if there is no
+.BR \-w .
+.B sudo
+normally removes it.
 .TP
 .B XDG_DATA_HOME
 If it is set, the default working directory is

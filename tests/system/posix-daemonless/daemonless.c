@@ -1497,6 +1497,54 @@ void test_volume_lock(void)
 	}
 }
 
+/* The option "-w" comes first, then OCRE_WORKDIR, and then the default directory */
+void test_workdir_variable(void)
+{
+	char cwd[512];
+	char command[2048];
+	char output[4096];
+
+	TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+	TEST_ASSERT_NOT_NULL(create(SLEEP_IMAGE, "default", true, NULL));
+
+	/* The supervisor also works if the path is relative, and the next command is in another directory */
+
+	snprintf(command, sizeof(command),
+		 "rm -rf ./other ./third && OCRE_WORKDIR=./other " OCRE_PATH " ps > /dev/null && cp " WORKDIR
+		 "/images/" SLEEP_IMAGE " ./other/images && OCRE_WORKDIR=./other " OCRE_PATH
+		 " run -d -n id --restart always " SLEEP_IMAGE " && cd / && export OCRE_WORKDIR='%s/other' && "
+		 "ocre() { '%s/" OCRE_PATH "' \"$@\" 2>&1; } && ocre ps && ocre shutdown && ocre ps && ocre boot && "
+		 "ocre ps && ocre kill id && ocre wait id && ocre rm id",
+		 cwd, cwd);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), output);
+	TEST_ASSERT_EQUAL_STRING("id\n"
+				 "ID\tSTATUS\tIMAGE\nid\tRUNNING\t" SLEEP_IMAGE "\n"
+				 "ID\tSTATUS\tIMAGE\nid\tSTOPPED\t" SLEEP_IMAGE "\n"
+				 "Starting container 'id'\n"
+				 "ID\tSTATUS\tIMAGE\nid\tRUNNING\t" SLEEP_IMAGE "\n"
+				 "id\n137\nid\n",
+				 output);
+
+	/* The option has priority */
+
+	TEST_ASSERT_EQUAL_INT(0, run("OCRE_WORKDIR=./other " OCRE_PATH " -w ./third ps", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, access("./third/images", F_OK));
+
+	/* As if it was not there */
+
+	TEST_ASSERT_EQUAL_INT(0, run("OCRE_WORKDIR= " OCRE_PATH " ps", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "default\tCREATED\t"));
+
+	/* The same as with the option */
+
+	TEST_ASSERT_EQUAL_INT(0, run("a=$(" OCRE_PATH " -w /does/not/exist ps 2>&1); echo $?; "
+				     "b=$(OCRE_WORKDIR=/does/not/exist " OCRE_PATH " ps 2>&1); echo $?; "
+				     "[ -n \"$a\" ] && [ \"$a\" = \"$b\" ]; rm -rf ./other ./third",
+				     output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("1\n1\n", output);
+	TEST_ASSERT_LESS_THAN_INT(0, access("/does", F_OK));
+}
+
 int main(void)
 {
 	if (create_sleep_image()) {
@@ -1555,5 +1603,6 @@ int main(void)
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_auto_remove_failures);
 	RUN_TEST(test_volume_lock);
+	RUN_TEST(test_workdir_variable);
 	return UNITY_END();
 }

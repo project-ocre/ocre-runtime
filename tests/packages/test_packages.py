@@ -529,6 +529,9 @@ class Daemonless(PackageTest, unittest.TestCase):
                 "find /home/alice -user root"), command)
         self.assertEqual("700 root:root", self.stat(
             "/root/.local/share/ocre"))
+        # What the documentation says about the variable
+        self.as_alice("OCRE_WORKDIR=/home/alice/third sudo ocre ps && [ ! -e third ] && "
+                      "OCRE_WORKDIR=/home/alice/third ocre ps && [ -d third/images ] && rm -r third")
         for user in ("root", "bob"):
             self.run_command(f"ocre pull {url()} && ocre run -d -n {user} --restart always cli.wasm out hello wait",
                              user=user)

@@ -6,6 +6,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -20,6 +21,9 @@
 #include "../daemon/client/connection.h"
 #include "../daemon/ocred/server.h"
 #include "user_directory.h"
+
+/** Environment variable with the working directory */
+#define WORKDIR_ENV "OCRE_WORKDIR"
 
 #ifdef OCRE_USER_DIRECTORY
 #define DEFAULT_DIRECTORY "~/.local/share/ocre"
@@ -83,7 +87,7 @@ static void print_help(void)
 {
 	fprintf(stderr, "\nWithout a daemon:\n");
 	fprintf(stderr, "  -w WORKDIR  Use this working directory (default: %s).\n", DEFAULT_DIRECTORY);
-	fprintf(stderr, "              It must be the first option\n");
+	fprintf(stderr, "              It must be the first option. " WORKDIR_ENV " does the same\n");
 	fprintf(stderr, "  boot        Start the containers with a restart policy, after the system has started\n");
 	fprintf(stderr, "  shutdown    Stop all the containers. 'boot' can start them again\n");
 }
@@ -105,6 +109,11 @@ int main(int argc, char *argv[])
 		argv[2] = argv[0];
 		argv += 2;
 		argc -= 2;
+	}
+
+	if (!workdir) {
+		workdir = getenv(WORKDIR_ENV);
+		workdir = workdir && workdir[0] != '\0' ? workdir : NULL;
 	}
 
 #ifdef OCRE_USER_DIRECTORY

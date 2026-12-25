@@ -567,6 +567,13 @@ class Containers(TestCase):
         self.assertEqual("A=1\nEMPTY=\nB=x=y\n", self.ok(
             "ocre run --rm -e A=1 -e EMPTY= -e B=x=y cli.wasm env"))
 
+    @needs("has_redirection")
+    def test_environment_of_the_command(self):
+        # The options have priority over these, and the container does not get them
+        self.assertEqual("A=1\n", self.ok(
+            "OCRE_WORKDIR=/does/not/exist OCRE_SOCKET=/does/not/exist ocre run --rm -e A=1 cli.wasm env"))
+        self.assertIn(target.variable, first.run("ocre help")[0])
+
     def test_names(self):
         self.ok("ocre create -n c cli.wasm")
         self.fails("ocre create -n c cli.wasm", "Failed to create container")

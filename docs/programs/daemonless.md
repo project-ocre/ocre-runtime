@@ -40,9 +40,21 @@ make
 ./src/programs/daemonless/ocre ps
 ```
 
-Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless another working directory is specified with the `-w WORKDIR` option, which must come first.
+Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless there is [another working directory](#working-directory).
 
 The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`. The exception is the `ocre:api` capability. It is refused, because it needs all the containers to be in the same process. Images that depend on it, like `blinky.wasm`, need a program that uses the Ocre Library, like the [demo](../samples/demo.md) sample.
+
+### Working directory
+
+The first of these that is there decides which working directory all the commands use, also `ocre boot` and `ocre shutdown`:
+
+1. The option `-w WORKDIR`, which must come first: `ocre -w ./other ps`
+2. The environment variable `OCRE_WORKDIR`, if it is not empty
+3. The default: `./src/ocre/var/lib/ocre` in a build from the source, and `~/.local/share/ocre` in the package
+
+It is created if it does not exist, but not its parent directory. Only the parents of the default one in the package are also created.
+
+`sudo` normally removes `OCRE_WORKDIR` from the environment. Use `-w` there. The containers do not get this variable.
 
 ### How it works
 
@@ -82,7 +94,7 @@ After the system has started, there is no program that could start the container
 - `ocre boot` starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
 - `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../OcreCli.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
 
-Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md#start-with-the-system) has one, which the administrator enables for each user. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
+Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md#start-with-the-system) has one, which the administrator enables for each user. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`.
 
 ### Input and output of the containers
 
