@@ -10,6 +10,8 @@ ARG USER_UID=1000
 ARG USER_GID=$USER_UID
 
 ARG WASI_SDK_VERSION=29
+ARG ESP_GCC_VERSION=14.2.0_20241119
+ARG ESPTOOL_VERSION=5.3.1
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -26,9 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     kconfig-frontends-nox \
     libnewlib-arm-none-eabi \
     python3 \
+    python3-venv \
     qemu-system-arm \
     sudo \
     unzip \
+    xz-utils \
     xxd \
     && apt-get clean -y\
     && update-alternatives --install /usr/bin/python python /usr/bin/python3 50
@@ -44,6 +48,26 @@ RUN ARCH=$(uname -m); \
         mkdir -p /opt/wasi-sdk; \
         echo "WASI-SDK not available for $(uname -m), skipping (use -DOCRE_BUILD_DEMO_CONTAINERS=OFF)"; \
     fi
+
+# The compiler for the ESP32-S3. It is also for other chips, and has a second C library and the library of C++. Without
+# them, it has 190 MB instead of 1.1 GB.
+RUN ARCH=$(uname -m); \
+    if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ]; then \
+        mkdir /opt/xtensa-esp-elf && \
+        curl -sSL https://github.com/espressif/crosstool-NG/releases/download/esp-$ESP_GCC_VERSION/xtensa-esp-elf-$ESP_GCC_VERSION-$ARCH-linux-gnu.tar.xz | \
+            tar xJf - --strip-components=1 -C /opt/xtensa-esp-elf \
+                --exclude="*/picolibc" --exclude="*/esp32" --exclude="*/esp32s2" --exclude="*/no-rtti" --exclude="*/c++" \
+                --exclude="*stdc++*" --exclude="*/plugin" --exclude="*-lto-dump" --exclude="*/share"; \
+    else \
+        echo "The compiler for the ESP32-S3 is not available for $(uname -m), skipping"; \
+    fi
+
+ENV PATH="${PATH}:/opt/xtensa-esp-elf/bin"
+
+# NuttX uses it to create the file for the flash of the ESP32-S3
+RUN python3 -m venv /opt/esptool && \
+    /opt/esptool/bin/pip install --no-cache-dir "esptool==$ESPTOOL_VERSION" && \
+    ln -s /opt/esptool/bin/esptool /opt/esptool/bin/esptool.py /usr/local/bin/
 
 FROM ocre-ci AS ocre-dev
 
