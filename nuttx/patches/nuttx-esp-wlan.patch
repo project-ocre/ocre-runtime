@@ -1,0 +1,52 @@
+Wi-Fi of the ESP32-S3: the driver freed each packet that it received, while it
+was still in the queue. NuttX crashed after a few of them. This is in NuttX
+since the commit e4f87dfba5, after the release 13.1.
+
+https://github.com/apache/nuttx/pull/24195
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/risc-v/src/common/espressif/esp_wlan_netdev.c b/arch/risc-v/src/common/espressif/esp_wlan_netdev.c
+index dc5e7fc5..c3940351 100644
+--- a/arch/risc-v/src/common/espressif/esp_wlan_netdev.c
++++ b/arch/risc-v/src/common/espressif/esp_wlan_netdev.c
+@@ -1018,11 +1018,12 @@ static int wlan_rx_done(struct esp_wlan_priv_s *priv,
+   flags = spin_lock_irqsave(&priv->rx_lock);
+   netpkt_add_queue(pkt, &priv->netdev_rx_queue);
+   spin_unlock_irqrestore(&priv->rx_lock, flags);
+-  if (ret < 0)
+-    {
+-      wlerr("ERROR: Failed to add packet to queue\n");
+-      goto out;
+-    }
++
++  /* netpkt_copyin() returned the number of bytes.  Do not free the packet
++   * below, because it is in the queue now.
++   */
++
++  ret = OK;
+ 
+ out:
+   if (eb != NULL)
+diff --git a/arch/xtensa/src/common/espressif/esp_wlan_netdev.c b/arch/xtensa/src/common/espressif/esp_wlan_netdev.c
+index 595f9573..303395e6 100644
+--- a/arch/xtensa/src/common/espressif/esp_wlan_netdev.c
++++ b/arch/xtensa/src/common/espressif/esp_wlan_netdev.c
+@@ -1018,11 +1018,12 @@ static int wlan_rx_done(struct esp_wlan_priv_s *priv,
+   flags = spin_lock_irqsave(&priv->rx_lock);
+   netpkt_add_queue(pkt, &priv->netdev_rx_queue);
+   spin_unlock_irqrestore(&priv->rx_lock, flags);
+-  if (ret != OK)
+-    {
+-      wlerr("ERROR: Failed to add packet to queue\n");
+-      goto out;
+-    }
++
++  /* netpkt_copyin() returned the number of bytes.  Do not free the packet
++   * below, because it is in the queue now.
++   */
++
++  ret = OK;
+ 
+ out:
+   if (eb != NULL)
