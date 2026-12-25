@@ -28,6 +28,13 @@ class Target:
     #: The environment variable for what the first option does
     variable = None
 
+    #: What the test types after "ocre" in each command
+    options = ""
+
+    #: There are the options -H, for the socket of the daemon, and -w, for the working directory
+    has_socket_option = False
+    has_workdir_option = False
+
     #: A part of what "ocre -v run" shows, besides the address of the context
     verbose_message = "Using context: "
 
@@ -121,7 +128,6 @@ class Target:
 class Linux(Target):
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
-        self.options = ""
 
     def start(self):
         self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
@@ -233,6 +239,7 @@ class Daemonless(Linux):
     mode = "daemonless"
     variable = "OCRE_WORKDIR"
     verbose_message = "\n<inf> "
+    has_workdir_option = True
     has_service_commands = True
 
     def start(self):
@@ -252,6 +259,7 @@ class Daemonless(Linux):
 class Daemon(Linux):
     mode = "daemon"
     variable = "OCRE_SOCKET"
+    has_socket_option = True
     verbose_message = ": start container (id=c)\nhello\nResponse: success (result=0)\n"
 
     def __init__(self, ocre, ocred):

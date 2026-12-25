@@ -157,7 +157,7 @@ CI runs all of this for each pull request, except for the tests on real hardware
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
 - For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux and on Zephyr, and the last three also with the daemon and daemonless.
-- For a command, or for what the user sees, add a case to `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless and for the firmware.
+- For a command, or for what the user sees, add a case to the [end-to-end tests](SystemTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless and for the firmware. Every documented command and option needs one, or this test fails.
 - For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.

@@ -36,9 +36,14 @@ class Terminal:
     # Command of the shell that prints the status of the last one, and nothing else
     status_command = None
 
+    # The commands that ended, in all the terminals, and if they succeeded
+    finished = []
+
     def __init__(self):
         self.raw = b""
         self.start = 0
+        # With a new connection, it is possible that this is not known
+        self.command = ""
 
     def read(self, timeout):
         """Returns the next bytes, or nothing if there are none in this time"""
@@ -80,6 +85,7 @@ class Terminal:
             self.raw += self.read(max(deadline - time.monotonic(), 0))
 
     def start_command(self, command):
+        self.command = command
         # The shell does not repeat what is typed, but it can go to a new line
         self.type(command + "\r")
 
@@ -87,8 +93,9 @@ class Terminal:
         """Returns the output of the last command, and if it succeeded"""
         output = self.expect(self.prompt, timeout)
         self.type(self.status_command + "\r")
-        status = self.expect(self.prompt).strip()
-        return output.removeprefix("\n"), status == "0"
+        success = self.expect(self.prompt).strip() == "0"
+        self.finished.append((self.command, success))
+        return output.removeprefix("\n"), success
 
     def synchronize(self):
         """Forget everything until now, and wait for a new prompt"""

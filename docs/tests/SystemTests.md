@@ -167,6 +167,28 @@ ocre-runtime/tests/system/cli/build.sh b_u585i_iot02a -DSHIELD=wiznet_w5500 -DCO
 ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
 ```
 
+### Add a case
+
+Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After each case, the containers and volumes are removed.
+
+If only some targets have a feature, add an attribute to `targets.py`, and `@needs("...")` before the function.
+
+The test uses everything that [Ocre CLI](../OcreCli.md) documents. When all the cases have passed, it reads that page, and compares it with the commands that the cases have typed. It fails in these cases:
+
+- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case.
+- One was used, but is not documented.
+
+For example, if there is no case for `-r`:
+
+```
+docs/OcreCli.md documents this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:
+  ocre container create -r RUNTIME
+```
+
+The page is read by `documented.py`. It finds the headings with the name of a command, the lines with `Usage:`, the lists of options, and the shortcuts. So write new ones in the same way as the others there. If a target does not have something that is documented, one of its attributes must say it: `NOT_EVERYWHERE` in `test_cli.py` has the list.
+
+This does not check the values of the options, or what the text says. And there is no comparison if you only run some of the cases.
+
 ## Zephyr
 
 ### Build and run

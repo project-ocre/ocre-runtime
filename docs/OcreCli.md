@@ -21,6 +21,8 @@ Display help message and usage information.
 
 Usage: `ocre help`
 
+There is also `ocre container help`, `ocre image help` and `ocre volume help`, for the commands of a group. If the arguments of a command are missing, it shows its own help, for example `ocre run`.
+
 ### `version`
 
 Display version information including build details.
