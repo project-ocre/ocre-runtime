@@ -236,7 +236,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		ocre_shell_message(
 			session,
 			"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'",
+			"cannot start with '.'\n",
 			argv[optind]);
 		goto cleanup;
 	}
