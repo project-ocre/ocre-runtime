@@ -381,6 +381,32 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
 	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name);
 }
 
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd)
+{
+	struct ocre_ipc_response response;
+
+	if (!context || !url || !name) {
+		return -1;
+	}
+
+	/* Only the last one is used. If it is closed, there are no messages. */
+
+	const struct ocre_ipc_request request = {
+		.command = OCRE_IPC_PULL_IMAGE, .id = (char *)name, .url = (char *)url};
+	const int fds[OCRE_IPC_STDIO_COUNT] = {messages_fd, messages_fd, messages_fd};
+	const size_t fd_count = fcntl(messages_fd, F_GETFD) < 0 ? 0 : OCRE_IPC_STDIO_COUNT;
+
+	if (call_with_fds(context, &request, fds, fd_count, &response)) {
+		return -1;
+	}
+
+	const int ret = response.result;
+
+	ocre_ipc_response_clear(&response);
+
+	return ret;
+}
+
 /* Everything here is shown to the user, so do not trust it */
 static bool parse_image(char *const *strings, struct ocre_image *image)
 {

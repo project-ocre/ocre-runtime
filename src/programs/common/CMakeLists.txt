@@ -35,6 +35,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/container_directory.c
     ../../ocre/context.c
     ../../ocre/image.c
+    ../../ocre/image_pull.c
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
     ../../ocre/sha256/sha256.c
@@ -73,6 +74,7 @@ target_include_directories(OcreContainerProcess
 target_link_libraries(OcreContainerProcess
     PRIVATE
     OcreOutput
+    OcrePlatformDownload
     OcreRuntimeWamr
     PUBLIC
     OcreCommon

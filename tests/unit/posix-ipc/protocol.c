@@ -318,6 +318,29 @@ void test_request_get_containers(void)
 	TEST_ASSERT_EQUAL_INT32(12345, request.max_size);
 }
 
+void test_request_pull(void)
+{
+	size_t offset, len;
+	struct ocre_ipc_request in = {.command = OCRE_IPC_PULL_IMAGE, .id = "a.wasm", .url = "http://host/a.wasm"};
+
+	round_trip_request(&in);
+	TEST_ASSERT_EQUAL_STRING("a.wasm", request.id);
+	TEST_ASSERT_EQUAL_STRING("http://host/a.wasm", request.url);
+
+	/* Both are needed */
+
+	for (int i = 0; i < 2; i++) {
+		tearDown();
+		setUp();
+
+		in.id = i ? NULL : "a.wasm";
+		in.url = i ? "http://host/a.wasm" : NULL;
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
+		TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
+		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(frame + offset, len));
+	}
+}
+
 void test_request_start(void)
 {
 	const struct ocre_ipc_request in = {
@@ -513,6 +536,7 @@ int main(void)
 	RUN_TEST(test_request_create_full);
 	RUN_TEST(test_request_without_memory);
 	RUN_TEST(test_request_get_containers);
+	RUN_TEST(test_request_pull);
 	RUN_TEST(test_request_start);
 	RUN_TEST(test_request_size_limit);
 	RUN_TEST(test_request_version_mismatch);

@@ -212,6 +212,24 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 int ocre_context_remove_volume(struct ocre_context *context, const char *name);
 
 /**
+ * @brief Download an image to the local storage
+ * @memberof ocre_context
+ *
+ * It is downloaded by whoever has the working directory. So with a daemon, this is the daemon and not the client.
+ *
+ * The Ocre Library only has this together with the OcrePull library, which needs libcurl or, on Zephyr,
+ * CONFIG_OCRE_DOWNLOAD.
+ *
+ * @param context A pointer to the context that will have the image
+ * @param url Where to download it from. Zephyr only supports http, Linux also https.
+ * @param name The name of the image
+ * @param messages_fd The file descriptor for the reason of a failure, and for the progress if it is a terminal
+ *
+ * @return 0 on success, 1 if there is already an image with this name, negative on failure
+ */
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd);
+
+/**
  * @brief Remove an image
  * @memberof ocre_context
  *

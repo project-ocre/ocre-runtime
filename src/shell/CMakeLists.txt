@@ -28,8 +28,6 @@ target_sources(OcreShell
     container/stop.c
     container/unpause.c
     container/wait.c
-    ../ocre/sha256/sha256.c
-    ../ocre/util/sha256_file.c
 )
 
 target_include_directories(OcreShell
@@ -39,12 +37,6 @@ target_include_directories(OcreShell
     ../runtime/include
     PUBLIC
     include
-)
-
-# To download images
-target_link_libraries(OcreShell
-    PRIVATE
-    OcrePlatformDownload
 )
 
 # The command for the Zephyr shell
@@ -57,5 +49,6 @@ if(CONFIG_OCRE_SHELL)
     target_link_libraries(OcreShell
         PRIVATE
         OcrePlatform
+        OcrePull
     )
 endif()

@@ -45,7 +45,8 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
-| `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell | None |
+| `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
+| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images over HTTP. Link the application to `OcrePull` | None |
 
 [Writing containers](WritingContainers.md#capabilities) explains what each capability gives.
 

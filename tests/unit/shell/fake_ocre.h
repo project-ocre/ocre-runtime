@@ -29,12 +29,10 @@ struct fake_ocre {
 	struct ocre_container containers[FAKE_OCRE_CONTAINERS];
 	struct ocre_image images[FAKE_OCRE_IMAGES];
 	const char *volumes[FAKE_OCRE_VOLUMES];
-	const char *working_directory;
 
 	int result; /**< Returned by the functions that change something. Zero is success. */
 	bool create_fails;
 	bool list_fails;
-	bool download_fails;
 	bool ignores_stop; /**< The containers only end if they are killed */
 
 	/** Everything that was called to change something, for example "create(...) start(id) " */

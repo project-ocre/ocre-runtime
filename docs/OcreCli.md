@@ -309,7 +309,7 @@ Usage: `ocre image pull URL [NAME]`
 
 Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
 
-In Linux, http and https URLs are supported. It uses the certificates of the system, and the proxy from the usual environment variables, such as `https_proxy`. In Zephyr, only http URLs are supported. If NAME is not provided, it will be extracted from the URL path if possible.
+In Linux, http and https URLs are supported. It uses the certificates of the system, and the proxy from the usual environment variables, such as `https_proxy`. With the [daemon](programs/daemon.md), it is the daemon that downloads the image, so these are its environment variables. In Zephyr, only http URLs are supported. If NAME is not provided, it will be extracted from the URL path if possible.
 
 ### `image rm`
 

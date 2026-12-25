@@ -9,12 +9,15 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,6 +30,7 @@
 
 #include "../../ocre/container_directory.h"
 #include "../../ocre/image.h"
+#include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
@@ -39,8 +43,10 @@
 #include "supervisor.h"
 
 /* How long to wait for a process that is starting or ending */
-#define RETRY_INTERVAL_US 2000
-#define RETRY_COUNT	  (30 * 1000000 / RETRY_INTERVAL_US)
+#define RETRY_INTERVAL_US  2000
+#define RETRY_COUNT	   (30 * 1000000 / RETRY_INTERVAL_US)
+
+#define CANCEL_INTERVAL_US 100000
 
 struct local {
 	char *workdir;
@@ -496,6 +502,48 @@ static void list_storage(const struct local *local, const struct ocre_ipc_reques
 	response->result = strings.count / (images ? OCRE_IPC_IMAGE_STRINGS : 1);
 }
 
+/* If the client is gone, end the download in the same way as if the user had interrupted it */
+static void *watch_client(void *arg)
+{
+	struct pollfd pfd = {.fd = (int)(intptr_t)arg};
+
+	while (poll(&pfd, 1, -1) <= 0) {
+	}
+
+	for (;;) {
+		/* The download could be about to start. After it, the signal is ignored. */
+
+		kill(getpid(), SIGTERM);
+		usleep(CANCEL_INTERVAL_US);
+	}
+
+	return NULL;
+}
+
+static int pull(const struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
+		int client)
+{
+	pthread_t thread;
+
+	if (client >= 0) {
+		/* This process is only for this request, so the thread ends together with it. Also give up if the
+		 * daemon ends.
+		 */
+
+		prctl(PR_SET_PDEATHSIG, SIGTERM);
+
+		if (pthread_create(&thread, NULL, watch_client, (void *)(intptr_t)client)) {
+			fprintf(stderr, "Failed to create a thread\n");
+			return -1;
+		}
+
+		pthread_detach(thread);
+	}
+
+	return ocre_image_pull(local->workdir, request->url, request->id,
+			       fd_count == OCRE_IPC_STDIO_COUNT ? fds[STDERR_FILENO] : -1);
+}
+
 /* Start the supervisor of a container, and wait until it is ready. This closes the container.
  *
  * Returns the socket to send a request to it, or negative on failure.
@@ -690,6 +738,9 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		case OCRE_IPC_GET_IMAGES:
 		case OCRE_IPC_GET_VOLUMES:
 			list_storage(local, request, response);
+			return 0;
+		case OCRE_IPC_PULL_IMAGE:
+			response->result = pull(local, request, fds, fd_count, client);
 			return 0;
 		default:
 			break;

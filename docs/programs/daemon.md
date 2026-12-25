@@ -78,6 +78,8 @@ A container with a [restart policy](daemonless.md#restart-policy) also starts ag
 
 When the daemon starts, it first starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and then serves its clients.
 
+The images are also downloaded by the daemon, and not by the client. If the client is interrupted, the download is cancelled.
+
 The `ocre:api` capability is refused, because it needs all the containers to be in the same process. The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
 ## Daemon options

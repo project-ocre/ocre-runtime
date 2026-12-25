@@ -38,7 +38,7 @@ if (OCRE_SYSTEM_PATHS)
     target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY="/var/lib/ocre")
 endif()
 
-# Separate, because only the shell needs it. So the Ocre Library does not depend on libcurl.
+# Separate, because only some programs need it. So the Ocre Library does not depend on libcurl.
 find_package(CURL REQUIRED)
 
 add_library(OcrePlatformDownload)

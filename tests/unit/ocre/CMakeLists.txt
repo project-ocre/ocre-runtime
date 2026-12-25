@@ -71,6 +71,11 @@ ocre_add_unit_test(storage
     LIBRARIES OcreTestLibrary
 )
 
+ocre_add_unit_test(pull
+    SOURCES pull.c
+    LIBRARIES OcrePull OcreTestLibrary
+)
+
 # These are not a part of the public interface
 ocre_add_unit_test(util
     SOURCES util.c
