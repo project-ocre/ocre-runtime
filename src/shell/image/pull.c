@@ -12,8 +12,8 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/download.h>
 
+#include "../../ocre/util/sha256_file.h"
 #include "../command.h"
-#include "sha256_file.h"
 
 static int usage(const struct ocre_shell_session *session)
 {
@@ -96,7 +96,7 @@ int ocre_shell_cmd_image_pull(const struct ocre_shell_session *session, int argc
 
 	char hash[65] = {0}; /* hash[64] is null-byte */
 
-	ocre_shell_sha256_file(image_path, hash);
+	ocre_util_sha256_file(image_path, hash);
 
 	ocre_shell_message(session, "Digest: %s\n", hash);
 

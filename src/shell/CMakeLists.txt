@@ -14,7 +14,6 @@ target_sources(OcreShell
     image.c
     image/ls.c
     image/pull.c
-    image/sha256_file.c
     image/rm.c
     volume.c
     container.c
@@ -29,7 +28,8 @@ target_sources(OcreShell
     container/stop.c
     container/unpause.c
     container/wait.c
-    sha256/sha256.c
+    ../ocre/sha256/sha256.c
+    ../ocre/util/sha256_file.c
 )
 
 target_include_directories(OcreShell
