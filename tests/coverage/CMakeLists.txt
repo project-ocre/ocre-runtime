@@ -18,11 +18,21 @@ set(COVERAGE_C_FLAGS "-fprofile-instr-generate -fcoverage-mapping")
 #
 # PROGRAM is a binary that contains the code to be reported, relative to the build directory
 function(add_coverage_tests name directory target)
-    add_custom_target(${name}
+    # Never two at the same time: the runtime engine writes version.h in its source directory, which is the same for all
+    get_property(previous GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
+    list(TRANSFORM previous APPEND -configure)
+
+    add_custom_target(${name}-configure
         COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_LIST_DIR}/../${directory} -B ${name}
             -DCMAKE_C_FLAGS=${COVERAGE_C_FLAGS} -DSANITIZER=OFF
+        DEPENDS ${previous}
+        VERBATIM
+    )
+
+    add_custom_target(${name}
         COMMAND $(MAKE) -C ${name}
         COMMAND $(MAKE) -C ${name} ${target}
+        DEPENDS ${name}-configure
         VERBATIM
     )
 
