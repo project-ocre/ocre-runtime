@@ -17,7 +17,7 @@
 
 #include <ocre/common.h>
 
-#include "util/container_directory.h"
+#include "container_directory.h"
 #include "util/rm_rf.h"
 #include "util/string_array.h"
 
@@ -247,7 +247,7 @@ static void test_remove_container_directory(void)
 	create_tree();
 	tmp_mkdir("tree2");
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_remove_container_directory(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_directory_remove(tmp_path("tree")));
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 	TEST_ASSERT_FALSE(tmp_exists(".removed-0"));
 	TEST_ASSERT_TRUE(tmp_exists("tree2"));
@@ -262,7 +262,7 @@ static void test_remove_container_directory_with_leftovers(void)
 	tmp_mkdir(".removed-1");
 	create_tree();
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_remove_container_directory(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_directory_remove(tmp_path("tree")));
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 	TEST_ASSERT_TRUE(tmp_exists(".removed-0/file"));
 	TEST_ASSERT_TRUE(tmp_exists(".removed-1"));
@@ -271,14 +271,14 @@ static void test_remove_container_directory_with_leftovers(void)
 
 static void test_remove_container_directory_errors(void)
 {
-	TEST_ASSERT_EQUAL_INT(-1, ocre_util_remove_container_directory(tmp_path("missing")));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_directory_remove(tmp_path("missing")));
 	TEST_ASSERT_FALSE(tmp_exists(".removed-0"));
 
 	/* Without memory for the new name, it is removed in its place */
 
 	create_tree();
 	fail_alloc_start(1);
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_remove_container_directory(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_directory_remove(tmp_path("tree")));
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }

@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef VOLUMES_H
-#define VOLUMES_H
+#ifndef VOLUME_H
+#define VOLUME_H
 
 #include <stdbool.h>
 
@@ -23,7 +23,7 @@
  * @param mounts NULL-terminated array of mounts
  * @return A copy of the array, to be freed with ocre_util_string_array_free(), or NULL on error
  */
-char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts);
+char **ocre_volume_resolve_mounts(const char *volumes_dir, const char **mounts);
 
 /**
  * Check if a volume is in the mounts of a container
@@ -31,7 +31,7 @@ char **ocre_util_volumes_resolve(const char *volumes_dir, const char **mounts);
  * @param mounts NULL-terminated array of mounts, with the names of the volumes. Can be NULL.
  * @param name The name of the volume
  */
-bool ocre_util_volumes_contain(char *const *mounts, const char *name);
+bool ocre_volume_is_in_mounts(char *const *mounts, const char *name);
 
 /**
  * Remove a volume and all the files in it. The caller must make sure that no container uses it.
@@ -40,6 +40,6 @@ bool ocre_util_volumes_contain(char *const *mounts, const char *name);
  * @param name The name of the volume
  * @return 0 on success, -1 on error, also if there is no such volume
  */
-int ocre_util_volumes_remove(const char *workdir, const char *name);
+int ocre_volume_remove(const char *workdir, const char *name);
 
-#endif /* VOLUMES_H */
+#endif /* VOLUME_H */

@@ -9,11 +9,11 @@ target_sources(OcreCore
     PRIVATE
     container.c
     container_config.c
+    container_directory.c
     context.c
     image.c
     log_buffer.c
     ocre.c
-    util/container_directory.c
     util/detach_keys.c
     util/directory.c
     util/line.c
@@ -21,7 +21,7 @@ target_sources(OcreCore
     util/rm_rf.c
     util/string_array.c
     util/unique_random_id.c
-    util/volumes.c
+    volume.c
 )
 
 target_link_libraries(OcreCore

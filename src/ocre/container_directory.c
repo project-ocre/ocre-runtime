@@ -16,7 +16,7 @@
 #include <ocre/platform/log.h>
 
 #include "container_directory.h"
-#include "rm_rf.h"
+#include "util/rm_rf.h"
 
 LOG_MODULE_REGISTER(container_directory, CONFIG_OCRE_LOG_LEVEL);
 
@@ -64,7 +64,7 @@ static char *move_to_trash(const char *path)
 	return NULL;
 }
 
-int ocre_util_remove_container_directory(const char *path)
+int ocre_container_directory_remove(const char *path)
 {
 	char *trash = move_to_trash(path);
 	if (!trash) {

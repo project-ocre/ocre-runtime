@@ -24,13 +24,13 @@
 #include <ocre/platform/lock.h>
 #include <ocre/platform/log.h>
 
+#include "../../ocre/container_directory.h"
 #include "../../ocre/image.h"
 #include "../../ocre/ocre.h"
-#include "../../ocre/util/container_directory.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
-#include "../../ocre/util/volumes.h"
+#include "../../ocre/volume.h"
 #include "local.h"
 #include "process.h"
 #include "restart.h"
@@ -234,7 +234,7 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		free(response->string);
 		response->string = NULL;
 
-		if (ocre_util_remove_container_directory(dir)) {
+		if (ocre_container_directory_remove(dir)) {
 			fprintf(stderr, "Failed to remove '%s'\n", dir);
 		}
 	}
@@ -369,7 +369,7 @@ static bool uses(const struct ocre_container_config *config, uint32_t command, c
 		return !strcmp(config->image, name);
 	}
 
-	return ocre_util_volumes_contain(config->mounts, name);
+	return ocre_volume_is_in_mounts(config->mounts, name);
 }
 
 /* Returns 1 if a container uses the image or the volume, and negative on failure */
@@ -421,7 +421,7 @@ static int remove_unused(const struct local *local, uint32_t command, const char
 	int ret = is_used(local, command, name);
 	if (!ret) {
 		ret = command == OCRE_IPC_REMOVE_IMAGE ? ocre_image_remove(local->workdir, name)
-						       : ocre_util_volumes_remove(local->workdir, name);
+						       : ocre_volume_remove(local->workdir, name);
 	}
 
 	close(lock);

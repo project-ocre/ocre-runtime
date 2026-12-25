@@ -30,7 +30,7 @@
 #include "util/detach_keys.h"
 #include "util/line.h"
 #include "util/string_array.h"
-#include "util/volumes.h"
+#include "volume.h"
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
@@ -429,7 +429,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	/* The last thing that can fail before the runtime engine, because the volumes are not removed on failure */
 
 	if (arguments && arguments->mounts) {
-		mounts = ocre_util_volumes_resolve(volumes_dir, arguments->mounts);
+		mounts = ocre_volume_resolve_mounts(volumes_dir, arguments->mounts);
 		if (!mounts) {
 			goto error_cond;
 		}
