@@ -1,0 +1,171 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Zephyr Board: `esp32s3_devkitc`
+
+The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/index.html) is a small board of Espressif with the **ESP32-S3** microcontroller. More information can be found in the [Zephyr documentation](https://docs.zephyrproject.org/latest/boards/espressif/esp32s3_devkitc/doc/index.html).
+
+| Feature | In Ocre |
+|---------|---------|
+| Two Xtensa LX7 cores | One is used, as `esp32s3_devkitc/esp32s3/procpu` |
+| Flash, depending on the module | 8 MB are used: 4 MB for the firmware, and 4 MB for the [storage partition](../../BuildSystemZephyr.md#storage-partition). It [can be larger](#storage) |
+| 512 KB of internal RAM | Used by the firmware, and by the stacks of the containers |
+| External RAM (PSRAM), depending on the module | Used by the containers |
+| Wi-Fi | Supported by the `firmware` sample. It needs [libraries of Espressif](#wi-fi) |
+| Bluetooth | Not used |
+
+## Modules
+
+This board is sold with different modules. The name of the module is on its metal cover, and the last part of it tells how much memory it has: `N` is the flash, and `R` the external RAM, both in MB. The build has to know the external RAM:
+
+| Module | Options for the build |
+|--------|-----------------------|
+| With `R8` in its name, such as N8R8, N16R8 and N32R8V | None. This is the default |
+| With `R2`, such as N8R2 | `-S espressif-psram-2M -- -DCONFIG_SPIRAM_MODE_QUAD=y` |
+| Without `R`, such as N8 | `-- -DCONFIG_ESP_SPIRAM=n`, and only the `mini` sample |
+
+The modules with quad flash and with octal flash (the WROOM-2, such as N32R8V) use the same firmware. It finds out which one it is when it starts.
+
+If the configured external RAM is not there, the firmware stops when it starts, before the prompt. The console shows `PSRAM chip is not connected, or wrong PSRAM line mode` and `Failed to Initialize external RAM, aborting`. Flash a firmware for your module, nothing is broken.
+
+Without external RAM, the `firmware` sample starts and connects to Wi-Fi, but there is no room for a container: `ocre run` shows nothing, or `Failed to create container`, and the log has `allocate linear memory failed`.
+
+All of this was tested with an N32R8V module, also without its external RAM. The option for `R2` was only built. A module with less than 8 MB of flash, such as N4R2, needs other partitions.
+
+## Build
+
+Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a working build environment. It needs the toolchain `xtensa-espressif_esp32s3_zephyr-elf`, which is in the Devcontainer.
+
+Wi-Fi needs libraries of Espressif that are only available as binary files. Download them once, from the directory of the west workspace:
+
+```sh
+west blobs fetch hal_espressif
+```
+
+They have the [Apache-2.0 license](https://github.com/zephyrproject-rtos/hal_espressif/blob/cc81db00233af6020f2fea9fbb0d0098fb3d0d86/zephyr/blobs/license.txt). The build puts their license, and the one of the Wi-Fi part with source code, in `build/LICENSE-*.txt`. If you give the firmware to others, also give them these files.
+
+Then build the [firmware](../../samples/firmware.md) sample, with the images that you need:
+
+```sh
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+```
+
+The `mini` and `demo` samples do not use Wi-Fi, so they do not need its libraries.
+
+## Flash
+
+Connect the USB connector of the board with the name `UART` to your computer. The first time, and when the images change, write everything:
+
+```sh
+west flash --bin-file build/zephyr/merged.bin
+```
+
+This takes about 2 minutes, because it writes the whole storage partition. It also removes everything that the containers have saved.
+
+To write only the firmware, which takes about 20 seconds:
+
+```sh
+west flash
+```
+
+If there are several serial ports, choose one with `--esp-device /dev/ttyUSB0`.
+
+If `west` is in a Devcontainer that cannot access the board, use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/) directly on your computer:
+
+```sh
+pip install esptool
+esptool --baud 921600 write-flash 0x0 build/zephyr/merged.bin
+```
+
+This is also faster, because it compresses the data.
+
+## Serial console
+
+The console is also in the USB connector with the name `UART`, with a speed of 115200 baud:
+
+```sh
+picocom -b 115200 /dev/ttyUSB0
+```
+
+The name of the device can be different on your computer. With the `firmware` sample, press Enter to see the prompt, and run a container:
+
+```
+ocre:~$ ocre run hello-world.wasm
+```
+
+## Wi-Fi
+
+Look for the networks, and connect to yours. The chip only supports 2.4 GHz:
+
+```
+ocre:~$ wifi scan
+ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
+```
+
+`-k` is the security of the network. `1` is WPA2, and `wifi connect --help` shows the others. The password is visible in the console, and in its history until the next reset.
+
+The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. Then download an image, and run it:
+
+```
+ocre:~$ ocre pull http://192.168.1.2:8000/hello-world.wasm
+ocre:~$ ocre run hello-world.wasm
+```
+
+For this example, start a web server on your computer, in a directory with the image:
+
+```sh
+python3 -m http.server 8000
+```
+
+If Wi-Fi is lost during `ocre pull`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
+
+To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#telnet).
+
+### Save the password
+
+The password is not saved, so connect again after each reset. Zephyr can save it, with these options:
+
+```
+CONFIG_WIFI_CREDENTIALS=y
+CONFIG_SETTINGS=y
+CONFIG_SETTINGS_FILE=y
+CONFIG_SETTINGS_FILE_PATH="/lfs/settings"
+CONFIG_FILE_SYSTEM_INIT_PRIORITY=80
+```
+
+The last one mounts the storage before Zephyr looks for the networks. Without it, Zephyr finds none after a reset.
+
+Then add the network once, and connect with a shorter command after a reset:
+
+```
+ocre:~$ wifi cred add -s "NETWORK" -k 1 -p "PASSWORD"
+ocre:~$ wifi cred auto_connect
+```
+
+The password is in the flash without encryption. Everybody with the board can read it.
+
+## Storage
+
+By default, the storage partition has 4 MB, so that it fits in all the modules with at least 8 MB of flash. If yours has more, use all of it:
+
+| Flash | Storage | Option for the build of the `firmware` sample |
+|-------|---------|-----------------------------------------------|
+| 16 MB | 12 MB | `-DEXTRA_DTC_OVERLAY_FILE=boards/overlay-esp32s3-flash-16M.overlay` |
+| 32 MB | 28 MB | `-DEXTRA_DTC_OVERLAY_FILE=boards/overlay-esp32s3-flash-32M.overlay` |
+
+`merged.bin` is then as large as the flash, and takes longer to write.
+
+The `mini` sample uses the partition of Zephyr, which has 192 KB.
+
+## Test
+
+To check that everything works on your board, run the test of the [command line](../../tests/SystemTests.md#on-a-real-board).
+
+## Limitations
+
+- For Wi-Fi, only WPA2 was tested. For WPA3, Zephyr has `CONFIG_ESP32_WIFI_ENABLE_WPA3_SAE`.
+- [AOT](../../ZephyrConfiguration.md#aot) images were not tested on this board.
+- When the chip starts, it writes `SHA-256 comparison failed` and `Attempting to boot anyway`. This is normal for a firmware of Zephyr without a bootloader.
+- The secure boot and the flash encryption of the ESP32-S3 are not used.

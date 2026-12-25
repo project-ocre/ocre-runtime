@@ -95,6 +95,12 @@ To flash this hex, use a command like:
 west flash --hex-file build/zephyr/merged.hex
 ```
 
+For the `esp32s3_devkitc`, the file is `merged.bin`:
+
+```sh
+west flash --bin-file build/zephyr/merged.bin
+```
+
 Note that the `--hex-file` option might be different depending on your runner,
 and the `merged.hex` file might not have been built for your board because of
 missing configuration.

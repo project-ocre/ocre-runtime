@@ -30,6 +30,7 @@ Some of the example boards are:
 
 - [Pimoroni Pico Plus 2 W](boards/zephyr/pico_plus2.md)
 - [B-U585I-IOT02A](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html)
+- [ESP32-S3-DevKitC](https://docs.zephyrproject.org/latest/boards/espressif/esp32s3_devkitc/doc/index.html)
 
 but there are a few more that are still not supported in Zephyr.
 
@@ -76,6 +77,8 @@ As the comment reads, in this chip, the external flash is mapped to the address 
 Even in platforms in which the partition lies in external flash, sometimes it is possible to flash both flash chips with a single `west flash` command. This is the case for `STM32CubeProgrammer` on `b_u585i_iot02a`.
 
 Note that some boards have this information incorrectly placed in `reg` property.
+
+The chips of Espressif start from an image that `esptool` makes, and not from what is in `zephyr.hex`. For them, the file is `merged.bin`, and starts at the beginning of the flash. Check the [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md#flash) board.
 
 If your board supports mapped flash, make sure the device tree is properly configured and the flash controller has the `ranges` property, so we can generate `merged.hex`.
 
