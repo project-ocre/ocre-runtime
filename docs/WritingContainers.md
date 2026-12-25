@@ -67,6 +67,8 @@ An image can also be compiled to native code before it is used (AOT). It is fast
 
 The compiler is `wamrc`, and it must come from the same version of WAMR as Ocre. There is an example for a board in [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md#aot).
 
+On Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. An image that is not compiled does not have this limit, and on Linux there is none, because each container has its own process.
+
 ## Arguments, environment, input and output
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.

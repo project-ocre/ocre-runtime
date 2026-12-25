@@ -46,12 +46,7 @@ The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentati
 
 The containers are in the working directory, so all the `ocre` commands that use the same one see the same containers. They exist until they are removed with `ocre rm`, even if the system restarts. Use `ocre run --rm` for a container that is removed when it exits. Check [state information](../StateInformation.md) for the files.
 
-When a container starts, `ocre` leaves two processes running:
-
-- The **supervisor** is small, and does not have the runtime engine. It starts the other process, waits until it ends, for whatever reason, and saves the exit status.
-- The **process of the container** only has the runtime engine, and runs the container.
-
-So if the runtime engine crashes, it is known how the container ended, and nothing else is affected. If the supervisor ends, so does the container.
+When a container starts, `ocre` leaves two processes running: the **process of the container**, and its **supervisor**. The [architecture](../Architecture.md#on-linux) explains what each one does, and why there are two. If the supervisor ends, so does the container.
 
 While the container runs, its supervisor listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there are no processes, and `ocre` finds everything in the files of the container.
 
