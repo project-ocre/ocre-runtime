@@ -95,3 +95,13 @@ target_include_directories(vmlib PUBLIC ${dirs})
 
 get_property(defs DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY COMPILE_DEFINITIONS)
 target_compile_definitions(vmlib PRIVATE ${defs})
+
+if(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
+    # Its module defines this for all the files, but the runtime engine would then expect ESP-IDF instead of Zephyr
+    target_compile_options(vmlib PRIVATE -UESP_PLATFORM)
+endif()
+
+if(CONFIG_XTENSA)
+    # It has no atomic operations with 64 bits. The runtime engine only knows this about ARM and RISC-V.
+    target_compile_definitions(vmlib PRIVATE WASM_UINT64_IS_ATOMIC=0)
+endif()
