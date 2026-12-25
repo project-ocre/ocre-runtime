@@ -1,0 +1,78 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# NuttX board: `esp32s3-devkit`
+
+The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/index.html) is a small board of Espressif with the **ESP32-S3** microcontroller and Wi-Fi. More information can be found in the [NuttX documentation](https://nuttx.apache.org/docs/latest/platforms/xtensa/esp32s3/boards/esp32s3-devkit/index.html). Ocre also supports it [with Zephyr](../zephyr/esp32s3_devkitc.md).
+
+**This firmware was built, but not tested on the board yet.**
+
+| Feature | In Ocre |
+|---------|---------|
+| Two Xtensa LX7 cores | One is used |
+| Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images and volumes, with littlefs in `/data` |
+| 512 KB of internal RAM | Used by NuttX |
+| 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the containers |
+| Wi-Fi | For `ocre pull` and for the containers |
+| Bluetooth | Not used |
+
+## Modules
+
+This board is sold with different modules. The name of the module is on its metal cover. The build has to know which one it is:
+
+| Module | Options for the build |
+|--------|-----------------------|
+| ESP32-S3-WROOM-2-N32R8V | None. This is the default |
+| ESP32-S3-WROOM-1-N16R8 | `-c src/samples/firmware/nuttx/boards/esp32s3-devkit-n16r8.conf` |
+
+The others have less flash or less external RAM than what this configuration needs.
+
+## Build
+
+Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the repository, with the images that you need:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world esp32s3-devkit
+```
+
+The result is `build/firmware/nuttx.bin`. It includes the libraries of Espressif for Wi-Fi, which are only available as binary files. They have the Apache-2.0 license. If you give the firmware to others, also give them `build/firmware/LICENSE-espressif.txt`.
+
+## Flash
+
+Connect the USB connector of the board with the name `UART` to your computer, and use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/):
+
+```sh
+pip install esptool
+esptool --chip esp32s3 --baud 921600 write-flash 0x0 build/firmware/nuttx.bin
+```
+
+This only writes the firmware. The images and volumes in `/data` stay. The first time, NuttX formats this part of the flash.
+
+## Serial console
+
+The console is also in the USB connector with the name `UART`, with a speed of 115200 baud:
+
+```sh
+picocom -b 115200 /dev/ttyUSB0
+```
+
+The name of the device can be different on your computer. Press Enter to see the prompt, and run a container. `ocred` is already running:
+
+```
+nsh> ocre run hello-world.wasm
+```
+
+## Wi-Fi
+
+It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi). The chip only supports 2.4 GHz.
+
+## Test
+
+To check that everything works on your board, run the [end-to-end tests](../../tests/SystemTests.md#on-a-real-board).
+
+## Limitations
+
+- Containers with [AOT](../../WritingContainers.md#aot-images) images were not tested on this board.
+- The secure boot and the flash encryption of the ESP32-S3 are not used.

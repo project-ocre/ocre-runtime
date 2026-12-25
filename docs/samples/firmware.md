@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Firmware
 
-This sample is a complete firmware for Zephyr, and a starting point for your own. The containers run in it, and are managed with the `ocre` command of the Zephyr shell, described in the [Ocre CLI](../OcreCli.md) documentation.
+This sample is a complete firmware for Zephyr or [NuttX](#nuttx), and a starting point for your own. The containers run in it, and are managed with the `ocre` command in the shell of the system, described in the [Ocre CLI](../OcreCli.md) documentation. Most of this page is about Zephyr.
 
 No image is preloaded by default. Choose them [when you build it](#building).
 
@@ -202,3 +202,32 @@ Note the `--` is required for west to pass these arguments to CMake and the `"` 
 And these containers will be added to the state information directory.
 
 For more information about build customization, please refer to the [Zephyr Build System](../BuildSystemZephyr.md) documentation.
+
+## NuttX
+
+The firmware for NuttX is in `src/samples/firmware/nuttx`. It has the [`ocred` and `ocre`](../programs/nuttx.md) programs. At the start, it mounts the flash in `/data`, writes the images that you have chosen, starts `ocred`, and then the shell.
+
+Use the [tools for NuttX](../GetStartedNuttx.md#tools). From the root of the repository:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world pimoroni-pico-plus-2-w
+```
+
+The last argument is the board. The [supported ones](../GetStartedNuttx.md#boards) have a file in the directory `boards`. The result is in `build/firmware`. To use another directory than `build`, for example one for each board, add it at the end.
+
+| Option | What it does |
+|--------|--------------|
+| `-i IMAGE` | Puts an image in the firmware: the name of one from ocre-sdk, such as `hello-world`, or the path of a file. When the firmware starts, it copies the image to the flash, if there is none with the same name |
+| `-c FILE` | Adds options of NuttX, one in each line, as in `CONFIG_OCRE_WAMR_AOT=y`. If one is there more than once, the last one is used |
+
+Both can be used several times. The build fails if NuttX does not accept one of the options.
+
+With `-c`, the board can also be any other one of NuttX. The file needs what the ones in `boards` have: a line with the configuration of NuttX to start from, such as `# NuttX configuration: wifi`, the network, and where to store the images:
+
+| Option | What it is |
+|--------|------------|
+| `CONFIG_OCRE_FIRMWARE_FILESYSTEM` | The file system to mount, such as `littlefs`. Without it, the board has to do it |
+| `CONFIG_OCRE_FIRMWARE_DEVICE` | Where it is, such as `/dev/rpflash` |
+| `CONFIG_OCRE_FIRMWARE_MOUNT_OPTIONS` | Its options, such as `autoformat` |
+| `CONFIG_OCRE_FIRMWARE_MOUNT_POINT` | By default, `/data` |
+| `CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE` | In bytes. Use a part of the RAM as if it were a flash, for a board without one |

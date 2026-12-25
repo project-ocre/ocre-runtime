@@ -48,6 +48,7 @@ They are in `.github/workflows`:
 | `zephyr-workspace.yml` | Downloads Zephyr, its modules, and the libraries for the Wi-Fi of the ESP32-S3 once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a`, `pico_plus2/rp2350b/m33_0/w` and `esp32s3_devkitc/esp32s3/procpu`. Runs `mini` and `demo` on `native_sim/native/64`. Creates the [SBOM](Sbom.md) of `firmware` for the real boards, and checks the licenses |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/SystemTests.md#end-to-end-tests) with the `firmware` sample on both, in the jobs with the name "Command Line" |
+| `nuttx.yml` | Builds the `firmware` sample for NuttX, for the `pimoroni-pico-plus-2-w` and the `esp32s3-devkit` |
 | `nuttx-systests.yml` | [System tests on NuttX](tests/SystemTests.md#nuttx), in its simulator and in QEMU: the library on `mps2-an521`, and the end-to-end tests on `qemu-armv7a`. The simulator runs both |
 | `hardware-bu585.yml` | [Tests on a real board](../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
 
@@ -70,6 +71,7 @@ These artifacts are at the bottom of the page of the run:
 | `ocre-coverage` | [Coverage report](tests/CoverageReports.md), in HTML |
 | `ocre-packages-<format>-<architecture>` | The packages for Linux, and their SBOM |
 | `ocre-docs` | The documentation as a website. Open `index.html` |
+| `ocre-nuttx-<board>-firmware` | The firmware for NuttX, with the licenses of the files that are not open source |
 | `ocre-zephyr-<board>-<sample>` | The firmware of each sample. For `firmware` on a real board, also its SBOM |
 | `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
 

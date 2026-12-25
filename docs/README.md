@@ -40,7 +40,7 @@ The samples:
 
 - [mini](samples/mini.md): runs a single container
 - [demo](samples/demo.md): runs a few containers, one after the other
-- [firmware](samples/firmware.md): the `ocre` command line in the Zephyr shell
+- [firmware](samples/firmware.md): the `ocre` command line in the shell of Zephyr or NuttX
 - [custom-runtime](CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
 
 The programs for Linux:
@@ -73,7 +73,8 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 ## I want to use my own board
 
 - [Add a Zephyr board](AddZephyrBoard.md)
-- Boards with their own page: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
+- Boards with their own page, for Zephyr: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
+- For NuttX: [Pico Plus 2 W](boards/nuttx/pico_plus2_w.md), [ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md), and the [simulator and QEMU](boards/nuttx/simulator.md)
 
 ## I want to change Ocre
 

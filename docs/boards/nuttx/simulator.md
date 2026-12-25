@@ -1,0 +1,67 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# NuttX in the simulator and in QEMU
+
+You do not need a board to try the [firmware](../../samples/firmware.md#nuttx) for NuttX. There are two ways, both on Linux:
+
+| | Simulator | QEMU |
+|---|---|---|
+| Name in NuttX | `sim` | `qemu-armv7a` |
+| What it is | A program for Linux. It is the quickest to build and to debug | An emulated computer with an Arm Cortex-A7 |
+| Memory | The one of your computer | 128 MB |
+| Images and volumes | A flash of 16 MB in RAM, with littlefs. **Everything is lost at the end** | The same |
+| Network | The one of your computer | An own one, inside of QEMU. There, your computer is `10.0.2.2` |
+
+## Build
+
+Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the repository, with an image to try it:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world sim
+```
+
+## Start
+
+```sh
+build/firmware/nuttx
+```
+
+For QEMU, use `qemu-armv7a` instead of `sim` in the build, and start it with:
+
+```sh
+qemu-system-arm -M virt,virtualization=off,gic-version=2 -cpu cortex-a7 -m 128 -nographic \
+    -global virtio-mmio.force-legacy=false -netdev user,id=net \
+    -device virtio-net-device,netdev=net,bus=virtio-mmio-bus.0 -kernel build/firmware/nuttx
+```
+
+This is the shell of NuttX. `ocred` is already running:
+
+```
+Ocre daemon started, listening on '/var/run/ocre.sock'
+
+NuttShell (NSH)
+nsh> ocre run hello-world.wasm
+```
+
+To end the simulator, type `poweroff`. To end QEMU, type Ctrl-A, and then X.
+
+## Network
+
+Download an image from a web server in your computer. In the simulator, it is `127.0.0.1`:
+
+```
+nsh> ocre pull http://127.0.0.1:8000/hello-world.wasm
+```
+
+In QEMU, use `10.0.2.2` instead.
+
+The simulator only has sockets for TCP and UDP, without `ifconfig` and `ping`. A container that is a server uses the port of your computer. In QEMU, nobody can connect to a container, unless you forward the port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html).
+
+`telnetd &` starts a second terminal. In the simulator, it is the port 2323 of your computer. It has no password, so everybody in your network can use it.
+
+## Test
+
+The [end-to-end tests](../../tests/SystemTests.md#on-nuttx) use this firmware.
