@@ -182,6 +182,8 @@ Usage: `ocre container kill CONTAINER`
 
 The container must be in RUNNING or PAUSED status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
 
+This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible. On Zephyr, this can happen with [AOT images](WritingContainers.md#aot-images).
+
 ### `container pause`
 
 Suspends a container that is running, until `container unpause`.

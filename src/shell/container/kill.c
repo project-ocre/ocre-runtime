@@ -10,11 +10,12 @@
 #include <ocre/ocre.h>
 
 #include "../command.h"
+#include "stop.h"
 
 static int usage(const struct ocre_shell_session *session)
 {
 	ocre_shell_message(session, "Usage: %s container kill CONTAINER\n", session->name);
-	ocre_shell_message(session, "\nKills a container in the Ocre context.\n");
+	ocre_shell_message(session, "\nKills a container in the Ocre context, and waits until it has ended.\n");
 	return -1;
 }
 
@@ -35,6 +36,10 @@ int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int 
 		     status != OCRE_CONTAINER_STATUS_STOPPED) ||
 		    ocre_container_kill(container)) {
 			ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
+			return -1;
+		}
+
+		if (ocre_shell_wait_until_killed(session, argv[1])) {
 			return -1;
 		}
 

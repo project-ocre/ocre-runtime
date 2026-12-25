@@ -209,6 +209,9 @@ int ocre_container_stop(struct ocre_container *container);
  *
  * Terminates a container in the context. The container must be in the RUNNING or PAUSED state, otherwise it will fail.
  *
+ * This returns before the container has ended, which usually takes a moment. Until then, it cannot be removed or
+ * started again, so use ocre_container_wait() first.
+ *
  * @param container A pointer to the container to terminate
  *
  * @return Zero on success, non-zero on failure
