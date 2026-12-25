@@ -47,6 +47,7 @@ static bool started;	   /* The container runs, or has run */
 static bool exited;	   /* We got the exit status */
 static int exit_status;	   /* Only valid if exited */
 static bool stopped;	   /* The user does not want it to be running anymore */
+static bool paused;	   /* The process is suspended */
 static int64_t start_time; /* When the process was started */
 static int64_t restart_time = NEVER;
 static int64_t kill_time = NEVER; /* When to kill the container, because the supervisor has to end */
@@ -321,6 +322,7 @@ static void container_ended(void)
 	const int64_t run_ms = ocred_server_now() - start_time;
 
 	running = false;
+	paused = false;
 
 	/* It was killed while it was starting. This is not a failure to start. */
 
@@ -397,11 +399,38 @@ static int32_t handle_kill(void)
 	return 0;
 }
 
+/* The system suspends the process, so this does not depend on the runtime engine. It can still be killed. */
+static int32_t handle_pause(void)
+{
+	if (!pid || !started || stopped || paused || kill(pid, SIGSTOP)) {
+		return -1;
+	}
+
+	paused = true;
+
+	return 0;
+}
+
+static int32_t handle_unpause(void)
+{
+	if (!pid || !paused || kill(pid, SIGCONT)) {
+		return -1;
+	}
+
+	paused = false;
+
+	return 0;
+}
+
 /* If the container has not started yet, the process receives the signal when it has */
 static int send_stop_signal(void)
 {
 	if (kill(pid, SIGTERM)) {
 		return -1;
+	}
+
+	if (paused) {
+		handle_unpause();
 	}
 
 	return 0;
@@ -461,7 +490,7 @@ static int32_t handle_remove(void)
 static ocre_container_status_t get_status(void)
 {
 	if (running) {
-		return OCRE_CONTAINER_STATUS_RUNNING;
+		return paused ? OCRE_CONTAINER_STATUS_PAUSED : OCRE_CONTAINER_STATUS_RUNNING;
 	}
 
 	return started_before ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_CREATED;
@@ -498,14 +527,14 @@ static void handle_request(struct client *client, const struct ocre_ipc_request 
 		case OCRE_IPC_CONTAINER_KILL:
 			response.result = handle_kill();
 			break;
+		case OCRE_IPC_CONTAINER_PAUSE:
+			response.result = handle_pause();
+			break;
+		case OCRE_IPC_CONTAINER_UNPAUSE:
+			response.result = handle_unpause();
+			break;
 		case OCRE_IPC_CONTAINER_STOP:
 			response.result = handle_stop();
-			break;
-		case OCRE_IPC_CONTAINER_PAUSE:
-		case OCRE_IPC_CONTAINER_UNPAUSE:
-			/* The runtime engine does not support these yet */
-
-			response.result = -1;
 			break;
 		default:
 			response.error = OCRE_IPC_ERROR_COMMAND;

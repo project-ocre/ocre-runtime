@@ -24,8 +24,17 @@ Create a container.
 .BR start " \fICONTAINER\fR"
 Start a container.
 .TP
+.BR stop " [" \-t " \fISECONDS\fR] \fICONTAINER\fR"
+Ask a container to end, and kill it if it takes too long (default: 10 seconds).
+.TP
 .BR kill " \fICONTAINER\fR"
 Stop a container immediately.
+.TP
+.BR pause " \fICONTAINER\fR"
+Suspend a container.
+.TP
+.BR unpause " \fICONTAINER\fR"
+Continue a container that is paused.
 .TP
 .BR wait " \fICONTAINER\fR"
 Wait until a container ends, and print its exit code.

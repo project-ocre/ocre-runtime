@@ -52,7 +52,7 @@ When a container starts, `ocre` leaves two processes running: the **process of t
 
 While the container runs, its supervisor listens on a control socket, `containers/<name>/ctl` in the working directory. It serves the requests of the [protocol](../DaemonProtocol.md), but only for its own container. If the container is not running, there are no processes, and `ocre` finds everything in the files of the container.
 
-`ocre kill` and `ocre stop` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. `ocre stop` sends `SIGTERM` to the process, which gives it to the container.
+`ocre kill`, `ocre stop`, `ocre pause` and `ocre unpause` act on the container. `ocre kill` ends its process immediately, also if the runtime engine does not react anymore. `ocre pause` suspends this process, and `ocre unpause` continues it. `ocre stop` sends `SIGTERM` to the process, which gives it to the container.
 
 The working directory cannot be in use by a daemon at the same time. But the daemon can be started later in the same directory, even if there are containers running: from then on, it controls them.
 

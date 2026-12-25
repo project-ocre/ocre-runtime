@@ -56,7 +56,7 @@ An Ocre container can be in one of the following states:
 
 `ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. The first one returns before the container has ended, and it is possible that it never does, so wait for some time and then kill it.
 
-The runtime engine may not support all the operations. The built-in one does not support `ocre_container_pause()` and `ocre_container_unpause()`, which always fail.
+The runtime engine may not support all the operations. The built-in one does not support `ocre_container_pause()` and `ocre_container_unpause()`, which always fail. With the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md), it is possible to pause a container, because it has its own process.
 
 The exit status given by `ocre_container_wait()` tells how the container ended. It has the same format as the one of `waitpid()`, and it is read with similar macros, which are available on all the platforms:
 

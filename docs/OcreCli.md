@@ -176,7 +176,23 @@ Kills a container in the Ocre context. It ends immediately, without a chance to 
 
 Usage: `ocre container kill CONTAINER`
 
-The container must be in RUNNING status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
+The container must be in RUNNING or PAUSED status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
+
+### `container pause`
+
+Suspends a container that is running, until `container unpause`.
+
+Usage: `ocre container pause CONTAINER`
+
+It keeps its memory and its open files, but does not use the processor. Nobody answers its network connections, so the other side can give up. The clocks continue. It is still possible to kill it.
+
+This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux.
+
+### `container unpause`
+
+Continues a container that is paused.
+
+Usage: `ocre container unpause CONTAINER`
 
 ### `container wait`
 
@@ -336,6 +352,8 @@ The following shortcut commands are available for convenience:
 - `wait` → `container wait` - Wait for a container to exit
 - `stop` → `container stop` - Ask a container to end
 - `kill` → `container kill` - Kill a container
+- `pause` → `container pause` - Suspend a container
+- `unpause` → `container unpause` - Continue a container that is paused
 - `rm` → `container rm` - Remove a container
 - `logs` → `container logs` - Show the output of a container
 - `attach` → `container attach` - Connect to a container that is running

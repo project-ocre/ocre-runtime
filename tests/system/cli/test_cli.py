@@ -338,7 +338,7 @@ class General(TestCase):
             "ocre attach --nothing c": "Invalid option",
             "ocre attach --detach-keys": "Invalid option",
         }
-        for command in ("start", "stop", "kill", "wait", "rm", "logs", "attach"):
+        for command in ("start", "stop", "kill", "pause", "unpause", "wait", "rm", "logs", "attach"):
             message = "requires exactly one argument"
             cases[f"ocre {command}"] = message
             cases[f"ocre {command} a b"] = message
@@ -750,6 +750,14 @@ class Stop(TestCase):
                 self.ok("ocre stop -t 1 c")
                 self.assertEqual("137\n", self.ok("ocre wait c"))
 
+    @needs("has_pause")
+    def test_paused(self):
+        self.ok("ocre run -d -n c cli.wasm on-stop continue out ready wait exit 4")
+        self.wait_until_ready()
+        self.ok("ocre pause c")
+        self.ok("ocre stop c")
+        self.assertEqual("4\n", self.ok("ocre wait c"))
+
     @needs("has_restart")
     def test_restart_policy(self):
         self.ok("ocre run -d -n c --restart always cli.wasm out again wait")
@@ -770,20 +778,21 @@ class Stop(TestCase):
         """The system sends SIGTERM to processes. This is not the same as "ocre stop", but the containers do not see it."""
         self.ok("ocre run -d -n clean cli.wasm "
                 "on-stop continue out ready wait out goodbye exit 3")
-        self.ok("ocre run -d -n restarts --restart always cli.wasm "
+        self.ok("ocre run -d -n paused --restart always cli.wasm "
                 "on-stop continue out ready wait out goodbye exit 4")
         self.ok(
             "ocre run -d -n slow cli.wasm on-stop ignore out ready wait")
         self.ok("ocre run -d -n default cli.wasm out ready wait")
-        for name in ("clean", "restarts", "slow", "default"):
+        for name in ("clean", "paused", "slow", "default"):
             self.wait_until_ready(name)
+        self.ok("ocre pause paused")
         start = time.monotonic()
         target.send_signal(signal.SIGTERM, get_processes())
-        for name, status in (("clean", "3\n"), ("restarts", "4\n"), ("default", "143\n")):
+        for name, status in (("clean", "3\n"), ("paused", "4\n"), ("default", "143\n")):
             self.assertEqual(status, self.ok(f"ocre wait {name}"))
         self.assertLess(time.monotonic() - start, 5)
         # The handler runs only once, although the process of the container can also get the signal
-        for name in ("clean", "restarts"):
+        for name in ("clean", "paused"):
             self.assertEqual("ready\nstopping\ngoodbye\n",
                              self.ok(f"ocre logs {name}"))
         # Nobody asks for this, so there is a time limit
@@ -839,6 +848,57 @@ class Stop(TestCase):
         for options in ("-t c", "-t x c", "-t -1 c", "-x c"):
             with self.subTest(options):
                 self.fails(f"ocre stop {options}", "Usage: ")
+
+
+class Pause(TestCase):
+    def test_not_supported(self):
+        if target.has_pause:
+            self.skipTest("It is supported")
+        self.ok("ocre run -d -n c cli.wasm wait")
+        self.fails("ocre pause c", "Failed to pause container 'c'")
+        self.assertStatus("RUNNING", "c")
+
+    @needs("has_pause")
+    def test_pause(self):
+        self.ok("ocre run -d -n c cli.wasm tick")
+        self.fails("ocre unpause c", "is not paused")
+        for _ in range(2):
+            self.assertEqual("c\n", self.ok("ocre pause c"))
+            self.assertStatus("PAUSED", "c")
+            self.fails("ocre pause c", "is not running")
+            self.fails("ocre attach c", "is not running")
+            self.fails("ocre start c", "is not ready to run")
+            self.fails("ocre rm c", "in use")
+            first.wait(0.3)
+            before = self.ok("ocre logs c")
+            first.wait(1)
+            self.assertEqual(before, self.ok("ocre logs c"))
+            self.assertEqual("c\n", self.ok("ocre container unpause c"))
+            self.assertStatus("RUNNING", "c")
+            first.wait(1)
+            # It continues where it was
+            after = self.ok("ocre logs c")
+            self.assertTrue(after.startswith(before))
+            self.assertGreater(len(after), len(before))
+
+    @needs("has_pause")
+    def test_kill_while_paused(self):
+        self.ok("ocre run -d -n c --restart always cli.wasm wait")
+        self.ok("ocre pause c")
+        self.ok("ocre kill c")
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        self.assertStatus("STOPPED", "c")
+        # The next time, it is not paused anymore
+        self.ok("ocre start c")
+        self.assertStatus("RUNNING", "c")
+        self.fails("ocre unpause c", "is not paused")
+
+    def test_not_running(self):
+        self.ok("ocre create -n c cli.wasm")
+        self.fails("ocre pause c", "is not running")
+        self.fails("ocre unpause c", "is not paused")
+        self.ok("ocre start c")
+        self.fails("ocre pause c", "is not running")
 
 
 class Volumes(TestCase):

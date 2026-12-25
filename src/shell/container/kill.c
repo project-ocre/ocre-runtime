@@ -31,7 +31,8 @@ int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int 
 
 		ocre_container_status_t status = ocre_container_get_status(container);
 
-		if ((status != OCRE_CONTAINER_STATUS_RUNNING && status != OCRE_CONTAINER_STATUS_STOPPED) ||
+		if ((status != OCRE_CONTAINER_STATUS_RUNNING && status != OCRE_CONTAINER_STATUS_PAUSED &&
+		     status != OCRE_CONTAINER_STATUS_STOPPED) ||
 		    ocre_container_kill(container)) {
 			ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
 			return -1;

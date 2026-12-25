@@ -70,8 +70,8 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 	ocre_shell_message(session, "  stop      container stop\n");
 	ocre_shell_message(session, "  wait      container wait\n");
 	ocre_shell_message(session, "  kill      container kill\n");
-	// ocre_shell_message(session, "  pause     container pause\n");
-	// ocre_shell_message(session, "  unpause   container unpause\n");
+	ocre_shell_message(session, "  pause     container pause\n");
+	ocre_shell_message(session, "  unpause   container unpause\n");
 	ocre_shell_message(session, "  rm        container rm\n");
 	ocre_shell_message(session, "  images    image ls\n");
 	ocre_shell_message(session, "  pull      image pull\n");
