@@ -567,6 +567,7 @@ class Firmware(Zephyr):
 
 
 class Board(Zephyr):
+    examples = ("firmware",)
     port = 23
     can_crash = False
 
