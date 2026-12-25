@@ -1,0 +1,18 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Ocre firmware"
+
+config OCRE_START_DELAY
+    int "Seconds before the containers start after a reset"
+    default 5
+    range 0 3600
+    depends on OCRE_KEEP_CONTAINERS
+    help
+        If a container resets the device each time that it runs, the user has
+        this time to remove it with "ocre rm". With 0, the containers start
+        immediately.
+
+source "Kconfig.zephyr"

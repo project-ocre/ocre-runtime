@@ -115,6 +115,15 @@ class Target:
     keeps_images = True
     keeps_containers = True
 
+    #: The same for the log and the exit code of a container
+    keeps_results = True
+
+    #: After a crash, how many seconds the user has until the containers start. None if there is no such time.
+    start_delay = None
+
+    #: The file with everything that was written to the flash. None if there is none.
+    flash_file = None
+
     #: The system has users, with permissions for each directory
     has_users = True
 
@@ -527,6 +536,7 @@ class Zephyr(Target):
     has_long_urls = False
     has_persistent_terminals = True
     keeps_containers = False
+    keeps_results = False
 
     def reopen_terminal(self, terminal):
         terminal.close()
@@ -563,6 +573,10 @@ class Firmware(Zephyr):
         self.examples = ("firmware", "qemu") if qemu else ("firmware",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
+        self.keeps_containers = not qemu
+        self.start_delay = None if qemu else 5
+        self.flash_file = None if qemu else os.path.join(
+            build_dir, "flash.bin")
 
     def start(self):
         self.console = ConsoleTerminal(self.build_dir)
@@ -632,6 +646,7 @@ class Nuttx(Target):
     leave_command = r"printf \\x18 d \\n"
     keeps_images = False
     keeps_containers = False
+    keeps_results = False
 
     def __init__(self, board, build_dir):
         nuttx = os.path.join(build_dir, "nuttx", "nuttx")

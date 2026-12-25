@@ -2568,8 +2568,11 @@ class Crash(TestCase):
                 pull_program()
             if target.keeps_containers:
                 self.assertStatus("CREATED", "created")
-                self.assertStatus("STOPPED", "c")
-                self.assertEqual("137\n", self.ok("ocre wait c"))
+                if target.keeps_results:
+                    self.assertStatus("STOPPED", "c")
+                    self.assertEqual("137\n", self.ok("ocre wait c"))
+                else:
+                    self.assertStatus("CREATED", "c")
                 self.ok("ocre start c")
             else:
                 self.assertEqual({}, self.containers())
@@ -2618,6 +2621,101 @@ class Crash(TestCase):
         end()
         self.assertRunning(
             ["always", "killed-always", "killed-unless-stopped"])
+
+    def crash_and_wait(self, expected):
+        """Returns when the containers that have to start are running"""
+        self.crash()
+        # Until then, the user can remove a container that resets the device each time
+        self.assertRunning([])
+        self.ok("ocre rm removed")
+        for _ in range(50):
+            if "RUNNING" in (status for status, _ in self.containers().values()):
+                break
+            first.wait(0.2)
+        first.wait(1)
+        self.assertRunning(expected)
+        for name in expected:
+            # The log of the last time is gone
+            self.wait_for_log("hello\n", name)
+
+    @needs("start_delay")
+    def test_start_after_reset(self):
+        self.ok("ocre create -d -n created --restart always cli.wasm wait")
+        # The number of containers is limited by the files that Zephyr can open
+        for name, policy in (("no", "no"), ("always", "always"), ("killed-always", "always"),
+                             ("unless-stopped", "unless-stopped"), ("killed-unless-stopped", "unless-stopped")):
+            self.ok(f"ocre run -d -n {name} --restart {policy} "
+                    "cli.wasm out hello wait")
+            if name.startswith("killed"):
+                self.ok(f"ocre kill {name}")
+        self.ok("ocre run -d -n files --restart always -v data:/data "
+                "cli.wasm out hello write /data/a.txt text wait")
+        self.wait_for_log("hello\n", "files")
+        self.ok("ocre run -d --rm -n gone cli.wasm wait")
+        for i in range(2):
+            self.ok(
+                "ocre run -d -n removed --restart always cli.wasm out hello wait")
+            unless_stopped = "killed-unless-stopped" if i else "unless-stopped"
+            self.crash_and_wait(
+                ["always", "files", "killed-always", unless_stopped])
+            self.assertEqual({"created", "no", "always", "killed-always", "unless-stopped",
+                              "killed-unless-stopped", "files"}, set(self.containers()))
+            for name in ("created", "no"):
+                self.assertStatus("CREATED", name)
+            self.assertEqual("text\n", self.ok(
+                "ocre run --rm -v data:/data cli.wasm read /data/a.txt"))
+            # The last thing that the user wants is what counts
+            if not i:
+                self.ok("ocre kill unless-stopped")
+                self.ok("ocre start killed-unless-stopped")
+        # One without a policy is like a new one
+        self.ok("ocre start no")
+        self.wait_for_log("hello\n", "no")
+
+    @needs("start_delay")
+    def test_settings_after_reset(self):
+        self.ok("ocre run -d -i -n input cli.wasm cat")
+        self.ok("ocre create -n all -e A=B -k filesystem cli.wasm env args read /a.txt")
+        self.ok("ocre start all")
+        expected = self.ok("ocre logs all")
+        self.assertIn("A=B\n", expected)
+        self.crash()
+        self.ok("ocre start all")
+        self.assertEqual(expected, self.ok("ocre logs all"))
+        self.ok("ocre start input")
+        first.start_command("ocre attach input")
+        first.type("hello\r")
+        first.expect("hello\nhello\n")
+        first.type(CTRL_C)
+        first.finish_command()
+
+    @needs("flash_file")
+    def test_flash_writes(self):
+        def content():
+            with open(target.flash_file, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        self.ok("ocre create -d -n always --restart always cli.wasm out hello")
+        self.ok(
+            "ocre create -d -n failure --restart on-failure cli.wasm out hello exit 1")
+        created = content()
+        self.ok("ocre start always")
+        started = content()
+        # So this test can see a write
+        self.assertNotEqual(created, started)
+        self.ok("ocre start failure")
+        for name in ("always", "failure"):
+            for _ in range(100):
+                if self.ok(f"ocre logs {name}").count("hello\n") >= 4:
+                    break
+                first.wait(0.1)
+            else:
+                self.fail(f"{name} does not start again")
+        self.ok("ocre run --rm cli.wasm out hello")
+        self.ok("ocre run -d --rm cli.wasm out hello")
+        # The user has already wanted this before
+        self.ok("ocre kill always")
+        self.ok("ocre start always")
+        self.assertEqual(started, content())
 
     @needs("can_crash")
     @needs("has_start_at_boot")

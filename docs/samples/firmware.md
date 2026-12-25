@@ -161,6 +161,24 @@ ocre rm my_blinky
 
 Please, refer to [Ocre CLI](../OcreCli.md) documentation and help messages for details
 
+## After a restart of the device
+
+The containers are still there, except for the ones that were created with `--rm`. The ones with the [restart policy](../OcreCli.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The [logs and the exit codes](../OcreCli.md#start-at-boot) are lost.
+
+The containers start 5 seconds after the shell. If a container resets the device each time that it runs, you have this time to remove it:
+
+```
+ocre rm my_container
+```
+
+The firmware loads the containers from the flash before the shell starts, so the shell needs longer to answer. For example, this was 3.3 seconds on the Pico Plus 2 W with eight containers, two of them with large images, and 0.9 seconds without containers.
+
+Change the time with `CONFIG_OCRE_START_DELAY`. With 0, they start immediately. With `CONFIG_OCRE_KEEP_CONTAINERS=n`, there are no containers after a restart.
+
+If you update the firmware without its storage partition, for example with `west flash`, the containers stay. If the new firmware cannot run one of them, because an option is missing, it is shown as `ERROR`, and the reason is in the log of Zephyr. It works again with a firmware that has the option, or you can remove it. `merged.hex` replaces the storage partition, so then all the containers are gone.
+
+**The settings of the containers are in the flash, and they are not encrypted.** This includes the environment variables. Who has the device can read them, so be careful with passwords and keys.
+
 ## Downloads with https
 
 `ocre pull` supports http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for `b_u585i_iot02a`, the Pico Plus 2 W and the ESP32-S3, and the certificates of the authorities that you trust. Without them, all the downloads with https fail. For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
