@@ -1,0 +1,13 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+ifneq ($(CONFIG_SYSTEM_OCRE),)
+CONFIGURED_APPS += $(APPDIR)/system/ocre
+
+# The programs that use the library include <ocre/ocre.h>
+
+CFLAGS += $(foreach dir,common ocre runtime,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
+CXXFLAGS += $(foreach dir,common ocre runtime,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
+endif

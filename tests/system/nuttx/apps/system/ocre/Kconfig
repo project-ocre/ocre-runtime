@@ -1,0 +1,237 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig SYSTEM_OCRE
+	bool "Ocre container runtime"
+	default n
+	depends on BUILD_FLAT
+	depends on !DISABLE_PTHREAD
+	depends on FS_LOCK_BUCKET_SIZE != 0
+	depends on NET_LOCAL_STREAM
+	depends on NET_IPv4 || NET_IPv6
+	depends on DEV_RANDOM || DEV_URANDOM
+	depends on !INTERPRETERS_WAMR
+	select FS_LINKS
+	select LIBC_NETDB
+	select PTHREAD_MUTEX_TYPES
+	---help---
+		Run WebAssembly programs as containers, with the "ocre" command or
+		from another application, which uses the Ocre Library.
+
+		Only one program can use the library at a time.
+
+		With NETUTILS_WEBCLIENT, it also has a function to download the
+		images.
+
+		See https://github.com/project-ocre/ocre-runtime
+
+		Ocre includes its own version of WAMR, so it cannot be used
+		together with INTERPRETERS_WAMR.
+
+if SYSTEM_OCRE
+
+config SYSTEM_OCRE_VERSION
+	string "Version of Ocre"
+	default "main"
+	---help---
+		Commit or tag of https://github.com/project-ocre/ocre-runtime
+
+config SYSTEM_OCRE_WAMR_VERSION
+	string "Version of WAMR"
+	default "3b71a8d57b85028c9f5e42fe38337db40ff7f4c8"
+	---help---
+		Commit of https://github.com/project-ocre/wasm-micro-runtime. It
+		must be the one of the submodule in this version of Ocre.
+
+config OCRE_DEFAULT_WORKING_DIRECTORY
+	string "Default working directory"
+	default "/data/ocre"
+	---help---
+		Where the images, and the files of the containers are stored. The
+		parent directory must exist, and the file system must have
+		directories.
+
+config OCRE_CONTAINER_STACK_SIZE
+	int "Stack size of a container"
+	default 65536 if ARCH_SIM
+	default 8192
+	---help---
+		Each thread of a container has a stack of this size. The calls
+		between the functions of a container only use it if the image was
+		compiled ahead of time.
+
+config SYSTEM_OCRE_DAEMON
+	bool "ocred and ocre programs"
+	default y
+	depends on NET_LOCAL_SCM
+	depends on NETUTILS_WEBCLIENT
+	---help---
+		Start "ocred &" once. It runs the containers. Then use the "ocre"
+		command, for example "ocre ps".
+
+		With TTY_SIGINT, Ctrl-C ends a command.
+
+if SYSTEM_OCRE_DAEMON
+
+config OCRE_SOCKET_PATH
+	string "Local socket"
+	default "/var/run/ocre.sock"
+	---help---
+		How the ocre command finds ocred
+
+config OCRE_MAX_COMMANDS
+	int "Commands at the same time"
+	default 8
+	range 2 64
+	---help---
+		Including the ones that wait for a container
+
+config OCRE_COMMAND_STACK_SIZE
+	int "Stack size of a command"
+	default 65536 if ARCH_SIM
+	default 8192
+	---help---
+		ocred has a thread for each command that runs.
+
+config SYSTEM_OCRE_DAEMON_PRIORITY
+	int "Priority of ocred, and of the containers"
+	default 100
+
+config SYSTEM_OCRE_DAEMON_STACKSIZE
+	int "Stack size of ocred"
+	default DEFAULT_TASK_STACKSIZE
+
+config SYSTEM_OCRE_STACKSIZE
+	int "Stack size of the ocre command"
+	default DEFAULT_TASK_STACKSIZE
+
+endif # SYSTEM_OCRE_DAEMON
+
+comment "Features of the containers"
+
+config OCRE_FILESYSTEM
+	bool "Files"
+	default y
+	---help---
+		Give a root directory to the containers with the filesystem
+		capability.
+
+config OCRE_NETWORKING
+	bool "Network"
+	default y if NET_IPv4 && NET_TCP
+	depends on NET_IPv4
+	select NET_SOCKOPTS
+	select NET_TCP_WRITE_BUFFERS if NET_TCP && !NET_TCP_NO_STACK
+	select NET_SOLINGER if NET_TCP && !NET_TCP_NO_STACK
+	---help---
+		Allow the containers with the networking capability to use sockets.
+
+		The runtime engine sets SO_LINGER before it calls bind(), so a
+		server needs NET_SOLINGER.
+
+config OCRE_SHARED_HEAP
+	bool "Shared memory"
+	default n
+	---help---
+		Memory that is common to the containers with the ocre:shared_heap
+		capability.
+
+config OCRE_SHARED_HEAP_BUF_SIZE
+	int "Size of the shared memory"
+	default 65536
+	depends on OCRE_SHARED_HEAP
+	---help---
+		In bytes. Each context of the library has its own, and only if one
+		of its containers uses it.
+
+config OCRE_VFS
+	bool "Virtual files"
+	default y
+	select EVENT_FD
+	---help---
+		Files that are served by drivers of Ocre. The containers use them
+		like any other file.
+
+if OCRE_VFS
+
+config OCRE_VFS_MAX_FILES
+	int "Open virtual files for each container"
+	default 16
+	range 1 1024
+
+config OCRE_VFS_NULL
+	bool "Driver 'null'"
+	default y
+	---help---
+		A file which is always empty, and that discards what is written to
+		it.
+
+config OCRE_VFS_TIMER
+	bool "Driver 'timer'"
+	default y
+	---help---
+		A file which can be read each time that a timer expires.
+
+config OCRE_VFS_TCP_CLIENT
+	bool "Driver 'tcp_client'"
+	default y
+	depends on NET_IPv4 && NET_TCP
+	---help---
+		A file which is a connection to a server. To use names, it needs
+		NETDB_DNSCLIENT.
+
+config OCRE_VFS_BIND
+	bool "Driver 'bind'"
+	default y
+	depends on OCRE_FILESYSTEM
+	---help---
+		A file or a directory of NuttX, which can be read-only.
+
+endif # OCRE_VFS
+
+config OCRE_WAMR_AOT
+	bool "Images compiled ahead of time"
+	default n
+	select ARCH_USE_TEXT_HEAP if ARCH_HAVE_TEXT_HEAP
+
+comment "Messages and logs"
+
+config OCRE_CONTAINER_LOG_SIZE
+	int "Size of the log of each container"
+	default 4096
+	range 0 1048576
+	---help---
+		How many bytes of the output of each container to keep in RAM, for
+		ocre_container_logs() and ocre_container_attach(). When it is full,
+		the oldest output is dropped.
+
+		A detached container then only writes to its log. The others also
+		write to the console.
+
+		With 0, there are no logs, and all the containers write directly to
+		the console.
+
+config OCRE_CONTAINER_LOG_IN_RAM
+	bool
+	default y if OCRE_CONTAINER_LOG_SIZE != 0
+
+config OCRE_LOG_LEVEL
+	int "Messages included in the build"
+	default 4
+	range 0 4
+	---help---
+		0: none, 1: errors, 2: warnings, 3: information, 4: debug
+
+config OCRE_LOG_LEVEL_DEFAULT
+	int "Messages that are shown"
+	default 2
+	range 0 4
+
+config OCRE_WAMR_LOG_LEVEL
+	int "Messages of WAMR"
+	default 2
+	range 0 4
+
+endif # SYSTEM_OCRE
