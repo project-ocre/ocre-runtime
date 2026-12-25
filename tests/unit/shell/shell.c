@@ -341,7 +341,7 @@ static const struct {
 } container_commands[] = {
 	/*                       UNKNOWN CREATED RUNNING PAUSED EXITED STOPPED ERROR */
 	{"start", "start(c) ", {false, true, false, false, false, true, false}},
-	{"kill", "kill(c) ", {false, false, true, false, false, true, false}},
+	{"kill", "kill(c) ", {false, false, true, true, false, true, false}},
 	{"rm", "remove(c) ", {false, true, false, false, false, true, true}},
 	{"stop", "stop(c) ", {false, false, true, true, false, true, false}},
 	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},

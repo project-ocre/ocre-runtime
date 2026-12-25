@@ -162,7 +162,8 @@ const char *ocre_container_get_image(const struct ocre_container *container);
  *
  * Pauses a container in the context. The container must be in the RUNNING state, otherwise it will fail.
  *
- * Note: This is currently not supported in WAMR containers.
+ * Note: The built-in runtime engine does not support this. With the daemon and daemonless, it always works, because the
+ * system suspends the process of the container.
  *
  * @param container A pointer to the container to pause
  *
@@ -176,7 +177,8 @@ int ocre_container_pause(struct ocre_container *container);
  *
  * Unpauses a container in the context. The container must be in the PAUSED state, otherwise it will fail.
  *
- * Note: This is currently not supported in WAMR containers.
+ * Note: The built-in runtime engine does not support this. With the daemon and daemonless, it always works, because the
+ * system suspends the process of the container.
  *
  * @param container A pointer to the container to unpause
  *
