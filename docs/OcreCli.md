@@ -58,6 +58,8 @@ In Linux, there is one more option, which must come before all the others:
 - `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.
 - `ocre -w WORKDIR`, in the [daemonless](programs/daemonless.md) program, specifies the working directory.
 
+The daemonless program also has the commands `ocre boot` and `ocre shutdown`, for the [start of the system](programs/daemonless.md#start-at-boot).
+
 ## Container Management
 
 ### `container create`
@@ -98,9 +100,23 @@ With `--restart`, the container starts again by itself after it exits. This is o
 
 The first time, it starts again after 100 ms. Each time, this is twice as long, up to 1 minute. If the container was running for 10 seconds or more, it is 100 ms again.
 
-A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used. Currently, no container starts by itself after the system restarts, so `always` and `unless-stopped` do the same.
+A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used.
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
+
+#### Start at boot
+
+The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:
+
+| Policy | The container starts at boot |
+|--------|------------------------------|
+| `no`, `on-failure` | No, even if it was running |
+| `always` | Yes, even if you have stopped it with `ocre container kill` |
+| `unless-stopped` | Yes, unless you have stopped it |
+
+A container that was created but never started does not start at boot. The new output is added to the [logs](#container-logs), so they also show what happened before.
+
+In the daemon, this is each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. In daemonless, a service of the system has to run [`ocre boot`](programs/daemonless.md#start-at-boot).
 
 ### `container run`
 

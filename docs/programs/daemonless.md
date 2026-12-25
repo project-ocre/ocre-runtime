@@ -67,7 +67,7 @@ Use the commands of `ocre` to control a container. But other programs can also s
 
 | Process | Signal | What happens |
 | ------- | ------ | ------------ |
-| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../OcreCli.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits, and does not start the container again. |
+| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../OcreCli.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
 | Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as stopped, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
 | Container | `SIGTERM` | The container gets the emulated `SIGTERM`, but there is no time limit, and its restart policy can start it again. |
 | Container | `SIGKILL` | The container ends immediately. Its supervisor saves this, and its restart policy can start it again. |
@@ -77,6 +77,15 @@ If both processes get `SIGTERM`, as when the system shuts down, the container on
 ### Restart policy
 
 If a container has a [restart policy](../OcreCli.md#container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
+
+### Start at boot
+
+After the system has started, there is no program that could start the containers. Two commands are for the system, and not for the user:
+
+- `ocre boot` starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
+- `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../OcreCli.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
+
+Run `ocre boot` once when the system starts, for example with a service of systemd. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`. Like all the commands, they use the working directory of the `-w` option, or the default one.
 
 ### Input and output of the containers
 
