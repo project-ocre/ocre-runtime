@@ -212,12 +212,18 @@ Zephyr does not exit when the tests finish. To stop automatically, in QEMU or in
 tests/system/zephyr/run.py
 ```
 
+To build and run several of them, one after the other, as CI does:
+
+```sh
+tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context
+```
+
 They can also be built for the `b_u585i_iot02a` board. As with the demo sample, flash `build/zephyr/merged.hex`, which has the
 program and the images, and read the result on the serial port.
 
 ### Details
 
-Each test must be run individually. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
+Each test is a separate program. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
 
 ## Programs for the containers
 

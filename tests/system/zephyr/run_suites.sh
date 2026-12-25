@@ -1,0 +1,46 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Build and run some of the system tests, on native_sim or QEMU. Run it from the workspace of west.
+#
+# Usage: run_suites.sh BOARD SUITE...
+#
+# A suite is the name of a directory next to this script. If one fails, the others still run. The last lines show the
+# result of each one.
+
+if [ $# -lt 2 ]; then
+    echo "Usage: $0 BOARD SUITE..."
+    exit 2
+fi
+
+DIRECTORY=$(cd "$(dirname "$0")" && pwd)
+BOARD="$1"
+shift
+
+RESULTS=""
+STATUS=0
+
+for suite in "$@"; do
+    printf '\n===== %s: build =====\n' "$suite"
+    if ! west build -p always -d "build/$suite" -b "$BOARD" "$DIRECTORY/$suite"; then
+        result="FAILED to build"
+    else
+        printf '\n===== %s: run =====\n' "$suite"
+        if "$DIRECTORY/run.py" "build/$suite"; then
+            result="passed"
+        else
+            result="FAILED"
+        fi
+    fi
+
+    [ "$result" = "passed" ] || STATUS=1
+    RESULTS="$RESULTS$suite: $result
+"
+done
+
+printf '\n===== Results on %s =====\n%s' "$BOARD" "$RESULTS"
+
+exit $STATUS

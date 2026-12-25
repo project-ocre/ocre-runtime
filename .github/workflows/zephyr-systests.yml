@@ -26,13 +26,10 @@ jobs:
         board:
           - native_sim/native/64
           - mps2/an521/cpu0 # QEMU
-        test:
-          - container
-          - lib
-          - ocre
-          - context
-          - input_output
-          - shell
+        # Most of the time of a job is for starting it, so each one has several suites
+        suites:
+          - container lib ocre
+          - context input_output shell
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west
@@ -59,15 +56,10 @@ jobs:
           tar -x -z --no-same-owner -f zephyr-workspace.tar.gz
           rm zephyr-workspace.tar.gz
 
-      - name: West build
+      - name: Build and run
         run: |
           . /opt/zephyr-venv/bin/activate
-          west build -p always -b ${{ matrix.board }} ocre-runtime/tests/system/zephyr/${{ matrix.test }}
-
-      - name: Run Test ${{ matrix.test }}
-        run: |
-          . /opt/zephyr-venv/bin/activate
-          ocre-runtime/tests/system/zephyr/run.py
+          ocre-runtime/tests/system/zephyr/run_suites.sh ${{ matrix.board }} ${{ matrix.suites }}
 
   cli:
     name: Command Line

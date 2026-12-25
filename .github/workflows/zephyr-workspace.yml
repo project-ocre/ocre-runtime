@@ -20,6 +20,8 @@ jobs:
   download:
     name: Download
     runs-on: ubuntu-24.04
+    # All the other jobs wait for this one, and sometimes a download hangs
+    timeout-minutes: 10
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
     steps:
