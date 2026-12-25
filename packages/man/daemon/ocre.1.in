@@ -44,10 +44,9 @@ Show more messages.
 .B OCRE_SOCKET
 Control socket of the daemon, if there is no
 .BR \-H .
-.TP
-.BR http_proxy ", " https_proxy ", " no_proxy
-Proxy for
-.BR pull .
+.PP
+The daemon downloads the images, so the variables for the proxy and the certificates are the ones of
+.BR ocred (8).
 .SH SEE ALSO
 .BR ocred (8)
 .PP

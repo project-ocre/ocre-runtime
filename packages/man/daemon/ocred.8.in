@@ -64,6 +64,17 @@ it is opened again.
 .TP
 .B \-h
 Show the options.
+.SH ENVIRONMENT
+The daemon downloads the images for
+.BR "ocre pull" .
+For the service, set these with
+.BR "systemctl edit ocred" .
+.TP
+.BR http_proxy ", " https_proxy ", " no_proxy
+Proxy for the downloads.
+.TP
+.B SSL_CERT_FILE
+File with the certificates that are trusted for https, instead of the ones of the system.
 .SH FILES
 These are the default ones:
 .TP
