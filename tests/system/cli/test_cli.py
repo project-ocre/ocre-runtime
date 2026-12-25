@@ -778,6 +778,22 @@ class Containers(TestCase):
         self.assertIn("hello\n", self.ok("ocre start c"))
         self.assertEqual({}, self.containers())
 
+    @needs("has_redirection")
+    @needs("has_detached_removal")
+    def test_list_while_containers_disappear(self):
+        # A container with "--rm" can be gone at any moment. This is not an error.
+        self.ok("ocre create -n c cli.wasm")
+        second.start_command(
+            "for i in $(seq 40); do ocre run -d --rm cli.wasm; done > /dev/null; echo done")
+        while "done\n" not in second.screen:
+            lines = self.ok("ocre ps").splitlines()
+            self.assertEqual("ID\tSTATUS\tIMAGE", lines[0])
+            for line in lines[1:]:
+                self.assertRegex(line, r"^[a-z0-9]+\t[A-Z]+ *\tcli\.wasm$")
+            self.assertIn("c\tCREATED\tcli.wasm", lines)
+            second.wait(0.01)
+        self.assertTrue(second.finish_command()[1])
+
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
         if not target.has_detached_removal:

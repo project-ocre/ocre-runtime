@@ -129,7 +129,8 @@ int ocre_destroy_context(struct ocre_context *context)
 static bool is_expected(const struct ocre_ipc_request *request, const struct ocre_ipc_response *response)
 {
 	return response->error == OCRE_IPC_ERROR_NOT_FOUND &&
-	       (request->command == OCRE_IPC_GET_CONTAINER || request->command == OCRE_IPC_CONTAINER_GET_STATUS);
+	       (request->command == OCRE_IPC_GET_CONTAINER || request->command == OCRE_IPC_CONTAINER_GET_STATUS ||
+		request->command == OCRE_IPC_CONTAINER_GET_IMAGE);
 }
 
 /* Tell the user why something has failed. This comes from the daemon, so nothing strange goes to the terminal. */

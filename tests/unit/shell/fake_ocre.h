@@ -21,6 +21,7 @@ struct ocre_container {
 	const char *id; /**< NULL if there is no such container */
 	const char *image;
 	ocre_container_status_t status;
+	bool removed; /**< Somebody has removed it after it was listed */
 	int exit_code;
 };
 
