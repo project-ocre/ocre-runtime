@@ -1106,8 +1106,9 @@ class Containers(TestCase):
     def test_list_while_containers_disappear(self):
         # A container with "--rm" can be gone at any moment. This is not an error.
         self.ok("ocre create -n c cli.wasm")
-        second.start_command(
-            "for i in $(seq 40); do ocre run -d --rm cli.wasm; done > /dev/null; echo done")
+        # The shell of NuttX has no loops
+        second.start_command(target.group(
+            second, *["ocre run -d --rm cli.wasm"] * 40, "echo done"))
         while "done\n" not in second.screen:
             lines = self.ok("ocre ps").splitlines()
             self.assertEqual("ID\tSTATUS\tIMAGE", lines[0])
@@ -1115,7 +1116,9 @@ class Containers(TestCase):
                 self.assertRegex(line, r"^[a-z0-9]+\t[A-Z]+ *\tcli\.wasm$")
             self.assertIn("c\tCREATED\tcli.wasm", lines)
             second.wait(0.01)
-        self.assertTrue(second.finish_command()[1])
+        # Every one was started, and printed its ID. NuttX does not tell if a script succeeded.
+        output, _ = second.finish_command()
+        self.assertRegex(output, r"^([a-z0-9]+\n){40}done\n$")
 
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
@@ -1270,6 +1273,27 @@ class NuttxDaemon(TestCase):
         target.start_daemon()
         self.assertEqual("goodbye\n", self.ok(
             f"ocre run --rm -v {directory}:/dir cli.wasm read /dir/a.txt"))
+
+    @needs("has_two_terminals")
+    def test_waiting_containers_when_it_stops(self):
+        directory = target.make_directory(first, "restart")
+        first.run(f"rm {directory}/go.txt")
+        # It fails until the file is there, and then it runs forever
+        self.ok(
+            f"ocre run -d -n c -v {directory}:/dir --restart always cli.wasm out again read /dir/go.txt wait")
+        self.ok("ocre run -d --rm -n removed cli.wasm wait")
+        second.start_command("ocre logs -f c")
+        # The next start is 3.2 seconds after this one
+        for _ in range(6):
+            second.expect("again\n")
+        self.ok(f"echo go > {directory}/go.txt")
+        start = time.monotonic()
+        self.stop_daemon()
+        # It does not start again while ocred waits for the other terminal. Then it would be killed after 10 seconds.
+        self.assertLess(time.monotonic() - start, 5)
+        second.finish_command()
+        target.start_daemon()
+        self.assertEqual({}, self.containers())
 
     @needs("has_two_terminals")
     def test_commands_when_it_stops(self):

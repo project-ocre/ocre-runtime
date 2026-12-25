@@ -22,13 +22,12 @@ nsh> ocred &
 
 It writes its messages, such as why a container could not be created, to the terminal where it was started.
 
-To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../OcreCli.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished.
+To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../OcreCli.md#container-stop), and kills the ones that still run after 10 seconds. The ones that wait to start again because of their restart policy do not start anymore. If somebody is downloading an image, it waits until this is finished.
 
 ## What is different from Linux
 
 - **The containers are lost when `ocred` ends**, also when the device restarts. The images and the volumes stay in the working directory, if it is not in RAM.
-- There are no restart policies, so nothing starts at boot. `ocre run --restart always` fails.
-- `-d` and `--rm` cannot be used together.
+- Nothing starts at boot, also not with `--restart always`. While `ocred` runs, the [restart policies](../OcreCli.md#container-create) are the same.
 - The containers are threads of `ocred`. If a container has an error, it only ends this one. But an error in the runtime engine crashes the whole device.
 - The logs are in RAM, and `ocre pull` only supports `http`.
 - `ocre` has no options to select another daemon, because there is only one.

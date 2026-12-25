@@ -680,10 +680,18 @@ static bool kill_foreground(struct command *command)
 
 	struct ocre_container *container = ocre_context_get_container_by_id(context, command->foreground);
 
-	/* It could be about to start */
+	/* With --rm, the thread of the command removes it at any moment */
 
-	if (container && ocre_container_kill(container)) {
-		return true;
+	if (container && !ocre_context_hold_container(context, container)) {
+		const int rc = ocre_container_kill(container);
+
+		ocre_container_release(container);
+
+		/* It could be about to start */
+
+		if (rc) {
+			return true;
+		}
 	}
 
 	command->foreground = NULL;
@@ -787,15 +795,26 @@ static bool end_containers(int (*end)(struct ocre_container *container))
 	const int count = ocre_context_get_containers(context, containers, size);
 
 	for (int i = 0; i < count; i++) {
-		const ocre_container_status_t status = ocre_container_get_status(containers[i]);
+		if (ocre_context_hold_container(context, containers[i])) {
+			/* It has removed itself in the meantime */
 
-		if (status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED) {
-			running = true;
-
-			if (end) {
-				end(containers[i]);
-			}
+			continue;
 		}
+
+		const ocre_container_status_t status = ocre_container_get_status(containers[i]);
+		const bool active = status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
+
+		running = running || active;
+
+		/* One that is stopped can be about to start again, if it has a restart policy. Otherwise, this fails,
+		 * which is fine.
+		 */
+
+		if (end && (active || status == OCRE_CONTAINER_STATUS_STOPPED)) {
+			end(containers[i]);
+		}
+
+		ocre_container_release(containers[i]);
 	}
 
 	free(containers);

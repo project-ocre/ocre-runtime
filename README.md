@@ -30,9 +30,9 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **Containers** | | | |
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
-| Start again after a failure | ✅ | Not yet | Not yet |
+| Start again after a failure | ✅ | ✅ | ✅ |
 | Start when the system starts | ✅ | Not yet | Not yet |
-| Remove in the background when it ends (`-d --rm`) | ✅ | Not yet | Not yet |
+| Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
 | Images compiled ahead of time ([AOT](docs/WritingContainers.md#aot-images)) | ✅ | ✅ | Not tested |
 | Each one is a | Process | Thread | Thread |
 | **What a container can use** | | | |
