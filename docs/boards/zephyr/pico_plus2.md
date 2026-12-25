@@ -126,6 +126,20 @@ The channels and the power of the radio depend on the country. The default of Ze
 
 To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#telnet).
 
+### Download from GitHub
+
+GitHub only has [https](../../samples/firmware.md#downloads-with-https). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+
+```sh
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem"
+```
+
+After you flash it and connect to the network:
+
+```
+ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+```
+
 ### Save the password
 
 The password is not saved, so connect again after each reset. Zephyr can save it, with these options:

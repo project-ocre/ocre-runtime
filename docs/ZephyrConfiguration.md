@@ -73,14 +73,14 @@ Zephyr enables IPv6 by default together with `CONFIG_NETWORKING`, but not IPv4. 
 
 ### Downloads with https
 
-By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. It needs `CONFIG_OCRE_SHELL`, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
+By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. It needs `CONFIG_OCRE_DOWNLOAD`, which `CONFIG_OCRE_SHELL` enables, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
 
 This has a cost. For the `firmware` sample, it is about:
 
 | Board | Flash | Static RAM |
 |-------|-------|------------|
 | `b_u585i_iot02a` | 114 KB | 4 KB |
-| `pico_plus2` | 114 KB | 4 KB |
+| `pico_plus2/rp2350b/m33_0/w` | 114 KB | 4 KB |
 
 During a download, it also needs about 30 KB of the C library heap, and 4.5 KB of the stack of the shell. The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
 
