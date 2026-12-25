@@ -68,4 +68,6 @@ What can be done with a file. These are used to open and to poll it:
 .. doxygenfunction:: ocre_vfs_option
 .. doxygenfunction:: ocre_vfs_option_number
 .. doxygenfunction:: ocre_vfs_notify
+.. doxygenfunction:: ocre_vfs_watch
+.. doxygenfunction:: ocre_vfs_unwatch
 .. doxygenfunction:: ocre_vfs_now

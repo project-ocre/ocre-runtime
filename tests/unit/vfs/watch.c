@@ -1,0 +1,443 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The thread that waits for the files of the host, with pipes */
+
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include "fail_alloc.h"
+#include "files.h"
+#include "mounted.h"
+#include "worker.h"
+
+#define FILES 8
+
+static int fail_poll;	/* Atomic. The threads of the driver do not work anymore */
+static int fail_thread; /* The next thread cannot be created */
+static int fail_event;
+static int fail_alloc_in_thread; /* Which allocation of the next thread fails */
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+int __real_eventfd(unsigned int value, int flags);
+int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg);
+
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+	/* The one of the thread is the only one that waits forever */
+
+	const int fail = __atomic_load_n(&fail_poll, __ATOMIC_SEQ_CST);
+
+	if (timeout < 0 && fail) {
+		__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
+		errno = fail;
+		return -1;
+	}
+
+	return __real_poll(fds, count, timeout);
+}
+
+int __wrap_eventfd(unsigned int value, int flags)
+{
+	if (fail_event) {
+		errno = EMFILE;
+		return -1;
+	}
+
+	return __real_eventfd(value, flags);
+}
+
+static void *(*thread_function)(void *);
+
+static void *failing_thread(void *arg)
+{
+	fail_alloc_start(__atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST));
+
+	return thread_function(arg);
+}
+
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg)
+{
+	if (fail_thread) {
+		return EAGAIN;
+	}
+
+	if (__atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST)) {
+		thread_function = function;
+		function = failing_thread;
+	}
+
+	return __real_pthread_create(thread, attr, function, arg);
+}
+
+/* A driver with a pipe for each file. It can be read if there is something in it. */
+
+struct pipe_file {
+	int fds[2];
+	int64_t timeout; /* What the last poll() returned */
+};
+
+static struct pipe_file pipes[FILES];
+static int next_pipe;
+
+static int pipe_open(void *mnt, const char *path, struct ocre_vfs_file *file)
+{
+	TEST_ASSERT_LESS_THAN_INT(FILES, next_pipe);
+	file->data = &pipes[next_pipe++];
+
+	return pipe(((struct pipe_file *)file->data)->fds) ? -errno : 0;
+}
+
+static void pipe_close(struct ocre_vfs_file *file)
+{
+	const struct pipe_file *data = file->data;
+
+	ocre_vfs_unwatch(file);
+	close(data->fds[0]);
+	close(data->fds[1]);
+}
+
+static ssize_t pipe_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
+{
+	const struct pipe_file *data = file->data;
+	struct pollfd pfd = {.fd = data->fds[0], .events = POLLIN};
+
+	return __real_poll(&pfd, 1, 0) > 0 ? read(data->fds[0], buffer, size) : -EAGAIN;
+}
+
+static int pipe_poll(struct ocre_vfs_file *file, int64_t *timeout)
+{
+	struct pipe_file *data = file->data;
+	struct pollfd pfd = {.fd = data->fds[0], .events = POLLIN};
+
+	if (__real_poll(&pfd, 1, 0) > 0) {
+		return OCRE_VFS_READ;
+	}
+
+	ocre_vfs_watch(file, data->fds[0], OCRE_VFS_READ, timeout);
+	__atomic_store_n(&data->timeout, *timeout, __ATOMIC_SEQ_CST);
+
+	return 0;
+}
+
+static const struct ocre_vfs_driver pipe_driver = {
+	.name = "pipe",
+	.open = pipe_open,
+	.close = pipe_close,
+	.read = pipe_read,
+	.poll = pipe_poll,
+};
+
+static int fds_before;
+
+static int count_threads(void)
+{
+	int count = 0;
+	char line[128];
+	FILE *status = fopen("/proc/self/status", "r");
+
+	while (fgets(line, sizeof(line), status)) {
+		sscanf(line, "Threads: %d", &count);
+	}
+
+	fclose(status);
+
+	return count;
+}
+
+static void wait_for_threads(int count)
+{
+	for (int i = 0; i < 500 && count_threads() != count; i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(count, count_threads());
+}
+
+static int threads_before;
+
+void setUp(void)
+{
+	next_pipe = 0;
+	fds_before = count_open_fds();
+	threads_before = count_threads();
+	TEST_ASSERT_TRUE(mounted_create("pipe"));
+}
+
+void tearDown(void)
+{
+	fail_thread = fail_event = 0;
+	__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
+	mounted_destroy();
+
+	/* Without files, there is no thread and no event */
+
+	wait_for_threads(threads_before);
+	TEST_ASSERT_EQUAL_INT(fds_before, count_open_fds());
+}
+
+static int read_one(void *file)
+{
+	char byte;
+
+	return (int)ocre_vfs_read(file, &byte, 1, 0, false, NULL);
+}
+
+static void send_byte(const struct ocre_vfs_file *file)
+{
+	TEST_ASSERT_EQUAL_INT(1, write(((struct pipe_file *)file->data)->fds[1], "x", 1));
+}
+
+/* Waits until the thread notifies. Returns how long it took, in ms. */
+
+static int check_wakes_up(struct ocre_vfs_file *file)
+{
+	struct worker worker;
+
+	worker_start(&worker, read_one, file);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+
+	const int64_t start = ocre_vfs_now();
+
+	send_byte(file);
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+
+	return (int)((ocre_vfs_now() - start) / 1000000);
+}
+
+static void test_wakes_up(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+
+	/* Without the thread, it would take up to one second */
+
+	for (int i = 0; i < 5; i++) {
+		TEST_ASSERT_LESS_THAN_INT(800, check_wakes_up(file));
+	}
+
+	TEST_ASSERT_TRUE(pipes[0].timeout == OCRE_VFS_FOREVER);
+	ocre_vfs_close(file);
+}
+
+static void test_several_files(void)
+{
+	struct ocre_vfs_file *files[FILES];
+	struct worker workers[FILES];
+
+	for (int i = 0; i < FILES; i++) {
+		files[i] = mounted_file(OCRE_VFS_READ, false);
+
+		/* The thread also uses it, as in the runtime engine */
+
+		ocre_vfs_get(files[i]);
+		worker_start(&workers[i], read_one, files[i]);
+	}
+
+	for (int i = 0; i < FILES; i++) {
+		TEST_ASSERT_TRUE(worker_wait_blocked(&workers[i]));
+	}
+
+	/* One thread for all of them */
+
+	TEST_ASSERT_EQUAL_INT(threads_before + FILES + 1, count_threads());
+
+	/* In another order. Also close some while the thread waits for them. */
+
+	for (int i = FILES - 1; i >= 0; i--) {
+		if (i % 2) {
+			send_byte(files[i]);
+			TEST_ASSERT_EQUAL_INT(1, worker_join(&workers[i]));
+			ocre_vfs_close(files[i]);
+		} else {
+			ocre_vfs_close(files[i]);
+			TEST_ASSERT_EQUAL_INT(-EBADF, worker_join(&workers[i]));
+		}
+
+		ocre_vfs_put(files[i]);
+	}
+}
+
+/* Another call replaces the file descriptor */
+
+static void test_replace(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	int64_t timeout = OCRE_VFS_FOREVER;
+	int other[2];
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(other));
+	ocre_vfs_watch(file, pipes[0].fds[0], OCRE_VFS_READ, &timeout);
+
+	/* A pipe can always be written. This happens at once. */
+
+	uint32_t generation = ocre_vfs_generation(mounted_vfs);
+
+	ocre_vfs_watch(file, other[1], OCRE_VFS_WRITE, &timeout);
+	while (ocre_vfs_generation(mounted_vfs) == generation) {
+	}
+
+	/* Only once: after this, nobody is interested in it */
+
+	generation = ocre_vfs_generation(mounted_vfs);
+	send_byte(file);
+	usleep(20000);
+	TEST_ASSERT_EQUAL_INT(generation, ocre_vfs_generation(mounted_vfs));
+
+	/* It does not matter if there is none */
+
+	ocre_vfs_unwatch(file);
+	ocre_vfs_unwatch(file);
+	close(other[0]);
+	close(other[1]);
+	ocre_vfs_close(file);
+}
+
+/* If there are not enough resources, the core asks the driver often enough */
+
+static void check_fallback(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	const int took = check_wakes_up(file);
+
+	TEST_ASSERT_LESS_THAN_INT(800, took);
+	TEST_ASSERT_TRUE(pipes[next_pipe - 1].timeout <= 20000000);
+	ocre_vfs_close(file);
+}
+
+static void test_no_thread(void)
+{
+	fail_thread = 1;
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	int64_t timeout = OCRE_VFS_FOREVER;
+
+	ocre_vfs_watch(file, pipes[0].fds[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_TRUE(timeout == 20000000);
+
+	/* A shorter one does not change */
+
+	timeout = 5;
+	ocre_vfs_watch(file, pipes[0].fds[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_TRUE(timeout == 5);
+	ocre_vfs_close(file);
+}
+
+static void test_no_event(void)
+{
+	fail_event = 1;
+	check_fallback();
+}
+
+static void test_no_memory(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	int64_t timeout = OCRE_VFS_FOREVER;
+
+	fail_alloc_start(1);
+	ocre_vfs_watch(file, pipes[0].fds[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_TRUE(timeout == 20000000);
+	ocre_vfs_close(file);
+}
+
+/* The thread itself fails. It wakes up everybody, and the next one that waits starts another thread. */
+
+static void test_thread_fails(void)
+{
+	for (int i = 0; i < 4; i++) {
+		struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+
+		__atomic_store_n(&fail_alloc_in_thread, i < 2 ? i + 1 : 0, __ATOMIC_SEQ_CST);
+
+		/* The first one is not a failure */
+
+		__atomic_store_n(&fail_poll, i == 2 ? EINTR : i == 3 ? ENOMEM : 0, __ATOMIC_SEQ_CST);
+
+		struct worker worker;
+
+		worker_start(&worker, read_one, file);
+		usleep(50000);
+		__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
+		send_byte(file);
+
+		/* The one that did not notice it would need one second */
+
+		const int64_t start = ocre_vfs_now();
+
+		TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+		TEST_ASSERT_LESS_THAN_INT(1500, (int)((ocre_vfs_now() - start) / 1000000));
+		ocre_vfs_close(file);
+		wait_for_threads(threads_before);
+	}
+}
+
+static int open_and_close(void *arg)
+{
+	struct ocre_vfs_file *file = arg;
+	int64_t timeout;
+
+	for (int i = 0; i < 2000; i++) {
+		ocre_vfs_poll(file, &timeout);
+		ocre_vfs_unwatch(file);
+	}
+
+	return 0;
+}
+
+static void test_stress(void)
+{
+	struct ocre_vfs_file *files[4];
+	struct worker workers[4];
+
+	for (int i = 0; i < 4; i++) {
+		files[i] = mounted_file(OCRE_VFS_READ, false);
+		worker_start(&workers[i], open_and_close, files[i]);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		worker_join(&workers[i]);
+		ocre_vfs_close(files[i]);
+	}
+}
+
+static void *do_nothing(void *arg)
+{
+	return arg;
+}
+
+int main(void)
+{
+	pthread_t thread;
+
+	/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads. */
+
+	if (pthread_create(&thread, NULL, do_nothing, NULL) || pthread_join(thread, NULL)) {
+		return 1;
+	}
+
+	UNITY_BEGIN();
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&pipe_driver));
+	RUN_TEST(test_wakes_up);
+	RUN_TEST(test_several_files);
+	RUN_TEST(test_replace);
+	RUN_TEST(test_no_thread);
+	RUN_TEST(test_no_event);
+	RUN_TEST(test_no_memory);
+	RUN_TEST(test_thread_fails);
+	RUN_TEST(test_stress);
+
+	return UNITY_END();
+}

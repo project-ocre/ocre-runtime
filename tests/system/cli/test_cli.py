@@ -1626,7 +1626,11 @@ class Devices(TestCase):
                 ("-D /a=null -D /a=null", "There are two devices in '/a'"),
                 (f"-v {one}:/a -D /a=null",
                  "Something else is mounted on '/a'"),
+                (f"-k filesystem -D /=bind,src={one}",
+                 "Something else is mounted on '/'"),
                 ("-D /=null", "Only a directory can be mounted on '/'"),
+                (f"-D /a:b=bind,src={one}",
+                 "The path of a directory cannot have ':'"),
                 ("-D /a=timer,once=0", "Failed to mount the device '/a=timer,once=0': rc=-22")):
             with self.subTest(options):
                 output, success = first.run(f"ocre create {options} cli.wasm")
@@ -1711,6 +1715,34 @@ class Devices(TestCase):
             self.assertStatus("RUNNING", "c")
         self.ok("ocre kill c")
 
+    def test_bind_file(self):
+        one = target.make_directory(first, "one")
+        self.ok(f"ocre run --rm -v {one}:/one cli.wasm write /one/a.txt hello")
+        file = f"bind,src={one}/a.txt"
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm -D /etc/app.conf={file},ro cli.wasm read /etc/app.conf"))
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"-D /etc/app.conf={file},ro cli.wasm write /etc/app.conf changed"))
+        self.assertEqual("changed\n", self.ok(
+            f"ocre run --rm -D /a={file} -D /b={file},ro cli.wasm write /a changed read /b"))
+        self.fails(f"ocre create -D /a=bind,src={one}/missing.txt cli.wasm",
+                   "Failed to create container")
+
+    def test_bind_directory(self):
+        one = target.make_directory(first, "one")
+        options = (f"-D /rw=bind,src={one} -D /ro=bind,ro,src={one} "
+                   "-D /ro/null=null")
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {options} cli.wasm write /rw/a.txt hello "
+                                            "write /ro/null nothing read /ro/a.txt"))
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"{options} cli.wasm write /ro/a.txt changed"))
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"{options} cli.wasm write /ro/b.txt new"))
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"{options} cli.wasm read /ro/../../a.txt"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {options} cli.wasm read /rw/a.txt"))
+
 
 class Documentation(TestCase):
     """The examples of the virtual files, as they are in docs/vfs"""
@@ -1734,21 +1766,29 @@ class Documentation(TestCase):
         for name in self.programs:
             del images[name]
 
-    def run_example(self, example):
+    def prepare(self, command):
+        """What is different from the computer of a reader"""
+        if target.examples == ("linux",):
+            command = command.replace("/tmp/", f"{target.directory}/")
+        return command
+
+    def run_example(self, example, change=lambda command: command):
         names = {word for command in example.commands for word in command.split()
                  if word in self.programs}
         for name in names:
             self.ok(f"ocre pull {server.url(name)}", timeout=60)
         # The exit code of the last one can be the one of a program that shows an error
         for command in example.commands[:-1]:
-            self.ok(command)
-        output, _ = first.run(example.commands[-1])
+            self.ok(self.prepare(change(command)))
+        output, _ = first.run(self.prepare(change(example.commands[-1])))
         self.assertEqual(example.output, output)
         for name in names:
             self.ok(f"ocre image rm {name}")
 
     @needs("has_network")
     def test_examples(self):
+        # This would write at the end of the file
+        first.run("fs rm /lfs/app.conf")
         count = 0
         for example in self.examples.runs:
             if set(target.examples) & set(example.targets):
@@ -1756,6 +1796,31 @@ class Documentation(TestCase):
                 with self.subTest(example.commands[-1], page=example.page):
                     self.run_example(example)
         self.assertGreater(count, 0)
+
+    def test_serial_port(self):
+        if "linux" not in target.examples:
+            self.skipTest("This needs the devices of Linux")
+        master, slave = os.openpty()
+        example, = (
+            run for run in self.examples.runs if "serial" in run.targets)
+
+        def answer():
+            received = b""
+            while not received.endswith(b"version\n"):
+                received += os.read(master, 100)
+            # In two parts
+            os.write(master, b"1.")
+            time.sleep(0.1)
+            os.write(master, b"2\n")
+
+        device = threading.Thread(target=answer, daemon=True)
+        device.start()
+        self.run_example(example, lambda command: command.replace(
+            "/dev/ttyUSB0", os.ttyname(slave)))
+        device.join(5)
+        self.assertFalse(device.is_alive())
+        os.close(master)
+        os.close(slave)
 
 
 class Restart(TestCase):

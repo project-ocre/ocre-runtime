@@ -51,9 +51,9 @@ The programs for Linux:
 
 - [Create and run a custom container](CreateAndRunCustomContainer.md)
 - [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
-- [Virtual files](vfs/README.md): files that are served by drivers of Ocre, such as a timer
+- [Virtual files](vfs/README.md): how to give timers, files and devices to a container
   - [Mounting](vfs/Mounting.md): paths, options, quotes, errors and security
-  - The drivers: [null](vfs/drivers/null.md) and [timer](vfs/drivers/timer.md)
+  - The drivers: [null](vfs/drivers/null.md), [timer](vfs/drivers/timer.md) and [bind](vfs/drivers/bind.md)
 - [Ocre CLI](OcreCli.md): all the commands and options
 
 ## I want to use Ocre in my application

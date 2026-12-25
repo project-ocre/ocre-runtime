@@ -250,6 +250,14 @@ config OCRE_VFS_TIMER
     help
       A file which can be read each time that a timer expires.
 
+config OCRE_VFS_BIND
+    bool "Driver 'bind'"
+    default y
+    depends on OCRE_FILESYSTEM
+    help
+      A file, a directory or a character device of the host, which can be
+      read-only.
+
 endif # OCRE_VFS
 
 comment "Control Interface"

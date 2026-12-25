@@ -16,12 +16,14 @@ flowchart LR
     wasi -->|everything else| engine[Runtime engine]
     core --> drivers[Drivers]
     drivers -.->|notify| core
+    drivers <--> watch[watch.c]
 ```
 
 | Part | File | What it does |
 |------|------|--------------|
 | WASI functions | `src/runtime/wamr-wasip1/wasi_vfs.c` | Replace the ones of the runtime engine for files. They know the file descriptors of the container and its memory |
 | Core | `src/vfs/vfs.c` | Parses the options, finds the driver for a path, waits, and counts who uses a file. It knows nothing about WebAssembly |
+| Watch | `src/vfs/watch.c` | One thread for all the containers, which waits for the sockets and devices that the drivers use. It only exists while there is something to wait for |
 | Drivers | `src/vfs/drivers` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
 
 The interface between the core and a runtime engine is `<ocre/vfs_container.h>`. Another [runtime engine](../CustomRuntime.md) can use it too.
@@ -40,6 +42,7 @@ Each new function first asks if the container has virtual files. If not, it call
 
 - **File descriptors.** The ones of virtual files start at 2^20, because the runtime engine only uses low numbers.
 - **Paths.** WASI has no absolute paths. A program opens a path relative to a directory that it already has. So for each directory that is open, there is its absolute path in the container. If the container has no directory `/`, it gets a virtual one.
+- **Directories of the host,** from [`bind`](drivers/bind.md), are given to the runtime engine, as the mounts of `-v` are. For `ro`, the rights to change something are taken away from the directory in the runtime engine. Everything that is opened from it inherits this. The checks in `wasi_vfs.c` only give better errors.
 - **Functions that run early.** A module can have functions that run while the runtime engine creates the instance, before Ocre gets it. So the first WASI function that is called prepares the virtual files, if this was not done yet. The instance of a new thread also has such functions. There, the container has no files yet, also not usual ones, and the functions of the runtime engine return an error.
 - **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB, so that each call of the container is one call of the driver.
 
@@ -83,7 +86,7 @@ Each container has these. They are always taken in this order:
 1. `wasi->lock`: the table of file descriptors. It is never held while something waits, or while a function of a driver runs, except `close()`.
 2. `driver_lock`: held while a function of a driver runs, but never while it waits.
 3. The locks of the drivers.
-4. `lock` of `vfs.c`: the generation, and the number of users of each file.
+4. `lock` of `watch.c`, and then `lock` of `vfs.c`: the generation, and the number of users of each file.
 
 A file has a counter of its users. A function that is using it keeps it alive, also if another thread closes it. The driver is told with `close()` when nobody uses it anymore.
 

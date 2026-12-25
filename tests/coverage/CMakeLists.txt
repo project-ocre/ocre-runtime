@@ -82,8 +82,10 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     posix-ipc/test_pid_file
     programs/test_restart
     vfs/test_vfs
+    vfs/test_vfs_watch
     vfs/test_vfs_null
     vfs/test_vfs_timer
+    vfs/test_vfs_bind
 )
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
