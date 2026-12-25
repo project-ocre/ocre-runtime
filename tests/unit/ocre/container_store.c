@@ -1,0 +1,259 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The containers that are kept in the working directory */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include "container_store.h"
+#include "util/string_array.h"
+
+#include "fail_alloc.h"
+#include "files.h"
+
+static char **ids;
+static bool fail_fsync, fail_rename;
+
+/* Only what is on the disk can get the name of the settings */
+static bool written;
+
+int __real_fsync(int fd);
+int __real_rename(const char *old, const char *new);
+
+int __wrap_fsync(int fd)
+{
+	if (fail_fsync) {
+		errno = ENOSPC;
+		return -1;
+	}
+
+	written = true;
+
+	return __real_fsync(fd);
+}
+
+int __wrap_rename(const char *old, const char *new)
+{
+	TEST_ASSERT_TRUE(written);
+
+	if (fail_rename) {
+		errno = EIO;
+		return -1;
+	}
+
+	return __real_rename(old, new);
+}
+
+void setUp(void)
+{
+	tmp_dir_create();
+	ids = NULL;
+	fail_fsync = false;
+	fail_rename = false;
+	written = false;
+}
+
+void tearDown(void)
+{
+	fail_alloc_stop();
+	ocre_util_string_array_free(ids);
+	tmp_dir_remove();
+}
+
+static int write_config(const char *id, char *image)
+{
+	const struct ocre_container_config new_config = {.image = image, .argv = (char *[]){"one", "two", NULL}};
+
+	return ocre_container_store_write_config(tmp_path(id), &new_config);
+}
+
+/* Check the file of write_config() */
+static void assert_written(const char *path, const char *image)
+{
+	char expected[64], data[64];
+	const size_t len = snprintf(expected, sizeof(expected), "image=%s%carg=one%carg=two", image, '\0', '\0');
+
+	FILE *f = fopen(tmp_path(path), "r");
+	TEST_ASSERT_NOT_NULL(f);
+	const size_t size = fread(data, 1, sizeof(data), f);
+	fclose(f);
+
+	/* There is one more zero byte at the end */
+
+	TEST_ASSERT_EQUAL_INT(len + 1, size);
+	TEST_ASSERT_EQUAL_MEMORY(expected, data, size);
+}
+
+static void test_write(void)
+{
+	struct stat st;
+	const int fds = count_open_fds();
+
+	tmp_mkdir("c");
+	TEST_ASSERT_EQUAL_INT(0, write_config("c", "a.wasm"));
+	TEST_ASSERT_FALSE(tmp_exists("c/.config"));
+
+	/* It can have secrets */
+
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("c/config"), &st));
+	TEST_ASSERT_EQUAL_HEX(0600, st.st_mode & 0777);
+
+	assert_written("c/config", "a.wasm");
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+static void test_failed_write(void)
+{
+	const int fds = count_open_fds();
+
+	tmp_mkdir("c");
+
+	for (int i = 0; i < 2; i++) {
+		/* The first time, there is no container yet. Then there is an old one, which must not change. */
+
+		fail_fsync = true;
+		TEST_ASSERT_EQUAL_INT(-1, write_config("c", "new.wasm"));
+		TEST_ASSERT_EQUAL_INT(ENOSPC, errno);
+		TEST_ASSERT_FALSE(tmp_exists("c/.config"));
+		TEST_ASSERT_EQUAL(i == 1, tmp_exists("c/config"));
+		fail_fsync = false;
+
+		fail_rename = true;
+		TEST_ASSERT_EQUAL_INT(-1, write_config("c", "new.wasm"));
+		TEST_ASSERT_EQUAL_INT(EIO, errno);
+		TEST_ASSERT_FALSE(tmp_exists("c/.config"));
+		TEST_ASSERT_EQUAL(i == 1, tmp_exists("c/config"));
+		fail_rename = false;
+
+		if (!i) {
+			TEST_ASSERT_EQUAL_INT(0, write_config("c", "old.wasm"));
+		}
+	}
+
+	assert_written("c/config", "old.wasm");
+
+	TEST_ASSERT_EQUAL_INT(-1, write_config("missing", "a.wasm"));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+/* The first one is the oldest, but if step is 0, all of them have the same time */
+static void create_containers(const char *const names[4], int step)
+{
+	for (int i = 0; i < 4; i++) {
+		char path[16];
+		const struct timespec times[2] = {{0}, {.tv_sec = 1000 + step * (i / 2), .tv_nsec = step * i}};
+
+		tmp_mkdir(names[i]);
+		TEST_ASSERT_EQUAL_INT(0, write_config(names[i], "a.wasm"));
+		snprintf(path, sizeof(path), "%s/config", names[i]);
+		TEST_ASSERT_EQUAL_INT(0, utimensat(AT_FDCWD, tmp_path(path), times, 0));
+	}
+}
+
+static void test_list(void)
+{
+	static const char *const names[] = {"m", "z", "a", "k"};
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_store_list(tmp_dir, &ids));
+	TEST_ASSERT_NOT_NULL(ids);
+	TEST_ASSERT_NULL(ids[0]);
+	ocre_util_string_array_free(ids);
+
+	create_containers(names, 1);
+
+	/* These are not containers */
+
+	tmp_mkdir("creating");
+	tmp_mkdir(".removed-0");
+	tmp_write(".removed-0/config", "image=a", 7);
+	tmp_write("file", "", 0);
+
+	TEST_ASSERT_EQUAL_INT(4, ocre_container_store_list(tmp_dir, &ids));
+	TEST_ASSERT_EQUAL_STRING_ARRAY(names, ids, 4);
+	TEST_ASSERT_NULL(ids[4]);
+}
+
+static void test_list_without_times(void)
+{
+	static const char *const names[] = {"m", "z", "a", "k"};
+	static const char *const sorted[] = {"a", "k", "m", "z"};
+
+	create_containers(names, 0);
+
+	TEST_ASSERT_EQUAL_INT(4, ocre_container_store_list(tmp_dir, &ids));
+	TEST_ASSERT_EQUAL_STRING_ARRAY(sorted, ids, 4);
+}
+
+static void test_list_of_nothing(void)
+{
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_store_list(tmp_path("missing"), &ids));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+	TEST_ASSERT_NULL(ids);
+}
+
+static void test_no_memory(void)
+{
+	bool failed = true;
+	const int fds = count_open_fds();
+
+	tmp_mkdir("a");
+	tmp_mkdir("b");
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+		const int rc = write_config("a", "a.wasm");
+		const int error = errno;
+		failed = fail_alloc_stop();
+
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
+		TEST_ASSERT_EQUAL(!failed, tmp_exists("a/config"));
+		if (failed) {
+			TEST_ASSERT_EQUAL_INT(ENOMEM, error);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, write_config("b", "a.wasm"));
+	failed = true;
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+		const int count = ocre_container_store_list(tmp_dir, &ids);
+		const int error = errno;
+		failed = fail_alloc_stop();
+
+		/* opendir() also needs memory */
+
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 2, count);
+		if (failed) {
+			TEST_ASSERT_EQUAL_INT(ENOMEM, error);
+			TEST_ASSERT_NULL(ids);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_write);
+	RUN_TEST(test_failed_write);
+	RUN_TEST(test_list);
+	RUN_TEST(test_list_without_times);
+	RUN_TEST(test_list_of_nothing);
+	RUN_TEST(test_no_memory);
+	return UNITY_END();
+}
