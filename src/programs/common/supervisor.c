@@ -146,6 +146,7 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 	for (int i = 0; fds && i < 2; i++) {
 		if (explicit_stdio[STDOUT_FILENO + i]) {
 			targets[i] = OCRE_OUTPUT_IGNORED;
+			params.stdio[STDOUT_FILENO + i] = fds[STDOUT_FILENO + i];
 		} else if (!config.detached) {
 			targets[i] = fds[STDOUT_FILENO + i];
 		}
@@ -156,7 +157,9 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 	}
 
 	for (int i = 0; i < 2; i++) {
-		params.stdio[STDOUT_FILENO + i] = ends[i] >= 0 ? ends[i] : fds[STDOUT_FILENO + i];
+		if (ends[i] >= 0) {
+			params.stdio[STDOUT_FILENO + i] = ends[i];
+		}
 	}
 
 	/* This is the result if we crash, or if the system restarts */
