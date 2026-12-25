@@ -25,6 +25,9 @@ class Target:
     #: What "ocre version" shows
     mode = None
 
+    #: The environment variable for what the first option does
+    variable = None
+
     #: A part of what "ocre -v run" shows, besides the address of the context
     verbose_message = "Using context: "
 
@@ -207,6 +210,7 @@ class Linux(Target):
 
 class Daemonless(Linux):
     mode = "daemonless"
+    variable = "OCRE_WORKDIR"
     verbose_message = "\n<inf> "
     has_service_commands = True
 
@@ -226,6 +230,7 @@ class Daemonless(Linux):
 
 class Daemon(Linux):
     mode = "daemon"
+    variable = "OCRE_SOCKET"
     verbose_message = ": start container (id=c)\nhello\nResponse: success (result=0)\n"
 
     def __init__(self, ocre, ocred):

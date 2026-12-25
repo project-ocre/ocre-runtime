@@ -24,6 +24,7 @@ There are two packages, `ocre-daemonless` and `ocre-daemon`. They are two differ
 | What always runs | Nothing, only the containers | The `ocred` daemon, and the containers |
 | What `-v` can use | The directories that the user can read | The directories that the user `ocre` can read |
 | Where the files are | `~/.local/share/ocre` | `/var/lib/ocre` |
+| To use another one | `ocre -w WORKDIR` or `OCRE_WORKDIR` | `ocre -H SOCKET_PATH` or `OCRE_SOCKET`, for another daemon |
 | Start with the system | For the users that the administrator [chooses](#start-with-the-system) | Always, unless the service is disabled |
 | Remote control | Not possible | Planned, only for the daemon |
 
@@ -176,7 +177,7 @@ Then run `sudo systemctl restart ocred.service`. This is for all the containers 
 
 With `sudo`, some configurations keep the environment of the user who types the command, for example with `sudo -E`. `ocre` notices if the directory belongs to somebody else, and then uses the home directory of root. So it never leaves files of root in your home directory.
 
-A user without a home directory has to choose a directory with `ocre -w DIRECTORY`.
+A user without a home directory has to [choose a directory](programs/daemonless.md#working-directory).
 
 ## Update
 

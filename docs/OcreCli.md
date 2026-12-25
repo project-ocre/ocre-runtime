@@ -56,7 +56,7 @@ The verbose mode writes more to the standard error:
 In Linux, there is one more option, which must come before all the others:
 
 - `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.
-- `ocre -w WORKDIR`, in the [daemonless](programs/daemonless.md) program, specifies the working directory.
+- `ocre -w WORKDIR`, or the environment variable `OCRE_WORKDIR`, in the [daemonless](programs/daemonless.md#working-directory) program, specifies the working directory.
 
 The daemonless program also has the commands `ocre boot` and `ocre shutdown`, for the [start of the system](programs/daemonless.md#start-at-boot).
 

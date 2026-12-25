@@ -68,7 +68,7 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "\nWith a daemon:\n");
 		fprintf(stderr, "  -H SOCKET_PATH  Control socket of the daemon (default: %s).\n",
 			OCRE_IPC_DEFAULT_SOCKET_PATH);
-		fprintf(stderr, "                  It must be the first option\n");
+		fprintf(stderr, "                  It must be the first option. OCRE_SOCKET does the same\n");
 	}
 
 	ocre_destroy_context(context);
