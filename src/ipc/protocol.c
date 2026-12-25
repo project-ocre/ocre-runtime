@@ -318,7 +318,7 @@ static enum ocre_ipc_error get_strings_or_nil(zcbor_state_t *state, char ***stri
 		return OCRE_IPC_ERROR_NO_MEMORY;
 	}
 
-	enum ocre_ipc_error error = OCRE_IPC_OK;
+	enum ocre_ipc_error error;
 
 	while (!zcbor_array_at_end(state)) {
 		/* Always keep room for the terminator */

@@ -1121,7 +1121,6 @@ struct attached {
 	struct ocre_container *container;
 	int stdin_fd;
 	int stdout_fd;
-	int stderr_fd;
 	struct ocre_detach_keys keys;
 	struct ocre_line line;
 	size_t sent; /* How much of a complete line the container has already got */
@@ -1193,7 +1192,6 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		.container = container,
 		.stdin_fd = stdin_fd,
 		.stdout_fd = stdout_fd,
-		.stderr_fd = stderr_fd,
 	};
 
 	if (!container) {
