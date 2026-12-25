@@ -28,7 +28,7 @@ In some systems, there is an external PSRAM chip with some extra RAM memory mapp
 
 Some of the example boards are:
 
-- [Pimoroni Pico Plus 2](https://docs.zephyrproject.org/latest/boards/pimoroni/pico_plus2/doc/index.html)
+- [Pimoroni Pico Plus 2 W](boards/zephyr/pico_plus2.md)
 - [B-U585I-IOT02A](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html)
 
 but there are a few more that are still not supported in Zephyr.

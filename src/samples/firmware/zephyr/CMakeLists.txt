@@ -27,6 +27,18 @@ target_sources(app
     shell.c
 )
 
+# The driver of the Wi-Fi chip expects this from the application, instead of the files of "west blobs fetch"
+if(CONFIG_AIROC_WIFI_CUSTOM AND CONFIG_BOARD_PICO_PLUS2_RP2350B_M33_0_W)
+    set(CYW43_DRIVER_DIR "${ZEPHYR_BASE}/../modules/lib/cyw43-driver" CACHE PATH
+        "The source code of github.com/georgerobotics/cyw43-driver")
+
+    target_sources(app PRIVATE cyw43439/firmware.c)
+    zephyr_include_directories(cyw43439 "${CYW43_DRIVER_DIR}/firmware")
+
+    # Whoever gets the firmware has to get this too
+    configure_file(cyw43439/LICENCE.cypress ${CMAKE_BINARY_DIR}/LICENCE.cypress COPYONLY)
+endif()
+
 target_link_libraries(app
     PUBLIC
     OcreCore

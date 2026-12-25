@@ -3,59 +3,50 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-# Zephyr Board: `pico_plus2`
+# Zephyr Board: `pico_plus2/rp2350b/m33_0/w`
 
-The [Pimoroni Pico Plus 2](https://shop.pimoroni.com/products/pimoroni-pico-plus-2) is a small board with the Raspberry Pi **RP2350B** microcontroller. More information can be found in the [Zephyr documentation](https://docs.zephyrproject.org/latest/boards/pimoroni/pico_plus2/doc/index.html).
+The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-plus-2-w) is a small board with the Raspberry Pi **RP2350B** microcontroller and Wi-Fi.
 
 | Feature | In Ocre |
 |---------|---------|
-| Two Arm Cortex-M33 cores | One is used, as `pico_plus2/rp2350b/m33_0` |
+| Two Arm Cortex-M33 cores | One is used |
 | Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
 | 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../BuildSystemZephyr.md#storage-partition) |
-| 520 KB of internal RAM | Used by the firmware, and by the containers if there is no driver for the external RAM |
-| 8 MB of external RAM (PSRAM) | Used by the containers, but it [needs a driver](#external-ram) |
-| Wi-Fi, only in the Pico Plus 2 W | Not supported yet, because this variant is not in Zephyr. Everything else works in the same way |
+| 520 KB of internal RAM | Used by the firmware, and for the stacks of the containers |
+| 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
+| Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
+| Bluetooth | Not used |
 
-There is no network, so `ocre pull` cannot be used. The images have to be [preloaded](#build).
+The Pico Plus 2, without W, is not supported, because it has no network.
+
+## Prepare the workspace
+
+Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a working build environment. This board needs two things that are not in Zephyr 4.5.1:
+
+- The board itself, and the driver of the external RAM. `west.yml` uses a branch of Zephyr that [has both](../../BuildSystemZephyr.md#changes-in-zephyr).
+- The firmware of the Wi-Fi chip, which is a CYW43439 of Infineon. `west update` downloads it from [cyw43-driver](https://github.com/georgerobotics/cyw43-driver).
+
+If Zephyr does not find the board, run `west update` again.
+
+The firmware of the Wi-Fi chip is binary code of Infineon, with [its own license](../../../src/samples/firmware/zephyr/cyw43439/LICENCE.cypress). It allows to distribute it "solely for use in connection with Cypress integrated circuit products", such as this chip. If you give your firmware to others, add this file. The build copies it to `build/LICENCE.cypress`.
 
 ## Build
 
-Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, with the images that you need:
+Build the [firmware](../../samples/firmware.md) sample, with the images that you need:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0 src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
 ```
 
-`CONFIG_OCRE_MERGE_HEX` puts the images in `build/zephyr/merged.hex`, together with the firmware. The samples do not enable it for this board.
+`CONFIG_OCRE_MERGE_HEX` puts the images in `build/zephyr/merged.hex`, together with the firmware. The samples do not enable it for this board. You can also start without images, and download them with Wi-Fi.
 
 The [mini](../../samples/mini.md) sample does not need it, because its image is in the firmware.
-
-## External RAM
-
-The driver for the external RAM is not in Zephyr 4.5.1, which is the version in `west.yml`. It is in [this pull request](https://github.com/zephyrproject-rtos/zephyr/pull/130558). To use it before it is in a release, add it to your copy of Zephyr, from the directory of the west workspace:
-
-```sh
-curl -L -o psram.diff https://github.com/zephyrproject-rtos/zephyr/pull/130558.diff
-git -C zephyr apply -C1 --exclude='doc/*' "$PWD/psram.diff"
-```
-
-Then build again. Ocre finds the driver, and enables `CONFIG_MEMC` and `CONFIG_SHARED_MULTI_HEAP`. The images and the memory of the containers are then in the external RAM, at the address `0x11000000`.
-
-Without the driver, everything is in the internal RAM, and very little fits:
-
-| Sample | Internal RAM | External RAM |
-|--------|--------------|--------------|
-| `mini` | Works | Works |
-| `demo` | The part with two containers at the same time fails | Works |
-| `firmware` | One container of the size of `blinky.wasm` | Several containers. The limit is the memory for [their stacks](../../ZephyrConfiguration.md#limits), which is always in the internal RAM |
-
-If there is not enough memory, the console shows `allocate memory failed` or `allocate linear memory failed`.
 
 ## Flash
 
 ### With a debug probe
 
-This is the only way to write the images. Connect a probe, such as the [Raspberry Pi Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html), to the debug connector of the board, and install [probe-rs](https://probe.rs).
+This is the only way to write preloaded images. Connect a probe, such as the [Raspberry Pi Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html), to the debug connector of the board, and install [probe-rs](https://probe.rs).
 
 The first time, and when the images change, write everything:
 
@@ -82,7 +73,7 @@ Without `--runner`, `west flash` uses OpenOCD. This needs the version of OpenOCD
 
 ### With USB
 
-This only writes the firmware, so it is useful for the `mini` sample, or to update the firmware later:
+This only writes the firmware. The images can come later, with [Wi-Fi](#wi-fi):
 
 1. Hold the BOOT button while you connect the board to the computer. It appears as a USB disk.
 2. Copy `build/zephyr/zephyr.uf2` to it.
@@ -107,11 +98,74 @@ The name of the device can be different on your computer. With the `firmware` sa
 ocre:~$ ocre run hello-world.wasm
 ```
 
+## Wi-Fi
+
+Look for the networks, and connect to yours. The chip only supports 2.4 GHz:
+
+```
+ocre:~$ wifi scan
+ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
+```
+
+`-k` is the security of the network. `1` is WPA2, and `wifi connect --help` shows the others. The password is visible in the console, and in its history until the next reset.
+
+The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. Then download an image, and run it:
+
+```
+ocre:~$ ocre pull http://192.168.1.2:8000/hello-world.wasm
+ocre:~$ ocre run hello-world.wasm
+```
+
+For this example, start a web server on your computer, in a directory with the image:
+
+```sh
+python3 -m http.server 8000
+```
+
+The channels and the power of the radio depend on the country. The default of Zephyr is Australia. Choose yours in the build, for example with `-DCONFIG_WHD_WIFI_COUNTRY=\"WHD_COUNTRY_GERMANY\"`. The names are in `whd_types.h` of `hal_infineon`.
+
+To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#telnet).
+
+### Save the password
+
+The password is not saved, so connect again after each reset. Zephyr can save it, with these options:
+
+```
+CONFIG_WIFI_CREDENTIALS=y
+CONFIG_SETTINGS=y
+CONFIG_SETTINGS_FILE=y
+CONFIG_SETTINGS_FILE_PATH="/lfs/settings"
+CONFIG_FILE_SYSTEM_INIT_PRIORITY=85
+```
+
+The last one mounts the storage before Zephyr looks for the passwords in it. With the default, they are lost after each reset.
+
+Then add the network once, and connect with a shorter command after a reset:
+
+```
+ocre:~$ wifi cred add -s "NETWORK" -k 1 -p "PASSWORD"
+ocre:~$ wifi cred auto_connect
+```
+
+The password is in the flash without encryption. Everybody with the board can read it. `wifi cred delete` does not remove it from the file, so use `fs rm /lfs/settings` and reset the board. Before you give the board to somebody else, write a complete `merged.hex`, which replaces the whole storage.
+
 ## Test
 
 To check that everything works on your board, run the test of the [command line](../../tests/SystemTests.md#on-a-real-board).
 
+## Your own application
+
+The samples have what this board needs in their directory `boards`. Copy it to your [application](../../CustomZephyrApplication.md):
+
+- The partition for the storage, and `&rng`, in the overlay. The microcontroller has a generator of random numbers, but the board does not enable it.
+- For Wi-Fi, the options in the `.conf` file. Also copy the directory `cyw43439` of the `firmware` sample, and the part of its `CMakeLists.txt` that uses it.
+
+Ocre enables the external RAM on its own.
+
+If your workspace does not use the `west.yml` of Ocre, also add `hal_infineon`, and the project `cyw43-driver` from there. If it is in another directory, set the CMake variable `CYW43_DRIVER_DIR`.
+
+Without `CONFIG_AIROC_WIFI_CUSTOM`, Zephyr uses the firmware of `west blobs fetch hal_infineon`. It is newer, but its [license](https://github.com/zephyrproject-rtos/hal_infineon/blob/eae914ed1ad0b54af28191d13da9b8e98fb5cb2b/zephyr/blobs/license.txt) only allows to distribute it "when installed onto a Cypress hardware product". So you cannot publish a file with your firmware.
+
 ## Limitations
 
-- `CONFIG_TEST_RANDOM_GENERATOR` is enabled, so the random numbers can be predicted. Do not use them for security.
 - Containers with [AOT](../../ZephyrConfiguration.md#aot) images were not tested on this board.

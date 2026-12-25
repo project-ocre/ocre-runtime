@@ -149,10 +149,10 @@ CI cannot do this, so do it if your change depends on the hardware. It works wit
 1. Build the firmware, from the directory of the west workspace:
 
    ```sh
-   ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0
+   ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w
    ```
 
-2. Flash `build/zephyr/merged.hex`, which has the firmware and the image for the containers. How to do this is in the page of the board, for example the [Pico Plus 2](../boards/zephyr/pico_plus2.md).
+2. Flash `build/zephyr/merged.hex`, which has the firmware and the image for the containers. How to do this is in the page of the board, for example the [Pico Plus 2 W](../boards/zephyr/pico_plus2.md).
 
 3. Close all the programs that use the serial port, and run the test:
 
@@ -166,6 +166,8 @@ The tests that need a network or a second terminal are skipped. If the board has
 ocre-runtime/tests/system/cli/build.sh b_u585i_iot02a -DSHIELD=wiznet_w5500 -DCONFIG_SHELL_BACKEND_TELNET=y -DCONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
 ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
 ```
+
+If the board has [Wi-Fi](../boards/zephyr/pico_plus2.md#wi-fi), connect it in its console before you run the test.
 
 ### Add a case
 

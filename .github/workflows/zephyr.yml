@@ -23,7 +23,7 @@ jobs:
     strategy:
       matrix:
         board:
-          - pico_plus2/rp2350b/m33_0
+          - pico_plus2/rp2350b/m33_0/w
           - native_sim/native/64
           - b_u585i_iot02a
     steps:
@@ -126,6 +126,7 @@ jobs:
             build/firmware/zephyr/.config
             build/firmware/flash.bin
             build/firmware/sbom.spdx.json
+            build/firmware/LICENCE.cypress
 
   run-zephyr:
     name: Run

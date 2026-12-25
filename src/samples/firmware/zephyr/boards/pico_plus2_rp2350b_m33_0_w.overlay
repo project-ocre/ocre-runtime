@@ -19,3 +19,8 @@
 		};
 	};
 };
+
+/* Random numbers. The hardware has it, but the board does not enable it. */
+&rng {
+	status = "okay";
+};
