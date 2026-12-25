@@ -151,7 +151,7 @@ class ImageServer:
 def setUpModule():
     global images, server, first, second
     images = {
-        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap")},
+        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap", "sockets")},
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
@@ -1200,7 +1200,6 @@ class Network(TestCase):
         self.assertEqual("0\n", self.ok("ocre wait c"))
 
     @needs("has_network")
-    @needs("can_interrupt_accept")
     def test_end_without_clients(self):
         self.pull("network.wasm")
         for command, status in (("kill", "137\n"), ("stop", "143\n")):
@@ -1211,6 +1210,13 @@ class Network(TestCase):
                 self.ok(f"ocre {command} c")
                 self.assertEqual(status, self.ok("ocre wait c"))
                 self.ok("ocre rm c")
+
+    @needs("has_network")
+    def test_sockets_and_files(self):
+        # The program checks that one is never taken for the other
+        self.pull("sockets.wasm")
+        self.assertEqual(("", "0\n"), self.run_and_wait(
+            "-k networking -k filesystem sockets.wasm"))
 
 
 class SharedMemory(TestCase):

@@ -117,7 +117,7 @@ These tests use the finished programs, or the firmware, in the same way as a use
 
 It downloads the images with `ocre pull`, from a web server in the test. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
-Only the tests for the network and for the shared memory use other programs from this directory, `network.c` and `shared_heap.c`.
+Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 
 The differences between the targets are in `targets.py`. For example, the firmware has no restart policy. If something else is different, a test fails.
 
