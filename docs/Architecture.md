@@ -71,7 +71,7 @@ flowchart LR
 ```
 
 - The images, the volumes and the files of the containers are in a file system in the flash. They are still there after a restart.
-- The containers themselves are only in RAM. After a restart there are none, and the firmware has to create them again.
+- The settings of the containers are there too, so the [firmware](samples/firmware.md#after-a-restart-of-the-device) has the same containers after a restart. They are only written when somebody creates, removes, starts or stops a container, and never when a container exits or starts again by itself, because this would wear out the flash. For your own application, this is an [option](CustomZephyrApplication.md#containers-after-a-restart).
 - If a container has a [restart policy](OcreCli.md#container-create), it starts again by itself. There is no other thread that watches the containers.
 - The [logs](OcreCli.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context. So a container that was started in the console can be stopped with telnet.

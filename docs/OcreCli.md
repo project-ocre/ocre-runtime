@@ -116,7 +116,7 @@ On Linux, the user that runs the container must be allowed to read the source, a
 
 #### Start at boot
 
-This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr and NuttX, there are no containers after a restart of the device.
+This works in the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux, and in the [firmware](samples/firmware.md#after-a-restart-of-the-device) for Zephyr. With `ocred` on [NuttX](programs/nuttx.md), there are no containers after a restart.
 
 The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:
 
@@ -126,7 +126,14 @@ The policy also decides which containers start when the system starts, in the sa
 | `always` | Yes, even if you have stopped it with `ocre container kill` |
 | `unless-stopped` | Yes, unless you have stopped it |
 
-A container that was created but never started does not start at boot. The new output is added to the [logs](#container-logs), so they also show what happened before.
+A container that was created but never started does not start at boot.
+
+What is left of the last time depends on the program:
+
+| Program | A container that does not start | Logs |
+|---------|---------------------------------|------|
+| Linux | `STOPPED`, with its last exit code. It is 137 if it was running | They stay, and the new output is added |
+| Firmware on Zephyr | `CREATED`, as if it had never been started | They are lost, because they are only in RAM |
 
 In the daemon, this is each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. In daemonless, a service of the system has to run [`ocre boot`](programs/daemonless.md#start-at-boot).
 

@@ -9,6 +9,7 @@
 #include <ocre/ocre.h>
 
 #include <zephyr/init.h>
+#include <zephyr/kernel.h>
 
 /* Keep a reference to the single instance of the runtime */
 
@@ -39,3 +40,22 @@ static int ocre_service_init()
 }
 
 SYS_INIT(ocre_service_init, APPLICATION, 0);
+
+#ifdef CONFIG_OCRE_KEEP_CONTAINERS
+int main(void)
+{
+	if (!ocre_global_context) {
+		return 0;
+	}
+
+	/* The shell already works. If a container resets the device each time, the user can remove it now. */
+
+	k_sleep(K_SECONDS(CONFIG_OCRE_START_DELAY));
+
+	if (ocre_context_start_at_boot(ocre_global_context)) {
+		fprintf(stderr, "Failed to start some of the containers\n");
+	}
+
+	return 0;
+}
+#endif
