@@ -8,12 +8,15 @@
 
 Zephyr does not exit when the tests finish. So, stop it when they print the
 result. The exit status is zero only if all the tests passed.
+
+It can also run the tests of another system, with the --command option.
 """
 
 import argparse
 import os
 import pty
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -51,12 +54,14 @@ def main():
     parser.add_argument("build_dir", nargs="?", default="build")
     parser.add_argument("-t", "--timeout", type=float,
                         default=180, help="in seconds (default: %(default)s)")
+    parser.add_argument("-c", "--command", type=shlex.split,
+                        help="run this instead of the west build directory")
     args = parser.parse_args()
 
     # With a terminal, the simulator prints each line immediately
     parent, child = pty.openpty()
     process = subprocess.Popen(
-        ["west", "build", "-d", args.build_dir, "-t", "run"],
+        args.command or ["west", "build", "-d", args.build_dir, "-t", "run"],
         stdin=subprocess.DEVNULL,
         stdout=child,
         stderr=child,

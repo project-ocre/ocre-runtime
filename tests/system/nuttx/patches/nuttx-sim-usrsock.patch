@@ -1,0 +1,41 @@
+Two bugs in the network of the simulator of NuttX. This is only for the tests.
+
+- When a new connection is ready, the simulator removes its socket from the ones that wait to write, and then forgets
+  that it still waits to read from it. So the program never gets anything.
+- At the end of the data, the result is the last error of another function.
+
+diff --git a/arch/sim/src/sim/posix/sim_hostusrsock.c b/arch/sim/src/sim/posix/sim_hostusrsock.c
+index f4d6ee6c..7519bfc5 100644
+--- a/arch/sim/src/sim/posix/sim_hostusrsock.c
++++ b/arch/sim/src/sim/posix/sim_hostusrsock.c
+@@ -66,16 +66,12 @@ static void host_usrsock_clear_fd(int fd, fd_set *fds)
+ 
+       if (fd == g_active_maxfd)
+         {
+-          while (fd--)
++          /* It can still be in the other set */
++
++          while (fd >= 0 && !FD_ISSET(fd, &g_active_read_fds) &&
++                 !FD_ISSET(fd, &g_active_write_fds))
+             {
+-              if (FD_ISSET(fd, &g_active_read_fds))
+-                {
+-                  break;
+-                }
+-              else if (FD_ISSET(fd, &g_active_write_fds))
+-                {
+-                  break;
+-                }
++              fd--;
+             }
+ 
+           g_active_maxfd = fd;
+@@ -557,7 +553,7 @@ ssize_t host_usrsock_recvfrom(int sockfd, void *buf, size_t len, int flags,
+           usrsock_event_callback(sockfd, NUTTX_USRSOCK_EVENT_REMOTE_CLOSED);
+         }
+ 
+-      return -errno;
++      return ret < 0 ? -errno : 0;
+     }
+ 
+   if (src_addr && addrlen)
