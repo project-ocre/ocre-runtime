@@ -57,7 +57,8 @@ The programs for Linux:
 - [Zephyr application](CustomZephyrApplication.md)
 - [Custom runtime engine](CustomRuntime.md): how to run something that is not WebAssembly
 - [Configuration for Zephyr](ZephyrConfiguration.md): the options, the memory, and what to do if something fails
-- [Design](Design.md): the components of Ocre, and the life cycle of a container
+- [Architecture](Architecture.md): how the parts work together, on a microcontroller and on Linux
+- [Design](Design.md): the inside of the Ocre Library, and the life of a container in it
 - [State information](StateInformation.md): the files that Ocre keeps, and where
 
 ## I want to use my own board
