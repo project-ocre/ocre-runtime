@@ -103,7 +103,7 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 |----------|--------------|
 | `open()` with `O_CREAT` | The file exists already, so this has no effect. With `O_EXCL`, it fails with `EEXIST` |
 | `open()` with `O_DIRECTORY`, or of something below the file | Fails with `ENOTDIR` |
-| `open()` of too many files | Fails with `EMFILE`. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr. Files and directories of `bind` that the host serves do not count |
+| `open()` or `accept()` with too many files | Fails with `EMFILE`, and the driver does not notice it. So a client that waits for `accept()` is not lost. A thread that waits in one of them already counts. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr. Files and directories of `bind` that the host serves do not count |
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
 | `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
