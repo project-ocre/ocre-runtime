@@ -31,6 +31,9 @@ PACKAGE_TAGS = {
     "PackageSupplier": "supplier",
 }
 
+# The files with the firmware and the images. Each board has at most one of them.
+MERGED = ("merged.hex", "merged.bin")
+
 File = collections.namedtuple("File", "module name license")
 
 
@@ -138,8 +141,8 @@ class ZephyrSbom(Sbom):
             files[path] = files.get(path) or license
         for path in self._find_headers(files, compiled.values()):
             files.setdefault(path, None)
-        # The images are only in this file, together with the firmware
-        if (self.build / "zephyr/merged.hex").exists():
+        # The images are only in these files, together with the firmware
+        if any((self.build / "zephyr" / name).exists() for name in MERGED):
             files.update((path, None) for path in self.build.glob(
                 "modules/*/ocre-core/var/lib/ocre/images/*"))
         self.add_program(self.build / "zephyr/zephyr.elf", files,
@@ -183,7 +186,7 @@ def main():
     parser.add_argument("--name",
                         help="name of the firmware. The default is ocre-firmware- and the board")
     parser.add_argument("--package", type=pathlib.Path,
-                        help="the file with the firmware, to add its checksum. The default is zephyr.uf2 or merged.hex")
+                        help="the file with the firmware, to add its checksum. The default is zephyr.uf2, merged.hex or merged.bin")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
 
@@ -192,7 +195,7 @@ def main():
                           args.build.resolve(), args.licenses)
         sbom.add_firmware()
         files = [args.package] if args.package else [
-            path for path in (sbom.build / "zephyr/zephyr.uf2", sbom.build / "zephyr/merged.hex") if path.exists()]
+            path for path in (sbom.build / "zephyr" / name for name in ("zephyr.uf2", *MERGED)) if path.exists()]
         name = args.name or f"ocre-firmware-{sbom.board}"
         write(sbom.create(name, files[0] if files else None), args.output)
     except (SbomError, LicenseError, OSError) as error:

@@ -25,7 +25,7 @@ These are not in the list:
 
 - The shared libraries, such as libcurl, are named, but without a version. It is the one of your system.
 - Headers of the compiler, the C library and the shared libraries.
-- The containers, which are not a part of Ocre. If you add images to the firmware for the `b_u585i_iot02a`, their files are there, but not what is in them.
+- The containers, which are not a part of Ocre. If you add images to the firmware for the `b_u585i_iot02a` or the `esp32s3_devkitc`, their files are there, but not what is in them.
 
 ## Create it for Linux
 
