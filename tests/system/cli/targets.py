@@ -55,6 +55,10 @@ class Target:
     #: It can download images. Otherwise, cli.wasm is already there.
     has_network = True
 
+    #: "ocre pull" can use a proxy. The test sets its URL before start().
+    has_proxy = True
+    proxy = None
+
     #: A container can be ended while it waits for a client in accept()
     can_interrupt_accept = True
 
@@ -123,6 +127,8 @@ class Linux(Target):
         self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
         self.workdir = os.path.join(self.directory, "work")
         os.mkdir(self.workdir)
+        # Everything that starts from now on has this, also the daemon. So it does not matter who downloads the images.
+        os.environ.update(http_proxy=self.proxy, no_proxy=self.server)
 
     def stop(self):
         shutil.rmtree(self.directory)
@@ -308,6 +314,7 @@ class Zephyr(Target):
     has_detached_removal = False
     log_size = 4096
     has_redirection = False
+    has_proxy = False
     # The runtime engine does not support this yet on Zephyr
     can_interrupt_accept = False
     has_persistent_terminals = True

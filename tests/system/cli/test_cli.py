@@ -70,6 +70,10 @@ LOOP = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
         + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\x09\1\7\0\3\x40\x0c\0\x0b\x0b")
 
 
+# A proxy gets the complete URL, and not only the path
+URL_FOR_PROXY = "http://ocre.invalid/cli.wasm"
+
+
 class ImageServer:
     def __init__(self, images):
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -150,8 +154,10 @@ def setUpModule():
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "data.wasm": bytes(range(256)) * 400,
+        URL_FOR_PROXY: read_app("cli"),
     }
     server = ImageServer(images)
+    target.proxy = f"http://{target.server}:{server.port}"
     target.start()
     first = target.open_terminal()
     second = target.open_terminal() if target.has_two_terminals else None
@@ -447,6 +453,14 @@ class Images(TestCase):
         self.ok(f"ocre pull {server.url('steady.wasm')}", timeout=60)
         self.assertImage("steady.wasm", images["cli.wasm"])
         self.ok("ocre image rm steady.wasm")
+
+    @needs("has_proxy")
+    def test_pull_with_proxy(self):
+        # This server does not exist, so only the proxy can answer. All the other downloads do not use it, because of
+        # "no_proxy".
+        self.ok(f"ocre pull {URL_FOR_PROXY} proxy.wasm")
+        self.assertImage("proxy.wasm", images["cli.wasm"])
+        self.ok("ocre image rm proxy.wasm")
 
     @needs("has_network")
     def test_pull_fails(self):
