@@ -20,15 +20,13 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "filesystem.wasm"
 )
 
-if (SANITIZER)
-    string(APPEND CMAKE_C_FLAGS
-        " -fsanitize=address"
-    )
-endif()
+include(../../sanitizer.cmake)
 
 project(OcreSystemTestPosixDaemonless LANGUAGES C)
 
 add_subdirectory(../../.. ocre)
+
+ocre_sanitizer_ignore(vmlib)
 
 add_library(Unity STATIC
     ../../Unity/src/unity.c

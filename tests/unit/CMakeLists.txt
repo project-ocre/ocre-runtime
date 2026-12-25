@@ -7,14 +7,9 @@ cmake_minimum_required(VERSION 3.20.0)
 
 set(CMAKE_C_COMPILER /usr/bin/clang)
 
-# Only disabled by the coverage reports
-option(SANITIZER "Build the tests with the address and undefined behavior sanitizers" ON)
-
-if (SANITIZER)
-    string(APPEND CMAKE_C_FLAGS
-        " -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-    )
-endif()
+# It is only disabled by the coverage reports
+set(SANITIZER ON CACHE STRING "Sanitizer for the tests: OFF, ON or thread")
+include(../sanitizer.cmake)
 
 project(OcreUnitTests LANGUAGES C)
 

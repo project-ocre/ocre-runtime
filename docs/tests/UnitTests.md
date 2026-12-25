@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-Currently, these only run on Linux. They are always built with the address and undefined behavior sanitizers.
+Currently, these only run on Linux. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread`.
 
 To test Ocre as a whole, check the [System Tests](SystemTests.md).
 

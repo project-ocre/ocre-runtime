@@ -53,6 +53,14 @@ jobs:
       - name: Run (system tests)
         run: make -C build-system run-systests
 
+      - name: Look for data races
+        run: |
+          cmake -DSANITIZER=thread -S tests/unit -B build-unit-thread
+          make -C build-unit-thread -j "$(nproc)" run-unittests
+          cmake -DSANITIZER=thread -S tests/system/posix -B build-system-thread
+          make -C build-system-thread -j "$(nproc)"
+          make -C build-system-thread run-systests
+
       - name: Leak checks
         run: |
           cmake -S tests/leaks -B build-leaks

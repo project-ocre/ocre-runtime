@@ -7,9 +7,8 @@ cmake_minimum_required(VERSION 3.20.0)
 
 set(CMAKE_C_COMPILER /usr/bin/clang)
 
-string(APPEND CMAKE_C_FLAGS
-    " -fsanitize=address"
-)
+# This also applies to the system tests below
+set(SANITIZER ON CACHE STRING "Sanitizer for the tests: OFF, ON or thread")
 
 project(OcreLeaksCheckPosix LANGUAGES C)
 
