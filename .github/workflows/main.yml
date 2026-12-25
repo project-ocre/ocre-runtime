@@ -106,6 +106,15 @@ jobs:
     with:
       devcontainer-tag: ${{ needs.zephyr-devcontainer.outputs.devcontainer-tag }}
 
+  nuttx:
+    name: NuttX
+    needs:
+      - nuttx-devcontainer
+    uses: ./.github/workflows/nuttx.yml
+    secrets: inherit
+    with:
+      devcontainer-tag: ${{ needs.nuttx-devcontainer.outputs.devcontainer-tag }}
+
   nuttx-systests:
     name: NuttX System Tests
     needs:
