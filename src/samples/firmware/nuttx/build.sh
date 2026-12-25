@@ -1,0 +1,211 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Build the firmware sample for NuttX. Check docs/samples/firmware.md.
+#
+# Usage: build.sh [OPTION...] BOARD [BUILD_DIR]
+#
+# BOARD is the name of a file in the boards directory. With -c, it can be any other board of NuttX.
+#
+#   -i IMAGE  Put an image in the firmware: the name of one of ocre-sdk, such as hello-world, or the path of a file
+#   -c FILE   Add options of NuttX. If one is there more than once, the last one is used
+#   -a DIR    Add the applications of a directory, which is like the one of the NuttX applications
+#
+# The options can be used several times. The result is in the directory "firmware" of BUILD_DIR.
+#
+# The first time, it downloads NuttX. After that, only what changed is built again.
+
+set -e
+
+# They have to match, because they are developed together
+NUTTX_COMMIT=9ce0720bab6a1258be2e5eaa812bab4df0294776
+NUTTX_APPS_COMMIT=957fe41842e4178a7392f0ae54372069386f9661
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../../.." && pwd)"
+JOBS="${JOBS:-$(nproc)}"
+
+usage() {
+    echo "Usage: $0 [-i IMAGE]... [-c FILE]... [-a DIR]... BOARD [BUILD_DIR]"
+    echo "These boards are supported:"
+    echo "  esp32s3-devkit pimoroni-pico-plus-2-w qemu-armv7a sim"
+    exit 2
+}
+
+# The options are read again below, when the build directory is there
+
+HAS_CONFIG=
+while getopts "i:c:a:" OPTION; do
+    case "$OPTION" in
+        c) HAS_CONFIG=1 ;;
+        i | a) ;;
+        *) usage ;;
+    esac
+done
+
+FIRST=$((OPTIND - 1))
+case $(($# - FIRST)) in
+    1 | 2) ;;
+    *) usage ;;
+esac
+BOARD="$(shift "$FIRST" && echo "$1")"
+BUILD_DIR="$(shift "$FIRST" && echo "${2:-build}")"
+[ -f "$HERE/boards/$BOARD.conf" ] || [ -n "$HAS_CONFIG" ] || usage
+
+# Without the submodules, the application downloads this version
+
+if WAMR="$(git -C "$ROOT" rev-parse -q --verify :wasm-micro-runtime 2>/dev/null)"; then
+    if ! grep -q "\"$WAMR\"" "$ROOT/nuttx/ocre/Kconfig"; then
+        echo "Set SYSTEM_OCRE_WAMR_VERSION to $WAMR in $ROOT/nuttx/ocre/Kconfig"
+        exit 1
+    fi
+fi
+
+mkdir -p "$BUILD_DIR"
+BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
+
+fetch() {
+    if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
+        git init -q "$1"
+        # Some submodules have a relative address
+        git -C "$1" config remote.origin.url "$2"
+        git -C "$1" fetch -q --depth 1 "$2" "$3"
+        git -C "$1" checkout -q -f FETCH_HEAD
+    fi
+}
+
+# NuttX writes the objects next to the sources, so use a tree of symbolic links to them
+
+link_tree() {
+    mkdir -p "$2"
+    cp -rsf "$1/." "$2/"
+    # The files that do not exist anymore
+    find -L "$2" -type l -exec rm {} +
+}
+
+# What only some boards need, such as files that are not in NuttX. They can replace these functions.
+
+add_options() { :; }
+prepare_sources() { :; }
+finish() { :; }
+# shellcheck disable=SC1090
+[ ! -f "$HERE/boards/$BOARD.sh" ] || . "$HERE/boards/$BOARD.sh"
+
+# NuttX, with the corrections that are not there yet
+
+fetch "$BUILD_DIR/nuttx" https://github.com/apache/nuttx "$NUTTX_COMMIT"
+fetch "$BUILD_DIR/apps" https://github.com/apache/nuttx-apps "$NUTTX_APPS_COMMIT"
+
+for REPOSITORY in nuttx apps; do
+    git -C "$BUILD_DIR/$REPOSITORY" rev-parse HEAD > "$BUILD_DIR/patched.new"
+    cat "$ROOT/nuttx/patches/$REPOSITORY"-*.patch >> "$BUILD_DIR/patched.new"
+    if ! cmp -s "$BUILD_DIR/patched.new" "$BUILD_DIR/$REPOSITORY.patched"; then
+        git -C "$BUILD_DIR/$REPOSITORY" checkout -q -f .
+        git -C "$BUILD_DIR/$REPOSITORY" apply "$ROOT/nuttx/patches/$REPOSITORY"-*.patch
+        mv "$BUILD_DIR/patched.new" "$BUILD_DIR/$REPOSITORY.patched"
+    fi
+done
+
+# The applications
+
+OCRE="$BUILD_DIR/apps/system/ocre"
+FIRMWARE="$BUILD_DIR/apps/examples/ocre_firmware"
+
+link_tree "$ROOT/nuttx/ocre" "$OCRE"
+link_tree "$HERE/app" "$FIRMWARE"
+mkdir -p "$OCRE/ocre"
+if [ ! -e "$OCRE/ocre/.git" ]; then
+    # The application only downloads the sources without this. It is also for the commit in "ocre version".
+    ln -s "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null || echo "$ROOT")" "$OCRE/ocre/.git"
+fi
+for DIR in src tests wasm-micro-runtime; do
+    link_tree "$ROOT/$DIR" "$OCRE/ocre/$DIR"
+done
+
+# The options
+
+CONFIG="$BUILD_DIR/extra.conf"
+IMAGES="$BUILD_DIR/images.c"
+
+cat "$HERE/prj.conf" > "$CONFIG"
+[ ! -f "$HERE/boards/$BOARD.conf" ] || cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
+
+COUNT=0
+NAMES=
+echo '#include "preload.h"' > "$IMAGES"
+
+OPTIND=1
+while getopts "i:c:a:" OPTION; do
+    case "$OPTION" in
+        i)
+            FILE="$OPTARG"
+            if [ ! -f "$FILE" ]; then
+                FILE="$BUILD_DIR/images/dist/$OPTARG.wasm"
+                [ -d "$BUILD_DIR/images" ] || cmake -S "$ROOT/ocre-sdk" -B "$BUILD_DIR/images" \
+                    -DWAMR_ROOT="$ROOT/wasm-micro-runtime" > "$BUILD_DIR/images.log"
+                cmake --build "$BUILD_DIR/images" --target "$OPTARG" -- -j "$JOBS" >> "$BUILD_DIR/images.log"
+            fi
+            {
+                echo "static const unsigned char image${COUNT}[] = {"
+                xxd -i < "$FILE"
+                echo "};"
+            } >> "$IMAGES"
+            NAMES="$NAMES	{\"$(basename "$FILE")\", image$COUNT, sizeof(image$COUNT)},
+"
+            COUNT=$((COUNT + 1))
+            ;;
+        c) cat "$OPTARG" >> "$CONFIG" ;;
+        a)
+            for DIR in "$OPTARG"/*/*; do
+                link_tree "$(cd "$DIR" && pwd)" "$BUILD_DIR/apps/${DIR#"$OPTARG"/}"
+            done
+            ;;
+        *) ;;
+    esac
+done
+
+printf 'const struct ocre_firmware_image ocre_firmware_images[] = {\n%s\t{0}};\n' "$NAMES" >> "$IMAGES"
+cmp -s "$IMAGES" "$FIRMWARE/images.c" || cp "$IMAGES" "$FIRMWARE/images.c"
+
+add_options
+
+# Configuration. If neither it nor the options that exist have changed, do not touch it, because NuttX would build
+# everything again.
+
+cd "$BUILD_DIR"
+cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig apps/testing/*/Kconfig > configured.new
+
+if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
+    rm -f configured
+    [ ! -f nuttx/.config ] || make -C nuttx distclean > configure.log
+
+    # Only the last value of each option
+    awk '/^CONFIG_|^# CONFIG_.* is not set/ { match($0, /CONFIG_[A-Za-z0-9_]*/)
+        value[substr($0, RSTART, RLENGTH)] = $0 } END { for (name in value) print value[name] }' extra.conf > expected.conf
+
+    # A board has several configurations in NuttX. A line of its file tells which one is the base.
+    BASE="$(sed -n 's/^# NuttX configuration: //p' extra.conf)"
+    (cd nuttx && ./tools/configure.sh -l "$BOARD:${BASE:-nsh}" && cat ../expected.conf >> .config &&
+        make olddefconfig) >> configure.log 2>&1 || { cat configure.log; exit 1; }
+
+    while IFS= read -r LINE; do
+        NAME="$(echo "$LINE" | grep -o 'CONFIG_[A-Za-z0-9_]*')"
+        if ! grep -qxF "$LINE" nuttx/.config && { [ "${LINE#\#}" = "$LINE" ] || grep -q "^$NAME=" nuttx/.config; }; then
+            echo "NuttX did not accept: $LINE"
+            exit 1
+        fi
+    done < expected.conf
+    mv configured.new configured
+fi
+
+prepare_sources
+make -C nuttx -j "$JOBS" V=0
+
+rm -rf firmware
+mkdir firmware
+cp nuttx/nuttx nuttx/.config firmware/
+finish
+echo "The firmware is in $BUILD_DIR/firmware"

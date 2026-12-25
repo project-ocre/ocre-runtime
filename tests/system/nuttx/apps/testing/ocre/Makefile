@@ -5,25 +5,31 @@
 
 include $(APPDIR)/Make.defs
 
-# build.sh sets OCRE_TEST_SOURCE, and creates images.c. The suite is not in Kconfig, because NuttX builds everything
-# again if its configuration changes.
-
-# The others are for the end-to-end tests
-
-PROGNAME = ocre_test yes seq head tail
 PRIORITY = SCHED_PRIORITY_DEFAULT
-STACKSIZE = $(CONFIG_INIT_STACKSIZE) $(CONFIG_DEFAULT_TASK_STACKSIZE)
-MODULE = $(CONFIG_OCRE_TESTS)
+MODULE = y
+
+ifeq ($(CONFIG_OCRE_TEST_COMMANDS),y)
+PROGNAME = yes seq head tail
+STACKSIZE = $(CONFIG_DEFAULT_TASK_STACKSIZE)
+MAINSRC = tools/yes.c tools/seq.c tools/head.c tools/tail.c
+endif
+
+# build.sh sets OCRE_TEST_SOURCE. The suite is not in Kconfig, because NuttX builds everything again if its
+# configuration changes.
+
+ifeq ($(CONFIG_OCRE_TESTS),y)
+PROGNAME = ocre_test
+STACKSIZE = $(CONFIG_INIT_STACKSIZE)
+MAINSRC = main.c
+CSRCS = suite.c unity.c http_server.c
 
 OCRE = ../../system/ocre/ocre
-
-MAINSRC = main.c tools/yes.c tools/seq.c tools/head.c tools/tail.c
-CSRCS = suite.c images.c unity.c http_server.c
 
 VPATH += $(OCRE)/tests/Unity/src $(OCRE)/tests/unit/common
 
 CFLAGS += $(foreach dir,platform/nuttx platform,${INCDIR_PREFIX}$(OCRE)/src/$(dir)/include)
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/Unity/src
+CFLAGS += ${INCDIR_PREFIX}../../examples/ocre_firmware
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/unit/common
 
 # Do not lose the results of the previous tests if one of them crashes or hangs
@@ -31,5 +37,6 @@ CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/uni
 CFLAGS += -DUNITY_USE_FLUSH_STDOUT
 
 CFLAGS += -DOCRE_TEST_SOURCE='"$(OCRE_TEST_SOURCE)"'
+endif
 
 include $(APPDIR)/Application.mk

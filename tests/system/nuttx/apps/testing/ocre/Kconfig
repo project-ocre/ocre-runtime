@@ -6,7 +6,14 @@
 config OCRE_TESTS
 	bool "System tests of Ocre"
 	default n
-	depends on SYSTEM_OCRE
+	depends on OCRE_FIRMWARE
 	---help---
 		Run the system tests instead of a shell. CONFIG_INIT_ENTRYPOINT must be
 		"ocre_test_main".
+
+config OCRE_TEST_COMMANDS
+	bool "Commands for the end-to-end tests of Ocre"
+	default n
+	---help---
+		Small versions of yes, seq, head and tail, which the shell of NuttX does
+		not have.
