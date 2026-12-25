@@ -1,0 +1,42 @@
+.\" @copyright Copyright (c) contributors to Project Ocre,
+.\" which has been established as Project Ocre a Series of LF Projects, LLC
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OCRE 1 "" "Ocre @OCRE_VERSION@" "User Commands"
+.SH NAME
+ocre \- run WebAssembly containers, with the Ocre daemon
+.SH SYNOPSIS
+.B ocre
+.RB [ \-H
+.IR SOCKET_PATH ]
+.RB [ \-v ]
+.I COMMAND
+.RI [ ARG ...]
+.SH DESCRIPTION
+.B ocre
+controls the containers of the
+.BR ocred (8)
+daemon. Only root can connect to the one that is a service of the system.
+.SH OPTIONS
+.TP
+.BI \-H " SOCKET_PATH"
+Control socket of the daemon. It must be the first option. The default is
+.IR /run/ocre/ocre.sock .
+.TP
+.B \-v
+Show more messages.
+@OCRE_MAN_COMMANDS@.SH ENVIRONMENT
+.TP
+.B OCRE_SOCKET
+Control socket of the daemon, if there is no
+.BR \-H .
+.TP
+.BR http_proxy ", " https_proxy ", " no_proxy
+Proxy for
+.BR pull .
+.SH SEE ALSO
+.BR ocred (8)
+.PP
+The complete documentation is in
+.UR https://github.com/project\-ocre/ocre\-runtime/tree/main/docs
+.UE .

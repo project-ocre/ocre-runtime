@@ -1,0 +1,74 @@
+.\" @copyright Copyright (c) contributors to Project Ocre,
+.\" which has been established as Project Ocre a Series of LF Projects, LLC
+.\"
+.\" SPDX-License-Identifier: Apache-2.0
+.TH OCRED 8 "" "Ocre @OCRE_VERSION@" "System Administration"
+.SH NAME
+ocred \- the Ocre daemon
+.SH SYNOPSIS
+.B ocred
+.RB [ \-v ]
+.RB [ \-w
+.IR WORKDIR ]
+.RB [ \-H
+.IR SOCKET_PATH ]
+.RB [ \-P
+.IR PID_FILE ]
+.RB [ \-l
+.IR LOG_FILE ]
+.SH DESCRIPTION
+.B ocred
+runs WebAssembly containers. Use
+.BR ocre (1)
+to control them.
+.PP
+When it starts, it also starts the containers with the restart policy
+.BR always ,
+and the ones with
+.B unless\-stopped
+that the user has not stopped. When it is stopped, it stops all the containers. If it crashes, they keep running, and
+the next daemon controls them.
+.PP
+Normally, it is the service
+.IR ocred.service .
+Whoever can connect to the control socket has the permissions of the daemon, so only its own user and root can do it.
+.SH OPTIONS
+.TP
+.B \-v
+Show more messages.
+.TP
+.BI \-w " WORKDIR"
+Working directory, with the images, the containers and the volumes.
+.TP
+.BI \-H " SOCKET_PATH"
+Control socket.
+.TP
+.BI \-P " PID_FILE"
+File with the process ID of the daemon.
+.TP
+.BI \-l " LOG_FILE"
+Append the messages to this file, and not to the standard error. After a
+.BR SIGHUP ,
+it is opened again.
+.TP
+.B \-h
+Show the options.
+.SH FILES
+These are the default ones:
+.TP
+.I /var/lib/ocre
+Working directory.
+.TP
+.I /run/ocre/ocre.sock
+Control socket.
+.TP
+.I /run/ocre/ocred.pid
+PID file.
+.SH SEE ALSO
+.BR ocre (1),
+.BR systemctl (1),
+.BR journalctl (1)
+.PP
+The complete documentation is in
+.UR https://github.com/project\-ocre/ocre\-runtime/tree/main/docs
+.UE .

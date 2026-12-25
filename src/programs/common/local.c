@@ -61,6 +61,13 @@ struct local *ocre_local_open(const char *workdir, bool shared)
 
 	local->lock = -1;
 
+	/* The most common problem is that it belongs to another user, so tell this clearly */
+
+	if (access(workdir, R_OK | W_OK | X_OK) && errno != ENOENT) {
+		fprintf(stderr, "Failed to use working directory '%s': %s\n", workdir, strerror(errno));
+		goto error;
+	}
+
 	if (ocre_populate_context_workdir(workdir)) {
 		goto error;
 	}

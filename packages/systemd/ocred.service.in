@@ -1,0 +1,30 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Ocre daemon
+Documentation=man:ocred(8)
+# It starts the containers, and they can use the network. Do not wait until there is one: they start again if they fail.
+After=network.target
+
+[Service]
+Type=exec
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ocred
+Restart=on-failure
+
+# If the daemon crashes, the containers keep running, and the next daemon controls them. If it is stopped, it stops them.
+KillMode=process
+
+# A container that uses too much memory should not stop the others
+OOMPolicy=continue
+
+# Only root can use the control socket, and see the files of the containers
+RuntimeDirectory=ocre
+RuntimeDirectoryMode=0700
+StateDirectory=ocre
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

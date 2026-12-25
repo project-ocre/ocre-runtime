@@ -1,0 +1,30 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Ocre containers
+Documentation=man:ocre(1)
+# The containers can use the network. Do not wait until there is one: they start again if they fail.
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+# If one container fails to start, the others should keep running
+ExecStart=-@CMAKE_INSTALL_FULL_BINDIR@/ocre boot
+
+# Also the containers that were started later, which are not in the control group of this service
+ExecStop=@CMAKE_INSTALL_FULL_BINDIR@/ocre shutdown
+
+# A container that uses too much memory should not stop the others
+OOMPolicy=continue
+
+# Only root can see the files of the containers
+StateDirectory=ocre
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

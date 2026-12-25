@@ -10,7 +10,10 @@
 
 #include <unistd.h>
 
-#define CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY	"src/ocre/var/lib/ocre"
+/* In the build directory. The packages of the distributions set another one. */
+#ifndef CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY
+#define CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY "src/ocre/var/lib/ocre"
+#endif
 
 #define CONFIG_OCRE_WAMR_INTERPRETER		1
 #define CONFIG_OCRE_WAMR_AOT			1

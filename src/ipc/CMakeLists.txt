@@ -23,3 +23,8 @@ target_include_directories(OcreIpc
     PUBLIC
     include
 )
+
+# For the packages of the distributions
+if (OCRE_SYSTEM_PATHS)
+    target_compile_definitions(OcreIpc PUBLIC OCRE_IPC_DEFAULT_SOCKET_PATH="/run/ocre/ocre.sock")
+endif()
