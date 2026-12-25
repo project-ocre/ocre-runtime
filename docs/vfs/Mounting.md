@@ -81,7 +81,7 @@ In the Zephyr shell, a command can only have `CONFIG_SHELL_CMD_BUFF_SIZE` charac
 
 - If a path is inside of another one, the longest one is used. For example, with `/data=bind,src=/srv` and `/data/null=null`, the driver `null` serves `/data/null`, and `bind` serves everything else in `/data`.
 - The same path cannot be used twice, also not by a virtual file and a mount. The container is not created.
-- The same file of the host or server can be used in more than one path, and in more than one container. The page of each driver says what this means.
+- The same file of the host, server or pin can be used in more than one path, and in more than one container. The page of each driver says what this means.
 
 ## What hides what
 
@@ -169,5 +169,5 @@ Each time that the container starts, its files are open for the first time. For 
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
 - Who can create containers can use all the drivers. With `bind`, this is every file that the user of Ocre can use, as with `-v`.
-- Ocre does not check if two containers use the same thing.
+- Ocre does not check if two containers use the same thing, for example the same pin.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. If the container can write there, it can make a symbolic link that leads to the file below. Mount another directory instead.

@@ -361,7 +361,7 @@ The programs and commands in `docs/vfs` are tests. `tests/system/docs/examples.p
 |----------|-----------|
 | Commands with `ocre run`, and their output | The class `Documentation` of the [end-to-end tests](#end-to-end-tests) |
 | Applications that use the Ocre Library | `test_docs`, on Linux |
-| The driver of [Writing a driver](../vfs/WritingDrivers.md) | `vfs.c`, on Linux and Zephyr |
+| The driver of [Writing a driver](../vfs/WritingDrivers.md), and the program for the button | `vfs.c`, on Linux and Zephyr |
 
 They need the WASI SDK. To run only the commands:
 

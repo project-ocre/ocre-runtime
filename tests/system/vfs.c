@@ -26,7 +26,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifndef __ZEPHYR__
+#ifdef __ZEPHYR__
+#include <zephyr/drivers/gpio/gpio_emul.h>
+#else
 #include <termios.h>
 #endif
 
@@ -45,6 +47,14 @@
 #include "temperature.h"
 
 /* The containers are in the directory apps */
+
+#ifdef CONFIG_GPIO_EMUL
+#define GPIO_NODELABEL gpio0
+#define GPIO_PORT      "gpio0"
+#else
+#define GPIO_NODELABEL gpio_led0
+#define GPIO_PORT      "gpio_led0"
+#endif
 
 static struct ocre_context *context;
 static int input[2];
@@ -542,6 +552,22 @@ void test_invalid_devices(void)
 		"/dev/x=bind,src=/tmp,ro=1",
 		"/dev/a:b=bind,src=/tmp",
 		"/=bind,src=/dev/null",
+#ifdef __ZEPHYR__
+		"/dev/x=gpio",
+		"/dev/x=gpio,port=" GPIO_PORT,
+		"/dev/x=gpio,pin=0",
+		"/dev/x=gpio,port=missing,pin=0",
+		/* Another type of device */
+		"/dev/x=gpio,port=uart0,pin=0",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=32",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out=1",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,pull=left",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,edge=sharp",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out,edge=both",
+#else
+		/* These need Zephyr */
+		"/dev/x=gpio,port=gpio0,pin=0",
+#endif
 	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
@@ -1611,7 +1637,114 @@ void test_threads(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
-#ifndef __ZEPHYR__
+#ifdef __ZEPHYR__
+
+#define GPIO_DEVICE DEVICE_DT_GET(DT_NODELABEL(GPIO_NODELABEL))
+
+#ifdef CONFIG_GPIO_EMUL
+void test_gpio_output(void)
+{
+	run(LIST("gpio_output"), NULL, NULL,
+	    LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", "/dev/led-low=gpio,port=" GPIO_PORT ",pin=1,out,low"));
+
+	TEST_ASSERT_EQUAL_INT(1, gpio_emul_output_get(GPIO_DEVICE, 0));
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_output_get(GPIO_DEVICE, 1));
+}
+
+void test_gpio_input(void)
+{
+	const struct ocre_container_args args = {
+		.argv = LIST("gpio_input"),
+		.devices = LIST("/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=both",
+				"/dev/level=gpio,port=" GPIO_PORT ",pin=3"),
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	for (int level = 1; level >= 0; level--) {
+		wait_until_ready();
+		usleep(50000);
+		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, level));
+		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, level));
+	}
+
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	/* Nobody uses the interrupt anymore */
+
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 1));
+}
+
+void test_gpio_more(void)
+{
+	const struct ocre_container_args args = {
+		.argv = LIST("gpio_more"),
+		.devices =
+			LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", "/dev/level=gpio,port=" GPIO_PORT ",pin=3",
+			     "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=falling"),
+	};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	for (int level = 1; level >= 0; level--) {
+		wait_until_ready();
+		usleep(50000);
+		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, level));
+	}
+
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* The program of docs/vfs/drivers/gpio.md. The button connects the pin to the ground. */
+void test_documentation_button(void)
+{
+	static const char *const expected[] = {"pressed 1\n", "pressed 2\n", "pressed 3\n"};
+	const struct ocre_container_args args = {
+		.devices = LIST("/dev/button=gpio,port=" GPIO_PORT ",pin=4,low,pull=up,edge=rising"),
+	};
+	struct ocre_container *container = create("button.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, 1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	usleep(200000);
+
+	for (int i = 0; i < 3; i++) {
+		/* It bounces for a few milliseconds, but this is only one press. In the simulator, usleep() would need
+		 * at least 10 ms each time.
+		 */
+
+		for (int level = 0; level < 5; level++) {
+			TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, level % 2));
+			k_busy_wait(1000);
+		}
+
+		expect_output(expected[i]);
+		usleep(50000);
+		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, 1));
+		usleep(50000);
+	}
+
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_end_waiting_for_button(void)
+{
+	end_waiting("read-button", "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=rising");
+}
+#endif
+
+#else
 
 /* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
 void test_races(void)
@@ -1806,7 +1939,15 @@ int main(void)
 	RUN_TEST(test_usual_files);
 	RUN_TEST(test_hostile);
 	RUN_TEST(test_hostile_with_filesystem);
-#ifndef __ZEPHYR__
+#ifdef __ZEPHYR__
+#ifdef CONFIG_GPIO_EMUL
+	RUN_TEST(test_gpio_output);
+	RUN_TEST(test_gpio_input);
+	RUN_TEST(test_gpio_more);
+	RUN_TEST(test_end_waiting_for_button);
+	RUN_TEST(test_documentation_button);
+#endif
+#else
 	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
 
 	RUN_TEST(test_threads);

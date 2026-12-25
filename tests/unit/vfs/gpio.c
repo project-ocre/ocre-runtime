@@ -1,0 +1,304 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The driver gpio, with the functions of Zephyr in zephyr/fake_gpio.c */
+
+#include <errno.h>
+#include <string.h>
+
+#include <unity.h>
+
+#include "fail_alloc.h"
+#include "fake_gpio.h"
+#include "mounted.h"
+#include "worker.h"
+
+#include "../../../src/vfs/drivers.h"
+
+#define PIN "gpio,port=port0,pin=1"
+
+void setUp(void)
+{
+	memset(&fake_gpio, 0, sizeof(fake_gpio));
+}
+
+void tearDown(void)
+{
+	fail_alloc_stop();
+	mounted_destroy();
+
+	/* Nobody uses the interrupt anymore */
+
+	TEST_ASSERT_NULL(fake_gpio.callback);
+	TEST_ASSERT_NULL(fake_gpio.submitted);
+}
+
+static void test_options(void)
+{
+	static const char *const invalid[] = {
+		"gpio",
+		"gpio,port=port0",
+		"gpio,pin=1",
+		"gpio,port=missing,pin=1",
+		"gpio,port=uart0,pin=1",
+		"gpio,port=broken,pin=1",
+		"gpio,port=port0,pin=4",
+		"gpio,port=port0,pin=32",
+		"gpio,port=port0,pin=x",
+		"gpio,port=port0,pin",
+		PIN ",out=1",
+		PIN ",low=1",
+		PIN ",pull",
+		PIN ",pull=left",
+		PIN ",edge",
+		PIN ",edge=sharp",
+		PIN ",out,edge=both",
+		PIN ",high",
+	};
+	static const struct {
+		const char *device;
+		gpio_flags_t flags, interrupt;
+	} valid[] = {
+		{PIN, GPIO_INPUT, 0},
+		{PIN ",out", GPIO_OUTPUT_INACTIVE, 0},
+		{PIN ",out,low", GPIO_OUTPUT_INACTIVE | GPIO_ACTIVE_LOW, 0},
+		{PIN ",low,pull=up", GPIO_INPUT | GPIO_ACTIVE_LOW | GPIO_PULL_UP, 0},
+		{PIN ",pull=down", GPIO_INPUT | GPIO_PULL_DOWN, 0},
+		{PIN ",edge=rising", GPIO_INPUT, GPIO_INT_EDGE_TO_ACTIVE},
+		{PIN ",edge=falling", GPIO_INPUT, GPIO_INT_EDGE_TO_INACTIVE},
+		{PIN ",edge=both,low", GPIO_INPUT | GPIO_ACTIVE_LOW, GPIO_INT_EDGE_BOTH},
+	};
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		TEST_ASSERT_FALSE_MESSAGE(mounted_create(invalid[i]), invalid[i]);
+	}
+
+	for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
+		setUp();
+		TEST_ASSERT_TRUE_MESSAGE(mounted_create(valid[i].device), valid[i].device);
+		TEST_ASSERT_EQUAL_INT(1, fake_gpio.pin);
+		TEST_ASSERT_EQUAL_HEX32_MESSAGE(valid[i].flags, fake_gpio.flags, valid[i].device);
+		TEST_ASSERT_EQUAL_HEX32_MESSAGE(valid[i].interrupt, fake_gpio.interrupt, valid[i].device);
+		mounted_destroy();
+	}
+}
+
+static void test_mount_fails(void)
+{
+	fail_alloc_start(5);
+	TEST_ASSERT_FALSE(mounted_create(PIN));
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	fake_gpio.configure_error = -EIO;
+	TEST_ASSERT_FALSE(mounted_create(PIN));
+	fake_gpio.configure_error = 0;
+
+	/* The callback does not stay there */
+
+	fake_gpio.callback_error = -EIO;
+	TEST_ASSERT_FALSE(mounted_create(PIN ",edge=both"));
+	fake_gpio.callback_error = 0;
+	fake_gpio.interrupt_error = -ENOTSUP;
+	TEST_ASSERT_FALSE(mounted_create(PIN ",edge=both"));
+	TEST_ASSERT_NULL(fake_gpio.callback);
+}
+
+static void test_open(void)
+{
+	struct ocre_vfs_file *file;
+	struct ocre_vfs_stat st;
+
+	TEST_ASSERT_TRUE(mounted_create(PIN));
+	TEST_ASSERT_EQUAL_INT(-EACCES, mounted_open(OCRE_VFS_WRITE, false, &file));
+	TEST_ASSERT_EQUAL_INT(-EACCES, mounted_open(OCRE_VFS_READ | OCRE_VFS_WRITE, false, &file));
+	fail_alloc_start(3);
+	TEST_ASSERT_EQUAL_INT(-ENOMEM, mounted_open(OCRE_VFS_READ, false, &file));
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
+	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 2);
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_stat("x", &st));
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_gpio_driver.open(NULL, "x", NULL));
+	mounted_destroy();
+
+	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=both"));
+	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_CHARACTER_DEVICE, st.type);
+}
+
+static void test_input(void)
+{
+	char buffer[4] = "";
+	int64_t timeout;
+
+	TEST_ASSERT_TRUE(mounted_create(PIN));
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+
+	mounted_expect(file, "0\n");
+	fake_gpio.level = 1;
+	mounted_expect(file, "1\n");
+	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, buffer, 1, 0, false, NULL));
+	TEST_ASSERT_EQUAL_STRING("1", buffer);
+	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, buffer, 4, 1, false, NULL));
+	TEST_ASSERT_EQUAL_STRING("\n", buffer);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 4, 2, false, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 4, UINT64_MAX, false, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ, ocre_vfs_poll(file, &timeout));
+	fake_gpio.get_error = -EIO;
+	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_read(file, buffer, 4, 0, false, NULL));
+	ocre_vfs_close(file);
+}
+
+static void test_output(void)
+{
+	static const char *const invalid[] = {"2", "", "\n", "01", "on", " 1", "1 ", "toggled", "a long text"};
+	int64_t timeout;
+
+	fake_gpio.level = 1;
+	TEST_ASSERT_TRUE(mounted_create(PIN ",out"));
+	TEST_ASSERT_EQUAL_INT(0, fake_gpio.level);
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ | OCRE_VFS_WRITE, false);
+	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_WRITE, false);
+
+	mounted_expect(file, "0\n");
+	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "1"));
+	TEST_ASSERT_EQUAL_INT(1, fake_gpio.level);
+	mounted_expect(file, "1\n");
+	TEST_ASSERT_EQUAL_INT(7, mounted_write(other, "toggle\n"));
+	TEST_ASSERT_EQUAL_INT(0, fake_gpio.level);
+	mounted_expect(file, "0\n");
+	TEST_ASSERT_EQUAL_INT(6, mounted_write(file, "toggle"));
+	TEST_ASSERT_EQUAL_INT(1, fake_gpio.level);
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-EINVAL, mounted_write(file, invalid[i]), invalid[i]);
+	}
+
+	/* It keeps the last one that worked */
+
+	fake_gpio.set_error = -EIO;
+	TEST_ASSERT_EQUAL_INT(-EIO, mounted_write(file, "0"));
+	mounted_expect(file, "1\n");
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ | OCRE_VFS_WRITE, ocre_vfs_poll(file, &timeout));
+	ocre_vfs_close(file);
+	ocre_vfs_close(other);
+
+	/* The pin does not change when the container is removed */
+
+	mounted_destroy();
+	TEST_ASSERT_EQUAL_INT(1, fake_gpio.level);
+}
+
+static int toggle(void *file)
+{
+	for (int i = 0; i < 5000; i++) {
+		if (mounted_write(file, "toggle") != 6) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* Each one changes the pin, also if two threads do it at the same time. The driver has no lock for this: the core never
+ * calls two of its functions together. */
+
+static void test_toggle_together(void)
+{
+	struct worker worker;
+
+	TEST_ASSERT_TRUE(mounted_create(PIN ",out"));
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_WRITE, false);
+	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_WRITE, false);
+
+	worker_start(&worker, toggle, file);
+	TEST_ASSERT_EQUAL_INT(0, toggle(other));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(0, fake_gpio.unchanged);
+	ocre_vfs_close(file);
+	ocre_vfs_close(other);
+}
+
+static int read_one(void *file)
+{
+	char buffer[4];
+
+	return ocre_vfs_read(file, buffer, sizeof(buffer), 0, false, NULL) == 2 ? buffer[0] : -1;
+}
+
+static void test_edge(void)
+{
+	struct worker worker;
+	char buffer[4];
+	int64_t timeout;
+
+	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=both"));
+
+	/* What happened before opening it does not count */
+
+	fake_gpio_change(1);
+	fake_gpio_run_work();
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_READ, false);
+
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, 4, 0, true, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(file, &timeout));
+	TEST_ASSERT_TRUE(timeout == OCRE_VFS_FOREVER);
+
+	worker_start(&worker, read_one, file);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	fake_gpio_change(0);
+
+	/* The interrupt does not wake up the container by itself, but the work queue does */
+
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	fake_gpio_run_work();
+	TEST_ASSERT_EQUAL_INT('0', worker_join(&worker));
+
+	/* Each file gets the change */
+
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ, ocre_vfs_poll(other, &timeout));
+	TEST_ASSERT_EQUAL_INT(-EMSGSIZE, ocre_vfs_read(other, buffer, 1, 0, true, NULL));
+	mounted_expect(other, "0\n");
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(other, buffer, 4, 0, true, NULL));
+
+	/* Several changes are one, with the last level */
+
+	fake_gpio_change(1);
+	fake_gpio_change(0);
+	fake_gpio_change(1);
+	mounted_expect(file, "1\n");
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, 4, 0, true, NULL));
+
+	/* The work is still pending when the files are closed and the container is removed */
+
+	TEST_ASSERT_NOT_NULL(fake_gpio.submitted);
+	ocre_vfs_close(file);
+	fake_gpio_run_work();
+	ocre_vfs_close(other);
+	fake_gpio_change(0);
+	TEST_ASSERT_NOT_NULL(fake_gpio.submitted);
+	mounted_destroy();
+	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_DISABLE, fake_gpio.interrupt);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&ocre_vfs_gpio_driver));
+	RUN_TEST(test_options);
+	RUN_TEST(test_mount_fails);
+	RUN_TEST(test_open);
+	RUN_TEST(test_input);
+	RUN_TEST(test_output);
+	RUN_TEST(test_toggle_together);
+	RUN_TEST(test_edge);
+
+	return UNITY_END();
+}

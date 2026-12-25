@@ -27,6 +27,13 @@ if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_BIND)
     )
 endif()
 
+if(CONFIG_OCRE_VFS_GPIO)
+    target_sources(OcreVfs
+        PRIVATE
+        ../platform/zephyr/vfs/gpio.c
+    )
+endif()
+
 target_link_libraries(OcreVfs
     PRIVATE
     OcrePlatform
