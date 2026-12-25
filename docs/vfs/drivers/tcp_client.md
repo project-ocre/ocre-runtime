@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a connection to a server. The container can talk to this server, and to nothing else. It does not need the capability `networking`, the library for sockets, or the address of the server.
 
-It works on Linux and on Zephyr, with some [differences](#zephyr). There, it needs `CONFIG_OCRE_VFS_TCP_CLIENT`, which is enabled by default if there are virtual files and `CONFIG_NET_TCP`.
+It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_CLIENT`, which is enabled by default if there are virtual files and `CONFIG_NET_TCP`.
 
 ## Options
 
@@ -165,7 +165,7 @@ int main(int argc, char *argv[])
 
 To try it, use the web server of the [first example](../README.md#the-first-example):
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8000 get.wasm /get.wasm
@@ -177,7 +177,7 @@ HTTP/1.0 200 OK
 
 If nobody listens there:
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get.wasm
@@ -194,3 +194,8 @@ ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get.wasm
 - With the default number of network buffers (`CONFIG_NET_PKT_TX_COUNT`, `CONFIG_NET_BUF_TX_COUNT` and the ones for RX), it can be very slow. A write can then wait up to `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT` (100 ms by default), also with `O_NONBLOCK`.
 - `shutdown()` cannot close only the direction that writes, because the sockets of Zephyr do not support it.
 - For each path, there can be one more thread while the address of a name is looked up. For all the connections together, there is another one. Check the [limits](../../ZephyrConfiguration.md#limits).
+
+## NuttX
+
+- To use names, NuttX needs its DNS client, `CONFIG_NETDB_DNSCLIENT`, and the address of a server. Numbers always work.
+- The connections count for the [limit](../../GetStartedNuttx.md#options) of all the programs together.

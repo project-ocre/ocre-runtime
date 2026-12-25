@@ -32,6 +32,7 @@ These are not checked:
 
 - Code that is not ours: the runtime engine, `zcbor` and `uthash`. But the macros of `uthash` are checked where we use them.
 - The code for Zephyr in `src/platform/zephyr`, and other files that are only built for it
+- The code for NuttX in `src/platform/nuttx` and `src/programs/nuttx`
 - The tests
 
 The checks of clang-tidy are in `.clang-tidy`, which many editors also use. The ones of cppcheck are in the script.

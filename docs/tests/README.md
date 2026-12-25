@@ -12,7 +12,7 @@ This document helps you to choose which tests to run for a change, and explains 
 | Level | What it tests | How |
 |-------|---------------|-----|
 | [Unit](UnitTests.md) | One component | It calls the functions of the component, with fakes around it |
-| [System, of the library](SystemTests.md) | The Ocre Library with real containers, on Linux and on Zephyr | It calls the functions of the API |
+| [System, of the library](SystemTests.md) | The Ocre Library with real containers, on Linux, Zephyr and NuttX | It calls the functions of the API |
 | [End-to-end](SystemTests.md#end-to-end-tests) | The finished programs, the firmware, the packages, and the OCI image | It types commands in a terminal, as a user does, and calls no code of Ocre |
 
 The system tests of the daemon and of daemonless are between the last two: they use the API, and also start the programs. There, `make run-systests` also runs the end-to-end tests.
@@ -26,7 +26,8 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System Tests](SystemTests.md#daemon-and-client) |
 | System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System Tests](SystemTests.md#daemonless) |
 | System, Zephyr | `tests/system/zephyr` | The Ocre Library on `native_sim` and in QEMU | [System Tests](SystemTests.md#zephyr) |
-| End-to-end | `tests/system/cli` | The finished programs and the firmware, used with the `ocre` command as a user does. The same test for the daemon, daemonless and the firmware | [End-to-end tests](SystemTests.md#end-to-end-tests) |
+| System, NuttX | `tests/system/nuttx` | The Ocre Library, `ocred` and `ocre` in the simulator of NuttX and in QEMU | [System Tests](SystemTests.md#nuttx) |
+| End-to-end | `tests/system/cli` | The finished programs and the firmware, used with the `ocre` command as a user does. The same test for the daemon, daemonless, the firmware and NuttX | [End-to-end tests](SystemTests.md#end-to-end-tests) |
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
@@ -42,6 +43,8 @@ Start with the quickest one that covers your change:
 | `src/runtime`, `wasm-micro-runtime` | System on Linux and Zephyr, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
+| `src/platform/nuttx`, or a file of `src/platform/posix` that NuttX uses | System on NuttX, for both `sim` and QEMU |
+| `src/programs/nuttx` | System on NuttX, for both `sim` and QEMU |
 | `src/shell`, `docs/OcreCli.md` | Unit, end-to-end for all the targets |
 | `src/vfs`, `src/platform/zephyr/vfs` | Unit, system on Linux and Zephyr |
 | `docs/vfs` | System on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) |
@@ -79,7 +82,7 @@ sudo apt install cppcheck clang-tidy jq
 
 Other versions of these tools can format the files in a different way, or find other problems, and then CI fails. The ones of Ubuntu 24.04 are the reference.
 
-For Zephyr, check [Get Started with Zephyr](../GetStartedZephyr.md).
+For Zephyr, check [Get Started with Zephyr](../GetStartedZephyr.md). For NuttX, the packages are in `.devcontainer/nuttx/Dockerfile`.
 
 Remember to get the submodules first:
 
@@ -158,8 +161,8 @@ CI runs all of this for each pull request, except for the tests on real hardware
 ## Add a test
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
-- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux and on Zephyr, and the last three also with the daemon and daemonless.
-- For a command, or for what the user sees, add a case to the [end-to-end tests](SystemTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless and for the firmware. Every documented command and option needs one, or this test fails.
+- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, Zephyr and NuttX, and the last three also with the daemon and daemonless.
+- For a command, or for what the user sees, add a case to the [end-to-end tests](SystemTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless, for the firmware and for NuttX. Every documented command and option needs one, or this test fails.
 - For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.

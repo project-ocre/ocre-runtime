@@ -14,11 +14,11 @@ This page is for developers who use the Ocre Library, or change it. It describes
 | **Ocre Core** | `src/ocre` | The library itself: contexts, containers, images, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
 | **Ocre Runtime** | `src/runtime` | The interface of the [runtime engines](CustomRuntime.md), and the built-in one, `wamr/wasip1`. It uses [WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) to run WebAssembly with WASI preview 1 |
 | **Ocre VFS** | `src/vfs` | The [virtual files](vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
-| **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done in [POSIX](PlatformPosix.md) and [Zephyr](PlatformZephyr.md) |
+| **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done in [POSIX](PlatformPosix.md), [Zephyr](PlatformZephyr.md) and [NuttX](PlatformNuttx.md) |
 | **Ocre Common** | `src/common` | The [version](Versioning.md), and what all the others use |
 | **Ocre Shell** | `src/shell` | The [`ocre` command line](OcreCli.md), for all the programs |
 
-The programs that use the library are not a part of it: `src/programs` for Linux, together with the messages between their processes in `src/ipc`, and the examples in `src/samples`.
+The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), together with the messages between their processes in `src/ipc`, and the examples in `src/samples`.
 
 ```mermaid
 flowchart TB

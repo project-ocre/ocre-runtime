@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is always empty, and that discards what is written to it, like `/dev/null` on Linux. Use it for a program that always writes to a file, when nobody needs this file.
 
-It works in the same way on Linux and on Zephyr. There, it needs `CONFIG_OCRE_VFS_NULL`, which is enabled by default with `CONFIG_OCRE_VFS`.
+It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_NULL`, which is enabled by default with `CONFIG_OCRE_VFS`.
 
 ## Options
 
@@ -74,7 +74,7 @@ int main(void)
 
 The log is not needed here:
 
-<!-- run: linux, firmware -->
+<!-- run: linux, firmware, nuttx -->
 
 ```sh
 ocre run --rm -D /var/log/app.log=null verbose.wasm

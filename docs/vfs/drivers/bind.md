@@ -15,7 +15,7 @@ A file, a directory or a device of the host, in a path of the container. Use it 
 | On `/` | No | Yes, a directory |
 | A [volume](../../OcreCli.md#volume-management) | Yes | No |
 
-It works on Linux and on Zephyr. There, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. The container does not need the capability `filesystem`.
+It works on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. The container does not need the capability `filesystem`.
 
 ## Options
 
@@ -91,9 +91,9 @@ If `src` is something else, such as a socket or a pipe, the container is not cre
 
 The container can read its configuration, but not change it. The program is [`show.c`](../Mounting.md#special-characters).
 
-On Linux:
+On Linux and NuttX:
 
-<!-- run: linux -->
+<!-- run: linux, nuttx -->
 
 ```sh
 echo 'name = kitchen' > /tmp/app.conf
@@ -150,7 +150,7 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o change.wasm change.c
 ```
 
-<!-- run: linux -->
+<!-- run: linux, nuttx -->
 
 ```sh
 mkdir -p /tmp/shared
@@ -247,3 +247,7 @@ After that, they are not followed anymore: if a part of the path of a file is re
 The paths are the ones of the Zephyr file system, such as `/lfs/app.conf`. There are no devices like the ones of Linux.
 
 How many files can be open is [limited](../../ZephyrConfiguration.md#limits) for all the containers together. When there are too many, `open()` fails.
+
+## NuttX
+
+The paths are the ones of NuttX, such as `/data/app.conf`. [Symbolic links](#symbolic-links) are handled as on Linux. A device, such as a serial port, was not tested.

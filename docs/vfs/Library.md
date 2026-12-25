@@ -63,7 +63,7 @@ The sum is 5050
 The container ended with 0
 ```
 
-[Linux application](../EmbeddingOcre.md) and [Zephyr application](../CustomZephyrApplication.md) explain how to build it. On Zephyr, also set `CONFIG_OCRE_VFS=y`.
+[Linux application](../EmbeddingOcre.md) and [Zephyr application](../CustomZephyrApplication.md) explain how to build it. On Zephyr, also set `CONFIG_OCRE_VFS=y`. On [NuttX](../GetStartedNuttx.md#options), it is already enabled.
 
 ## Rules
 

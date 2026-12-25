@@ -89,5 +89,6 @@ Ocre Runtime currently supports the following platforms:
 
 - [POSIX](PlatformPosix.md)
 - [Zephyr](PlatformZephyr.md)
+- [NuttX](PlatformNuttx.md)
 
 Please refer to the platform-specific documentation for more information about their implementation.

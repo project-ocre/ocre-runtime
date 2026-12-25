@@ -9,7 +9,7 @@ The ocre command line interface (CLI) is a powerful tool for interacting with th
 
 It is designed to be familiar with docker command line, however there are some different options and behavior. And all the underlying mechanisms are simpler and different.
 
-On Zephyr, it is a command of the shell in the [firmware](samples/firmware.md) sample. On Linux, there are two programs: [daemonless](programs/daemonless.md), and [daemon](programs/daemon.md), where `ocre` needs the `ocred` daemon to be running.
+On Zephyr, it is a command of the shell in the [firmware](samples/firmware.md) sample. On Linux, there are two programs: [daemonless](programs/daemonless.md), and [daemon](programs/daemon.md), where `ocre` needs the `ocred` daemon to be running. On NuttX, it also needs [its own `ocred`](programs/nuttx.md).
 
 Below is a description of the available commands and options.
 
@@ -54,6 +54,7 @@ The verbose mode writes more to the standard error:
 | Daemon | The requests to the daemon and its responses. The messages of the runtime engine are in the log of the daemon |
 | Daemonless | The messages of Ocre and of the runtime engine, until the container starts |
 | Firmware | Only the address of the context. The other messages depend on the [configuration of the logs](https://docs.zephyrproject.org/latest/services/logging/index.html) of Zephyr |
+| NuttX | Only the address of the context. The other messages are written by `ocred`, where it was started |
 
 In Linux, there is one more option, which must come before all the others:
 
@@ -90,9 +91,9 @@ Options:
 
 Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr and NuttX, `--rm` cannot be used with `-d`.
 
-With `--restart`, the container starts again by itself after it exits. This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. It needs `-d`, and cannot be used with `--rm`.
+With `--restart`, the container starts again by itself after it exits. This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux. On Zephyr and NuttX, the container is not created. It needs `-d`, and cannot be used with `--rm`.
 
 | Policy | The container starts again |
 |--------|----------------------------|
@@ -150,7 +151,7 @@ Options:
 
 Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr, `--rm` cannot be used with `-d`.
+With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited. On Zephyr and NuttX, `--rm` cannot be used with `-d`.
 
 Check [`container create`](#container-create) for the policies of `--restart`.
 
@@ -198,7 +199,7 @@ It keeps its memory and its open files, but does not use the processor. Nobody a
 
 The program does not notice this. For example, a `read()` that waits does not fail, and also gets what arrived in the meantime. A `sleep()` that is over ends as soon as the container continues. `container stop` also works while it is paused: then the container continues, and gets `SIGTERM`.
 
-On Zephyr, there is a limit for [AOT images](WritingContainers.md#aot-images).
+On Zephyr and NuttX, there is a limit for [AOT images](WritingContainers.md#aot-images).
 
 ### `container unpause`
 
@@ -239,6 +240,7 @@ These are the last lines that the container wrote since the user last started it
 |---------|--------------------|-------------------------|
 | Daemon and daemonless | In the [directory of the container](StateInformation.md#containers) | 1 MB. Set it when you [build Ocre](BuildSystemLinux.md#build-time-variables) |
 | Firmware on Zephyr | In RAM, so they are lost when the device restarts | 4 KB. Set it in the [configuration](ZephyrConfiguration.md#logs-of-the-containers) |
+| NuttX | In RAM, so they are lost when `ocred` ends | 4 KB. Set it in the [configuration](GetStartedNuttx.md#options) |
 
 On Linux, the logs of a detached container also have the errors of the runtime engine, for example why it was aborted. For the other containers, these go to the standard error of `ocre` in daemonless, and to the log of the daemon. If the output of the container was redirected by an application that uses the API, there are no logs.
 
@@ -268,12 +270,13 @@ ocre attach my_cat
 
 The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, it is sent without looking for any special keys.
 
-In the firmware for Zephyr, this works in all the shells at the same time, for example in the console and with telnet. There are some differences:
+In the firmware for Zephyr and on NuttX, this works in all the shells at the same time, for example in the console and with telnet. There are some differences:
 
-- The output and the errors are both written to the shell.
+- On Zephyr, the output and the errors are both written to the shell.
 - Who types a line sees it immediately, and the others only see what the container answers.
 - A line can have at most 127 characters.
-- It is not possible with MCUmgr, because there is no keyboard.
+- Ctrl-D does not end the input.
+- It is not possible with MCUmgr on Zephyr, because there is no keyboard.
 
 #### Other keys to leave
 
@@ -319,16 +322,16 @@ Usage: `ocre image pull URL [NAME]`
 
 Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
 
-http and https URLs are supported. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
+http and https URLs are supported, but only http on NuttX. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
-| | Linux | Firmware on Zephyr |
-|---|-------|--------------------|
-| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) |
-| Trusted certificates | The ones of the system | The ones that were chosen in the build |
-| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date |
-| Redirections to another URL | At most 10. If the URL has https, never to http | The same |
-| Length of the URL of a redirection | No limit | 2048 characters |
-| Proxy | From the usual environment variables, such as `https_proxy` | Not supported |
+| | Linux | Firmware on Zephyr | NuttX |
+|---|-------|--------------------|-------|
+| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) | Not supported |
+| Trusted certificates | The ones of the system | The ones that were chosen in the build | - |
+| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | - |
+| Redirections to another URL | At most 10. If the URL has https, never to http | The same | Only if they have the complete URL |
+| Length of the URL of a redirection | No limit | 2048 characters | 99 characters for the path, by [default](PlatformNuttx.md#images) |
+| Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
 
 There is one difference for a URL with http that redirects to https: if this server then redirects back to http, Linux follows it, and the firmware refuses it.
 
