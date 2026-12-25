@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -278,12 +280,16 @@ void test_ocre_container_kill_writing(void)
 
 #ifndef __ZEPHYR__
 	/* On Zephyr, the output does not fit in the buffer of the socket pair. On other platforms it is larger, so
-	 * leave no room in it. The container blocks, because we do not read anything. */
+	 * leave no room in it. The container blocks, because we do not read anything.
+	 *
+	 * This does not use MSG_DONTWAIT, because the local sockets of NuttX ignore it. */
 
-	while (send(stdout_pair[1], arg, sizeof(arg), MSG_DONTWAIT) > 0) {
+	TEST_ASSERT_EQUAL_INT(0, fcntl(stdout_pair[1], F_SETFL, O_NONBLOCK));
+	while (write(stdout_pair[1], arg, sizeof(arg)) > 0) {
 	}
-	while (send(stdout_pair[1], arg, 1, MSG_DONTWAIT) > 0) {
+	while (write(stdout_pair[1], arg, 1) > 0) {
 	}
+	TEST_ASSERT_EQUAL_INT(0, fcntl(stdout_pair[1], F_SETFL, 0));
 #endif
 
 	struct ocre_container *container =
@@ -521,6 +527,101 @@ void test_ocre_container_logs_explicit_output(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_logs(container, false, -1, STDOUT_FILENO, STDERR_FILENO));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
+
+void test_ocre_container_foreground(void)
+{
+	static const char line[] = "argv[1]=" ARG_TEST_STRING "\n";
+	const struct ocre_container_args args = {.argv = (const char *[]){ARG_TEST_STRING, NULL}};
+	char output[1024];
+	int pair[2];
+	char c;
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+
+	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", "wamr/wasip1",
+									 NULL, false, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, pair[1], pair[1]));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* The first line has the name of the program */
+
+	do {
+		read_exactly(pair[0], &c, 1);
+	} while (c != '\n');
+
+	memset(output, 0, sizeof(output));
+	read_exactly(pair[0], output, strlen(line));
+	TEST_ASSERT_EQUAL_STRING(line, output);
+
+	/* The log has the same */
+
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_NOT_NULL(strstr(output, line));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	close_pair(pair);
+}
+
+struct attach_arguments {
+	struct ocre_container *container;
+	int fd;
+	int result;
+};
+
+static void *attach(void *arg)
+{
+	struct attach_arguments *arguments = arg;
+
+	arguments->result =
+		ocre_container_attach(arguments->container, arguments->fd, arguments->fd, arguments->fd, NULL);
+
+	return NULL;
+}
+
+void test_ocre_container_attach(void)
+{
+	/* What the user types, and what the container writes */
+
+	static const char expected[] = "hello\nhello\n";
+	const struct ocre_container_args args = {.interactive = true};
+	char output[256];
+	int terminal[2];
+	pthread_t user;
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, terminal));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(terminal[1], F_SETFL, O_NONBLOCK));
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "cat.wasm", "wamr/wasip1", NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	struct attach_arguments arguments = {.container = container, .fd = terminal[1], .result = -1};
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+
+	TEST_ASSERT_EQUAL_INT(6, write(terminal[0], "hello\r", 6));
+	memset(output, 0, sizeof(output));
+	read_exactly(terminal[0], output, strlen(expected));
+	TEST_ASSERT_EQUAL_STRING(expected, output);
+
+	/* The user leaves with Ctrl-X and d. The container continues to run. */
+
+	TEST_ASSERT_EQUAL_INT(2, write(terminal[0], "\030d", 2));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(user, NULL));
+	TEST_ASSERT_EQUAL_INT(1, arguments.result);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	/* What the user typed is not in the log */
+
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING("hello\n", output);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	close_pair(terminal);
+}
 #endif
 
 int main(void)
@@ -543,6 +644,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_logs);
 	RUN_TEST(test_ocre_container_logs_full);
 	RUN_TEST(test_ocre_container_logs_explicit_output);
+	RUN_TEST(test_ocre_container_foreground);
+	RUN_TEST(test_ocre_container_attach);
 #endif
 	return UNITY_END();
 }
