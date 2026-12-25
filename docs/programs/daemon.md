@@ -68,11 +68,13 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 | ------------ | --------------------------- |
 | The process of a container crashes | Only this one ends. `ocre ps` shows it as stopped. |
 | The daemon crashes | They keep running. The next daemon controls them. |
-| The daemon is stopped with `SIGTERM` or Ctrl-C | They are stopped, and killed after 10 seconds. They do not start again |
+| The daemon is stopped with `SIGTERM` or Ctrl-C | They are stopped, and killed after 10 seconds. The next daemon starts the ones with the policies `always` and `unless-stopped` |
 | The system shuts down | The same |
-| The system loses its power | They end immediately, are shown as stopped, and can be started again |
+| The system loses its power | They end immediately. The next daemon starts the same ones, and the others are shown as stopped |
 
 A container with a [restart policy](daemonless.md#restart-policy) also starts again if the daemon has crashed, because its supervisor does this.
+
+When the daemon starts, it first starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and then serves its clients.
 
 The `ocre:api` capability is refused, because it needs all the containers to be in the same process. The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
