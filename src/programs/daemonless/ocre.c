@@ -19,6 +19,13 @@
 #include "../common/supervisor.h"
 #include "../daemon/client/connection.h"
 #include "../daemon/ocred/server.h"
+#include "user_directory.h"
+
+#ifdef OCRE_USER_DIRECTORY
+#define DEFAULT_DIRECTORY "~/.local/share/ocre"
+#else
+#define DEFAULT_DIRECTORY CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY
+#endif
 
 #define KILL_RETRY_MS	    50
 #define SHUTDOWN_TIMEOUT_MS (OCRE_SUPERVISOR_STOP_TIMEOUT_MS + 5000)
@@ -75,8 +82,7 @@ static int run_service_command(int (*func)(struct local *local), const char *wor
 static void print_help(void)
 {
 	fprintf(stderr, "\nWithout a daemon:\n");
-	fprintf(stderr, "  -w WORKDIR  Use this working directory (default: %s).\n",
-		CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY);
+	fprintf(stderr, "  -w WORKDIR  Use this working directory (default: %s).\n", DEFAULT_DIRECTORY);
 	fprintf(stderr, "              It must be the first option\n");
 	fprintf(stderr, "  boot        Start the containers with a restart policy, after the system has started\n");
 	fprintf(stderr, "  shutdown    Stop all the containers. 'boot' can start them again\n");
@@ -100,6 +106,12 @@ int main(int argc, char *argv[])
 		argv += 2;
 		argc -= 2;
 	}
+
+#ifdef OCRE_USER_DIRECTORY
+	if (!workdir && !(workdir = ocre_user_directory_create())) {
+		return 1;
+	}
+#endif
 
 	for (size_t i = 0; argc > 1 && i < sizeof(service_commands) / sizeof(service_commands[0]); i++) {
 		if (strcmp(argv[1], service_commands[i].name)) {

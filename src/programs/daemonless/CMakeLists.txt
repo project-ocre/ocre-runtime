@@ -25,3 +25,9 @@ target_link_libraries(ocre
     OcreShell
     OcreDaemonless
 )
+
+# For the packages of the distributions: each user has a directory. Otherwise, it is in the build directory.
+if (OCRE_SYSTEM_PATHS)
+    target_sources(ocre PRIVATE user_directory.c)
+    target_compile_definitions(ocre PRIVATE OCRE_USER_DIRECTORY)
+endif()
