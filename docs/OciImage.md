@@ -15,7 +15,7 @@ This page uses the command `docker`. **Podman has the same commands, so replace 
 ghcr.io/project-ocre/ocre-runtime/ocre
 ```
 
-The tags are the version, such as `0.8.0`, and `latest`.
+The tags are the version, such as `0.9.0`, and `latest`.
 
 > **Note:** The first one will be published with the next release of Ocre. Until then, [build it](#build-the-image) with this name. The rest of this page is the same.
 

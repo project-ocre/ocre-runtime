@@ -26,13 +26,13 @@ If you do not know which one, use `ocre-daemonless`. The commands are the same, 
 [Build the packages](#build-the-packages) first, because there is no repository with them yet. Then, in Debian, Ubuntu and Raspberry Pi OS:
 
 ```sh
-sudo apt install ./ocre-daemonless_0.7.0-1_arm64.deb
+sudo apt install ./ocre-daemonless_0.9.0-1_arm64.deb
 ```
 
 In Fedora, the services are not started when they are installed, so also enable it:
 
 ```sh
-sudo dnf install ./ocre-daemonless-0.7.0-1.fc44.x86_64.rpm
+sudo dnf install ./ocre-daemonless-0.9.0-1.fc44.x86_64.rpm
 sudo systemctl enable --now ocre.service
 ```
 
