@@ -43,6 +43,12 @@ jobs:
           . /opt/zephyr-venv/bin/activate
           west update --narrow --fetch-opt=--depth=1
 
+      # The libraries for the Wi-Fi of the ESP32-S3. west checks their checksums, and the build again.
+      - name: West blobs
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west blobs fetch hal_espressif
+
       # A single file, because an artifact with many small files is slow, and does not keep the permissions
       - name: Create the archive
         run: tar -c --exclude=./ocre-runtime . | gzip -1 > "$RUNNER_TEMP/zephyr-workspace.tar.gz"

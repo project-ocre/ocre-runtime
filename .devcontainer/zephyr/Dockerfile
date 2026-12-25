@@ -63,11 +63,13 @@ RUN ARCH=$(uname -m); \
         echo "WASI-SDK not available for $(uname -m), skipping (it is not possible to build container images)"; \
     fi
 
+# The version of esptool is the one that zephyr/requirements.txt of hal_espressif needs
 RUN python -m venv /opt/zephyr-venv && \
     . /opt/zephyr-venv/bin/activate && \
     pip install \
         west \
-        littlefs-python
+        littlefs-python \
+        "esptool>=5.3.0"
 
 # Install the SDK on a separate stage to avoid layer cluttering
 
@@ -86,7 +88,8 @@ RUN . /opt/zephyr-venv/bin/activate && \
         x86_64-zephyr-elf \
         aarch64-zephyr-elf \
         arm-zephyr-eabi \
-        riscv64-zephyr-elf
+        riscv64-zephyr-elf \
+        xtensa-espressif_esp32s3_zephyr-elf
 
 
 FROM base AS ocre-ci

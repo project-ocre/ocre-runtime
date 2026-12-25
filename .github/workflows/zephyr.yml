@@ -26,6 +26,7 @@ jobs:
           - pico_plus2/rp2350b/m33_0/w
           - native_sim/native/64
           - b_u585i_iot02a
+          - esp32s3_devkitc/esp32s3/procpu
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west
@@ -73,6 +74,7 @@ jobs:
             build/mini/zephyr/zephyr.bin
             build/mini/zephyr/zephyr.uf2
             build/mini/zephyr/merged.hex
+            build/mini/zephyr/merged.bin
             build/mini/zephyr/zephyr.dts
             build/mini/zephyr/.config
             build/mini/flash.bin
@@ -93,6 +95,7 @@ jobs:
             build/demo/zephyr/zephyr.bin
             build/demo/zephyr/zephyr.uf2
             build/demo/zephyr/merged.hex
+            build/demo/zephyr/merged.bin
             build/demo/zephyr/zephyr.dts
             build/demo/zephyr/.config
             build/demo/flash.bin
@@ -122,11 +125,13 @@ jobs:
             build/firmware/zephyr/zephyr.bin
             build/firmware/zephyr/zephyr.uf2
             build/firmware/zephyr/merged.hex
+            build/firmware/zephyr/merged.bin
             build/firmware/zephyr/zephyr.dts
             build/firmware/zephyr/.config
             build/firmware/flash.bin
             build/firmware/sbom.spdx.json
             build/firmware/LICENCE.cypress
+            build/firmware/LICENSE-*.txt
 
   run-zephyr:
     name: Run
