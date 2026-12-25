@@ -6,8 +6,10 @@
 manifest:
   projects:
     - name: zephyr
-      revision: v4.5.1
-      url: https://github.com/zephyrproject-rtos/zephyr
+      # The branch ocre-v4.5.1: this release, with the pull requests 130558 and 130575 for the Pico Plus 2 W. Go back to
+      # github.com/zephyrproject-rtos with the first release that has both. Check docs/BuildSystemZephyr.md.
+      revision: 9aa167e64d5679a7e4bdef3b5b8bb3814b7e830d
+      url: https://github.com/project-ocre/zephyr
       west-commands: scripts/west-commands.yml
       import:
         name-allowlist:

@@ -115,6 +115,8 @@ Now, clone Ocre runtime:
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 ```
 
+For the Pico Plus 2 W, Zephyr also needs [some changes](BuildSystemZephyr.md#changes-in-zephyr).
+
 Proceed to the general instructions for Zephyr development below.
 
 ## General instructions
@@ -133,7 +135,7 @@ You can replace `native_sim/native/64` with any other supported board.
 Please refer to the board specific instructions for more details:
 
 - `native_sim`
-- `pico_plus2/rp2350b/m33_0`
+- `pico_plus2/rp2350b/m33_0/w`
 - `b_u585i_iot02a`
 
 You can replace `src/samples/firmware` with any other supported sample.
