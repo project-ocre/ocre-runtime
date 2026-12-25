@@ -162,8 +162,9 @@ const char *ocre_container_get_image(const struct ocre_container *container);
  *
  * Pauses a container in the context. The container must be in the RUNNING state, otherwise it will fail.
  *
- * Note: The built-in runtime engine does not support this. With the daemon and daemonless, it always works, because the
- * system suspends the process of the container.
+ * With the daemon and daemonless, the system suspends the process of the container. Otherwise, the runtime engine does
+ * it. The built-in one cannot stop an AOT image while it calculates, but only at the end of its next call to the system
+ * that can wait. This function does not wait for it, so the state is already PAUSED.
  *
  * @param container A pointer to the container to pause
  *
@@ -176,9 +177,6 @@ int ocre_container_pause(struct ocre_container *container);
  * @memberof ocre_container
  *
  * Unpauses a container in the context. The container must be in the PAUSED state, otherwise it will fail.
- *
- * Note: The built-in runtime engine does not support this. With the daemon and daemonless, it always works, because the
- * system suspends the process of the container.
  *
  * @param container A pointer to the container to unpause
  *

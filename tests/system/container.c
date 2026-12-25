@@ -241,22 +241,31 @@ void test_ocre_container_pause_unpause_wamr(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(blinky));
 
-	/* The runtime engine does not support it. But if each container has its own process, the system does. */
-
-	if (ocre_container_pause(blinky)) {
-		TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(blinky));
-	} else {
-		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_PAUSED, ocre_container_get_status(blinky));
-		TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(blinky));
-	}
-
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_PAUSED, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(blinky));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
+
+	/* It can also end while it is paused, and the next time it is not paused */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
 }
 
 void test_ocre_container_stop_null(void)

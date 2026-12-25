@@ -32,9 +32,6 @@ class Target:
     #: A container that never waits does not stop everything else
     has_preemption = True
 
-    #: The containers can be paused
-    has_pause = True
-
     #: Each container has a supervisor, which gets the signals of the system
     has_supervisor = True
 
@@ -244,7 +241,6 @@ class Zephyr(Target):
     mode = "firmware"
     has_restart = False
     has_supervisor = False
-    has_pause = False
     has_detached_removal = False
     log_size = 4096
     has_redirection = False
