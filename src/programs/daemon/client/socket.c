@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,8 @@
 struct connection {
 	char *socket_path;
 };
+
+static bool verbose;
 
 struct connection *ocre_connection_open(const char *workdir)
 {
@@ -50,5 +53,21 @@ void ocre_connection_close(struct connection *connection)
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_request *request, const int *fds,
 			 size_t fd_count, struct ocre_ipc_response *response)
 {
-	return ocre_ipc_call(connection->socket_path, request, fds, fd_count, response);
+	if (verbose) {
+		fprintf(stderr, "Request to '%s': %s (id=%s)\n", connection->socket_path,
+			ocre_ipc_strcommand(request->command), request->id ? request->id : "none");
+	}
+
+	int rc = ocre_ipc_call(connection->socket_path, request, fds, fd_count, response);
+
+	if (verbose && !rc) {
+		fprintf(stderr, "Response: %s (result=%d)\n", ocre_ipc_strerror(response->error), response->result);
+	}
+
+	return rc;
+}
+
+void ocre_connection_set_verbose(void)
+{
+	verbose = true;
 }

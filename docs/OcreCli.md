@@ -45,6 +45,14 @@ The current global options are defined:
   -v        Verbose mode
 ```
 
+The verbose mode writes more to the standard error:
+
+| | What `-v` shows |
+|---|---|
+| Daemon | The requests to the daemon and its responses. The messages of the runtime engine are in the log of the daemon |
+| Daemonless | The messages of Ocre and of the runtime engine, until the container starts |
+| Firmware | Only the address of the context. The other messages depend on the [configuration of the logs](https://docs.zephyrproject.org/latest/services/logging/index.html) of Zephyr |
+
 In Linux, there is one more option, which must come before all the others:
 
 - `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.

@@ -162,6 +162,40 @@ static void test_verbose(void)
 	ASSERT_ACCEPTED("-v kill c", "kill(c) ");
 }
 
+static int verbose_calls;
+
+static void count_verbose(void)
+{
+	/* It must be before the command */
+
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	verbose_calls++;
+}
+
+static void test_set_verbose(void)
+{
+	const struct ocre_shell_io io = {
+		.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO, .set_verbose = count_verbose};
+
+	verbose_calls = 0;
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+
+	for (int verbose = 0; verbose < 2; verbose++) {
+		char *argv[] = {"ocre", verbose ? "-v" : "kill", verbose ? "kill" : "c", verbose ? "c" : NULL, NULL};
+
+		optind = 0;
+		fake.calls[0] = '\0';
+
+		capture_start();
+		int rc = ocre_shell(fake_context, &io, 3 + verbose, argv);
+		capture_stop();
+
+		TEST_ASSERT_EQUAL_INT(0, rc);
+		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
+		TEST_ASSERT_EQUAL_INT(verbose, verbose_calls);
+	}
+}
+
 /* Create and run */
 
 #define DEFAULTS "detached=0 fds=-1,-1,-1 argv=[] envp=[] capabilities=[] mounts=[]"
@@ -903,6 +937,7 @@ int main(void)
 	RUN_TEST(test_invalid_commands);
 	RUN_TEST(test_invalid_container_command);
 	RUN_TEST(test_verbose);
+	RUN_TEST(test_set_verbose);
 	RUN_TEST(test_create_defaults);
 	RUN_TEST(test_create_all_options);
 	RUN_TEST(test_create_arguments_of_the_container);

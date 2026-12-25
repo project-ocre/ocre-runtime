@@ -23,6 +23,9 @@ class Target:
     #: What "ocre version" shows
     mode = None
 
+    #: A part of what "ocre -v run" shows, besides the address of the context
+    verbose_message = "Using context: "
+
     #: Containers can have a restart policy
     has_restart = True
 
@@ -117,6 +120,7 @@ class Linux(Target):
 
 class Daemonless(Linux):
     mode = "daemonless"
+    verbose_message = "\n<inf> "
 
     def start(self):
         super().start()
@@ -125,6 +129,7 @@ class Daemonless(Linux):
 
 class Daemon(Linux):
     mode = "daemon"
+    verbose_message = ": start container (id=c)\nhello\nResponse: success (result=0)\n"
 
     def __init__(self, ocre, ocred):
         super().__init__(ocre)

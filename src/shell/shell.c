@@ -135,6 +135,10 @@ int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int arg
 
 	if (verbose) {
 		ocre_shell_message(session, "Using context: %p\n", ctx);
+
+		if (io->set_verbose) {
+			io->set_verbose();
+		}
 	}
 
 	int save_optind = optind;
