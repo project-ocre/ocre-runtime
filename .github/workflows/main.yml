@@ -65,6 +65,10 @@ jobs:
     name: Packages
     uses: ./.github/workflows/packages.yml
 
+  oci-image:
+    name: OCI image
+    uses: ./.github/workflows/oci-image.yml
+
   zephyr-workspace:
     name: Zephyr workspace
     needs:

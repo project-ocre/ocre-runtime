@@ -1,0 +1,112 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Builds and tests the OCI image of Ocre. Only a release also publishes it. Check docs/OciImage.md.
+
+name: OCI image
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish the image after the tests. Only from the tag of the version, with permission to write packages
+        default: false
+        required: false
+        type: boolean
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/ocre
+
+jobs:
+  image:
+    name: Build and test (${{ matrix.architecture }}, ${{ matrix.engine }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+            engine: docker
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+            engine: docker
+          # The same scripts also have to work with Podman. This image is never published.
+          - architecture: amd64
+            runner: ubuntu-24.04
+            engine: podman
+    runs-on: ${{ matrix.runner }}
+    env:
+      CONTAINER_ENGINE: ${{ matrix.engine }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Build
+        run: packages/oci/build.sh ocre:test
+
+      - name: Test
+        run: tests/packages/test_image.py ocre:test
+
+      - name: Get the version
+        id: version
+        run: |
+          VERSION=$("$CONTAINER_ENGINE" inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' ocre:test)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag
+        if: inputs.publish && matrix.engine == 'docker'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: test "$GITHUB_REF" = "refs/tags/v$VERSION"
+
+      - name: Login to Github Registry
+        if: inputs.publish && matrix.engine == 'docker'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          registry: ghcr.io
+
+      # The same one that was tested
+      - name: Push
+        if: inputs.publish && matrix.engine == 'docker'
+        env:
+          TAG: ${{ steps.version.outputs.version }}-${{ matrix.architecture }}
+        run: |
+          docker tag ocre:test "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+  publish:
+    name: Publish
+    if: inputs.publish
+    needs:
+      - image
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Login to Github Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          registry: ghcr.io
+
+      # One name for both processors. The page of the package only shows the description of this one.
+      - name: Create the tags of the version
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "index:org.opencontainers.image.description=WebAssembly containers for small devices" \
+            --annotation "index:org.opencontainers.image.version=$VERSION" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          echo "Published \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
