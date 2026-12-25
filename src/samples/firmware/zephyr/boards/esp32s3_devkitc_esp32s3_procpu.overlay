@@ -1,0 +1,23 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&psram0 {
+	size = <DT_SIZE_M(8)>;
+};
+
+/* The one of the board is too small for images. All its partitions are in the first 4 MB. */
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		storage_partition: partition@400000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x400000 DT_SIZE_M(4)>;
+		};
+	};
+};

@@ -1,0 +1,17 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* For the esp32s3_devkitc with 16 MB of flash. Everything after the firmware is for the storage. */
+
+&flash0 {
+	reg = <0x0 DT_SIZE_M(16)>;
+	ranges = <0x0 0x0 DT_SIZE_M(16)>;
+};
+
+&storage_partition {
+	reg = <0x400000 DT_SIZE_M(12)>;
+};
