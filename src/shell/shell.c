@@ -108,28 +108,29 @@ int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int arg
 	const struct ocre_shell_session arguments = {.context = ctx, .io = io, .name = argv[0]};
 	const struct ocre_shell_session *session = &arguments;
 
-	int opt;
-	bool verbose = false;
-	while ((opt = getopt(argc, argv, "+v")) != -1) {
-		switch (opt) {
-			case 'v': {
-				if (verbose) {
-					ocre_shell_message(session, "'-v' can be set only once\n\n");
-					print_usage(session, argc, argv);
-					return -1;
-				}
+	/* The commands use getopt() for their own options. This does not, because on Zephyr it is not possible to begin
+	 * again at another place.
+	 */
 
-				verbose = true;
-				continue;
-			}
-			case '?': {
-				ocre_shell_message(session, "Invalid option: '%c'\n", optopt);
-				return -1;
-			}
+	int first = 1;
+	bool verbose = false;
+
+	for (; first < argc && argv[first][0] == '-'; first++) {
+		if (strcmp(argv[first], "-v")) {
+			ocre_shell_message(session, "Invalid option: '%s'\n", argv[first]);
+			return -1;
 		}
+
+		if (verbose) {
+			ocre_shell_message(session, "'-v' can be set only once\n\n");
+			print_usage(session, argc, argv);
+			return -1;
+		}
+
+		verbose = true;
 	}
 
-	if (argc <= optind) {
+	if (argc <= first) {
 		return print_usage(session, argc, argv);
 	}
 
@@ -141,18 +142,19 @@ int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int arg
 		}
 	}
 
-	int save_optind = optind;
-
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		if (argv[save_optind] && !strcmp(argv[save_optind], commands[i].name)) {
-			optind = 1;
-			return commands[i].func(session, argc - save_optind, &argv[save_optind]);
+		if (!strcmp(argv[first], commands[i].name)) {
+			/* Forget the previous command, if there was one in this program. With 1, some libraries
+			 * would continue in the middle of its options.
+			 */
+
+			optind = 0;
+
+			return commands[i].func(session, argc - first, &argv[first]);
 		}
 	}
 
-	ocre_shell_message(session, "Invalid command: '%s %s'\n\n", argv[0], argv[save_optind]);
+	ocre_shell_message(session, "Invalid command: '%s %s'\n\n", argv[0], argv[first]);
 
 	return print_usage(session, argc, argv);
-
-	return 0;
 }
