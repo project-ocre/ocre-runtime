@@ -2018,7 +2018,16 @@ void test_logs_client_gone(void)
 	char output[16];
 
 	start_sleep("id");
-	const int children = count_daemon_children();
+
+	/* The process of an earlier command can still be ending. Then only the one of the container is left. */
+
+	const int children = 1;
+
+	for (int i = 0; i < POLL_COUNT && count_daemon_children() != children; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
 
 	/* While there is nothing new, and while nobody reads what there is */
 
