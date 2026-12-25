@@ -152,4 +152,6 @@ The `fstab.overlay` file is included by appending to the list `EXTRA_DTC_OVERLAY
 
 With `CONFIG_OCRE_MERGE_HEX=y`, the build generates a `merged.hex` file, which includes the Zephyr application and the storage partition. It can be flashed if the flash programmer runner supports it.
 
-This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a`, but not for `pico_plus2/rp2350b/m33_0/w`. It uses the storage partition variables described above, which are usually detected automatically.
+For the chips of Espressif, the file is `merged.bin`, because `esptool` cannot use `zephyr.hex`. Flash it with `west flash --bin-file build/zephyr/merged.bin`.
+
+This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a` and `esp32s3_devkitc`, but not for `pico_plus2/rp2350b/m33_0/w`. It uses the storage partition variables described above, which are usually detected automatically.

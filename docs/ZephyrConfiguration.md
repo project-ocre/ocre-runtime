@@ -199,6 +199,8 @@ Something has to add the external RAM to the shared multi heap when the board st
 
 On the boards with an RP2350 and external RAM, such as the [Pico Plus 2 W](boards/zephyr/pico_plus2.md), Ocre enables this option and the driver. Zephyr 4.5.1 does not have the driver, so it is one of our [changes in Zephyr](BuildSystemZephyr.md#changes-in-zephyr).
 
+On the ESP32 boards, `CONFIG_ESP_SPIRAM` enables both. Zephyr then gives 1 MB to this heap, and Ocre changes the default of `CONFIG_ESP_SPIRAM_HEAP_SIZE` to most of the external RAM. Check the [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md#modules) board.
+
 ### Stacks
 
 `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](WritingContainers.md#limits), but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.
@@ -253,7 +255,7 @@ With `CONFIG_OCRE_MERGE_HEX=y`, the build also makes the content of this partiti
 | `CONFIG_OCRE_STORAGE_PARTITION_ADDR` | From the devicetree |
 | `CONFIG_OCRE_STORAGE_PARTITION_SIZE` | From the devicetree |
 | `CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE` | From the devicetree, or 4 KB |
-| `CONFIG_OCRE_MERGE_HEX` | No. If enabled, `merged.hex` has both the firmware and the partition |
+| `CONFIG_OCRE_MERGE_HEX` | No. If enabled, [`merged.hex` or `merged.bin`](BuildSystemZephyr.md#mergedhex) has both the firmware and the partition |
 
 Only change the first ones if the values from the devicetree are not correct. The address must be the one that the processor uses to read the flash. Otherwise, `merged.hex` writes the images in the wrong place.
 

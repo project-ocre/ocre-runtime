@@ -182,7 +182,7 @@ CI cannot do this, so do it if your change depends on the hardware. It works wit
    ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w
    ```
 
-2. Flash `build/zephyr/merged.hex`, which has the firmware and the image for the containers. How to do this is in the page of the board, for example the [Pico Plus 2 W](../boards/zephyr/pico_plus2.md).
+2. Flash `build/zephyr/merged.hex`, which has the firmware and the image for the containers. How to do this is in the page of the board, for example the [Pico Plus 2 W](../boards/zephyr/pico_plus2.md) or the [ESP32-S3](../boards/zephyr/esp32s3_devkitc.md), where the file is `merged.bin`.
 
 3. Close all the programs that use the serial port, and run the test:
 
@@ -281,8 +281,8 @@ To build and run several of them, one after the other, as CI does:
 tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context
 ```
 
-They can also be built for the `b_u585i_iot02a` board. As with the demo sample, flash `build/zephyr/merged.hex`, which has the
-program and the images, and read the result on the serial port.
+They can also be built for the `b_u585i_iot02a` and `esp32s3_devkitc/esp32s3/procpu` boards. As with the demo sample, flash
+`build/zephyr/merged.hex` or `merged.bin`, which has the program and the images, and read the result on the serial port.
 
 ### Details
 
