@@ -1,0 +1,140 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Driver mmio
+
+A file that is the registers of a device. The offset in the file is the offset of the register. Use it for a device that neither Zephyr nor Ocre has a driver for. If there is one, such as [`gpio`](gpio.md), use that one.
+
+It is only for Zephyr, on processors without an MMU, such as an Arm Cortex-M. It is not enabled by default. Read about its [security](#security) before.
+
+## Options
+
+```
+-D PATH=mmio,addr=ADDRESS,size=BYTES[,width=1|,width=2|,width=4][,ro]
+```
+
+| Option         | What it does |
+|----------------|--------------|
+| `addr=ADDRESS` | Address of the first register, such as `0x40000000`. Needed |
+| `size=BYTES`   | How many bytes there are from the first register to the end of the last one. Needed |
+| `width=N`      | The size of each register, in bytes: 1, 2 or 4, which is the default |
+| `ro`           | The container can only read |
+
+`addr` and `size` must be multiples of `width`.
+
+## Functions
+
+| Function | What it does |
+|----------|--------------|
+| `open()` | Always works for reading, and for writing without `ro` |
+| `pread()` | Reads one or more registers, from an offset |
+| `pwrite()` | Writes one or more registers |
+| `read()`, `write()`, `lseek()` | The same, with a position. It moves by the size of what was read or written |
+| `poll()` | It can always be read and written. It does not wait for the device |
+| `stat()`, `fstat()` | A regular file, with the size of the option |
+| `ftruncate()` | Fails with `EINVAL` |
+
+- Each register is read or written exactly once, in order, with one access of its size.
+- After the last register, a read returns 0, and a write fails with `ENOSPC`. If only a part is after it, the rest is done.
+- The values have the byte order of the processor. A container always uses little endian, as Cortex-M does.
+
+**Do not use the functions of `stdio.h`.** They read more than what was asked for. This can change the device, because reading some registers has an effect.
+
+There are no interrupts. To wait for a device, read its registers again and again, for example with a [timer](timer.md).
+
+## Errors
+
+| Function | Error | Reason |
+|----------|-------|--------|
+| `open()` for writing | `EROFS` | The option `ro` |
+| `pread()`, `pwrite()`, `read()`, `write()` | `EINVAL` | The offset or the size is not a multiple of `width` |
+| `pwrite()`, `write()` | `ENOSPC` | It starts after the last register |
+
+**If there is nothing at an address, the processor stops with a fault, and with it the whole firmware.** This also happens if the clock of the device is not enabled, on many microcontrollers. The driver cannot know this. So only choose addresses from the manual of the microcontroller.
+
+## Security
+
+Who can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So:
+
+- It has to be enabled in the build, with `CONFIG_OCRE_VFS_MMIO=y`.
+- It only accepts addresses from `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, these are all the devices by default, from `0x40000000` to `0x5fffffff`. For other processors, set both. Make this range as small as possible.
+
+This is about who creates the containers. The container itself can only access the registers from its options.
+
+Ocre does not check if Zephyr or another container uses the same device.
+
+## Example
+
+This program reads a counter that a device increments 100 times each second. Save it as `counter.c`:
+
+<!-- file: counter.c -->
+
+```c
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+/* From the manual of the device */
+
+#define COUNTER_100HZ 0x14
+
+int main(void)
+{
+	int device = open("/dev/fpgaio", O_RDONLY);
+	uint32_t before, after;
+
+	if (device < 0 || pread(device, &before, sizeof(before), COUNTER_100HZ) != sizeof(before)) {
+		perror("/dev/fpgaio");
+		return 1;
+	}
+
+	sleep(1);
+
+	if (pread(device, &after, sizeof(after), COUNTER_100HZ) != sizeof(after)) {
+		perror("/dev/fpgaio");
+		return 1;
+	}
+
+	printf("The counter %s\n", after != before ? "is running" : "does not change");
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o counter.wasm counter.c
+```
+
+The device is in the board `mps2/an521/cpu0`, which QEMU simulates. From the directory of the west workspace, build the firmware with the driver, and start it:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0 -DCONFIG_OCRE_VFS_MMIO=y
+west build -t run
+```
+
+Inside of QEMU, the address of your computer is `10.0.2.2`. So download the image with `ocre pull http://10.0.2.2:8000/counter.wasm`, and run it:
+
+<!-- run: qemu -->
+
+```sh
+ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter.wasm
+```
+
+```
+The counter is running
+```
+
+To change some bits of a register, read it, change them, and write it:
+
+```c
+uint32_t value;
+
+pread(device, &value, sizeof(value), 0x24);
+value |= 1;
+pwrite(device, &value, sizeof(value), 0x24);
+```
+
+This is not atomic. If Zephyr or another container changes the same register in between, their change is lost.

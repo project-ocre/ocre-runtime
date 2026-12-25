@@ -133,6 +133,9 @@ class Target:
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
+    #: The driver mmio, and the board mps2
+    has_mmio = False
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -542,7 +545,8 @@ class Firmware(Zephyr):
         self.has_preemption = qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.has_gpio_inputs = not qemu
-        self.examples = ("firmware",)
+        self.has_mmio = qemu
+        self.examples = ("firmware", "qemu") if qemu else ("firmware",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
 

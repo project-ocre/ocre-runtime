@@ -34,6 +34,13 @@ if(CONFIG_OCRE_VFS_GPIO)
     )
 endif()
 
+if(CONFIG_OCRE_VFS_MMIO)
+    target_sources(OcreVfs
+        PRIVATE
+        ../platform/zephyr/vfs/mmio.c
+    )
+endif()
+
 target_link_libraries(OcreVfs
     PRIVATE
     OcrePlatform

@@ -318,6 +318,35 @@ config OCRE_VFS_GPIO
     help
       A file which is a pin of a GPIO port.
 
+config OCRE_VFS_MMIO
+    bool "Driver 'mmio'"
+    default n
+    depends on !MMU
+    help
+      A file which is the registers of a device.
+
+      Who can create containers can then read and write all the registers
+      from OCRE_VFS_MMIO_START to OCRE_VFS_MMIO_END. This can be used to
+      control the whole system, for example with DMA. So only enable it if
+      they are trusted.
+
+if OCRE_VFS_MMIO
+
+config OCRE_VFS_MMIO_START
+    hex "First address that can be used"
+    default 0x40000000 if CPU_CORTEX_M
+    default 0x0
+
+config OCRE_VFS_MMIO_END
+    hex "Last address that can be used"
+    default 0x5fffffff if CPU_CORTEX_M
+    default 0x0
+    help
+      By default, these are the devices of a Cortex-M. For other processors,
+      the range has to be set.
+
+endif # OCRE_VFS_MMIO
+
 endif # OCRE_VFS
 
 comment "Control Interface"
