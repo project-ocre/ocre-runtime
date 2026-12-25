@@ -20,6 +20,42 @@ Refer to the [Zephyr build system](BuildSystemZephyr.md) documentation for more 
 
 The devcontainer can be build and started in VS Code (using the devcontainer extension) or using the devcontainer-cli and requires a working docker environment. Please refer to the [devcontainer section](Devcontainers.md) for information on how to set up the devcontainer.
 
+### Tools for Ubuntu
+
+If you do not use the Devcontainer, install these tools. For other systems, check the [Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) of Zephyr.
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends git cmake ninja-build gperf \
+  ccache dfu-util device-tree-compiler wget python3-dev python3-venv python3-tk \
+  xz-utils file make gcc gcc-multilib g++-multilib libsdl2-dev libmagic1 curl
+```
+
+The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), to build containers:
+
+```sh
+sudo mkdir -p /opt/wasi-sdk && \
+    curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-29/wasi-sdk-29.0-$(uname -m | sed s/aarch64/arm64/)-linux.tar.gz | \
+        sudo tar zxvf - --strip-components=1 -C /opt/wasi-sdk
+```
+
+West, and a Python package that Ocre needs to create the file system with the images:
+
+```sh
+mkdir ~/zephyrproject
+python3 -m venv ~/zephyrproject/.venv
+source ~/zephyrproject/.venv/bin/activate
+pip install west littlefs-python
+```
+
+After `west update` in one of the two options below, install the Python packages and the toolchains of Zephyr:
+
+```sh
+west zephyr-export
+west packages pip --install
+west sdk install -t x86_64-zephyr-elf aarch64-zephyr-elf arm-zephyr-eabi
+```
+
 ### Native host development setup
 
 The Zephyr build can be done in two ways. We provide a west project with the minimal amount of Zephyr modules,
@@ -36,7 +72,7 @@ Zephyr and its modules will be checked alongside ocre-runtime repository. In the
 `/workspaces/zephyr`, `/workspaces/modules` and so on. In the host, we recommend ocre-runtime to be checked-out in a subdirectory of a workspace, for example:
 
 ```sh
-mkdir ~/zephyrproject
+mkdir -p ~/zephyrproject
 cd ~/zephyrproject
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 ```
@@ -67,7 +103,7 @@ will be checked out.
 The base instructions are based on [Getting Started Guide](https://docs.zephyrproject.org/latest/getting_started/index.html).
 
 ```sh
-mkdir ~/zephyrproject
+mkdir -p ~/zephyrproject
 cd ~/zephyrproject
 west init --mr v4.5.1
 west update
