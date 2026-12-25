@@ -99,6 +99,7 @@ foreach(function malloc calloc realloc strdup eventfd sem_post)
 endforeach()
 
 if(SANITIZER STREQUAL "thread")
+    target_sources(test_context PRIVATE thread_sanitizer_context.c)
     target_sources(test_vfs PRIVATE thread_sanitizer.c)
 
     target_include_directories(test_vfs PRIVATE

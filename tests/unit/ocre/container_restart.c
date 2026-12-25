@@ -476,7 +476,9 @@ static void test_kill_race(void)
 	struct ocre_container *container = start("always");
 	struct fake_container *f = fake_last();
 
+	pthread_mutex_lock(&fake.mutex);
 	fake.exit_at_once = true;
+	pthread_mutex_unlock(&fake.mutex);
 
 	for (int i = 0; i < 300; i++) {
 		fake_exit(f, 0);

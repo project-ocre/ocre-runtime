@@ -43,6 +43,9 @@ struct ocre_context {
 	void *shared_heap; /* NULL until a container needs it */
 	size_t shared_heap_size;
 	bool owns_shared_heap; /* it has to be freed with the context */
+	bool destroying;       /* the containers do not remove themselves anymore */
+	bool has_ended_thread;
+	pthread_t ended_thread; /* of a container that has removed itself */
 };
 
 struct container_node {
@@ -62,6 +65,22 @@ static void free_node(struct ocre_context *context, struct container_node *node)
 	free(node);
 }
 
+/* A thread cannot join itself, so somebody else has to free its stack. It is about to end, so this does not take long.
+ */
+static void join_ended_thread_locked(struct ocre_context *context)
+{
+	if (!context->has_ended_thread) {
+		return;
+	}
+
+	int rc = pthread_join(context->ended_thread, NULL);
+	if (rc) {
+		LOG_ERR("Failed to join thread: rc=%d", rc);
+	}
+
+	context->has_ended_thread = false;
+}
+
 static int lock_context(struct ocre_context *context)
 {
 	int rc = pthread_mutex_lock(&context->mutex);
@@ -69,6 +88,8 @@ static int lock_context(struct ocre_context *context)
 		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
 		return -1;
 	}
+
+	join_ended_thread_locked(context);
 
 	return 0;
 }
@@ -195,6 +216,10 @@ int ocre_context_destroy(struct ocre_context *context)
 		}
 	}
 
+	/* From now on, nobody else changes the list */
+
+	context->destroying = true;
+
 	pthread_mutex_unlock(&context->mutex);
 
 	/* Wait for all containers to exit */
@@ -217,6 +242,8 @@ int ocre_context_destroy(struct ocre_context *context)
 int ocre_context_close(struct ocre_context *context)
 {
 	struct container_node *node, *tmp;
+
+	join_ended_thread_locked(context);
 
 	/* The directories of the containers stay */
 
@@ -301,17 +328,11 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		return NULL;
 	}
 
-	/* The container would be freed at any time, while the user still has a pointer to it */
-
-	if (detached && auto_remove) {
-		LOG_ERR("It is not possible to automatically remove a detached container");
-		return NULL;
-	}
-
 	struct restart restart;
+	const char *policy = arguments ? arguments->restart : NULL;
 
-	if (ocre_restart_parse(arguments ? arguments->restart : NULL, &restart)) {
-		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
+	if (ocre_restart_parse(policy, &restart)) {
+		LOG_ERR("Invalid restart policy '%s'", policy);
 		return NULL;
 	}
 
@@ -550,6 +571,26 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 	}
 
 	return rc;
+}
+
+void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container)
+{
+	if (lock_context(context)) {
+		return;
+	}
+
+	/* Otherwise, who destroys the context waits for the container and removes it */
+
+	if (!context->destroying) {
+		if (ocre_context_remove_container_locked(context, container)) {
+			LOG_ERR("Failed to automatically remove container");
+		} else {
+			context->ended_thread = pthread_self();
+			context->has_ended_thread = true;
+		}
+	}
+
+	pthread_mutex_unlock(&context->mutex);
 }
 
 int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container)

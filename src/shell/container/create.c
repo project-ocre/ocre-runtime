@@ -51,7 +51,8 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	ocre_shell_message(session, "  --rm                     Removes the container when it exits\n");
 	ocre_shell_message(session,
 			   "  --restart POLICY         Starts the container again when it exits: no (default),\n");
-	ocre_shell_message(session, "                           on-failure[:MAX_RETRIES], always or unless-stopped\n");
+	ocre_shell_message(session, "                           on-failure[:MAX_RETRIES], always or unless-stopped.\n");
+	ocre_shell_message(session, "                           Needs '-d', and cannot be used with '--rm'\n");
 	ocre_shell_message(session, "\nOptions '-v', '-D', '-e' and '-k' can be supplied multiple times.\n");
 
 	return -1;
@@ -257,6 +258,14 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
 				   session->name, argv[0]);
 		usage(session, argv[0]);
+		goto cleanup;
+	}
+
+	/* The library checks this too, but cannot tell the user why */
+
+	if (restart && strcmp(restart, "no") && (auto_remove || !detached)) {
+		ocre_shell_message(session, auto_remove ? "'--restart' and '--rm' cannot be used together\n"
+							: "'--restart' needs a detached container, so also use '-d'\n");
 		goto cleanup;
 	}
 
