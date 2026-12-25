@@ -67,6 +67,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | Patch | Without it |
 |-------|------------|
 | `nuttx-readlink.patch` ([24192](https://github.com/apache/nuttx/pull/24192)) | **Containers cannot open files in a file system without symbolic links,** such as littlefs or FAT. This is what most boards have |
+| `nuttx-esp-wlan.patch` ([24195](https://github.com/apache/nuttx/pull/24195)) | NuttX crashes when an ESP32 with Wi-Fi receives data |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
 
@@ -112,6 +113,7 @@ And these ones for the `ocre` command:
 | `CONFIG_NETUTILS_WEBCLIENT` | `ocre pull` |
 | `CONFIG_TTY_SIGINT` | Ctrl-C |
 | `CONFIG_NSH_PIPELINE` | [Pipes](programs/nuttx.md#files-and-pipes) |
+| `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE`, `CONFIG_SYSTEM_TELNETD_SESSION_STACKSIZE` | Stack of the shell: of the first one, of the ones for pipes, and of the ones with telnet. **At least `8192`.** The default is 2 KB, and also 4 KB were not enough: `ps` used 4096 bytes on an ESP32-S3, and NuttX crashed |
 | `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
 | `CONFIG_UART0_RXBUFSIZE`, or the one of your console | If a long command arrives at once, for example because you paste it, what does not fit here is lost. For example, `1024` |
 
@@ -134,6 +136,7 @@ These are the options of Ocre:
 | `CONFIG_OCRE_WAMR_AOT` | Images that are compiled ahead of time. This was not tested | No |
 | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | Log of each container, in bytes. With 0, there are no logs | 4096 |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | The `ocred` and `ocre` programs | Yes |
+| `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | Stack of `ocred`, in bytes. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more |
 | `CONFIG_OCRE_MAX_COMMANDS` | How many `ocre` commands can run at the same time | 8 |
 | `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of each one of them in `ocred`, in bytes | 8192, or 65536 in the simulator |
 
