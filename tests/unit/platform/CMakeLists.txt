@@ -35,7 +35,26 @@ ocre_add_unit_test(download_zephyr
         ../../../src/platform/zephyr/download.c
 )
 
-target_include_directories(test_download_zephyr PRIVATE
-    zephyr
-    ../../../src/platform/include
+# The same, and also https
+ocre_add_unit_test(download_zephyr_https
+    SOURCES
+        download_zephyr.c
+        zephyr/fake_http.c
+        zephyr/fake_tls.c
+        ../../../src/platform/zephyr/download.c
+    WRAP
+        clock_gettime
 )
+
+target_compile_definitions(test_download_zephyr_https PRIVATE
+    CONFIG_CSPRNG_ENABLED=1
+    CONFIG_OCRE_DOWNLOAD_HTTPS=1
+    CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG=3151
+)
+
+foreach(test download_zephyr download_zephyr_https)
+    target_include_directories(test_${test} PRIVATE
+        zephyr
+        ../../../src/platform/include
+    )
+endforeach()

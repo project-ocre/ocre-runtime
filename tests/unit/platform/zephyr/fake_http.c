@@ -64,10 +64,16 @@ int http_client_req(int sock, struct http_request *req, int32_t timeout, void *u
 {
 	int total = 0;
 
-	(void)sock;
 	(void)timeout;
 
 	snprintf(fake_request, sizeof(fake_request), "%s %s", req->host, req->url);
+
+	if (req->payload_cb) {
+		int rc = req->payload_cb(sock, req, user_data);
+		if (rc < 0) {
+			return rc;
+		}
+	}
 
 	for (const char *const *part = fake_answer.parts; part && *part; part++) {
 		const size_t len = strlen(*part);

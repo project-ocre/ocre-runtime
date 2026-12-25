@@ -136,6 +136,7 @@ Some relevant build-time variables are described below:
 - `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
+- `OCRE_HTTPS_CA_FILES`: List of absolute paths of the [certificates to trust](ZephyrConfiguration.md#trusted-certificates) for downloads with https.
 
 #### Storage partition
 

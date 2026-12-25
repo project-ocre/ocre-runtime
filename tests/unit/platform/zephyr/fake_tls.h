@@ -1,0 +1,45 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef FAKE_TLS_H
+#define FAKE_TLS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* TLS sockets that behave as the ones of Zephyr. They are not encrypted. */
+
+struct fake_tls {
+	/* What the test chooses */
+
+	uint32_t problems; /**< What is wrong with the certificate of the server, as in Mbed TLS */
+	int error;	   /**< errno of a handshake that fails for another reason */
+
+	int receive_error; /**< errno of recv() */
+	int closed_after; /**< The server closes the connection after we waited for data this many times. 0 if never. */
+	int delay;	  /**< How long it takes to receive something, in seconds */
+
+	/* What was requested for the last socket */
+
+	int protocol;
+	int verify;	  /**< -1 if it was not set */
+	bool has_timeout; /**< For recv() */
+	char hostname[128];
+	int handshakes; /**< The ones that were successful */
+	int waits;	/**< How many times we waited for data */
+
+	/* The certificates that are trusted */
+
+	const void *certificates;
+	size_t certificates_len;
+	int tag;
+};
+
+extern struct fake_tls fake_tls;
+
+#endif /* FAKE_TLS_H */

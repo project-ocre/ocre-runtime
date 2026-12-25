@@ -12,10 +12,14 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netdb.h>
 #include <unistd.h>
 
@@ -25,7 +29,17 @@
 #include <zephyr/net/http/status.h>
 #include <zephyr/sys/util.h>
 
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+#include <mbedtls/x509_crt.h>
+#include <zephyr/net/socket.h>
+#include <zephyr/net/tls_credentials.h>
+#endif
+
 #include <ocre/platform/download.h>
+
+#if defined(CONFIG_OCRE_DOWNLOAD_HTTPS) && !defined(CONFIG_CSPRNG_ENABLED) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM)
+#error "CONFIG_OCRE_DOWNLOAD_HTTPS needs a source of random numbers in the hardware (zephyr,entropy in the devicetree)"
+#endif
 
 #define OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE (256)
 
@@ -42,6 +56,9 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 struct download {
 	int fd;
 	int messages;
+	int sock;
+	bool https;
+	time_t start;
 	bool complete; /* We got everything, and it is in the file */
 	bool failed;
 };
@@ -75,6 +92,56 @@ static int write_all(int fd, const uint8_t *data, size_t len)
 	return 0;
 }
 
+static time_t uptime(void)
+{
+	struct timespec now = {0};
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	return now.tv_sec;
+}
+
+/* The HTTP client waits with poll(). If the server closes the connection without telling it with TLS, for example
+ * because it crashed, then the poll() of Zephyr 4.5.1 finds that there is something to read, but that it is not data,
+ * and repeats this until the timeout, without giving the processor to the threads with a lower priority. But recv()
+ * works. So call this before the HTTP client waits.
+ */
+static int wait_for_data(const struct download *download)
+{
+	char nothing;
+	struct pollfd pfd = {.fd = download->sock, .events = POLLIN};
+
+	if (!download->https) {
+		return 0;
+	}
+
+	if (recv(download->sock, &nothing, 0, 0) < 0) {
+		message(download->messages, "Failed to receive: errno=%d\n", errno);
+		return -1;
+	}
+
+	if (poll(&pfd, 1, 0) <= 0) {
+		message(download->messages, "The server closed the connection\n");
+		return -1;
+	}
+
+	if (uptime() - download->start > TIMEOUT_MS / MSEC_PER_SEC) {
+		message(download->messages, "The download takes too long\n");
+		return -1;
+	}
+
+	return 0;
+}
+
+/* There is nothing more to send, but it is called just before the HTTP client waits for the first time */
+static int request_sent_cb(int sock, struct http_request *req, void *user_data)
+{
+	(void)sock;
+	(void)req;
+
+	return wait_for_data(user_data);
+}
+
 /* The HTTP client ignores the result if this is the last part of the response, so also remember it */
 static int response_cb(struct http_response *rsp, enum http_final_call final_data, void *user_data)
 {
@@ -98,7 +165,140 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 
 	download->complete = final_data == HTTP_DATA_FINAL;
 
+	return download->complete ? 0 : wait_for_data(download);
+}
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+/* A string in the PEM format. It is empty if the build has no certificates. */
+static const unsigned char ca_certificates[] = {
+#include "ca_certificates.inc"
+};
+
+/* After the handshake, Zephyr only tells that it failed. So remember why. This does not accept anything: the flags stay
+ * as they are.
+ */
+static int verify_cb(void *arg, mbedtls_x509_crt *certificate, int depth, uint32_t *flags)
+{
+	uint32_t *problems = arg;
+
+	(void)certificate;
+	(void)depth;
+
+	*problems |= *flags;
+
 	return 0;
+}
+
+/* The certificate of the server and its name are always verified. There must be no option to disable this. */
+static int configure_tls(int sock, const char *hostname, uint32_t *problems, int messages)
+{
+	const sec_tag_t tags[] = {CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG};
+	const int verify = TLS_PEER_VERIFY_REQUIRED;
+	const struct zsock_tls_cert_verify_cb callback = {.cb = verify_cb, .ctx = problems};
+	const struct timeval timeout = {.tv_sec = TIMEOUT_MS / MSEC_PER_SEC};
+
+	/* If the application or the last download has already added them, this fails, and it is fine */
+
+	if (sizeof(ca_certificates) > 1) {
+		tls_credential_add(tags[0], TLS_CREDENTIAL_CA_CERTIFICATE, ca_certificates, sizeof(ca_certificates));
+	}
+
+	if (setsockopt(sock, SOL_TLS, TLS_SEC_TAG_LIST, tags, sizeof(tags))) {
+		if (errno == ENOENT) {
+			message(messages, "This firmware has no trusted certificates for https\n");
+		} else {
+			message(messages, "Failed to use the trusted certificates: errno=%d\n", errno);
+		}
+
+		return -1;
+	}
+
+	if (setsockopt(sock, SOL_TLS, TLS_PEER_VERIFY, &verify, sizeof(verify)) ||
+	    setsockopt(sock, SOL_TLS, TLS_HOSTNAME, hostname, strlen(hostname) + 1) ||
+	    setsockopt(sock, SOL_TLS, TLS_CERT_VERIFY_CALLBACK, &callback, sizeof(callback)) ||
+	    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
+		message(messages, "Failed to configure TLS: errno=%d\n", errno);
+		return -1;
+	}
+
+	return 0;
+}
+
+static void explain_tls_failure(uint32_t problems, const char *hostname, int messages)
+{
+	const int error = errno;
+
+	if (problems & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
+		message(messages, "The certificate of the server is not trusted\n");
+	} else if (problems & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+		message(messages, "The certificate of the server is not for '%.64s'\n", hostname);
+	} else if (problems & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
+		message(messages, "The certificate of the server has expired, or is not valid yet\n");
+	} else if (problems) {
+		message(messages, "The certificate of the server is not accepted: 0x%x\n", (unsigned int)problems);
+	} else if (error == ECONNABORTED) {
+		message(messages, "The TLS handshake failed. The server may need another version of TLS\n");
+	} else {
+		message(messages, "Failed to connect with TLS: errno=%d\n", error);
+	}
+}
+#endif
+
+/* Returns the socket, or -1 on error */
+static int connect_server(const struct addrinfo *address, const char *hostname, bool https, int messages)
+{
+	int protocol = address->ai_protocol;
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	/* The socket keeps a pointer to this until it is closed. There is only one download at a time. */
+
+	static uint32_t problems;
+
+	problems = 0;
+
+	if (https) {
+		/* The oldest version that is allowed */
+
+		protocol = IS_ENABLED(CONFIG_MBEDTLS_SSL_PROTO_TLS1_2) ? IPPROTO_TLS_1_2 : IPPROTO_TLS_1_3;
+	}
+#endif
+
+	int sock = socket(address->ai_family, address->ai_socktype, protocol);
+	if (sock < 0) {
+		message(messages, "Error %d on socket(), errno: %d\n", sock, errno);
+		return -1;
+	}
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	if (https && configure_tls(sock, hostname, &problems, messages)) {
+		close(sock);
+		return -1;
+	}
+#endif
+
+	/* With TLS, this is also the handshake */
+
+	int rc = connect(sock, address->ai_addr, address->ai_addrlen);
+	if (rc < 0) {
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+		if (https) {
+			explain_tls_failure(problems, hostname, messages);
+			close(sock);
+			return -1;
+		}
+#endif
+		message(messages, "Error %d on connect(), errno: %d\n", rc, errno);
+		close(sock);
+		return -1;
+	}
+
+	return sock;
+}
+
+static bool has_schema(const char *url, const struct http_parser_url *parsed, const char *schema)
+{
+	return parsed->field_data[UF_SCHEMA].len == strlen(schema) &&
+	       !strncasecmp(url + parsed->field_data[UF_SCHEMA].off, schema, strlen(schema));
 }
 
 static int download_file(const char *url, const char *filepath, int messages)
@@ -126,16 +326,19 @@ static int download_file(const char *url, const char *filepath, int messages)
 		goto finish;
 	}
 
-	uint16_t port = 0;
 	char port_str[6];
 
-	if (!strncmp("http", url + parsed_url.field_data[UF_SCHEMA].off, parsed_url.field_data[UF_SCHEMA].len)) {
-		port = 80;
+	const bool https = has_schema(url, &parsed_url, "https");
+
+	if (https && !IS_ENABLED(CONFIG_OCRE_DOWNLOAD_HTTPS)) {
+		message(messages, "https is not enabled in this firmware\n");
+		goto finish;
+	}
+
+	if (https) {
+		strcpy(port_str, "443");
+	} else if (has_schema(url, &parsed_url, "http")) {
 		strcpy(port_str, "80");
-		// } else if (!strncmp("https", url + parsed_url.field_data[UF_SCHEMA].off,
-		// 		    parsed_url.field_data[UF_SCHEMA].len)) {
-		// 	port = 443;
-		// 	strcpy(port_str, "443");
 	} else {
 		message(messages, "Unsupported URL schema: '%s'\n", url + parsed_url.field_data[UF_SCHEMA].off);
 		goto finish;
@@ -147,7 +350,6 @@ static int download_file(const char *url, const char *filepath, int messages)
 			goto finish;
 		}
 
-		port = parsed_url.port;
 		memcpy(port_str, url + parsed_url.field_data[UF_PORT].off, parsed_url.field_data[UF_PORT].len);
 		port_str[parsed_url.field_data[UF_PORT].len] = '\0';
 	}
@@ -195,20 +397,10 @@ static int download_file(const char *url, const char *filepath, int messages)
 		goto finish;
 	}
 
-	/* Socket */
-
-	sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-
-	if (sock < 0) {
-		message(messages, "Error %d on socket()\n", sock);
-		goto finish;
-	}
-
 	/* Connection */
 
-	st = connect(sock, res->ai_addr, res->ai_addrlen);
-	if (st < 0) {
-		message(messages, "Error %d on connect(), errno: %d\n", st, errno);
+	sock = connect_server(res, hostname, https, messages);
+	if (sock < 0) {
 		goto finish;
 	}
 
@@ -225,8 +417,9 @@ static int download_file(const char *url, const char *filepath, int messages)
 	req.response = response_cb;
 	req.recv_buf = (uint8_t *)response;
 	req.recv_buf_len = OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE;
+	req.payload_cb = request_sent_cb;
 
-	struct download download = {.fd = fd, .messages = messages};
+	struct download download = {.fd = fd, .messages = messages, .sock = sock, .https = https, .start = uptime()};
 
 	st = http_client_req(sock, &req, TIMEOUT_MS, &download);
 	if (st < 0) {

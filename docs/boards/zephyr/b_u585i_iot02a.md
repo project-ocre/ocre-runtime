@@ -103,6 +103,8 @@ west build -p always -b b_u585i_iot02a --shield enc28j60 src/samples/firmware/ze
 
 Replace `enc28j60` with `wiznet_w5500` if WIZnet W5500 ethernet shield is used.
 
+The firmware can download images with https, if you choose the [certificates to trust](../../samples/firmware.md#downloads-with-https). The random numbers for this come from the hardware.
+
 ### Preloading Images
 
 The commands above do not preload any image. Add the ones you need, for example:
