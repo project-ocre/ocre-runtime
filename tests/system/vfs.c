@@ -496,8 +496,31 @@ void test_find(void)
 void test_invalid_devices(void)
 {
 	static const char *const invalid[] = {
-		"",	  "/dev/x",	"/dev/x=",	"/dev/x=missing",     "dev/x=null",
-		"/=null", "/../x=null", "/dev/x=null,", "/dev/x=null,option", "/dev/x=test,text=other",
+		"",
+		"/dev/x",
+		"/dev/x=",
+		"/dev/x=missing",
+		"dev/x=null",
+		"/=null",
+		"/../x=null",
+		"/dev/x=null,",
+		"/dev/x=null,option",
+		"/dev/x=timer,every=0",
+		"/dev/x=timer,every=",
+		"/dev/x=timer,every",
+		"/dev/x=timer,every=-1",
+		"/dev/x=timer,every=1m",
+		"/dev/x=timer,every=1 s",
+		"/dev/x=timer,every=1sec",
+		"/dev/x=timer,every=s",
+		"/dev/x=timer,after=1",
+		"/dev/x=timer,after=1,once=1",
+		"/dev/x=timer,every=1,after=0",
+		"/dev/x=timer,every=315360001s",
+		"/dev/x=timer,every=99999999999999999999999",
+		"/dev/x=timer,every=1,every=2",
+		"/dev/x=timer,every=1,once=2",
+		"/dev/x=test,text=other",
 	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
@@ -544,6 +567,12 @@ void test_null(void)
 	run(LIST("null"), NULL, NULL, LIST("/dev/null=null"));
 }
 
+void test_timer(void)
+{
+	run(LIST("timer"), NULL, NULL,
+	    LIST("/dev/tick=timer", "/dev/every=timer,every=30", "/dev/after=timer,every=30s,after=20ms"));
+}
+
 void test_limit(void)
 {
 	run(LIST("limit"), NULL, NULL, LIST("/dev/null=null"));
@@ -567,6 +596,25 @@ void test_freopen(void)
 
 	TEST_ASSERT_EQUAL_INT(6, recv(output[0], buffer, sizeof(buffer) - 1, MSG_DONTWAIT));
 	TEST_ASSERT_EQUAL_STRING("before", buffer);
+}
+
+void test_poll_mixed(void)
+{
+	const struct ocre_container_args args = {.argv = LIST("poll_mixed"), .devices = LIST("/dev/tick=timer")};
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	wait_until_ready();
+	usleep(100000);
+	TEST_ASSERT_EQUAL_INT(1, write(input[0], "x", 1));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_poll_absolute(void)
+{
+	run(LIST("poll_absolute"), NULL, NULL, LIST("/dev/tick=timer"));
 }
 
 static void expect_output(const char *text)
@@ -682,7 +730,14 @@ void test_end_waiting(void)
 
 void test_every_device(void)
 {
-	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null"));
+	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null", "/dev/tick=timer"));
+}
+
+void test_end_waiting_for_timer(void)
+{
+	end_waiting("read-timer", "/dev/tick=timer");
+	end_waiting("poll-timer", "/dev/tick=timer");
+	end_waiting("poll-mixed-timer", "/dev/tick=timer");
 }
 
 static void write_host_text(const char *directory, const char *name, const char *text)
@@ -870,7 +925,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	const struct ocre_container_args args = {
 		.argv = LIST(seed_text, calls_text, wild ? "wild" : NULL),
 		.mounts = LIST(mount),
-		.devices = LIST("/null=null"),
+		.devices = LIST("/null=null", "/tick=timer"),
 	};
 	struct ocre_container *container = create(image, &args);
 	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
@@ -1117,7 +1172,7 @@ void test_nothing_is_lost(void)
 	const struct ocre_container_args args = {
 		.argv = LIST("open_all"),
 		.mounts = LIST(data),
-		.devices = LIST("/dev/null=null", "/test=test"),
+		.devices = LIST("/dev/null=null", "/dev/tick=timer", "/test=test"),
 	};
 	struct ocre_container *container = create("vfs.wasm", &args);
 	int before = 0;
@@ -1212,6 +1267,17 @@ void test_usual_files(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+void test_threads(void)
+{
+	const struct ocre_container_args args = {.devices = LIST("/dev/tick=timer")};
+	struct ocre_container *container = create("vfs_threads.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 #ifndef __ZEPHYR__
 
 /* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
@@ -1256,12 +1322,16 @@ int main(void)
 	RUN_TEST(test_list);
 	RUN_TEST(test_filesystem);
 	RUN_TEST(test_null);
+	RUN_TEST(test_timer);
 	RUN_TEST(test_limit);
 	RUN_TEST(test_driver);
 	RUN_TEST(test_driver_poll_mixed);
 	RUN_TEST(test_documentation_driver);
 	RUN_TEST(test_freopen);
+	RUN_TEST(test_poll_mixed);
+	RUN_TEST(test_poll_absolute);
 	RUN_TEST(test_end_waiting);
+	RUN_TEST(test_end_waiting_for_timer);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_priority);
 	RUN_TEST(test_start_function_is_first);
@@ -1276,6 +1346,7 @@ int main(void)
 #ifndef __ZEPHYR__
 	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
 
+	RUN_TEST(test_threads);
 	RUN_TEST(test_start_function_of_thread);
 	RUN_TEST(test_races);
 

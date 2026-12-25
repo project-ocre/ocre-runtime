@@ -8,10 +8,10 @@ SPDX-License-Identifier: Apache-2.0 -->
 A container can have files that are not in any filesystem. A *driver* of Ocre serves them, and decides what happens when they are read or written. The container uses them like any other file, with `open()`, `read()`, `write()` and `poll()`.
 
 ```sh
-ocre run -D /var/log/app.log=null my-image.wasm
+ocre run -D /dev/tick=timer,every=1000 my-image.wasm
 ```
 
-In this container, everything that is written to `/var/log/app.log` is discarded.
+In this container, a read of `/dev/tick` waits for the next second.
 
 ## Why files
 
@@ -22,12 +22,37 @@ In this container, everything that is written to `/var/log/app.log` is discarded
 
 ## The first example
 
-The program is in the page of the [driver `null`](drivers/null.md#example). It writes messages to `/var/log/app.log`, and only its result to the output. Save it as `verbose.c`.
+This program waits for three lines, and counts them. Save it as `tick.c`:
+
+<!-- file: tick.c -->
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+	FILE *tick = fopen("/dev/tick", "r");
+	char line[32];
+
+	if (!tick) {
+		perror("/dev/tick");
+		return 1;
+	}
+
+	for (int i = 1; i <= 3 && fgets(line, sizeof(line), tick); i++) {
+		printf("tick %d\n", i);
+	}
+
+	fclose(tick);
+
+	return 0;
+}
+```
 
 1. Compile it with the WASI SDK, which is in the [Devcontainers](../Devcontainers.md):
 
    ```sh
-   /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o verbose.wasm verbose.c
+   /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o tick.wasm tick.c
    ```
 
 2. Get `ocre`. On Linux, [install it](../Packages.md) or [build it](../GetStartedLinux.md#main-ocre-library-and-samples).
@@ -39,7 +64,7 @@ The program is in the page of the [driver `null`](drivers/null.md#example). It w
    west build -t run
    ```
 
-3. Give the image to Ocre. In another terminal, start a web server in the directory of `verbose.wasm`:
+3. Give the image to Ocre. In another terminal, start a web server in the directory of `tick.wasm`:
 
    ```sh
    python3 -m http.server 8000
@@ -48,19 +73,23 @@ The program is in the page of the [driver `null`](drivers/null.md#example). It w
    And download the image from it:
 
    ```sh
-   ocre pull http://127.0.0.1:8000/verbose.wasm
+   ocre pull http://127.0.0.1:8000/tick.wasm
    ```
 
-4. Run it. Nobody needs the messages here, so the driver `null` discards them:
+4. Run it. The [driver `timer`](drivers/timer.md) writes a line to `/dev/tick` each second:
 
 <!-- run: linux, firmware -->
 
 ```sh
-ocre run --rm -D /var/log/app.log=null verbose.wasm
+ocre run --rm -D /dev/tick=timer,every=1000 tick.wasm
 ```
 
+It prints a line each second, and then it ends:
+
 ```
-The sum is 5050
+tick 1
+tick 2
+tick 3
 ```
 
 Without the option `-D`, there is no such file:
@@ -68,11 +97,11 @@ Without the option `-D`, there is no such file:
 <!-- run: linux, firmware -->
 
 ```sh
-ocre run --rm verbose.wasm
+ocre run --rm tick.wasm
 ```
 
 ```
-/var/log/app.log: No such file or directory
+/dev/tick: No such file or directory
 ```
 
 ## The drivers
@@ -80,6 +109,7 @@ ocre run --rm verbose.wasm
 | Driver                                | What the file is                                       | Linux | Zephyr |
 |---------------------------------------|--------------------------------------------------------|-------|--------|
 | [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
+| [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    |
 
 On Linux, all of them are always there. On Zephyr, each one has an [option](#zephyr).
 
@@ -89,7 +119,7 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 
 | The container needs | Use |
 |---------------------|-----|
-| To write to a file that nobody needs | The driver [`null`](drivers/null.md) |
+| A timer, or to wait for a timer and something else together | The driver [`timer`](drivers/timer.md) |
 | The network | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
@@ -104,6 +134,7 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 |------------------------------|---------------------------------------------------|
 | `CONFIG_OCRE_VFS`            | No                                                |
 | `CONFIG_OCRE_VFS_NULL`       | Yes                                               |
+| `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |
 
 The [limits](../ZephyrConfiguration.md#limits) say what else each container with virtual files needs.

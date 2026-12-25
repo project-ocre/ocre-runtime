@@ -120,7 +120,16 @@ The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
 
 ### Virtual files
 
-A container can also have [virtual files](vfs/README.md), which are not in any filesystem. A driver of Ocre serves them. The program opens the path, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`.
+Timers can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
+
+```c
+FILE *tick = fopen("/dev/tick", "r");
+char line[32];
+
+while (fgets(line, sizeof(line), tick)) {
+	/* Do something each time that the timer expires */
+}
+```
 
 ## Network
 

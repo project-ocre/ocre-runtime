@@ -9,6 +9,7 @@ target_sources(OcreVfs
     PRIVATE
     vfs.c
     drivers/null.c
+    drivers/timer.c
 )
 
 target_link_libraries(OcreVfs

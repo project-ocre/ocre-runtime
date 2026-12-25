@@ -27,6 +27,7 @@ ocre_libc_app(vfs_random --target=wasm32-wasip1)
 
 set(OCRE_LIBC_THREADS --target=wasm32-wasip1-threads -pthread
     -Wl,--import-memory,--export-memory,--max-memory=1048576 -Wl,-z,stack-size=8192)
+ocre_libc_app(vfs_threads ${OCRE_LIBC_THREADS})
 ocre_libc_app(vfs_random_threads ${OCRE_LIBC_THREADS})
 ocre_libc_app(vfs_race ${OCRE_LIBC_THREADS})
 
@@ -47,6 +48,7 @@ list(APPEND OCRE_PRELOADED_IMAGES
     ${OCRE_LIBC_APPS_DIR}/vfs_race.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_random.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_random_threads.wasm
+    ${OCRE_LIBC_APPS_DIR}/vfs_threads.wasm
     ${OCRE_DOCS_EXAMPLES_DIR}/room.wasm
     ${OCRE_DOCS_EXAMPLES_DIR}/verbose.wasm
 )
