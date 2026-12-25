@@ -44,8 +44,8 @@ class Target:
     #: A part of what "ocre -v run" shows, besides the address of the context
     verbose_message = "Using context: "
 
-    #: Containers can have a restart policy
-    has_restart = True
+    #: The restart policy also starts the containers together with the system
+    has_start_at_boot = True
 
     #: A container that never waits does not stop everything else
     has_preemption = True
@@ -497,7 +497,7 @@ class OciImage(Daemon):
 
 class Zephyr(Target):
     mode = "firmware"
-    has_restart = False
+    has_start_at_boot = False
     has_supervisor = False
     has_users = False
     has_detached_removal = False
@@ -607,7 +607,7 @@ class Nuttx(Target):
     mode = "daemon"
     port = 2323
     container_port = 2324
-    has_restart = False
+    has_start_at_boot = False
     has_supervisor = False
     has_detached_removal = False
     has_attach_end = False

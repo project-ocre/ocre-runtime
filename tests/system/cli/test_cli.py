@@ -1417,7 +1417,6 @@ class Stop(TestCase):
                 output = self.ok("ocre logs c")
                 self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
 
-    @needs("has_restart")
     def test_restart_policy(self):
         self.ok("ocre run -d -n c --restart always cli.wasm out again wait")
         self.ok("ocre stop c")
@@ -1567,7 +1566,6 @@ class Pause(TestCase):
                 self.ok("ocre kill c")
                 self.ok("ocre rm c")
 
-    @needs("has_restart")
     def test_kill_with_restart_policy(self):
         self.ok("ocre run -d -n c --restart always cli.wasm wait")
         self.ok("ocre pause c")
@@ -2035,14 +2033,6 @@ class Restart(TestCase):
             first.wait(0.1)
         self.fail(f"It only started {self.runs()} times")
 
-    def test_not_supported(self):
-        if target.has_restart:
-            self.skipTest("It is supported")
-        self.fails("ocre run -d -n c --restart always cli.wasm",
-                   "Failed to create container")
-        self.ok("ocre run -d -n c --restart no cli.wasm")
-
-    @needs("has_restart")
     def test_maximum(self):
         start = time.monotonic()
         self.ok("ocre run -d -n c --restart on-failure:2 cli.wasm out again exit 3")
@@ -2052,7 +2042,6 @@ class Restart(TestCase):
         self.assertGreater(time.monotonic() - start, 0.3)
         self.assertEqual("3\n", self.ok("ocre wait c"))
 
-    @needs("has_restart")
     def test_failures(self):
         self.ok("ocre run -d -n c --restart on-failure cli.wasm out again trap")
         self.wait_for_runs(3)
@@ -2080,7 +2069,6 @@ class Restart(TestCase):
                     self.ok("ocre kill c")
                 self.ok("ocre rm c")
 
-    @needs("has_restart")
     def test_always(self):
         for policy in ("always", "unless-stopped"):
             with self.subTest(policy):
@@ -2100,14 +2088,32 @@ class Restart(TestCase):
                 self.ok("ocre kill c")
                 self.ok("ocre rm c")
 
-    @needs("has_restart")
     def test_no(self):
         self.ok("ocre run -d -n c --restart no cli.wasm out again exit 1")
         self.ok("ocre wait c")
         first.wait(0.5)
         self.assertEqual(1, self.runs())
 
-    @needs("has_restart")
+    def test_between_two_starts(self):
+        # The fourth start is 0.8 seconds after the third one
+        self.ok(
+            "ocre create -d -n c --restart always cli.wasm out again exit 3")
+        self.ok("ocre start c")
+        self.wait_for_runs(4)
+        self.assertStatus("STOPPED", "c")
+        # The result of the last run
+        self.assertEqual("3\n", self.ok("ocre wait c"))
+        self.fails("ocre pause c", "is not running")
+        # The user does not have to wait, and this is a new log
+        self.ok("ocre start c")
+        self.assertLess(self.runs(), 4)
+        self.wait_for_runs(4)
+        self.ok("ocre rm c")
+        self.assertEqual({}, self.containers())
+        self.ok("ocre run -n c cli.wasm out other")
+        first.wait(2)
+        self.assertEqual("other\n", self.ok("ocre logs c"))
+
     def test_ctrl_c(self):
         self.ok("ocre run -d -n c --restart always cli.wasm out again tick")
         first.start_command("ocre attach c")
@@ -2118,7 +2124,6 @@ class Restart(TestCase):
         self.assertStatus("STOPPED", "c")
         self.assertEqual(1, self.runs())
 
-    @needs("has_restart")
     def test_invalid(self):
         for options in ("--restart always", "-d --rm --restart always", "-d --restart on-failure:x",
                         "-d --restart on-failure:-1", "-d --restart always:1", "-d --restart nothing"):
@@ -2285,17 +2290,17 @@ class Crash(TestCase):
             ["always", "killed-always", "killed-unless-stopped"])
 
     @needs("can_crash")
-    @needs("has_restart")
+    @needs("has_start_at_boot")
     def test_start_at_boot(self):
         self.check_start_at_boot(self.crash, "137\n")
 
     @needs("can_crash")
-    @needs("has_restart")
+    @needs("has_start_at_boot")
     def test_start_at_boot_after_shutdown(self):
         self.check_start_at_boot(self.shut_down, "143\n")
 
     @needs("can_crash")
-    @needs("has_restart")
+    @needs("has_start_at_boot")
     def test_shutdown_lets_containers_finish(self):
         self.ok("ocre run -d -n clean cli.wasm "
                 "on-stop continue out ready wait out goodbye exit 3")
@@ -2315,7 +2320,7 @@ class Crash(TestCase):
         self.assertRunning(["slow"])
 
     @needs("can_crash")
-    @needs("has_restart")
+    @needs("has_start_at_boot")
     def test_shutdown_between_two_starts(self):
         for policy in ("always", "unless-stopped"):
             self.ok(
@@ -2612,7 +2617,6 @@ NOT_EVERYWHERE = {
     "has_socket_option": ["ocre -H SOCKET_PATH"],
     "has_workdir_option": ["ocre -w WORKDIR"],
     "has_service_commands": ["ocre boot", "ocre shutdown"],
-    "has_restart": ["ocre container create --restart POLICY", "ocre container run --restart POLICY"],
     "has_network": ["ocre pull", "ocre image pull",
                     "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT"],
     "gpio_port": ["-D gpio", "-D gpio,port=LABEL", "-D gpio,pin=N", "-D gpio,out"],

@@ -677,6 +677,30 @@ void test_ocre_context_auto_remove_detached(void)
 #endif
 }
 
+/* The policies are tested with the command line. This is about the runtime engine: it runs the same instance again. */
+void test_ocre_context_restart(void)
+{
+	int status;
+	const struct ocre_container_args args = {.restart = "on-failure:2"};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return1.wasm", NULL, "restart", true, false, &args,
+					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* After 100 and 200 ms. A slow device needs more time. Zephyr cannot do this in one call. */
+
+	for (int i = 0; i < 15; i++) {
+		usleep(100000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 static void *wait_thread(void *arg)
 {
 	struct ocre_container *container = arg;
@@ -770,5 +794,6 @@ int main(void)
 	RUN_TEST(test_ocre_context_auto_remove_not_started);
 	RUN_TEST(test_ocre_context_auto_remove_detached);
 	RUN_TEST(test_ocre_context_auto_remove_while_waiting);
+	RUN_TEST(test_ocre_context_restart);
 	return UNITY_END();
 }

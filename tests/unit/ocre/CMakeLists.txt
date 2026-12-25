@@ -51,6 +51,13 @@ ocre_add_unit_test(container
     WRAP pthread_create pthread_join pthread_cond_wait
 )
 
+# This one controls the time
+ocre_add_unit_test(container_restart
+    SOURCES container_restart.c
+    LIBRARIES OcreTestLibrary
+    WRAP clock_gettime pthread_cond_timedwait
+)
+
 # The logs and attach in the firmware. This container.c replaces the one of the library.
 ocre_add_unit_test(container_log
     SOURCES container_log.c ../../../src/ocre/container.c

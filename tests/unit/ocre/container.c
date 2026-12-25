@@ -359,6 +359,43 @@ static void test_auto_remove_detached_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
 }
 
+/* Without memory for another thread, the container still has to start again */
+static void test_restart_without_threads(void)
+{
+	const struct ocre_container_args args = {.restart = "always"};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* If there is memory for a new thread when it is time to start, then it is used. The runtime engine checks it.
+	 */
+
+	pthread_create_fails = true;
+	fake_exit(fake_last(), 3);
+	ASSERT_EXIT_CODE(3, container);
+	usleep(20000);
+	pthread_create_fails = false;
+	fake_wait_executing(fake_last(), 2);
+
+	/* If not, it is the same one */
+
+	fake.few_threads = true;
+	pthread_create_fails = true;
+	fake_exit(fake_last(), 4);
+	fake_wait_executing(fake_last(), 3);
+	fake_exit(fake_last(), 5);
+	ASSERT_EXIT_CODE(5, container);
+	ASSERT_STATUS(STOPPED, container);
+
+	/* It can also be stopped while it waits */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	usleep(300000);
+	ASSERT_STATUS(STOPPED, container);
+	TEST_ASSERT_EQUAL_INT(3, fake_last()->executed);
+}
+
 /* Hold */
 
 static void test_hold(void)
@@ -868,6 +905,7 @@ int main(void)
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);
 	RUN_TEST(test_auto_remove_detached_fails);
+	RUN_TEST(test_restart_without_threads);
 	RUN_TEST(test_hold);
 	RUN_TEST(test_hold_invalid);
 	RUN_TEST(test_exit_status_is_the_same_as_posix);
