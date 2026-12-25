@@ -81,6 +81,7 @@ This has a cost. For the `firmware` sample, it is about:
 |-------|-------|------------|
 | `b_u585i_iot02a` | 114 KB | 4 KB |
 | `pico_plus2/rp2350b/m33_0/w` | 114 KB | 4 KB |
+| `esp32s3_devkitc` | 144 KB | 3 KB |
 
 During a download, it also needs between 30 KB and 46 KB of the C library heap, depending on the certificates, and 4.5 KB of the stack of the shell. The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
 
