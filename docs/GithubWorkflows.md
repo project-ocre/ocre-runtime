@@ -15,7 +15,7 @@ The CI of Ocre builds and tests every change with [GitHub Actions](https://docs.
 - For each push to `main`.
 - When somebody starts it from the "Actions" tab, or with `gh workflow run main.yml --ref <branch>`. This also builds the images of the Devcontainers again.
 
-A new commit cancels the run of the previous one in the same branch. A complete run takes about 15 minutes.
+A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers). A complete run takes about 15 minutes.
 
 ```mermaid
 flowchart LR
