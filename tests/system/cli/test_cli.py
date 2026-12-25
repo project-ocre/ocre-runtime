@@ -196,8 +196,9 @@ def setUpModule():
     first = target.open_terminal()
     second = target.open_terminal() if target.has_two_terminals else None
     if target.has_network:
-        # It can be there from the last time
-        first.run("ocre image rm cli.wasm")
+        # They can be there from the last time, or from a firmware with images
+        for name in ("cli.wasm", "hello-world.wasm"):
+            first.run(f"ocre image rm {name}")
         pull_program()
     # This does not test anything
     Terminal.finished.clear()
@@ -1650,7 +1651,10 @@ class Volumes(TestCase):
 
     def test_used(self):
         message = "Volume 'data' is used by a container. Remove the container first."
-        self.ok("ocre run -d -n c -v data:/data cli.wasm write /data/a.txt hello wait")
+        self.ok(
+            "ocre run -d -n c -v data:/data cli.wasm write /data/a.txt hello out ready wait")
+        # In the flash of a board, it takes a moment until the file is there
+        self.wait_until_ready()
         self.fails("ocre volume rm data", message)
         # It could be started again
         self.ok("ocre kill c")
@@ -2731,13 +2735,16 @@ def main():
     nuttx.add_argument("board", choices=("sim", "qemu-armv7a"))
     nuttx.add_argument("build_dir")
 
-    board = programs.add_parser("board")
-    board.add_argument(
-        "serial", help="serial port with the console of the board, such as /dev/ttyACM0")
-    board.add_argument(
-        "--address", help="address of the board, if it has a network and telnet")
-    board.add_argument(
-        "--server", help="address of this computer, if the board has a network")
+    board = programs.add_parser("board", help="with the firmware for Zephyr")
+    nuttx_board = programs.add_parser(
+        "nuttx-board", help="with the firmware for NuttX")
+    for arguments in (board, nuttx_board):
+        arguments.add_argument(
+            "serial", help="serial port with the console of the board, such as /dev/ttyACM0")
+        arguments.add_argument(
+            "--address", help="address of the board, if it has a network and telnet")
+        arguments.add_argument(
+            "--server", help="address of this computer, if the board has a network")
     board.add_argument(
         "--certificates", help="directory from build.sh, if the board has a network and https")
 
@@ -2767,9 +2774,11 @@ def main():
         target = targets.OciImage(args.ocre, args.image)
     elif args.target == "nuttx":
         target = targets.Nuttx(args.board, args.build_dir)
+    elif args.target in ("board", "nuttx-board") and (args.address is None) != (args.server is None):
+        parser.error("--address and --server need each other")
+    elif args.target == "nuttx-board":
+        target = targets.NuttxBoard(args.serial, args.address, args.server)
     elif args.target == "board":
-        if (args.address is None) != (args.server is None):
-            parser.error("--address and --server need each other")
         if args.certificates and not args.address:
             parser.error("--certificates needs --address")
         target = targets.Board(

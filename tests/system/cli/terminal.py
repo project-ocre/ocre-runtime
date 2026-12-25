@@ -210,9 +210,8 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
             os.killpg(self.process.pid, signal.SIGCONT)
 
 
-class SerialTerminal(ZephyrShell, Terminal):
+class SerialPort(Terminal):
     """The console of a real board"""
-    prompt = "ocre:~$ "
 
     def __init__(self, path):
         super().__init__()
@@ -221,7 +220,6 @@ class SerialTerminal(ZephyrShell, Terminal):
         attributes = termios.tcgetattr(self.fd)
         attributes[4] = attributes[5] = termios.B115200
         termios.tcsetattr(self.fd, termios.TCSANOW, attributes)
-        self.setup()
 
     def read(self, timeout):
         if not select.select([self.fd], [], [], timeout)[0]:
@@ -235,10 +233,21 @@ class SerialTerminal(ZephyrShell, Terminal):
             time.sleep(0.002)
 
     def close(self):
+        os.close(self.fd)
+
+
+class SerialTerminal(ZephyrShell, SerialPort):
+    prompt = "ocre:~$ "
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.setup()
+
+    def close(self):
         # As before the test
         self.type("shell echo on\r")
         self.wait(0.3)
-        os.close(self.fd)
+        super().close()
 
 
 class SocketTerminal(Terminal):
@@ -297,9 +306,21 @@ class NuttxShell:
         return self.background.sub("", output), success
 
 
-class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
-    """The console of the simulator or of QEMU"""
+class NuttxConsole(NuttxShell):
     is_paused = False
+
+    def start_command(self, command):
+        super().start_command(command)
+        if not self.is_paused:
+            self.skip_echo()
+
+    def skip_echo(self):
+        # It repeats what is typed. A telnet client does this by itself.
+        self.expect(self.command + "\n")
+
+
+class NuttxConsoleTerminal(NuttxConsole, ProcessTerminal):
+    """The console of the simulator or of QEMU"""
 
     def __init__(self, command):
         super().__init__(command, raw=True)
@@ -313,14 +334,11 @@ class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
         self.is_paused = False
         self.skip_echo()
 
-    def start_command(self, command):
-        super().start_command(command)
-        if not self.is_paused:
-            self.skip_echo()
 
-    def skip_echo(self):
-        # It repeats what is typed. A telnet client does this by itself.
-        self.expect(self.command + "\n")
+class NuttxSerialTerminal(NuttxConsole, SerialPort):
+    def __init__(self, path):
+        super().__init__(path)
+        self.setup()
 
 
 class NuttxTelnetTerminal(NuttxShell, SocketTerminal):
