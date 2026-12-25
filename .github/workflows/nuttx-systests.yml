@@ -1,0 +1,47 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: NuttX
+
+on:
+  workflow_call:
+    inputs:
+      devcontainer-tag:
+        description: The container tag to be used
+        default: latest
+        required: false
+        type: string
+
+jobs:
+  nuttx-systests:
+    name: Build and Run System Tests
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - sim
+          - mps2-an521 # QEMU, for the library
+          - qemu-armv7a # QEMU, for the command line
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Most of the time is for building NuttX, which the suites share, so there is only one job for each board
+      - name: Build and run
+        run: tests/system/nuttx/run_suites.sh ${{ matrix.board }}

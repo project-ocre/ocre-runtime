@@ -1,0 +1,59 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+FROM ubuntu:24.04 AS ocre-ci
+
+ARG USERNAME=ocre-dev
+ARG USER_UID=1000
+ARG USER_GID=$USER_UID
+
+ARG WASI_SDK_VERSION=29
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bison \
+    build-essential \
+    ca-certificates \
+    cmake \
+    curl \
+    flex \
+    gcc-arm-none-eabi \
+    git \
+    gperf \
+    kconfig-frontends-nox \
+    libnewlib-arm-none-eabi \
+    python3 \
+    qemu-system-arm \
+    sudo \
+    unzip \
+    xxd \
+    && apt-get clean -y\
+    && update-alternatives --install /usr/bin/python python /usr/bin/python3 50
+
+# Install wasi-sdk (pre-built binaries available for x86_64 and arm64 only)
+RUN ARCH=$(uname -m); \
+    if [ "$ARCH" = "aarch64" ]; then ARCH=arm64; fi; \
+    if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "arm64" ]; then \
+        mkdir /opt/wasi-sdk && \
+        curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/wasi-sdk-$WASI_SDK_VERSION.0-${ARCH}-linux.tar.gz | \
+            tar zxvf - --strip-components=1 -C /opt/wasi-sdk; \
+    else \
+        mkdir -p /opt/wasi-sdk; \
+        echo "WASI-SDK not available for $(uname -m), skipping (use -DOCRE_BUILD_DEMO_CONTAINERS=OFF)"; \
+    fi
+
+FROM ocre-ci AS ocre-dev
+
+# Accomodate the user for devcontainer
+RUN (userdel -r $USERNAME ; userdel -r `id -nu $USER_UID` ; groupdel `id -ng $USER_GID`) || true \
+    && groupadd --gid $USER_GID $USERNAME \
+    && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME -s /bin/bash \
+    && echo $USERNAME ALL=\(root\) NOPASSWD:ALL > /etc/sudoers.d/$USERNAME \
+    && chmod 0440 /etc/sudoers.d/$USERNAME
+
+USER $USERNAME
+
+WORKDIR /home/$USERNAME
