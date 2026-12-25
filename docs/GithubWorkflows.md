@@ -37,7 +37,7 @@ They are in `.github/workflows`:
 | `devcontainer-linux.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses) |
 | `docs.yml` | [Renders the documentation](RenderDocs.md) |
-| `linux.yml` | Unit tests, system tests of the library, of the daemon and of daemonless (the last two also with the sanitizer), leaks and coverage. Then builds Ocre, and runs the `mini`, `custom-runtime` and `demo` samples |
+| `linux.yml` | Four jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests, with and without the sanitizer. **Coverage:** the report of the coverage |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64` |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also tests the [command line](tests/SystemTests.md#command-line) of the `firmware` sample on both |
 | `hardware-bu585.yml` | [Tests on a real board](../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
@@ -48,7 +48,7 @@ No test runs on real hardware. If your change depends on it, tell in the pull re
 
 Open the run from the checks of the pull request. The log of each step has the output of the tests that failed.
 
-All the steps of `linux.yml` are in one job, so the first failure hides the results of the next steps. For Zephyr, there is one job for each board and program. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
+In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless and the coverage. The first failure in a job hides the results of its next steps. For Zephyr, there is one job for each board and program. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
 
 If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
 

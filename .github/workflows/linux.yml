@@ -13,18 +13,15 @@ on:
         default: latest
         required: false
         type: string
+
+# The jobs run at the same time, so that nobody has to wait for long. The tests of one build cannot do this, because they
+# use the same working directory of Ocre.
 jobs:
-  build-and-run-linux:
-    strategy:
-      matrix:
-        runner:
-          - ubuntu-24.04
-          # - raspberrypi-runner # Disabled because the runner is offline
-    name: Build and Run
-    runs-on: ${{matrix.runner}}
+  library:
+    name: Library
+    runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
-      options: ${{matrix.options}}
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west
@@ -40,137 +37,38 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Configure (unit tests)
-        run: mkdir build && cd build && cmake ../tests/unit
-
-      - name: Build and run (unit tests)
-        working-directory: build
-        run: make run-unittests
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (system tests)
-        run: mkdir build && cd build && cmake ../tests/system/posix
+      - name: Unit tests
+        run: |
+          cmake -S tests/unit -B build-unit
+          make -C build-unit -j "$(nproc)" run-unittests
 
       - name: Build (system tests)
-        working-directory: build
-        run: make
+        run: |
+          cmake -S tests/system/posix -B build-system
+          make -C build-system -j "$(nproc)"
 
       - name: Check the programs of the tests
-        working-directory: build
-        run: make test-apps && git diff --exit-code ../tests/system/apps
+        run: make -C build-system test-apps && git diff --exit-code tests/system/apps
 
       - name: Run (system tests)
-        working-directory: build
-        run: make run-systests
+        run: make -C build-system run-systests
 
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (system tests IPC)
-        run: mkdir build && cd build && cmake ../tests/system/posix-ipc
-
-      - name: Build (system tests IPC)
-        working-directory: build
-        run: make
-
-      - name: Run (system tests IPC)
-        working-directory: build
-        run: make run-systests
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (system tests IPC with sanitizer)
-        run: mkdir build && cd build && cmake -DSANITIZER=ON ../tests/system/posix-ipc
-
-      - name: Build (system tests IPC with sanitizer)
-        working-directory: build
-        run: make
-
-      - name: Run (system tests IPC with sanitizer)
-        working-directory: build
-        run: make run-systests
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (system tests daemonless)
-        run: mkdir build && cd build && cmake ../tests/system/posix-daemonless
-
-      - name: Build (system tests daemonless)
-        working-directory: build
-        run: make
-
-      - name: Run (system tests daemonless)
-        working-directory: build
-        run: make run-systests
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (system tests daemonless with sanitizer)
-        run: mkdir build && cd build && cmake -DSANITIZER=ON ../tests/system/posix-daemonless
-
-      - name: Build (system tests daemonless with sanitizer)
-        working-directory: build
-        run: make
-
-      - name: Run (system tests daemonless with sanitizer)
-        working-directory: build
-        run: make run-systests
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (leak checks)
-        run: mkdir build && cd build && cmake ../tests/leaks
-
-      - name: Build and run (leak checks)
-        working-directory: build
-        run: make
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure (test coverage)
-        run: mkdir build && cd build && cmake ../tests/coverage
-
-      - name: Build and run (test coverage)
-        working-directory: build
-        run: make coverage report.md
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: ocre-coverage
-          include-hidden-files: true
-          path: build/coverage
-
-      - name: Report code coverage
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@v3
-        with:
-          GITHUB_TOKEN: ${{ secrets.TOKEN_WRITE_PR }}
-          path: build/report.md
-
-      - name: Delete build directory
-        run: rm -rf build
-
-      - name: Configure
-        run: mkdir build && cd build && cmake ..
+      - name: Leak checks
+        run: |
+          cmake -S tests/leaks -B build-leaks
+          make -C build-leaks
 
       - name: Build
-        working-directory: build
-        run: make
+        run: |
+          cmake -S . -B build-samples
+          make -C build-samples -j "$(nproc)"
 
       - name: Check that there are no images in the default build
-        working-directory: build
+        working-directory: build-samples
         run: test -z "$(ls src/ocre/var/lib/ocre/images)"
 
       - name: Run mini
-        working-directory: build
+        working-directory: build-samples
         run: |
           EXPECTED_LOG="powered by Ocre"
           echo "Running application..."
@@ -184,7 +82,7 @@ jobs:
           fi
 
       - name: Run custom runtime
-        working-directory: build
+        working-directory: build-samples
         run: |
           echo "Running application..."
           stdbuf -oL -eL timeout 20s ./src/samples/custom-runtime/posix/ocre_custom_runtime | tee linux_run.log
@@ -199,11 +97,11 @@ jobs:
           done
 
       - name: Build demo
-        working-directory: build
-        run: make ocre_demo
+        working-directory: build-samples
+        run: make -j "$(nproc)" ocre_demo
 
       - name: Run demo
-        working-directory: build
+        working-directory: build-samples
         run: |
           EXPECTED_LOG="Demo completed successfully"
           echo "Running application..."
@@ -215,3 +113,86 @@ jobs:
             echo "[ERROR] Expected log not found: $EXPECTED_LOG"
             exit 1
           fi
+
+  programs:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Daemon
+            tests: posix-ipc
+          - name: Daemonless
+            tests: posix-daemonless
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build
+        run: |
+          cmake -S tests/system/${{ matrix.tests }} -B build
+          make -C build -j "$(nproc)"
+
+      - name: Run
+        run: make -C build run-systests
+
+      - name: Build with sanitizer
+        run: |
+          cmake -DSANITIZER=ON -S tests/system/${{ matrix.tests }} -B build-sanitizer
+          make -C build-sanitizer -j "$(nproc)"
+
+      - name: Run with sanitizer
+        run: make -C build-sanitizer run-systests
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build and run
+        run: |
+          cmake -S tests/coverage -B build
+          make -C build -j "$(nproc)" coverage report.md
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-coverage
+          include-hidden-files: true
+          path: build/coverage
+
+      - name: Report code coverage
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: marocchino/sticky-pull-request-comment@v3
+        with:
+          GITHUB_TOKEN: ${{ secrets.TOKEN_WRITE_PR }}
+          path: build/report.md
