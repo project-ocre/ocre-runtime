@@ -97,6 +97,9 @@ static const struct ocre_vfs_driver *const builtin_drivers[] = {
 #if CONFIG_OCRE_VFS_GPIO
 	&ocre_vfs_gpio_driver,
 #endif
+#if CONFIG_OCRE_VFS_MMIO
+	&ocre_vfs_mmio_driver,
+#endif
 	NULL,
 };
 

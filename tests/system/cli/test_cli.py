@@ -1969,6 +1969,13 @@ class Devices(TestCase):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
 
+    @needs("has_mmio")
+    def test_mmio(self):
+        # The counters of the board. The first register is the LEDs.
+        self.ok(
+            "ocre create -n c -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,width=4,ro cli.wasm")
+        self.ok("ocre rm c")
+
 
 class Documentation(TestCase):
     """The examples of the virtual files, as they are in docs/vfs"""
@@ -2669,6 +2676,7 @@ NOT_EVERYWHERE = {
     "gpio_port": ["-D gpio", "-D gpio,port=LABEL", "-D gpio,pin=N", "-D gpio,out"],
     "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",
                         "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
+    "has_mmio": ["-D mmio", "-D mmio,addr=ADDRESS", "-D mmio,size=BYTES", "-D mmio,width=N", "-D mmio,ro"],
 }
 
 

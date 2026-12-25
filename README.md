@@ -40,6 +40,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Network | ✅ | ✅ | ✅ |
 | [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, `bind` and `tcp_client` | ✅ | ✅ | ✅ |
 | The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | No |
+| The driver [`mmio`](docs/vfs/drivers/mmio.md): the registers of a device as a virtual file | No | ✅ | No |
 | [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
 | **[Command line](docs/OcreCli.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |

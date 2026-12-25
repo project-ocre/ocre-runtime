@@ -564,9 +564,22 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,pull=left",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,edge=sharp",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out,edge=both",
+		"/dev/x=mmio",
+		"/dev/x=mmio,addr=0x20000000",
+		"/dev/x=mmio,size=4",
+		"/dev/x=mmio,addr=0x20000000,size=0",
+		"/dev/x=mmio,addr=0x20000000,size=6",
+		"/dev/x=mmio,addr=0x20000002,size=4",
+		"/dev/x=mmio,addr=0x20000000,size=3,width=3",
+		"/dev/x=mmio,addr=0x2000000g,size=4",
+		"/dev/x=mmio,addr=0x,size=4",
+		/* Not in the allowed range */
+		"/dev/x=mmio,addr=0,size=4",
+		"/dev/x=mmio,addr=0x20000000,size=0xfffffffffffffffc",
 #else
 		/* These need Zephyr */
 		"/dev/x=gpio,port=gpio0,pin=0",
+		"/dev/x=mmio,addr=0x20000000,size=4",
 #endif
 	};
 
@@ -1742,7 +1755,33 @@ void test_end_waiting_for_button(void)
 {
 	end_waiting("read-button", "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=rising");
 }
+#else
+/* The registers of a device that really exists, and which Zephyr also uses */
+void test_gpio_register(void)
+{
+	volatile uint32_t *reg = (uint32_t *)DT_REG_ADDR(DT_NODELABEL(GPIO_NODELABEL));
+	char regs[64];
+
+	snprintf(regs, sizeof(regs), "/dev/regs=mmio,addr=%p,size=4", (void *)reg);
+	run(LIST("gpio_register"), NULL, NULL, LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", regs));
+	TEST_ASSERT_EQUAL_HEX32(3, *reg);
+}
 #endif
+
+void test_mmio(void)
+{
+	static uint32_t registers[10] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0xbbbbbbbb};
+	char all[64], read_only[64], bytes[64];
+
+	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
+	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[1]);
+	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[1]);
+
+	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
+
+	static const uint32_t expected[] = {0xaaaaaaaa, 0x61000000, 1, 0x12345678, 3, 4, 5, 6, 7, 0xbbbbbbbb};
+	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 10);
+}
 
 #else
 
@@ -1946,7 +1985,10 @@ int main(void)
 	RUN_TEST(test_gpio_more);
 	RUN_TEST(test_end_waiting_for_button);
 	RUN_TEST(test_documentation_button);
+#else
+	RUN_TEST(test_gpio_register);
 #endif
+	RUN_TEST(test_mmio);
 #else
 	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
 

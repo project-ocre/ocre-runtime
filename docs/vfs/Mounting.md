@@ -168,6 +168,6 @@ Each time that the container starts, its files are open for the first time. For 
 ## Security
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
-- Who can create containers can use all the drivers. With `bind`, this is every file that the user of Ocre can use, as with `-v`.
+- Who can create containers can use all the drivers. With `bind`, this is every file that the user of Ocre can use, as with `-v`. The dangerous one is [`mmio`](drivers/mmio.md#security).
 - Ocre does not check if two containers use the same thing, for example the same pin.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. If the container can write there, it can make a symbolic link that leads to the file below. Mount another directory instead.

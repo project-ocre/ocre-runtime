@@ -1491,6 +1491,82 @@ static int test_gpio_more(void)
 	return 0;
 }
 
+/* /dev/regs: 8 registers of 32 bits, with their numbers. /dev/regs-ro: the same, only to read. /dev/bytes: only the
+ * first one, but as 4 registers of 8 bits. */
+
+static int test_mmio(void)
+{
+	uint32_t values[8] = {0};
+	struct stat st;
+
+	int fd = open("/dev/regs", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == 32);
+	CHECK(pread(fd, &values[0], 4, 12) == 4 && values[0] == 3);
+	CHECK(pread(fd, values, 32, 0) == 32 && values[0] == 0 && values[7] == 7);
+	values[0] = 0x12345678;
+	CHECK(pwrite(fd, values, 4, 8) == 4);
+	CHECK(pread(fd, &values[1], 4, 8) == 4 && values[1] == values[0]);
+
+	/* Only complete registers, also if the memory of the container is not aligned */
+
+	char *unaligned = (char *)values + 1;
+	CHECK(pread(fd, unaligned, 4, 8) == 4 && !memcmp(unaligned, "\x78\x56\x34\x12", 4));
+	CHECK(FAILS(pread(fd, values, 2, 0), EINVAL));
+	CHECK(FAILS(pread(fd, values, 4, 2), EINVAL));
+	CHECK(FAILS(pwrite(fd, values, 3, 0), EINVAL));
+
+	/* Nothing after the end */
+
+	CHECK(pread(fd, values, 32, 24) == 8 && values[0] == 6 && values[1] == 7);
+	CHECK(pread(fd, values, 4, 32) == 0);
+	CHECK(pread(fd, values, 4, 0x7ffffffffffffffc) == 0);
+	CHECK(FAILS(pwrite(fd, values, 4, 32), ENOSPC));
+	CHECK(FAILS(pwrite(fd, values, 4, 0x100000000), ENOSPC));
+
+	/* With a position */
+
+	CHECK(lseek(fd, 4, SEEK_SET) == 4);
+	CHECK(read(fd, values, 4) == 4 && values[0] == 1);
+	CHECK(read(fd, values, 4) == 4 && values[0] == 0x12345678);
+	CHECK(FAILS(ftruncate(fd, 0), EINVAL));
+	struct pollfd pfd = {.fd = fd, .events = POLLIN | POLLOUT};
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
+	CHECK(!close(fd));
+
+	fd = open("/dev/regs-ro", O_RDONLY);
+	CHECK(fd >= 0);
+	CHECK(pread(fd, values, 4, 28) == 4 && values[0] == 7);
+	CHECK(FAILS(pwrite(fd, values, 4, 0), EBADF));
+	CHECK(FAILS(open("/dev/regs-ro", O_RDWR), EROFS));
+
+	fd = open("/dev/bytes", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(pwrite(fd, "a", 1, 3) == 1);
+	CHECK(FAILS(pwrite(fd, "a", 1, 4), ENOSPC));
+
+	return 0;
+}
+
+/* /dev/led: an output. /dev/regs: the register of the port, where this pin is the first bit. */
+
+static int test_gpio_register(void)
+{
+	uint32_t value = 0;
+	int led = open("/dev/led", O_WRONLY);
+	int regs = open("/dev/regs", O_RDWR);
+
+	CHECK(led >= 0 && regs >= 0);
+	CHECK(write(led, "1", 1) == 1);
+	CHECK(pread(regs, &value, 4, 0) == 4 && (value & 1) == 1);
+	CHECK(write(led, "0", 1) == 1);
+	CHECK(pread(regs, &value, 4, 0) == 4 && (value & 1) == 0);
+	value = 3;
+	CHECK(pwrite(regs, &value, 4, 0) == 4);
+
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct {
@@ -1521,6 +1597,8 @@ int main(int argc, char **argv)
 		{"gpio_output", test_gpio_output},
 		{"gpio_input", test_gpio_input},
 		{"gpio_more", test_gpio_more},
+		{"mmio", test_mmio},
+		{"gpio_register", test_gpio_register},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

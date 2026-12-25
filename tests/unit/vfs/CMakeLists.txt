@@ -67,3 +67,15 @@ ocre_add_unit_test(vfs_gpio
 target_include_directories(test_vfs_gpio PRIVATE
     zephyr
 )
+
+ocre_add_unit_test(vfs_mmio
+    SOURCES
+        mmio.c
+        ../../../src/platform/zephyr/vfs/mmio.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+# Variables, because the addresses of the test are only known when it runs
+target_compile_options(test_vfs_mmio PRIVATE
+    "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/zephyr/mmio_range.h"
+)
