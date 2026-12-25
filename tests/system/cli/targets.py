@@ -8,6 +8,7 @@
 import contextlib
 import glob
 import os
+import pathlib
 import pwd
 import shutil
 import signal
@@ -65,6 +66,9 @@ class Target:
     #: "ocre pull" can use a proxy. The test sets its URL before start().
     has_proxy = True
     proxy = None
+
+    #: There is the WASI SDK, to compile programs. In CI, it must not be missing.
+    has_wasi_sdk = "CI" in os.environ or os.path.exists("/opt/wasi-sdk")
 
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
@@ -204,9 +208,20 @@ class Linux(Target):
             except ProcessLookupError:
                 pass
 
-    def crash(self, first, second):
+    def kill_everything(self):
         for _ in range(3):
             self.send_signal(signal.SIGKILL, self.processes())
+
+    def stop_everything(self):
+        self.send_signal(signal.SIGTERM, self.processes())
+        deadline = time.monotonic() + 20
+        while self.processes():
+            if time.monotonic() > deadline:
+                raise AssertionError("There are still processes")
+            time.sleep(0.05)
+
+    def crash(self, first, second):
+        self.kill_everything()
         # "ocre attach" could not restore the terminal
         for terminal in (first, second):
             terminal.type("stty sane -echo\n")
@@ -216,12 +231,7 @@ class Linux(Target):
         return first, second
 
     def shut_down(self, first, second):
-        self.send_signal(signal.SIGTERM, self.processes())
-        deadline = time.monotonic() + 20
-        while self.processes():
-            if time.monotonic() > deadline:
-                raise AssertionError("There are still processes")
-            time.sleep(0.05)
+        self.stop_everything()
         self.boot(first)
         first.synchronize()
         second.synchronize()
@@ -312,6 +322,105 @@ class Daemon(Linux):
         self.process.wait(20)
         self.log.close()
         super().stop()
+
+
+class OciImage(Daemon):
+    """The daemon is in the OCI image, and the command line is in this computer. It is used as docs/OciImage.md says."""
+
+    # Its processes are in the OCI container. The test of the daemon has these cases.
+    has_supervisor = False
+    has_users = False
+    # The computers of CI that build the image do not have it
+    has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
+
+    name = "ocre-img-test-end-to-end"
+    documentation = pathlib.Path(
+        __file__).resolve().parents[3] / "docs/OciImage.md"
+
+    def __init__(self, ocre, image):
+        super().__init__(ocre, "ocred")
+        self.image = image
+        self.engine = os.environ.get("CONTAINER_ENGINE") or (
+            "docker" if shutil.which("docker") else "podman")
+        # It can be there from the last time
+        self.run_engine("rm", "-f", "-v", self.name, check=False)
+        # The containers of Ocre need the address, and not the name
+        self.server = self.run_engine("run", "--rm", "--name", self.name, "--add-host",
+                                      "host.docker.internal:host-gateway", image,
+                                      "getent", "ahostsv4", "host.docker.internal").split()[0]
+        # The OCI container only publishes this one
+        self.port = super().choose_port()
+
+    def run_engine(self, *arguments, check=True):
+        result = subprocess.run([self.engine, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        if check and result.returncode:
+            raise AssertionError(
+                f"{self.engine} {' '.join(arguments)}: {result.stdout}")
+        return result.stdout
+
+    def command(self):
+        """The command of the documentation, with the names of the test, and what only the test needs"""
+        text = self.documentation.read_text(encoding="utf-8")
+        section = text.split(
+            "\n## Use it from the host\n")[1].split("\n## ")[0]
+        command = section.split("```sh\n")[1].split("```")[0]
+        user = '--user "$(id -u):$(id -g)"'
+        replacements = {
+            "docker run": f"{self.engine} run",
+            "--name ocre ": f"--name {self.name} -p {self.address}:{self.port}:{self.port} "
+            f"-e http_proxy={self.proxy} -e no_proxy={self.server} ",
+            "ghcr.io/project-ocre/ocre-runtime/ocre": self.image,
+        }
+        if "podman" in self.engine and os.geteuid():
+            userns = section.split("With Podman without root, use `")[
+                1].split("`")[0]
+            replacements[user] = userns
+        for old, new in replacements.items():
+            if command.count(old) != 1:
+                raise AssertionError(f"{old!r} is not in the documentation")
+            command = command.replace(old, new)
+        # The home directory is also where Docker and Podman have their configuration, so do not change it for them
+        return command.replace("~/", f"{self.directory}/").replace("$HOME/", f"{self.directory}/")
+
+    def start(self):
+        Linux.start(self)
+        path = os.path.join(self.directory, "ocre/run/ocre.sock")
+        self.options = f"-H {path}"
+        result = subprocess.run(["sh", "-e", "-c", self.command()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        if result.returncode:
+            raise AssertionError(result.stdout)
+        self.wait_until_ready()
+
+    def wait_until_ready(self):
+        deadline = time.monotonic() + 30
+        while not self.is_ready(os.path.join(self.directory, "ocre/run/ocre.sock")):
+            if time.monotonic() > deadline:
+                raise AssertionError(
+                    f"The daemon does not start: {self.run_engine('logs', self.name)}")
+            time.sleep(0.05)
+
+    def boot(self, terminal):
+        self.run_engine("start", self.name)
+        self.wait_until_ready()
+
+    def kill_everything(self):
+        self.run_engine("kill", self.name)
+
+    def stop_everything(self):
+        # The daemon needs up to 10 seconds
+        self.run_engine("stop", "-t", "20", self.name)
+
+    def stop(self):
+        self.run_engine("rm", "-f", "-v", self.name)
+        Linux.stop(self)
+
+    def choose_port(self):
+        return self.port
+
+    def make_directory(self, terminal, name):
+        return super().make_directory(terminal, os.path.join("ocre/data", name))
 
 
 class Zephyr(Target):

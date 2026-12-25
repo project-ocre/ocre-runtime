@@ -852,10 +852,9 @@ class Stop(TestCase):
         self.assertTrue(self.ok("ocre logs c").startswith("ready\nstopping\n"))
 
     @needs("has_network")
+    @needs("has_wasi_sdk")
     def test_documentation(self):
         # The program and the command are the ones of the documentation. They use the signals of the C library.
-        if not os.path.exists("/opt/wasi-sdk") and "CI" not in os.environ:
-            self.skipTest("This needs the WASI SDK")
         text = (ROOT / "docs/WritingContainers.md").read_text(encoding="utf-8")
         section = text.split("\n## Stop\n")[1].split("\n## ")[0]
         program = section.split("```c\n")[1].split("```")[0]
@@ -1809,6 +1808,10 @@ def main():
     daemon.add_argument("ocre", help="path of the command line")
     daemon.add_argument("ocred", help="path of the daemon")
 
+    oci = programs.add_parser("oci")
+    oci.add_argument("ocre", help="path of the command line")
+    oci.add_argument("image", help="name of the OCI image, such as ocre:test")
+
     firmware = programs.add_parser("firmware")
     firmware.add_argument("build_dir")
 
@@ -1834,6 +1837,8 @@ def main():
         target = targets.Daemonless(args.ocre)
     elif args.target == "daemon":
         target = targets.Daemon(args.ocre, args.ocred)
+    elif args.target == "oci":
+        target = targets.OciImage(args.ocre, args.image)
     elif args.target == "board":
         if (args.address is None) != (args.server is None):
             parser.error("--address and --server need each other")

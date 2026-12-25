@@ -52,6 +52,16 @@ jobs:
       - name: Test
         run: tests/packages/test_image.py ocre:test
 
+      - name: Build the command line for the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+          cmake -S . -B build/client -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/client --parallel "$(nproc)" --target ocre_cli
+
+      - name: End-to-end tests
+        run: tests/system/cli/test_cli.py oci build/client/src/programs/daemon/ocre ocre:test
+
       - name: Get the version
         id: version
         run: |
