@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# There is only a network inside of the device
-
-CONFIG_NET_TCP_WRITE_BUFFERS=y
-CONFIG_NET_LOOPBACK=y
-CONFIG_IOB_NBUFFERS=128
+ifneq ($(CONFIG_OCRE_FIRMWARE),)
+CONFIGURED_APPS += $(APPDIR)/examples/ocre_firmware
+endif

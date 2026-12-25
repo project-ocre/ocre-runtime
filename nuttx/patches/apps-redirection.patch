@@ -1,9 +1,9 @@
-Two bugs in the shell of NuttX:
+The shell: "2>" and "2>&1" had no effect for programs that are a part of the
+firmware, and in "yes | head -n 1", "yes" never ended.
 
-- It ignores "2> FILE" and "2>&1" for the programs that are a part of the firmware, such as ocre. It only works for its
-  own commands, and for programs in a file system.
-- Each program of "a | b" also gets the other end of its own pipe. So if b ends, a is never told that nobody reads its
-  output, and waits forever. For example, with "yes | head -n 1".
+https://github.com/apache/nuttx-apps/pull/4489
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/builtin/exec_builtin.c b/builtin/exec_builtin.c
 index b57e2c7..7ab9a1e 100644

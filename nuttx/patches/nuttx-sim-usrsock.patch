@@ -1,8 +1,9 @@
-Two bugs in the network of the simulator of NuttX. This is only for the tests.
+The network of the simulator: a new connection never received anything, and the
+end of the data was an error.
 
-- When a new connection is ready, the simulator removes its socket from the ones that wait to write, and then forgets
-  that it still waits to read from it. So the program never gets anything.
-- At the end of the data, the result is the last error of another function.
+https://github.com/apache/nuttx/pull/24191
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/arch/sim/src/sim/posix/sim_hostusrsock.c b/arch/sim/src/sim/posix/sim_hostusrsock.c
 index f4d6ee6c..7519bfc5 100644

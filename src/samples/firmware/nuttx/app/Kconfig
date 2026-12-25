@@ -1,0 +1,49 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig OCRE_FIRMWARE
+	bool "Firmware sample of Ocre"
+	default n
+	depends on SYSTEM_OCRE_DAEMON
+	depends on SYSTEM_NSH
+	---help---
+		Mounts the file system, starts ocred, and then the shell.
+		CONFIG_INIT_ENTRYPOINT must be "ocre_firmware_main".
+
+if OCRE_FIRMWARE
+
+config OCRE_FIRMWARE_MOUNT_POINT
+	string "Mount point"
+	default "/data"
+	---help---
+		OCRE_DEFAULT_WORKING_DIRECTORY must be inside of it.
+
+config OCRE_FIRMWARE_FILESYSTEM
+	string "File system"
+	default ""
+	---help---
+		For example, "littlefs". If it is empty, nothing is mounted, because
+		the board already does it.
+
+config OCRE_FIRMWARE_DEVICE
+	string "Device"
+	default ""
+	---help---
+		Where the file system is. Empty if it does not need one, for example
+		for "tmpfs".
+
+config OCRE_FIRMWARE_RAM_FLASH_SIZE
+	int "Size of a simulated flash"
+	default 0
+	---help---
+		In bytes. If it is not 0, the device is a flash in RAM, for a board
+		that has none. It needs RAMMTD. The content is lost when the system
+		restarts.
+
+config OCRE_FIRMWARE_MOUNT_OPTIONS
+	string "Options of the file system"
+	default ""
+
+endif # OCRE_FIRMWARE

@@ -1,0 +1,25 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef OCRE_FIRMWARE_PRELOAD_H
+#define OCRE_FIRMWARE_PRELOAD_H
+
+#include <stddef.h>
+
+struct ocre_firmware_image {
+	const char *name;
+	const unsigned char *data;
+	size_t size;
+};
+
+/* The last one has no name. They are in images.c, which is created by build.sh. */
+extern const struct ocre_firmware_image ocre_firmware_images[];
+
+/* Create the working directory, with the images that are not there yet. Returns non-zero on failure, with a message. */
+int ocre_firmware_preload(const char *working_directory);
+
+#endif /* OCRE_FIRMWARE_PRELOAD_H */
