@@ -1,0 +1,17 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The files of the containers are in the home directories of the users, so they stay
+
+set -e
+
+if [ "$1" = purge ]; then
+    rm -f /etc/systemd/system/multi-user.target.wants/ocre@*.service
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload > /dev/null || true
+fi

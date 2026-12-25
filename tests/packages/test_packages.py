@@ -32,9 +32,11 @@ IMAGES = {
 # These images do not have systemd. It needs to write to the control groups. This runs again after each restart.
 INSTALL_SYSTEMD = {
     # The images also have a policy to never start a service. A normal system does not have it.
-    "deb": "apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv man-db procps && "
-           "rm -f /usr/sbin/policy-rc.d",
-    "rpm": "dnf install -y systemd procps-ng man-db",
+    "deb": "apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv man-db procps sudo && "
+           "rm -f /usr/sbin/policy-rc.d && "
+           # In Ubuntu 26.04, it is not in the base system anymore
+           "{ command -v newgrp || apt-get install -y --no-install-recommends util-linux-extra; }",
+    "rpm": "dnf install -y systemd procps-ng man-db sudo util-linux",
 }
 # Sometimes, a mirror of the distribution has a wrong file. Later, there can be another mirror.
 FORGET_MIRRORS = {
@@ -74,6 +76,15 @@ class PackageTest:
     service = None
     maxDiff = None
 
+    #: How to install it, in the documentation
+    section = None
+
+    #: Working directory of the containers of the test, and who it belongs to
+    directory = None
+    owner = None
+
+    # Alice uses Ocre. Bob is another user of the same computer.
+
     def setUp(self):
         self.machine = f"test-{self.package}-{image.replace(':', '-')}"
         docker("rm", "-f", self.machine, check=False)
@@ -89,14 +100,50 @@ class PackageTest:
                "-v", f"{args.directory}:/packages:ro", image, "sh", "-c",
                f"[ -x /sbin/init ] || {{ {install}; }}; {START_SYSTEMD}")
         self.wait_for_system(600)
+        self.run_command("useradd -m -s /bin/sh alice && useradd -m bob && chmod 700 /home/alice /home/bob && "
+                         "echo 'alice ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/alice")
+        # Nobody is there to say yes, or to download the packages
+        self.run_command("echo 'APT::Get::Assume-Yes \"true\";' > /etc/apt/apt.conf.d/90yes" if args.kind == "deb"
+                         else "echo assumeyes=True >> /etc/dnf/dnf.conf")
+        self.run_command("ln -s /packages/*_$(dpkg --print-architecture).deb ." if args.kind == "deb"
+                         else "ln -s /packages/*.$(uname -m).rpm .", user="alice")
 
     def run_command(self, command, check=True, user="root"):
         result = docker("exec", "-u", user, self.machine,
-                        "sh", "-c", command, check=False)
+                        "sh", "-c", f"cd; {command}", check=False)
         if check:
             self.assertEqual(0, result.returncode,
                              f"{command}:\n{result.stdout}")
         return result.stdout
+
+    def log_in(self, command):
+        """A new session of Alice, with the groups that she has now"""
+        return self.run_command(f"su - alice -c '{command}'")
+
+    def install_as_documented(self, section):
+        """Run the commands of the documentation exactly as they are there. The last one is the check that it works."""
+        text = (ROOT / "docs/Packages.md").read_text().split(
+            f"\n### {section}\n")[1].split("\n## ")[0].split("\n### ")[0]
+        deb, rpm, *commands = [
+            block.split("```")[0] for block in text.split("```sh\n")[1:]]
+        for command in (deb if args.kind == "deb" else rpm, *commands[:-1]):
+            self.log_in(command)
+        self.assertEqual("ocre ps", commands[-1].strip())
+        self.assertEqual("ID\tSTATUS\tIMAGE\n", self.log_in(commands[-1]))
+        return commands
+
+    def as_alice(self, command):
+        return self.run_command(command, user="alice")
+
+    def fails(self, command, message, user):
+        # In one stream, because Docker does not keep the order between two
+        output = self.run_command(
+            f"{{ {command}; }} 2>&1 && echo SUCCESS", check=False, user=user)
+        self.assertIn(message, output)
+        self.assertNotIn("SUCCESS", output)
+
+    def stat(self, path):
+        return self.run_command(f"stat -c '%a %U:%G' {path}").strip()
 
     def wait_for(self, function, message, timeout=30):
         deadline = time.monotonic() + timeout
@@ -154,21 +201,25 @@ class PackageTest:
                                 else f"rpm -ql {self.package}").splitlines()
 
     def statuses(self):
-        lines = self.run_command("ocre ps").splitlines()
+        lines = self.as_alice("ocre ps").splitlines()
         return {name: status.strip() for name, status, _ in (line.split("\t") for line in lines[1:])}
 
     def count_runs(self, name):
-        return self.run_command(f"ocre logs {name}").count("hello\n")
+        return self.as_alice(f"ocre logs {name}").count("hello\n")
 
     def property(self, name):
         return self.run_command(f"systemctl show -P {name} {self.service}").strip()
+
+    def processes(self):
+        """The users of the processes of Ocre"""
+        return set(self.run_command("ps -e -o user:20=,comm= | awk '$2 ~ /^ocred?$/ {print $1}'").split())
 
     def check_installed(self):
         version = (ROOT / "src/common/version.h").read_text().split('"')[1]
         self.assertIn(f"Ocre version: {version}\n",
                       self.run_command("ocre version"))
         files = self.list_files()
-        for path in ("/usr/bin/ocre", f"/usr/lib/systemd/system/{self.service}",
+        for path in ("/usr/bin/ocre", f"/usr/lib/systemd/system/{self.service.replace('alice', '')}",
                      "/usr/share/man/man1/ocre.1.gz", f"/usr/share/doc/{self.package}/copyright"):
             self.assertIn(path, files)
         # Nothing for developers
@@ -176,37 +227,26 @@ class PackageTest:
             (".a", ".h", ".so", ".cmake"))])
         # Some of the images never install manual pages
         self.assertEqual("", self.run_command(
-            f"systemd-analyze verify --man=no {self.service} 2>&1 | grep {self.service} || true"))
-        self.assertEqual("700 root:root\n", self.run_command(
-            "stat -c '%a %U:%G' /var/lib/ocre"))
+            f"systemd-analyze verify --man=no {self.service} 2>&1 | grep ocre || true"))
 
     def check_service(self):
-        # Debian starts the services when they are installed. In Fedora, the user decides.
-        if args.kind == "deb":
-            self.assertEqual("enabled", self.property("UnitFileState"))
-        else:
-            self.assertEqual("disabled", self.property("UnitFileState"))
-            self.assertEqual("inactive", self.property("ActiveState"))
-            self.run_command(f"systemctl enable --now {self.service}")
-        self.wait_for(lambda: self.property("ActiveState")
-                      == "active", "The service does not start")
+        raise NotImplementedError
 
-    def check_other_users(self):
+    def check_users(self):
         raise NotImplementedError
 
     def create_containers(self):
-        self.run_command(f"ocre pull {url()}")
         for policy in ("no", "on-failure", "always", "unless-stopped"):
             for name in (policy, f"killed-{policy}"):
-                self.run_command(f"ocre run -d -n {name} --restart {policy} -v data:/data "
-                                 "cli.wasm out hello wait")
+                self.as_alice(f"ocre run -d -n {name} --restart {policy} -v data:/data "
+                              "cli.wasm out hello wait")
                 self.wait_for(lambda name=name: self.count_runs(
                     name) == 1, "There is no output")
         self.kill_containers()
 
     def kill_containers(self):
         for policy in ("no", "on-failure", "always", "unless-stopped"):
-            self.run_command(
+            self.as_alice(
                 f"ocre kill killed-{policy}; ocre wait killed-{policy}")
 
     def assertStarted(self):
@@ -217,34 +257,43 @@ class PackageTest:
             "unless-stopped": "RUNNING", "killed-unless-stopped": "STOPPED",
         }, self.statuses())
         self.assertEqual("active", self.property("ActiveState"))
+        # Who runs them, and who has the files
+        self.assertIn(self.owner, self.processes())
+        self.assertEqual(f"700 {self.owner}:{self.owner}",
+                         self.stat(self.directory))
+        self.assertEqual("", self.run_command(
+            f"find {self.directory} ! -user {self.owner}"))
+
+    def check_status(self, expected):
+        self.assertEqual(f"{expected}\n", self.run_command(
+            f"cat {self.directory}/containers/no/status"))
 
     def test_package(self):
-        self.install(self.package)
+        self.install_as_documented(self.section)
         self.check_installed()
         self.check_service()
-        self.check_other_users()
+        self.as_alice(f"ocre pull {url()}")
+        self.check_users()
         self.create_containers()
 
         self.shut_down()
         self.assertStarted()
         # They were told to end, so this is known
-        self.assertEqual("15\n", self.run_command(
-            "cat /var/lib/ocre/containers/no/status"))
+        self.check_status(15)
         self.wait_for(lambda: self.count_runs("always") ==
                       2, "It did not start again")
 
         # Nobody can tell anything to them
-        self.run_command("ocre start no")
+        self.as_alice("ocre start no")
         self.kill_containers()
         self.lose_power()
         self.assertStarted()
-        self.assertEqual("-1\n", self.run_command(
-            "cat /var/lib/ocre/containers/no/status"))
+        self.check_status(-1)
 
         self.check_failures()
 
         # An update is the same as a restart of the system
-        self.run_command("ocre start no")
+        self.as_alice("ocre start no")
         self.kill_containers()
         self.install(self.package, reinstall=True)
         self.wait_for(lambda: self.statuses()[
@@ -253,52 +302,180 @@ class PackageTest:
         self.assertEqual(
             "", self.run_command("ls -l /proc/[0-9]*/exe 2> /dev/null | grep 'ocre.*deleted' || true"))
 
-        # The other package finds the same containers, and then this one again
-        self.replace(self.other)
-        self.replace(self.package)
+        self.check_other_package()
 
         # Also the ones that were not started by the service
-        self.run_command("ocre start no")
-        self.remove()
-        self.assertEqual("", self.run_command("pgrep -a ocre || true"))
+        self.as_alice("ocre start no")
+        self.check_removal()
         self.assertEqual("not-found", self.property("LoadState"))
         self.assertEqual("", self.run_command(
-            "find /etc/systemd /usr/lib/systemd /usr/bin -name 'ocre*'"))
+            "find /etc/systemd /usr/lib/systemd /usr/lib/sysusers.d /usr/bin -name 'ocre*'"))
         self.assertIn("always\n", self.run_command(
-            "ls /var/lib/ocre/containers"))
+            f"ls {self.directory}/containers"))
         self.assertEqual("data\n", self.run_command(
-            "ls /var/lib/ocre/volumes"))
+            f"ls {self.directory}/volumes"))
 
     def check_failures(self):
         raise NotImplementedError
 
-    def replace(self, package):
-        """Install the other package. The one that is there is removed."""
-        self.install(package)
-        service = "ocred.service" if package == "ocre-daemon" else "ocre.service"
-        if args.kind == "rpm":
-            # Nothing is left of the first one
-            self.assertEqual("", self.run_command("pgrep -a ocre || true"))
-            self.run_command(f"systemctl enable --now {service}")
+    def check_removal(self):
+        raise NotImplementedError
+
+    def list_state(self):
+        return self.run_command(f"cd {self.directory} && find . -type f -exec sha256sum {{}} + | sort -k 2 && "
+                                "find . -printf '%p %M %u %g\\n' | sort")
+
+    def check_other_package(self):
+        """The two packages know nothing about each other. The one that is there is removed."""
+        self.install(self.other)
+        self.assertEqual(set(), self.processes() - {"ocre"})
+        before = self.list_state()
+        if self.other == "ocre-daemon":
+            self.run_command(
+                "systemctl enable --now ocred.service && usermod -aG ocre alice")
+        else:
+            self.assertEqual(set(), self.processes())
+        self.assertEqual(self.other == "ocre-daemon",
+                         self.run_command("command -v ocred || true") != "")
+        self.assertEqual({}, self.statuses())
+        self.assertEqual("NAME\n", self.as_alice("ocre volume ls"))
+        self.as_alice(f"ocre pull {url()} && ocre run -d -n always -v data:/data cli.wasm wait && "
+                      "ocre kill always && ocre wait always && ocre rm always && ocre volume rm data")
+        self.assertEqual(before, self.list_state())
+        # Everything is still there
+        self.install(self.package)
+        self.run_command(f"systemctl enable --now {self.service}")
         self.wait_for(lambda: self.statuses()["always"] == "RUNNING",
-                      f"{package} does not start the containers")
-        found = self.run_command("command -v ocred || true")
-        self.assertEqual(package == "ocre-daemon", found != "")
+                      "The containers do not start again")
+        self.assertStarted()
 
 
 class Daemon(PackageTest, unittest.TestCase):
     package = "ocre-daemon"
     other = "ocre-daemonless"
+    section = "With the daemon"
     service = "ocred.service"
+    directory = "/var/lib/ocre"
+    owner = "ocre"
 
-    def check_other_users(self):
-        self.assertEqual("600 root:root\n", self.run_command(
-            "stat -c '%a %U:%G' /run/ocre/ocre.sock"))
-        for command in ("ocre ps", "ocre run cli.wasm", "ocre pull http://localhost/a.wasm"):
-            output = self.run_command(
-                command + " && echo SUCCESS", check=False, user="nobody")
-            self.assertIn("Permission denied", output)
-            self.assertNotIn("SUCCESS", output)
+    def check_service(self):
+        self.assertEqual("enabled", self.property("UnitFileState"))
+        self.assertEqual("active", self.property("ActiveState"))
+
+        # A user of the system, who cannot log in
+        _, _, uid, _, _, home, shell = self.run_command(
+            "getent passwd ocre").strip().split(":")
+        self.assertLess(int(uid), 1000)
+        self.assertEqual("/var/lib/ocre", home)
+        self.assertTrue(shell.endswith("/nologin"), shell)
+        self.assertEqual({"ocre"}, self.processes())
+        self.assertEqual("700 ocre:ocre", self.stat("/var/lib/ocre"))
+        self.assertEqual("750 ocre:ocre", self.stat("/run/ocre"))
+        self.assertEqual("660 ocre:ocre", self.stat("/run/ocre/ocre.sock"))
+        self.assertEqual("ocre.sock\n", self.run_command("ls -A /run/ocre"))
+
+        # Without a new login
+        self.assertEqual("ID\tSTATUS\tIMAGE\n", self.run_command(
+            "gpasswd -a bob ocre > /dev/null && echo ocre ps | su bob -c 'newgrp ocre' && gpasswd -d bob ocre > /dev/null"))
+
+    def check_not_allowed(self, user):
+        for command in ("ocre ps", "ocre run cli.wasm", "ocre pull http://localhost/a.wasm", "ocre logs no"):
+            self.fails(command, "Failed to connect to the daemon at '/run/ocre/ocre.sock': Permission denied\n"
+                       "Only the members of the group 'ocre' can use it. To join it, run this command and log in again:\n"
+                       '  sudo usermod -aG ocre "$USER"\n', user)
+
+    def check_users(self):
+        self.check_not_allowed("bob")
+        # Root does not need the group
+        self.run_command("ocre ps")
+
+        # The members of the group can only use the socket
+        for user in ("alice", "bob"):
+            self.fails("ls /var/lib/ocre", "Permission denied", user)
+            self.fails("rm -f /run/ocre/ocre.sock", "Permission denied", user)
+            self.fails("touch /run/ocre/new", "Permission denied", user)
+            self.fails("pkill -x ocred", "not permitted", user)
+
+        self.check_commands()
+        self.check_mounts()
+        self.check_false_daemon()
+        self.check_administrator()
+
+    def check_commands(self):
+        """A member of the group can do everything, and the files of the command are the ones of this user"""
+        self.assertIn("cli.wasm\n", self.as_alice("ocre images"))
+        self.assertEqual("hello\n", self.as_alice(
+            "ocre run --rm cli.wasm out hello > out.txt; cat out.txt"))
+        self.assertEqual("one\n", self.as_alice(
+            "echo one > in.txt; ocre run --rm cli.wasm cat < in.txt | cat"))
+        self.as_alice(
+            "ocre run -d -n c -v other:/data cli.wasm out hello wait")
+        self.assertEqual("ocre", self.stat(
+            "/var/lib/ocre/containers/c/config").split()[1].split(":")[0])
+        self.assertEqual("NAME\nother\n", self.as_alice("ocre volume ls"))
+        self.as_alice("ocre stop c && ocre wait c")
+        self.assertEqual("hello\n", self.as_alice(
+            "ocre logs c > log.txt; cat log.txt"))
+        self.as_alice("ocre rm c && ocre volume rm other")
+        self.as_alice(
+            f"ocre pull {url()} other.wasm && ocre image rm other.wasm")
+
+    def check_mounts(self):
+        # The home directory is only for Alice
+        self.as_alice("mkdir data && echo hello > data/a.txt")
+        message = "The user 'ocre' cannot read '/home/alice/data'\n"
+        for command in ("create", "run", "run -d"):
+            self.fails(
+                f"ocre {command} -n c -v /home/alice/data:/data cli.wasm", message, "alice")
+        self.assertEqual({}, self.statuses())
+        # The service does not hide any directory
+        self.as_alice("chmod o+x .")
+        self.assertEqual("hello\n", self.as_alice(
+            "ocre run --rm -v /home/alice/data:/data cli.wasm read /data/a.txt"))
+        self.run_command(
+            "for i in /srv/data /opt/data /tmp/data; do install -d -o ocre -g ocre $i; done")
+        self.as_alice("ocre run --rm -v /srv/data:/srv -v /opt/data:/opt -v /tmp/data:/tmp cli.wasm "
+                      "write /srv/a.txt 1 write /opt/a.txt 2 write /tmp/a.txt 3")
+        self.assertEqual("1\n2\n3\nocre\n", self.run_command(
+            "cat /srv/data/a.txt /opt/data/a.txt /tmp/data/a.txt; stat -c %U /srv/data/a.txt"))
+        # The permission is checked again when it starts
+        self.as_alice(
+            "ocre create -n c -v /home/alice/data:/data cli.wasm && chmod o-x .")
+        self.fails("ocre start c", message, "alice")
+        self.as_alice("ocre rm c")
+
+    def check_false_daemon(self):
+        """Bob waits for somebody who connects to his daemon by mistake"""
+        self.run_command("rm -rf /tmp/bob && ocred -w /tmp/bob -H /tmp/bob.sock > /dev/null 2>&1 & "
+                         "for i in $(seq 50); do [ -S /tmp/bob.sock ] && break; sleep 0.1; done; "
+                         "chmod 666 /tmp/bob.sock", user="bob")
+        for user in ("alice", "root"):
+            self.fails("ocre -H /tmp/bob.sock ps",
+                       "The control socket belongs to another user", user)
+        self.run_command("ocre -H /tmp/bob.sock ps", user="bob")
+        self.run_command("pkill -u bob -x ocred")
+        self.wait_for(lambda: self.processes() ==
+                      {"ocre"}, "The daemon of Bob is still there")
+
+    def check_administrator(self):
+        """What the documentation says about ports and devices"""
+        def status(name):
+            return self.run_command(f"grep {name}: /proc/{self.property('MainPID')}/status").split()[1:]
+        self.assertEqual(["1"], status("NoNewPrivs"))
+        self.assertEqual(["0000000000000000"], status("CapEff"))
+        group = self.run_command("getent group dialout").split(":")[2]
+        self.assertNotIn(group, status("Groups"))
+
+        lines = (
+            ROOT / "docs/Packages.md").read_text().split("```ini\n")[1].split("```")[0]
+        directory = "/etc/systemd/system/ocred.service.d"
+        self.run_command(f"mkdir {directory} && printf '%s' '{lines}' > {directory}/override.conf && "
+                         "usermod -aG dialout ocre && systemctl daemon-reload && systemctl restart ocred.service")
+        # CAP_NET_BIND_SERVICE
+        self.assertEqual([f"{1 << 10:016x}"], status("CapEff"))
+        self.assertIn(group, status("Groups"))
+        self.run_command(f"rm -r {directory} && systemctl daemon-reload && gpasswd -d ocre dialout && "
+                         "systemctl restart ocred.service")
 
     def check_failures(self):
         # The containers do not notice that the daemon crashes, and the next one controls them
@@ -312,34 +489,83 @@ class Daemon(PackageTest, unittest.TestCase):
         self.assertEqual(set(before) - {pid},
                          set(after) - {self.property("MainPID")})
 
+    def check_removal(self):
+        self.remove()
+        self.assertEqual(set(), self.processes())
+        # The files still belong to somebody
+        self.assertEqual("700 ocre:ocre", self.stat("/var/lib/ocre"))
+        self.assertEqual("", self.run_command(
+            "ls -d /run/ocre 2> /dev/null || true"))
+
 
 class Daemonless(PackageTest, unittest.TestCase):
     package = "ocre-daemonless"
     other = "ocre-daemon"
-    service = "ocre.service"
+    section = "Without a daemon"
+    service = "ocre@alice.service"
+    directory = "/home/alice/.local/share/ocre"
+    owner = "alice"
 
-    def check_other_users(self):
-        for command in ("ocre ps", "ocre pull http://localhost/a.wasm"):
-            output = self.run_command(
-                command + " && echo SUCCESS", check=False, user="nobody")
-            self.assertIn(
-                "Failed to use working directory '/var/lib/ocre': Permission denied\n", output)
-            self.assertNotIn("SUCCESS", output)
-        # But they can have their own containers
-        self.assertTrue(self.run_command(f"mkdir /tmp/mine && cd /tmp/mine && ocre -w . pull {url()} && "
-                                         "ocre -w . run --rm cli.wasm out hello", user="nobody").endswith("hello\n"))
+    def check_service(self):
+        # Nothing of the daemon
+        self.assertEqual("", self.run_command(
+            "getent passwd ocre; getent group ocre; ls -d /var/lib/ocre /run/ocre 2> /dev/null; true"))
+        # Nothing runs until the administrator chooses the users
+        self.assertEqual("", self.run_command(
+            "systemctl list-units --plain --no-legend 'ocre*'; find /etc/systemd -name 'ocre*'"))
+        self.run_command(
+            "systemctl enable --now ocre@alice.service ocre@root.service")
+        self.assertEqual("active", self.property("ActiveState"))
+
+    def check_users(self):
+        self.assertEqual("700 alice:alice", self.stat(self.directory))
+
+        # Each user has different containers, also root. With "-E", root gets the environment of Alice.
+        for command in ("sudo ocre", "sudo -E ocre", "sudo HOME=/home/alice ocre",
+                        "sudo XDG_DATA_HOME=/home/alice/data ocre"):
+            self.assertEqual("ID\tSTATUS\tIMAGE\n",
+                             self.as_alice(f"{command} ps"))
+            self.assertEqual("", self.run_command(
+                "find /home/alice -user root"), command)
+        self.assertEqual("700 root:root", self.stat(
+            "/root/.local/share/ocre"))
+        for user in ("root", "bob"):
+            self.run_command(f"ocre pull {url()} && ocre run -d -n {user} --restart always cli.wasm out hello wait",
+                             user=user)
+            self.assertIn(f"{user}\tRUNNING", self.run_command(
+                "ocre ps", user=user))
+        self.assertEqual({}, self.statuses())
+        self.assertEqual({"root", "bob"}, self.processes())
+        self.fails(f"ocre -w {self.directory} ps", "Permission denied", "bob")
+
+        # The user "nobody" has no home directory
+        self.fails(
+            "ocre ps", "Use the option '-w' to choose another working directory\n", "nobody")
 
     def check_failures(self):
+        # The service is only for the users that the administrator has chosen
+        self.assertIn("root\tRUNNING", self.run_command("ocre ps"))
+        self.assertIn("bob\tSTOPPED", self.run_command("ocre ps", user="bob"))
+
         # A container that fails to start does not stop the others
-        directory = "/var/lib/ocre/containers/broken"
-        self.run_command("ocre run -d -n broken --restart always cli.wasm wait && ocre shutdown && "
-                         f"mkdir {directory}/ctl")
+        directory = f"{self.directory}/containers/broken"
+        self.as_alice("ocre run -d -n broken --restart always cli.wasm wait && ocre shutdown && "
+                      f"mkdir {directory}/ctl")
         self.run_command(f"systemctl restart {self.service}")
         self.assertIn("Failed to start container 'broken'\n", self.run_command(
             f"journalctl --no-pager -o cat -u {self.service}"))
         self.assertEqual("STOPPED", self.statuses()["broken"])
-        self.run_command("ocre rm broken")
+        self.as_alice("ocre rm broken")
         self.assertStarted()
+
+    def check_removal(self):
+        # Without the service, the containers belong only to the user
+        self.run_command("ocre start bob", user="bob")
+        self.remove()
+        self.assertEqual({"bob"}, self.processes())
+        self.run_command("pkill -u bob -x ocre")
+        self.wait_for(lambda: not self.processes(),
+                      "The container does not stop")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

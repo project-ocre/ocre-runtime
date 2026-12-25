@@ -15,17 +15,23 @@ ocre \- run WebAssembly containers, without a daemon
 .SH DESCRIPTION
 .B ocre
 runs containers. There is no daemon: each container has its own processes, and everything else is in the working
-directory. The default one belongs to root. Another user can have their own containers in another directory, with
-.BR \-w .
+directory. Each user has a different one, also root. So
+.B sudo ocre
+shows the containers of root, and not the ones of who types it.
 .PP
 The service
-.I ocre.service
-starts the containers with a restart policy when the system starts. This is only for the default working directory.
+.IR ocre@ USER .service
+starts the containers of a user with a restart policy when the system starts. The administrator enables it:
+.PP
+.nf
+.RS
+sudo systemctl enable \-\-now ocre@\fIUSER\fR.service
+.RE
+.fi
 .SH OPTIONS
 .TP
 .BI \-w " WORKDIR"
-Working directory, with the images, the containers and the volumes. It must be the first option. The default is
-.IR /var/lib/ocre .
+Working directory, with the images, the containers and the volumes. It must be the first option.
 .TP
 .B \-v
 Show more messages.
@@ -42,9 +48,13 @@ Stop all the containers. The ones with a restart policy start again with
 The service uses it when the system stops.
 .SH FILES
 .TP
-.I /var/lib/ocre
-The default working directory.
+.I ~/.local/share/ocre
+The default working directory. It is created if it does not exist. Only this user can read it.
 .SH ENVIRONMENT
+.TP
+.B XDG_DATA_HOME
+If it is set, the default working directory is
+.IR $XDG_DATA_HOME/ocre .
 .TP
 .BR http_proxy ", " https_proxy ", " no_proxy
 Proxy for

@@ -11,7 +11,9 @@ After=network.target
 
 [Service]
 Type=exec
-ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ocred
+User=ocre
+Group=ocre
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ocred -G ocre
 Restart=on-failure
 
 # If the daemon crashes, the containers keep running, and the next daemon controls them. If it is stopped, it stops them.
@@ -20,11 +22,28 @@ KillMode=process
 # A container that uses too much memory should not stop the others
 OOMPolicy=continue
 
-# Only root can use the control socket, and see the files of the containers
+# The members of the group can use the control socket, but not see the files of the containers. The client trusts the owner
+# of the runtime directory.
 RuntimeDirectory=ocre
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0750
 StateDirectory=ocre
 StateDirectoryMode=0700
+
+# What neither the daemon nor a container needs. The containers can get any directory that the user "ocre" can read, and
+# its devices, so do not hide or protect them here: no ProtectHome, PrivateTmp, PrivateDevices, ProtectKernelTunables
+# (/sys) or ProtectClock (all the devices). The images that are compiled ahead of time do not work with
+# MemoryDenyWriteExecute.
+NoNewPrivileges=yes
+ProtectSystem=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

@@ -80,7 +80,7 @@ Set an environment variable.
 .BI \-v " SOURCE" : DESTINATION
 Mount a volume, or a directory if
 .I SOURCE
-is an absolute path.
+is an absolute path. The user that runs the container must be allowed to read it.
 .TP
 .BI \-k " CAPABILITY"
 Allow something to the container, such as
@@ -110,8 +110,8 @@ Run a container now, and each time that the system starts:
 .PP
 .nf
 .RS
-sudo ocre pull https://example.com/hello.wasm
-sudo ocre run \-d \-n hello \-\-restart always hello.wasm
-sudo ocre logs hello
+ocre pull https://example.com/hello.wasm
+ocre run \-d \-n hello \-\-restart always hello.wasm
+ocre logs hello
 .RE
 .fi

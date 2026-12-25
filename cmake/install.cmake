@@ -81,13 +81,12 @@ function(ocre_install_service component service manuals)
     install(FILES ${OCRE_COPYRIGHT}
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/ocre-${component} COMPONENT ${component} EXCLUDE_FROM_ALL
     )
-
-    # The volumes can have files that only root should read
-    install(DIRECTORY DESTINATION /var/lib/ocre
-        DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
-        COMPONENT ${component} EXCLUDE_FROM_ALL
-    )
 endfunction()
 
 ocre_install_service(daemon ocred.service "ocre.1;ocred.8")
-ocre_install_service(daemonless ocre.service "ocre.1")
+ocre_install_service(daemonless ocre@.service "ocre.1")
+
+# The user and the group of the daemon. Its service creates /var/lib/ocre.
+install(FILES ${OCRE_PACKAGES_DIR}/sysusers/ocre.conf
+    DESTINATION lib/sysusers.d COMPONENT daemon EXCLUDE_FROM_ALL
+)

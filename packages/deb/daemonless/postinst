@@ -1,0 +1,18 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The administrator chooses the users for the service, so nothing starts by itself
+
+set -e
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload > /dev/null || true
+
+    # After an update, the containers use the new version. This only starts again the ones with a restart policy.
+    if [ -n "$2" ]; then
+        systemctl try-restart 'ocre@*.service' > /dev/null || true
+    fi
+fi

@@ -3,15 +3,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# The containers of a user, for example ocre@alice.service
+
 [Unit]
-Description=Ocre containers
+Description=Ocre containers of %i
 Documentation=man:ocre(1)
-# The containers can use the network. Do not wait until there is one: they start again if they fail.
-After=network.target
+# The containers can use the network. Do not wait until there is one: they start again if they fail. But the home
+# directory of the user has to be there.
+After=network.target remote-fs.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+User=%i
 
 # If one container fails to start, the others should keep running
 ExecStart=-@CMAKE_INSTALL_FULL_BINDIR@/ocre boot
@@ -21,10 +25,6 @@ ExecStop=@CMAKE_INSTALL_FULL_BINDIR@/ocre shutdown
 
 # A container that uses too much memory should not stop the others
 OOMPolicy=continue
-
-# Only root can see the files of the containers
-StateDirectory=ocre
-StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target
