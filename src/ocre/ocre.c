@@ -446,7 +446,6 @@ const struct ocre_runtime_vtable *ocre_get_runtime(const char *name)
 void ocre_deinitialize(void)
 {
 	struct context_node *c_node, *c_tmp;
-	struct runtime_node *r_elt, *r_tmp;
 
 	/* Destroy all contexts */
 
@@ -459,14 +458,15 @@ void ocre_deinitialize(void)
 
 	/* Deinitialize all runtime engines */
 
-	LL_FOREACH_SAFE(runtimes, r_elt, r_tmp)
-	{
-		if (r_elt->initialized && r_elt->runtime->deinit && r_elt->runtime->deinit()) {
-			LOG_INF("Failed to deinitialize '%s'", r_elt->runtime->runtime_name);
+	while (runtimes) {
+		struct runtime_node *node = runtimes;
+
+		LL_DELETE(runtimes, node);
+
+		if (node->initialized && node->runtime->deinit && node->runtime->deinit()) {
+			LOG_INF("Failed to deinitialize '%s'", node->runtime->runtime_name);
 		}
 
-		LL_DELETE(runtimes, r_elt);
-
-		free(r_elt);
+		free(node);
 	}
 }
