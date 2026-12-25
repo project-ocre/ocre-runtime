@@ -244,6 +244,14 @@ class TestCase(unittest.TestCase):
         self.assertEqual("NAME", lines[0])
         return sorted(lines[1:])
 
+    def wait_until_ready(self, name="c"):
+        """Wait until the program has written this. Then the handler is there."""
+        for _ in range(100):
+            if "ready\n" in self.ok(f"ocre logs {name}"):
+                return
+            first.wait(0.1)
+        self.fail("The program is not ready")
+
     def assertStatus(self, expected, name, terminal=None):
         self.assertEqual((expected, "cli.wasm"),
                          self.containers(terminal)[name])
@@ -664,14 +672,6 @@ class Containers(TestCase):
 
 
 class Stop(TestCase):
-    def wait_until_ready(self, name="c"):
-        """Wait until the program has written this. Then the handler is there."""
-        for _ in range(100):
-            if "ready\n" in self.ok(f"ocre logs {name}"):
-                return
-            first.wait(0.1)
-        self.fail("The program is not ready")
-
     def test_handler(self):
         # It can finish its work, and choose the exit code
         for command in ("wait", "tick", "cat"):
@@ -750,13 +750,20 @@ class Stop(TestCase):
                 self.ok("ocre stop -t 1 c")
                 self.assertEqual("137\n", self.ok("ocre wait c"))
 
-    @needs("has_pause")
     def test_paused(self):
-        self.ok("ocre run -d -n c cli.wasm on-stop continue out ready wait exit 4")
-        self.wait_until_ready()
-        self.ok("ocre pause c")
-        self.ok("ocre stop c")
-        self.assertEqual("4\n", self.ok("ocre wait c"))
+        # It continues, so that it can finish its work
+        for command in ("wait", "tick", "cat"):
+            with self.subTest(command):
+                options = "-i" if command == "cat" else ""
+                first.run("ocre rm c")
+                self.ok(f"ocre run -d {options} -n c cli.wasm "
+                        f"on-stop continue out ready {command} out goodbye exit 4")
+                self.wait_until_ready()
+                self.ok("ocre pause c")
+                self.ok("ocre stop c")
+                self.assertEqual("4\n", self.ok("ocre wait c"))
+                output = self.ok("ocre logs c")
+                self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
 
     @needs("has_restart")
     def test_restart_policy(self):
@@ -851,14 +858,6 @@ class Stop(TestCase):
 
 
 class Pause(TestCase):
-    def test_not_supported(self):
-        if target.has_pause:
-            self.skipTest("It is supported")
-        self.ok("ocre run -d -n c cli.wasm wait")
-        self.fails("ocre pause c", "Failed to pause container 'c'")
-        self.assertStatus("RUNNING", "c")
-
-    @needs("has_pause")
     def test_pause(self):
         self.ok("ocre run -d -n c cli.wasm tick")
         self.fails("ocre unpause c", "is not paused")
@@ -881,17 +880,49 @@ class Pause(TestCase):
             self.assertTrue(after.startswith(before))
             self.assertGreater(len(after), len(before))
 
-    @needs("has_pause")
-    def test_kill_while_paused(self):
-        self.ok("ocre run -d -n c --restart always cli.wasm wait")
+    @needs("has_preemption")
+    def test_without_calls(self):
+        # It never waits, and does not call the system. The other one shows that the processor is free.
+        self.ok("ocre run -d -n c cli.wasm out ready busy")
+        self.wait_until_ready()
+        for _ in range(2):
+            self.ok("ocre pause c")
+            self.assertStatus("PAUSED", "c")
+            self.assertEqual("hello\n", self.ok(
+                "ocre run --rm cli.wasm out hello"))
+            self.ok("ocre unpause c")
+            self.assertStatus("RUNNING", "c")
         self.ok("ocre pause c")
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
+
+    def test_kill_while_paused(self):
+        for command in ("wait", "tick"):
+            with self.subTest(command):
+                self.ok(f"ocre run -d -n c cli.wasm {command}")
+                self.ok("ocre pause c")
+                first.wait(0.3)
+                before = self.ok("ocre logs c")
+                self.ok("ocre kill c")
+                self.assertEqual("137\n", self.ok("ocre wait c"))
+                self.assertStatus("STOPPED", "c")
+                # It did not continue before
+                self.assertEqual(before, self.ok("ocre logs c"))
+                # The next time, it is not paused anymore
+                self.ok("ocre start c")
+                self.assertStatus("RUNNING", "c")
+                self.fails("ocre unpause c", "is not paused")
+                self.ok("ocre kill c")
+                self.ok("ocre wait c")
+                self.ok("ocre rm c")
+
+    @needs("has_restart")
+    def test_kill_with_restart_policy(self):
+        self.ok("ocre run -d -n c --restart always cli.wasm wait")
+        self.ok("ocre pause c")
+        self.ok("ocre kill c")
+        first.wait(1)
         self.assertStatus("STOPPED", "c")
-        # The next time, it is not paused anymore
-        self.ok("ocre start c")
-        self.assertStatus("RUNNING", "c")
-        self.fails("ocre unpause c", "is not paused")
 
     def test_not_running(self):
         self.ok("ocre create -n c cli.wasm")
@@ -1342,6 +1373,21 @@ class Attach(TestCase):
         first.type(CTRL_C)
         self.assertTrue(first.finish_command()[1])
         self.assertEqual("137\n", self.ok("ocre wait c"))
+
+    def test_after_pause(self):
+        # The program waited for the input the whole time, and does not notice the pause
+        self.ok("ocre run -d -i -n c cli.wasm out ready cat")
+        self.wait_until_ready()
+        self.ok("ocre pause c")
+        first.wait(1.5)
+        self.ok("ocre unpause c")
+        self.attach(first)
+        first.type("hello\r")
+        first.expect("hello\n")
+        first.expect("hello\n")
+        first.type(CTRL_X + "d")
+        self.assertLeft(first)
+        self.assertEqual("ready\nhello\n", self.ok("ocre logs c"))
 
     def test_other_keys(self):
         self.ok("ocre run -d -i -n c cli.wasm cat")

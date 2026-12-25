@@ -186,7 +186,9 @@ Usage: `ocre container pause CONTAINER`
 
 It keeps its memory and its open files, but does not use the processor. Nobody answers its network connections, so the other side can give up. The clocks continue. It is still possible to kill it.
 
-This is only for the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux.
+The program does not notice this. For example, a `read()` that waits does not fail, and also gets what arrived in the meantime. A `sleep()` that is over ends as soon as the container continues. `container stop` also works while it is paused: then the container continues, and gets `SIGTERM`.
+
+On Zephyr, there is a limit for [AOT images](WritingContainers.md#aot-images).
 
 ### `container unpause`
 

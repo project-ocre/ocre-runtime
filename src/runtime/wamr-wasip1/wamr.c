@@ -752,6 +752,49 @@ static int instance_kill(void *runtime_context)
 	return ret;
 }
 
+static int instance_pause(void *runtime_context)
+{
+	int ret = -1;
+	struct wamr_context *context = runtime_context;
+
+	if (!context) {
+		return -1;
+	}
+
+	instance_lock(context);
+
+	if (context->module_inst && wasm_runtime_suspend(context->module_inst)) {
+		ret = 0;
+	} else {
+		LOG_WRN("Context %p has no running instance", context);
+	}
+
+	instance_unlock(context);
+
+	return ret;
+}
+
+static int instance_unpause(void *runtime_context)
+{
+	struct wamr_context *context = runtime_context;
+
+	if (!context) {
+		return -1;
+	}
+
+	instance_lock(context);
+
+	/* If there is no instance, it has just ended, and there is nothing to do */
+
+	if (context->module_inst) {
+		wasm_runtime_resume(context->module_inst);
+	}
+
+	instance_unlock(context);
+
+	return 0;
+}
+
 static int instance_destroy(void *runtime_context)
 {
 	struct wamr_context *context = runtime_context;
@@ -792,4 +835,6 @@ const struct ocre_runtime_vtable wamr_vtable = {
 	.thread_execute = instance_thread_execute,
 	.stop = instance_stop,
 	.kill = instance_kill,
+	.pause = instance_pause,
+	.unpause = instance_unpause,
 };
