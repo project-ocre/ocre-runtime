@@ -1,34 +1,26 @@
 ---
 name: Security Task
-about: Report a security-related issue, vulnerability, or security enhancement
+about: Improve the security of Ocre. For a vulnerability, use the private report instead
 title: ''
 labels: security
 assignees: ''
 ---
 
-#### Security Issue Description
+<!-- This issue is PUBLIC. Do not describe a vulnerability here. Report it in private:
+https://github.com/project-ocre/ocre-runtime/security/advisories/new -->
 
-Provide a brief description of the security concern or task.
+#### Description
+
+What should be improved, and why?
 
 #### Affected Components
 
-List any relevant components, services, or dependencies impacted.
+List any relevant components, services, or dependencies.
 
-#### Severity & Impact
+#### Suggested Solution
 
-- [ ] Low - Minor security concern, limited impact
-- [ ] Medium - Potential risk, but not critical
-- [ ] High - Significant risk, requires immediate attention
-- [ ] Critical - Severe vulnerability, urgent resolution needed
-
-#### Steps to Reproduce (if applicable)
-
-If reporting a vulnerability or bug, provide steps to reproduce the issue.
-
-#### Suggested Remediation
-
-Provide any suggested fixes, mitigations, or security best practices to address the issue.
+Provide any suggestions or security best practices.
 
 #### Additional Context
 
-Any other relevant information, links to related issues, reference materials, or CVEs.
+Any other relevant information, links to related issues, reference materials, or CVEs that are already public.
