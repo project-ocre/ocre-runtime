@@ -80,6 +80,7 @@ ocre_add_unit_test(pull
 ocre_add_unit_test(util
     SOURCES util.c
     LIBRARIES OcreTestLibrary
+    WRAP rmdir
 )
 
 target_include_directories(test_util PRIVATE
