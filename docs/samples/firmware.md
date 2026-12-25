@@ -157,7 +157,7 @@ Please, refer to [Ocre CLI](../OcreCli.md) documentation and help messages for d
 
 ## Downloads with https
 
-`ocre pull` supports http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for `b_u585i_iot02a`, and the certificates of the authorities that you trust. Without them, all the downloads with https fail. For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
+`ocre pull` supports http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for `b_u585i_iot02a` and the Pico Plus 2 W, and the certificates of the authorities that you trust. Without them, all the downloads with https fail. For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
 
 ```sh
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_HTTPS_CA_FILES=/absolute/path/isrgrootx1.pem;/absolute/path/isrg-root-x2.pem"
