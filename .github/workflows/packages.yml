@@ -1,0 +1,45 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Packages
+
+on:
+  workflow_call:
+
+jobs:
+  packages:
+    name: Build and test
+    strategy:
+      fail-fast: false
+      matrix:
+        format:
+          - deb
+          - rpm
+        architecture:
+          - amd64
+          - arm64
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Build
+        run: packages/build.sh ${{ matrix.format }}
+
+      - name: Upload packages
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-packages-${{ matrix.format }}-${{ matrix.architecture }}
+          path: build/packages
+
+      - name: Test
+        run: tests/packages/test_packages.py ${{ matrix.format }}
