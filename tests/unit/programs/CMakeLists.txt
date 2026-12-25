@@ -3,16 +3,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-ocre_add_unit_test(restart
-    SOURCES
-        restart.c
-        ../../../src/programs/common/restart.c
-)
-
-target_include_directories(test_restart PRIVATE
-    ../../../src/programs/common
-)
-
 ocre_add_unit_test(user_directory
     SOURCES
         user_directory.c

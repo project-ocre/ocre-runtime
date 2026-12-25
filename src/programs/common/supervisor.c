@@ -21,11 +21,11 @@
 
 #include <ocre/ocre.h>
 
+#include "../../ocre/restart.h"
 #include "../daemon/ocred/server.h"
 
 #include "output.h"
 #include "process.h"
-#include "restart.h"
 #include "supervisor.h"
 
 #define NEVER INT64_MAX

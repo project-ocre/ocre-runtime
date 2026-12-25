@@ -25,7 +25,6 @@ target_link_libraries(OcreOutput PRIVATE OcreCommon OcrePlatform)
 add_library(OcreContainerProcess STATIC
     local.c
     process.c
-    restart.c
     shared_heap.c
     store.c
     supervisor.c
@@ -38,6 +37,7 @@ add_library(OcreContainerProcess STATIC
     ../../ocre/image_pull.c
     ../../ocre/log_buffer.c
     ../../ocre/ocre.c
+    ../../ocre/restart.c
     ../../ocre/sha256/sha256.c
     ../../ocre/util/detach_keys.c
     ../../ocre/util/directory.c

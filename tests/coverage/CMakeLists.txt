@@ -66,6 +66,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     ocre/test_context
     ocre/test_container
     ocre/test_container_log
+    ocre/test_restart
     ocre/test_util
     ocre/test_container_config
     ocre/test_detach_keys
@@ -80,7 +81,6 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     posix-ipc/test_protocol
     posix-ipc/test_transport
     posix-ipc/test_pid_file
-    programs/test_restart
     vfs/test_vfs
     vfs/test_vfs_watch
     vfs/test_vfs_null
