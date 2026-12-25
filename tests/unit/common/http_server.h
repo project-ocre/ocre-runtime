@@ -17,6 +17,7 @@
  *
  * - /file and everything that starts with it: the data
  * - /redirect: redirects to /file
+ * - /redirect-absolute: the same, but with the complete URL
  * - /redirect-local: redirects to file:///etc/passwd
  * - /redirect-nowhere: a redirection without a new URL, but with the data as its text
  * - /incomplete: closes the connection in the middle of the data

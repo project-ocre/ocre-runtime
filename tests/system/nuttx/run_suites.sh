@@ -1,0 +1,66 @@
+#!/bin/sh
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Build and run some of the system tests for NuttX.
+#
+# Usage: run_suites.sh BOARD [SUITE...]
+#
+# Without suites, it runs all the ones for this board. If one fails, the others still run. The last lines show the result of each one.
+
+if [ $# -lt 1 ]; then
+    echo "Usage: $0 BOARD [SUITE...]"
+    exit 2
+fi
+
+DIRECTORY=$(cd "$(dirname "$0")" && pwd)
+BOARD="$1"
+shift
+
+# In QEMU, the board for the command line is another one, because it needs a network
+if [ $# -eq 0 ]; then
+    case "$BOARD" in
+        mps2-an521) set -- lib ocre context container input_output programs download ;;
+        qemu-armv7a) set -- cli ;;
+        *) set -- lib ocre context container input_output programs download cli ;;
+    esac
+fi
+
+RESULTS=""
+STATUS=0
+
+for suite in "$@"; do
+    # The command line has another configuration. In the same directory, NuttX would build everything again.
+    case "$suite" in
+        cli)
+            build="build/$BOARD-cli"
+            command="$DIRECTORY/../cli/test_cli.py nuttx $BOARD $build"
+            ;;
+        *)
+            build="build/$BOARD"
+            command="$DIRECTORY/run.sh $BOARD $build"
+            ;;
+    esac
+
+    printf '\n===== %s: build =====\n' "$suite"
+    if ! "$DIRECTORY/build.sh" "$BOARD" "$suite" "$build"; then
+        result="FAILED to build"
+    else
+        printf '\n===== %s: run =====\n' "$suite"
+        if $command; then
+            result="passed"
+        else
+            result="FAILED"
+        fi
+    fi
+
+    [ "$result" = "passed" ] || STATUS=1
+    RESULTS="$RESULTS$suite: $result
+"
+done
+
+printf '\n===== Results on %s =====\n%s' "$BOARD" "$RESULTS"
+
+exit $STATUS

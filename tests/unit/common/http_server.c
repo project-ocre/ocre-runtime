@@ -20,6 +20,7 @@
 #include "http_server.h"
 
 static int listener;
+static int port;
 static pthread_t thread;
 static const char *body;
 static size_t body_size;
@@ -64,7 +65,7 @@ static bool starts_with(const char *s, const char *prefix)
 
 static void serve(int s)
 {
-	char request[8192];
+	static char request[8192]; /* Only used by one thread, and too large for the stack of a small device */
 	size_t len = 0;
 
 	do {
@@ -83,6 +84,10 @@ static void serve(int s)
 		respond(s, "200 OK", "", body_size, body_size);
 	} else if (starts_with(request, "GET /redirect ")) {
 		respond(s, "302 Found", "Location: /file\r\n", 0, 0);
+	} else if (starts_with(request, "GET /redirect-absolute ")) {
+		char header[64];
+		snprintf(header, sizeof(header), "Location: http://127.0.0.1:%d/file\r\n", port);
+		respond(s, "302 Found", header, 0, 0);
 	} else if (starts_with(request, "GET /redirect-local ")) {
 		respond(s, "302 Found", "Location: file:///etc/passwd\r\n", 0, 0);
 	} else if (starts_with(request, "GET /redirect-nowhere ")) {
@@ -129,9 +134,10 @@ int http_server_start(const void *data, size_t size)
 	check(!bind(listener, (struct sockaddr *)&address, sizeof(address)), "bind");
 	check(!listen(listener, 8), "listen");
 	check(!getsockname(listener, (struct sockaddr *)&address, &len), "getsockname");
+	port = ntohs(address.sin_port);
 	check(!pthread_create(&thread, NULL, server_thread, NULL), "pthread_create");
 
-	return ntohs(address.sin_port);
+	return port;
 }
 
 void http_server_stop(void)

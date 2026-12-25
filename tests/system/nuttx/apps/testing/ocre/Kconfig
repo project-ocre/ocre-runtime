@@ -1,0 +1,12 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config OCRE_TESTS
+	bool "System tests of Ocre"
+	default n
+	depends on SYSTEM_OCRE
+	---help---
+		Run the system tests instead of a shell. CONFIG_INIT_ENTRYPOINT must be
+		"ocre_test_main".

@@ -125,6 +125,8 @@ static void test_download_redirect(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, download("/redirect"));
 	assert_downloaded();
+	TEST_ASSERT_EQUAL_INT(0, download("/redirect-absolute"));
+	assert_downloaded();
 }
 
 /* These are special for the curl program, but not for us */
