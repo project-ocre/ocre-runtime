@@ -55,8 +55,9 @@ int fake_socket(int family, int type, int protocol)
 
 int fake_setsockopt(int s, int level, int option, const void *value, socklen_t len)
 {
-	if (level == SOL_SOCKET && option == SO_RCVTIMEO) {
-		fake_tls.has_timeout = true;
+	if (level == SOL_SOCKET) {
+		fake_tls.has_timeout |= option == SO_RCVTIMEO;
+		fake_tls.discarded += option == SO_LINGER;
 
 		return setsockopt(s, level, option, value, len);
 	}

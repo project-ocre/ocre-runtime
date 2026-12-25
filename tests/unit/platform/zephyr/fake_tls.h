@@ -32,6 +32,7 @@ struct fake_tls {
 	char hostname[128];
 	int handshakes; /**< The ones that were successful */
 	int waits;	/**< How many times we waited for data */
+	int discarded;	/**< How many connections do not stay in Zephyr after close() */
 
 	/* The certificates that are trusted */
 

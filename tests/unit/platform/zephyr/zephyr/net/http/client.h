@@ -24,6 +24,19 @@ enum http_final_call {
 	HTTP_DATA_FINAL = 1,
 };
 
+struct http_parser {
+	unsigned int status_code;
+};
+
+typedef int (*http_data_cb)(struct http_parser *parser, const char *at, size_t length);
+typedef int (*http_cb)(struct http_parser *parser);
+
+struct http_parser_settings {
+	http_data_cb on_header_field;
+	http_data_cb on_header_value;
+	http_cb on_headers_complete;
+};
+
 struct http_response {
 	uint8_t *body_frag_start;
 	size_t body_frag_len;
@@ -40,9 +53,14 @@ struct http_request;
 typedef int (*http_payload_cb_t)(int sock, struct http_request *req, void *user_data);
 
 struct http_request {
+	struct {
+		struct http_parser parser;
+		void *user_data;
+	} internal;
 	enum http_method method;
 	http_response_cb_t response;
 	http_payload_cb_t payload_cb;
+	const struct http_parser_settings *http_cb;
 	uint8_t *recv_buf;
 	size_t recv_buf_len;
 	const char *url;

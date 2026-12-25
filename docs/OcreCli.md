@@ -326,8 +326,11 @@ http and https URLs are supported. With https, the certificate of the server and
 | https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) |
 | Trusted certificates | The ones of the system | The ones that were chosen in the build |
 | Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date |
-| Redirections to another URL | Followed, but not from https to http | Refused |
+| Redirections to another URL | At most 10. If the URL has https, never to http | The same |
+| Length of the URL of a redirection | No limit | 2048 characters |
 | Proxy | From the usual environment variables, such as `https_proxy` | Not supported |
+
+There is one difference for a URL with http that redirects to https: if this server then redirects back to http, Linux follows it, and the firmware refuses it.
 
 On Linux, set the `SSL_CERT_FILE` environment variable to trust other certificates, for example if your company has its own certificate authority. It is the path of a file in the PEM format, as for the `curl` program:
 

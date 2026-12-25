@@ -80,7 +80,7 @@ This has a cost. For the `firmware` sample, it is about:
 | Board | Flash | Static RAM |
 |-------|-------|------------|
 | `b_u585i_iot02a` | 114 KB | 4 KB |
-| `pico_plus2` | 116 KB | 4 KB |
+| `pico_plus2` | 114 KB | 4 KB |
 
 During a download, it also needs about 30 KB of the C library heap, and 4.5 KB of the stack of the shell. The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
 
@@ -95,6 +95,8 @@ west build -b b_u585i_iot02a src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FIL
 ```
 
 They are part of the firmware, so to change them, the firmware has to be updated. Only choose the ones that your servers need, and not a complete list as the one of a Linux distribution: each download reads all of them into RAM, and fails if one of them uses an algorithm that is not enabled.
+
+If a server redirects to another one, you need the authorities of both. For example, the files of the releases of GitHub are not on `github.com`, but on `release-assets.githubusercontent.com`. If one is missing, the message has the name of the server.
 
 An application can also [add its own certificates](CustomZephyrApplication.md#certificates-for-https) while it runs.
 
@@ -185,7 +187,7 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 |--------|-------|-----|
 | `mini` | 281352 | 73220 |
 | `demo` | 319980 | 78316 |
-| `firmware`, with https | 738620 | 131532 |
+| `firmware`, with https | 743492 | 132020 |
 
 The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
@@ -275,9 +277,11 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `https is not enabled in this firmware` | Enable [`CONFIG_OCRE_DOWNLOAD_HTTPS`](#downloads-with-https) |
 | `This firmware has no trusted certificates for https` | Choose them with [`OCRE_HTTPS_CA_FILES`](#trusted-certificates) |
 | `Failed to use the trusted certificates` | One of them has an algorithm that is not enabled, or there is not enough memory |
-| `The certificate of the server is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
+| `The certificate of ... is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
 | `The certificate of the server is not for ...` | The URL must have one of the names in the certificate. An IP address only works if it is there |
-| `The certificate of the server has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
+| `The certificate of ... has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
+| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](OcreCli.md#image-pull) are fixed |
+| `The server redirects from https to http` | This is never allowed. Use the http URL directly, if you trust the network |
 | `The TLS handshake failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |
 
