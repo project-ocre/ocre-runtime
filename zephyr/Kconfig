@@ -223,7 +223,8 @@ config OCRE_VFS
 
 if OCRE_VFS
 
-# Each container with virtual files that is running needs one eventfd. It also has at least one thread.
+# Each container with virtual files that is running needs one eventfd, and all the connections of tcp_client together
+# another one. Each of these also has at least one thread.
 
 config ZVFS_EVENTFD_ADD_SIZE_OCRE_VFS
     int "Number of eventfds used by the virtual files"
@@ -249,6 +250,15 @@ config OCRE_VFS_TIMER
     default y
     help
       A file which can be read each time that a timer expires.
+
+config OCRE_VFS_TCP_CLIENT
+    bool "Driver 'tcp_client'"
+    default y if NET_TCP
+    depends on NET_TCP
+    select NET_SOCKETS
+    imply DNS_RESOLVER
+    help
+      A file which is a connection to a server.
 
 config OCRE_VFS_BIND
     bool "Driver 'bind'"

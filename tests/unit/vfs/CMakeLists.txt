@@ -41,6 +41,12 @@ ocre_add_unit_test(vfs_timer
     WRAP clock_gettime
 )
 
+ocre_add_unit_test(vfs_tcp_client
+    SOURCES tcp_client.c
+    LIBRARIES OcreTestVfs OcrePlatform
+    WRAP getaddrinfo socket pthread_create
+)
+
 ocre_add_unit_test(vfs_bind
     SOURCES bind.c
     LIBRARIES OcreTestVfs OcrePlatform

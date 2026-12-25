@@ -120,7 +120,7 @@ The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
 
 ### Virtual files
 
-Timers and files of the host can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
+Timers, connections to a server and files of the host can also be [virtual files](vfs/README.md). The program opens a path such as `/dev/tick`, and does not know what is behind it. What this is, is chosen when the container is created, with the option `-D`:
 
 ```c
 FILE *tick = fopen("/dev/tick", "r");
@@ -132,6 +132,8 @@ while (fgets(line, sizeof(line), tick)) {
 ```
 
 ## Network
+
+To talk to one server, a [virtual file](vfs/drivers/tcp_client.md) is simpler, and the container does not need the `networking` capability. This section is for everything else.
 
 WASI preview 1 has no function to create a socket. WAMR adds them, with a library that has the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
 

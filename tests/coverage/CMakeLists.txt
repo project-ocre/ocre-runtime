@@ -85,6 +85,7 @@ add_coverage_tests(OcreUnitTests unit run-unittests
     vfs/test_vfs_watch
     vfs/test_vfs_null
     vfs/test_vfs_timer
+    vfs/test_vfs_tcp_client
     vfs/test_vfs_bind
 )
 

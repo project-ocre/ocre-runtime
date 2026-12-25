@@ -9,10 +9,12 @@
 #define _GNU_SOURCE
 #endif
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -526,6 +528,13 @@ void test_invalid_devices(void)
 		"/dev/x=timer,every=1,every=2",
 		"/dev/x=timer,every=1,once=2",
 		"/dev/x=test,text=other",
+		"/dev/x=tcp_client",
+		"/dev/x=tcp_client,dst=localhost",
+		"/dev/x=tcp_client,port=80",
+		"/dev/x=tcp_client,dst=,port=80",
+		"/dev/x=tcp_client,dst=localhost,port=0",
+		"/dev/x=tcp_client,dst=localhost,port=65536",
+		"/dev/x=tcp_client,dst=localhost,port=http",
 		"/dev/x=bind",
 		"/dev/x=bind,src=",
 		"/dev/x=bind,src=tmp",
@@ -740,16 +749,149 @@ void test_end_waiting(void)
 	}
 }
 
-void test_every_device(void)
-{
-	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null", "/dev/tick=timer"));
-}
-
 void test_end_waiting_for_timer(void)
 {
 	end_waiting("read-timer", "/dev/tick=timer");
 	end_waiting("poll-timer", "/dev/tick=timer");
 	end_waiting("poll-mixed-timer", "/dev/tick=timer");
+}
+
+/* Servers for tcp_client */
+
+#define MAX_CONNECTIONS 4
+
+static int server_stop[2];
+static pthread_t server;
+
+static int listen_locally(int backlog, int *port)
+{
+	struct sockaddr_in address = {.sin_family = AF_INET};
+	socklen_t len = sizeof(address);
+	int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+
+	inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(0, bind(fd, (struct sockaddr *)&address, sizeof(address)));
+
+	if (backlog >= 0) {
+		TEST_ASSERT_EQUAL_INT(0, listen(fd, backlog));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
+	*port = ntohs(address.sin_port);
+
+	return fd;
+}
+
+static void *echo_server(void *arg)
+{
+	struct pollfd pfds[2 + MAX_CONNECTIONS];
+	char buffer[1024];
+
+	for (int i = 0; i < 2 + MAX_CONNECTIONS; i++) {
+		pfds[i] = (struct pollfd){.fd = -1, .events = POLLIN};
+	}
+
+	pfds[0].fd = server_stop[1];
+	pfds[1].fd = *(int *)arg;
+
+	while (poll(pfds, 2 + MAX_CONNECTIONS, -1) >= 0 && !pfds[0].revents) {
+		for (int i = 2; i < 2 + MAX_CONNECTIONS; i++) {
+			if (pfds[i].fd < 0 || !pfds[i].revents) {
+				continue;
+			}
+
+			ssize_t n = recv(pfds[i].fd, buffer, sizeof(buffer), 0);
+			bool bye = n == 3 && !memcmp(buffer, "bye", 3);
+
+			usleep(n > 0 && n < 100 ? 20000 : 0);
+
+			for (ssize_t sent = 0; n > 0 && sent < n;) {
+				ssize_t rc = send(pfds[i].fd, buffer + sent, n - sent, 0);
+
+				n = rc < 0 ? rc : n;
+				sent += rc;
+			}
+
+			if (n <= 0 || bye) {
+				close(pfds[i].fd);
+				pfds[i].fd = -1;
+			}
+		}
+
+		for (int i = 2; pfds[1].revents && i < 2 + MAX_CONNECTIONS; i++) {
+			if (pfds[i].fd < 0) {
+				pfds[i].fd = accept(pfds[1].fd, NULL, NULL);
+				pfds[i].revents = 0;
+				break;
+			}
+		}
+	}
+
+	for (int i = 2; i < 2 + MAX_CONNECTIONS; i++) {
+		if (pfds[i].fd >= 0) {
+			close(pfds[i].fd);
+		}
+	}
+
+	return NULL;
+}
+
+static int start_server(int *listener)
+{
+	int port;
+
+	*listener = listen_locally(4, &port);
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, server_stop));
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&server, NULL, echo_server, listener));
+
+	return port;
+}
+
+static void stop_server(int listener)
+{
+	TEST_ASSERT_EQUAL_INT(1, write(server_stop[0], "x", 1));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(server, NULL));
+	close(listener);
+	close(server_stop[0]);
+	close(server_stop[1]);
+}
+
+void test_tcp_client(void)
+{
+	char echo[64], refused[64];
+	int listener, port;
+
+	/* Reserved, but nobody listens */
+
+	int closed = listen_locally(-1, &port);
+	snprintf(refused, sizeof(refused), "/net/refused=tcp_client,dst=127.0.0.1,port=%d", port);
+	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
+
+	run(LIST("tcp"), NULL, NULL, LIST(echo, refused));
+
+	stop_server(listener);
+	close(closed);
+}
+
+void test_every_device(void)
+{
+	char echo[64];
+	int listener;
+
+	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
+	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null", "/dev/tick=timer", echo));
+	stop_server(listener);
+}
+
+void test_end_waiting_to_receive(void)
+{
+	char echo[64];
+	int listener;
+
+	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
+	end_waiting("receive", echo);
+	stop_server(listener);
 }
 
 static void write_host_text(const char *directory, const char *name, const char *text)
@@ -1352,15 +1494,17 @@ void test_no_memory_to_start(void)
 void test_nothing_is_lost(void)
 {
 	char directory[] = HOST_DIRECTORY;
-	char data[128];
+	char data[128], echo[64];
+	int listener;
 
 	create_directory(directory);
 	snprintf(data, sizeof(data), "%s:/data", directory);
+	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
 
 	const struct ocre_container_args args = {
 		.argv = LIST("open_all"),
 		.mounts = LIST(data),
-		.devices = LIST("/dev/null=null", "/dev/tick=timer", "/test=test"),
+		.devices = LIST("/dev/null=null", "/dev/tick=timer", "/test=test", echo),
 	};
 	struct ocre_container *container = create("vfs.wasm", &args);
 	int before = 0;
@@ -1384,6 +1528,7 @@ void test_nothing_is_lost(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	stop_server(listener);
 	remove_directory(directory);
 }
 
@@ -1517,6 +1662,66 @@ void test_bind_link(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+void test_tcp_client_half_close(void)
+{
+	char echo[64];
+	int listener;
+
+	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
+	run(LIST("tcp_half_close"), NULL, NULL, LIST(echo));
+	stop_server(listener);
+}
+
+void test_tcp_client_name(void)
+{
+	char name[64];
+	int listener;
+
+	snprintf(name, sizeof(name), "/net/name=tcp_client,dst=localhost,port=%d", start_server(&listener));
+	run(LIST("tcp_name"), NULL, NULL, LIST(name, "/net/unknown=tcp_client,dst=missing.invalid,port=80"));
+	stop_server(listener);
+}
+
+void test_end_waiting_to_connect(void)
+{
+	struct sockaddr_in address;
+	socklen_t len = sizeof(address);
+	char full[64];
+	int clients[8];
+	int port;
+
+	/* When the queue of the server is full, the system ignores new connections */
+
+	int listener = listen_locally(0, &port);
+	TEST_ASSERT_EQUAL_INT(0, getsockname(listener, (struct sockaddr *)&address, &len));
+
+	for (int i = 0; i < 8; i++) {
+		clients[i] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		TEST_ASSERT_EQUAL_INT(0, fcntl(clients[i], F_SETFL, O_NONBLOCK));
+		connect(clients[i], (struct sockaddr *)&address, len);
+	}
+
+	snprintf(full, sizeof(full), "/net/full=tcp_client,dst=127.0.0.1,port=%d", port);
+	end_waiting("open-connection", full);
+
+	for (int i = 0; i < 8; i++) {
+		close(clients[i]);
+	}
+	close(listener);
+}
+
+/* The server never reads */
+void test_end_waiting_to_send(void)
+{
+	char full[64];
+	int port;
+	int listener = listen_locally(4, &port);
+
+	snprintf(full, sizeof(full), "/net/full=tcp_client,dst=127.0.0.1,port=%d", port);
+	end_waiting("send", full);
+	close(listener);
+}
+
 void test_bind_device(void)
 {
 	char terminal[128];
@@ -1582,7 +1787,9 @@ int main(void)
 	RUN_TEST(test_poll_absolute);
 	RUN_TEST(test_end_waiting);
 	RUN_TEST(test_end_waiting_for_timer);
+	RUN_TEST(test_tcp_client);
 	RUN_TEST(test_every_device);
+	RUN_TEST(test_end_waiting_to_receive);
 	RUN_TEST(test_bind_file);
 	RUN_TEST(test_vectors);
 	RUN_TEST(test_bind_directory);
@@ -1606,10 +1813,16 @@ int main(void)
 	RUN_TEST(test_start_function_of_thread);
 	RUN_TEST(test_races);
 
-	/* These need the devices and the links of Linux */
+	/* These need the devices of Linux, a DNS server, or what the sockets of Zephyr do not have: to close only one
+	 * side, and a queue for connections that nobody accepts.
+	 */
 
 	RUN_TEST(test_bind_link);
 	RUN_TEST(test_bind_device);
+	RUN_TEST(test_tcp_client_half_close);
+	RUN_TEST(test_tcp_client_name);
+	RUN_TEST(test_end_waiting_to_connect);
+	RUN_TEST(test_end_waiting_to_send);
 #endif
 	return UNITY_END();
 }

@@ -8,17 +8,17 @@ SPDX-License-Identifier: Apache-2.0 -->
 A container can have files that are not in any filesystem. A *driver* of Ocre serves them, and decides what happens when they are read or written. The container uses them like any other file, with `open()`, `read()`, `write()` and `poll()`.
 
 ```sh
-ocre run -D /dev/tick=timer,every=1000 my-image.wasm
+ocre run -D /dev/tick=timer,every=1000 -D /dev/server=tcp_client,dst=example.com,port=80 my-image.wasm
 ```
 
-In this container, a read of `/dev/tick` waits for the next second.
+In this container, a read of `/dev/tick` waits for the next second, and `/dev/server` is a connection to a web server.
 
 ## Why files
 
 - **Nothing to learn, and nothing to install.** Every programming language can use files. The container does not need a library or a special build.
 - **You choose what is behind the path, not the image.** The program opens a path. What this is, is an option of `ocre run`. So the same image works in many places.
 - **Easy to test.** On your computer, put a usual file in the same path.
-- **The container only gets what you give it.** It does not need a capability for this.
+- **The container only gets what you give it.** With `tcp_client` it can talk to one server, but it does not have the network.
 
 ## The first example
 
@@ -125,6 +125,7 @@ tick 2
 | [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    |
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    |
 | [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    |
 
 On Linux, all of them are always there. On Zephyr, each one has an [option](#zephyr).
 
@@ -135,7 +136,8 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | The container needs | Use |
 |---------------------|-----|
 | A timer, or to wait for a timer and something else together | The driver [`timer`](drivers/timer.md) |
-| The network | The capability [`networking`](../WritingContainers.md#network) |
+| To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
+| To accept connections, UDP, or servers that it only knows later | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
 | A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
 | Only one file of the host, or something read-only | The driver [`bind`](drivers/bind.md) |
@@ -153,6 +155,7 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS_NULL`       | Yes                                               |
 | `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
 | `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
+| `CONFIG_OCRE_VFS_TCP_CLIENT` | With `CONFIG_NET_TCP`                             |
 | `CONFIG_OCRE_VFS_MAX_FILES`  | 16 virtual files open at the same time, for each container |
 
 The [limits](../ZephyrConfiguration.md#limits) say what else each container with virtual files needs.

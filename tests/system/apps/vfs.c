@@ -326,7 +326,7 @@ static int check_every_device(const char *path, mode_t type)
 	return 0;
 }
 
-/* /dev/null=null, /dev/tick=timer. The container does not have other files. */
+/* /dev/null=null, /dev/tick=timer, /net/echo: tcp_client. The container does not have other files. */
 
 static int test_every_device(void)
 {
@@ -335,6 +335,7 @@ static int test_every_device(void)
 
 	CHECK(!check_every_device("/dev/null", S_IFCHR));
 	CHECK(!check_every_device("/dev/tick", S_IFCHR));
+	CHECK(!check_every_device("/net/echo", S_IFSOCK));
 
 	/* The directories that lead to them */
 
@@ -354,6 +355,11 @@ static int test_every_device(void)
 	CHECK(FAILS(accept(fd, NULL, NULL), ENOTSOCK));
 	pfd.fd = fd;
 	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
+
+	fd = open("/net/echo", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(FAILS(recv(fd, buffer, 1, MSG_PEEK), ENOTSUP));
+	CHECK(FAILS(accept(fd, NULL, NULL), ENOTSOCK));
 
 	/* A timer that is not running, and one that is */
 
@@ -516,6 +522,8 @@ static int test_wait(const char *operation, bool stop)
 		{"read-timer", "/dev/tick", O_RDWR},
 		{"poll-timer", "/dev/tick", O_RDWR},
 		{"poll-mixed-timer", "/dev/tick", O_RDWR},
+		{"receive", "/net/echo", O_RDWR},
+		{"send", "/net/full", O_RDWR},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -544,10 +552,17 @@ static int test_wait(const char *operation, bool stop)
 
 	if (!strcmp(operation, "open")) {
 		rc = open("/test/never-open", O_RDWR);
+	} else if (!strcmp(operation, "open-connection")) {
+		rc = open("/net/full", O_RDWR);
 	} else if (!strcmp(operation, "accept")) {
 		rc = accept(fd, NULL, NULL);
 	} else if (!strcmp(operation, "write")) {
 		rc = write(fd, "x", 1);
+	} else if (!strcmp(operation, "send")) {
+		/* Until the buffers of both sides are full */
+
+		while ((rc = write(fd, large[0], sizeof(large[0]))) > 0) {
+		}
 	} else if (!strncmp(operation, "poll", 4)) {
 		rc = poll(pfds, strstr(operation, "mixed") ? 2 : 1, -1);
 	} else {
@@ -781,6 +796,181 @@ static int test_driver_poll_mixed(void)
 	return 0;
 }
 
+/* The test has an echo server. It is slow to answer, so that reads have to wait.
+ *
+ * /net/echo, /net/refused: tcp_client to the server, and to a port where nobody listens */
+
+static int test_tcp(void)
+{
+	char *sent = large[0], *received = large[1];
+	const size_t size = sizeof(large[0]);
+	char buffer[64] = "";
+	struct stat st;
+
+	CHECK(!stat("/net/echo", &st) && S_ISSOCK(st.st_mode));
+
+	int fd = open("/net/echo", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "hello", 5) == 5);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "hello", 5));
+
+	/* The same with the functions of sockets */
+
+	CHECK(send(fd, "again", 5, 0) == 5);
+	CHECK(recv(fd, buffer, sizeof(buffer), 0) == 5 && !memcmp(buffer, "again", 5));
+
+	/* What arrives wakes up the container. If not, it takes one second. */
+
+	for (int i = 0; i < 3; i++) {
+		long long start = now_ms();
+
+		CHECK(write(fd, "x", 1) == 1);
+		CHECK(read(fd, buffer, sizeof(buffer)) == 1);
+		CHECK(now_ms() - start < 700);
+	}
+
+	/* The server closes the connection after this */
+
+	CHECK(write(fd, "bye", 3) == 3);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 3 && !memcmp(buffer, "bye", 3));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(!close(fd));
+
+	/* With the C library */
+
+	FILE *file = fopen("/net/echo", "r+");
+	CHECK(file);
+	CHECK(fprintf(file, "line %d\n", 1) == 7);
+	CHECK(!fflush(file));
+	CHECK(fgets(buffer, sizeof(buffer), file) && !strcmp(buffer, "line 1\n"));
+	CHECK(!fclose(file));
+
+	/* More than what fits in the buffers of the system, without waiting in read() or write() */
+
+	fd = open("/net/echo", O_RDWR | O_NONBLOCK);
+	CHECK(fd >= 0);
+
+	size_t written = 0, read_size = 0;
+
+	for (size_t i = 0; i < size; i++) {
+		sent[i] = (char)(i * 7 + i / 256);
+	}
+
+	while (read_size < size) {
+		struct pollfd pfd = {.fd = fd, .events = POLLIN | (written < size ? POLLOUT : 0)};
+
+		CHECK(poll(&pfd, 1, 10000) == 1);
+
+		if (pfd.revents & POLLOUT) {
+			ssize_t n = write(fd, sent + written, size - written);
+
+			CHECK(n > 0 || errno == EAGAIN);
+			written += n > 0 ? n : 0;
+		}
+
+		if (pfd.revents & POLLIN) {
+			ssize_t n = read(fd, received + read_size, size - read_size);
+
+			CHECK(n > 0 || errno == EAGAIN);
+			read_size += n > 0 ? n : 0;
+		}
+	}
+
+	CHECK(!memcmp(sent, received, size));
+	CHECK(FAILS(read(fd, buffer, 1), EAGAIN));
+
+	/* Two connections: only the second one has something */
+
+	int other = open("/net/echo", O_RDWR);
+	CHECK(other >= 0);
+	struct pollfd pfds[] = {{.fd = fd, .events = POLLIN}, {.fd = other, .events = POLLIN}};
+	CHECK(poll(pfds, 2, 50) == 0);
+	CHECK(write(other, "x", 1) == 1);
+	CHECK(poll(pfds, 2, 10000) == 1 && pfds[1].revents == POLLIN);
+	CHECK(!close(other));
+	CHECK(!close(fd));
+
+	/* Errors */
+
+	CHECK(FAILS(open("/net/refused", O_RDWR), ECONNREFUSED));
+
+	fd = open("/net/refused", O_RDWR | O_NONBLOCK);
+	if (fd >= 0) {
+		struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+
+		CHECK(poll(&pfd, 1, 10000) == 1);
+		CHECK(FAILS(write(fd, "x", 1), ECONNREFUSED));
+		CHECK(!close(fd));
+	} else {
+		CHECK(errno == ECONNREFUSED);
+	}
+
+	return 0;
+}
+
+/* /net/echo: the end of one side is not the end of the other one */
+
+static int test_tcp_half_close(void)
+{
+	char buffer[8];
+	int fd = open("/net/echo", O_RDWR);
+
+	CHECK(fd >= 0);
+	CHECK(send(fd, "hello", 5, 0) == 5);
+	CHECK(!shutdown(fd, SHUT_WR));
+	CHECK(recv(fd, buffer, sizeof(buffer), 0) == 5 && !memcmp(buffer, "hello", 5));
+	CHECK(recv(fd, buffer, sizeof(buffer), 0) == 0);
+	CHECK(FAILS(write(fd, "x", 1), EPIPE));
+	CHECK(!close(fd));
+
+	return 0;
+}
+
+/* /net/name: like /net/echo, but with a name. /net/unknown: with a name that does not exist. */
+
+static int test_tcp_name(void)
+{
+	char buffer[8];
+
+	int fd = open("/net/name", O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(write(fd, "hello", 5) == 5);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 5);
+	CHECK(!close(fd));
+
+	/* Closed before the name is found */
+
+	for (int i = 0; i < 20; i++) {
+		fd = open(i % 2 ? "/net/name" : "/net/unknown", O_RDWR | O_NONBLOCK);
+		CHECK(fd >= 0);
+		CHECK(!close(fd));
+	}
+
+	CHECK(FAILS(open("/net/unknown", O_RDWR), EHOSTUNREACH));
+
+	/* Many at the same time, and one of them is closed before the others are connected */
+
+	int fds[5];
+
+	for (int i = 0; i < 5; i++) {
+		fds[i] = open("/net/name", O_RDWR | O_NONBLOCK);
+		CHECK(fds[i] >= 0);
+	}
+
+	CHECK(!close(fds[3]));
+
+	for (int i = 0; i < 5; i++) {
+		if (i != 3) {
+			struct pollfd pfd = {.fd = fds[i], .events = POLLOUT};
+
+			CHECK(poll(&pfd, 1, 30000) == 1 && pfd.revents == POLLOUT);
+			CHECK(!close(fds[i]));
+		}
+	}
+
+	return 0;
+}
+
 static bool has_content(const char *path, const char *content)
 {
 	char buffer[32];
@@ -866,11 +1056,11 @@ static int test_bind_file(void)
 	return 0;
 }
 
-/* Everything is opened, and nothing is closed. /dev/null, /dev/tick, /test and /data */
+/* Everything is opened, and nothing is closed. /dev/null, /dev/tick, /test, /data and /net/echo */
 
 static int test_open_all(void)
 {
-	static const char *const paths[] = {"/dev/null", "/dev/tick", "/test/file", "/data/data"};
+	static const char *const paths[] = {"/dev/null", "/dev/tick", "/test/file", "/data/data", "/net/echo"};
 
 	for (int i = 0; i < 2; i++) {
 		for (size_t j = 0; j < sizeof(paths) / sizeof(paths[0]); j++) {
@@ -882,6 +1072,10 @@ static int test_open_all(void)
 
 	int dir = open("/data", O_RDONLY | O_DIRECTORY);
 	CHECK(dir >= 0 && openat(dir, "sub/inner", O_RDONLY) >= 0);
+
+	/* Still connecting */
+
+	CHECK(open("/net/echo", O_RDWR | O_NONBLOCK) >= 0);
 
 	return 0;
 }
@@ -1193,6 +1387,9 @@ int main(int argc, char **argv)
 		{"limit", test_limit},
 		{"driver", test_driver},
 		{"driver_poll_mixed", test_driver_poll_mixed},
+		{"tcp", test_tcp},
+		{"tcp_half_close", test_tcp_half_close},
+		{"tcp_name", test_tcp_name},
 		{"bind_file", test_bind_file},
 		{"bind_directory", test_bind_directory},
 		{"bind_root", test_bind_root},
