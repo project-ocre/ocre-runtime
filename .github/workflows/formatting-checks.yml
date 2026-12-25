@@ -55,3 +55,6 @@ jobs:
 
       - name: License Banner Checks(md files)
         run: sh scripts/check_license_banner_md.sh
+
+      - name: Test the scripts for the SBOM
+        run: python3 tests/sbom/test_sbom.py
