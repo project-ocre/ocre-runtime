@@ -115,6 +115,8 @@ struct ocre_container;
  * If the container was created with auto_remove, the pointer is not valid anymore after this function returns. Check
  * ocre_context_hold_container().
  *
+ * If the container has a restart policy and is about to start again, it starts now.
+ *
  * @param container A pointer to the container to start
  *
  * @return Zero on success, non-zero on failure
@@ -201,8 +203,9 @@ int ocre_container_unpause(struct ocre_container *container);
  * @brief Gracefully stop a container
  * @memberof ocre_container
  *
- * Stops a container in the context. The container must be in the RUNNING or PAUSED state, otherwise it will fail. If it
- * is paused, it continues.
+ * Stops a container in the context. The container must be in the RUNNING or PAUSED state, or be about to start again
+ * because of its restart policy, otherwise it will fail. If it is paused, it continues. It does not start again until
+ * ocre_container_start().
  *
  * This asks the container to end, as SIGTERM does for a program of the operating system, and returns. If the
  * application has a handler for the signal, it can finish its work first, and it decides when to end and with which
@@ -220,7 +223,11 @@ int ocre_container_stop(struct ocre_container *container);
  * @brief Forcefully terminate a container
  * @memberof ocre_container
  *
- * Terminates a container in the context. The container must be in the RUNNING or PAUSED state, otherwise it will fail.
+ * Terminates a container in the context. The container must be in the RUNNING or PAUSED state, or be about to start
+ * again because of its restart policy, otherwise it will fail. It does not start again until ocre_container_start().
+ *
+ * This returns before the container has ended, which usually takes a moment. Until then, it cannot be removed or
+ * started again, so use ocre_container_wait() first.
  *
  * @param container A pointer to the container to terminate
  *
@@ -234,7 +241,8 @@ int ocre_container_kill(struct ocre_container *container);
  *
  * If the container is STOPPED, returns the exit status of the container.
  *
- * If the container is RUNNING or PAUSED, waits for the container to exit.
+ * If the container is RUNNING or PAUSED, waits for the container to exit. This also returns if the container is going
+ * to start again because of its restart policy.
  *
  * If the container is in other states, it will fail.
  *

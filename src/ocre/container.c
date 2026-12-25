@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <time.h>
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
@@ -28,6 +29,7 @@
 #include "ocre.h"
 #include "container.h"
 #include "log_buffer.h"
+#include "restart.h"
 #include "util/detach_keys.h"
 #include "util/line.h"
 #include "util/string_array.h"
@@ -38,6 +40,9 @@ LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 #define LOG_FOLLOW_INTERVAL_US 100000
 #define ATTACH_INTERVAL_US     20000
 #define CTRL_C		       0x03
+
+/* For a container that has ended, but its thread did not tell this yet */
+#define EXIT_TIMEOUT_MS	       1000
 
 /* An output stream that is logged */
 struct logged_stream {
@@ -73,7 +78,13 @@ struct ocre_container {
 	int references;			  /* Who still uses this structure. The context is one of them. */
 	int readers;			  /* Threads that read its log */
 	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
-	struct ocre_log_buffer *log;	  /* NULL until it is started, or if there are no logs */
+	struct restart restart;
+	int64_t start_time;	     /* In milliseconds */
+	int64_t restart_time;	     /* If it is restarting */
+	bool starting;		     /* Nobody has waited yet until the runtime engine is ready */
+	bool restarting;	     /* It is stopped, but its thread waits to run it again */
+	bool stopped;		     /* The user does not want it to run anymore */
+	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
 	int foreground[2]; /* Where the output also goes to if it is not detached */
 	int input;	   /* Our end of the input for who is attached. -1 if it has none. */
@@ -84,6 +95,8 @@ struct container_thread_params {
 	int (*func)(void *, sem_t *);
 	struct ocre_container *container;
 	sem_t *sem;
+	pthread_t previous; /* The thread of the last run */
+	bool has_previous;
 };
 
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
@@ -197,6 +210,39 @@ static void close_log(struct ocre_container *container)
 	ocre_log_buffer_destroy(container->log);
 }
 
+static int64_t get_time_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Changing the date of the device must not change how long we wait */
+static int init_condition(pthread_cond_t *cond)
+{
+	pthread_condattr_t attr;
+
+	/* Zephyr looks at it to find out if it was already initialized */
+
+	memset(&attr, 0, sizeof(attr));
+
+	int rc = pthread_condattr_init(&attr);
+	if (rc) {
+		return rc;
+	}
+
+	rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+	if (!rc) {
+		rc = pthread_cond_init(cond, &attr);
+	}
+
+	pthread_condattr_destroy(&attr);
+
+	return rc;
+}
+
 static void free_container(struct ocre_container *container)
 {
 	int rc = pthread_mutex_destroy(&container->mutex);
@@ -242,6 +288,72 @@ static void notify_all(struct ocre_container *container)
 	}
 }
 
+/* The runtime engine cannot stop, kill or pause a container that is not ready yet */
+static int wait_until_ready_locked(struct ocre_container *container)
+{
+	if (!container->starting) {
+		return 0;
+	}
+
+	/* The container is already running, so we cannot give up if a signal interrupts us */
+
+	while (sem_wait(&container->sem_start)) {
+		if (errno != EINTR) {
+			LOG_ERR("Failed to wait on start semaphore: errno=%d", errno);
+			return -1;
+		}
+	}
+
+	container->starting = false;
+
+	return 0;
+}
+
+/* Returns 0 if something could have changed before that time */
+static int wait_until_locked(struct ocre_container *container, int64_t time_ms)
+{
+	const struct timespec deadline = {.tv_sec = time_ms / 1000, .tv_nsec = time_ms % 1000 * 1000000};
+
+	int rc = pthread_cond_timedwait(&container->cond_stop, &container->mutex, &deadline);
+	if (rc && rc != ETIMEDOUT) {
+		LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
+	}
+
+	return rc;
+}
+
+/* Wait until it is time to start the container again. Returns false if the user does not want this anymore. */
+static bool wait_for_restart_locked(struct ocre_container *container)
+{
+	while (!container->stopped && !wait_until_locked(container, container->restart_time)) {
+	}
+
+	container->restarting = false;
+
+	return !container->stopped;
+}
+
+/* If the container is about to start again, it does not. Returns false if it is not. */
+static bool cancel_restart_locked(struct ocre_container *container)
+{
+	if (!container->restarting) {
+		return false;
+	}
+
+	container->stopped = true;
+	notify_all(container);
+
+	/* Its thread is about to end. Somebody else could already start it after that. */
+
+	while (container->restarting && container->stopped) {
+		if (pthread_cond_wait(&container->cond_stop, &container->mutex)) {
+			break;
+		}
+	}
+
+	return true;
+}
+
 /* Tell the exit status to who waits for it */
 static void notify_waiting_locked(struct ocre_container *container)
 {
@@ -258,8 +370,88 @@ static void notify_waiting_locked(struct ocre_container *container)
 	notify_all(container);
 }
 
+static void set_running_locked(struct ocre_container *container)
+{
+	container->status = OCRE_CONTAINER_STATUS_RUNNING;
+	container->start_time = get_time_ms();
+	container->starting = true;
+}
+
+/* Decide what comes after a run */
+static void container_exited(struct ocre_container *container, int result)
+{
+	const int64_t now = get_time_ms();
+
+	if (container->starting) {
+		/* Nobody needed to know when it was ready. The next time, this must not count anymore. */
+
+		sem_trywait(&container->sem_start);
+		container->starting = false;
+	}
+
+	container->exit_code = result;
+
+	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
+
+	if (!container->stopped && ocre_restart_next(&container->restart, result, now - container->start_time)) {
+		LOG_INF("Container '%s' starts again in %d ms", container->id, container->restart.delay_ms);
+
+		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+		container->restarting = true;
+		container->restart_time = now + container->restart.delay_ms;
+		notify_waiting_locked(container);
+	}
+}
+
+static int create_thread(pthread_t *thread, struct container_thread_params *params);
+
+/* The runtime engines expect a new thread for each run, and that the last one has ended before the container is
+ * removed. So another thread does what comes next, and this one ends. Returns false if this one has to do it, because
+ * there is no memory for another one, or if there is nothing left to do.
+ */
+static bool continue_in_new_thread_locked(struct ocre_container *container, struct container_thread_params *params)
+{
+	pthread_t thread;
+
+	params->previous = pthread_self();
+	params->has_previous = true;
+
+	while (container->restarting && !container->stopped) {
+		int rc = create_thread(&thread, params);
+		if (!rc) {
+			container->thread = thread;
+			return true;
+		}
+
+		if (get_time_ms() >= container->restart_time) {
+			LOG_WRN("Failed to create thread, using the same one: rc=%d", rc);
+			break;
+		}
+
+		/* There can be memory when it is time to start */
+
+		wait_until_locked(container, container->restart_time);
+	}
+
+	return false;
+}
+
+/* Do what comes after a run. Returns true if the container runs again. Then the mutex is not locked anymore. */
+static bool next_step_locked(struct ocre_container *container)
+{
+	const bool runs = container->restarting && wait_for_restart_locked(container);
+
+	if (runs) {
+		set_running_locked(container);
+		pthread_mutex_unlock(&container->mutex);
+	}
+
+	return runs;
+}
+
 static void *container_thread(void *arg)
 {
+	bool runs = true;
 	struct container_thread_params *params = arg;
 	struct ocre_container *container = params->container;
 
@@ -272,23 +464,37 @@ static void *container_thread(void *arg)
 	sigaddset(&signals, SIGPIPE);
 	pthread_sigmask(SIG_BLOCK, &signals, NULL);
 
-	/* Run the container */
+	/* The first time, ocre_container_start() has the mutex until the runtime engine is ready */
 
-	int result = params->func(container->runtime_context, params->sem);
+	if (params->has_previous) {
+		/* It is about to end. This also frees its stack. */
 
-	/* Exited */
+		int rc = pthread_join(params->previous, NULL);
+		if (rc) {
+			LOG_ERR("Failed to join thread: rc=%d", rc);
+		}
 
-	free(params);
+		pthread_mutex_lock(&container->mutex);
 
-	int rc = pthread_mutex_lock(&container->mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock mutex: rc=%d", rc);
-		return NULL;
+		runs = next_step_locked(container);
 	}
 
-	container->exit_code = result;
+	while (runs) {
+		int result = params->func(container->runtime_context, params->sem);
 
-	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
+		pthread_mutex_lock(&container->mutex);
+
+		container_exited(container, result);
+
+		if (continue_in_new_thread_locked(container, params)) {
+			pthread_mutex_unlock(&container->mutex);
+			return NULL;
+		}
+
+		runs = next_step_locked(container);
+	}
+
+	free(params);
 
 	/* Here is the **only** place where we should set the status to EXITED. After this, somebody can wait for this
 	 * thread with the mutex locked, so do not lock it again.
@@ -438,6 +644,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	container->input = -1;
 	container->references = 1;
 
+	if (ocre_restart_parse(arguments ? arguments->restart : NULL, &container->restart)) {
+		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
+		goto error_free;
+	}
+
 	/* Strip the image name from the path, just to make it look nicer */
 
 	const char *image = strrchr(img_path, '/');
@@ -485,7 +696,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		goto error_free;
 	}
 
-	rc = pthread_cond_init(&container->cond_stop, NULL);
+	rc = init_condition(&container->cond_stop);
 	if (rc) {
 		LOG_ERR("Failed to initialize stop conditional variable: rc=%d", rc);
 		goto error_mutex;
@@ -581,6 +792,8 @@ int ocre_container_destroy(struct ocre_container *container)
 		LOG_ERR("Failed to lock mutex: rc=%d", rc);
 		return -1;
 	}
+
+	cancel_restart_locked(container);
 
 	ocre_container_status_t status = ocre_container_status_locked(container);
 	if (status != OCRE_CONTAINER_STATUS_STOPPED && status != OCRE_CONTAINER_STATUS_CREATED &&
@@ -678,6 +891,8 @@ static int start_container(struct ocre_container *container, bool *in_use)
 		return -1;
 	}
 
+	cancel_restart_locked(container);
+
 	ocre_container_status_t status = ocre_container_status_locked(container);
 	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_STOPPED) {
 		LOG_ERR("Container '%s' is not ready to run", container->id);
@@ -698,7 +913,10 @@ static int start_container(struct ocre_container *container, bool *in_use)
 	params->func = container->runtime->thread_execute;
 	params->sem = &container->sem_start;
 
-	container->status = OCRE_CONTAINER_STATUS_RUNNING;
+	container->stopped = false;
+	container->restart.retries = 0;
+	container->restart.delay_ms = 0;
+	set_running_locked(container);
 
 	start_log(container);
 
@@ -714,20 +932,15 @@ static int start_container(struct ocre_container *container, bool *in_use)
 
 	LOG_INF("Waiting for container '%s' to start", container->id);
 
+	int ready = wait_until_ready_locked(container);
+
 	rc = pthread_mutex_unlock(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
 		return -1;
 	}
 
-	/* The container is already running, so we cannot give up if a signal interrupts us */
-
-	do {
-		rc = sem_wait(&container->sem_start);
-	} while (rc && errno == EINTR);
-
-	if (rc) {
-		LOG_ERR("Failed to wait on start semaphore: rc=%d, errno=%d", rc, errno);
+	if (ready) {
 		return -1;
 	}
 
@@ -751,6 +964,7 @@ static int start_container(struct ocre_container *container, bool *in_use)
 	return 0;
 
 error_params:
+	container->starting = false;
 	free(params);
 
 error_status:
@@ -845,6 +1059,47 @@ static int continue_locked(struct ocre_container *container)
 	return 0;
 }
 
+/* Returns false if the container is still running after some time */
+static bool wait_for_exit_locked(struct ocre_container *container)
+{
+	struct waiter waiter = {.exited = false};
+	const int64_t deadline = get_time_ms() + EXIT_TIMEOUT_MS;
+
+	/* cppcheck-suppress autoVariables ; it is not in the list anymore when this function returns */
+	LL_PREPEND(container->waiting, &waiter);
+
+	while (!waiter.exited && !wait_until_locked(container, deadline)) {
+	}
+
+	if (!waiter.exited) {
+		LL_DELETE(container->waiting, &waiter);
+	}
+
+	return waiter.exited;
+}
+
+/* The user does not want the container to run anymore. Returns what the function of the runtime engine returned. */
+static int end_locked(struct ocre_container *container, int (*end)(void *runtime_context))
+{
+	wait_until_ready_locked(container);
+
+	container->stopped = true;
+
+	int rc = end(container->runtime_context);
+	if (!rc) {
+		return continue_locked(container);
+	}
+
+	if (container->status == OCRE_CONTAINER_STATUS_RUNNING && container->restart.policy != RESTART_NO &&
+	    wait_for_exit_locked(container)) {
+		/* It had just ended by itself, and now it does not start again */
+
+		return 0;
+	}
+
+	return rc;
+}
+
 int ocre_container_stop(struct ocre_container *container)
 {
 	int ret = -1;
@@ -860,6 +1115,11 @@ int ocre_container_stop(struct ocre_container *container)
 		return -1;
 	}
 
+	if (cancel_restart_locked(container)) {
+		ret = 0;
+		goto unlock_mutex;
+	}
+
 	if (!is_running_or_paused(container)) {
 		LOG_ERR("Container '%s' is not running", container->id);
 		goto unlock_mutex;
@@ -872,10 +1132,7 @@ int ocre_container_stop(struct ocre_container *container)
 
 	LOG_INF("Sending stop signal to container '%s'", container->id);
 
-	ret = container->runtime->stop(container->runtime_context);
-	if (!ret) {
-		ret = continue_locked(container);
-	}
+	ret = end_locked(container, container->runtime->stop);
 
 unlock_mutex:
 	rc = pthread_mutex_unlock(&container->mutex);
@@ -901,15 +1158,17 @@ int ocre_container_kill(struct ocre_container *container)
 		return -1;
 	}
 
+	if (cancel_restart_locked(container)) {
+		ret = 0;
+		goto unlock_mutex;
+	}
+
 	if (!is_running_or_paused(container)) {
 		LOG_ERR("Container '%s' is not running", container->id);
 		goto unlock_mutex;
 	}
 
-	ret = container->runtime->kill(container->runtime_context);
-	if (!ret) {
-		ret = continue_locked(container);
-	}
+	ret = end_locked(container, container->runtime->kill);
 
 	LOG_INF("Sent kill signal to container '%s'", container->id);
 
@@ -948,6 +1207,8 @@ int ocre_container_pause(struct ocre_container *container)
 	}
 
 	LOG_INF("Sending pause signal to container '%s'", container->id);
+
+	wait_until_ready_locked(container);
 
 	ret = container->runtime->pause(container->runtime_context);
 
@@ -1212,12 +1473,12 @@ static void end_reading(struct ocre_container *container)
 	pthread_mutex_unlock(&container->mutex);
 }
 
-/* If it is not running, then everything is already in the log */
+/* If it is not running, and not about to start again, then everything is already in the log */
 static bool get_log(struct ocre_container *container, struct ocre_log_buffer **log)
 {
 	pthread_mutex_lock(&container->mutex);
 
-	const bool running = is_running_or_paused(container);
+	const bool running = is_running_or_paused(container) || (container->restarting && !container->stopped);
 
 	*log = container->log;
 

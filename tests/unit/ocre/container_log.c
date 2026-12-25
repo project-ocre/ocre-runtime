@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <ocre/platform/stream.h>
@@ -228,6 +229,56 @@ static void test_logs_follow_until_exit(void)
 
 	finish_container(container, f);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+/* The log has the output of all the runs, and who reads it does not have to begin again */
+static void test_follow_until_the_last_restart(void)
+{
+	struct worker worker;
+	const struct ocre_container_args args = {.restart = "on-failure:2"};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "text\n");
+	worker_start(&worker, follow_worker, container);
+	expect(screen[0], "text\n");
+
+	for (int run = 2; run <= 3; run++) {
+		struct timespec begin, end;
+
+		clock_gettime(CLOCK_MONOTONIC, &begin);
+		fake_exit(f, 1);
+		fake_wait_executing(f, run);
+		clock_gettime(CLOCK_MONOTONIC, &end);
+
+		/* After 100 and 200 ms. container_restart.c checks this better, but not with the real clock. */
+
+		TEST_ASSERT_GREATER_THAN_INT(90, (end.tv_sec - begin.tv_sec) * 1000 +
+							 (end.tv_nsec - begin.tv_nsec) / 1000000);
+
+		fake_write(f, 1, "text\n");
+		expect(screen[0], "text\n");
+	}
+
+	fake_exit(f, 1);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(3, f->executed);
+
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "text\ntext\ntext\n");
+
+	/* Only the user begins a new log */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect_nothing(screen[0]);
+	fake_exit(f, 0);
+	ASSERT_EXIT_CODE(0, container);
 }
 
 static void test_logs_follow_until_ctrl_c(void)
@@ -647,6 +698,39 @@ static void test_attach_ctrl_c(void)
 	ASSERT_EXIT_CODE(0, container);
 }
 
+static void test_attach_until_the_last_restart(void)
+{
+	struct worker worker;
+	const struct ocre_container_args args = {.restart = "always"};
+	struct ocre_container *container =
+		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+
+	for (int run = 2; run <= 3; run++) {
+		fake_exit(f, 1);
+		fake_wait_executing(f, run);
+		fake_write(f, 1, "text\n");
+		expect(screen[0], "text\n");
+	}
+
+	/* While it waits to start again, this also ends it */
+
+	fake_exit(f, 1);
+	ASSERT_EXIT_CODE(1, container);
+	ASSERT_STATUS(STOPPED, container);
+	type(CTRL_C);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(3, f->executed);
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+}
+
 static void test_attach_until_reader_is_gone(void)
 {
 	struct ocre_container *container = start_interactive();
@@ -711,6 +795,7 @@ int main(void)
 	RUN_TEST(test_logs_of_the_last_start);
 	RUN_TEST(test_logs_full);
 	RUN_TEST(test_logs_follow_until_exit);
+	RUN_TEST(test_follow_until_the_last_restart);
 	RUN_TEST(test_logs_follow_until_ctrl_c);
 	RUN_TEST(test_logs_follow_until_user_is_gone);
 	RUN_TEST(test_logs_until_reader_is_gone);
@@ -729,6 +814,7 @@ int main(void)
 	RUN_TEST(test_attach_user_is_gone);
 	RUN_TEST(test_attach_raw);
 	RUN_TEST(test_attach_ctrl_c);
+	RUN_TEST(test_attach_until_the_last_restart);
 	RUN_TEST(test_attach_until_reader_is_gone);
 	RUN_TEST(test_attach_errors);
 	RUN_TEST(test_remove_while_following);

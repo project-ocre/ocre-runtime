@@ -144,10 +144,14 @@ struct ocre_container_args {
 	/** @brief When to start the container again after it exits
 	 *
 	 * NULL is the same as "no". The others are "on-failure", "on-failure:MAX_RETRIES", "always" and
-	 * "unless-stopped". They need a detached container, and cannot be used with auto_remove.
+	 * "unless-stopped". They need a detached container, and cannot be used with auto_remove. If the policy is not
+	 * valid, the container is not created.
 	 *
-	 * This is only supported by the clients of the daemon and by the daemonless program. With the Ocre Library, the
-	 * container is not created.
+	 * Between two runs, the container is STOPPED. It does not start again after ocre_container_stop() or
+	 * ocre_container_kill(), which can also be used then, until ocre_container_start().
+	 *
+	 * With the Ocre Library, the containers do not survive a restart of the system, so "always" and
+	 * "unless-stopped" do the same.
 	 */
 	const char *restart;
 

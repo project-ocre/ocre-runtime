@@ -25,6 +25,7 @@
 #include "container_directory.h"
 #include "context.h"
 #include "image.h"
+#include "restart.h"
 #include "util/names.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
@@ -179,7 +180,7 @@ int ocre_context_destroy(struct ocre_context *context)
 		return -1;
 	}
 
-	/* Send kill event to all containers. */
+	/* Send kill event to all containers. After this, none of them starts again. */
 
 	LL_FOREACH(context->containers, node)
 	{
@@ -307,8 +308,15 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		return NULL;
 	}
 
-	if (arguments && arguments->restart && strcmp(arguments->restart, "no")) {
-		LOG_ERR("It is not possible to have a restart policy without the daemon or the daemonless program");
+	struct restart restart;
+
+	if (ocre_restart_parse(arguments ? arguments->restart : NULL, &restart)) {
+		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
+		return NULL;
+	}
+
+	if (restart.policy != RESTART_NO && (!detached || auto_remove)) {
+		LOG_ERR("Only a detached container that is not automatically removed can have a restart policy");
 		return NULL;
 	}
 

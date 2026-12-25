@@ -19,6 +19,9 @@ struct fake_runtime fake = {
 
 /* Memory allocations can fail on purpose in the code under test, so do not allocate any memory here */
 
+/* Something of the runtime engine could still belong to the thread */
+static __thread bool executed_here;
+
 static void misuse(const char *what)
 {
 	if (!fake.misuse) {
@@ -52,6 +55,7 @@ void fake_runtime_reset(void)
 	fake.create_fails = false;
 	fake.exit_at_once = false;
 	fake.never_ready = false;
+	fake.few_threads = false;
 	fake.exit_code = 0;
 	fake.init_result = 0;
 	fake.deinit_result = 0;
@@ -206,6 +210,10 @@ static int fake_destroy(void *runtime_context)
 		misuse("destroy() was called while the container was running or paused");
 	}
 
+	if (executed_here && !fake.few_threads) {
+		misuse("destroy() was called before the thread of the container has ended");
+	}
+
 	container->destroyed++;
 	unlock();
 
@@ -219,6 +227,12 @@ static int fake_thread_execute(void *runtime_context, sem_t *sem)
 	if (container->executing) {
 		misuse("thread_execute() was called while the container was running");
 	}
+
+	if (executed_here && !fake.few_threads) {
+		misuse("thread_execute() was called twice in the same thread");
+	}
+
+	executed_here = true;
 
 	container->executing = true;
 	container->executed++;
