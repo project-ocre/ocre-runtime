@@ -13,6 +13,17 @@ target_include_directories(test_restart PRIVATE
     ../../../src/programs/common
 )
 
+ocre_add_unit_test(user_directory
+    SOURCES
+        user_directory.c
+        ../../../src/programs/daemonless/user_directory.c
+    WRAP getpwuid
+)
+
+target_include_directories(test_user_directory PRIVATE
+    ../../../src/programs/daemonless
+)
+
 ocre_add_unit_test(store
     SOURCES
         store.c
