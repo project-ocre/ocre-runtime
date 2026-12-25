@@ -50,7 +50,7 @@ No test runs on real hardware. If your change depends on it, tell in the pull re
 
 Open the run from the checks of the pull request. The log of each step has the output of the tests that failed.
 
-In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless and the coverage. The first failure in a job hides the results of its next steps. For Zephyr, there is one job for each board and program. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
+In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless and the coverage. The first failure in a job hides the results of its next steps. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples, and two for each board in `zephyr-systests.yml`, with several suites. The end of the log of the second ones shows which suites failed. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
 
 If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
 

@@ -26,10 +26,6 @@ jobs:
           - pico_plus2/rp2350b/m33_0
           - native_sim/native/64
           - b_u585i_iot02a
-        app:
-          - mini
-          - demo
-          - firmware
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west
@@ -56,28 +52,70 @@ jobs:
           tar -x -z --no-same-owner -f zephyr-workspace.tar.gz
           rm zephyr-workspace.tar.gz
 
-      - name: West build
-        run: |
-          . /opt/zephyr-venv/bin/activate
-          west build -p always -b ${{ matrix.board }} ocre-runtime/src/samples/${{ matrix.app }}/zephyr
-
       - name: Set sane board name
         run: |
           BOARD=${{ matrix.board }}
           echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> $GITHUB_ENV
 
-      - name: Upload build artifacts
+      - name: Build mini
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west build -p always -d build/mini -b ${{ matrix.board }} ocre-runtime/src/samples/mini/zephyr
+
+      - name: Upload mini
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: ocre-zephyr-${{ env.BOARD_NAME }}-${{ matrix.app }}
+          name: ocre-zephyr-${{ env.BOARD_NAME }}-mini
           include-hidden-files: true
           path: |
-            build/zephyr/zephyr.elf
-            build/zephyr/zephyr.exe
-            build/zephyr/zephyr.bin
-            build/zephyr/zephyr.dts
-            build/zephyr/.config
-            build/flash.bin
+            build/mini/zephyr/zephyr.elf
+            build/mini/zephyr/zephyr.exe
+            build/mini/zephyr/zephyr.bin
+            build/mini/zephyr/zephyr.uf2
+            build/mini/zephyr/merged.hex
+            build/mini/zephyr/zephyr.dts
+            build/mini/zephyr/.config
+            build/mini/flash.bin
+
+      - name: Build demo
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west build -p always -d build/demo -b ${{ matrix.board }} ocre-runtime/src/samples/demo/zephyr
+
+      - name: Upload demo
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-zephyr-${{ env.BOARD_NAME }}-demo
+          include-hidden-files: true
+          path: |
+            build/demo/zephyr/zephyr.elf
+            build/demo/zephyr/zephyr.exe
+            build/demo/zephyr/zephyr.bin
+            build/demo/zephyr/zephyr.uf2
+            build/demo/zephyr/merged.hex
+            build/demo/zephyr/zephyr.dts
+            build/demo/zephyr/.config
+            build/demo/flash.bin
+
+      - name: Build firmware
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-zephyr-${{ env.BOARD_NAME }}-firmware
+          include-hidden-files: true
+          path: |
+            build/firmware/zephyr/zephyr.elf
+            build/firmware/zephyr/zephyr.exe
+            build/firmware/zephyr/zephyr.bin
+            build/firmware/zephyr/zephyr.uf2
+            build/firmware/zephyr/merged.hex
+            build/firmware/zephyr/zephyr.dts
+            build/firmware/zephyr/.config
+            build/firmware/flash.bin
 
   run-zephyr:
     name: Run
