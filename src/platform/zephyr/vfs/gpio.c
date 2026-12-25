@@ -99,13 +99,43 @@ static int parse_choice(const struct ocre_vfs_options *options, const char *name
 	return -EINVAL;
 }
 
-static const struct device *find_port(const char *name)
+/* Only the name says what it is, and the functions for GPIO would crash with another type of device */
+static bool is_port(const struct device *port)
 {
-	const struct device *port = device_get_by_dt_nodelabel(name);
+	return port && DEVICE_API_IS(gpio, port) && device_is_ready(port);
+}
 
-	/* Only the name says what it is, and the functions for GPIO would crash with another type of device */
+/* The pins that the board gives a name to. These are the usual aliases of the devicetree. */
 
-	return port && DEVICE_API_IS(gpio, port) && device_is_ready(port) ? port : NULL;
+struct named_pin {
+	const char *name;
+	const char *port; /* Not a pointer to the device, because its driver does not have to be in the build */
+	gpio_pin_t pin;
+	gpio_dt_flags_t flags;
+};
+
+/* An alias can also be for something else, such as a PWM */
+
+#define NAMED_PIN_OF(alias, node)                                                                                      \
+	IF_ENABLED(DT_NODE_HAS_PROP(node, gpios), ({.name = STRINGIFY(alias),                                          \
+						    .port = DEVICE_DT_NAME(DT_GPIO_CTLR(node, gpios)),                 \
+						    .pin = DT_GPIO_PIN(node, gpios),                                   \
+						    .flags = DT_GPIO_FLAGS(node, gpios)}, ))
+#define NAMED_PIN(index, prefix) NAMED_PIN_OF(prefix##index, DT_ALIAS(prefix##index))
+
+static const struct named_pin named_pins[] = {
+	LISTIFY(16, NAMED_PIN, (), led) LISTIFY(16, NAMED_PIN, (), sw){0},
+};
+
+static const struct named_pin *find_named_pin(const char *name)
+{
+	for (const struct named_pin *item = named_pins; item->name; item++) {
+		if (!strcmp(item->name, name)) {
+			return item;
+		}
+	}
+
+	return NULL;
 }
 
 static int start_interrupt(struct gpio_mount *mount, gpio_flags_t edge)
@@ -128,38 +158,94 @@ static int start_interrupt(struct gpio_mount *mount, gpio_flags_t edge)
 	return rc;
 }
 
-static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
+/* With the option name, the devicetree says everything about the pin */
+static int find_pin_by_name(const struct ocre_vfs_options *options, const char *name, const struct device **port,
+			    gpio_pin_t *pin, gpio_flags_t *flags)
+{
+	static const char *const others[] = {"port", "pin", "low", "pull", NULL};
+
+	for (int i = 0; others[i]; i++) {
+		if (ocre_vfs_option(options, others[i])) {
+			LOG_ERR("The option '%s' is not possible together with name", others[i]);
+			return -EINVAL;
+		}
+	}
+
+	const struct named_pin *named = find_named_pin(name);
+	if (!named) {
+		LOG_ERR("This board does not have a pin with the name '%s'", name);
+		return -ENODEV;
+	}
+
+	*port = device_get_binding(named->port);
+	if (!is_port(*port)) {
+		LOG_ERR("The GPIO port of '%s' is not ready, or its driver is not enabled", name);
+		return -ENODEV;
+	}
+
+	*pin = named->pin;
+	*flags = named->flags;
+
+	return 0;
+}
+
+static int find_pin(const struct ocre_vfs_options *options, const struct device **port, gpio_pin_t *pin,
+		    gpio_flags_t *flags)
 {
 	static const char *const pulls[] = {"up", "down", NULL};
 	static const gpio_flags_t pull_flags[] = {GPIO_PULL_UP, GPIO_PULL_DOWN};
-	static const char *const edges[] = {"rising", "falling", "both", NULL};
-	static const gpio_flags_t edge_flags[] = {GPIO_INT_EDGE_TO_ACTIVE, GPIO_INT_EDGE_TO_INACTIVE,
-						  GPIO_INT_EDGE_BOTH};
 	const char *port_name = ocre_vfs_option(options, "port");
-	const char *output = ocre_vfs_option(options, "out");
 	const char *active_low = ocre_vfs_option(options, "low");
-	gpio_flags_t flags = active_low ? GPIO_ACTIVE_LOW : GPIO_ACTIVE_HIGH;
-	gpio_flags_t edge = 0;
-	uint64_t pin = 0;
+	uint64_t number = 0;
 
-	if (!port_name || !ocre_vfs_option(options, "pin") || (output && *output) || (active_low && *active_low) ||
-	    ocre_vfs_option_number(options, "pin", 0, GPIO_MAX_PINS_PER_PORT - 1, &pin) ||
-	    parse_choice(options, "pull", pulls, pull_flags, &flags) ||
-	    parse_choice(options, "edge", edges, edge_flags, &edge) || (output && edge)) {
-		LOG_ERR("The options are port=LABEL, pin=NUMBER, low, pull=up|down, and out or "
-			"edge=rising|falling|both");
+	*flags = active_low ? GPIO_ACTIVE_LOW : GPIO_ACTIVE_HIGH;
+
+	if (!port_name || !ocre_vfs_option(options, "pin") || (active_low && *active_low)) {
+		LOG_ERR("The pin is given by name=NAME, or by port=LABEL, pin=NUMBER, low and pull=up|down");
 		return -EINVAL;
 	}
 
-	const struct device *port = find_port(port_name);
-	if (!port) {
+	if (ocre_vfs_option_number(options, "pin", 0, GPIO_MAX_PINS_PER_PORT - 1, &number) ||
+	    parse_choice(options, "pull", pulls, pull_flags, flags)) {
+		return -EINVAL;
+	}
+
+	*port = device_get_by_dt_nodelabel(port_name);
+	if (!is_port(*port)) {
 		LOG_ERR("There is no GPIO port '%s'", port_name);
 		return -ENODEV;
 	}
 
-	const struct gpio_driver_config *config = port->config;
-	if (!(config->port_pin_mask & BIT(pin))) {
-		LOG_ERR("The port '%s' does not have pin %d", port_name, (int)pin);
+	const struct gpio_driver_config *config = (*port)->config;
+	if (!(config->port_pin_mask & BIT(number))) {
+		LOG_ERR("The port '%s' does not have pin %d", port_name, (int)number);
+		return -EINVAL;
+	}
+
+	*pin = (gpio_pin_t)number;
+
+	return 0;
+}
+
+static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	static const char *const edges[] = {"rising", "falling", "both", NULL};
+	static const gpio_flags_t edge_flags[] = {GPIO_INT_EDGE_TO_ACTIVE, GPIO_INT_EDGE_TO_INACTIVE,
+						  GPIO_INT_EDGE_BOTH};
+	const char *name = ocre_vfs_option(options, "name");
+	const char *output = ocre_vfs_option(options, "out");
+	const struct device *port;
+	gpio_pin_t pin;
+	gpio_flags_t flags;
+	gpio_flags_t edge = 0;
+
+	int rc = name ? find_pin_by_name(options, name, &port, &pin, &flags) : find_pin(options, &port, &pin, &flags);
+	if (rc) {
+		return rc;
+	}
+
+	if ((output && *output) || parse_choice(options, "edge", edges, edge_flags, &edge) || (output && edge)) {
+		LOG_ERR("A pin can have out, or edge=rising|falling|both, but not both of them");
 		return -EINVAL;
 	}
 
@@ -169,17 +255,17 @@ static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
 	}
 
 	mount->port = port;
-	mount->pin = (gpio_pin_t)pin;
+	mount->pin = pin;
 	mount->output = output != NULL;
 	mount->edge = edge != 0;
 
-	int rc = gpio_pin_configure(port, mount->pin, flags | (output ? GPIO_OUTPUT_INACTIVE : GPIO_INPUT));
+	rc = gpio_pin_configure(port, mount->pin, flags | (output ? GPIO_OUTPUT_INACTIVE : GPIO_INPUT));
 	if (!rc && edge) {
 		rc = start_interrupt(mount, edge);
 	}
 
 	if (rc) {
-		LOG_ERR("Failed to configure pin %d of '%s': rc=%d", (int)pin, port_name, rc);
+		LOG_ERR("Failed to configure pin %d of '%s': rc=%d", (int)pin, port->name, rc);
 		free(mount);
 		return rc;
 	}
@@ -352,7 +438,7 @@ static int gpio_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 	return 0;
 }
 
-static const char *const gpio_options[] = {"port", "pin", "out", "low", "pull", "edge", NULL};
+static const char *const gpio_options[] = {"name", "port", "pin", "out", "low", "pull", "edge", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_gpio_driver = {
 	.name = "gpio",

@@ -15,20 +15,29 @@ struct fake_gpio fake_gpio;
 static const struct gpio_driver_config config = {.port_pin_mask = 0xf};
 
 static const struct device devices[] = {
-	{.label = "port0", .config = &config, .api = FAKE_API_gpio, .ready = true},
-	{.label = "broken", .config = &config, .api = FAKE_API_gpio, .ready = false},
-	{.label = "uart0", .api = FAKE_API_uart, .ready = true},
+	{.name = "port0", .config = &config, .api = FAKE_API_gpio, .ready = true},
+	{.name = "broken", .config = &config, .api = FAKE_API_gpio, .ready = false},
+	{.name = "uart0", .api = FAKE_API_uart, .ready = true},
 };
 
 const struct device *device_get_by_dt_nodelabel(const char *label)
 {
 	for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
-		if (!strcmp(devices[i].label, label)) {
+		if (!strcmp(devices[i].name, label)) {
 			return &devices[i];
 		}
 	}
 
 	return NULL;
+}
+
+const struct device *device_get_binding(const char *name)
+{
+	const struct device *device = device_get_by_dt_nodelabel(name);
+
+	/* As in Zephyr */
+
+	return device && device->ready ? device : NULL;
 }
 
 bool device_is_ready(const struct device *device)

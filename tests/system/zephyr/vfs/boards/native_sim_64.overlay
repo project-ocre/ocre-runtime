@@ -5,6 +5,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* Names for pins of the simulated port, with other flags than the ones of the board. The last one is not a pin. */
+/ {
+    aliases {
+        led1 = &low_led;
+        sw0 = &button;
+        sw1 = &uart0;
+    };
+
+    leds {
+        low_led: low_led {
+            gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+        };
+    };
+
+    keys {
+        compatible = "gpio-keys";
+
+        button: button {
+            gpios = <&gpio0 5 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+        };
+    };
+};
+
 &flash0 {
     reg = < 0x0 DT_SIZE_M(32) >;
 };

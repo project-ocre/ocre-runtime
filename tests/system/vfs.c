@@ -571,6 +571,18 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,pull=left",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,edge=sharp",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out,edge=both",
+		"/dev/x=gpio,name=,out",
+		"/dev/x=gpio,name=missing,out",
+		"/dev/x=gpio,name=led15,out",
+		"/dev/x=gpio,name=led0,out,edge=both",
+		"/dev/x=gpio,name=led0,out,low",
+		"/dev/x=gpio,name=led0,pull=up",
+		"/dev/x=gpio,name=led0,out,port=" GPIO_PORT,
+		"/dev/x=gpio,name=led0,out,pin=0",
+#ifdef CONFIG_GPIO_EMUL
+		/* The alias is for another type of device */
+		"/dev/x=gpio,name=sw1",
+#endif
 		"/dev/x=mmio",
 		"/dev/x=mmio,addr=0x20000000",
 		"/dev/x=mmio,size=4",
@@ -1742,6 +1754,34 @@ void test_gpio_input(void)
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 1));
 }
 
+/* What the devicetree of the test says about these pins: check boards/native_sim_64.overlay */
+
+#define LOW_LED_PIN 6
+#define BUTTON_PIN  5
+
+void test_gpio_name(void)
+{
+	const struct ocre_container_args args = {
+		.argv = LIST("gpio_name"),
+		.devices = LIST("/dev/led=gpio,name=led1,out", "/dev/button=gpio,name=sw0,edge=both"),
+	};
+	gpio_flags_t flags = 0;
+	struct ocre_container *container = create("vfs.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, BUTTON_PIN, 1));
+	TEST_ASSERT_EQUAL_INT(1, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, BUTTON_PIN, &flags));
+	TEST_ASSERT_TRUE(flags & GPIO_PULL_UP);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	wait_until_ready();
+	usleep(50000);
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
+	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, BUTTON_PIN, 0));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 void test_gpio_more(void)
 {
 	const struct ocre_container_args args = {
@@ -1813,6 +1853,12 @@ void test_gpio_register(void)
 
 	snprintf(regs, sizeof(regs), "/dev/regs=mmio,addr=%p,size=4", (void *)reg);
 	run(LIST("gpio_register"), NULL, NULL, LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", regs));
+	TEST_ASSERT_EQUAL_HEX32(3, *reg);
+
+	/* The same pin, with the name that the board gives it */
+
+	*reg = 0;
+	run(LIST("gpio_register"), NULL, NULL, LIST("/dev/led=gpio,name=led0,out", "/dev/button=gpio,name=sw0", regs));
 	TEST_ASSERT_EQUAL_HEX32(3, *reg);
 }
 #endif
@@ -2035,6 +2081,7 @@ int main(void)
 #ifdef CONFIG_GPIO_EMUL
 	RUN_TEST(test_gpio_output);
 	RUN_TEST(test_gpio_input);
+	RUN_TEST(test_gpio_name);
 	RUN_TEST(test_gpio_more);
 	RUN_TEST(test_end_waiting_for_button);
 	RUN_TEST(test_documentation_button);
