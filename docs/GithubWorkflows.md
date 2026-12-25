@@ -23,6 +23,7 @@ flowchart LR
     main --> dz[devcontainer-zephyr.yml]
     main --> docs[docs.yml]
     main --> packages[packages.yml]
+    main --> image[oci-image.yml]
     dl --> format[formatting-checks.yml]
     dl --> linux[linux.yml]
     dz --> workspace[zephyr-workspace.yml]
@@ -41,6 +42,7 @@ They are in `.github/workflows`:
 | `docs.yml` | [Renders the documentation](RenderDocs.md) |
 | `linux.yml` | Five jobs. **Library:** unit tests, system tests of the library, leaks, and the `mini`, `custom-runtime` and `demo` samples. **Daemon** and **Daemonless:** their system tests, with and without the sanitizer. **Coverage:** the report of the coverage. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
 | `packages.yml` | Builds the [packages for Linux](Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
+| `oci-image.yml` | Builds the [OCI image](OciImage.md) for x86-64 and Arm, and [tests](tests/PackageTests.md#oci-image) it with Docker and Podman. With the input `publish`, which is only for a release, it also writes it to the registry |
 | `zephyr-workspace.yml` | Downloads Zephyr and its modules once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a` and `pico_plus2/rp2350b/m33_0`. Runs `mini` and `demo` on `native_sim/native/64`. Creates the [SBOM](Sbom.md) of `firmware` for the two real boards, and checks the licenses |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also tests the [command line](tests/SystemTests.md#command-line) of the `firmware` sample on both |
@@ -72,7 +74,7 @@ These artifacts are at the bottom of the page of the run:
 
 ## Images of the Devcontainers
 
-All the workflows except `docs.yml` and `packages.yml` run inside the [Devcontainers](Devcontainers.md), so they have the same tools as you. The images are in the registry of GitHub:
+All the workflows except `docs.yml`, `packages.yml` and `oci-image.yml` run inside the [Devcontainers](Devcontainers.md), so they have the same tools as you. The images are in the registry of GitHub:
 
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-linux`, for x86-64 and Arm
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, only for x86-64

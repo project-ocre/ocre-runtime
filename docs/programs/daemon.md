@@ -9,7 +9,7 @@ The `ocred` daemon manages the containers, and the `ocre` command line controls 
 
 The command line without a daemon is a different program with the same name and the same commands. Both keep the containers in the working directory in the same way, so it is possible to use one after the other.
 
-To install it as a service of the system, use the [`ocre-daemon` package](../Packages.md). This page describes a build from the source, where the paths are different.
+To install it as a service of the system, use the [`ocre-daemon` package](../Packages.md). It is also the program of the [OCI image](../OciImage.md). This page describes a build from the source, where the paths are different.
 
 ## Building
 
