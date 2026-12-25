@@ -8,12 +8,15 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <grp.h>
 #include <poll.h>
+#include <pwd.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
@@ -228,10 +231,44 @@ finish:
 	return ret;
 }
 
-/* The default socket is in a directory where any user can create files. Whoever listens there gets our files, and tells
- * us where the images are. So only trust our own user and root.
+/* Get the information about the directory of a file */
+static int stat_directory(const char *path, struct stat *st)
+{
+	struct sockaddr_un address;
+
+	/* The path fits here, and it is not the only thing in it */
+
+	if (ocre_ipc_address(path, &address)) {
+		return -1;
+	}
+
+	char *slash = strrchr(address.sun_path, '/');
+	if (!slash) {
+		return stat(".", st);
+	}
+
+	slash[slash == address.sun_path ? 1 : 0] = '\0';
+
+	return stat(address.sun_path, st);
+}
+
+/* The daemon of the system has its own user. Its socket is the default one of the packages, /run/ocre/ocre.sock. Only
+ * root can create a directory in /run, so root has decided who owns this one, and nobody else can create files in it.
+ *
+ * This is not true for any other path, and also not for the default one of a build from the source, which is in /tmp.
  */
-static int check_peer_user(int s)
+static bool is_user_of_system_daemon(const char *path, uid_t user)
+{
+	struct stat st;
+
+	return path && !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH) && !stat_directory(path, &st) && st.st_uid == user &&
+	       !(st.st_mode & S_IWOTH);
+}
+
+/* Any user can create a socket, for example in /tmp. Whoever listens there gets our files. So only trust our own user,
+ * root, and the daemon of the system.
+ */
+static int check_peer_user(int s, const char *path)
 {
 	struct ucred peer;
 	socklen_t len = sizeof(peer);
@@ -241,7 +278,7 @@ static int check_peer_user(int s)
 		return -1;
 	}
 
-	if (peer.uid != 0 && peer.uid != geteuid()) {
+	if (peer.uid != 0 && peer.uid != geteuid() && !is_user_of_system_daemon(path, peer.uid)) {
 		fprintf(stderr, "The control socket belongs to another user (%ld)\n", (long)peer.uid);
 		return -1;
 	}
@@ -267,8 +304,9 @@ static int wait_for_response(int socket, int client)
 	}
 }
 
-int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
-		      struct ocre_ipc_response *response)
+/* The path is where the socket is connected to, or NULL */
+static int exchange(int socket, const char *path, const struct ocre_ipc_request *request, const int *fds,
+		    size_t fd_count, int client, struct ocre_ipc_response *response)
 {
 	int ret = -1;
 	uint8_t *frame = NULL;
@@ -282,7 +320,7 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const 
 		return -1;
 	}
 
-	if (check_peer_user(socket)) {
+	if (check_peer_user(socket, path)) {
 		goto finish;
 	}
 
@@ -307,6 +345,42 @@ finish:
 	return ret;
 }
 
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
+		      struct ocre_ipc_response *response)
+{
+	return exchange(socket, NULL, request, fds, fd_count, client, response);
+}
+
+/* Tell the user who can use the socket. Without access to its directory, only the directory is known. */
+static void explain_permissions(const char *path)
+{
+	struct stat st;
+	mode_t group_bit = S_IWGRP;
+	char buffer[4096];
+	struct group group_entry;
+	struct group *group = NULL;
+	struct passwd user_entry;
+	struct passwd *user = NULL;
+
+	if (stat(path, &st)) {
+		group_bit = S_IXGRP;
+
+		if (stat_directory(path, &st)) {
+			return;
+		}
+	}
+
+	if ((st.st_mode & group_bit) && st.st_gid != 0 &&
+	    !getgrgid_r(st.st_gid, &group_entry, buffer, sizeof(buffer), &group) && group) {
+		fprintf(stderr,
+			"Only the members of the group '%s' can use it. To join it, run this command and log in "
+			"again:\n  sudo usermod -aG %s \"$USER\"\n",
+			group->gr_name, group->gr_name);
+	} else if (!getpwuid_r(st.st_uid, &user_entry, buffer, sizeof(buffer), &user) && user) {
+		fprintf(stderr, "Only the user '%s' can use it\n", user->pw_name);
+	}
+}
+
 int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
 		  struct ocre_ipc_response *response)
 {
@@ -314,11 +388,18 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 
 	int s = ocre_ipc_connect(path);
 	if (s < 0) {
-		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(errno));
+		const int error = errno;
+
+		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(error));
+
+		if (error == EACCES) {
+			explain_permissions(path);
+		}
+
 		return -1;
 	}
 
-	int rc = ocre_ipc_exchange(s, request, fds, fd_count, -1, response);
+	int rc = exchange(s, path, request, fds, fd_count, -1, response);
 	if (rc > 0) {
 		fprintf(stderr, "The connection was closed before the response\n");
 		rc = -1;

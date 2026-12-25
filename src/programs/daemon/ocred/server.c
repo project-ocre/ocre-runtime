@@ -104,7 +104,7 @@ static int lock_socket_directory(const char *path)
 	return fd;
 }
 
-static int listen_locked(struct server *server, const char *path, const struct sockaddr_un *address)
+static int listen_locked(struct server *server, const char *path, const struct sockaddr_un *address, gid_t group)
 {
 	struct stat st;
 
@@ -143,16 +143,25 @@ static int listen_locked(struct server *server, const char *path, const struct s
 	}
 
 	/* Whoever can connect to the socket can run containers and mount directories with the permissions of the
-	 * daemon. So only allow the same user.
+	 * daemon. So only allow the same user, unless there is a group for this.
 	 */
 
-	mode_t old_umask = umask(0177);
+	const bool has_group = group != (gid_t)-1;
+	mode_t old_umask = umask(has_group ? 0117 : 0177);
 	int rc = bind(server->listener, (const struct sockaddr *)address, sizeof(*address));
 	int bind_errno = errno;
 	umask(old_umask);
 
 	if (rc) {
 		fprintf(stderr, "Failed to bind socket '%s': %s\n", path, strerror(bind_errno));
+		goto error;
+	}
+
+	/* Nobody can connect until we listen */
+
+	if (has_group && lchown(path, -1, group)) {
+		fprintf(stderr, "Failed to set the group of socket '%s': %s\n", path, strerror(errno));
+		unlink(path);
 		goto error;
 	}
 
@@ -171,7 +180,7 @@ error:
 	return -1;
 }
 
-int ocred_server_listen(struct server *server, const char *path)
+int ocred_server_listen(struct server *server, const char *path, gid_t group)
 {
 	struct sockaddr_un address;
 
@@ -186,7 +195,7 @@ int ocred_server_listen(struct server *server, const char *path)
 		return -1;
 	}
 
-	int rc = listen_locked(server, path, &address);
+	int rc = listen_locked(server, path, &address, group);
 
 	close(lock);
 

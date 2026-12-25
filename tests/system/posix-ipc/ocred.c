@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <pty.h>
 #include <poll.h>
 #include <signal.h>
@@ -1049,7 +1050,8 @@ void test_cli_socket_option(void)
 void test_daemon_invalid_options(void)
 {
 	static const char *const options[] = {
-		"-x", "argument", "-H", "-H ''", "-w ''", "-P ''", "-w a -w b", "-H a -H b", "-P a -P b",
+		"-x",	 "argument",  "-H",	   "-H ''",	"-w ''",     "-P ''",
+		"-G ''", "-G a -G b", "-w a -w b", "-H a -H b", "-P a -P b",
 	};
 	char command[256];
 	char output[4096];
@@ -1756,6 +1758,77 @@ void test_socket_permissions(void)
 
 	TEST_ASSERT_EQUAL_INT(0, stat(daemon_socket, &st));
 	TEST_ASSERT_EQUAL_HEX32(0600, st.st_mode & 0777);
+	TEST_ASSERT_EQUAL_INT(geteuid(), st.st_uid);
+}
+
+/* Connect as another user. Returns 0, or the error number. */
+static int connect_as(uid_t user, gid_t group)
+{
+	int status;
+
+	pid_t pid = fork();
+	if (!pid) {
+		if (setgroups(1, &group) || setgid(user) || setuid(user)) {
+			_exit(255);
+		}
+
+		_exit(ocre_ipc_connect(daemon_socket) < 0 ? errno : 0);
+	}
+
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+
+	return WEXITSTATUS(status);
+}
+
+void test_socket_of_a_group(void)
+{
+	char command[512];
+	char output[1024];
+	struct stat st;
+	const struct group *group = getgrnam("daemon");
+
+	if (geteuid() != 0 || !group) {
+		TEST_IGNORE_MESSAGE("Only root can use another group");
+	}
+
+	const gid_t gid = group->gr_gid;
+
+	/* Without the option, there is no group */
+
+	TEST_ASSERT_EQUAL_INT(EACCES, connect_as(65001, gid));
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	char *const argv[] = {OCRED_PATH, "-H", daemon_socket, "-P", daemon_pid_file, "-G", "daemon", NULL};
+	TEST_ASSERT_EQUAL_INT(0, posix_spawn(&daemon_pid, OCRED_PATH, NULL, NULL, argv, environ));
+
+	int s = -1;
+	for (int i = 0; i < POLL_COUNT && (s = ocre_ipc_connect(daemon_socket)) < 0; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+	close(s);
+
+	TEST_ASSERT_EQUAL_INT(0, stat(daemon_socket, &st));
+	TEST_ASSERT_EQUAL_HEX32(0660, st.st_mode & 0777);
+	TEST_ASSERT_EQUAL_INT(gid, st.st_gid);
+
+	TEST_ASSERT_EQUAL_INT(0, connect_as(65001, gid));
+	TEST_ASSERT_EQUAL_INT(EACCES, connect_as(65001, 65001));
+
+	/* The control sockets of the containers are only for the daemon */
+
+	start_sleep("id");
+	TEST_ASSERT_EQUAL_INT(0, stat(WORKDIR "/containers/id/ctl", &st));
+	TEST_ASSERT_EQUAL_HEX32(0600, st.st_mode & 0777);
+
+	/* It does not start with less protection than what was asked for */
+
+	snprintf(command, sizeof(command), "timeout 5 " OCRED_PATH " -H %s.2 -w ./group -G no-such-group 2>&1",
+		 daemon_socket);
+	TEST_ASSERT_EQUAL_INT(1, run(command, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("There is no group 'no-such-group'\n", output);
 }
 
 void test_terminate_while_running(void)
@@ -2056,6 +2129,7 @@ int main(void)
 	RUN_TEST(test_leftovers_are_removed);
 	RUN_TEST(test_ocre_api_is_refused);
 	RUN_TEST(test_socket_permissions);
+	RUN_TEST(test_socket_of_a_group);
 	RUN_TEST(test_terminate_while_running);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
