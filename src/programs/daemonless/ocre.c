@@ -11,9 +11,76 @@
 
 #include <ocre/ocre.h>
 
+#include <ocre/platform/config.h>
+#include <ocre/platform/log.h>
 #include <ocre/shell/shell.h>
 
+#include "../common/local.h"
+#include "../common/supervisor.h"
 #include "../daemon/client/connection.h"
+#include "../daemon/ocred/server.h"
+
+#define KILL_RETRY_MS	    50
+#define SHUTDOWN_TIMEOUT_MS (OCRE_SUPERVISOR_STOP_TIMEOUT_MS + 5000)
+
+/* The commands for the service of the system. The shell does not know about them, because they are not for a daemon. */
+
+static int boot(struct local *local)
+{
+	return ocre_local_boot(local);
+}
+
+static int shut_down(struct local *local)
+{
+	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
+		if (!ocre_local_shut_down(local, false)) {
+			return 0;
+		}
+
+		usleep(KILL_RETRY_MS * 1000);
+	}
+
+	ocre_local_shut_down(local, true);
+
+	return 0;
+}
+
+static const struct {
+	const char *name;
+	int (*func)(struct local *local);
+} service_commands[] = {
+	{"boot", boot},
+	{"shutdown", shut_down},
+};
+
+static int run_service_command(int (*func)(struct local *local), const char *workdir)
+{
+	/* The messages go to the user, so only use them for errors */
+
+	__ocre_log_level = 1;
+
+	struct local *local = ocred_server_reserve_stdio() ? NULL : ocre_local_open(workdir, true);
+	if (!local) {
+		return 1;
+	}
+
+	int rc = func(local);
+
+	ocre_local_close(local);
+
+	return rc ? 1 : 0;
+}
+
+/* What is only in this program. The rest is told by the shell. */
+static void print_help(void)
+{
+	fprintf(stderr, "\nWithout a daemon:\n");
+	fprintf(stderr, "  -w WORKDIR  Use this working directory (default: %s).\n",
+		CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY);
+	fprintf(stderr, "              It must be the first option\n");
+	fprintf(stderr, "  boot        Start the containers with a restart policy, after the system has started\n");
+	fprintf(stderr, "  shutdown    Stop all the containers. 'boot' can start them again\n");
+}
 
 int main(int argc, char *argv[])
 {
@@ -32,6 +99,19 @@ int main(int argc, char *argv[])
 		argv[2] = argv[0];
 		argv += 2;
 		argc -= 2;
+	}
+
+	for (size_t i = 0; argc > 1 && i < sizeof(service_commands) / sizeof(service_commands[0]); i++) {
+		if (strcmp(argv[1], service_commands[i].name)) {
+			continue;
+		}
+
+		if (argc > 2) {
+			fprintf(stderr, "'%s %s' does not take arguments\n", argv[0], argv[1]);
+			return 1;
+		}
+
+		return run_service_command(service_commands[i].func, workdir);
 	}
 
 	if (ocre_initialize(NULL)) {
@@ -55,6 +135,10 @@ int main(int argc, char *argv[])
 					 .set_verbose = ocre_connection_set_verbose};
 
 	int rc = ocre_shell(context, &io, argc, argv);
+
+	if (argc < 2 || !strcmp(argv[1], "help")) {
+		print_help();
+	}
 
 	/* The containers are still in the working directory, and the detached ones are still running */
 

@@ -1303,6 +1303,48 @@ void test_restart_removed_while_waiting(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/id", F_OK));
 }
 
+/* Everything else about the start at boot is in the test of the command line */
+void test_concurrent_boot(void)
+{
+	char output[4096];
+	const struct ocre_container_args args = {.restart = "always"};
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGKILL));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+
+	/* Only one of them starts it, and the others wait until this is done */
+
+	TEST_ASSERT_EQUAL_INT(0,
+			      run("for i in $(seq 16); do " TIMEOUT OCRE_PATH " boot 2>&1 || echo failed & done; wait",
+				  output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("Starting container 'id'\n", output);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+}
+
+void test_boot_with_invalid_container(void)
+{
+	char output[1024];
+	const struct ocre_container_args args = {.restart = "always"};
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_NULL(create(SLEEP_IMAGE, "bad", true, &args));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " shutdown", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run("echo garbage > " WORKDIR "/containers/bad/config && echo 0 > " WORKDIR
+				     "/containers/bad/status",
+				     output, sizeof(output)));
+
+	/* It is ignored, and the others start */
+
+	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " boot 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Failed to read the configuration"));
+	TEST_ASSERT_NOT_NULL(strstr(output, "Starting container 'id'\n"));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm bad", output, sizeof(output)));
+}
+
 void test_restart_invalid(void)
 {
 	static const char *const invalid[] = {
@@ -1534,6 +1576,8 @@ int main(void)
 	RUN_TEST(test_restart_on_failure);
 	RUN_TEST(test_restart_after_crash);
 	RUN_TEST(test_restart_removed_while_waiting);
+	RUN_TEST(test_concurrent_boot);
+	RUN_TEST(test_boot_with_invalid_container);
 	RUN_TEST(test_restart_invalid);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);

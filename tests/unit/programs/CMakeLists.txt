@@ -12,3 +12,15 @@ ocre_add_unit_test(restart
 target_include_directories(test_restart PRIVATE
     ../../../src/programs/common
 )
+
+ocre_add_unit_test(store
+    SOURCES
+        store.c
+        ../../../src/programs/common/store.c
+    LIBRARIES OcreTestLibrary OcrePlatform
+    WRAP fsync
+)
+
+target_include_directories(test_store PRIVATE
+    ../../../src/programs/common
+)

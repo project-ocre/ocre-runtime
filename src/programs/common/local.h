@@ -53,14 +53,24 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		    int client, struct ocre_ipc_response *response);
 
 /**
- * @brief End the supervisor of a container, and the container with it, because the daemon is stopping
+ * @brief Start the containers that should be running according to their restart policies
  *
- * It is still known if the user wants the container to be running.
+ * This is for when the system or the daemon starts. The containers that are still running are not touched.
  *
- * @param force Do not let the supervisor save the exit status. Only if it does not end otherwise.
- *
- * @return True if there was still a supervisor. Try again until there is none.
+ * @return 0 on success, negative if at least one failed. The others are started anyway.
  */
-bool ocre_local_shut_down(struct local *local, const char *id, bool force);
+int ocre_local_boot(struct local *local);
+
+/**
+ * @brief End the supervisors of all the containers, and the containers with them, because the system or the daemon is
+ * stopping
+ *
+ * It is still known if the user wants the containers to be running, so ocre_local_boot() can start them again.
+ *
+ * @param force Do not let the supervisors save the exit status. Only if they do not end otherwise.
+ *
+ * @return How many supervisors there still were. Try again until there is none.
+ */
+int ocre_local_shut_down(struct local *local, bool force);
 
 #endif /* OCRE_LOCAL_H */

@@ -199,11 +199,20 @@ void ocre_store_clear_status(const struct store_entry *entry)
 
 void ocre_store_set_restart(const struct store_entry *entry, bool restart)
 {
-	if (restart) {
-		replace_file(entry->dir, RESTART_FILE, "", 0);
-	} else {
-		unlinkat(entry->dir, RESTART_FILE, 0);
+	int rc = restart ? replace_file(entry->dir, RESTART_FILE, "", 0) : unlinkat(entry->dir, RESTART_FILE, 0);
+
+	/* The user is told that the container was started or killed after this. So it must not be forgotten if the
+	 * power is lost, because this decides if the container starts at boot.
+	 */
+
+	if (!rc && fsync(entry->dir)) {
+		fprintf(stderr, "Failed to write the directory of the container: %s\n", strerror(errno));
 	}
+}
+
+bool ocre_store_get_restart(const struct store_entry *entry)
+{
+	return !faccessat(entry->dir, RESTART_FILE, F_OK, 0);
 }
 
 int ocre_store_remove(const char *containers_dir, const char *id)

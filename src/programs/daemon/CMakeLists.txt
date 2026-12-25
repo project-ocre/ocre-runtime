@@ -17,6 +17,7 @@ target_link_libraries(ocre_cli
     PRIVATE
     OcreShell
     OcreClient
+    OcreIpc
 )
 
 # The names of the targets are global, and the daemonless program already has one called ocre

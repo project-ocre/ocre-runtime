@@ -295,6 +295,27 @@ class General(TestCase):
                         "ocre container help", "ocre image help", "ocre volume help"):
             self.assertIn("Usage: ", first.run(command)[0], command)
 
+    def test_service_commands(self):
+        if not target.has_service_commands:
+            for command in ("ocre boot", "ocre shutdown"):
+                self.fails(command, f"{command}'\n")
+            return
+        self.ok("ocre run -d -n c --restart always cli.wasm wait")
+        self.ok("ocre run -d -n other cli.wasm wait")
+        # Nothing happens to the ones that are running
+        self.assertEqual("", self.ok("ocre boot"))
+        self.assertStatus("RUNNING", "c")
+        self.assertEqual("", self.ok("ocre shutdown"))
+        self.assertStatus("STOPPED", "c")
+        self.assertStatus("STOPPED", "other")
+        self.assertEqual("143\n", self.ok("ocre wait other"))
+        self.assertEqual("Starting container 'c'\n", self.ok("ocre boot"))
+        self.assertStatus("RUNNING", "c")
+        self.assertStatus("STOPPED", "other")
+        for command in ("boot", "shutdown"):
+            self.fails(f"ocre {command} c", "does not take arguments")
+            self.assertIn(f"  {command} ", first.run("ocre help")[0])
+
     def test_invalid_commands(self):
         cases = {
             "ocre nothing": "ocre nothing'\n",
@@ -1032,6 +1053,97 @@ class Crash(TestCase):
                 self.ok("ocre run -d -n c cli.wasm out hello wait")
             self.assertStatus("RUNNING", "c")
             self.assertEqual("hello\n", self.ok("ocre logs c"))
+
+    def shut_down(self):
+        global first, second
+        first, second = target.shut_down(first, second)
+
+    def assertRunning(self, names):
+        self.assertEqual(sorted(names), sorted(
+            name for name, (status, _) in self.containers().items() if status == "RUNNING"))
+
+    def wait_for_log(self, expected, name):
+        for _ in range(50):
+            output = self.ok(f"ocre logs {name}")
+            if output == expected:
+                return
+            first.wait(0.1)
+        self.assertEqual(expected, output)
+
+    def check_start_at_boot(self, end, status):
+        self.ok("ocre create -d -n created --restart always cli.wasm wait")
+        for policy in ("no", "on-failure", "always", "unless-stopped"):
+            for name in (policy, f"killed-{policy}"):
+                self.ok(f"ocre run -d -n {name} --restart {policy} "
+                        "cli.wasm out hello wait")
+                self.wait_for_log("hello\n", name)
+                if name != policy:
+                    self.ok(f"ocre kill {name}")
+                    self.ok(f"ocre wait {name}")
+        # Somebody who only looks at a container does not stop it
+        second.start_command("ocre attach unless-stopped")
+        second.expect("Ctrl-C kills it.\n")
+        end()
+        self.assertRunning(["always", "killed-always", "unless-stopped"])
+        self.assertStatus("CREATED", "created")
+        self.assertEqual(status, self.ok("ocre wait no"))
+        # The user did not start it, so this shows what happened before
+        self.wait_for_log("hello\nhello\n", "always")
+        self.wait_for_log("hello\n", "no")
+        # The last thing that the user wants is what counts
+        self.ok("ocre kill unless-stopped")
+        self.ok("ocre start killed-unless-stopped")
+        end()
+        self.assertRunning(
+            ["always", "killed-always", "killed-unless-stopped"])
+
+    @needs("can_crash")
+    @needs("has_restart")
+    def test_start_at_boot(self):
+        self.check_start_at_boot(self.crash, "137\n")
+
+    @needs("can_crash")
+    @needs("has_restart")
+    def test_start_at_boot_after_shutdown(self):
+        self.check_start_at_boot(self.shut_down, "143\n")
+
+    @needs("can_crash")
+    @needs("has_restart")
+    def test_shutdown_lets_containers_finish(self):
+        self.ok("ocre run -d -n clean cli.wasm "
+                "on-stop continue out ready wait out goodbye exit 3")
+        self.ok("ocre run -d -n other cli.wasm "
+                "on-stop continue out ready wait out goodbye exit 4")
+        self.ok("ocre run -d -n slow --restart always cli.wasm "
+                "on-stop ignore out ready wait")
+        for name in ("clean", "other", "slow"):
+            self.wait_for_log("ready\n", name)
+        self.shut_down()
+        # The handler runs only once, although the system sends the signal to all the processes
+        for name, status in (("clean", "3\n"), ("other", "4\n")):
+            self.assertEqual(status, self.ok(f"ocre wait {name}"))
+            self.assertEqual("ready\nstopping\ngoodbye\n",
+                             self.ok(f"ocre logs {name}"))
+        # It took too long, so it was killed. This does not change what the user wants.
+        self.assertRunning(["slow"])
+
+    @needs("can_crash")
+    @needs("has_restart")
+    def test_shutdown_between_two_starts(self):
+        for policy in ("always", "unless-stopped"):
+            self.ok(
+                f"ocre run -d -n {policy} --restart {policy} cli.wasm out again")
+        # Most of the time, they are waiting to start again
+        first.wait(1)
+        self.shut_down()
+        for name in ("always", "unless-stopped"):
+            runs = self.ok(f"ocre logs {name}").count("again\n")
+            for _ in range(100):
+                if self.ok(f"ocre logs {name}").count("again\n") >= runs + 2:
+                    break
+                first.wait(0.1)
+            else:
+                self.fail(f"'{name}' does not run anymore")
 
     @needs("can_crash")
     @needs("has_network")

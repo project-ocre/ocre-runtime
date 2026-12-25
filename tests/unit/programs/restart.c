@@ -113,6 +113,39 @@ static void test_delay(void)
 	TEST_ASSERT_EQUAL_INT(200, restart.delay_ms);
 }
 
+static void test_at_boot(void)
+{
+	static const struct {
+		const char *policy;
+		bool started;
+		bool stopped;
+		bool expected;
+	} cases[] = {
+		{"no", true, false, false},
+		{"on-failure", true, false, false},
+		{"on-failure:3", true, false, false},
+		{"always", true, false, true},
+		{"unless-stopped", true, false, true},
+
+		/* The user stopped it, and wants to start it again only with one of the policies */
+		{"always", true, true, true},
+		{"unless-stopped", true, true, false},
+
+		/* It was only created */
+		{"always", false, true, false},
+		{"unless-stopped", false, true, false},
+		{"always", false, false, false},
+		{"unless-stopped", false, false, false},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_restart_parse(cases[i].policy, &restart));
+		TEST_ASSERT_EQUAL_MESSAGE(cases[i].expected,
+					  ocre_restart_at_boot(&restart, cases[i].started, cases[i].stopped),
+					  cases[i].policy);
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -121,5 +154,6 @@ int main(void)
 	RUN_TEST(test_policies);
 	RUN_TEST(test_max_retries);
 	RUN_TEST(test_delay);
+	RUN_TEST(test_at_boot);
 	return UNITY_END();
 }

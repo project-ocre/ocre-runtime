@@ -12,6 +12,7 @@
 
 #include <ocre/ocre.h>
 
+#include <ocre/ipc/transport.h>
 #include <ocre/shell/shell.h>
 
 #include "client/connection.h"
@@ -60,6 +61,15 @@ int main(int argc, char *argv[])
 					 .set_verbose = ocre_connection_set_verbose};
 
 	int ret = ocre_shell(context, &io, argc, argv);
+
+	/* What is only in this program */
+
+	if (argc < 2 || !strcmp(argv[1], "help")) {
+		fprintf(stderr, "\nWith a daemon:\n");
+		fprintf(stderr, "  -H SOCKET_PATH  Control socket of the daemon (default: %s).\n",
+			OCRE_IPC_DEFAULT_SOCKET_PATH);
+		fprintf(stderr, "                  It must be the first option\n");
+	}
 
 	ocre_destroy_context(context);
 	ocre_deinitialize();

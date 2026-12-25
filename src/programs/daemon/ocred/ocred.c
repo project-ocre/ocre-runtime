@@ -235,36 +235,14 @@ static void serve(struct server *server, struct local *local, struct helpers *he
 	}
 }
 
-/* Returns how many supervisors there still are. They cannot refuse to end if force is true. */
-static int kill_containers(struct local *local, bool force)
-{
-	int running = 0;
-	struct ocre_ipc_response list;
-	const struct ocre_ipc_request get_containers = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
-
-	if (ocre_local_call(local, &get_containers, NULL, 0, -1, &list) || list.error) {
-		ocre_ipc_response_clear(&list);
-		return 0;
-	}
-
-	for (int i = 0; i < list.result; i++) {
-		if (ocre_local_shut_down(local, list.strings[i], force)) {
-			running++;
-		}
-	}
-
-	ocre_ipc_response_clear(&list);
-
-	return running;
-}
-
 /* The clients that are waiting still get a response */
 static void stop_containers(struct local *local, struct helpers *helpers)
 {
 	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
 		/* A helper could be about to start one, but do not wait long for a client that sends nothing */
 
-		if (!kill_containers(local, false) && (!helpers->count || i >= HELPERS_TIMEOUT_MS / KILL_RETRY_MS)) {
+		if (!ocre_local_shut_down(local, false) &&
+		    (!helpers->count || i >= HELPERS_TIMEOUT_MS / KILL_RETRY_MS)) {
 			return;
 		}
 
@@ -272,7 +250,7 @@ static void stop_containers(struct local *local, struct helpers *helpers)
 		collect_children(helpers);
 	}
 
-	kill_containers(local, true);
+	ocre_local_shut_down(local, true);
 }
 
 int main(int argc, char *argv[])
@@ -367,6 +345,10 @@ int main(int argc, char *argv[])
 	prctl(PR_SET_CHILD_SUBREAPER, 1);
 
 	ocred_log_file_start();
+
+	/* The first client has to wait until this is done, so it already sees them running */
+
+	ocre_local_boot(local);
 
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
 

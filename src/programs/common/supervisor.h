@@ -8,6 +8,8 @@
 #ifndef OCRE_SUPERVISOR_H
 #define OCRE_SUPERVISOR_H
 
+#include <stdbool.h>
+
 #include "store.h"
 
 /*
@@ -28,16 +30,18 @@
 /**
  * @brief Start the supervisor of a container
  *
- * It ends if nobody requests to start the container.
+ * It ends if nobody requests to start the container. At boot, it starts the container by itself, in the same way as
+ * when the restart policy starts it again.
  *
  * @param workdir Absolute path of the working directory
  * @param id The ID of the container
  * @param entry The container, with the exclusive lock. The supervisor keeps the lock until it ends.
  * @param client Socket that is already connected to who starts the supervisor. It writes one byte to it when it is
  * ready for the requests.
+ * @param boot True to start the container, because the system or the daemon has started
  *
  * @return 0 on success, negative on failure
  */
-int ocre_supervisor_start(const char *workdir, const char *id, const struct store_entry *entry, int client);
+int ocre_supervisor_start(const char *workdir, const char *id, const struct store_entry *entry, int client, bool boot);
 
 #endif /* OCRE_SUPERVISOR_H */
