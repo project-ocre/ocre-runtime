@@ -75,7 +75,7 @@ A user can also have their own containers, which only have the permissions of th
 - With `ocre-daemon`, run another daemon, with its own paths:
 
   ```sh
-  ocred -w ~/ocre -H "$XDG_RUNTIME_DIR/ocre.sock" -P "$XDG_RUNTIME_DIR/ocred.pid" &
+  ocred -w ~/ocre -H "$XDG_RUNTIME_DIR/ocre.sock" &
   export OCRE_SOCKET="$XDG_RUNTIME_DIR/ocre.sock"
   ocre pull https://example.com/hello.wasm
   ```
@@ -89,7 +89,6 @@ The services do not start these containers when the system starts.
 | `/var/lib/ocre` | [Images, containers and volumes](StateInformation.md). Only root can see them |
 | `/var/lib/ocre/images` | The images. `ocre pull` writes them here. You can also copy a `.wasm` file to it |
 | `/run/ocre/ocre.sock` | Control socket. Only in `ocre-daemon` |
-| `/run/ocre/ocred.pid` | Process ID of the daemon. Only in `ocre-daemon` |
 
 ## Update
 

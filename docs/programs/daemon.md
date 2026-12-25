@@ -87,14 +87,14 @@ The `ocre:api` capability is refused, because it needs all the containers to be 
 - `-v`: Enable verbose logging.
 - `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
 - `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the package.
-- `-P PID_FILE`: Path of the PID file. The default is `ocre.pid` in the current directory, or `/run/ocre/ocred.pid` in the package.
+- `-P PID_FILE`: Write the process ID of the daemon to this file, and remove it at the end. Without this option, there is no such file. It is for systems without systemd, where a script starts and stops the daemon.
 - `-l LOG_FILE`: Append the messages of the daemon to this file. By default, they go to the standard error. If the daemon does not start, the reason is still in the standard error.
 
 To rotate the log file, rename it and send a `SIGHUP` to the daemon, which then creates a new one. This does not disturb the containers. Without the `-l` option, `SIGHUP` terminates the daemon.
 
 The output of the containers is not in this file. Check [below](#input-and-output-of-the-containers).
 
-The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, specify different paths with all three options: `-w`, `-H`, and `-P`.
+The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, give each one its own `-w` and `-H`.
 
 The client only trusts a daemon that is run by the same user or by root.
 
