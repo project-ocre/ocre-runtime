@@ -84,6 +84,15 @@ static int download(const char *url, FILE *file, int messages)
 	CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #endif
 
+	/* The certificates to trust, instead of the file of the system. The curl program does the same, but not always
+	 * libcurl.
+	 */
+
+	const char *ca_file = getenv("SSL_CERT_FILE");
+	if (rc == CURLE_OK && ca_file && *ca_file) {
+		rc = curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file);
+	}
+
 	if (rc == CURLE_OK) {
 		rc = curl_easy_perform(curl);
 

@@ -60,7 +60,7 @@ The easiest way is to use the [Devcontainers](../Devcontainers.md). They are bui
 Without them, on Ubuntu 24.04, these packages are needed for the tests on Linux:
 
 ```sh
-sudo apt install git python3 build-essential cmake clang libclang-rt-dev llvm libcurl4-openssl-dev
+sudo apt install git python3 build-essential cmake clang libclang-rt-dev llvm libcurl4-openssl-dev openssl
 ```
 
 The [WASI SDK](https://github.com/WebAssembly/wasi-sdk) must be in `/opt/wasi-sdk`, for all but the unit tests, because the containers of the tests are built from their source. Check [how to install it](../NativeBuild.md#wasi-sdk).
