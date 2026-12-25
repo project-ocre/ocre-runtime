@@ -10,6 +10,7 @@ set(OCRE_TEST_APPS
     cli
     environ
     files
+    server
     shared_heap
     sleep
     sockets
