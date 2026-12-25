@@ -868,11 +868,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	snprintf(calls_text, sizeof(calls_text), "%d", calls);
 
 	const struct ocre_container_args args = {
-#ifdef __ZEPHYR__
-		.argv = LIST(seed_text, calls_text, "files", wild ? "wild" : NULL),
-#else
 		.argv = LIST(seed_text, calls_text, wild ? "wild" : NULL),
-#endif
 		.mounts = LIST(mount),
 		.devices = LIST("/null=null"),
 	};

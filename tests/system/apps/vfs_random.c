@@ -8,8 +8,7 @@
 /*
  * Container used by vfs.c of the system tests. It calls the WASI functions for files with random arguments.
  *
- * Arguments: SEED CALLS [wild] [files]. With "wild", some pointers are not valid, so the runtime engine can abort it.
- * With "files", it does not call the functions for sockets.
+ * Arguments: SEED CALLS [wild]. With "wild", some pointers are not valid, so the runtime engine can abort it.
  *
  * It has these files: /null, and /rw, a directory of the host. Next to it in the host, there is a file
  * "outside" with SECRET, and another one with the name SECRET_NAME. The exit code is 1 if it could see one of them. The
@@ -115,7 +114,6 @@ struct fuzz {
 };
 
 static bool wild;
-static bool only_files;
 static uint32_t calls;
 static volatile bool seen;
 
@@ -496,31 +494,21 @@ static void call(struct fuzz *fuzz)
 			path_unlink_file(fd, name, len);
 			break;
 		case 31:
-			if (!only_files && !sock_accept(fd, (int32_t)below(fuzz, 8), pointer(fuzz, &new_fd))) {
+			if (!sock_accept(fd, (int32_t)below(fuzz, 8), pointer(fuzz, &new_fd))) {
 				remember(fuzz, new_fd);
 			}
 			break;
 		case 32:
-			if (only_files) {
-				break;
-			}
-
 			count = iovs(fuzz, false);
 			sock_recv(readable(fuzz), pointer(fuzz, fuzz->iovs), count, (int32_t)below(fuzz, 4), n,
 				  pointer(fuzz, fuzz->out));
 			break;
 		case 33:
-			if (only_files) {
-				break;
-			}
-
 			count = iovs(fuzz, true);
 			sock_send(fd > 2 ? fd : 3, pointer(fuzz, fuzz->iovs), count, (int32_t)below(fuzz, 3), n);
 			break;
 		case 34:
-			if (!only_files) {
-				sock_shutdown(fd > 2 ? fd : 3, (int32_t)below(fuzz, 5));
-			}
+			sock_shutdown(fd > 2 ? fd : 3, (int32_t)below(fuzz, 5));
 			break;
 		case 35:
 			if (!below(fuzz, 10)) {
@@ -554,12 +542,8 @@ int main(int argc, char **argv)
 		return 100;
 	}
 
+	wild = argc > 3;
 	calls = atoi(argv[2]);
-
-	for (int i = 3; i < argc; i++) {
-		wild = wild || !strcmp(argv[i], "wild");
-		only_files = only_files || !strcmp(argv[i], "files");
-	}
 
 #ifdef THREADS
 	static struct fuzz fuzz[3];
