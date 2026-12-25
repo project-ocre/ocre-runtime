@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.20.0)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
 
-# The output of the containers. The client also uses it, to read the logs.
+# The output of the containers
 add_library(OcreOutput STATIC
     output.c
 )

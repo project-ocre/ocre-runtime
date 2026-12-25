@@ -76,6 +76,7 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 19      | Get images            | optional |             | `result` is how many, or negative on failure. `strings` has 3 strings for each image: name, size in bytes, and SHA-256 |
 | 20      | Get volumes           | ignored  |             | `result` is how many, or negative on failure. `strings` are the names |
 | 21      | Pull image            | required | url: string | `result` is 0 on success, 1 if there is already an image with this name, and negative on failure |
+| 22      | Container logs        | required | follow: bool | `result` is 0 on success, and negative on failure |
 
 Get images only returns the one with this name if there is an ID, and fails if it does not exist. The SHA-256 is 64 hexadecimal digits, or empty if the image is empty.
 
@@ -132,6 +133,10 @@ The container never waits for the client. What does not fit in the pipes is lost
 ### Pull image
 
 The daemon downloads the image. The client can send 3 file descriptors, as to start a container. The reason of a failure is written to the third one, and the progress if it is a terminal. If the client disconnects before the response, the download is cancelled.
+
+### Container logs
+
+The client must send exactly 3 file descriptors, as to start a container. The daemon writes the logs to the last two, and then sends the response. If follow is true, this continues until the container stops, or until the client disconnects.
 
 ## Responses
 

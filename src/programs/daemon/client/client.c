@@ -20,8 +20,6 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
 
-#include "../../common/output.h"
-
 #include "attach.h"
 #include "connection.h"
 
@@ -547,6 +545,31 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 
 /* Container functions, from container.h */
 
+/* It is not possible to send a closed file descriptor, so use /dev/null instead. This is common if we are run by
+ * another daemon. The caller has to close null_fd if it is not negative.
+ */
+static int replace_closed_fds(int fds[OCRE_IPC_STDIO_COUNT], int *null_fd)
+{
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		if (fcntl(fds[i], F_GETFD) >= 0) {
+			continue;
+		}
+
+		if (*null_fd < 0) {
+			*null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+		}
+
+		if (*null_fd < 0) {
+			perror("open /dev/null");
+			return -1;
+		}
+
+		fds[i] = *null_fd;
+	}
+
+	return 0;
+}
+
 int ocre_container_start(struct ocre_container *container)
 {
 	int ret = -1;
@@ -563,23 +586,10 @@ int ocre_container_start(struct ocre_container *container)
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		request.explicit_stdio[i] = container->explicit_stdio[i];
 		fds[i] = container->stdio[i];
-
-		/* It is not possible to send a closed file descriptor. This is common if we are run by another daemon.
-		 */
-
-		if (fcntl(fds[i], F_GETFD) < 0) {
-			if (null_fd < 0) {
-				null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
-			}
-			if (null_fd < 0) {
-				perror("open /dev/null");
-				return -1;
-			}
-			fds[i] = null_fd;
-		}
 	}
 
-	if (!call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
+	if (!replace_closed_fds(fds, &null_fd) &&
+	    !call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
 		ret = response.result;
 		ocre_ipc_response_clear(&response);
 	}
@@ -693,7 +703,7 @@ int ocre_container_kill(struct ocre_container *container)
 
 int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
 {
-	char *dir;
+	int ret = -1;
 
 	(void)stdin_fd;
 
@@ -701,20 +711,27 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 		return -1;
 	}
 
-	/* We are always in the same host as the container, so read the log directly. Then a slow reader does not
-	 * disturb anybody.
-	 */
+	/* Only who runs the containers is sure to have the permission to read the log. The first one is not used. */
 
-	const char *workdir = ocre_context_get_working_directory(container->context);
-	if (!workdir || asprintf(&dir, "%s/containers/%s", workdir, container->id) < 0) {
-		return -1;
+	int null_fd = -1;
+	int fds[OCRE_IPC_STDIO_COUNT] = {stdout_fd, stdout_fd, stderr_fd};
+
+	if (!replace_closed_fds(fds, &null_fd)) {
+		struct ocre_ipc_response response;
+		const struct ocre_ipc_request request = {
+			.command = OCRE_IPC_CONTAINER_LOGS, .id = container->id, .follow = follow};
+
+		if (!call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
+			ret = response.result;
+			ocre_ipc_response_clear(&response);
+		}
 	}
 
-	int rc = ocre_output_print(dir, follow, stdout_fd, stderr_fd);
+	if (null_fd >= 0) {
+		close(null_fd);
+	}
 
-	free(dir);
-
-	return rc;
+	return ret;
 }
 
 static void interrupt(void *arg)
