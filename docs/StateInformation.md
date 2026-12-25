@@ -14,7 +14,7 @@ It can be customized by passing a different workspace directory to the `ocre_cre
 When this function is called with `NULL` workspace, the default is:
 
 - Zephyr: `/lfs/ocre`
-- Linux: `src/ocre/var/lib/ocre`, relative to the current directory. In the [packages](Packages.md), it is `/var/lib/ocre`
+- Linux: `src/ocre/var/lib/ocre`, relative to the current directory. The [packages](Packages.md#files) have other ones: `/var/lib/ocre` for the daemon, and `~/.local/share/ocre` for each user of daemonless
 
 ## Structure
 
@@ -26,7 +26,7 @@ The structure of this directory is described below. Currently it holds these dir
 
 On Linux, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
 
-The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux keep everything about the containers in this directory, in the same format. So one of them can load the containers of the other. The daemon needs the directory only for itself, but any number of daemonless `ocre` commands can use it at the same time. The containers that are running do not hold the lock.
+The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux keep everything about the containers in this directory, in the same format. The daemon needs the directory only for itself, but any number of daemonless `ocre` commands can use it at the same time. The containers that are running do not hold the lock.
 
 ### `images`
 

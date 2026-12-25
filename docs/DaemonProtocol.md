@@ -13,7 +13,7 @@ The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has th
 
 ## Connection
 
-The daemon listens on a UNIX domain socket of type `SOCK_STREAM`. The default path is `/tmp/ocre.sock`.
+The daemon listens on a UNIX domain socket of type `SOCK_STREAM`. The default path is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the [package](Packages.md).
 
 There is one connection for each request:
 
@@ -24,7 +24,7 @@ The client must not send anything after the request, but it can shut down its si
 
 The client has 10 seconds to send the whole request, and then 10 seconds to receive the response once it is ready. After this the daemon closes the connection. There is no limit for how long the daemon takes to respond, because some requests wait for a container.
 
-There is no authentication. The permissions of the socket only allow the user that runs the daemon to connect.
+There is no authentication. The permissions of the socket decide who can connect: the user that runs the daemon and, with the option `-G`, a group.
 
 ## Frames
 

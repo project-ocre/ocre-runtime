@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon
 
-The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process, with another one that supervises it. It is only available on Linux. To run Ocre without a daemon, check the [daemonless](daemonless.md) program.
+The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process, with another one that supervises it. It is only available on Linux.
 
-The command line without a daemon is a different program with the same name and the same commands. Both keep the containers in the working directory in the same way, so it is possible to use one after the other.
+The [daemonless](daemonless.md) program is another way to use Ocre, with the same commands but without a daemon. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one.
 
 To install it as a service of the system, use the [`ocre-daemon` package](../Packages.md). It is also the program of the [OCI image](../OciImage.md). This page describes a build from the source, where the paths are different.
 
@@ -87,6 +87,7 @@ The `ocre:api` capability is refused, because it needs all the containers to be 
 - `-v`: Enable verbose logging.
 - `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
 - `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the package.
+- `-G GROUP`: The members of this group can also connect to the control socket. Without this option, only the user that runs the daemon and root can do it.
 - `-P PID_FILE`: Write the process ID of the daemon to this file, and remove it at the end. Without this option, there is no such file. It is for systems without systemd, where a script starts and stops the daemon.
 - `-l LOG_FILE`: Append the messages of the daemon to this file. By default, they go to the standard error. If the daemon does not start, the reason is still in the standard error.
 
@@ -96,7 +97,7 @@ The output of the containers is not in this file. Check [below](#input-and-outpu
 
 The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, give each one its own `-w` and `-H`.
 
-The client only trusts a daemon that is run by the same user or by root.
+The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of who connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
 
 If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come first, or from the `OCRE_SOCKET` environment variable:
 
@@ -105,7 +106,7 @@ If the control socket is not the default, the client needs to know about it, eit
 OCRE_SOCKET=/run/ocre.sock ./src/programs/daemon/ocre ps
 ```
 
-Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon and root can connect to it.
+Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon and root can connect to it, unless there is a group for it. The daemon does not check who connects: the system does it, with the permissions of the socket. The [package](../Packages.md#security-of-the-daemon) has a user and a group only for this.
 
 ## Input and output of the containers
 

@@ -104,6 +104,8 @@ A container does not start again after `ocre container stop` or `ocre container 
 
 Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
 
+On Linux, the user that runs the container must be allowed to read the source, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. With the daemon of the package, this user is [`ocre`](Packages.md#mount-a-directory). On Zephyr, there are no users.
+
 #### Start at boot
 
 The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:

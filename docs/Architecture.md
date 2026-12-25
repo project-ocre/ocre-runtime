@@ -86,7 +86,7 @@ There is no other process that knows everything. What Ocre knows about a contain
 
 When the system shuts down, or when the daemon is stopped, the containers are [asked to end](programs/daemonless.md#signals-of-the-operating-system) first, so that they can save their data.
 
-Without the daemon, `ocre` does the work of the helper by itself. This is the only difference between the two programs, and it is possible to use one after the other in the same directory.
+Without the daemon, `ocre` does the work of the helper by itself. This is the only difference between how the two programs run the containers. [Daemon or daemonless](Packages.md#daemon-or-daemonless) compares how they are used.
 
 This is what happens in `ocre run`:
 
