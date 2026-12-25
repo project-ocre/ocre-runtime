@@ -226,7 +226,7 @@ static enum ocre_ipc_error encode(const struct ocre_ipc_request *request, const 
 	ZCBOR_STATE_E(state, ENCODE_BACKUPS, buffer, OCRE_IPC_FRAME_MAX, 1);
 
 	bool success = zcbor_bstr_start_encode(state) && zcbor_list_start_encode(state, max_elements) &&
-		       (request ? put_request(state, request) : put_response(state, response)) &&
+		       ((request && put_request(state, request)) || (response && put_response(state, response))) &&
 		       zcbor_list_end_encode(state, max_elements) && zcbor_bstr_end_encode(state, NULL);
 	if (!success) {
 		/* We control the structure of the message, so it can only fail for the lack of space */
