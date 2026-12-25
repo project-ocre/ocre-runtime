@@ -71,7 +71,7 @@ struct ocre_vfs {
 	bool raised;
 };
 
-struct file {
+struct open_file {
 	struct ocre_vfs_file public; /* Has to be the first */
 	struct ocre_vfs *vfs;
 	const struct ocre_vfs_mount *mount;
@@ -83,25 +83,25 @@ struct file {
 /* Drivers */
 
 static const struct ocre_vfs_driver *const builtin_drivers[] = {
-#if CONFIG_OCRE_VFS_NULL
+#ifdef CONFIG_OCRE_VFS_NULL
 	&ocre_vfs_null_driver,
 #endif
-#if CONFIG_OCRE_VFS_TIMER
+#ifdef CONFIG_OCRE_VFS_TIMER
 	&ocre_vfs_timer_driver,
 #endif
-#if CONFIG_OCRE_VFS_TCP_CLIENT
+#ifdef CONFIG_OCRE_VFS_TCP_CLIENT
 	&ocre_vfs_tcp_client_driver,
 #endif
-#if CONFIG_OCRE_VFS_BIND
+#ifdef CONFIG_OCRE_VFS_BIND
 	&ocre_vfs_bind_driver,
 #endif
-#if CONFIG_OCRE_VFS_MESSAGES
+#ifdef CONFIG_OCRE_VFS_MESSAGES
 	&ocre_vfs_messages_driver,
 #endif
-#if CONFIG_OCRE_VFS_GPIO
+#ifdef CONFIG_OCRE_VFS_GPIO
 	&ocre_vfs_gpio_driver,
 #endif
-#if CONFIG_OCRE_VFS_MMIO
+#ifdef CONFIG_OCRE_VFS_MMIO
 	&ocre_vfs_mmio_driver,
 #endif
 	NULL,
@@ -114,7 +114,7 @@ struct registered_driver {
 
 static struct registered_driver *registered_drivers;
 
-static const struct ocre_vfs_driver *find_driver(const char *name)
+static const struct ocre_vfs_driver *get_driver(const char *name)
 {
 	for (const struct ocre_vfs_driver *const *driver = builtin_drivers; *driver; driver++) {
 		if (!strcmp((*driver)->name, name)) {
@@ -137,7 +137,7 @@ int ocre_vfs_register_driver(const struct ocre_vfs_driver *driver)
 		return -EINVAL;
 	}
 
-	if (find_driver(driver->name)) {
+	if (get_driver(driver->name)) {
 		return -EEXIST;
 	}
 
@@ -536,7 +536,7 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 
 	char delimiter = cut_token(&text, ",", &name);
 
-	const struct ocre_vfs_driver *driver = find_driver(name);
+	const struct ocre_vfs_driver *driver = get_driver(name);
 	if (!driver) {
 		LOG_ERR("There is no driver '%s'", name);
 		rc = -ENODEV;
@@ -713,7 +713,7 @@ static void changed_locked(struct ocre_vfs *vfs)
 
 void ocre_vfs_notify(struct ocre_vfs_file *file)
 {
-	struct ocre_vfs *vfs = ((struct file *)file)->vfs;
+	struct ocre_vfs *vfs = ((struct open_file *)file)->vfs;
 
 	pthread_mutex_lock(&vfs->lock);
 	changed_locked(vfs);
@@ -846,7 +846,7 @@ int ocre_vfs_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, cons
 
 int ocre_vfs_file_stat(struct ocre_vfs_file *public, struct ocre_vfs_stat *st)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 	const struct ocre_vfs_driver *driver = file->mount->driver;
 
 	if (!driver->file_stat) {
@@ -878,14 +878,14 @@ int ocre_vfs_readdir(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, c
 
 void ocre_vfs_get(struct ocre_vfs_file *public)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	pthread_mutex_lock(&file->vfs->lock);
 	file->refs++;
 	pthread_mutex_unlock(&file->vfs->lock);
 }
 
-static void free_file(struct file *file)
+static void free_file(struct open_file *file)
 {
 	free(file->path);
 	free(file);
@@ -893,7 +893,7 @@ static void free_file(struct file *file)
 
 void ocre_vfs_put(struct ocre_vfs_file *public)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 	struct ocre_vfs *vfs = file->vfs;
 
 	pthread_mutex_lock(&vfs->lock);
@@ -915,7 +915,7 @@ void ocre_vfs_put(struct ocre_vfs_file *public)
 
 void ocre_vfs_close(struct ocre_vfs_file *public)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	pthread_mutex_lock(&file->vfs->lock);
 	file->closed = true;
@@ -925,7 +925,7 @@ void ocre_vfs_close(struct ocre_vfs_file *public)
 	ocre_vfs_put(public);
 }
 
-static bool is_closed(struct file *file)
+static bool is_closed(struct open_file *file)
 {
 	pthread_mutex_lock(&file->vfs->lock);
 	bool closed = file->closed;
@@ -934,7 +934,7 @@ static bool is_closed(struct file *file)
 	return closed;
 }
 
-static int poll_locked(struct file *file, int64_t *timeout)
+static int poll_locked(struct open_file *file, int64_t *timeout)
 {
 	const struct ocre_vfs_driver *driver = file->mount->driver;
 
@@ -945,7 +945,7 @@ static int poll_locked(struct file *file, int64_t *timeout)
 
 int ocre_vfs_poll(struct ocre_vfs_file *public, int64_t *timeout)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	if (is_closed(file)) {
 		return -EBADF;
@@ -967,14 +967,14 @@ struct operation {
 		READ,
 		WRITE
 	} type;
-	struct file *client;
+	struct open_file *client;
 	void *read_buffer;
 	const void *write_buffer;
 	size_t size;
 	uint64_t offset;
 };
 
-static ssize_t try_locked(struct file *file, const struct operation *op)
+static ssize_t try_locked(struct open_file *file, const struct operation *op)
 {
 	const struct ocre_vfs_driver *driver = file->mount->driver;
 
@@ -1009,7 +1009,7 @@ static int events_of(const struct operation *op)
 
 /* started tells if the operation returned -EAGAIN at least once */
 
-static ssize_t run(struct file *file, const struct operation *op, bool nonblock, void *caller, bool *started)
+static ssize_t run(struct open_file *file, const struct operation *op, bool nonblock, void *caller, bool *started)
 {
 	struct ocre_vfs *vfs = file->vfs;
 
@@ -1050,9 +1050,9 @@ static ssize_t run(struct file *file, const struct operation *op, bool nonblock,
 	}
 }
 
-static struct file *new_file(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, int flags)
+static struct open_file *new_file(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, int flags)
 {
-	struct file *file = calloc(1, sizeof(*file));
+	struct open_file *file = calloc(1, sizeof(*file));
 
 	if (!file) {
 		return NULL;
@@ -1085,7 +1085,7 @@ int ocre_vfs_open(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, cons
 		return -EACCES;
 	}
 
-	struct file *file = new_file(vfs, mount, path, flags);
+	struct open_file *file = new_file(vfs, mount, path, flags);
 	if (!file) {
 		return -ENOMEM;
 	}
@@ -1112,13 +1112,13 @@ int ocre_vfs_open(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, cons
 
 int ocre_vfs_accept(struct ocre_vfs_file *public, bool nonblock, void *caller, struct ocre_vfs_file **client)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	if (!file->mount->driver->accept) {
 		return -ENOTSOCK;
 	}
 
-	struct file *new_client = new_file(file->vfs, file->mount, file->path, OCRE_VFS_READ | OCRE_VFS_WRITE);
+	struct open_file *new_client = new_file(file->vfs, file->mount, file->path, OCRE_VFS_READ | OCRE_VFS_WRITE);
 	if (!new_client) {
 		return -ENOMEM;
 	}
@@ -1139,7 +1139,7 @@ int ocre_vfs_accept(struct ocre_vfs_file *public, bool nonblock, void *caller, s
 ssize_t ocre_vfs_read(struct ocre_vfs_file *public, void *buffer, size_t size, uint64_t offset, bool nonblock,
 		      void *caller)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 	const struct operation op = {.type = READ, .read_buffer = buffer, .size = size, .offset = offset};
 
 	if (!(public->flags & OCRE_VFS_READ)) {
@@ -1156,7 +1156,7 @@ ssize_t ocre_vfs_read(struct ocre_vfs_file *public, void *buffer, size_t size, u
 ssize_t ocre_vfs_write(struct ocre_vfs_file *public, const void *buffer, size_t size, uint64_t offset, bool nonblock,
 		       void *caller)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 	const struct operation op = {.type = WRITE, .write_buffer = buffer, .size = size, .offset = offset};
 
 	if (!(public->flags & OCRE_VFS_WRITE)) {
@@ -1172,7 +1172,7 @@ ssize_t ocre_vfs_write(struct ocre_vfs_file *public, const void *buffer, size_t 
 
 int ocre_vfs_shutdown(struct ocre_vfs_file *public, int how)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	if (!file->mount->driver->shutdown) {
 		return -ENOTSOCK;
@@ -1187,7 +1187,7 @@ int ocre_vfs_shutdown(struct ocre_vfs_file *public, int how)
 
 int ocre_vfs_truncate(struct ocre_vfs_file *public, uint64_t size)
 {
-	struct file *file = (struct file *)public;
+	struct open_file *file = (struct open_file *)public;
 
 	if (!(public->flags & OCRE_VFS_WRITE) || !file->mount->driver->truncate) {
 		return -EINVAL;

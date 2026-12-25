@@ -79,7 +79,7 @@ endif
 # Virtual files. They use internal parts of WAMR. Each driver has its own option.
 
 ifeq ($(CONFIG_OCRE_VFS),y)
-CSRCS += $(SRC)/platform/nuttx/vfs.c $(SRC)/vfs/watch.c
+CSRCS += $(SRC)/vfs/vfs.c $(SRC)/vfs/watch.c
 CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
 CSRCS-$(CONFIG_OCRE_VFS_TIMER) += $(SRC)/vfs/drivers/timer.c
 CSRCS-$(CONFIG_OCRE_VFS_TCP_CLIENT) += $(SRC)/vfs/drivers/tcp_client.c
