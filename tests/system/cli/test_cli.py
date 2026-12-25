@@ -321,9 +321,18 @@ class General(TestCase):
         self.assertEqual("c\n", self.ok("ocre container rm c"))
         self.assertEqual("c\n", self.ok(
             "ocre container run -d -n c cli.wasm wait"))
+        self.assertEqual("c\n", self.ok("ocre container pause c"))
+        self.assertEqual("c\n", self.ok("ocre container unpause c"))
         self.assertEqual("c\n", self.ok("ocre container kill c"))
         self.assertEqual("137\n", self.ok("ocre container wait c"))
         self.fails("ocre container attach c", "is not running")
+        self.ok("ocre container start c")
+        first.start_command("ocre container attach c")
+        first.expect("Ctrl-C kills it.\n")
+        first.wait(0.3)
+        first.type(CTRL_C)
+        self.assertTrue(first.finish_command()[1])
+        self.assertEqual("137\n", self.ok("ocre wait c"))
         self.assertEqual(self.ok("ocre images"), self.ok("ocre image ls"))
 
     def test_help(self):
@@ -364,7 +373,11 @@ class General(TestCase):
             "ocre volume rm nothing": "Volume 'nothing' does not exist",
             "ocre volume rm ../images": "Invalid characters in volume name",
             "ocre -x": "Invalid option",
+            # Where these exist, they are only valid before everything else, and "ocre" already has them here
+            "ocre -H a ps": "Invalid option",
+            "ocre -w a ps": "Invalid option",
             "ocre -v -v ps": "'-v' can be set only once",
+            "ocre ps nothing": "Failed to get container 'nothing'",
             "ocre ps a b": "requires at most one argument",
             "ocre images a b": "requires at most one argument",
             "ocre image rm": "requires exactly one argument",
@@ -394,6 +407,7 @@ class General(TestCase):
             "-n": "Invalid option",
             "-n A cli.wasm": "Invalid characters in container ID 'A'",
             "A": "Invalid characters in image ID 'A'",
+            ".a": "Invalid characters in image ID '.a'",
             "-d -d cli.wasm": "can be set only once",
             "-n a -n b cli.wasm": "can be set only once",
             "-r a -r b cli.wasm": "can be set only once",
@@ -403,6 +417,7 @@ class General(TestCase):
             "-r nothing cli.wasm": "Failed to create container",
             "-v A:/b cli.wasm": "source must be absolute path or the name of a volume",
             "-v a/b:/b cli.wasm": "source must be absolute path or the name of a volume",
+            "-v .a:/b cli.wasm": "source must be absolute path or the name of a volume",
             "-v a:b cli.wasm": "destination must be absolute path",
             "-v a:/ cli.wasm": "destination must not be '/'",
             "-v /a cli.wasm": "must be <source>:<destination>",
@@ -575,6 +590,11 @@ class Containers(TestCase):
         # The directory does not exist
         first.run("ocre run -n c -v /does/not/exist:/mnt cli.wasm")
         self.assertEqual("127\n", self.ok("ocre wait c"))
+        self.ok("ocre rm c")
+        # This succeeds, because it is only found out after the start
+        self.ok("ocre create -d -n c -v /does/not/exist:/mnt cli.wasm")
+        self.ok("ocre start c")
+        self.assertEqual("127\n", self.ok("ocre wait c"))
 
     def test_exceptions(self):
         self.ok("ocre run -d -n other cli.wasm wait")
@@ -624,6 +644,28 @@ class Containers(TestCase):
         self.assertEqual({"c", name}, set(self.containers()))
         expected = f"ID\tSTATUS\tIMAGE\n{name}\tCREATED\tcli.wasm\n"
         self.assertEqual(expected, self.ok(f"ocre ps {name}"))
+
+    def test_create_with_options(self):
+        # They are the same as for "ocre run", but nothing happens until it starts
+        self.ok(
+            "ocre create -d -i -n c -r wamr/wasip1 -e A=1 cli.wasm env out ready cat")
+        self.assertStatus("CREATED", "c")
+        self.assertEqual("c\n", self.ok("ocre start c"))
+        self.wait_until_ready()
+        first.start_command("ocre attach c")
+        first.expect("Ctrl-C kills it.\n")
+        first.wait(0.3)
+        first.type("hello\r")
+        first.expect("hello\n")
+        first.expect("hello\n")
+        first.type(CTRL_C)
+        first.finish_command()
+        self.assertEqual("A=1\nready\nhello\n", self.ok("ocre logs c"))
+        directory = target.make_directory(first, "one")
+        self.ok(f"ocre create -n other -k filesystem -v data:/data -v {directory}:/one cli.wasm "
+                "write /one/a.txt 1 write /a.txt 2 read /a.txt")
+        self.assertEqual(["data"], self.volumes())
+        self.assertEqual("2\nother\n", self.ok("ocre start other"))
 
     def test_several(self):
         # Two of them also fit in the boards with little memory
@@ -777,6 +819,13 @@ class Stop(TestCase):
         self.ok("ocre start c")
         self.assertStatus("RUNNING", "c")
 
+    def test_kill_does_not_ask(self):
+        self.ok("ocre run -d -n c cli.wasm on-stop continue out ready wait out goodbye")
+        self.wait_until_ready()
+        self.ok("ocre kill c")
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        self.assertEqual("ready\n", self.ok("ocre logs c"))
+
     @needs("has_network")
     def test_documentation(self):
         # The program and the command are the ones of the documentation. They use the signals of the C library.
@@ -906,7 +955,7 @@ class Stop(TestCase):
                         "on-stop continue out ready wait exit 3")
                 self.wait_until_ready()
                 target.send_signal(
-                    signal.SIGTERM, target.processes().keys() - target.daemons() - target.supervisors())
+                    signal.SIGTERM, target.container_processes())
                 for _ in range(50):
                     if self.ok("ocre logs c").count("ready\n") == runs:
                         break
@@ -1192,9 +1241,12 @@ class Restart(TestCase):
 
     @needs("has_restart")
     def test_maximum(self):
+        start = time.monotonic()
         self.ok("ocre run -d -n c --restart on-failure:2 cli.wasm out again exit 3")
         # This continues until it does not start again
         self.assertEqual("again\n" * 3, self.ok("ocre logs -f c", timeout=30))
+        # It waits for 100 ms, and then for 200 ms
+        self.assertGreater(time.monotonic() - start, 0.3)
         self.assertEqual("3\n", self.ok("ocre wait c"))
 
     @needs("has_restart")
@@ -1207,6 +1259,23 @@ class Restart(TestCase):
         self.ok("ocre run -d -n c --restart on-failure cli.wasm out again")
         self.assertEqual("again\n", self.ok("ocre logs -f c"))
         self.assertEqual(1, self.runs())
+
+    @needs("has_supervisor")
+    def test_crash(self):
+        # As with an error in the runtime engine. SIGALRM has the number 14, and nobody else uses it here.
+        for options, runs, status in (("", 1, "142\n"), ("--restart on-failure:1", 2, None)):
+            with self.subTest(options):
+                self.ok(f"ocre run -d -n c {options} cli.wasm out again wait")
+                self.wait_for_runs(1)
+                target.send_signal(
+                    signal.SIGALRM, target.container_processes())
+                self.wait_for_runs(runs)
+                if status:
+                    self.assertEqual(status, self.ok("ocre wait c"))
+                else:
+                    self.assertStatus("RUNNING", "c")
+                    self.ok("ocre kill c")
+                self.ok("ocre rm c")
 
     @needs("has_restart")
     def test_always(self):
@@ -1265,6 +1334,23 @@ class Logs(TestCase):
             self.ok("ocre wait c")
             self.assertEqual(["one", "three", "two"], sorted(
                 self.ok("ocre logs c").splitlines()))
+        # There is nothing to wait for
+        self.assertEqual(self.ok("ocre logs c"), self.ok("ocre logs -f c"))
+
+    @needs("has_redirection")
+    def test_errors(self):
+        # It waits for the end of the input, and then does something wrong. If this is right after the start, the
+        # message can go to another place.
+        self.ok("ocre run -d -i -n c cli.wasm out ready cat trap")
+        self.wait_until_ready()
+        first.start_command("ocre attach c")
+        first.expect("Ctrl-C kills it.\n")
+        first.wait(0.3)
+        first.type("\x04")
+        first.finish_command()
+        self.assertEqual("134\n", self.ok("ocre wait c"))
+        self.assertEqual("ready\n", self.ok("ocre logs c 2> /dev/null"))
+        self.assertIn("unreachable", self.ok("ocre logs c > /dev/null"))
 
     def test_not_detached(self):
         self.ok("ocre run -n c cli.wasm out hello")
@@ -1577,6 +1663,9 @@ class Attach(TestCase):
         self.attach(first, "--detach-keys ctrl-p,ctrl-q")
         first.type("\x10\x11")
         self.assertLeft(first)
+        self.attach(first, "--detach-keys x,ctrl-y")
+        first.type("x\x19")
+        self.assertLeft(first)
         self.assertFalse(first.run("ocre attach --detach-keys nothing c")[1])
 
     def test_only_output(self):
@@ -1697,8 +1786,6 @@ def main():
     # The same summary as the other tests, which use Unity
     failures = len(test.result.failures) + len(test.result.errors)
     success = test.result.wasSuccessful() and test.result.testsRun > 0
-    sys.stderr.flush()
-    print("\n-----------------------")
     skipped = len(test.result.skipped)
     total = test.result.testsRun
     print(f"{total} Tests {failures} Failures {skipped} Ignored")
