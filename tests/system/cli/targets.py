@@ -66,9 +66,6 @@ class Target:
     has_proxy = True
     proxy = None
 
-    #: A container can be ended while it waits for a client in accept()
-    can_interrupt_accept = True
-
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
 
@@ -326,8 +323,6 @@ class Zephyr(Target):
     log_size = 4096
     has_redirection = False
     has_proxy = False
-    # The runtime engine does not support this yet on Zephyr
-    can_interrupt_accept = False
     has_persistent_terminals = True
     keeps_containers = False
 
