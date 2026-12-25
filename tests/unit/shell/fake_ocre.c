@@ -130,6 +130,18 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
 	return fake.result;
 }
 
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd)
+{
+	check_context(context);
+	record("pull(%s %s fd=%d) ", url, name, messages_fd);
+
+	if (!fake.result) {
+		fake.images[0] = (struct ocre_image){.name = name, .size = 3, .sha256 = "abc"};
+	}
+
+	return fake.result;
+}
+
 int ocre_context_get_images(struct ocre_context *context, const char *name,
 			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
 {
@@ -188,13 +200,6 @@ int ocre_context_get_containers(struct ocre_context *context, struct ocre_contai
 	}
 
 	return fake.list_fails ? -1 : count;
-}
-
-const char *ocre_context_get_working_directory(const struct ocre_context *context)
-{
-	check_context(context);
-
-	return fake.working_directory;
 }
 
 /* Container */
@@ -289,24 +294,4 @@ const char *ocre_container_get_id(const struct ocre_container *container)
 const char *ocre_container_get_image(const struct ocre_container *container)
 {
 	return container->image;
-}
-
-/* Used instead of the one of the platform */
-
-int ocre_platform_download_file(const char *url, const char *filepath, int messages)
-{
-	record("download(%s) ", url);
-
-	if (fake.download_fails) {
-		return -1;
-	}
-
-	FILE *f = fopen(filepath, "wb");
-	if (!f) {
-		return -1;
-	}
-
-	fputs("abc", f);
-
-	return fclose(f);
 }

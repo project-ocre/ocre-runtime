@@ -28,8 +28,6 @@ void setUp(void)
 {
 	fake_ocre_reset();
 	tmp_dir_create();
-	tmp_mkdir("images");
-	fake.working_directory = tmp_dir;
 }
 
 void tearDown(void)
@@ -482,15 +480,13 @@ static void test_shortcuts(void)
 		{"images", "image ls", OCRE_CONTAINER_STATUS_STOPPED},
 	};
 
-	tmp_write("images/image.wasm", "abc", 3);
-
 	for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++) {
 		char calls[1024];
 		char output[1024];
 
 		for (int j = 0; j < 2; j++) {
 			fake_ocre_reset();
-			fake.working_directory = tmp_dir;
+			fake.images[0] = (struct ocre_image){.name = "image.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
 			add_container("c", shortcuts[i].status);
 
 			TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(j ? shortcuts[i].command : shortcuts[i].shortcut),
@@ -616,23 +612,18 @@ static void test_image_ls_empty(void)
 
 static void test_image_wrong_arguments(void)
 {
-	tmp_write("file", "abc", 3);
-
 	ASSERT_REFUSED("image ls a b");
 	ASSERT_REFUSED("image ls ../file");
 	ASSERT_REFUSED("image rm");
 	ASSERT_REFUSED("image rm a b");
 	ASSERT_REFUSED("image rm ../file");
 	ASSERT_REFUSED("image pull");
-	TEST_ASSERT_TRUE(tmp_exists("file"));
 
 	/* The daemon stopped */
 
 	fake.list_fails = true;
-	fake.working_directory = NULL;
 	ASSERT_REFUSED("image ls");
 	ASSERT_REFUSED("image ls a");
-	ASSERT_REFUSED("image pull http://host/a");
 }
 
 static void test_image_rm(void)
@@ -652,31 +643,12 @@ static void test_image_rm(void)
 
 static void test_image_pull(void)
 {
-	ASSERT_ACCEPTED("image pull http://host/path/a.wasm", "download(http://host/path/a.wasm) ");
+	ASSERT_ACCEPTED("image pull http://host/path/a.wasm", "pull(http://host/path/a.wasm a.wasm fd=2) ");
 	TEST_ASSERT_EQUAL_STRING("a.wasm\n", captured_stdout);
-	TEST_ASSERT_TRUE(tmp_exists("images/a.wasm"));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Digest: abc\n"));
 
-	ASSERT_ACCEPTED("pull http://host/path/a.wasm b.wasm", "download(http://host/path/a.wasm) ");
+	ASSERT_ACCEPTED("pull http://host/path/a.wasm b.wasm", "pull(http://host/path/a.wasm b.wasm fd=2) ");
 	TEST_ASSERT_EQUAL_STRING("b.wasm\n", captured_stdout);
-	TEST_ASSERT_TRUE(tmp_exists("images/b.wasm"));
-}
-
-static void test_image_pull_does_not_overwrite(void)
-{
-	tmp_write("images/a", "original", 8);
-
-	run("pull http://host/a");
-	TEST_ASSERT_EQUAL_STRING("", fake.calls);
-	run("pull http://host/b a");
-	TEST_ASSERT_EQUAL_STRING("", fake.calls);
-}
-
-static void test_image_pull_existing_fails(void)
-{
-	tmp_write("images/a", "original", 8);
-
-	ASSERT_REFUSED("pull http://host/a");
-	ASSERT_REFUSED("pull http://host/b a");
 }
 
 static void test_image_pull_errors(void)
@@ -688,26 +660,15 @@ static void test_image_pull_errors(void)
 	ASSERT_REFUSED("pull http://host/A");
 	ASSERT_REFUSED("pull http://host/a ../a");
 
-	fake.download_fails = true;
-	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/new"));
+	fake.result = 1;
+	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/a"));
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
-}
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "already exists"));
 
-static void test_image_without_memory(void)
-{
-	static const char *const commands[] = {"pull http://host/b"};
-
-	tmp_write("images/a", "abc", 3);
-
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		fail_alloc_start(1);
-		int result = run(commands[i]);
-		TEST_ASSERT_TRUE_MESSAGE(fail_alloc_stop(), commands[i]);
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, commands[i]);
-		TEST_ASSERT_EQUAL_STRING("", fake.calls);
-	}
-
-	TEST_ASSERT_TRUE(tmp_exists("images/a"));
+	fake.result = -1;
+	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/a"));
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to download"));
 }
 
 static void test_logs(void)
@@ -936,10 +897,7 @@ int main(void)
 	RUN_TEST(test_image_wrong_arguments);
 	RUN_TEST(test_image_rm);
 	RUN_TEST(test_image_pull);
-	RUN_TEST(test_image_pull_does_not_overwrite);
-	RUN_TEST(test_image_pull_existing_fails);
 	RUN_TEST(test_image_pull_errors);
-	RUN_TEST(test_image_without_memory);
 	RUN_TEST(test_logs);
 	RUN_TEST(test_attach);
 	RUN_TEST(test_separate_shells);

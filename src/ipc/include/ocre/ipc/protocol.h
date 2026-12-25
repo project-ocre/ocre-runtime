@@ -78,6 +78,9 @@ enum ocre_ipc_command {
 	OCRE_IPC_GET_IMAGES = 19,
 
 	OCRE_IPC_GET_VOLUMES = 20,
+
+	/* The ID is the name of the new image */
+	OCRE_IPC_PULL_IMAGE = 21,
 };
 
 /** Reasons for which a request could not be served. These are sent to the client in the response. */
@@ -113,6 +116,9 @@ struct ocre_ipc_request {
 
 	/* OCRE_IPC_GET_CONTAINERS */
 	int32_t max_size;
+
+	/* OCRE_IPC_PULL_IMAGE */
+	char *url;
 
 	/** OCRE_IPC_CONTAINER_START. True for each file descriptor explicitly set by the user of the client library,
 	 * and false if it is just the standard one of the client process.

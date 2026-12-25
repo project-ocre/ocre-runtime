@@ -205,6 +205,14 @@ config OCRE_SHARED_HEAP_BUF_SIZE
 
 endif # OCRE_SHARED_HEAP
 
+config OCRE_DOWNLOAD
+    bool "Enable downloading images"
+    select HTTP_CLIENT
+    select DNS_RESOLVER
+    default n
+    help
+        Enable ocre_context_pull_image(), which downloads an image over HTTP. The Ocre Shell needs it.
+
 comment "Control Interface"
 
 config OCRE_SHELL
@@ -212,8 +220,7 @@ config OCRE_SHELL
     select SHELL
     select SHELL_GETOPT
     select GETOPT_LONG
-    select HTTP_CLIENT
-    select DNS_RESOLVER
+    select OCRE_DOWNLOAD
     default n
     help
         Enable the OCRE Shell for dynamic configuration management.

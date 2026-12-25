@@ -497,8 +497,12 @@ void test_memory_of_the_process(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
 
+	/* About 1 MB of this is from the libraries for the downloads. It was used before the process was started, so
+	 * all the processes share it.
+	 */
+
 	TEST_ASSERT_LESS_THAN_INT(4 * 1024, memory);
-	TEST_ASSERT_LESS_THAN_INT(1024, supervisor_memory);
+	TEST_ASSERT_LESS_THAN_INT(2 * 1024, supervisor_memory);
 }
 #endif
 

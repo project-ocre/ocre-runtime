@@ -1837,6 +1837,57 @@ void test_auto_remove_short_containers(void)
 	}
 }
 
+/* The daemon downloads the images, and not the client */
+void test_pull(void)
+{
+	static const char data[] = "\0asm";
+	char command[256];
+	char output[1024];
+	const char *const path = WORKDIR "/images/pulled.wasm";
+	const char *const temporary = WORKDIR "/images/.pulled.wasm";
+
+	const int port = http_server_start(data, sizeof(data));
+	unlink(path);
+	unlink(temporary);
+
+	/* The files of the client do not matter. Also without anywhere to write the messages to. */
+
+	snprintf(command, sizeof(command), "http://127.0.0.1:%d/file", port);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, command, "pulled.wasm", -1));
+	TEST_ASSERT_EQUAL_INT(0, access(path, F_OK));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_pull_image(context, command, "pulled.wasm", -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "pulled.wasm"));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_pull_image(context, command, "../pulled.wasm", -1));
+
+	/* If the client is interrupted, nothing is left */
+
+	snprintf(command, sizeof(command), "http://127.0.0.1:%d/stall", port);
+	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "pull", command, "pulled.wasm", NULL});
+
+	for (int i = 0; i < POLL_COUNT && access(temporary, F_OK); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, access(temporary, F_OK));
+	kill(cli, SIGINT);
+	TEST_ASSERT_LESS_THAN_INT(0, daemon_wait(cli));
+
+	for (int i = 0; i < POLL_COUNT && !access(temporary, F_OK); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(temporary, F_OK));
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(path, F_OK));
+
+	/* The user still gets the reason */
+
+	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/missing 2>&1", port);
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "404"), output);
+
+	http_server_stop();
+}
+
 int main(void)
 {
 	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
@@ -1912,5 +1963,6 @@ int main(void)
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
+	RUN_TEST(test_pull);
 	return UNITY_END();
 }

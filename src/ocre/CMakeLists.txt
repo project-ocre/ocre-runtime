@@ -43,6 +43,22 @@ target_include_directories(OcreCore
     include
 )
 
+# Separate, because it needs libcurl or the HTTP client of Zephyr. The Ocre Library alone does not.
+if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
+    add_library(OcrePull
+        pull.c
+        image_pull.c
+    )
+
+    target_link_libraries(OcrePull
+        PRIVATE
+        OcrePlatform
+        OcrePlatformDownload
+        PUBLIC
+        OcreCore
+    )
+endif()
+
 include (../../cmake/state_information.cmake)
 
 if(OCRE_IMAGES)
