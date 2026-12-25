@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Test the scripts for the SBOM, with a very small program. Check docs/Sbom.md."""
+
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "sbom"
+sys.path.insert(0, str(SCRIPTS))
+
+from licenses import Licenses  # noqa: E402
+
+LICENSES = """
+[accepted]
+Apache-2.0 = The license of Ocre
+MIT = Permissive
+Apache-2.0 WITH LLVM-exception = Permissive
+
+[component ocre]
+path = .
+license = Apache-2.0
+supplier = Project Ocre
+url = https://github.com/project-ocre/ocre-runtime
+
+[component other]
+path = other
+license = MIT
+supplier = Somebody
+url = https://example.com/other
+version = 1.2.3
+
+[library libc.so.6]
+name = glibc
+license = LGPL-2.1-or-later
+reason = Shared
+
+[library ld-linux*]
+name = glibc
+license = LGPL-2.1-or-later
+reason = Shared
+
+[library *crt*.o]
+name = start-files
+license = GPL-3.0-or-later WITH GCC-exception-3.1
+reason = In every program
+
+[library libgcc.a]
+name = libgcc
+license = GPL-3.0-or-later WITH GCC-exception-3.1
+reason = In every program
+"""
+
+# The license of the program also has the one of the start files
+PROGRAM = "Apache-2.0 AND GPL-3.0-or-later WITH GCC-exception-3.1 AND MIT"
+
+APACHE = "/* SPDX-License-Identifier: Apache-2.0 */\n"
+MIT = "// SPDX-License-Identifier: MIT\n// Copyright (c) 2020 Somebody\n"
+
+# The archive has a file that no program uses, with its own header
+FILES = {
+    "src/common/version.h": APACHE + '#define OCRE_VERSION_STRING "7.8.9"\n',
+    "src/main.c": APACHE + '#include "../other/macro.h"\nint used(void);\nint main(void) { return used() + ZERO; }\n',
+    "other/macro.h": MIT + "#define ZERO 0\n",
+    "other/used.c": MIT + "#include <stdio.h>\nint used(void) { return puts(\"\") < 0; }\n",
+    "other/unused.c": MIT + '#include "unused.h"\nint unused(void) { return 1; }\n',
+    "other/unused.h": MIT,
+    "other/code.s": MIT.replace("//", "#") + ".text\n.global code\ncode: nop\n",
+}
+
+
+def run(*command, directory=None):
+    return subprocess.run([str(argument) for argument in command], cwd=directory, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+class SbomTest(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ocre sbom ")
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name).resolve()
+        self.source = self.root / "source"
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.licenses = self.root / "licenses.conf"
+        self.licenses.write_text(LICENSES)
+        self.files = dict(FILES)
+        self.flags = {}
+        self.output = self.root / "sbom.spdx.json"
+
+    def compile(self):
+        """What CMake does"""
+        commands = []
+        for name, text in self.files.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        for name in self.files:
+            if name.endswith(".h"):
+                continue
+            compiled = name.replace("/", "_") + ".o"
+            source = str(self.source / name)
+            command = ["cc", *self.flags.get(name, ["-g"]),
+                       "-o", compiled, "-c", source]
+            self.assertEqual(0, run(*command, directory=self.build).returncode)
+            commands.append({"directory": str(self.build),
+                             "arguments": command, "file": source})
+        (self.build / "compile_commands.json").write_text(json.dumps(commands))
+        (self.build / "CMakeCache.txt").write_text("CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc\n")
+        libraries = [name.replace("/", "_") + ".o" for name in self.files if name.startswith("other/")
+                     and not name.endswith(".h")]
+        run("ar", "rcs", "other.a", *libraries, directory=self.build)
+        result = run("cc", "-Wl,-u,code", "-Wl,-z,noexecstack", "-Wl,-Map=%.map",
+                     "-o", "program", "src_main.c.o", "other.a", directory=self.build)
+        self.assertEqual(0, result.returncode, result.stdout)
+
+    def create(self, *arguments, message=None):
+        result = run(sys.executable, SCRIPTS / "linux.py", "--source", self.source, "--build", self.build,
+                     "--licenses", self.licenses, "--name", "ocre-test", "--output", self.output, *arguments,
+                     self.build / "program")
+        if message:
+            self.assertIn(message, result.stdout)
+            self.assertNotEqual(0, result.returncode)
+            self.assertFalse(self.output.exists())
+            return None
+        self.assertEqual(0, result.returncode, result.stdout)
+        return json.loads(self.output.read_text())
+
+    def check(self, *messages):
+        result = run(sys.executable, SCRIPTS / "check.py",
+                     "--licenses", self.licenses, self.output)
+        for message in messages:
+            self.assertIn(message, result.stdout)
+        self.assertEqual(bool(messages), result.returncode != 0, result.stdout)
+        return result.stdout
+
+    def test_only_what_is_in_the_program(self):
+        self.compile()
+        document = self.create()
+        files = {file["fileName"]: file for file in document["files"]}
+        self.assertEqual({"./src/main.c", "./other/macro.h",
+                         "./other/used.c", "./other/code.s"}, set(files))
+        self.assertEqual("MIT", files["./other/used.c"]["licenseConcluded"])
+        self.assertEqual("Copyright (c) 2020 Somebody",
+                         files["./other/used.c"]["copyrightText"])
+
+        packages = {package["name"]: package
+                    for package in document["packages"]}
+        self.assertEqual({"ocre-test", "program", "ocre",
+                         "other", "glibc", "start-files"}, set(packages))
+        self.assertEqual("7.8.9", packages["ocre-test"]["versionInfo"])
+        self.assertEqual(PROGRAM, packages["program"]["licenseConcluded"])
+        self.assertEqual("1.2.3", packages["other"]["versionInfo"])
+        self.assertEqual({files[name]["SPDXID"] for name in files if name.startswith("./other/")},
+                         set(packages["other"]["hasFiles"]))
+        relationships = {(relationship["relationshipType"], relationship["relatedSpdxElement"])
+                         for relationship in document["relationships"]
+                         if relationship["spdxElementId"] == packages["program"]["SPDXID"]}
+        self.assertIn(
+            ("DYNAMIC_LINK", packages["glibc"]["SPDXID"]), relationships)
+        self.assertIn(
+            ("STATIC_LINK", packages["other"]["SPDXID"]), relationships)
+        self.assertIn(
+            ("STATIC_LINK", packages["start-files"]["SPDXID"]), relationships)
+        self.assertIn(
+            ("GENERATED_FROM", files["./other/used.c"]["SPDXID"]), relationships)
+        self.check()
+
+    def test_package(self):
+        self.compile()
+        package = self.root / "ocre-test_7.8.9.deb"
+        package.write_text("package")
+        document = self.create("--package", package)
+        self.assertEqual("ocre-test_7.8.9.deb",
+                         document["packages"][0]["packageFileName"])
+        self.assertEqual(run("sha256sum", package).stdout.split()[0],
+                         document["packages"][0]["checksums"][0]["checksumValue"])
+
+    def test_no_debug_information(self):
+        self.compile()
+        run("strip", "program", directory=self.build)
+        self.create(message="has no debug information")
+
+        # Only one file, so the program still has the other ones
+        for name in ("other/used.c", "other/code.s"):
+            self.flags = {name: []}
+            self.compile()
+            compiled = name.replace("/", "_") + ".o"
+            self.create(message=f"{compiled} has no debug information")
+
+    def test_license_not_accepted(self):
+        self.files["other/used.c"] = self.files["other/used.c"].replace(
+            "MIT", "GPL-2.0-only")
+        self.compile()
+        document = self.create()
+        self.assertEqual(PROGRAM.replace(
+            "GPL-3", "GPL-2.0-only AND GPL-3"), document["packages"][0]["licenseConcluded"])
+        self.check("other/used.c: 'GPL-2.0-only' is not accepted")
+
+        # Only for this file, and only this license
+        for name, license, accepted in (
+                ("other/used.c", "GPL-2.0-only", True),
+                ("other/code.s", "GPL-2.0-only", False),
+                ("other/used.c", "GPL-3.0-only", False),
+        ):
+            self.licenses.write_text(
+                LICENSES + f"[exception {name}]\nlicense = {license}\nreason = A test\n")
+            self.check(
+                *([] if accepted else ["other/used.c: 'GPL-2.0-only' is not accepted"]))
+
+    def test_expressions(self):
+        for license, accepted in (
+                ("MIT OR GPL-2.0-only", True),
+                ("GPL-2.0-only OR MIT", True),
+                ("GPL-2.0-only OR GPL-3.0-only", False),
+                ("MIT AND GPL-2.0-only", False),
+                ("GPL-2.0-only AND MIT OR Apache-2.0", True),
+                ("GPL-2.0-only AND (MIT OR Apache-2.0)", False),
+                ("(MIT OR GPL-2.0-only) AND Apache-2.0", True),
+                ("Apache-2.0 WITH LLVM-exception", True),
+                ("MIT WITH LLVM-exception", False),
+        ):
+            with self.subTest(license):
+                self.files["other/used.c"] = FILES["other/used.c"].replace(
+                    "MIT", license)
+                self.compile()
+                self.create()
+                self.check(
+                    *([] if accepted else [f"other/used.c: '{license}' is not accepted"]))
+        for license in ("MIT AND", "(MIT", "MIT Apache-2.0", "WITH MIT"):
+            with self.subTest(license):
+                self.files["other/used.c"] = FILES["other/used.c"].replace(
+                    "MIT", license)
+                self.compile()
+                self.create()
+                self.check("other/used.c: ", "license expression")
+
+    def test_unknown_license(self):
+        self.files["other/macro.h"] = "#define ZERO 0\n"
+        self.compile()
+        document = self.create()
+        self.assertEqual(
+            "NOASSERTION", document["packages"][0]["licenseConcluded"])
+        self.check("other/macro.h: the license is not known")
+
+        # Somebody read it
+        self.licenses.write_text(
+            LICENSES + "[file other/macro.h]\nlicense = MIT\nreason = A test\n")
+        document = self.create()
+        self.assertEqual(PROGRAM, document["packages"][0]["licenseConcluded"])
+        self.check()
+
+        # But this has to be accepted too
+        self.licenses.write_text(
+            LICENSES + "[file other/macro.h]\nlicense = GPL-2.0-only\nreason = A test\n")
+        self.create()
+        self.check("other/macro.h: 'GPL-2.0-only' is not accepted")
+
+    def test_reasons(self):
+        self.compile()
+        self.create()
+        for text in ("[file a.c]\nlicense = MIT\n", "[exception a.c]\nlicense = MIT\nreason =\n",
+                     "[accepted]\nISC =\n"):
+            self.licenses.write_text(
+                LICENSES + text if "accepted" not in text else text)
+            self.check("there is no reason")
+
+    def test_unknown_component(self):
+        header = self.root / "somewhere" / "strange.h"
+        header.parent.mkdir()
+        header.write_text(MIT)
+        self.files["src/main.c"] += f'#include "{header}"\n'
+        self.compile()
+        self.create(
+            message="strange.h is in the program, but it does not belong to any component")
+
+    def test_unknown_library(self):
+        self.compile()
+        for name in ("libc.so.6", "*crt*.o"):
+            self.licenses.write_text(LICENSES.replace(
+                f"[library {name}]", "[library other]"))
+            self.create(message="which is not in licenses.conf")
+
+    def test_no_map(self):
+        self.compile()
+        (self.build / "program.map").unlink()
+        self.create(message="There is no ")
+
+    def test_empty_document(self):
+        self.output.write_text('{"files": []}')
+        self.check("There are no files")
+
+    def test_configuration(self):
+        """The real one can be read, and what it says about this repository exists"""
+        licenses = Licenses()
+        root = SCRIPTS.parents[1]
+        for component in licenses.components.values():
+            if "path" in component:
+                self.assertTrue((root / component["path"]).is_dir())
+        for name, values in licenses.files.items():
+            self.assertTrue(licenses.accepts(values["license"], name), name)
+            if name.startswith("src/"):
+                self.assertTrue(list(root.glob(name)), name)
+
+
+if __name__ == "__main__":
+    if not shutil.which("readelf"):
+        sys.exit("This needs binutils")
+    unittest.main()

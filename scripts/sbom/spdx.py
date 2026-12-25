@@ -1,0 +1,331 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""An SBOM in the format SPDX 2.3, for the programs for Linux and for the firmware."""
+
+import collections
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+
+from licenses import CONFIGURATION, Licenses, find_in_file, join, split
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+HOMEPAGE = "https://github.com/project-ocre/ocre-runtime"
+
+# prefix: what the names of its files start with
+# package: what we know about it, with the names of SPDX
+Component = collections.namedtuple("Component", "name path prefix package")
+
+
+class SbomError(Exception):
+    pass
+
+
+def run(*command, directory=None):
+    environment = dict(os.environ, LC_ALL="C")
+    result = subprocess.run([str(argument) for argument in command], cwd=directory, env=environment, text=True,
+                            errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        line = shlex.join(map(str, command))
+        raise SbomError(f"{line}:\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def git(directory, *arguments):
+    """The output of git, or None if this is not the root of a repository"""
+    if not (directory / ".git").exists():
+        return None
+    return run("git", "-C", directory, *arguments).strip()
+
+
+def read_cache(build):
+    """The variables of CMake"""
+    text = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    return dict(re.findall(r"^([\w-]+):\w+=(.*)$", text, re.MULTILINE))
+
+
+def find_static_libraries(path, build):
+    """What the linker took from outside of the build, according to its map: parts of the compiler and the C library"""
+    if not path.exists():
+        raise SbomError(
+            f"There is no {path}. Use -DOCRE_SBOM=ON for the build.")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    objects = re.findall(r"^LOAD (\S.*\.o)$", text, re.MULTILINE)
+    # An archive is in the list of the files also if nothing in it was necessary
+    archives = re.findall(r"^(\S[^()\n]*\.a)\([^)\n]+\)", text, re.MULTILINE)
+    paths = {pathlib.Path(os.path.realpath(path.parent / name)) for name in objects + archives
+             if os.path.isabs(name)}
+    return sorted(path for path in paths if build not in path.parents)
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Sbom:
+    def __init__(self, source, build, configuration=CONFIGURATION):
+        self.source = source.resolve()
+        self.build = build.resolve()
+        self.cache = read_cache(self.build)
+        self.licenses = Licenses(configuration)
+        version = (self.source / "src/common/version.h").read_text()
+        self.version = re.search(r'OCRE_VERSION_STRING "(.*)"', version)[1]
+        self.components = self._find_components()
+        self.components.append(Component("generated", self.build, "build", {
+            "downloadLocation": "NOASSERTION",
+            "supplier": "Organization: Project Ocre",
+            "licenseDeclared": "NOASSERTION",
+            "comment": "The files that the build creates",
+        }))
+        # A component can be in the directory of another one
+        self.components.sort(
+            key=lambda component: len(component.path.parts), reverse=True)
+        self.packages = {}
+        self.files = {}
+        self.relationships = []
+        self.extracted = {}
+        self.unique = hashlib.sha256()
+
+    def _find_components(self):
+        """The ones of licenses.conf"""
+        components = []
+        for name, values in self.licenses.components.items():
+            if "fetched" in values:
+                key = f"FETCHCONTENT_SOURCE_DIR_{values['fetched'].upper()}"
+                base = self.cache.get("FETCHCONTENT_BASE_DIR")
+                path = pathlib.Path(base or self.build / "_deps",
+                                    f"{values['fetched']}-src")
+                path = pathlib.Path(self.cache.get(key) or path).resolve()
+                prefix = name
+            else:
+                path = self.source / values["path"]
+                prefix = values["path"]
+            package = {
+                **self._find_version(name, path, values),
+                "supplier": f"Organization: {values['supplier']}",
+                "licenseDeclared": values["license"],
+            }
+            if "comment" in values:
+                package["comment"] = values["comment"]
+            components.append(Component(name, path, prefix, package))
+        return components
+
+    def _find_version(self, name, path, values):
+        """The commit that was used, for the components in a repository"""
+        url = values["url"]
+        version = values.get("version")
+        commit = git(path, "rev-parse", "HEAD")
+        result = {"downloadLocation": url}
+        if commit:
+            version = git(path, "tag", "--points-at",
+                          "HEAD").partition("\n")[0] or commit
+            result["downloadLocation"] = f"git+{url}@{commit}"
+            changed = git(path, "status", "--porcelain",
+                          "--untracked-files=no", "--ignore-submodules")
+            result["sourceInfo"] = f"Commit {commit}"
+            if changed:
+                result["sourceInfo"] += ", with changes"
+        if name == "ocre":
+            version = self.version
+        if version:
+            result["versionInfo"] = version
+        repository = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)", url)
+        if repository:
+            purl = f"pkg:github/{repository[1].lower()}"
+            if commit or version:
+                purl += f"@{commit or version}"
+            result["externalRefs"] = [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                                       "referenceLocator": purl}]
+        return result
+
+    def add_relationship(self, element, kind, related):
+        self.relationships.append(
+            {"spdxElementId": element, "relationshipType": kind, "relatedSpdxElement": related})
+
+    def _add_package(self, kind, name, package):
+        identifier = f"SPDXRef-{kind}-{re.sub(r'[^A-Za-z0-9.-]', '-', name)}"
+        return self.packages.setdefault(identifier, {
+            "SPDXID": identifier,
+            "name": name,
+            "downloadLocation": "NOASSERTION",
+            "filesAnalyzed": False,
+            "copyrightText": "NOASSERTION",
+            **package,
+        })
+
+    def find_component(self, path):
+        for component in self.components:
+            if component.path in path.parents:
+                return component
+        return None
+
+    def _add_file(self, path, license):
+        """The ID of a file in the SBOM"""
+        if path in self.files:
+            return self.files[path]["SPDXID"]
+        component = self.find_component(path)
+        if not component:
+            raise SbomError(
+                f"{path} is in the program, but it does not belong to any component of licenses.conf")
+
+        data = path.read_bytes()
+        name = (pathlib.PurePosixPath(component.prefix) /
+                path.relative_to(component.path)).as_posix()
+        found = [license] if license else find_in_file(data)
+        copyrights = re.findall(r"(?:SPDX-FileCopyrightText:|Copyright (?=\(c\)|©|\d)).*?(?=\s*(?:\*/)?\s*$)",
+                                data.decode("utf-8", "replace"), re.IGNORECASE | re.MULTILINE)
+        identifier = hashlib.sha256(name.encode()).hexdigest()[:16]
+        file = {
+            "SPDXID": f"SPDXRef-File-{identifier}",
+            "fileName": f"./{name}",
+            "checksums": [
+                {"algorithm": algorithm.upper(),
+                 "checksumValue": hashlib.new(algorithm, data).hexdigest()}
+                for algorithm in ("sha1", "sha256")
+            ],
+            "licenseConcluded": join(found) if found else self.licenses.of_file(name) or "NOASSERTION",
+            "licenseInfoInFiles": sorted({part for expression in found for part in split(expression)}) or ["NONE"],
+            "copyrightText": "\n".join(dict.fromkeys(copyrights)) or "NOASSERTION",
+        }
+        self.files[path] = file
+        package = self._add_package("Component", component.name, {
+            "primaryPackagePurpose": "SOURCE", **component.package, "filesAnalyzed": True, "hasFiles": []})
+        package["hasFiles"].append(file["SPDXID"])
+        return file["SPDXID"]
+
+    def _add_library(self, path, kind, program):
+        """A part of the compiler or of the distribution"""
+        rule = self.licenses.find_library(pathlib.Path(path).name)
+        if not rule:
+            raise SbomError(
+                f"{program} uses the library {path}, which is not in licenses.conf")
+        if rule["license"].startswith("LicenseRef-"):
+            self.extracted[rule["license"]] = rule["reason"]
+        package = {
+            "supplier": "NOASSERTION",
+            "licenseConcluded": rule["license"],
+            "licenseDeclared": rule["license"],
+            "primaryPackagePurpose": "LIBRARY",
+            "comment": rule["reason"],
+        }
+        if kind == "STATIC_LINK":
+            # This usually has the version
+            package["sourceInfo"] = f"From {path.parent}"
+        return self._add_package("Library", rule["name"], package)
+
+    def add_program(self, program, files, static_libraries, shared_libraries=()):
+        """The files are a dictionary, with the license of each one if it is already known"""
+        self.unique.update(program.read_bytes())
+        package = self._add_package("Program", program.name, {
+            "versionInfo": self.version,
+            "supplier": "Organization: Project Ocre",
+            "licenseDeclared": "NOASSERTION",
+            "primaryPackagePurpose": "APPLICATION",
+        })
+        identifiers = {self._add_file(path, license)
+                       for path, license in sorted(files.items())}
+        for identifier in sorted(identifiers):
+            self.add_relationship(
+                package["SPDXID"], "GENERATED_FROM", identifier)
+        for component in list(self.packages.values()):
+            if not identifiers.isdisjoint(component.get("hasFiles", ())):
+                self.add_relationship(
+                    package["SPDXID"], "STATIC_LINK", component["SPDXID"])
+        licenses = [file["licenseConcluded"]
+                    for file in self.files.values() if file["SPDXID"] in identifiers]
+        for kind, paths in (("STATIC_LINK", static_libraries), ("DYNAMIC_LINK", shared_libraries)):
+            libraries = {library["SPDXID"]: library for library in (
+                self._add_library(path, kind, program) for path in paths)}
+            for identifier, library in libraries.items():
+                self.add_relationship(package["SPDXID"], kind, identifier)
+                if kind == "STATIC_LINK":
+                    licenses.append(library["licenseConcluded"])
+        # Everything that is in it
+        package["licenseConcluded"] = self._join_licenses(licenses)
+        return package
+
+    @staticmethod
+    def _join_licenses(licenses):
+        if "NOASSERTION" in licenses:
+            return "NOASSERTION"
+        return join({part for license in licenses
+                     for part in ([license] if re.search(r"\bOR\b|\(", license) else license.split(" AND "))})
+
+    def create(self, name, package_file=None):
+        """The document for something with all the programs"""
+        programs = [package for package in self.packages.values()
+                    if package["primaryPackagePurpose"] == "APPLICATION"]
+        main = {
+            "versionInfo": self.version,
+            "supplier": "Organization: Project Ocre",
+            "homepage": HOMEPAGE,
+            "licenseDeclared": "Apache-2.0",
+            "licenseConcluded": self._join_licenses([program["licenseConcluded"] for program in programs]),
+            "primaryPackagePurpose": "INSTALL",
+        }
+        if package_file:
+            main["packageFileName"] = package_file.name
+            main["checksums"] = [{"algorithm": "SHA256",
+                                  "checksumValue": sha256(package_file)}]
+        main = self._add_package("Package", name, main)
+        for program in programs:
+            self.add_relationship(
+                main["SPDXID"], "CONTAINS", program["SPDXID"])
+        self.add_relationship("SPDXRef-DOCUMENT", "DESCRIBES", main["SPDXID"])
+
+        files = {file["SPDXID"]: file for file in self.files.values()}
+        for package in self.packages.values():
+            if "hasFiles" not in package:
+                continue
+            contained = [files[identifier]
+                         for identifier in package["hasFiles"]]
+            checksums = sorted(file["checksums"][0]["checksumValue"]
+                               for file in contained)
+            package["packageVerificationCode"] = {
+                "packageVerificationCodeValue": hashlib.sha1("".join(checksums).encode()).hexdigest()}
+            package["licenseConcluded"] = self._join_licenses(
+                [file["licenseConcluded"] for file in contained])
+            package["licenseInfoFromFiles"] = sorted({license for file in contained
+                                                      for license in file["licenseInfoInFiles"]})
+
+        title = f"{name}-{self.version}"
+        epoch = os.environ.get("SOURCE_DATE_EPOCH")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if epoch:
+            now = datetime.datetime.fromtimestamp(int(epoch), now.tzinfo)
+        document = {
+            "spdxVersion": "SPDX-2.3",
+            "dataLicense": "CC0-1.0",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "name": title,
+            # It does not have to exist, only to be unique
+            "documentNamespace": f"{HOMEPAGE}/sbom/{title}-{self.unique.hexdigest()[:32]}",
+            "creationInfo": {
+                "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "creators": ["Organization: Project Ocre", f"Tool: ocre-runtime-sbom-{self.version}"],
+            },
+            "packages": sorted(self.packages.values(), key=lambda package: package is not main),
+            "files": sorted(files.values(), key=lambda file: file["fileName"]),
+            "relationships": self.relationships,
+        }
+        if self.extracted:
+            document["hasExtractedLicensingInfos"] = [
+                {"licenseId": license, "name": license.partition("-")[2],
+                 "extractedText": text}
+                for license, text in self.extracted.items()]
+        return document
+
+
+def write(document, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(document, indent=2, ensure_ascii=False)
+    path.write_text(text + "\n", encoding="utf-8")
+    print(f"{path}: {len(document['files'])} files")
