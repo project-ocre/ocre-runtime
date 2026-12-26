@@ -37,6 +37,11 @@ struct messages_mount {
 	bool read_only;
 	bool write_only;
 	bool tell_lost;
+
+	/* The topics that were in use when somebody started to list them */
+
+	char **names;
+	size_t count;
 };
 
 struct messages_file {
@@ -45,10 +50,22 @@ struct messages_file {
 	char *topic; /* NULL for ALL */
 };
 
+static void forget_names(struct messages_mount *mount)
+{
+	for (size_t i = 0; i < mount->count; i++) {
+		free(mount->names[i]);
+	}
+
+	free(mount->names);
+	mount->names = NULL;
+	mount->count = 0;
+}
+
 static void messages_unmount(void *mnt)
 {
 	struct messages_mount *mount = mnt;
 
+	forget_names(mount);
 	ocre_vfs_bus_deinit(&mount->bus);
 	free(mount->topic);
 	free(mount);
@@ -244,6 +261,48 @@ static int messages_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 	return find_topic(mount, path, &topic);
 }
 
+/* Keeps them in order, to find the ones that are repeated */
+
+static int add_name(void *arg, const char *name)
+{
+	struct messages_mount *mount = arg;
+	size_t first = 0;
+	size_t last = mount->count;
+
+	while (first < last) {
+		size_t middle = first + (last - first) / 2;
+		int order = strcmp(name, mount->names[middle]);
+
+		if (!order) {
+			return 0;
+		}
+
+		if (order < 0) {
+			last = middle;
+		} else {
+			first = middle + 1;
+		}
+	}
+
+	char **names = realloc(mount->names, (mount->count + 1) * sizeof(*names));
+	if (!names) {
+		return -ENOMEM;
+	}
+
+	mount->names = names;
+
+	char *copy = strdup(name);
+	if (!copy) {
+		return -ENOMEM;
+	}
+
+	memmove(names + first + 1, names + first, (mount->count - first) * sizeof(*names));
+	names[first] = copy;
+	mount->count++;
+
+	return 0;
+}
+
 static int messages_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
 {
 	struct messages_mount *mount = mnt;
@@ -256,7 +315,22 @@ static int messages_readdir(void *mnt, const char *path, unsigned int index, cha
 		return -EACCES;
 	}
 
-	return ocre_vfs_bus_readdir(&mount->bus, ocre_vfs_messages_list, index, name, size);
+	/* The list does not change until the last index */
+
+	if (!index) {
+		forget_names(mount);
+
+		int rc = ocre_vfs_messages_list(mount->bus.directory, add_name, mount);
+		if (rc) {
+			return rc;
+		}
+	}
+
+	if (index >= mount->count) {
+		return -ENOENT;
+	}
+
+	return snprintf(name, size, "%s", mount->names[index]) < (int)size ? 0 : -ENAMETOOLONG;
 }
 
 static const char *const messages_options[] = {"topic", "bus", "ro", "wo", "lost", NULL};
