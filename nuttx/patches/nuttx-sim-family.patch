@@ -1,0 +1,21 @@
+The network of the simulator: socket() failed with EINVAL for a family that is
+not enabled, such as AF_INET6. POSIX wants EAFNOSUPPORT, and the rest of NuttX
+does this. A server that first tries IPv6 could not know that it has to use IPv4.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/sim/src/sim/posix/sim_hostusrsock.c b/arch/sim/src/sim/posix/sim_hostusrsock.c
+index f4d6ee6..f8e9857 100644
+--- a/arch/sim/src/sim/posix/sim_hostusrsock.c
++++ b/arch/sim/src/sim/posix/sim_hostusrsock.c
+@@ -367,7 +367,7 @@ int host_usrsock_socket(int domain, int type, int protocol)
+         break;
+ 
+       default:
+-        return -EINVAL;
++        return -EAFNOSUPPORT;
+     }
+ 
+   switch (type & NUTTX_SOCK_TYPE_MASK)

@@ -589,11 +589,38 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 #endif
 }
 
+#ifdef CONFIG_OCRE_VFS_NET
+/* The capability "networking" is a short form of this device. Returns a new array with the same strings. */
+static const char **add_network(const char **devices)
+{
+	size_t count = 0;
+
+	while (devices && devices[count]) {
+		count++;
+	}
+
+	const char **all = malloc((count + 2) * sizeof(*all));
+	if (!all) {
+		LOG_ERR("Failed to allocate memory for the devices");
+		return NULL;
+	}
+
+	all[0] = "/net=net";
+	if (count) {
+		memcpy(all + 1, devices, count * sizeof(*all));
+	}
+	all[count + 1] = NULL;
+
+	return all;
+}
+#endif
+
 static void *instance_create(const char *container_id, const char *img_path, const char *context_workdir,
 			     const char **capabilities, const char **argv, const char **envp, const char **devices,
 			     void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	struct wamr_context *context = NULL;
+	const char **with_network = NULL; /* The devices, if there is one more */
 
 	if (!img_path) {
 		LOG_ERR("Invalid arguments");
@@ -702,8 +729,21 @@ static void *instance_create(const char *container_id, const char *img_path, con
 			LOG_ERR("The capability 'ocre:api' does not exist anymore. Use virtual files instead");
 			goto error;
 		}
-#if CONFIG_OCRE_NETWORKING
+#if CONFIG_OCRE_NETWORKING || defined(CONFIG_OCRE_VFS_NET)
 		else if (!strcmp(*cap, "networking")) {
+#ifdef CONFIG_OCRE_VFS_NET
+			if (!with_network) {
+				with_network = add_network(devices);
+				if (!with_network) {
+					goto error;
+				}
+
+				devices = with_network;
+			}
+#endif
+#if CONFIG_OCRE_NETWORKING
+			/* For the images that use the functions for sockets of the runtime engine */
+
 			static const char *addr_pool[] = {
 				"0.0.0.0/0",
 			};
@@ -715,6 +755,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 			wasm_runtime_set_wasi_ns_lookup_pool(context->module, ns_lookup_pool,
 							     sizeof(ns_lookup_pool) / sizeof(ns_lookup_pool[0]));
+#endif
 
 			LOG_INF("Network capability enabled");
 		}
@@ -729,9 +770,13 @@ static void *instance_create(const char *container_id, const char *img_path, con
 				      context->dir_map_list_len, envp, envn, context->argv, argc + 1, stdin_fd,
 				      stdout_fd, stderr_fd);
 
+	free(with_network);
+
 	return context;
 
 error:
+	free(with_network);
+
 	if (context) {
 		if (context->module) {
 			wasm_runtime_unload(context->module);

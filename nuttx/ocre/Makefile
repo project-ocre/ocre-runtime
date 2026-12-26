@@ -99,11 +99,14 @@ CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
 ifneq ($(CONFIG_OCRE_VFS_TIMER)$(CONFIG_OCRE_VFS_TIMERFD),)
 CSRCS += $(SRC)/vfs/drivers/timer.c
 endif
-CSRCS-$(CONFIG_OCRE_VFS_TCP_CLIENT) += $(SRC)/vfs/drivers/tcp_client.c
 CSRCS-$(CONFIG_OCRE_VFS_GPIO) += $(SRC)/vfs/drivers/gpio.c $(SRC)/platform/nuttx/gpio.c
 CSRCS-$(CONFIG_OCRE_VFS_BIND) += $(SRC)/vfs/drivers/bind.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c
+# All three drivers are in this file
+ifneq ($(CONFIG_OCRE_VFS_TCP_CLIENT)$(CONFIG_OCRE_VFS_TCP_SERVER)$(CONFIG_OCRE_VFS_NET),)
+CSRCS += $(SRC)/vfs/drivers/tcp.c $(SRC)/platform/nuttx/socket.c
+endif
 # Both drivers are in these files
 ifneq ($(CONFIG_OCRE_VFS_STREAM)$(CONFIG_OCRE_VFS_PIPE),)
 CSRCS += $(SRC)/vfs/drivers/stream.c $(SRC)/vfs/drivers/stream_memory.c

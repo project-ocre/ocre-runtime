@@ -13,10 +13,11 @@ target_sources(OcreVfs
     drivers/timer.c
 )
 
-if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_TCP_CLIENT)
+# All three drivers are in this file
+if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET)
     target_sources(OcreVfs
         PRIVATE
-        drivers/tcp_client.c
+        drivers/tcp.c
     )
 endif()
 

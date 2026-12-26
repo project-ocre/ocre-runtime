@@ -126,7 +126,9 @@ tick 2
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
 | [`timerfd`](drivers/timerfd.md)       | A `timerfd` of Linux, for programs that use it         | Yes   | Yes    | Yes   |
 | [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
-| [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    | Yes   |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server, or to any of them          | Yes   | Yes    | Yes   |
+| [`tcp_server`](drivers/tcp_server.md) | A server on one port. `accept()` gives a new file      | Yes   | Yes    | Yes   |
+| [`net`](drivers/net.md)               | A directory with all the servers and ports             | Yes   | Yes    | Yes   |
 | [`messages`](drivers/messages.md)     | A topic: messages from one container to others          | Yes   | Yes    | Yes   |
 | [`stream`](drivers/stream.md)         | A connection to a server in another container          | Yes   | Yes    | Yes   |
 | [`pipe`](drivers/pipe.md)             | A connection between exactly two containers            | Yes   | Yes    | Yes   |
@@ -144,7 +146,9 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | A timer, or to wait for a timer and something else together | The driver [`timer`](drivers/timer.md) |
 | `timerfd_create()`, because it was written for Linux | The driver [`timerfd`](drivers/timerfd.md) |
 | To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
-| To accept connections, UDP, or servers that it only knows later | The capability [`networking`](../WritingContainers.md#network) |
+| To accept connections on one port | The driver [`tcp_server`](drivers/tcp_server.md) |
+| Servers or ports that it only knows later | The driver [`net`](drivers/net.md), or its short form, the capability `networking` |
+| UDP | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
 | Directories or files of the host, also shared with others or read-only | A mount, [`-v`](../WritingContainers.md#files), which is a short form of the driver [`bind`](drivers/bind.md) |
 | A serial port or another device of Linux | A mount, or the driver [`bind`](drivers/bind.md#devices-of-linux) |
@@ -165,7 +169,8 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 | `CONFIG_OCRE_VFS_NULL`       | Yes                                               |
 | `CONFIG_OCRE_VFS_TIMER`, `CONFIG_OCRE_VFS_TIMERFD` | Yes                         |
 | `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
-| `CONFIG_OCRE_VFS_TCP_CLIENT` | With `CONFIG_NET_TCP`                             |
+| `CONFIG_OCRE_VFS_TCP_CLIENT`, `CONFIG_OCRE_VFS_TCP_SERVER`, `CONFIG_OCRE_VFS_NET` | With `CONFIG_NET_TCP` |
+| `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 connections and servers for each option `-D`, and 2 clients that wait for each server. Check the [limits](drivers/tcp_server.md#limits) |
 | `CONFIG_OCRE_VFS_MESSAGES`   | Yes                                               |
 | `CONFIG_OCRE_VFS_MESSAGES_SIZE`, `CONFIG_OCRE_VFS_MESSAGES_QUEUE` | 1024 bytes for a message, and 16 messages for each reader. Check the [limits](drivers/messages.md#limits) |
 | `CONFIG_OCRE_VFS_STREAM`, `CONFIG_OCRE_VFS_PIPE` | Yes                           |

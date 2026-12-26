@@ -82,7 +82,7 @@ By default, a container can compute, read the clocks, get random numbers, and us
 | Capability | What it gives | Zephyr and NuttX option |
 |------------|---------------|-------------------------|
 | `filesystem` | A private root directory that can be written | `CONFIG_OCRE_FILESYSTEM` |
-| `networking` | IPv4 sockets and names (DNS) | `CONFIG_OCRE_NETWORKING` |
+| `networking` | The [network](#network): the directory `/net`, IPv4 sockets and names (DNS) | `CONFIG_OCRE_VFS_NET`, `CONFIG_OCRE_NETWORKING` |
 | `ocre:shared_heap` | A memory area that is common to all the containers that have this capability | `CONFIG_OCRE_SHARED_HEAP` |
 
 On Linux, all of them are available.
@@ -145,9 +145,20 @@ while (fgets(line, sizeof(line), tick)) {
 
 ## Network
 
-To talk to one server, a [virtual file](vfs/drivers/tcp_client.md) is simpler, and the container does not need the `networking` capability. This section is for everything else.
+With the `networking` capability, the container has the directory `/net`. For TCP, it only needs the usual functions for files, and no library:
 
-WASI preview 1 has no function to create a socket. WAMR adds them, with a library that has the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
+| Path | What it is |
+|------|------------|
+| `/net/tcp/HOST:PORT` | `open()` connects to this server |
+| `/net/listen/PORT` | `open()` starts a server on this port, and `accept()` returns a new file for each client |
+
+The driver [`net`](vfs/drivers/net.md) has the details and an example. If the container only needs one server or one port, use the drivers [`tcp_client`](vfs/drivers/tcp_client.md) and [`tcp_server`](vfs/drivers/tcp_server.md) instead of this capability. Then it cannot do anything else in the network.
+
+On Zephyr and NuttX, `/net` needs `CONFIG_OCRE_VFS_NET`.
+
+### Functions for sockets
+
+For UDP, and for programs that already use sockets, the runtime engine has its own functions, because WASI preview 1 has no function to create a socket. They need `CONFIG_OCRE_NETWORKING` on Zephyr and NuttX, and a library that gives them the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
 
 1. Include `wasi_socket_ext.h` after `sys/socket.h`.
 2. Compile `wasi_socket_ext.c` together with your program.
@@ -163,7 +174,7 @@ With the CMake files of the Ocre SDK, link to the `socket_wasi_ext` library inst
 
 The container uses the network of the host directly: there are no private addresses and no port mapping. Two containers cannot normally listen on the same port.
 
-Only IPv4 addresses are allowed. With an IPv6 address, `bind()` and `connect()` fail with `EACCES`, even with the `networking` capability. Without the capability, they also fail with `EACCES` for IPv4.
+Only IPv4 addresses are allowed here. With an IPv6 address, `bind()` and `connect()` fail with `EACCES`, even with the `networking` capability. Without the capability, they also fail with `EACCES` for IPv4.
 
 ## Shared heap
 

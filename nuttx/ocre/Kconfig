@@ -260,8 +260,54 @@ config OCRE_VFS_TCP_CLIENT
 	default y
 	depends on NET_IPv4 && NET_TCP
 	---help---
-		A file which is a connection to a server. To use names, it needs
-		NETDB_DNSCLIENT.
+		A file which is a connection to a server, or a directory where the
+		container chooses the server. To use names, it needs NETDB_DNSCLIENT.
+
+config OCRE_VFS_TCP_SERVER
+	bool "Driver 'tcp_server'"
+	default y
+	depends on NET_IPv4 && NET_TCP
+	select NET_SOCKOPTS
+	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
+	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
+	---help---
+		A file which is a server: accept() gives a new file for each client.
+
+config OCRE_VFS_NET
+	bool "Driver 'net'"
+	default y
+	depends on NET_IPv4 && NET_TCP
+	select NET_SOCKOPTS
+	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
+	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
+	---help---
+		A directory for the whole network: connections to every server, and
+		servers on every port. The containers with the networking capability
+		get it in /net.
+
+if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
+
+config OCRE_VFS_TCP_SOCKETS
+	int "Sockets for each virtual file for the network"
+	default 5
+	range 1 1024
+	---help---
+		How many connections and servers of the same option -D can be open
+		at the same time. If there are more, open() and accept() fail with
+		EMFILE. Each one needs a connection of NET_TCP_PREALLOC_CONNS, which
+		all the containers and programs share.
+
+config OCRE_VFS_TCP_QUEUE
+	int "Clients that can wait for each server"
+	default 2
+	range 1 128
+	---help---
+		Clients that are connected before the container calls accept(). Each
+		one already needs a connection, which does not count for
+		OCRE_VFS_TCP_SOCKETS. If there are more, the system of the client
+		tries again.
+
+endif # OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
 config OCRE_VFS_BIND
 	bool "Driver 'bind'"

@@ -95,6 +95,12 @@ static const struct ocre_vfs_driver *const builtin_drivers[] = {
 #ifdef CONFIG_OCRE_VFS_TCP_CLIENT
 	&ocre_vfs_tcp_client_driver,
 #endif
+#ifdef CONFIG_OCRE_VFS_TCP_SERVER
+	&ocre_vfs_tcp_server_driver,
+#endif
+#ifdef CONFIG_OCRE_VFS_NET
+	&ocre_vfs_net_driver,
+#endif
 #ifdef CONFIG_OCRE_VFS_BIND
 	&ocre_vfs_bind_driver,
 #endif

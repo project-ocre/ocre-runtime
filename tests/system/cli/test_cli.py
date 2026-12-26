@@ -21,6 +21,7 @@ import re
 import signal
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1968,11 +1969,176 @@ class Network(TestCase):
                 self.ok("ocre rm c")
 
     @needs("has_network")
+    def test_virtual_files(self):
+        # The capability is also a short form of -D /net=net
+        address = f"{target.server}:{server.port}"
+        self.assertEqual("tcp\nlisten\n", self.ok(
+            "ocre run --rm -k networking cli.wasm ls /net"))
+        for options in ("-k networking", "-D /net=net"):
+            with self.subTest(options):
+                self.assertEqual("This is not WebAssembly\nend\n", self.ok(
+                    f"ocre run --rm {options} cli.wasm talk /net/tcp/{address} 'GET /text.wasm' out '' out end"))
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"cli.wasm connect /net/tcp/{address}"))
+        self.fails("ocre create -k networking -D /net=null cli.wasm",
+                   "Failed to create container")
+
+    @needs("has_network")
     def test_sockets_and_files(self):
         # The program checks that one is never taken for the other
         self.pull("sockets.wasm")
         self.assertEqual(("", "0\n"), self.run_and_wait(
             "-k networking -k filesystem sockets.wasm"))
+
+
+class TcpServer(TestCase):
+    """Containers that accept connections, with the drivers of the virtual files"""
+
+    def setUp(self):
+        super().setUp()
+        if not target.has_network:
+            self.skipTest("This needs a network")
+        self.port = target.choose_port()
+        self.device = f"-D /s=tcp_server,port={self.port}"
+
+    def start(self, name, commands):
+        self.ok(f"ocre run -d -n {name} {self.device} cli.wasm {commands}")
+        self.wait_until_ready(name)
+
+    def connect(self):
+        client = socket.create_connection((target.address, self.port), 10)
+        self.addCleanup(client.close)
+        return client
+
+    def receive(self, client):
+        """Until the server ends the connection"""
+        data = b""
+        while part := client.recv(4096):
+            data += part
+        return data.decode()
+
+    def test_several_clients(self):
+        # The server has both connections at the same time, and answers the last one first
+        self.start("server", "open /s out ready serve /s 2")
+        one, two = self.connect(), self.connect()
+        one.sendall(b"one\n")
+        two.sendall(b"two\n")
+        self.assertEqual("two\n", self.receive(two))
+        self.assertEqual("one\n", self.receive(one))
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+
+    def test_net(self):
+        self.device = "-D /net=net"
+        path = f"/net/listen/{self.port}"
+        self.start(
+            "server", f"open {path} out ready accept {path} x put x hello")
+        self.assertEqual("hello\n", self.receive(self.connect()))
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+
+    def test_same_port(self):
+        self.start("one", "open /s out ready accept /s x put x 1 wait")
+        two = f"{self.device} cli.wasm open /s"
+        self.assertEqual(("", "104\n"), self.run_and_wait(two))
+        client = self.connect()
+        self.assertEqual(b"1\n", client.recv(100))
+        self.assertEqual(("", "104\n"), self.run_and_wait(two))
+        # When the first one ends, the port is free at once, also with a connection that was open
+        self.ok("ocre kill one")
+        self.assertEqual("137\n", self.ok("ocre wait one"))
+        self.assertEqual(("", "0\n"), self.run_and_wait(two))
+        self.assertEqual("", self.receive(client))
+
+    def test_start_again(self):
+        self.start("c", "open /s out ready accept /s x put x 1")
+        for _ in range(3):
+            # The server ends the connection first, so the system still knows it
+            self.assertEqual("1\n", self.receive(self.connect()))
+            self.assertEqual("0\n", self.ok("ocre wait c"))
+            self.ok("ocre start c")
+            self.wait_for_log("c", "ready\n")
+
+    def test_end(self):
+        # While it waits for a client, and for data
+        for command, status in (("kill", "137\n"), ("stop", "143\n")):
+            for connected in (False, True):
+                with self.subTest(command, connected=connected):
+                    self.start("c", "open /s out ready accept /s x next x 1")
+                    client = self.connect() if connected else None
+                    first.wait(0.3)
+                    start = time.monotonic()
+                    self.ok(f"ocre {command} c")
+                    self.assertEqual(status, self.ok("ocre wait c"))
+                    self.assertLess(time.monotonic() - start, 5)
+                    if client:
+                        self.assertEqual("", self.receive(client))
+                    self.ok("ocre rm c")
+
+    def test_pause(self):
+        self.start("c", "open /s out ready serve /s 1")
+        self.ok("ocre pause c")
+        # The system accepts the connection, and keeps what arrives
+        client = self.connect()
+        client.sendall(b"hello\n")
+        client.settimeout(1)
+        with self.assertRaises(socket.timeout):
+            client.recv(100)
+        self.ok("ocre unpause c")
+        client.settimeout(10)
+        self.assertEqual("hello\n", self.receive(client))
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+
+    def test_lost_client(self):
+        # With "out ready", there are too many words for the shell of Zephyr
+        self.ok(f"ocre run -d -n c {self.device} cli.wasm "
+                "open /s accept /s x finish x accept /s y finish y")
+        first.wait(1)
+        client = self.connect()
+        client.sendall(b"lost\n")
+        self.wait_for_log("c", "lost\n")
+        # It ends without closing the connection
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                          struct.pack("ii", 1, 0))
+        client.close()
+        client = self.connect()
+        client.sendall(b"next\n")
+        client.close()
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertTrue(self.ok("ocre logs c").endswith("next\nend\n"))
+
+    def test_client_chooses(self):
+        # The container chooses the server
+        address = f"{target.server}:{server.port}"
+        self.assertEqual("This is not WebAssembly\nend\n", self.ok(
+            f"ocre run --rm -D /tcp=tcp_client cli.wasm talk /tcp/{address} 'GET /text.wasm' out '' out end"))
+        for path in ("/tcp", "/tcp/", f"/tcp/{target.server}", f"/tcp/{target.server}:", f"/tcp/x/../{address}/a",
+                     f"/tcp/{target.server}:1"):
+            with self.subTest(path):
+                self.assertEqual(("", "104\n"), self.run_and_wait(
+                    f"-D /tcp=tcp_client cli.wasm connect {path}"))
+
+    @needs("interface")
+    def test_interface(self):
+        interface = f"interface={target.interface}"
+        address = f"{target.server}:{server.port}"
+        for device, path in (("/tcp=tcp_client,", f"/tcp/{address}"), ("/net=net,", f"/net/tcp/{address}")):
+            with self.subTest(device):
+                self.assertEqual("This is not WebAssembly\nend\n", self.ok(
+                    f"ocre run --rm -D {device}{interface} cli.wasm talk {path} 'GET /text.wasm' out '' out end"))
+                self.assertEqual(("", "104\n"), self.run_and_wait(
+                    f"-D {device}interface=missing cli.wasm connect {path}"))
+        self.device += f",{interface}"
+        self.start("c", "open /s out ready serve /s 1")
+        client = self.connect()
+        client.sendall(b"hello\n")
+        self.assertEqual("hello\n", self.receive(client))
+
+    def test_no_interface(self):
+        if target.has_interfaces:
+            self.skipTest("This system can choose the interface")
+        for options in ("tcp_client", "tcp_server,port=80", "net"):
+            with self.subTest(options):
+                self.fails(f"ocre create -D /x={options},interface=eth0 cli.wasm",
+                           "Failed to create container")
 
 
 class SharedMemory(TestCase):
@@ -2257,6 +2423,7 @@ class Documentation(TestCase):
             self.skipTest("This target cannot run them")
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.port = target.choose_port()
         self.examples = examples.Examples()
         self.examples.build(directory.name)
         self.programs = {path.name: path.read_bytes()
@@ -2270,8 +2437,11 @@ class Documentation(TestCase):
 
     def prepare(self, command):
         """What is different from the computer of a reader"""
-        command = command.replace("dst=127.0.0.1", f"dst={target.server}")
-        command = command.replace("port=8000", f"port={server.port}")
+        # This server is on the computer, and the other one is in a container
+        for separator in (":", ",port="):
+            command = command.replace(f"127.0.0.1{separator}8000",
+                                      f"{target.server}{separator}{server.port}")
+        command = command.replace("8080", str(self.port))
         if target.gpio_port:
             command = command.replace(
                 "port=gpio0", f"port={target.gpio_port}")
@@ -2290,6 +2460,9 @@ class Documentation(TestCase):
         # The exit code of the last one can be the one of a program that shows an error
         for command in example.commands[:-1]:
             self.ok(self.prepare(change(command)))
+            if "ocre run -d " in command:
+                # A program for the network needs a moment until it listens
+                first.wait(1)
         output, _ = first.run(self.prepare(change(example.commands[-1])))
         self.assertEqual(example.output, output)
         # The ones that ran in the background
@@ -3639,7 +3812,9 @@ NOT_EVERYWHERE = {
     "has_workdir_option": ["ocre -w WORKDIR"],
     "has_service_commands": ["ocre boot", "ocre shutdown"],
     "has_network": ["ocre pull", "ocre image pull",
-                    "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT"],
+                    "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
+                    "-D tcp_server", "-D tcp_server,port=PORT", "-D net"],
+    "interface": ["-D tcp_client,interface=NAME", "-D tcp_server,interface=NAME", "-D net,interface=NAME"],
     "led": ["-D gpio", "-D gpio,name=NAME", "-D gpio,out"],
     "gpio_port": ["-D gpio,port=LABEL", "-D gpio,pin=N"],
     "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",

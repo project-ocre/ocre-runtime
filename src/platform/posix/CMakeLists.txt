@@ -8,6 +8,8 @@ add_library(OcrePlatform)
 target_sources(OcrePlatform
     PRIVATE
     access.c
+    bind_to_interface.c
+    keep_alive.c
     memory.c
     log.c
     file_mmap.c

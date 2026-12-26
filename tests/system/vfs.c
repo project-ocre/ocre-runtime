@@ -548,13 +548,17 @@ void test_invalid_devices(void)
 		"/dev/x=timer,every=1,every=2",
 		"/dev/x=timer,every=1,once=2",
 		"/dev/x=test,text=other",
-		"/dev/x=tcp_client",
 		"/dev/x=tcp_client,dst=localhost",
 		"/dev/x=tcp_client,port=80",
 		"/dev/x=tcp_client,dst=,port=80",
 		"/dev/x=tcp_client,dst=localhost,port=0",
 		"/dev/x=tcp_client,dst=localhost,port=65536",
 		"/dev/x=tcp_client,dst=localhost,port=http",
+		"/dev/x=tcp_client,interface=",
+		"/dev/x=tcp_server",
+		"/dev/x=tcp_server,port=0",
+		"/dev/x=tcp_server,port=80,dst=localhost",
+		"/dev/x=net,port=80",
 		"/dev/x=bind",
 		"/dev/x=bind,src=",
 		"/dev/x=bind,src=tmp",
@@ -1091,6 +1095,59 @@ void test_tcp_client(void)
 
 	stop_server(listener);
 	close(closed);
+}
+
+/* A port where nobody listens */
+
+static int find_port(void)
+{
+	int port;
+
+	close(listen_locally(-1, &port));
+
+	return port;
+}
+
+void test_network(void)
+{
+	char number[8], server_device[32], client_device[64];
+	const int port = find_port();
+
+	snprintf(number, sizeof(number), "%d", port);
+	snprintf(server_device, sizeof(server_device), "/server=tcp_server,port=%d", port);
+	snprintf(client_device, sizeof(client_device), "/client=tcp_client,dst=127.0.0.1,port=%d", port);
+
+	/* The capability is a short form of the device "/net=net" */
+
+	const char **devices = LIST(server_device, client_device, "/any=tcp_client");
+
+	run(LIST("network", number), LIST("networking"), NULL, devices);
+	run(LIST("network", number), NULL, NULL, LIST(server_device, client_device, "/any=tcp_client", "/net=net"));
+
+	const struct ocre_container_args twice = {.capabilities = LIST("networking"), .devices = LIST("/net=null")};
+
+	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+}
+
+void test_end_waiting_for_network(void)
+{
+	/* The same as for the driver stream */
+
+	static const char *const operations[] = {"accept-stream", "read-stream", "poll-stream", "poll-mixed-stream",
+#ifndef __ZEPHYR__
+						 /* Without a queue, the sockets of Zephyr do not wait here */
+						 "write-stream"
+#endif
+	};
+	char server_device[32], client_device[64];
+	const int port = find_port();
+
+	snprintf(server_device, sizeof(server_device), "/server=tcp_server,port=%d", port);
+	snprintf(client_device, sizeof(client_device), "/client=tcp_client,dst=127.0.0.1,port=%d", port);
+
+	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
+		end_waiting_with(operations[i], server_device, client_device);
+	}
 }
 
 void test_every_device(void)
@@ -2319,6 +2376,8 @@ int main(void)
 	RUN_TEST(test_pipe_between_containers);
 	RUN_TEST(test_end_waiting_for_pipe);
 	RUN_TEST(test_tcp_client);
+	RUN_TEST(test_network);
+	RUN_TEST(test_end_waiting_for_network);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_end_waiting_to_receive);
 	RUN_TEST(test_bind_file);
