@@ -821,13 +821,18 @@ void test_ocre_context_stress(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
+static void wait_until_running(struct ocre_container *container)
+{
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
+		usleep(10000);
+	}
+}
+
 static void *wait_thread(void *arg)
 {
 	struct ocre_container *container = arg;
 
-	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
-		usleep(10000);
-	}
+	wait_until_running(container);
 
 	return ocre_container_wait(container, NULL) ? NULL : container;
 }
@@ -836,17 +841,14 @@ static void *kill_thread(void *arg)
 {
 	struct ocre_container *container = arg;
 
-	/* The other thread must be waiting before the container is removed */
+	/* The other thread must be waiting before the container is removed. It also begins when the container runs,
+	 * which can take a long time.
+	 */
 
+	wait_until_running(container);
 	usleep(500000);
 
-	/* This only fails if the container is not running yet, so it was not removed */
-
-	while (ocre_container_kill(container)) {
-		usleep(10000);
-	}
-
-	return container;
+	return ocre_container_kill(container) ? NULL : container;
 }
 
 void test_ocre_context_auto_remove_while_waiting(void)
