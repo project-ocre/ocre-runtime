@@ -4,3 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: ocre
+build:
+  settings:
+    # The bindings are in zephyr/dts
+    dts_root: zephyr

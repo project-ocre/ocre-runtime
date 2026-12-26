@@ -1,0 +1,15 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: A strip of LEDs for the test. It only keeps the colors. Check led_strip.c
+
+compatible: "ocre,test-led-strip"
+
+include: [led-strip.yaml, base.yaml]
+
+properties:
+  broken:
+    type: boolean
+    description: It cannot be initialized

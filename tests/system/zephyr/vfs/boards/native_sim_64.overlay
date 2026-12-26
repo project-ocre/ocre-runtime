@@ -5,10 +5,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/dt-bindings/led/led.h>
+
 /* Names for pins of the simulated port, with other flags than the ones of the board. The last one is not a pin. */
 / {
     aliases {
         led1 = &low_led;
+        led2 = &strip_led;
+        led3 = &low_strip_led;
+        led4 = &broken_strip_led;
         sw0 = &button;
         sw1 = &uart0;
     };
@@ -17,6 +22,50 @@
         low_led: low_led {
             gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         };
+
+        strip_led: strip_led {
+            gpios = <&strip_port 0 GPIO_ACTIVE_HIGH>;
+        };
+
+        low_strip_led: low_strip_led {
+            gpios = <&strip_port 2 GPIO_ACTIVE_LOW>;
+        };
+
+        broken_strip_led: broken_strip_led {
+            gpios = <&broken_strip_port 0 GPIO_ACTIVE_HIGH>;
+        };
+    };
+
+    /* LEDs that get their color as data. The second strip cannot be initialized. */
+
+    test_strip: test-strip {
+        compatible = "ocre,test-led-strip";
+        chain-length = <3>;
+        color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
+    };
+
+    strip_port: strip-port {
+        compatible = "ocre,led-strip-gpio";
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <3>;
+        led-strip = <&test_strip>;
+        brightness = <20>;
+    };
+
+    broken_strip: broken-strip {
+        compatible = "ocre,test-led-strip";
+        chain-length = <3>;
+        color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
+        broken;
+    };
+
+    broken_strip_port: broken-strip-port {
+        compatible = "ocre,led-strip-gpio";
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <1>;
+        led-strip = <&broken_strip>;
     };
 
     keys {

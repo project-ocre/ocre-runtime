@@ -44,6 +44,9 @@
 #endif
 #include "apps/image.h"
 #include "apps/start_wasm.h"
+#ifdef CONFIG_OCRE_GPIO_LED_STRIP
+#include "led_strip.h"
+#endif
 #include "temperature.h"
 
 /* The containers are in the directory apps */
@@ -593,6 +596,12 @@ void test_invalid_devices(void)
 #ifdef CONFIG_GPIO_EMUL
 		/* The alias is for another type of device */
 		"/dev/x=gpio,name=sw1",
+#endif
+#ifdef CONFIG_OCRE_GPIO_LED_STRIP
+		/* These LEDs are only outputs, and the strip of the last one is not ready */
+		"/dev/x=gpio,name=led2",
+		"/dev/x=gpio,name=led2,edge=both",
+		"/dev/x=gpio,name=led4,out",
 #endif
 		"/dev/x=mmio",
 		"/dev/x=mmio,addr=0x20000000",
@@ -1864,6 +1873,105 @@ void test_gpio_name(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+#ifdef CONFIG_OCRE_GPIO_LED_STRIP
+
+/* LEDs that get their color as data. In boards/native_sim_64.overlay, led2 is the first one of the strip, and led3 the
+ * last one. This one is active when it is low, only to check it.
+ */
+
+#define BRIGHTNESS 20
+
+static void expect_strip(uint8_t first, uint8_t middle, uint8_t last)
+{
+	const uint8_t levels[] = {first, middle, last};
+
+	for (int i = 0; i < 3; i++) {
+		struct led_rgb color = test_led_strip_get(i);
+
+		TEST_ASSERT_EQUAL_UINT8(levels[i], color.r);
+		TEST_ASSERT_EQUAL_UINT8(levels[i], color.g);
+		TEST_ASSERT_EQUAL_UINT8(levels[i], color.b);
+	}
+}
+
+void test_gpio_led_strip(void)
+{
+	const struct ocre_container_args args = {
+		.argv = LIST("gpio_output"),
+		.devices = LIST("/dev/led=gpio,name=led2,out", "/dev/led-low=gpio,name=led3,out"),
+	};
+
+	/* The driver has turned them off at the start */
+
+	expect_strip(0, 0, 0);
+
+	/* The second container has the same LEDs. It is off again, and each container only knows what it has written.
+	 */
+
+	struct ocre_container *first = create("vfs.wasm", &args);
+	TEST_ASSERT_NOT_NULL(first);
+	expect_strip(0, 0, BRIGHTNESS);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
+	expect_success(first);
+	expect_strip(BRIGHTNESS, 0, 0);
+
+	struct ocre_container *second = create("vfs.wasm", &args);
+	TEST_ASSERT_NOT_NULL(second);
+	expect_strip(0, 0, BRIGHTNESS);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
+	expect_success(second);
+	expect_strip(BRIGHTNESS, 0, 0);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
+	expect_strip(BRIGHTNESS, 0, 0);
+
+	/* The strip does not get the color */
+
+	test_led_strip_fail(true);
+	TEST_ASSERT_NULL(create("vfs.wasm", &args));
+	test_led_strip_fail(false);
+	expect_strip(BRIGHTNESS, 0, 0);
+}
+
+/* What the driver gpio of Ocre does not use */
+void test_gpio_led_strip_port(void)
+{
+	const struct device *port = DEVICE_DT_GET(DT_NODELABEL(strip_port));
+
+	TEST_ASSERT_EQUAL_INT(0, gpio_port_clear_bits_raw(port, 0x7));
+	TEST_ASSERT_EQUAL_INT(0, gpio_pin_configure(port, 1, GPIO_OUTPUT_HIGH));
+	expect_strip(0, BRIGHTNESS, 0);
+	TEST_ASSERT_EQUAL_INT(1, gpio_pin_get_raw(port, 1));
+
+	/* Without a level, it does not change */
+
+	TEST_ASSERT_EQUAL_INT(0, gpio_pin_configure(port, 1, GPIO_OUTPUT));
+	expect_strip(0, BRIGHTNESS, 0);
+
+	TEST_ASSERT_EQUAL_INT(0, gpio_port_toggle_bits(port, 0x3));
+	expect_strip(BRIGHTNESS, 0, 0);
+	TEST_ASSERT_EQUAL_INT(0, gpio_port_set_masked_raw(port, 0x5, 0x6));
+	expect_strip(0, 0, BRIGHTNESS);
+	TEST_ASSERT_EQUAL_INT(0, gpio_port_set_bits_raw(port, 0x3));
+	expect_strip(BRIGHTNESS, BRIGHTNESS, BRIGHTNESS);
+
+	test_led_strip_fail(true);
+	TEST_ASSERT_EQUAL_INT(-EIO, gpio_pin_toggle(port, 0));
+	test_led_strip_fail(false);
+	TEST_ASSERT_EQUAL_INT(1, gpio_pin_get_raw(port, 0));
+
+	TEST_ASSERT_EQUAL_INT(-ENOTSUP, gpio_pin_configure(port, 0, GPIO_INPUT));
+	TEST_ASSERT_EQUAL_INT(-ENOTSUP, gpio_pin_configure(port, 0, GPIO_OUTPUT | GPIO_PULL_UP));
+	TEST_ASSERT_EQUAL_INT(-ENOTSUP, gpio_pin_configure(port, 0, GPIO_OUTPUT | GPIO_OPEN_DRAIN));
+	TEST_ASSERT_FALSE(device_is_ready(DEVICE_DT_GET(DT_NODELABEL(broken_strip_port))));
+
+	TEST_ASSERT_EQUAL_INT(0, gpio_port_clear_bits_raw(port, 0x7));
+	expect_strip(0, 0, 0);
+}
+
+#endif
+
 void test_gpio_more(void)
 {
 	const struct ocre_container_args args = {
@@ -2168,6 +2276,10 @@ int main(void)
 	RUN_TEST(test_gpio_output);
 	RUN_TEST(test_gpio_input);
 	RUN_TEST(test_gpio_name);
+#ifdef CONFIG_OCRE_GPIO_LED_STRIP
+	RUN_TEST(test_gpio_led_strip);
+	RUN_TEST(test_gpio_led_strip_port);
+#endif
 	RUN_TEST(test_gpio_more);
 	RUN_TEST(test_end_waiting_for_button);
 	RUN_TEST(test_documentation_button);
