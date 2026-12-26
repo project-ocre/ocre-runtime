@@ -71,6 +71,16 @@ set(WAMR_BUILD_REF_TYPES 1)
 set(WAMR_BUILD_SHARED_HEAP 1)
 set(WASM_ENABLE_LOG 1)
 
+# The threads that the containers create come from src/platform/zephyr/container_threads.c. The runtime engine has to
+# know how many there are, and it must not ask for a larger stack than they have.
+if(CONFIG_OCRE_CONTAINER_THREADS)
+    add_definitions(
+        -DBH_ZEPHYR_THREAD_POOL_MAX_THREADS=${CONFIG_OCRE_CONTAINER_THREADS}
+        -DAPP_THREAD_STACK_SIZE_DEFAULT=${CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE}
+        -DAPP_THREAD_STACK_SIZE_MIN=${CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE}
+    )
+endif()
+
 enable_language (ASM)
 
 set (WAMR_BUILD_PLATFORM "zephyr")

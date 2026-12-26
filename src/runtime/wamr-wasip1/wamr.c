@@ -22,6 +22,7 @@
 #include <ocre/platform/file.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/memory.h>
+#include <ocre/platform/threads.h>
 
 #include <wasm_export.h>
 
@@ -432,6 +433,8 @@ static int runtime_deinit(void)
 #if CONFIG_OCRE_VFS
 	ocre_wasi_vfs_deinit();
 #endif
+
+	ocre_platform_wait_container_threads();
 
 	wasm_runtime_destroy();
 

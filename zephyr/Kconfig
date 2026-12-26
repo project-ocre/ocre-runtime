@@ -213,6 +213,45 @@ config OCRE_SHARED_HEAP_BUF_SIZE
 
 endif # OCRE_SHARED_HEAP
 
+config OCRE_CONTAINER_THREADS
+    int "Number of threads that the containers can create"
+    default 4
+    range 0 64
+    help
+      For all the containers together, without the thread that each container
+      always has. One container can create 4 at most.
+
+      The runtime engine does not allocate them when a container asks for
+      one. So they are a part of the firmware, and each one needs RAM for its
+      stack also when no container uses it. With 0, the containers cannot
+      create threads, and no RAM is reserved.
+
+if OCRE_CONTAINER_THREADS > 0
+
+config OCRE_CONTAINER_THREAD_STACK_SIZE
+    int "Stack size of a thread that a container creates"
+    default 4096
+    range 4096 1048576
+    help
+      In bytes. The runtime engine does not allocate it when a container asks
+      for a thread, and keeps 1 KB of it free, to detect an overflow.
+
+      It is used like the stack of the thread of a container, whose size is
+      DYNAMIC_THREAD_STACK_SIZE: by the runtime engine, by Zephyr when the
+      thread uses files or the network, and by the functions of an AOT image.
+
+# Each of these threads that is blocked also needs an eventfd
+
+config ZVFS_EVENTFD_ADD_SIZE_OCRE_THREADS
+    int
+    default OCRE_CONTAINER_THREADS
+
+config ZVFS_OPEN_ADD_SIZE_OCRE_THREADS
+    int
+    default OCRE_CONTAINER_THREADS
+
+endif # OCRE_CONTAINER_THREADS > 0
+
 config OCRE_DOWNLOAD
     bool "Enable downloading images"
     select HTTP_CLIENT
