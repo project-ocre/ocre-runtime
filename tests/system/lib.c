@@ -360,6 +360,22 @@ void test_ocre_context_destroy_paused(void)
 	fake_teardown();
 }
 
+void test_ocre_container_set_input_detached(void)
+{
+	struct ocre_container *container = fake_setup();
+
+	/* Its input is for who attaches to it. This is only possible for the other containers, and only on NuttX. */
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(NULL, STDIN_FILENO));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, STDIN_FILENO));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, STDIN_FILENO));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, -1));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	fake_teardown();
+}
+
 static int fake_deinit_count;
 
 static int fake_deinit(void)
@@ -413,6 +429,7 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_wait_paused);
 	RUN_TEST(test_ocre_context_destroy_paused);
+	RUN_TEST(test_ocre_container_set_input_detached);
 	RUN_TEST(test_ocre_initialize_vtable_init_err_no_deinit);
 	return UNITY_END();
 }
