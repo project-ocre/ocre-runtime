@@ -37,6 +37,7 @@ endfunction()
 
 add_coverage_tests(OcreSystemTests system/posix run-systests)
 add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests)
+add_coverage_tests(OcreSystemTestsDaemonless system/posix-daemonless run-systests)
 add_coverage_tests(OcreUnitTests unit run-unittests)
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
