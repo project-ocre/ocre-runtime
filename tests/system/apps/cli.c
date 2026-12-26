@@ -19,6 +19,14 @@
  * open FILE           Open a file for reading, and keep it open for next
  * next FILE COUNT     Read this many times from a file that is open, and write what each read returns to the output
  * send FILE COUNT     Open a file, and write "line N" to it this many times
+ * connect FILE        Open a file for reading and writing, and keep it open for next and the ones below
+ * accept FILE NAME    Accept a client of a file that is open, and keep it open with this name
+ * put NAME TEXT       Write a line to a file that is open
+ * pump NAME COUNT     Write "line N" to a file that is open this many times
+ * finish NAME         Write what is left in a file that is open to the output, and "end" at its end, or "error N"
+ * close NAME          Close a file that is open
+ * serve FILE COUNT    Accept this many clients of a file that is open. Then, beginning with the last one, send back
+ * what each one sends first await FILE          Open a file, write "ready" to the output, and read once from the file
  * tick                Write "tick N" every 200 ms, forever
  * wait                Wait forever
  * busy                Use the processor forever
@@ -78,6 +86,7 @@ int32_t path_open(int32_t fd, uint32_t dirflags, const char *path, uint32_t path
 		  uint64_t inheriting, uint32_t fdflags, int32_t *opened);
 IMPORT(fd_readdir)
 int32_t fd_readdir(int32_t fd, void *buf, uint32_t buf_len, uint64_t cookie, uint32_t *used);
+IMPORT(sock_accept) int32_t sock_accept(int32_t fd, uint32_t flags, int32_t *client);
 IMPORT(poll_oneoff)
 int32_t poll_oneoff(const struct subscription *in, struct event *out, uint32_t count, uint32_t *events);
 IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
@@ -295,9 +304,18 @@ static struct {
 } kept[8];
 static uint32_t kept_count;
 
-static void read_next(const char *path, int32_t count)
+static void keep(const char *path, int32_t fd)
 {
-	static char message[2048];
+	if (kept_count == sizeof(kept) / sizeof(kept[0])) {
+		proc_exit(106);
+	}
+
+	kept[kept_count].path = path;
+	kept[kept_count++].fd = fd;
+}
+
+static uint32_t find_kept(const char *path)
+{
 	uint32_t i = 0;
 
 	while (i < kept_count && !equal(kept[i].path, path)) {
@@ -307,6 +325,100 @@ static void read_next(const char *path, int32_t count)
 	if (i == kept_count) {
 		proc_exit(106);
 	}
+
+	return i;
+}
+
+static void accept_client(const char *path, const char *name)
+{
+	int32_t client;
+
+	if (sock_accept(kept[find_kept(path)].fd, 0, &client)) {
+		proc_exit(108);
+	}
+
+	keep(name, client);
+}
+
+/* After an error, there can still be an end. The numbers of the errors are the ones of WASI. */
+
+static void finish(const char *name)
+{
+	static char message[2048];
+	const int32_t fd = kept[find_kept(name)].fd;
+	char text[] = "error 00";
+
+	for (int errors = 0; errors < 3;) {
+		uint32_t n = 0;
+		const struct buffer buffer = {message, sizeof(message)};
+		const int32_t error = fd_read(fd, &buffer, 1, &n);
+
+		if (error) {
+			text[6] = (char)('0' + error / 10 % 10);
+			text[7] = (char)('0' + error % 10);
+			write_line(1, text);
+			errors++;
+		} else if (n) {
+			write_all(1, message, n);
+		} else {
+			write_line(1, "end");
+			return;
+		}
+	}
+}
+
+static void serve(const char *path, int32_t count)
+{
+	static char message[2048];
+	int32_t clients[8];
+
+	for (int32_t i = 0; i < count && i < 8; i++) {
+		if (sock_accept(kept[find_kept(path)].fd, 0, &clients[i])) {
+			proc_exit(108);
+		}
+	}
+
+	while (count-- > 0) {
+		uint32_t n = 0;
+		const struct buffer buffer = {message, sizeof(message)};
+
+		if (fd_read(clients[count], &buffer, 1, &n)) {
+			proc_exit(107);
+		}
+
+		write_all(clients[count], message, n);
+		fd_close(clients[count]);
+	}
+}
+
+static void await(const char *path)
+{
+	static char message[2048];
+	const struct buffer buffer = {message, sizeof(message)};
+	const int32_t fd = open_file(path, 0, RIGHT_READ);
+	uint32_t n = 0;
+
+	write_line(1, "ready");
+
+	if (fd_read(fd, &buffer, 1, &n)) {
+		proc_exit(107);
+	}
+
+	fd_close(fd);
+}
+
+static void close_kept(const char *name)
+{
+	const uint32_t i = find_kept(name);
+
+	fd_close(kept[i].fd);
+	kept[i] = kept[--kept_count];
+}
+
+static void read_next(const char *path, int32_t count)
+{
+	static char message[2048];
+	const uint32_t i = find_kept(path);
 
 	for (; count > 0; count--) {
 		uint32_t n = 0;
@@ -411,9 +523,32 @@ void _start(void)
 			list(fd);
 			fd_close(fd);
 			i++;
-		} else if (equal(strings[i], "open") && kept_count < sizeof(kept) / sizeof(kept[0])) {
-			kept[kept_count].path = next;
-			kept[kept_count++].fd = open_file(next, 0, RIGHT_READ);
+		} else if (equal(strings[i], "open")) {
+			keep(next, open_file(next, 0, RIGHT_READ));
+			i++;
+		} else if (equal(strings[i], "connect")) {
+			keep(next, open_file(next, 0, RIGHT_READ | RIGHT_WRITE));
+			i++;
+		} else if (equal(strings[i], "accept") && i + 2 < count) {
+			accept_client(next, strings[i + 2]);
+			i += 2;
+		} else if (equal(strings[i], "put") && i + 2 < count) {
+			write_line(kept[find_kept(next)].fd, strings[i + 2]);
+			i += 2;
+		} else if (equal(strings[i], "pump") && i + 2 < count) {
+			repeat(kept[find_kept(next)].fd, number(strings[i + 2]));
+			i += 2;
+		} else if (equal(strings[i], "finish")) {
+			finish(next);
+			i++;
+		} else if (equal(strings[i], "serve") && i + 2 < count) {
+			serve(next, number(strings[i + 2]));
+			i += 2;
+		} else if (equal(strings[i], "await")) {
+			await(next);
+			i++;
+		} else if (equal(strings[i], "close")) {
+			close_kept(next);
 			i++;
 		} else if (equal(strings[i], "next") && i + 2 < count) {
 			read_next(next, number(strings[i + 2]));

@@ -51,7 +51,7 @@ The same topic or bus can be mounted many times, also in one container. It is th
 
 **Each open file has its own queue of 16 messages. If it is full, the oldest one is lost.** So a container that is slow, or paused, only loses its own messages. The others, and who sends, do not notice it.
 
-If a message must never be lost, a topic is not the right thing.
+If a message must never be lost, a topic is not the right thing. Use the driver [`stream`](stream.md): there, who writes waits for who reads.
 
 ### Lost messages
 
