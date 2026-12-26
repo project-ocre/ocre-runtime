@@ -21,7 +21,6 @@ target_link_libraries(OcreRuntimeWamr
     PRIVATE
     OcreRuntime
     OcrePlatform
-    OcreRuntimeAPI
     vmlib
 )
 
@@ -47,5 +46,3 @@ if(TARGET OcreVfs)
         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:vmlib,INCLUDE_DIRECTORIES>;${CMAKE_CURRENT_LIST_DIR}/../../../wasm-micro-runtime/core/iwasm/libraries/libc-wasi"
     )
 endif()
-
-add_subdirectory(ocre_api)

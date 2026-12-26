@@ -13,15 +13,8 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
-/* A container that only exits when it is killed. Without ocre:api, there is only one that takes longer than the tests.
- */
-#ifdef OCRE_TEST_NO_OCRE_API
-#define LONG_RUNNING_IMAGE  "sleep5_return0.wasm"
-#define OCRE_API_CAPABILITY NULL
-#else
-#define LONG_RUNNING_IMAGE  "blinky.wasm"
-#define OCRE_API_CAPABILITY "ocre:api"
-#endif
+#include "apps/image.h"
+#include "apps/sleep_wasm.h"
 
 struct ocre_context *context;
 
@@ -32,6 +25,10 @@ void setUp(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 	context = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(context);
+
+	/* A container that only exits when it is killed */
+
+	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
 }
 
 void tearDown(void)
@@ -79,11 +76,9 @@ void test_ocre_context_keep_containers(void)
 	static const char *const ids[] = {"always", "unless-stopped", "no"};
 
 	for (int i = 0; i < 3; i++) {
-		/* Only one container at a time can use the timer of blinky.wasm */
-
 		const struct ocre_container_args args = {.restart = ids[i]};
-		struct ocre_container *container = ocre_context_create_container(
-			context, "sleep5_return0.wasm", NULL, ids[i], true, false, &args, -1, -1, -1);
+		struct ocre_container *container = ocre_context_create_container(context, "sleep.wasm", NULL, ids[i],
+										 true, false, &args, -1, -1, -1);
 
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -308,7 +303,6 @@ void test_ocre_context_create_start_container_filesystem(void)
 		.capabilities =
 			(const char *[]){
 				"filesystem",
-				OCRE_API_CAPABILITY,
 				NULL,
 			},
 	};
@@ -401,68 +395,50 @@ void test_ocre_context_create_wait_remove(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
-void test_ocre_context_create_no_ocre_api(void)
+void test_ocre_context_create_ocre_api(void)
 {
-	/* Create a valid container but it won't work as we don't have ocre:api */
+	/* It does not exist anymore */
+
+	const struct ocre_container_args args = {.capabilities = (const char *[]){"filesystem", "ocre:api", NULL}};
+
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "id", true, false,
+						       &args, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+
+	/* Nothing is left, so the same name can be used again */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, NULL,
+		ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "id", true, false, NULL,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
 
-	/* Check container status */
-
-	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(container));
-
-	/* Start the container */
-
+void test_ocre_context_kill_stopped(void)
+{
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return1.wasm", "wamr/wasip1", NULL, true, false, NULL,
+					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
-	/* Wait for the container to finish */
+	/* It ends by itself, so it cannot be killed anymore */
 
-	int status;
+	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-
-	/* Check container status */
-	// TODO: Maybe this should be error?
-
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
-
-#ifdef OCRE_TEST_OCRE_API_NOT_BUILT
-	/* Check return status. The functions do not exist, so it is aborted when it calls the first one. */
-
-	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
-	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
-#else
-	/* Check return status. It ends by itself, because its main() returns -1. */
-
-	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
-	TEST_ASSERT_EQUAL_INT(255, OCRE_WEXITSTATUS(status));
-#endif
-
-	/* Cannot kill stopped container */
-
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill(container));
-
-	/* Remove the container */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
 void test_ocre_context_create_kill_wait_remove(void)
 {
-	const struct ocre_container_args args = {
-		.capabilities =
-			(const char *[]){
-				OCRE_API_CAPABILITY,
-				NULL,
-			},
-	};
-
-	/* Create a valid container and have ocre:api*/
+	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", NULL, true, false, &args,
+		ocre_context_create_container(context, "sleep.wasm", "wamr/wasip1", NULL, true, false, NULL,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -726,16 +702,8 @@ void test_ocre_context_auto_remove_not_started(void)
 
 void test_ocre_context_auto_remove_detached(void)
 {
-	const struct ocre_container_args args = {
-		.capabilities =
-			(const char *[]){
-				OCRE_API_CAPABILITY,
-				NULL,
-			},
-	};
-
 	struct ocre_container *container =
-		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", "auto", true, true, &args,
+		ocre_context_create_container(context, "sleep.wasm", "wamr/wasip1", "auto", true, true, NULL,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 
 	TEST_ASSERT_NOT_NULL(container);
@@ -910,16 +878,8 @@ void test_ocre_context_auto_remove_while_waiting(void)
 	void *killed;
 	pthread_t waiter;
 	pthread_t killer;
-	const struct ocre_container_args args = {
-		.capabilities =
-			(const char *[]){
-				OCRE_API_CAPABILITY,
-				NULL,
-			},
-	};
-
 	struct ocre_container *container =
-		ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", "auto", false, true, &args,
+		ocre_context_create_container(context, "sleep.wasm", "wamr/wasip1", "auto", false, true, NULL,
 					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiter, NULL, wait_thread, container));
@@ -955,7 +915,8 @@ int main(void)
 	RUN_TEST(test_ocre_context_create_container_with_id_twice);
 	RUN_TEST(test_ocre_context_create_container_and_forget);
 	RUN_TEST(test_ocre_context_create_wait_remove);
-	RUN_TEST(test_ocre_context_create_no_ocre_api);
+	RUN_TEST(test_ocre_context_create_ocre_api);
+	RUN_TEST(test_ocre_context_kill_stopped);
 	RUN_TEST(test_ocre_context_create_kill_wait_remove);
 	RUN_TEST(test_ocre_context_create_start_container_filesystem);
 	RUN_TEST(test_ocre_context_get_container_count);

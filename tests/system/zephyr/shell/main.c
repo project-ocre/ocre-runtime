@@ -18,6 +18,9 @@
 
 #include <ocre/ocre.h>
 
+#include "../../apps/cli_wasm.h"
+#include "../../apps/image.h"
+
 #define TIMEOUT_MS 20000
 
 struct ocre_context *ocre_global_context;
@@ -336,12 +339,13 @@ static void test_follow_logs(void)
 {
 	start_users();
 
-	type(&alice, "ocre run -d -n id -k ocre:api blinky.wasm\r");
+	write_image(ocre_global_context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+	type(&alice, "ocre run -d -n id cli.wasm tick\r");
 	expect(&alice, "\nid\r\n");
 	expect(&alice, "alice:~$ ");
 	type(&bob, "ocre logs -f id\r");
-	expect(&bob, "(count: 1,");
-	expect(&bob, "(count: 3,");
+	expect(&bob, "tick 001");
+	expect(&bob, "tick 003");
 	type(&bob, "\003");
 	expect(&bob, "bob:~$ ");
 	type(&bob, "ocre ps id\r");
@@ -349,14 +353,14 @@ static void test_follow_logs(void)
 
 	/* The container never writes to a shell that is not attached */
 
-	TEST_ASSERT_NULL(strstr(alice.screen, "count"));
+	TEST_ASSERT_NULL(strstr(alice.screen, "tick 0"));
 
 	/* It has no input, so this only shows the output */
 
 	type(&alice, "ocre attach id\r");
 	expect(&alice, "Attached");
 	type(&alice, "nothing\r");
-	expect(&alice, "(count: ");
+	expect(&alice, "tick 0");
 	TEST_ASSERT_NULL(strstr(alice.screen, "nothing"));
 	type(&bob, "ocre kill id\r");
 	expect(&alice, "alice:~$ ");

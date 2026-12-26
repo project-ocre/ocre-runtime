@@ -41,10 +41,10 @@ add_coverage_tests(OcreUnitTests unit run-unittests)
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
 
-# Third-party code is not interesting, and the Ocre API has no tests of its own
+# Third-party code is not interesting
 list(APPEND OCRE_COVERAGE_ARGS
     -instr-profile=default.profdata
-    -ignore-filename-regex=/\(zcbor|uthash|ocre_api\)/
+    -ignore-filename-regex=/\(zcbor|uthash\)/
     @objects.txt
     --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
 )

@@ -55,8 +55,6 @@ By default, containers can only compute and write to the console. Everything els
 
 `CONFIG_OCRE_SHELL` does not add the command to the Zephyr shell. Copy `shell.c` from the [firmware](samples/firmware.md) sample for this.
 
-`CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_CONTAINER_MESSAGING` and `CONFIG_OCRE_SENSORS` belong to the `ocre:api` capability, which is deprecated. If no container uses it, `CONFIG_OCRE_API=n` removes it from the build.
-
 ### Networking
 
 `CONFIG_OCRE_NETWORKING` needs `CONFIG_NETWORKING`, and at least one of `CONFIG_NET_IPV4` and `CONFIG_NET_IPV6`:

@@ -50,7 +50,7 @@ if [ "$SUITE" = cli ]; then
 else
     HTTPS=
     CONFIG=suite
-    IMAGES="blinky return0 return1 sleep5_return0 print_args cat hello-world filesystem"
+    IMAGES="return0 return1 sleep5_return0 print_args cat hello-world filesystem"
 
     OCRE_TEST_SOURCE="$SUITE.c"
     [ ! -f "$HERE/$SUITE.c" ] || OCRE_TEST_SOURCE="nuttx/$SUITE.c"

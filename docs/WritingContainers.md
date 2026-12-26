@@ -84,11 +84,12 @@ By default, a container can compute, read the clocks, get random numbers, and us
 | `filesystem` | A private root directory that can be written | `CONFIG_OCRE_FILESYSTEM` |
 | `networking` | IPv4 sockets and names (DNS) | `CONFIG_OCRE_NETWORKING` |
 | `ocre:shared_heap` | A memory area that is common to all the containers that have this capability | `CONFIG_OCRE_SHARED_HEAP` |
-| `ocre:api` | Deprecated: do not use it in new containers | Zephyr only: `CONFIG_OCRE_API` |
 
-On Linux, all of them are available in the Ocre Library. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs run each container in its own process. So they refuse `ocre:api`.
+On Linux, all of them are available.
 
-**A capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
+The capability `ocre:api` does not exist anymore, and a container that asks for it is not created. [Use virtual files instead](vfs/FromOcreApi.md).
+
+**Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
 
 ## Files
 

@@ -210,10 +210,10 @@ static void test_create_defaults(void)
 static void test_create_all_options(void)
 {
 	ASSERT_ACCEPTED(
-		"container create -d -n my-id -r some/runtime -v /a:/b -v vol_1.x:/e/f -k networking -k ocre:api "
+		"container create -d -n my-id -r some/runtime -v /a:/b -v vol_1.x:/e/f -k networking -k my:capability "
 		"-e A=1 -e B= -D /dev/null=null -D /a\\=b=driver,option=5 --rm image.wasm one two",
 		"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
-		"envp=[A=1|B=] capabilities=[networking|ocre:api] mounts=[/a:/b|vol_1.x:/e/f] "
+		"envp=[A=1|B=] capabilities=[networking|my:capability] mounts=[/a:/b|vol_1.x:/e/f] "
 		"devices=[/dev/null=null|/a\\=b=driver,option=5]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
@@ -297,6 +297,9 @@ static void test_create_invalid_options(void)
 		"-D dev/null=null image",
 		"-D =null image",
 		"-D /a\\=null image",
+		/* A capability that does not exist anymore */
+		"-k ocre:api image",
+		"-d -k networking -k ocre:api image",
 	};
 
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
@@ -308,6 +311,15 @@ static void test_create_invalid_options(void)
 		snprintf(command, sizeof(command), "run %s", options[i]);
 		ASSERT_REFUSED(command);
 	}
+}
+
+static void test_create_ocre_api(void)
+{
+	ASSERT_REFUSED("create -k ocre:api image");
+
+	/* It tells what to use instead */
+
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "virtual files instead, with the option '-D'"));
 }
 
 static void test_create_failure(void)
@@ -990,6 +1002,7 @@ int main(void)
 	RUN_TEST(test_create_arguments_of_the_container);
 	RUN_TEST(test_create_many_values);
 	RUN_TEST(test_create_invalid_options);
+	RUN_TEST(test_create_ocre_api);
 	RUN_TEST(test_create_failure);
 	RUN_TEST(test_run);
 	RUN_TEST(test_run_failure);

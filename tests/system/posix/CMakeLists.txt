@@ -14,7 +14,6 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "print_args.wasm"
     "cat.wasm"
     "hello-world.wasm"
-    "blinky.wasm"
     "filesystem.wasm"
 )
 

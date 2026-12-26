@@ -83,7 +83,7 @@ struct ocre_container_args {
 	 * const char *capabilities[] = {
 	 *     "filesystem",
 	 *     "networking",
-	 *     "ocre:api",
+	 *     "ocre:shared_heap",
 	 *     NULL
 	 * };
 	 * @endcode

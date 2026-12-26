@@ -1751,15 +1751,6 @@ void test_leftovers_are_removed(void)
 		ocre_context_create_container(context, "return0.wasm", NULL, "new", false, false, NULL, -1, -1, -1));
 }
 
-void test_ocre_api_is_refused(void)
-{
-	const struct ocre_container_args args = {.capabilities = (const char *[]){"ocre:api", NULL}};
-
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "blinky.wasm", NULL, NULL, true, false, &args, -1, -1, -1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-}
-
 void test_socket_permissions(void)
 {
 	struct stat st;
@@ -2144,7 +2135,6 @@ int main(void)
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);
 	RUN_TEST(test_leftovers_are_removed);
-	RUN_TEST(test_ocre_api_is_refused);
 	RUN_TEST(test_socket_permissions);
 	RUN_TEST(test_socket_of_a_group);
 	RUN_TEST(test_terminate_while_running);

@@ -15,7 +15,7 @@ def main():
     serial_conn, pex = testlib.setup('/dev/ttyACM0')
 
     print("Creating container on board off of hello-world.wasm")
-    pex.write(b'ocre create -n hello-world -k ocre:api hello-world.wasm\n')
+    pex.write(b'ocre create -n hello-world hello-world.wasm\n')
     expect_index = pex.expect(["ocre:~$", pexpect.TIMEOUT], 30)
     runtime_output = bytes(pex.before).decode(errors='ignore')
 

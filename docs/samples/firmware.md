@@ -21,7 +21,7 @@ You should have done at least the `west init` and `west update` commands to proc
 Build the firmware image with:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
 ```
 
 `OCRE_SDK_PRELOADED_IMAGES` is the list of images from ocre-sdk to preload. Without it, there are none. Check [Customization](#customization) for more options.
@@ -95,14 +95,8 @@ It should display the local images:
 
 ```
 SHA-256									                                          SIZE	NAME
-d9d2984172d74b157cbcd27ff53ce5b5e07c1b8f9aa06facd16a59f66ddd0afb	22772	blinky.wasm
-fdeffaf2240bd6b3541fccbb5974c72f03cbf4bdd0970ea7e0a5647f08b7b50a	58601	filesystem-full.wasm
-a8042be335fd733ecf4c48b76e6c00a43b274ad9b0d9a6d3c662c5f0c36d4a40	41545	filesystem.wasm
-4a42158ff5b0a4d0a65d9cf8a3d2bb411d846434a236ca84b483e05b2f1dff99	5026	hello-world.wasm
-c7b29c38bd91f67e69771fbe83db4ae84d515a6038a77ee6823ae377c55eac3c	23111	publisher.wasm
-5f94ea4678c4c1ab42a3302e190ffe61c58b8db4fcf4919e1c5a576a1b8dcd3b	22944	subscriber.wasm
-496ab513d6b1b586f846834fd8d17e0360c053bc614f2c2418ef84a87fbcd384	98082	webserver-complex.wasm
-0a8cd55cb93c995d71500381c11bab1f2536c66282b8cab324b42c35817fba57	81647	webserver.wasm
+84bf32fd1ecb00878fc8e5d591bd4dddef404090f9d53ec987cb549d73b0a0c2	10071	cat.wasm
+8632daf513a69b88809b6cec501cc80f56c473719799c03d66998ff1572e8f0f	17032	hello-world.wasm
 ```
 
 If there are no images, before you proceed, you can use `ocre pull` to populate the images.
@@ -114,22 +108,16 @@ Start a container with the the `hello-world.wasm` image:
 ocre run hello-world.wasm
 ```
 
-Start a background container named `my_blinky` with the `blinky.wasm` image:
+Start a background container named `my_cat` with the `cat.wasm` image, which writes what it reads. With `-i`, it can get an input:
 
 ```
-ocre run -n my_blinky -d -k ocre:api blinky.wasm
+ocre run -n my_cat -d -i cat.wasm
 ```
 
-It only writes to its log. Show what it has written:
+Connect to it, and type something:
 
 ```
-ocre logs my_blinky
-```
-
-Connect to it, to see what it writes from now on:
-
-```
-ocre attach my_blinky
+ocre attach my_cat
 ```
 
 While you are connected:
@@ -139,7 +127,13 @@ While you are connected:
 | Ctrl-X, then D | Leave, and the container keeps running |
 | Ctrl-C | Kill the container |
 
-Ctrl-C also stops `ocre logs -f`, but there the container keeps running.
+Show what it has written:
+
+```
+ocre logs my_cat
+```
+
+To also see what it writes from now on, use `ocre logs -f`. There, Ctrl-C only stops the command, and the container keeps running.
 
 Show container statuses:
 
@@ -147,16 +141,16 @@ Show container statuses:
 ocre ps
 ```
 
-Kill the `my_blinky` container:
+Kill the `my_cat` container:
 
 ```
-ocre kill my_blinky
+ocre kill my_cat
 ```
 
-Remove the `my_blinky` container:
+Remove the `my_cat` container:
 
 ```
-ocre rm my_blinky
+ocre rm my_cat
 ```
 
 Please, refer to [Ocre CLI](../OcreCli.md) documentation and help messages for details

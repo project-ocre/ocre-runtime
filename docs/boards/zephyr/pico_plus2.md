@@ -36,7 +36,7 @@ The firmware of the Wi-Fi chip is binary code of Infineon, with [its own license
 Build the [firmware](../../samples/firmware.md) sample, with the images that you need:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
 ```
 
 `CONFIG_OCRE_MERGE_HEX` puts the images in `build/zephyr/merged.hex`, together with the firmware. The samples do not enable it for this board. You can also start without images, and download them with Wi-Fi.

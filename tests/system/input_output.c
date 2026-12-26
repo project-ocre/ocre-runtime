@@ -17,13 +17,6 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
-/* The thread sanitizer does not support the threads that the system creates for the timers of the Ocre API */
-#ifdef __has_feature
-#if __has_feature(thread_sanitizer)
-#define OCRE_TEST_THREAD_SANITIZER 1
-#endif
-#endif
-
 #include "apps/environ_wasm.h"
 #include "apps/image.h"
 
@@ -312,49 +305,6 @@ void test_ocre_container_kill_writing(void)
 	close(stdout_pair[1]);
 }
 
-#ifndef OCRE_TEST_NO_OCRE_API
-/* setUp() and tearDown() initialize and deinitialize Ocre for each test. This one must not be the first, so that we
- * also check that the timers still work after Ocre is initialized again. */
-void test_ocre_container_timer_events(void)
-{
-	const struct ocre_container_args args = {.capabilities = (const char *[]){"ocre:api", NULL}};
-
-	int stdout_pair[2];
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
-
-	struct ocre_container *container =
-		ocre_context_create_container(context, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
-					      STDIN_FILENO, stdout_pair[1], STDERR_FILENO);
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-
-	/* It prints a line which starts with "blink " each second, from the timer callback */
-
-	char line[128];
-	size_t len = 0;
-	bool blinked = false;
-	struct pollfd pfd = {.fd = stdout_pair[0], .events = POLLIN};
-
-	while (!blinked && poll(&pfd, 1, 5000) == 1 && read(stdout_pair[0], &line[len], 1) == 1) {
-		if (line[len] == '\n') {
-			blinked = !strncmp(line, "blink ", strlen("blink "));
-			len = 0;
-		} else if (len < sizeof(line) - 1) {
-			len++;
-		}
-	}
-
-	ocre_container_kill(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
-
-	close(stdout_pair[0]);
-	close(stdout_pair[1]);
-
-	TEST_ASSERT_TRUE(blinked);
-}
-#endif
-
 void test_ocre_container_environment(void)
 {
 	static const char expected[] = "A=1\0EMPTY=\0WITH_SPACE=a = b";
@@ -629,11 +579,6 @@ int main(void)
 	RUN_TEST(test_ocre_container_input_stdin_output_stderr);
 	RUN_TEST(test_ocre_container_kill_reading);
 	RUN_TEST(test_ocre_container_kill_writing);
-#ifndef OCRE_TEST_NO_OCRE_API
-#ifndef OCRE_TEST_THREAD_SANITIZER
-	RUN_TEST(test_ocre_container_timer_events);
-#endif
-#endif
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM

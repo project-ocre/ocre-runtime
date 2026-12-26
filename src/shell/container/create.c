@@ -186,6 +186,15 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			case 'k': {
+				/* The runtime engine checks this too, but cannot tell the user why */
+
+				if (!strcmp(optarg, "ocre:api")) {
+					ocre_shell_message(session,
+							   "The capability 'ocre:api' does not exist anymore. Use "
+							   "virtual files instead, with the option '-D'\n");
+					goto cleanup;
+				}
+
 				const char **new_capabilities =
 					realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
 				if (!new_capabilities) {

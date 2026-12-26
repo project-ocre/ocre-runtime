@@ -43,7 +43,6 @@ ocre_add_license("cloudabi-utils"
 ocre_add_license("zcbor" ${OCRE_SOURCE_DIR}/src/ipc/zcbor/LICENSE)
 ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
 ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/ocre/sha256/LICENSE)
-ocre_add_license("strlcat" ${OCRE_SOURCE_DIR}/src/runtime/wamr-wasip1/ocre_api/utils/LICENSE)
 
 # The build of the runtime engine downloads this one, but not for all the processors
 include(FetchContent)

@@ -70,6 +70,11 @@ INVALID_IMAGES = {
              + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\4\1\2\0\x0b",
 }
 
+# An image for ocre:api, which does not exist anymore:
+# (module (import "env" "ocre_sleep" (func)) (memory (export "memory") 1) (func (export "_start") (call 0)))
+OCRE_API = (HEADER + b"\1\4\1\x60\0\0" + b"\2\x12\1\3env\x0aocre_sleep\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
+            + b"\7\x13\2\6memory\2\0\6_start\0\1" + b"\x0a\6\1\4\0\x10\0\x0b")
+
 # (module (memory (export "memory") 1) (func (export "_start") (loop br 0)))
 LOOP = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
         + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\x09\1\7\0\3\x40\x0c\0\x0b\x0b")
@@ -196,6 +201,7 @@ def setUpModule():
         **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap", "sockets")},
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
+        "old.wasm": OCRE_API,
         "data.wasm": bytes(range(256)) * 400,
         # The name that the examples of the documentation use
         "hello-world.wasm": read_app("cli"),
@@ -1056,6 +1062,32 @@ class Containers(TestCase):
     def test_several_capabilities(self):
         self.assertEqual("hello\n", self.ok(
             "ocre run --rm -k filesystem -k networking cli.wasm out hello"))
+
+    def test_ocre_api(self):
+        # It does not exist anymore, so tell the user what to use instead. The messages are the ones of
+        # docs/vfs/FromOcreApi.md.
+        for command in ("create -n c -k ocre:api", "run -n c -k ocre:api", "run -d -n c -k filesystem -k ocre:api"):
+            with self.subTest(command):
+                self.fails(f"ocre {command} cli.wasm out hello",
+                           "The capability 'ocre:api' does not exist anymore. Use virtual files instead, with the option "
+                           "'-D'\n")
+                self.assertEqual({}, self.containers())
+
+    @needs("has_network")
+    def test_ocre_api_image(self):
+        # An old image that needs the functions
+        self.ok("ocre run -d -n other cli.wasm wait")
+        self.pull("old.wasm")
+        for command in ("create", "run", "run -d", "create -k filesystem"):
+            with self.subTest(command):
+                output, success = first.run(f"ocre {command} -n c old.wasm")
+                self.assertFalse(success, output)
+                self.assertIn("Failed to create container", output)
+                # The others have it in their log
+                if target.mode == "daemonless":
+                    self.assertIn("The image needs 'ocre_sleep' of 'ocre:api', which does not exist anymore. "
+                                  "Use virtual files instead", output)
+        self.assertEqual({"other": ("RUNNING", "cli.wasm")}, self.containers())
 
     def test_mounts(self):
         one, two = (target.make_directory(first, name)

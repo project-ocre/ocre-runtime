@@ -236,12 +236,6 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 		return;
 	}
 
-	if (ocre_util_string_array_lookup((const char **)request->capabilities, "ocre:api")) {
-		fprintf(stderr, "The 'ocre:api' capability needs all the containers to be in the same process, but "
-				"here each one has its own\n");
-		return;
-	}
-
 	struct restart restart;
 
 	if (ocre_restart_parse(request->restart, &restart)) {

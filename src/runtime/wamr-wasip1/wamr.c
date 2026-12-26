@@ -25,13 +25,6 @@
 
 #include <wasm_export.h>
 
-#ifdef CONFIG_OCRE_API
-#include "ocre_api/ocre_api.h"
-
-#include "ocre_api/ocre_common.h"
-#include "ocre_api/ocre_timers/ocre_timer.h"
-#endif
-
 #if CONFIG_OCRE_VFS
 #include "wasi_vfs.h"
 #endif
@@ -60,9 +53,6 @@ struct wamr_context {
 	sem_t sem_inst;			/* Used as a mutex, because these are scarce on Zephyr */
 	char **argv;
 	char **envp;
-#ifdef CONFIG_OCRE_API
-	bool uses_ocre_api;
-#endif
 #ifdef CONFIG_OCRE_SHARED_HEAP
 	wasm_shared_heap_t shared_heap; /* NULL if it does not have this capability */
 #endif
@@ -175,13 +165,6 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
 	}
 
-#ifdef CONFIG_OCRE_API
-	if (context->uses_ocre_api) {
-		ocre_module_context_t *mod = ocre_register_module(module_inst);
-		wasm_runtime_set_custom_data(module_inst, mod);
-	}
-#endif
-
 #ifdef CONFIG_OCRE_SHARED_HEAP
 	if (context->shared_heap) {
 		if (!wasm_runtime_attach_shared_heap(module_inst, context->shared_heap)) {
@@ -201,13 +184,6 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	if (!attach_devices(context, module_inst) || !wasm_runtime_get_exec_env_singleton(module_inst)) {
 		LOG_ERR("Failed to create the execution environment, or the files of the devices");
-
-#ifdef CONFIG_OCRE_API
-		if (context->uses_ocre_api) {
-			ocre_cleanup_module_resources(module_inst);
-			ocre_unregister_module(module_inst);
-		}
-#endif
 
 		wasm_runtime_deinstantiate(module_inst);
 		detach_devices(context);
@@ -253,18 +229,6 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	/* This also waits for the other threads of the container, which can still be using the resources below */
 
 	int exit_code = wasm_runtime_get_wasi_exit_code(module_inst);
-
-#ifdef CONFIG_OCRE_API
-	if (context->uses_ocre_api) {
-		/* Cleanup module resources if using Ocre API */
-
-		LOG_INF("Cleaning up module resources");
-
-		ocre_cleanup_module_resources(module_inst);
-
-		ocre_unregister_module(module_inst);
-	}
-#endif
 
 	LOG_INF("Context %p completed successfully", context);
 
@@ -432,9 +396,6 @@ static int runtime_init(void)
 	init_args.mem_alloc_option.allocator.malloc_func = ocre_platform_malloc;
 	init_args.mem_alloc_option.allocator.free_func = ocre_platform_free;
 	init_args.mem_alloc_option.allocator.realloc_func = ocre_platform_realloc;
-	// init_args.native_module_name = "env";
-	// init_args.n_native_symbols = ocre_api_table_size;
-	// init_args.native_symbols = ocre_api_table;
 
 	if (!full_init(&init_args)) {
 		LOG_ERR("Failed to initialize the WAMR runtime");
@@ -442,13 +403,6 @@ static int runtime_init(void)
 	}
 
 	wasm_runtime_set_log_level(CONFIG_OCRE_WAMR_LOG_LEVEL);
-
-#ifdef CONFIG_OCRE_API
-	if (!wasm_runtime_register_natives("env", ocre_api_table, ocre_api_table_size)) {
-		LOG_ERR("Failed to register the API's");
-		goto error_runtime;
-	}
-#endif
 
 #if CONFIG_OCRE_VFS
 	if (!ocre_wasi_vfs_init()) {
@@ -463,16 +417,9 @@ static int runtime_init(void)
 	}
 #endif
 
-#ifdef CONFIG_OCRE_API
-	ocre_common_init();
-	ocre_timer_init();
-
-	// TODO handle error
-#endif
-
 	return 0;
 
-#if defined(CONFIG_OCRE_API) || CONFIG_OCRE_VFS || defined(CONFIG_OCRE_SHARED_HEAP)
+#if CONFIG_OCRE_VFS || defined(CONFIG_OCRE_SHARED_HEAP)
 error_runtime:
 	wasm_runtime_destroy();
 
@@ -482,10 +429,6 @@ error_runtime:
 
 static int runtime_deinit(void)
 {
-#ifdef CONFIG_OCRE_API
-	ocre_common_shutdown();
-#endif
-
 #if CONFIG_OCRE_VFS
 	ocre_wasi_vfs_deinit();
 #endif
@@ -504,6 +447,31 @@ static int runtime_deinit(void)
 #endif
 
 	return 0;
+}
+
+/* Check if an image was built for the functions of ocre:api, which do not exist anymore. The runtime engine loads it,
+ * and only ends the container when it calls one of them. An application can register functions with the same names by
+ * itself.
+ */
+static bool needs_ocre_api(wasm_module_t module)
+{
+	const int32_t count = wasm_runtime_get_import_count(module);
+
+	for (int32_t i = 0; i < count; i++) {
+		wasm_import_t import;
+
+		wasm_runtime_get_import_type(module, i, &import);
+
+		if (import.kind == WASM_IMPORT_EXPORT_KIND_FUNC && !import.linked &&
+		    !strcmp(import.module_name, "env") && !strncmp(import.name, "ocre_", strlen("ocre_"))) {
+			LOG_ERR("The image needs '%s' of 'ocre:api', which does not exist anymore. Use virtual files "
+				"instead",
+				import.name);
+			return true;
+		}
+	}
+
+	return false;
 }
 
 static void *instance_create(const char *container_id, const char *img_path, const char *workdir,
@@ -599,6 +567,10 @@ static void *instance_create(const char *container_id, const char *img_path, con
 		goto error;
 	}
 
+	if (needs_ocre_api(context->module)) {
+		goto error;
+	}
+
 	/* Process capabilities */
 
 	for (const char **cap = capabilities; cap && *cap; cap++) {
@@ -611,12 +583,12 @@ static void *instance_create(const char *container_id, const char *img_path, con
 #else
 			LOG_ERR("The shared heap is not enabled");
 #endif
+		} else if (!strcmp(*cap, "ocre:api")) {
+			/* Otherwise, the container would only fail when it needs it */
+
+			LOG_ERR("The capability 'ocre:api' does not exist anymore. Use virtual files instead");
+			goto error;
 		}
-#ifdef CONFIG_OCRE_API
-		else if (!strcmp(*cap, "ocre:api")) {
-			context->uses_ocre_api = true;
-		}
-#endif
 #if CONFIG_OCRE_NETWORKING
 		else if (!strcmp(*cap, "networking")) {
 			static const char *addr_pool[] = {

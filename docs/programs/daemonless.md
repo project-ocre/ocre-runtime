@@ -42,7 +42,7 @@ make
 
 Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless there is [another working directory](#working-directory).
 
-The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`. The exception is the `ocre:api` capability. It is refused, because it needs all the containers to be in the same process. Images that depend on it, like `blinky.wasm`, need a program that uses the Ocre Library, like the [demo](../samples/demo.md) sample.
+The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`.
 
 ### Working directory
 
