@@ -24,7 +24,7 @@ The structure of this directory is described below. Currently it holds these dir
 - `images`
 - `containers`
 - `volumes`, once there is a volume
-- `buses`, on Linux, once a container used the driver [`messages`](vfs/drivers/messages.md), or was a server with [`stream`](vfs/drivers/stream.md)
+- `buses`, on Linux, once a container used the driver [`messages`](vfs/drivers/messages.md), was a server with [`stream`](vfs/drivers/stream.md), or used [`pipe`](vfs/drivers/pipe.md)
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
 
@@ -103,6 +103,6 @@ Ocre never removes a volume by itself. Use `ocre volume rm`, which refuses to re
 
 ### `buses`
 
-Holds one subdirectory for each bus of the drivers [`messages`](vfs/drivers/messages.md) and [`stream`](vfs/drivers/stream.md). In it, there is a pipe for each open file of `messages`, and a pipe and a socket for each server of `stream`. This is how the containers find each other. The data is never saved: it is only in memory. On Zephyr and NuttX, this directory does not exist.
+Holds one subdirectory for each bus of the drivers [`messages`](vfs/drivers/messages.md), [`stream`](vfs/drivers/stream.md) and [`pipe`](vfs/drivers/pipe.md). In it, there is a named pipe for each open file of `messages`, a named pipe and a socket for each server of `stream`, and three named pipes for each one of `pipe`. This is how the containers find each other. The data is never saved: it is only in memory. On Zephyr and NuttX, this directory does not exist.
 
 They are removed when the container closes the file. If its process was killed, another container that uses the bus removes them later. When no container runs, this directory can be deleted.

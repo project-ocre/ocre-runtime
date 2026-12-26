@@ -92,16 +92,16 @@ A file has a counter of its users. A function that is using it keeps it alive, a
 
 ## Between containers
 
-Some drivers connect containers, such as [`messages`](drivers/messages.md) and [`stream`](drivers/stream.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on what they send.
+Some drivers connect containers, such as [`messages`](drivers/messages.md), [`stream`](drivers/stream.md) and [`pipe`](drivers/pipe.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on what they send.
 
 | Part | File | What it does |
 |------|------|--------------|
 | Bus | `src/vfs/drivers/bus.c` | The option `bus`, and which names are valid |
 | Directory of a bus | `src/platform/posix/vfs/bus_directory.c` | Only on Linux: who is on the bus, in all the processes |
-| Drivers | `src/vfs/drivers/messages.c`, `stream.c` | The options, the paths and the errors |
+| Drivers | `src/vfs/drivers/messages.c`, `stream.c` | The options, the paths and the errors. `stream.c` is also the driver `pipe` |
 | Messages, for Linux | `src/platform/posix/vfs/messages.c` | How a message gets to the others, and the queues |
 | Messages, for Zephyr and NuttX | `src/vfs/drivers/messages_memory.c` | The same functions as the one for Linux, which are in `messages.h` |
-| Connections, for Linux | `src/platform/posix/vfs/stream.c` | Unix sockets |
+| Connections, for Linux | `src/platform/posix/vfs/stream.c` | Unix sockets for `stream`, and named pipes for `pipe` |
 | Connections, for Zephyr and NuttX | `src/vfs/drivers/stream_memory.c` | The same functions as the one for Linux, which are in `stream.h` |
 
 The driver gets the working directory of the context in `mount()`, [from the runtime engine](../CustomRuntime.md#the-context). Together with the option `bus`, it is the text `WORKDIR/buses/BUS`. Two mounts are on the same bus if this text is the same.
@@ -112,6 +112,7 @@ On Zephyr and NuttX, all the containers are in one process. The text is only a n
 
 - **`messages`:** a message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
 - **`stream`:** the list has the servers, and the clients that wait because a queue is full. A connection is not in it. It is one block of memory with two ring buffers, and the last side that closes it frees it. Each side calls `ocre_vfs_notify()` for the other one when there is data or room, or when a direction ends.
+- **`pipe`:** this is the same block of memory, but the first side creates it, and the second one comes later. The sides are in the list too, to find a pipe that waits for its second side.
 
 The unit tests also run these versions on Linux, with the same tests.
 
@@ -146,6 +147,21 @@ buses/default/.fedcba9876543210
 - **Long paths.** The address of a socket can only have 107 characters. So the path begins with `/proc/self/fd/N`, where N is the open directory of the bus.
 - **Full queue.** The kernel does not tell a client when there is room again. So it tries again after 10 ms, and each time it waits twice as long, up to one second. The core wakes up that often in any case.
 - **`ECONNRESET`.** If the other side did not read everything, the kernel tells this once: after the data that is left, but with packets before it. The driver keeps it until the end, so that it is the same everywhere.
+
+For `pipe`, a socket is not enough. The first side writes before the second one is there, and a socket cannot keep this. So these are two FIFOs, one for each direction. The first side is a member with the role `p`, or `k` with `packet`, and creates them next to its file:
+
+```
+buses/default/link,p0011223344556677
+buses/default/.0011223344556677
+buses/default/.0011223344556677.back
+```
+
+- **Keeping the data.** The kernel keeps the data of a FIFO while somebody has it open. So the first side also opens the end for reading of the FIFO that it writes to. When the second side is there, it closes this end. From then on, it gets `EPIPE` if the second side leaves.
+- **Who is there.** The first side has the lock of a member. The second one has another type of lock (`F_OFD_SETLK`) on the same file, and sets a permission bit of it as a mark. The mark stays if the second side crashes. So a pipe with the mark and without both locks is an old one, and nobody joins it anymore.
+- **Both at the same time.** The two sides have to find each other, and not create two pipes. So who opens a pipe has a lock on the directory of the bus while it looks for the other side. This only takes a moment. If somebody else has the lock, `open()` tries again, as with the full queue of `stream`. A container that is paused in this moment keeps the others waiting until it continues or ends.
+- **The end.** A FIFO only tells that nobody writes to it anymore if there was somebody since it was opened for reading. So the second side opens each direction for writing once, also if it never writes.
+- **Packets.** The size and the packet are written together, and are smaller than `PIPE_BUF`. So the kernel never splits them.
+- **Waiting.** `ocre_vfs_watch()` can only watch one descriptor for each file. If a pipe waits for both FIFOs, this is an `epoll` descriptor with both of them.
 
 ## Add a driver to Ocre
 

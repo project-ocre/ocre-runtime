@@ -2601,6 +2601,168 @@ class Stream(TestCase):
                            "Failed to create container")
 
 
+class Pipe(TestCase):
+    """The driver of the virtual files that connects exactly two containers"""
+
+    PIPE = "-D /p=pipe,name=a"
+    LINES = Stream.LINES
+
+    def start(self, name, arguments, log="ready\n"):
+        """Start a container in the background, and wait until it has written this"""
+        self.ok(f"ocre run -d -n {name} {arguments}")
+        self.wait_for_log(name, log)
+
+    def assertEnds(self, expected, name):
+        """The container ends without an error. It wrote "ready", and then this."""
+        self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
+        self.assertEqual("ready\n" + expected, self.ok(f"ocre logs {name}"))
+
+    def assertRefused(self, arguments):
+        self.assertEqual(("", "104\n"), self.run_and_wait(arguments))
+
+    def test_both_sides(self):
+        # The first one does not wait for the second one to open it, and to write
+        self.start(
+            "first", f"{self.PIPE} cli.wasm connect /p put /p 1 shut /p out ready finish /p")
+        self.assertEqual("1\nend\n", self.ok(
+            f"ocre run --rm {self.PIPE} cli.wasm connect /p put /p 2 shut /p finish /p"))
+        self.assertEnds("2\nend\n", "first")
+
+    def test_nothing_is_lost(self):
+        # More than the buffers can hold, in both directions
+        self.start(
+            "one", f"{self.PIPE} cli.wasm connect /p out ready pump /p 500 shut /p finish /p")
+        # The first one waits until this one has read everything
+        self.assertEqual(self.LINES + "end\n", self.ok(
+            f"ocre run --rm {self.PIPE} cli.wasm connect /p finish /p"))
+        self.assertEnds("end\n", "one")
+        self.start(
+            "two", f"{self.PIPE} cli.wasm connect /p out ready finish /p")
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.PIPE} cli.wasm connect /p pump /p 300"))
+        self.assertEnds(self.LINES[:300 * 12] + "end\n", "two")
+
+    def test_pause(self):
+        self.start(
+            "paused", f"{self.PIPE} cli.wasm connect /p out ready finish /p")
+        self.ok("ocre pause paused")
+        # It still has its side
+        self.start(
+            "other", f"{self.PIPE} cli.wasm connect /p out ready pump /p 300 shut /p finish /p")
+        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
+        self.ok("ocre unpause paused")
+        self.assertEnds("end\n", "other")
+        self.assertEnds(self.LINES[:300 * 12] + "end\n", "paused")
+
+    def test_not_read(self):
+        # There is no error for what the other side did not read, on all the systems
+        for packet in ("", ",packet"):
+            with self.subTest(packet):
+                self.start(
+                    "c", f"{self.PIPE}{packet} cli.wasm connect /p put /p question out ready finish /p")
+                self.assertEqual("", self.ok(
+                    f"ocre run --rm {self.PIPE}{packet} cli.wasm connect /p put /p answer"))
+                self.assertEnds("answer\nend\n", "c")
+                self.ok("ocre rm c")
+
+    def test_packet(self):
+        self.start(
+            "first", f"{self.PIPE},packet cli.wasm connect /p put /p 1 put /p 2 out ready wait")
+        # Both sides need the option
+        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
+        self.assertEqual("1\n", self.ok(
+            f"ocre run --rm {self.PIPE},packet cli.wasm connect /p next /p 1"))
+
+    def test_one_direction(self):
+        self.start(
+            "reader", f"{self.PIPE},ro cli.wasm open /p out ready finish /p")
+        self.assertRefused(f"{self.PIPE},ro cli.wasm connect /p")
+        self.assertRefused(f"{self.PIPE},wo cli.wasm connect /p")
+        self.assertRefused(f"{self.PIPE},wo cli.wasm open /p")
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.PIPE},wo cli.wasm send /p 3"))
+        self.assertEnds(self.LINES[:3 * 12] + "end\n", "reader")
+
+    def test_who_can_connect(self):
+        self.start(
+            "first", f"{self.PIPE} cli.wasm connect /p out ready next /p 1")
+        # These are other pipes, and there is nobody on the other side. So what they write is lost.
+        for device in ("/p=pipe,name=b", "/p=pipe,name=a,bus=other"):
+            with self.subTest(device):
+                self.assertEqual("", self.ok(
+                    f"ocre run --rm -D {device} cli.wasm connect /p put /p 0"))
+        for path in ("/p/a", "/p/.."):
+            with self.subTest(path):
+                self.assertRefused(f"{self.PIPE} cli.wasm connect {path}")
+        self.assertEqual("", self.ok(
+            "ocre run --rm -D /p=pipe,name=a,bus=default cli.wasm connect /p put /p 1"))
+        self.assertEnds("1\n", "first")
+
+    def test_third(self):
+        for name in ("one", "two"):
+            self.start(name, f"{self.PIPE} cli.wasm connect /p out ready wait")
+        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
+        self.assertRefused(f"{self.PIPE},ro cli.wasm open /p")
+
+    @needs("has_other_context")
+    def test_other_context(self):
+        self.start(
+            "c", f"{self.PIPE} cli.wasm connect /p out ready next /p 1")
+        with target.other_context() as other:
+            self.assertEqual("", self.ok(
+                f"{other} run --rm {self.PIPE} cli.wasm connect /p put /p 0"))
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.PIPE} cli.wasm connect /p put /p 1"))
+        self.assertEnds("1\n", "c")
+
+    def check_killed(self, kill):
+        self.start(
+            "killed", f"{self.PIPE} cli.wasm connect /p put /p 1 out ready wait")
+        self.start("c", f"{self.PIPE} cli.wasm connect /p next /p 1 out ready finish /p",
+                   "1\nready\n")
+        kill()
+        self.assertEqual("137\n", self.ok("ocre wait killed"))
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("1\nready\nend\n", self.ok("ocre logs c"))
+        # Both can start again
+        self.ok("ocre start killed")
+        self.wait_for_log("killed", "ready\n")
+        self.ok("ocre start c")
+        self.wait_for_log("c", "1\nready\n")
+
+    def test_killed(self):
+        self.check_killed(lambda: self.ok("ocre kill killed"))
+
+    @needs("has_supervisor")
+    def test_crashed(self):
+        # Its process cannot do anything before it ends
+        processes = {}
+
+        def start(name, arguments, log="ready\n", start=self.start):
+            before = set(target.container_processes())
+            start(name, arguments, log)
+            processes[name] = set(target.container_processes()) - before
+
+        self.start = start
+        self.check_killed(
+            lambda: target.send_signal(signal.SIGKILL, processes["killed"]))
+
+    def test_stop(self):
+        self.start(
+            "c", f"{self.PIPE} cli.wasm on-stop continue connect /p out ready next /p 1")
+        start = time.monotonic()
+        self.ok("ocre stop c")
+        self.assertEqual("107\n", self.ok("ocre wait c"))
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_invalid_options(self):
+        for options in ("", ",ro", ",name=", ",name=A", ",name=a/b", ",name=a,bus=..", ",name=a,packet=1",
+                        ",name=a,ro=1", ",name=a,ro,wo", ",name=a,server"):
+            with self.subTest(options):
+                self.fails(f"ocre create -D /x=pipe{options} cli.wasm",
+                           "Failed to create container")
+
+
 class Restart(TestCase):
     """Policies to start a container again"""
 

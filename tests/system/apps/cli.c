@@ -24,6 +24,7 @@
  * put NAME TEXT       Write a line to a file that is open
  * pump NAME COUNT     Write "line N" to a file that is open this many times
  * finish NAME         Write what is left in a file that is open to the output, and "end" at its end, or "error N"
+ * shut NAME           End writing to a connection that is open. It can still be read.
  * close NAME          Close a file that is open
  * serve FILE COUNT    Accept this many clients of a file that is open. Then, beginning with the last one, send back
  * what each one sends first await FILE          Open a file, write "ready" to the output, and read once from the file
@@ -87,6 +88,7 @@ int32_t path_open(int32_t fd, uint32_t dirflags, const char *path, uint32_t path
 IMPORT(fd_readdir)
 int32_t fd_readdir(int32_t fd, void *buf, uint32_t buf_len, uint64_t cookie, uint32_t *used);
 IMPORT(sock_accept) int32_t sock_accept(int32_t fd, uint32_t flags, int32_t *client);
+IMPORT(sock_shutdown) int32_t sock_shutdown(int32_t fd, uint32_t how);
 IMPORT(poll_oneoff)
 int32_t poll_oneoff(const struct subscription *in, struct event *out, uint32_t count, uint32_t *events);
 IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
@@ -100,6 +102,7 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define RIGHT_READ	0x2ULL
 #define RIGHT_WRITE	0x40ULL
 #define RIGHT_READDIR	0x4000ULL
+#define SHUT_WR		2
 #define MS_NS		1000000ULL
 #define MAX_STRINGS	32
 
@@ -546,6 +549,11 @@ void _start(void)
 			i += 2;
 		} else if (equal(strings[i], "await")) {
 			await(next);
+			i++;
+		} else if (equal(strings[i], "shut")) {
+			if (sock_shutdown(kept[find_kept(next)].fd, SHUT_WR)) {
+				proc_exit(109);
+			}
 			i++;
 		} else if (equal(strings[i], "close")) {
 			close_kept(next);
