@@ -1,0 +1,143 @@
+Local stream sockets ignored MSG_DONTWAIT to send.
+
+https://github.com/apache/nuttx/pull/24205
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/local/local.h b/net/local/local.h
+index ee0be0ba..6ae2a6f6 100644
+--- a/net/local/local.h
++++ b/net/local/local.h
+@@ -577,6 +577,8 @@ ssize_t local_send_frame(FAR struct local_conn_s *conn,
+  *   filep    File structure of write-only FIFO.
+  *   buf      Data to send
+  *   len      Length of data to send
++ *   nonblock Do not wait for space in the FIFO, also if it is not open with
++ *            O_NONBLOCK.  Nobody else may write to the FIFO meanwhile.
+  *
+  * Returned Value:
+  *   The number of bytes sent is returned on success.  It is less than the
+@@ -588,7 +590,7 @@ ssize_t local_send_frame(FAR struct local_conn_s *conn,
+ 
+ ssize_t local_send_packet(FAR struct file *filep,
+                           FAR const struct iovec *buf,
+-                          size_t len);
++                          size_t len, bool nonblock);
+ 
+ /****************************************************************************
+  * Name: local_recvmsg
+diff --git a/net/local/local_sendmsg.c b/net/local/local_sendmsg.c
+index 675c3004..c876f154 100644
+--- a/net/local/local_sendmsg.c
++++ b/net/local/local_sendmsg.c
+@@ -430,7 +430,7 @@ errout_with_lock:
+  *   psock    An instance of the internal socket structure.
+  *   buf      Data to send
+  *   len      Length of data to send
+- *   flags    Send flags (ignored for now)
++ *   flags    Send flags
+  *
+  * Returned Value:
+  *   On success, returns the number of characters sent.  On  error,
+@@ -466,16 +466,26 @@ static ssize_t local_send(FAR struct socket *psock,
+ 
+           /* Serialize concurrent senders on the same socket */
+ 
+-          ret = nxmutex_lock(&conn->lc_sendlock);
++          ret = (flags & MSG_DONTWAIT) != 0 ?
++                nxmutex_trylock(&conn->lc_sendlock) :
++                nxmutex_lock(&conn->lc_sendlock);
+           if (ret < 0)
+             {
+-              /* May fail because the task was canceled. */
++              /* Another sender waits (-EAGAIN), or the task was canceled. */
+ 
+               return ret;
+             }
+ 
+-          ret = local_send_packet(&conn->lc_outfile, buf, len);
++          ret = local_send_packet(&conn->lc_outfile, buf, len,
++                                  (flags & MSG_DONTWAIT) != 0);
+           nxmutex_unlock(&conn->lc_sendlock);
++
++          /* A full FIFO that nobody reads anymore never has space again */
++
++          if (ret == -EAGAIN && (conn->lc_shutdown & SHUT_WR) != 0)
++            {
++              ret = -EPIPE;
++            }
+         }
+         break;
+ 
+diff --git a/net/local/local_sendpacket.c b/net/local/local_sendpacket.c
+index 300a284a..7bec9278 100644
+--- a/net/local/local_sendpacket.c
++++ b/net/local/local_sendpacket.c
+@@ -26,6 +26,7 @@
+ 
+ #include <nuttx/config.h>
+ 
++#include <sys/param.h>
+ #include <sys/types.h>
+ #include <stdint.h>
+ #include <string.h>
+@@ -35,6 +36,7 @@
+ #include <nuttx/debug.h>
+ 
+ #include <nuttx/fs/fs.h>
++#include <nuttx/fs/ioctl.h>
+ #include <nuttx/kmalloc.h>
+ #include "devif/devif.h"
+ 
+@@ -192,6 +194,8 @@ ssize_t local_send_frame(FAR struct local_conn_s *conn,
+  *   filep    File structure of write-only FIFO.
+  *   buf      Data to send
+  *   len      Length of data to send
++ *   nonblock Do not wait for space in the FIFO, also if it is not open with
++ *            O_NONBLOCK.  Nobody else may write to the FIFO meanwhile.
+  *
+  * Returned Value:
+  *   The number of bytes sent is returned on success.  It is less than the
+@@ -203,12 +207,14 @@ ssize_t local_send_frame(FAR struct local_conn_s *conn,
+ 
+ ssize_t local_send_packet(FAR struct file *filep,
+                           FAR const struct iovec *buf,
+-                          size_t len)
++                          size_t len, bool nonblock)
+ {
+   FAR const struct iovec *end = buf + len;
+   FAR const struct iovec *iov;
+   ssize_t ret = 0;
+   ssize_t sendlen = 0;
++  size_t iovlen;
++  int space;
+ 
+   if (len == 0)
+     {
+@@ -217,7 +223,25 @@ ssize_t local_send_packet(FAR struct file *filep,
+ 
+   for (iov = buf; iov != end; iov++)
+     {
+-      ret = file_write(filep, iov->iov_base, iov->iov_len);
++      iovlen = iov->iov_len;
++      if (nonblock && iovlen > 0)
++        {
++          ret = file_ioctl(filep, FIONSPACE, &space);
++          if (ret < 0)
++            {
++              break;
++            }
++
++          if (space <= 0)
++            {
++              ret = -EAGAIN;
++              break;
++            }
++
++          iovlen = MIN(iovlen, (size_t)space);
++        }
++
++      ret = file_write(filep, iov->iov_base, iovlen);
+       if (ret < 0)
+         {
+           if (ret != -EAGAIN && ret != -EINTR)

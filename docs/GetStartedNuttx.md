@@ -68,6 +68,9 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 |-------|------------|
 | `nuttx-readlink.patch` ([24192](https://github.com/apache/nuttx/pull/24192)) | **Containers cannot open files in a file system without symbolic links,** such as littlefs or FAT. This is what most boards have |
 | `nuttx-esp-wlan.patch` ([24195](https://github.com/apache/nuttx/pull/24195)) | NuttX crashes when an ESP32 with Wi-Fi receives data |
+| `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
+| `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
+| `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | Only our tests need this one |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
 
