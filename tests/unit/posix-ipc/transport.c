@@ -414,11 +414,10 @@ static void test_connect_errors(void)
 
 struct daemon {
 	int listener;
-	const uint8_t *answer; /**< NULL to close the connection without an answer */
-	size_t answer_len;
+	const char *answer; /**< NULL to close the connection without an answer */
 
 	enum ocre_ipc_error error;
-	struct ocre_ipc_request request;
+	struct ocre_ipc_message request;
 	int fds[OCRE_IPC_STDIO_COUNT];
 	size_t fd_count;
 };
@@ -426,16 +425,15 @@ struct daemon {
 static int daemon_worker(void *arg)
 {
 	struct daemon *d = arg;
-	static uint8_t buffer[OCRE_IPC_FRAME_MAX];
+	static char buffer[OCRE_IPC_REQUEST_MAX];
 	size_t received = 0;
-	size_t offset, len;
 
 	int s = accept(d->listener, NULL, NULL);
 	if (s < 0) {
 		return -1;
 	}
 
-	while (ocre_ipc_frame_decode(buffer, received, &offset, &len) == 0) {
+	while (!ocre_ipc_find_end(buffer, received)) {
 		ssize_t n = ocre_ipc_receive(s, buffer + received, sizeof(buffer) - received, d->fds, &d->fd_count);
 		if (n <= 0) {
 			close(s);
@@ -444,12 +442,12 @@ static int daemon_worker(void *arg)
 		received += n;
 	}
 
-	d->error = ocre_ipc_request_decode(buffer + offset, len, &d->request);
+	d->error = ocre_ipc_decode(buffer, received, false, &d->request);
 
 	/* One byte at a time, so the client has to put it together */
 
-	for (size_t i = 0; i < d->answer_len; i++) {
-		if (send(s, d->answer + i, 1, MSG_NOSIGNAL) != 1) {
+	for (const char *c = d->answer; c && *c; c++) {
+		if (send(s, c, 1, MSG_NOSIGNAL) != 1) {
 			break;
 		}
 	}
@@ -459,97 +457,117 @@ static int daemon_worker(void *arg)
 	return 0;
 }
 
-static int call(const uint8_t *answer, size_t answer_len, const int *fds, size_t fd_count, struct daemon *d,
-		struct ocre_ipc_response *response)
+static int call(const char *text, const int *fds, struct daemon *d, struct ocre_ipc_message *answer)
 {
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "my-id"};
+	struct ocre_ipc_message request = {.request = OCRE_IPC_START};
 	struct worker server;
+
+	ocre_ipc_add(&request, "id", "my-id");
 
 	memset(d, 0, sizeof(*d));
 	d->listener = listen_at(tmp_path("socket"));
-	d->answer = answer;
-	d->answer_len = answer_len;
+	d->answer = text;
 
 	worker_start(&server, daemon_worker, d);
-	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, fd_count, response);
+	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, answer);
 	int server_result = worker_join(&server);
 	close(d->listener);
 	unlink(tmp_path("socket"));
 
 	TEST_ASSERT_EQUAL_INT(0, server_result);
 	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, d->error);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_CONTAINER_START, d->request.command);
-	TEST_ASSERT_EQUAL_STRING("my-id", d->request.id);
-	ocre_ipc_request_clear(&d->request);
+	TEST_ASSERT_EQUAL(OCRE_IPC_START, d->request.request);
+	TEST_ASSERT_EQUAL_STRING("my-id", ocre_ipc_get(&d->request, "id"));
+	ocre_ipc_clear(&d->request);
+	ocre_ipc_clear(&request);
 
 	return result;
 }
 
 static void test_call(void)
 {
-	const struct ocre_ipc_response answer = {
-		.command = OCRE_IPC_CONTAINER_START, .result = -7, .string = "some text"};
-	struct ocre_ipc_response response;
+	struct ocre_ipc_message answer;
 	struct daemon d;
-	uint8_t *frame;
-	size_t len;
-	int sent[2];
+	int sent[OCRE_IPC_STDIO_COUNT];
 
-	open_files(sent, 2);
-	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, ocre_ipc_response_encode(&answer, &frame, &len));
+	open_files(sent, OCRE_IPC_STDIO_COUNT);
 
-	TEST_ASSERT_EQUAL_INT(0, call(frame, len, sent, 2, &d, &response));
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-	TEST_ASSERT_EQUAL_INT32(-7, response.result);
-	TEST_ASSERT_EQUAL_STRING("some text", response.string);
-	ocre_ipc_response_clear(&response);
+	TEST_ASSERT_EQUAL_INT(0, call("ocre 1 ok\nexit_code=7\ntext=some\\ntext\n\n", sent, &d, &answer));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+	TEST_ASSERT_EQUAL_STRING("7", ocre_ipc_get(&answer, "exit_code"));
+	TEST_ASSERT_EQUAL_STRING("some\ntext", ocre_ipc_get(&answer, "text"));
+	ocre_ipc_clear(&answer);
 
-	TEST_ASSERT_EQUAL_size_t(2, d.fd_count);
-	check_and_close_fd(sent[0], d.fds[0]);
-	check_and_close_fd(sent[1], d.fds[1]);
+	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_STDIO_COUNT, d.fd_count);
 
-	close_files(sent, 2);
-	free(frame);
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		check_and_close_fd(sent[i], d.fds[i]);
+	}
+
+	close_files(sent, OCRE_IPC_STDIO_COUNT);
 }
 
-static void test_call_receives_an_error(void)
+/* A list has no limit, and the client does not know how long it is */
+static void test_call_receives_a_large_answer(void)
 {
-	const struct ocre_ipc_response answer = {.command = OCRE_IPC_CONTAINER_START,
-						 .error = OCRE_IPC_ERROR_NOT_FOUND};
-	struct ocre_ipc_response response;
+	const int count = 3000;
+	struct ocre_ipc_message answer;
 	struct daemon d;
-	uint8_t *frame;
-	size_t len;
+	int found = 0;
+	char *text = malloc(64 + count * 32);
 
-	TEST_ASSERT_EQUAL_INT(OCRE_IPC_OK, ocre_ipc_response_encode(&answer, &frame, &len));
-	TEST_ASSERT_EQUAL_INT(0, call(frame, len, NULL, 0, &d, &response));
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
-	ocre_ipc_response_clear(&response);
-	free(frame);
+	TEST_ASSERT_NOT_NULL(text);
+
+	int len = sprintf(text, "ocre 1 ok\n");
+
+	for (int i = 0; i < count; i++) {
+		len += sprintf(text + len, "id=container-%06d\n", i);
+	}
+
+	strcpy(text + len, "\n");
+
+	TEST_ASSERT_EQUAL_INT(0, call(text, NULL, &d, &answer));
+	TEST_ASSERT_EQUAL_size_t(0, d.fd_count);
+
+	for (const char *field = NULL; (field = ocre_ipc_next(&answer, field)); found++) {
+		TEST_ASSERT_EQUAL_INT(found, atoi(field + strlen("id=container-")));
+	}
+
+	TEST_ASSERT_EQUAL_INT(count, found);
+	ocre_ipc_clear(&answer);
+	free(text);
 }
 
 static void test_call_invalid_answers(void)
 {
-	static const uint8_t not_a_frame[] = {0xff, 0xff};
-	static const uint8_t not_a_response[] = {0x43, 0x01, 0x02, 0x03};
-	static const uint8_t incomplete[] = {0x58, 0x20, 0x01};
-
 	static const struct {
-		const uint8_t *data;
-		size_t len;
+		const char *text;
+		const char *message;
 	} answers[] = {
-		{NULL, 0},
-		{not_a_frame, sizeof(not_a_frame)},
-		{not_a_response, sizeof(not_a_response)},
-		{incomplete, sizeof(incomplete)},
+		{NULL, "The connection was closed before the answer\n"},
+		{"garbage\n\n", "Invalid answer: This is not a message of Ocre\n"},
+		{"ocre 1 containers\n\n", "Invalid answer: This is not an answer\n"},
+		{"ocre 1 ok\nno field\n\n", "Invalid answer: There is a line without '='\n"},
+		{"ocre 1 ok\nid=a\n", "The connection was closed before the answer\n"},
+		{"ocre 2 error version\n\n",
+		 "Invalid answer: ocred speaks version 2 of the protocol, and the client speaks version 1\n"},
 	};
 
 	for (size_t i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
-		struct ocre_ipc_response response;
+		struct ocre_ipc_message answer;
 		struct daemon d;
 
-		TEST_ASSERT_LESS_THAN_INT(0, call(answers[i].data, answers[i].len, NULL, 0, &d, &response));
-		ocre_ipc_response_clear(&response);
+		capture_start();
+		int result = call(answers[i].text, NULL, &d, &answer);
+		capture_stop();
+
+		TEST_ASSERT_LESS_THAN_INT(0, result);
+		TEST_ASSERT_EQUAL_STRING(answers[i].message, captured_stderr);
+
+		/* The caller has nothing else to show */
+
+		TEST_ASSERT_NULL(ocre_ipc_next(&answer, NULL));
+		ocre_ipc_clear(&answer);
 	}
 }
 
@@ -569,13 +587,13 @@ static void *receive_and_close(void *arg)
 /* The caller can have another way to get the result, so there is no message */
 static void test_exchange_disconnected(void)
 {
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "my-id"};
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
 	/* Before the request is sent, or after it */
 
 	for (int i = 0; i < 2; i++) {
 		int pair[2];
-		struct ocre_ipc_response response;
+		struct ocre_ipc_message answer;
 		pthread_t thread;
 
 		TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
@@ -587,7 +605,7 @@ static void test_exchange_disconnected(void)
 		}
 
 		capture_start();
-		int result = ocre_ipc_exchange(pair[0], &request, NULL, 0, -1, &response);
+		int result = ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer);
 		capture_stop();
 
 		if (i == 1) {
@@ -596,34 +614,52 @@ static void test_exchange_disconnected(void)
 
 		TEST_ASSERT_EQUAL_INT(1, result);
 		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
-		ocre_ipc_response_clear(&response);
+		ocre_ipc_clear(&answer);
 		close(pair[0]);
 	}
 }
 
+/* Who has sent the request to us is gone, so nobody wants the answer of the other end anymore */
+static void test_exchange_client_gone(void)
+{
+	int pair[2];
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+	close_socket(1);
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, sockets[0], &answer));
+	ocre_ipc_clear(&answer);
+	close(pair[0]);
+	close(pair[1]);
+}
+
 static void test_call_cannot_be_sent(void)
 {
-	struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "my-id"};
-	struct ocre_ipc_response response;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
+	struct ocre_ipc_message answer;
+	static char large[OCRE_IPC_REQUEST_MAX + 1];
 
 	/* Nobody is listening */
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, 0, &response));
-	ocre_ipc_response_clear(&response);
+	ocre_ipc_add(&request, "id", "my-id");
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, &answer));
+	ocre_ipc_clear(&answer);
+	ocre_ipc_clear(&request);
 
-	/* Too large for a frame */
+	/* Too large */
 
-	request.id = malloc(OCRE_IPC_MESSAGE_MAX + 1);
-	TEST_ASSERT_NOT_NULL(request.id);
-	memset(request.id, 'a', OCRE_IPC_MESSAGE_MAX);
-	request.id[OCRE_IPC_MESSAGE_MAX] = '\0';
+	memset(large, 'a', sizeof(large) - 1);
+	request.request = OCRE_IPC_KILL;
+	ocre_ipc_add(&request, "id", large);
 
 	int listener = listen_at(tmp_path("socket"));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, 0, &response));
-	ocre_ipc_response_clear(&response);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &answer));
+	ocre_ipc_clear(&answer);
+	ocre_ipc_clear(&request);
 
 	close(listener);
-	free(request.id);
 }
 
 int main(void)
@@ -642,9 +678,10 @@ int main(void)
 	RUN_TEST(test_address);
 	RUN_TEST(test_connect_errors);
 	RUN_TEST(test_call);
-	RUN_TEST(test_call_receives_an_error);
+	RUN_TEST(test_call_receives_a_large_answer);
 	RUN_TEST(test_call_invalid_answers);
 	RUN_TEST(test_exchange_disconnected);
+	RUN_TEST(test_exchange_client_gone);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();
 }

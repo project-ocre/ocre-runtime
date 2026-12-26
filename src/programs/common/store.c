@@ -120,7 +120,7 @@ int ocre_store_read_config(const struct store_entry *entry, struct ocre_containe
 		ret = ocre_container_config_decode(data, st.st_size, config);
 	}
 
-	if (!ret && !config->image) {
+	if (!ret && !ocre_is_valid_name(config->image)) {
 		errno = EINVAL;
 		ret = -1;
 	}

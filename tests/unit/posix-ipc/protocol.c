@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* Messages of the IPC, as defined in <ocre/ipc/protocol.h> and in docs/DaemonProtocol.md */
+
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,558 +18,695 @@
 
 #include "fail_alloc.h"
 
-static uint8_t *frame;
-static size_t frame_len;
-static struct ocre_ipc_request request;
-static struct ocre_ipc_response response;
+static char *data;
+static size_t data_len;
+static struct ocre_ipc_message message;
+static struct ocre_ipc_message decoded;
 
 void setUp(void)
 {
-	frame = NULL;
-	frame_len = 0;
-	memset(&request, 0, sizeof(request));
-	memset(&response, 0, sizeof(response));
+	data = NULL;
+	data_len = 0;
+	message = (struct ocre_ipc_message){0};
+	decoded = (struct ocre_ipc_message){0};
 }
 
 void tearDown(void)
 {
-	free(frame);
-	ocre_ipc_request_clear(&request);
-	ocre_ipc_response_clear(&response);
+	fail_alloc_stop();
+	free(data);
+	ocre_ipc_clear(&message);
+	ocre_ipc_clear(&decoded);
 }
 
-/* Copy to the heap, with the exact size, so the address sanitizer catches any read beyond the end */
-static uint8_t *copy(const uint8_t *data, size_t len)
+/* Decode a copy on the heap with the exact size, so the address sanitizer catches any read beyond the end */
+static enum ocre_ipc_error decode(const char *bytes, size_t len, bool answer)
 {
-	uint8_t *ret = malloc(len ? len : 1);
-	TEST_ASSERT_NOT_NULL(ret);
-	memcpy(ret, data, len);
+	char *copy = malloc(len);
+	TEST_ASSERT_NOT_NULL(copy);
+	memcpy(copy, bytes, len);
 
-	return ret;
-}
-
-static enum ocre_ipc_error decode_request(const uint8_t *data, size_t len)
-{
-	uint8_t *message = copy(data, len);
-	enum ocre_ipc_error error = ocre_ipc_request_decode(message, len, &request);
-	free(message);
+	ocre_ipc_clear(&decoded);
+	enum ocre_ipc_error error = ocre_ipc_decode(copy, len, answer, &decoded);
+	free(copy);
 
 	return error;
 }
 
-static enum ocre_ipc_error decode_response(const uint8_t *data, size_t len)
+static enum ocre_ipc_error decode_text(const char *text, bool answer)
 {
-	uint8_t *message = copy(data, len);
-	enum ocre_ipc_error error = ocre_ipc_response_decode(message, len, &response);
-	free(message);
-
-	return error;
+	return decode(text, strlen(text), answer);
 }
 
-static void round_trip_request(const struct ocre_ipc_request *in)
+/* What is refused is the answer that tells why */
+static void assert_refused(enum ocre_ipc_error error, const char *reason, const char *request)
 {
-	size_t offset, len;
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(in, &frame, &frame_len));
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-	TEST_ASSERT_EQUAL_size_t(frame_len, offset + len);
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_request(frame + offset, len));
-	TEST_ASSERT_EQUAL_UINT32(in->command, request.command);
+	TEST_ASSERT_EQUAL_MESSAGE(error, decode_text(request, false), request);
+	TEST_ASSERT_EQUAL_MESSAGE(error, decoded.error, request);
+	TEST_ASSERT_NOT_NULL_MESSAGE(ocre_ipc_get(&decoded, "message"), request);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(ocre_ipc_get(&decoded, "message"), reason),
+				     ocre_ipc_get(&decoded, "message"));
 }
 
-static void round_trip_response(const struct ocre_ipc_response *in)
+static void assert_encoded(const char *expected, bool answer)
 {
-	size_t offset, len;
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(in, &frame, &frame_len));
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-	TEST_ASSERT_EQUAL_size_t(frame_len, offset + len);
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_response(frame + offset, len));
+	free(data);
+	data = NULL;
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, answer, &data, &data_len));
+	TEST_ASSERT_EQUAL_size_t(strlen(expected), data_len);
+	TEST_ASSERT_EQUAL_MEMORY(expected, data, data_len);
 }
 
-static void assert_equal_strings(char *const *expected, char *const *actual)
+/* Encoding. This is what is on the wire. If one of these tests fails, old clients do not work anymore. */
+
+static void test_encode_request(void)
 {
-	size_t i;
+	message.request = OCRE_IPC_INFO;
+	assert_encoded("ocre 1 info\n\n", false);
 
-	TEST_ASSERT_NOT_NULL(actual);
-
-	for (i = 0; expected[i]; i++) {
-		TEST_ASSERT_NOT_NULL(actual[i]);
-		TEST_ASSERT_EQUAL_STRING(expected[i], actual[i]);
-	}
-
-	TEST_ASSERT_NULL(actual[i]);
+	message.request = OCRE_IPC_CREATE;
+	ocre_ipc_add(&message, "id", "web");
+	ocre_ipc_add(&message, "image", "server.wasm");
+	ocre_ipc_add(&message, "runtime", NULL);
+	ocre_ipc_add(&message, "arg", "");
+	ocre_ipc_add(&message, "arg", "two words");
+	ocre_ipc_add(&message, "env", "TEXT=first line\nsecond line");
+	assert_encoded("ocre 1 create\nid=web\nimage=server.wasm\narg=\narg=two words\n"
+		       "env=TEXT=first line\\nsecond line\n\n",
+		       false);
 }
 
-/* Frames */
-
-void test_frame_known_encoding(void)
+static void test_encode_answer(void)
 {
-	/* This is the wire format. If this test fails, OCRE_IPC_VERSION has to be incremented. */
+	assert_encoded("ocre 1 ok\n\n", true);
 
-	static const uint8_t expected[] = {
-		0x47,		  /* 7 bytes */
-		0x9f,		  /* list */
-		OCRE_IPC_VERSION, /* version */
-		0x02,		  /* OCRE_IPC_GET_CONTAINER */
-		0x62,
-		'i',
-		'd',  /* "id" */
-		0xff, /* end of list */
+	ocre_ipc_add(&message, "exit_code", "3");
+	assert_encoded("ocre 1 ok\nexit_code=3\n\n", true);
+
+	message.error = OCRE_IPC_ERROR_NOT_FOUND;
+	assert_encoded("ocre 1 error not_found\nexit_code=3\n\n", true);
+}
+
+static void test_encode_errors(void)
+{
+	static const char *const reasons[] = {
+		[OCRE_IPC_ERROR_MALFORMED] = "malformed",
+		[OCRE_IPC_ERROR_VERSION] = "version",
+		[OCRE_IPC_ERROR_UNKNOWN_REQUEST] = "unknown_request",
+		[OCRE_IPC_ERROR_UNKNOWN_FIELD] = "unknown_field",
+		[OCRE_IPC_ERROR_TOO_LARGE] = "too_large",
+		[OCRE_IPC_ERROR_BUSY] = "busy",
+		[OCRE_IPC_ERROR_NOT_FOUND] = "not_found",
+		[OCRE_IPC_ERROR_EXISTS] = "exists",
+		[OCRE_IPC_ERROR_IN_USE] = "in_use",
+		[OCRE_IPC_ERROR_NOT_RUNNING] = "not_running",
+		[OCRE_IPC_ERROR_FAILED] = "failed",
 	};
 
-	const struct ocre_ipc_request in = {.command = OCRE_IPC_GET_CONTAINER, .id = "id"};
+	for (int i = 1; i <= OCRE_IPC_ERROR_FAILED; i++) {
+		char expected[64];
 
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-	TEST_ASSERT_EQUAL_size_t(sizeof(expected), frame_len);
-	TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, frame, sizeof(expected));
-}
-
-void test_frame_partial(void)
-{
-	/* Large enough to need a 16-bit length */
-
-	char id[1000];
-	memset(id, 'a', sizeof(id) - 1);
-	id[sizeof(id) - 1] = '\0';
-
-	const struct ocre_ipc_request in = {.command = OCRE_IPC_GET_CONTAINER, .id = id};
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-
-	size_t offset, len;
-
-	for (size_t i = 0; i < frame_len; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_frame_decode(frame, i, &offset, &len));
-	}
-
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-}
-
-void test_frame_trailing_bytes(void)
-{
-	const uint8_t data[] = {0x42, 0x01, 0x02, 0x03};
-	size_t offset, len;
-
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(data, sizeof(data), &offset, &len));
-	TEST_ASSERT_EQUAL_size_t(1, offset);
-	TEST_ASSERT_EQUAL_size_t(2, len);
-}
-
-void test_frame_invalid(void)
-{
-	size_t offset, len;
-
-	/* Not a byte string, 32-bit length, 64-bit length, reserved, indefinite length */
-
-	const uint8_t invalid[] = {0x01, 0x81, 0x61, 0x5a, 0x5b, 0x5c, 0x5f, 0xff};
-
-	for (size_t i = 0; i < sizeof(invalid); i++) {
-		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_frame_decode(&invalid[i], 1, &offset, &len));
+		snprintf(expected, sizeof(expected), "ocre 1 error %s\n\n", reasons[i]);
+		message.error = i;
+		assert_encoded(expected, true);
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_text(expected, true));
+		TEST_ASSERT_EQUAL(i, decoded.error);
 	}
 }
 
-/* Requests */
+/* Values */
 
-void test_request_id_commands(void)
+static void test_every_byte_comes_back(void)
 {
-	const uint32_t commands[] = {
-		OCRE_IPC_GET_CONTAINER,	       OCRE_IPC_REMOVE_CONTAINER,    OCRE_IPC_CONTAINER_START,
-		OCRE_IPC_CONTAINER_GET_STATUS, OCRE_IPC_CONTAINER_GET_IMAGE, OCRE_IPC_CONTAINER_IS_DETACHED,
-		OCRE_IPC_CONTAINER_PAUSE,      OCRE_IPC_CONTAINER_UNPAUSE,   OCRE_IPC_CONTAINER_STOP,
-		OCRE_IPC_CONTAINER_KILL,       OCRE_IPC_CONTAINER_WAIT,	     OCRE_IPC_CONTAINER_ATTACH,
-		OCRE_IPC_REMOVE_VOLUME,	       OCRE_IPC_REMOVE_IMAGE,
+	/* All of them, and each one after each other one */
+
+	static char value[2 * 255 * 255 + 1];
+	size_t len = 0;
+
+	for (int a = 1; a < 256; a++) {
+		for (int b = 1; b < 256; b++) {
+			value[len++] = (char)a;
+			value[len++] = (char)b;
+		}
+	}
+
+	ocre_ipc_add(&message, "message", value);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, true, &data, &data_len));
+	TEST_ASSERT_EQUAL_size_t(data_len, ocre_ipc_find_end(data, data_len));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(data, data_len, true));
+	TEST_ASSERT_EQUAL_INT(0, strcmp(value, ocre_ipc_get(&decoded, "message")));
+}
+
+static void test_escapes(void)
+{
+	static const struct {
+		const char *encoded;
+		const char *value;
+	} values[] = {
+		{"\\n", "\n"},	  {"\\\\", "\\"},     {"\\\\n", "\\n"},	      {"\\\\\\n", "\\\n"},
+		{"a=b=", "a=b="}, {"\\n\\n", "\n\n"}, {" a\r\t ", " a\r\t "}, {"\xc3\xa9", "\xc3\xa9"},
 	};
 
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		struct ocre_ipc_request in = {.command = commands[i], .id = "my-id"};
+	for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+		char expected[64];
 
-		round_trip_request(&in);
-		TEST_ASSERT_EQUAL_STRING("my-id", request.id);
-
-		tearDown();
-		setUp();
-
-		/* These do not make sense without an ID */
-
-		size_t offset, len;
-
-		in.id = NULL;
-		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-		TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(frame + offset, len));
-
-		tearDown();
-		setUp();
+		ocre_ipc_clear(&message);
+		ocre_ipc_add(&message, "x", values[i].value);
+		snprintf(expected, sizeof(expected), "ocre 1 ok\nx=%s\n\n", values[i].encoded);
+		assert_encoded(expected, true);
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_text(expected, true));
+		TEST_ASSERT_EQUAL_STRING(values[i].value, ocre_ipc_get(&decoded, "x"));
 	}
+
+	/* Nothing else can follow a '\', also not the end of the line */
+
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'\\'", "ocre 1 kill\nid=a\\\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'\\'", "ocre 1 kill\nid=a\\t\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'\\'", "ocre 1 kill\nid=a\\\\\\\n\n");
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_text("ocre 1 ok\nid=a\\\n\n", true));
 }
 
-void test_request_optional_id_commands(void)
+/* Fields */
+
+static void test_get_and_next(void)
 {
-	const uint32_t commands[] = {OCRE_IPC_GET_CONTAINER_COUNT, OCRE_IPC_GET_WORKING_DIRECTORY, OCRE_IPC_GET_IMAGES,
-				     OCRE_IPC_GET_VOLUMES};
+	TEST_ASSERT_NULL(ocre_ipc_next(&message, NULL));
+	TEST_ASSERT_NULL(ocre_ipc_get(&message, "id"));
 
-	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-		struct ocre_ipc_request in = {.command = commands[i]};
+	ocre_ipc_add(&message, "id2", "wrong");
+	ocre_ipc_add(&message, "id", "a=b");
+	ocre_ipc_add(&message, "i", "wrong");
+	ocre_ipc_add(&message, "id", "second");
 
-		round_trip_request(&in);
-		TEST_ASSERT_NULL(request.id);
+	const char *field = ocre_ipc_next(&message, NULL);
 
-		tearDown();
-		setUp();
+	TEST_ASSERT_EQUAL_STRING("id2=wrong", field);
+	TEST_ASSERT_NULL(ocre_ipc_value(field, "id"));
+	field = ocre_ipc_next(&message, field);
+	TEST_ASSERT_EQUAL_STRING("a=b", ocre_ipc_value(field, "id"));
+	field = ocre_ipc_next(&message, field);
+	field = ocre_ipc_next(&message, field);
+	TEST_ASSERT_EQUAL_STRING("id=second", field);
+	TEST_ASSERT_NULL(ocre_ipc_next(&message, field));
 
-		in.id = "image.wasm";
-		round_trip_request(&in);
-		TEST_ASSERT_EQUAL_STRING("image.wasm", request.id);
+	TEST_ASSERT_EQUAL_STRING("a=b", ocre_ipc_get(&message, "id"));
+	TEST_ASSERT_NULL(ocre_ipc_get(&message, "id3"));
 
-		tearDown();
-		setUp();
-	}
+	ocre_ipc_clear(&message);
+	TEST_ASSERT_NULL(ocre_ipc_next(&message, NULL));
+	TEST_ASSERT_EQUAL_size_t(0, message.size);
 }
 
-void test_request_create_minimal(void)
+/* The rules of the requests */
+
+static void test_requests(void)
 {
-	const struct ocre_ipc_request in = {.command = OCRE_IPC_CREATE_CONTAINER, .image = "image.wasm"};
+	for (int i = OCRE_IPC_NONE + 1; i < OCRE_IPC_REQUEST_COUNT; i++) {
+		const struct ocre_ipc_info *info = ocre_ipc_get_info(i);
 
-	round_trip_request(&in);
-	TEST_ASSERT_NULL(request.id);
-	TEST_ASSERT_EQUAL_STRING("image.wasm", request.image);
-	TEST_ASSERT_NULL(request.runtime);
-	TEST_ASSERT_FALSE(request.detached);
-	TEST_ASSERT_FALSE(request.auto_remove);
-	TEST_ASSERT_FALSE(request.interactive);
-	TEST_ASSERT_NULL(request.restart);
-	TEST_ASSERT_NULL(request.argv);
-	TEST_ASSERT_NULL(request.envp);
-	TEST_ASSERT_NULL(request.capabilities);
-	TEST_ASSERT_NULL(request.mounts);
-	TEST_ASSERT_NULL(request.devices);
-}
+		/* Without the fields that it needs, one after the other */
 
-void test_request_create_full(void)
-{
-	const struct ocre_ipc_request in = {
-		.command = OCRE_IPC_CREATE_CONTAINER,
-		.id = "id",
-		.image = "image.wasm",
-		.runtime = "wamr/wasip1",
-		.detached = true,
-		.auto_remove = true,
-		.interactive = true,
-		.restart = "always",
-		.argv = (char *[]){"a", "", "c", "d", "e", "f", "g", "h", "i", "j", NULL},
-		.envp = (char *[]){"A=B", NULL},
-		.capabilities = (char *[]){NULL},
-		.mounts = (char *[]){"/a:/b", "/c:/d", NULL},
-		.devices = (char *[]){"/dev/null=null", NULL},
-	};
+		for (int missing = 0; missing < info->required; missing++) {
+			ocre_ipc_clear(&message);
+			message.request = i;
 
-	round_trip_request(&in);
-	TEST_ASSERT_EQUAL_STRING("id", request.id);
-	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", request.runtime);
-	TEST_ASSERT_TRUE(request.detached);
-	TEST_ASSERT_TRUE(request.auto_remove);
-	TEST_ASSERT_TRUE(request.interactive);
-	TEST_ASSERT_EQUAL_STRING("always", request.restart);
-	assert_equal_strings(in.argv, request.argv);
-	assert_equal_strings(in.envp, request.envp);
-	assert_equal_strings(in.capabilities, request.capabilities);
-	assert_equal_strings(in.mounts, request.mounts);
-	assert_equal_strings(in.devices, request.devices);
-}
+			for (int j = 0; j < info->required; j++) {
+				ocre_ipc_add(&message, info->fields[j], j == missing ? NULL : "x");
+			}
 
-/* Fail each of the allocations until there is nothing else to fail. The sanitizer checks that nothing is leaked. */
-void test_request_without_memory(void)
-{
-	const struct ocre_ipc_request in = {
-		.command = OCRE_IPC_CREATE_CONTAINER,
-		.id = "id",
-		.image = "image.wasm",
-		.argv = (char *[]){"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", NULL},
-		.envp = (char *[]){"A=B", NULL},
-	};
-	size_t offset, len;
-	int n;
-
-	fail_alloc_start(1);
-	enum ocre_ipc_error error = ocre_ipc_request_encode(&in, &frame, &frame_len);
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NO_MEMORY, error);
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-
-	for (n = 1;; n++) {
-		fail_alloc_start(n);
-		error = ocre_ipc_request_decode(frame + offset, len, &request);
-
-		if (!fail_alloc_stop()) {
-			break;
+			free(data);
+			TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, false, &data, &data_len));
+			TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode(data, data_len, false));
+			TEST_ASSERT_NOT_NULL(strstr(ocre_ipc_get(&decoded, "message"), info->fields[missing]));
 		}
 
-		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NO_MEMORY, error);
-		ocre_ipc_request_clear(&request);
-	}
+		/* With all the fields */
 
-	TEST_ASSERT_GREATER_THAN_INT(10, n);
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, error);
-	assert_equal_strings(in.argv, request.argv);
-}
+		ocre_ipc_clear(&message);
+		message.request = i;
 
-void test_request_get_containers(void)
-{
-	const struct ocre_ipc_request in = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = 12345};
+		for (int j = 0; info->fields[j]; j++) {
+			char name[32];
+			const size_t len = strcspn(info->fields[j], "=*");
 
-	round_trip_request(&in);
-	TEST_ASSERT_EQUAL_INT32(12345, request.max_size);
-}
+			snprintf(name, sizeof(name), "%.*s", (int)len, info->fields[j]);
+			ocre_ipc_add(&message, name, info->fields[j][len] == '=' ? "1" : "x");
 
-void test_request_pull(void)
-{
-	size_t offset, len;
-	struct ocre_ipc_request in = {.command = OCRE_IPC_PULL_IMAGE, .id = "a.wasm", .url = "http://host/a.wasm"};
+			if (info->fields[j][len] == '*') {
+				ocre_ipc_add(&message, name, "y");
+			}
+		}
 
-	round_trip_request(&in);
-	TEST_ASSERT_EQUAL_STRING("a.wasm", request.id);
-	TEST_ASSERT_EQUAL_STRING("http://host/a.wasm", request.url);
-
-	/* Both are needed */
-
-	for (int i = 0; i < 2; i++) {
-		tearDown();
-		setUp();
-
-		in.id = i ? NULL : "a.wasm";
-		in.url = i ? "http://host/a.wasm" : NULL;
-		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-		TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
-		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(frame + offset, len));
+		free(data);
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, false, &data, &data_len));
+		TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_OK, decode(data, data_len, false), info->name);
+		TEST_ASSERT_EQUAL(i, decoded.request);
+		TEST_ASSERT_EQUAL_size_t(message.size, decoded.size);
+		TEST_ASSERT_TRUE(!message.size || !memcmp(message.fields, decoded.fields, message.size));
 	}
 }
 
-void test_request_logs(void)
+static void test_refused_fields(void)
 {
-	for (int i = 0; i < 2; i++) {
-		const struct ocre_ipc_request in = {.command = OCRE_IPC_CONTAINER_LOGS, .id = "id", .follow = i};
-
-		round_trip_request(&in);
-		TEST_ASSERT_EQUAL_STRING("id", request.id);
-		TEST_ASSERT_EQUAL(i, request.follow);
-		tearDown();
-		setUp();
-	}
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "'read_only'", "ocre 1 create\nimage=a\nread_only=1\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "'id'", "ocre 1 info\nid=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "''", "ocre 1 info\n=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "'i'", "ocre 1 kill\nid=a\ni=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "'id2'", "ocre 1 kill\nid=a\nid2=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_FIELD, "'arg*'", "ocre 1 create\nimage=a\narg*=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'id'", "ocre 1 kill\nid=a\nid=b\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'follow'", "ocre 1 logs\nid=a\nfollow=yes\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'follow'", "ocre 1 logs\nid=a\nfollow=0\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'follow'", "ocre 1 logs\nid=a\nfollow=11\n\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "'='", "ocre 1 kill\nid\n\n");
 }
 
-void test_request_start(void)
+static void test_refused_requests(void)
 {
-	const struct ocre_ipc_request in = {
-		.command = OCRE_IPC_CONTAINER_START, .id = "id", .explicit_stdio = {false, true, false}};
-
-	round_trip_request(&in);
-	TEST_ASSERT_FALSE(request.explicit_stdio[0]);
-	TEST_ASSERT_TRUE(request.explicit_stdio[1]);
-	TEST_ASSERT_FALSE(request.explicit_stdio[2]);
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_REQUEST, "'restart'", "ocre 1 restart\nid=a\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_REQUEST, "'none'", "ocre 1 none\n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_REQUEST, "''", "ocre 1 \n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_REQUEST, "'info '", "ocre 1 info \n\n");
+	assert_refused(OCRE_IPC_ERROR_UNKNOWN_REQUEST, "'ok'", "ocre 1 ok\n\n");
 }
 
-void test_request_size_limit(void)
+static void test_not_a_message(void)
 {
-	/* Find the largest string that fits, and check that it is delivered intact */
-
-	static char id[OCRE_IPC_MESSAGE_MAX + 2];
-	memset(id, 'a', sizeof(id) - 1);
-
-	struct ocre_ipc_request in = {.command = OCRE_IPC_GET_CONTAINER, .id = id};
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_TOO_LARGE, ocre_ipc_request_encode(&in, &frame, &frame_len));
-
-	/* list, version, command, 3 bytes of string header, end of list */
-
-	id[OCRE_IPC_MESSAGE_MAX - 6] = '\0';
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_TOO_LARGE, ocre_ipc_request_encode(&in, &frame, &frame_len));
-
-	id[OCRE_IPC_MESSAGE_MAX - 7] = '\0';
-	round_trip_request(&in);
-	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_FRAME_MAX, frame_len);
-	TEST_ASSERT_EQUAL_STRING(id, request.id);
-}
-
-void test_request_version_mismatch(void)
-{
-	/* The rest of the message is meaningless */
-
-	const uint8_t message[] = {0x9f, OCRE_IPC_VERSION + 1, 0xf6, 0xff};
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_VERSION, decode_request(message, sizeof(message)));
-}
-
-void test_request_unknown_command(void)
-{
-	const uint8_t message[] = {0x9f, OCRE_IPC_VERSION, 0x18, 0xee, 0xf6, 0xff};
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_COMMAND, decode_request(message, sizeof(message)));
-}
-
-void test_request_malformed(void)
-{
-	const uint8_t empty[] = {0x80};
-	const uint8_t not_a_list[] = {OCRE_IPC_VERSION, 0x04, 0xf6};
-	const uint8_t wrong_type[] = {0x9f, OCRE_IPC_VERSION, 0x02, 0x05, 0xff};
-	const uint8_t too_many_elements[] = {0x9f, OCRE_IPC_VERSION, 0x04, 0xf6, 0x00, 0xff};
-	const uint8_t trailing[] = {0x9f, OCRE_IPC_VERSION, 0x04, 0xf6, 0xff, 0x00};
-	const uint8_t nul_in_string[] = {0x9f, OCRE_IPC_VERSION, 0x02, 0x63, 'a', 0x00, 'b', 0xff};
-	const uint8_t string_too_long[] = {0x9f, OCRE_IPC_VERSION, 0x02, 0x79, 0xff, 0xff, 'a', 0xff};
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(empty, 0));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(empty, sizeof(empty)));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(not_a_list, sizeof(not_a_list)));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(wrong_type, sizeof(wrong_type)));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(too_many_elements, sizeof(too_many_elements)));
-	ocre_ipc_request_clear(&request);
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(trailing, sizeof(trailing)));
-	ocre_ipc_request_clear(&request);
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(nul_in_string, sizeof(nul_in_string)));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(string_too_long, sizeof(string_too_long)));
-}
-
-void test_request_corrupted(void)
-{
-	/* Whatever we receive, we must not crash, leak, or read out of bounds. The sanitizers do the actual checks. */
-
-	const struct ocre_ipc_request in = {
-		.command = OCRE_IPC_CREATE_CONTAINER,
-		.id = "id",
-		.image = "image.wasm",
-		.runtime = "wamr/wasip1",
-		.argv = (char *[]){"a", "b", NULL},
-		.envp = (char *[]){"A=B", NULL},
-		.mounts = (char *[]){"/a:/b", NULL},
-		.devices = (char *[]){"/c=null", NULL},
+	static const char *const texts[] = {
+		"\n",
+		"\n\n",
+		"GET / HTTP/1.1\n\n",
+		"ocre\n\n",
+		"ocre \n\n",
+		"ocre info\n\n",
+		"ocre 1\n\n",
+		"ocre 1info\n\n",
+		"ocre -1 info\n\n",
+		"ocre +1 info\n\n",
+		"ocre  1 info\n\n",
+		" ocre 1 info\n\n",
+		"Ocre 1 info\n\n",
+		"id=a\n\n",
 	};
 
-	size_t offset, len;
+	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+		assert_refused(OCRE_IPC_ERROR_MALFORMED, "not a message", texts[i]);
+		TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_ERROR_MALFORMED, decode_text(texts[i], true), texts[i]);
+	}
 
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&in, &frame, &frame_len));
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_frame_decode(frame, frame_len, &offset, &len));
+	/* Not complete, or with something after it */
 
-	uint8_t *message = frame + offset;
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "after it", "ocre 1 info\n");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "after it", "ocre 1 info\n\nx");
+	assert_refused(OCRE_IPC_ERROR_MALFORMED, "after it", "ocre 1 info\n\n\n");
+
+	/* A zero byte */
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode("ocre 1 kill\nid=a\0b\n\n", 20, false));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode("ocre 1 kill\nid=a\n\0\n", 19, false));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode("ocre 1 info\0\n\n", 14, false));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode("ocre 1 ok\nid=\0\n\n", 16, true));
+
+	/* The first line never ends */
+
+	char line[1000];
+
+	memset(line, 'a', sizeof(line));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode(line, sizeof(line), false));
+	memcpy(line, "ocre 1 ", 7);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode(line, sizeof(line), false));
+}
+
+static void test_versions(void)
+{
+	/* In both directions, the text has both versions. The rest of the message can be anything. */
+
+	assert_refused(OCRE_IPC_ERROR_VERSION,
+		       "ocred speaks version 1 of the protocol, and the client speaks version 2",
+		       "ocre 2 something new\n\n");
+	assert_refused(OCRE_IPC_ERROR_VERSION, "version 0", "ocre 0 info\n\n");
+	assert_refused(OCRE_IPC_ERROR_VERSION, "version 12345", "ocre 12345 info\nno field\n\n");
+	assert_refused(OCRE_IPC_ERROR_VERSION, "version", "ocre 99999999999999999999999999 info\n\n");
+
+	/* This is what the client gets */
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_VERSION, decode_text("ocre 2 info\n\n", false));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&decoded, true, &data, &data_len));
+	TEST_ASSERT_EQUAL_INT(0, strncmp(data, "ocre 1 error version\nmessage=", 29));
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_VERSION, decode_text("ocre 2 error version\n\n", true));
+	TEST_ASSERT_EQUAL_STRING("ocred speaks version 2 of the protocol, and the client speaks version 1",
+				 ocre_ipc_get(&decoded, "message"));
+}
+
+static void test_answers(void)
+{
+	/* We do not know this field and this reason, because the daemon is newer */
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_text("ocre 1 ok\nnew=1\nid=a\nid=b\n\n", true));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decoded.error);
+	TEST_ASSERT_EQUAL_STRING("a", ocre_ipc_get(&decoded, "id"));
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode_text("ocre 1 error something_new\nmessage=text\n\n", true));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_FAILED, decoded.error);
+	TEST_ASSERT_EQUAL_STRING("text", ocre_ipc_get(&decoded, "message"));
+
+	/* These are not answers */
+
+	static const char *const texts[] = {"ocre 1 info\n\n", "ocre 1 error\n\n", "ocre 1 okay\n\n", "ocre 1 \n\n"};
+
+	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+		TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_ERROR_MALFORMED, decode_text(texts[i], true), texts[i]);
+	}
+}
+
+/* Receiving and limits */
+
+static void test_find_end(void)
+{
+	static const char text[] = "ocre 1 kill\nid=a\\n\\nb\n\n";
+	const size_t len = sizeof(text) - 1;
+
+	/* One byte at a time */
+
+	for (size_t i = 0; i < len; i++) {
+		TEST_ASSERT_EQUAL_size_t(0, ocre_ipc_find_end(text, i));
+	}
+
+	TEST_ASSERT_EQUAL_size_t(len, ocre_ipc_find_end(text, len));
+
+	/* It does not look at what comes after it */
+
+	TEST_ASSERT_EQUAL_size_t(4, ocre_ipc_find_end("ab\n\ncd\n\n", 8));
+	TEST_ASSERT_EQUAL_size_t(1, ocre_ipc_find_end("\n", 1));
+	TEST_ASSERT_EQUAL_size_t(0, ocre_ipc_find_end("a\n", 2));
+}
+
+static void test_size_limit(void)
+{
+	/* "ocre 1 kill\nid=" and "\n\n" */
+
+	const size_t largest = OCRE_IPC_REQUEST_MAX - 15 - 2;
+	char *value = malloc(largest + 2);
+
+	TEST_ASSERT_NOT_NULL(value);
+	memset(value, 'a', largest + 1);
+	value[largest + 1] = '\0';
+
+	/* One byte too much. An answer has no limit. */
+
+	message.request = OCRE_IPC_KILL;
+	ocre_ipc_add(&message, "id", value);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_TOO_LARGE, ocre_ipc_encode(&message, false, &data, &data_len));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, true, &data, &data_len));
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(data, data_len, true));
+	TEST_ASSERT_EQUAL_STRING(value, ocre_ipc_get(&decoded, "id"));
+
+	/* Somebody else can still send it */
+
+	char *request = malloc(OCRE_IPC_REQUEST_MAX + 2);
+
+	TEST_ASSERT_NOT_NULL(request);
+	snprintf(request, OCRE_IPC_REQUEST_MAX + 2, "ocre 1 kill\nid=%s\n\n", value);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_TOO_LARGE, decode(request, OCRE_IPC_REQUEST_MAX + 1, false));
+	free(request);
+
+	/* The largest one */
+
+	value[largest] = '\0';
+	ocre_ipc_clear(&message);
+	message.request = OCRE_IPC_KILL;
+	ocre_ipc_add(&message, "id", value);
+	free(data);
+	data = NULL;
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, false, &data, &data_len));
+	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_REQUEST_MAX, data_len);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(data, data_len, false));
+	TEST_ASSERT_EQUAL_STRING(value, ocre_ipc_get(&decoded, "id"));
+
+	free(value);
+}
+
+static void test_without_memory(void)
+{
+	static const char request[] = "ocre 1 kill\nid=a\n\n";
+
+	/* A field that is lost must not be sent as if it was never there */
+
+	message.request = OCRE_IPC_KILL;
+	fail_alloc_start(1);
+	ocre_ipc_add(&message, "id", "a");
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_TRUE(message.failed);
+	ocre_ipc_add(&message, "id", "a");
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_FAILED, ocre_ipc_encode(&message, false, &data, &data_len));
+	assert_encoded("ocre 1 error failed\n\n", true);
+	free(data);
+	data = NULL;
+
+	ocre_ipc_clear(&message);
+	message.request = OCRE_IPC_KILL;
+	ocre_ipc_add(&message, "id", "a");
+	fail_alloc_start(1);
+	enum ocre_ipc_error error = ocre_ipc_encode(&message, false, &data, &data_len);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_FAILED, error);
+
+	fail_alloc_start(1);
+	error = ocre_ipc_decode(request, sizeof(request) - 1, false, &decoded);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_FAILED, error);
+	ocre_ipc_clear(&decoded);
+
+	/* Not even for the reason */
+
+	fail_alloc_start(1);
+	error = ocre_ipc_decode("x\n\n", 3, false, &decoded);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, error);
+	TEST_ASSERT_NULL(ocre_ipc_get(&decoded, "message"));
+}
+
+/* Whatever we receive, we must not crash, leak, or read out of bounds. The sanitizers do the actual checks. */
+static void test_corrupted(void)
+{
+	char text[] = "ocre 1 create\nid=id\nimage=a.wasm\ndetached=1\narg=a\\nb\\\\\nenv=A=B\n\n";
+	const size_t len = sizeof(text) - 1;
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(text, len, false));
 
 	/* Truncated */
 
 	for (size_t i = 0; i < len; i++) {
-		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_request(message, i));
-		ocre_ipc_request_clear(&request);
+		TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode(text, i, false));
 	}
 
-	/* Every possible value on every position */
+	/* Every possible value on every position. What is accepted must come back in the same way. */
 
 	for (size_t i = 0; i < len; i++) {
-		uint8_t original = message[i];
+		const char original = text[i];
 
 		for (int value = 0; value <= UINT8_MAX; value++) {
-			message[i] = value;
-			decode_request(message, len);
-			ocre_ipc_request_clear(&request);
-			decode_response(message, len);
-			ocre_ipc_response_clear(&response);
+			text[i] = (char)value;
+			decode(text, len, true);
+
+			if (!decode(text, len, false)) {
+				free(data);
+				TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&decoded, false, &data, &data_len));
+				TEST_ASSERT_EQUAL_size_t(len, data_len);
+				TEST_ASSERT_EQUAL_MEMORY(text, data, len);
+			}
 		}
 
-		message[i] = original;
+		text[i] = original;
 	}
 }
 
-/* Responses */
-
-void test_response_result(void)
+static void test_random_messages(void)
 {
-	const int32_t results[] = {0, 1, -1, INT32_MAX, INT32_MIN};
+	/* More often the bytes that mean something */
 
-	for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); i++) {
-		const struct ocre_ipc_response in = {.command = OCRE_IPC_CONTAINER_WAIT, .result = results[i]};
+	static const char bytes[] = "\n\n\n===\\\\\\nnid1 \0ax";
 
-		round_trip_response(&in);
-		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_CONTAINER_WAIT, response.command);
-		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-		TEST_ASSERT_EQUAL_INT32(results[i], response.result);
-		TEST_ASSERT_NULL(response.string);
-		TEST_ASSERT_NULL(response.strings);
+	srand(1);
 
-		tearDown();
-		setUp();
+	for (int i = 0; i < 20000; i++) {
+		char text[64] = "ocre 1 kill\nid=";
+		const size_t start = rand() % 2 ? 15 : 12;
+		const size_t len = start + rand() % (sizeof(text) - start);
+
+		for (size_t j = start; j < len; j++) {
+			text[j] = bytes[rand() % (sizeof(bytes) - 1)];
+		}
+
+		if (len && !decode(text, len, false)) {
+			free(data);
+			TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&decoded, false, &data, &data_len));
+			TEST_ASSERT_EQUAL_size_t(len, data_len);
+			TEST_ASSERT_EQUAL_MEMORY(text, data, len);
+		}
 	}
 }
 
-void test_response_strings(void)
-{
-	const struct ocre_ipc_response in = {
-		.command = OCRE_IPC_GET_CONTAINERS,
-		.result = 2,
-		.string = "string",
-		.strings = (char *[]){"one", "two", NULL},
-	};
+/* The page and the code have to say the same */
 
-	round_trip_response(&in);
-	TEST_ASSERT_EQUAL_STRING("string", response.string);
-	assert_equal_strings(in.strings, response.strings);
+static char *read_page(void)
+{
+	FILE *f = fopen(OCRE_PROTOCOL_PAGE, "r");
+	TEST_ASSERT_NOT_NULL(f);
+
+	static char page[65536];
+
+	page[fread(page, 1, sizeof(page) - 1, f)] = '\0';
+	fclose(f);
+
+	return page;
 }
 
-void test_response_error(void)
+/* Get a cell of the row of a table that has `NAME` in its first cell. The rows are searched from the title on. */
+static void get_cell(const char *title, const char *name, int number, char *cell, size_t size)
 {
-	const struct ocre_ipc_response in = {.command = OCRE_IPC_CONTAINER_KILL, .error = OCRE_IPC_ERROR_NOT_FOUND};
+	char quoted[64];
+	const char *line = strstr(read_page(), title);
 
-	round_trip_response(&in);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
-	TEST_ASSERT_EQUAL_STRING("container not found", ocre_ipc_strerror(response.error));
-}
+	TEST_ASSERT_NOT_NULL_MESSAGE(line, title);
+	snprintf(quoted, sizeof(quoted), "`%s`", name);
 
-void test_command_names(void)
-{
-	/* If there is a new command, it needs a name */
+	while ((line = strstr(line, "\n| "))) {
+		line += 2;
 
-	for (uint32_t command = OCRE_IPC_CREATE_CONTAINER; command <= OCRE_IPC_CONTAINER_LOGS; command++) {
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, strcmp("unknown command", ocre_ipc_strcommand(command)),
-					      "A command has no name");
+		const char *found = strstr(line, quoted);
+
+		if (found && found < line + strcspn(line, "|\n")) {
+			for (int i = 0; i < number; i++) {
+				line += strcspn(line, "|") + 1;
+			}
+
+			snprintf(cell, size, "%.*s", (int)strcspn(line, "|\n"), line);
+			return;
+		}
 	}
 
-	TEST_ASSERT_EQUAL_STRING("wait for container", ocre_ipc_strcommand(OCRE_IPC_CONTAINER_WAIT));
-	TEST_ASSERT_EQUAL_STRING("pull image", ocre_ipc_strcommand(OCRE_IPC_PULL_IMAGE));
-	TEST_ASSERT_EQUAL_STRING("unknown command", ocre_ipc_strcommand(0));
-	TEST_ASSERT_EQUAL_STRING("unknown command", ocre_ipc_strcommand(OCRE_IPC_CONTAINER_LOGS + 1));
+	TEST_FAIL_MESSAGE(name);
 }
 
-void test_response_malformed(void)
+static int count_names(const char *cell)
 {
-	const uint8_t message[] = {0x9f, OCRE_IPC_VERSION, 0x04, 0xff};
-	const uint8_t version[] = {0x9f, OCRE_IPC_VERSION + 1, 0x04, 0xff};
+	int count = 0;
 
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, decode_response(message, sizeof(message)));
-	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_VERSION, decode_response(version, sizeof(version)));
+	for (; *cell; cell++) {
+		count += *cell == '`';
+	}
+
+	return count / 2;
+}
+
+/* Count the names in the first cells of the first table after this title */
+static int count_rows(const char *title)
+{
+	int count = 0;
+	const char *line = strstr(read_page(), title);
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(line, title);
+	line = strstr(line, "\n| ");
+	TEST_ASSERT_NOT_NULL_MESSAGE(line, title);
+
+	for (line++; *line == '|'; line += strcspn(line, "\n") + 1) {
+		char cell[256];
+
+		snprintf(cell, sizeof(cell), "%.*s", (int)strcspn(line + 1, "|"), line + 1);
+		count += count_names(cell);
+	}
+
+	return count;
+}
+
+static void test_table_of_the_page(void)
+{
+	/* Also nothing that the code does not have */
+
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_REQUEST_COUNT - 1, count_rows("\n## Requests\n"));
+
+	for (int i = OCRE_IPC_NONE + 1; i < OCRE_IPC_REQUEST_COUNT; i++) {
+		char cell[256];
+		int count = 0;
+		const struct ocre_ipc_info *info = ocre_ipc_get_info(i);
+
+		get_cell("\n## Requests\n", info->name, 2, cell, sizeof(cell));
+		TEST_ASSERT_EQUAL_MESSAGE(info->files, strstr(cell, "yes") != NULL, info->name);
+
+		get_cell("\n## Requests\n", info->name, 1, cell, sizeof(cell));
+
+		const bool has_section = strstr(cell, "below");
+
+		for (; info->fields[count]; count++) {
+			char name[32];
+			char quoted[40];
+
+			snprintf(name, sizeof(name), "%.*s", (int)strcspn(info->fields[count], "=*"),
+				 info->fields[count]);
+
+			if (has_section) {
+				char meaning[256];
+
+				get_cell("\n### create\n", name, 1, meaning, sizeof(meaning));
+				TEST_ASSERT_EQUAL_MESSAGE(strchr(info->fields[count], '=') != NULL,
+							  strstr(meaning, "`1`") != NULL, name);
+				TEST_ASSERT_EQUAL_MESSAGE(strchr(info->fields[count], '*') != NULL,
+							  strstr(meaning, "A list") != NULL, name);
+			} else {
+				snprintf(quoted, sizeof(quoted), "`%s`", name);
+				TEST_ASSERT_NOT_NULL_MESSAGE(strstr(cell, quoted), quoted);
+			}
+		}
+
+		if (has_section) {
+			TEST_ASSERT_EQUAL_INT(count, count_rows("\n### create\n"));
+		} else {
+			TEST_ASSERT_EQUAL_INT_MESSAGE(count_names(cell), count, info->name);
+			TEST_ASSERT_EQUAL_MESSAGE(info->required == 0 && count > 0,
+						  strstr(cell, "only this one") != NULL, info->name);
+		}
+	}
+}
+
+static void test_reasons_of_the_page(void)
+{
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_ERROR_FAILED, count_rows("\n## Errors\n"));
+
+	for (int i = 1; i <= OCRE_IPC_ERROR_FAILED; i++) {
+		char cell[256];
+		char reason[32];
+
+		message.error = i;
+		free(data);
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, true, &data, &data_len));
+		TEST_ASSERT_EQUAL_INT(1, sscanf(data, "ocre 1 error %31s", reason));
+		get_cell("\n## Errors\n", reason, 1, cell, sizeof(cell));
+	}
 }
 
 int main(void)
 {
 	UNITY_BEGIN();
-	RUN_TEST(test_frame_known_encoding);
-	RUN_TEST(test_frame_partial);
-	RUN_TEST(test_frame_trailing_bytes);
-	RUN_TEST(test_frame_invalid);
-	RUN_TEST(test_request_id_commands);
-	RUN_TEST(test_request_optional_id_commands);
-	RUN_TEST(test_request_create_minimal);
-	RUN_TEST(test_request_create_full);
-	RUN_TEST(test_request_without_memory);
-	RUN_TEST(test_request_get_containers);
-	RUN_TEST(test_request_pull);
-	RUN_TEST(test_request_logs);
-	RUN_TEST(test_request_start);
-	RUN_TEST(test_request_size_limit);
-	RUN_TEST(test_request_version_mismatch);
-	RUN_TEST(test_request_unknown_command);
-	RUN_TEST(test_request_malformed);
-	RUN_TEST(test_request_corrupted);
-	RUN_TEST(test_response_result);
-	RUN_TEST(test_response_strings);
-	RUN_TEST(test_response_error);
-	RUN_TEST(test_command_names);
-	RUN_TEST(test_response_malformed);
+	RUN_TEST(test_encode_request);
+	RUN_TEST(test_encode_answer);
+	RUN_TEST(test_encode_errors);
+	RUN_TEST(test_every_byte_comes_back);
+	RUN_TEST(test_escapes);
+	RUN_TEST(test_get_and_next);
+	RUN_TEST(test_requests);
+	RUN_TEST(test_refused_fields);
+	RUN_TEST(test_refused_requests);
+	RUN_TEST(test_not_a_message);
+	RUN_TEST(test_versions);
+	RUN_TEST(test_answers);
+	RUN_TEST(test_find_end);
+	RUN_TEST(test_size_limit);
+	RUN_TEST(test_without_memory);
+	RUN_TEST(test_corrupted);
+	RUN_TEST(test_random_messages);
+	RUN_TEST(test_table_of_the_page);
+	RUN_TEST(test_reasons_of_the_page);
 	return UNITY_END();
 }

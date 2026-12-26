@@ -32,6 +32,7 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
 
+#include "../../unit/common/capture.h"
 #include "../../unit/common/http_server.h"
 #include "daemon.h"
 
@@ -79,40 +80,54 @@ static int raw_connect(void)
 	return s;
 }
 
-/* Receive a response and close the socket */
-static struct ocre_ipc_response raw_response(int s)
+/* Receive an answer and close the socket */
+static struct ocre_ipc_message raw_answer(int s)
 {
-	uint8_t buffer[4096];
+	static char buffer[65536];
 	size_t received = 0;
-	size_t offset, len;
-	int complete;
-	struct ocre_ipc_response response;
+	struct ocre_ipc_message answer;
 
-	while ((complete = ocre_ipc_frame_decode(buffer, received, &offset, &len)) == 0) {
+	/* The daemon should close it after the answer */
+
+	for (;;) {
 		ssize_t n = recv(s, buffer + received, sizeof(buffer) - received, 0);
-		TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, n, "No response");
+		TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, n, "No answer");
+		if (n == 0) {
+			break;
+		}
 		received += n;
 	}
 
-	TEST_ASSERT_EQUAL_INT(1, complete);
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_decode(buffer + offset, len, &response));
-
-	/* The daemon should close it after the response */
-
-	TEST_ASSERT_EQUAL_INT(0, recv(s, buffer, sizeof(buffer), 0));
 	close(s);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_decode(buffer, received, true, &answer));
 
-	return response;
+	return answer;
 }
 
-static void assert_raw_error(const uint8_t *data, size_t len, uint32_t error)
+static int raw_request(const char *text)
 {
 	int s = raw_connect();
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, data, len, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, text, strlen(text), NULL, 0));
 
-	struct ocre_ipc_response response = raw_response(s);
-	TEST_ASSERT_EQUAL_UINT32(error, response.error);
-	ocre_ipc_response_clear(&response);
+	return s;
+}
+
+/* Send a request that is refused, and check that a message tells the user why */
+static void assert_refused(const char *text, enum ocre_ipc_error error, const char *message)
+{
+	struct ocre_ipc_message answer = raw_answer(raw_request(text));
+
+	TEST_ASSERT_EQUAL_MESSAGE(error, answer.error, text);
+	TEST_ASSERT_EQUAL_STRING_MESSAGE(message, ocre_ipc_get(&answer, "message"), text);
+	ocre_ipc_clear(&answer);
+}
+
+static void assert_error(int s, enum ocre_ipc_error error)
+{
+	struct ocre_ipc_message answer = raw_answer(s);
+
+	TEST_ASSERT_EQUAL(error, answer.error);
+	ocre_ipc_clear(&answer);
 }
 
 /* Run a shell command, and get its output. The output only ends when nothing else holds the pipe. */
@@ -199,53 +214,96 @@ static int count_daemon_fds(void)
 
 void test_error_not_found(void)
 {
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_KILL, .id = "does-not-exist"};
-	struct ocre_ipc_response response;
+	static const char *const requests[] = {"containers", "wait", "stop", "kill", "pause", "unpause", "remove"};
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_call(daemon_socket, &request, NULL, 0, &response));
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_NOT_FOUND, response.error);
+	for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		char text[64];
+
+		snprintf(text, sizeof(text), "ocre 1 %s\nid=does-not-exist\n\n", requests[i]);
+		assert_error(raw_request(text), OCRE_IPC_ERROR_NOT_FOUND);
+	}
+
+	assert_error(raw_request("ocre 1 images\nname=does-not-exist\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
+	assert_error(raw_request("ocre 1 remove_image\nname=does-not-exist\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
+	assert_error(raw_request("ocre 1 remove_volume\nname=does-not-exist\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
 }
 
-void test_error_malformed(void)
+/* A program only looks at the reasons */
+void test_error_reasons(void)
 {
-	const uint8_t not_a_frame[] = {0xff};
-	const uint8_t garbage[] = {0x43, 0x01, 0x02, 0x03};
-	const uint8_t empty[] = {0x40};
-	const uint8_t trailing[] = {0x45, 0x9f, OCRE_IPC_VERSION, 0x04, 0xf6, 0xff, 0x00};
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "return0.wasm", "new", false, NULL));
 
-	assert_raw_error(not_a_frame, sizeof(not_a_frame), OCRE_IPC_ERROR_MALFORMED);
-	assert_raw_error(garbage, sizeof(garbage), OCRE_IPC_ERROR_MALFORMED);
-	assert_raw_error(empty, sizeof(empty), OCRE_IPC_ERROR_MALFORMED);
-	assert_raw_error(trailing, sizeof(trailing), OCRE_IPC_ERROR_MALFORMED);
+	assert_error(raw_request("ocre 1 wait\nid=new\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
+	assert_error(raw_request("ocre 1 kill\nid=new\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
+
+	start_sleep("busy");
+	assert_error(raw_request("ocre 1 unpause\nid=busy\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
+	assert_refused("ocre 1 remove\nid=busy\n\n", OCRE_IPC_ERROR_IN_USE, "Container 'busy' is running");
+	assert_refused("ocre 1 remove_image\nname=" SLEEP_IMAGE "\n\n", OCRE_IPC_ERROR_IN_USE,
+		       "'" SLEEP_IMAGE "' is used by container 'busy'");
+	assert_refused("ocre 1 create\nid=new\nimage=return0.wasm\n\n", OCRE_IPC_ERROR_EXISTS,
+		       "Container with ID 'new' already exists");
+	assert_error(raw_request("ocre 1 create\nimage=does-not-exist\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
+	assert_error(raw_request("ocre 1 create\nimage=return0.wasm\nruntime=other\n\n"), OCRE_IPC_ERROR_FAILED);
+
+	/* This does not tell if there is another file */
+
+	assert_error(raw_request("ocre 1 remove_image\nname=../containers\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
+	assert_error(raw_request("ocre 1 remove_volume\nname=../containers\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
 }
 
-void test_error_unknown_command(void)
+/* The rules are in the unit tests. This is what a client in another language gets. */
+void test_refused_requests(void)
 {
-	const uint8_t frame[] = {0x46, 0x9f, OCRE_IPC_VERSION, 0x18, 0x63, 0xf6, 0xff};
+	static char large[OCRE_IPC_REQUEST_MAX + 2];
+	static const struct {
+		const char *request;
+		enum ocre_ipc_error error;
+		const char *message;
+	} requests[] = {
+		{"GET / HTTP/1.1\r\nHost: x\n\n", OCRE_IPC_ERROR_MALFORMED, "This is not a message of Ocre"},
+		{"ocre 1 info\n\nx", OCRE_IPC_ERROR_MALFORMED,
+		 "There is a zero byte in the message, or something after it"},
+		{"ocre 1 kill\n\n", OCRE_IPC_ERROR_MALFORMED, "The request 'kill' needs the field 'id'"},
+		{"ocre 1 restart\nid=a\n\n", OCRE_IPC_ERROR_UNKNOWN_REQUEST, "There is no request 'restart'"},
+		{"ocre 2 containers\n\n", OCRE_IPC_ERROR_VERSION,
+		 "ocred speaks version 1 of the protocol, and the client speaks version 2"},
 
-	assert_raw_error(frame, sizeof(frame), OCRE_IPC_ERROR_COMMAND);
-}
+		/* A setting of a newer client must not be lost in silence */
 
-void test_error_version(void)
-{
-	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION + 1, 0x04, 0xf6, 0xff};
+		{"ocre 1 create\nid=id\nimage=return0.wasm\nread_only=1\n\n", OCRE_IPC_ERROR_UNKNOWN_FIELD,
+		 "The request 'create' has no field 'read_only'"},
 
-	assert_raw_error(frame, sizeof(frame), OCRE_IPC_ERROR_VERSION);
+		/* This client could have another way to send the files. It must know that this is what we do not have.
+		 */
+
+		{"ocre 1 start\nid=id\nstreams=inside\n\n", OCRE_IPC_ERROR_UNKNOWN_FIELD,
+		 "The request 'start' has no field 'streams'"},
+
+		/* We do not wait for the end of it */
+
+		{large, OCRE_IPC_ERROR_TOO_LARGE, "The request is larger than 65535 bytes"},
+	};
+
+	memset(large, 'a', sizeof(large) - 1);
+	memcpy(large, "ocre 1 kill\nid=", 15);
+
+	for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		assert_refused(requests[i].request, requests[i].error, requests[i].message);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
 void test_error_start_without_stdio(void)
 {
 	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "return0.wasm", "id", false, NULL));
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "id"};
-	struct ocre_ipc_response response;
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_call(daemon_socket, &request, NULL, 0, &response));
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
+	assert_refused("ocre 1 start\nid=id\n\n", OCRE_IPC_ERROR_MALFORMED, "Expected 3 file descriptors, but got 0");
 }
 
 /* ocre_ipc_send() refuses to send this many */
-static void send_with_fds(int s, const uint8_t *data, size_t len, int fd_count)
+static void send_with_fds(int s, const char *data, size_t len, int fd_count)
 {
 	union {
 		struct cmsghdr header;
@@ -281,43 +339,42 @@ void test_error_start_with_too_many_fds(void)
 	struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", "id", false, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = "id"};
-	uint8_t *frame;
-	size_t len;
-
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&request, &frame, &len));
+	static const char request[] = "ocre 1 start\nid=id\n\n";
+	const size_t len = sizeof(request) - 1;
 
 	/* All in the same message. More than 4, because one more can fit in the padding of the control buffer. */
 
 	for (int count = OCRE_IPC_STDIO_COUNT + 1; count <= 16; count++) {
 		int s = raw_connect();
-		send_with_fds(s, frame, len, count);
-
-		struct ocre_ipc_response response = raw_response(s);
-		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
-		ocre_ipc_response_clear(&response);
+		send_with_fds(s, request, len, count);
+		assert_error(s, OCRE_IPC_ERROR_MALFORMED);
 	}
 
 	/* In different messages */
 
 	int s = raw_connect();
-	send_with_fds(s, frame, 1, 2);
+	send_with_fds(s, request, 1, 2);
 	usleep(POLL_INTERVAL_US);
-	send_with_fds(s, frame + 1, len - 1, 2);
+	send_with_fds(s, request + 1, len - 1, 2);
+	assert_error(s, OCRE_IPC_ERROR_MALFORMED);
 
-	struct ocre_ipc_response response = raw_response(s);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_MALFORMED, response.error);
-	ocre_ipc_response_clear(&response);
+	/* Not enough, and for a request that does not need them */
 
-	free(frame);
+	s = raw_connect();
+	send_with_fds(s, request, len, 2);
+	assert_error(s, OCRE_IPC_ERROR_MALFORMED);
+
+	s = raw_connect();
+	send_with_fds(s, "ocre 1 info\n\n", 13, 3);
+	assert_error(s, OCRE_IPC_ERROR_MALFORMED);
 
 	/* It should never start */
 
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(container));
 }
 
-/* A daemon that always sends the same bytes, to a single client. Returns its process. */
-static pid_t start_fake_daemon(const uint8_t *data, size_t len)
+/* A daemon that always sends the same text, to a single client. Returns its process. */
+static pid_t start_fake_daemon(const char *text)
 {
 	char path[80];
 	struct sockaddr_un address;
@@ -334,10 +391,10 @@ static pid_t start_fake_daemon(const uint8_t *data, size_t len)
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
 
 	if (pid == 0) {
-		uint8_t request[256];
+		char request[256];
 
 		int s = accept(listener, NULL, NULL);
-		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, data, len, NULL, 0);
+		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, text, strlen(text), NULL, 0);
 		_exit(ok ? 0 : 1);
 	}
 
@@ -354,28 +411,48 @@ static void stop_fake_daemon(pid_t pid)
 	setenv("OCRE_SOCKET", daemon_socket, 1);
 }
 
-/* The memory is checked by the address sanitizer */
-void test_malformed_response(void)
+/* Call a function of the client library with a daemon that sends this. Returns the messages for the user. */
+static const char *get_working_directory_from(const char *text, bool expected)
 {
-	uint8_t *frame;
-	size_t len;
+	static char directory[64];
 
-	const struct ocre_ipc_response response = {.command = OCRE_IPC_GET_WORKING_DIRECTORY, .string = "directory"};
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
-
-	/* Break only the end, so the string is still valid */
-
-	frame[len - 1] = 0;
-
-	pid_t pid = start_fake_daemon(frame, len);
-
+	pid_t pid = start_fake_daemon(text);
 	struct ocre_context *fake = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(fake);
-	TEST_ASSERT_NULL(ocre_context_get_working_directory(fake));
-	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake));
 
+	capture_start();
+	const char *workdir = ocre_context_get_working_directory(fake);
+	capture_stop();
+
+	TEST_ASSERT_EQUAL_MESSAGE(expected, workdir != NULL, text);
+	snprintf(directory, sizeof(directory), "%s", workdir ? workdir : "");
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake));
 	stop_fake_daemon(pid);
-	free(frame);
+
+	return expected ? directory : captured_stderr;
+}
+
+void test_another_daemon(void)
+{
+	/* A newer daemon can send more */
+
+	TEST_ASSERT_EQUAL_STRING("/a\n", get_working_directory_from("ocre 1 ok\nnew=1\nworkdir=/a\\n\n\n", true));
+	TEST_ASSERT_EQUAL_STRING("", get_working_directory_from("ocre 1 ok\n\n", false));
+
+	/* The user has to see both versions, but only once */
+
+	TEST_ASSERT_EQUAL_STRING(
+		"Invalid answer: ocred speaks version 2 of the protocol, and the client speaks version 1\n",
+		get_working_directory_from("ocre 2 error version\nmessage=text\n\n", false));
+}
+
+/* The messages of the daemon go to the terminal of the user */
+void test_messages_of_the_daemon(void)
+{
+	TEST_ASSERT_EQUAL_STRING("first ?[2J\nsecond?line\n",
+				 get_working_directory_from("ocre 1 error something_new\nmessage=first \033[2J\n"
+							    "other=x\nmessage=second\\nline\n\n",
+							    false));
 }
 
 static void count_image(void *arg, const struct ocre_image *image)
@@ -390,64 +467,85 @@ static void count_volume(void *arg, const char *name)
 	(*(int *)arg)++;
 }
 
-static void check_list(uint32_t command, char *const *strings, int expected, bool valid)
+static void count_container(void *arg, const struct ocre_container_info *info)
 {
+	TEST_ASSERT_EQUAL_STRING("good", info->id);
+	(*(int *)arg)++;
+}
+
+static void check_list(enum ocre_ipc_request request, const char *fields, int expected, bool valid)
+{
+	int rc;
 	int count = 0;
-	uint8_t *frame;
-	size_t len;
-	const struct ocre_ipc_response response = {.command = command, .strings = (char **)strings};
+	char text[256];
 
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_response_encode(&response, &frame, &len));
+	snprintf(text, sizeof(text), "ocre 1 ok\n%s\n", fields);
 
-	pid_t pid = start_fake_daemon(frame, len);
+	pid_t pid = start_fake_daemon(text);
 	struct ocre_context *fake = ocre_create_context(NULL);
-	int rc = command == OCRE_IPC_GET_IMAGES ? ocre_context_get_images(fake, NULL, count_image, &count)
-						: ocre_context_get_volumes(fake, count_volume, &count);
+
+	if (request == OCRE_IPC_IMAGES) {
+		rc = ocre_context_get_images(fake, NULL, count_image, &count);
+	} else if (request == OCRE_IPC_VOLUMES) {
+		rc = ocre_context_get_volumes(fake, count_volume, &count);
+	} else {
+		rc = ocre_context_get_containers(fake, NULL, count_container, &count);
+	}
 
 	ocre_destroy_context(fake);
 	stop_fake_daemon(pid);
-	free(frame);
 
-	TEST_ASSERT_EQUAL_INT(expected, count);
-	TEST_ASSERT_EQUAL_INT(valid ? 0 : -1, rc);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(expected, count, fields);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(valid ? 0 : -1, rc, fields);
 }
 
 /* These go to the terminal of the user, so nothing strange can be there */
 void test_invalid_lists(void)
 {
-	static char *const invalid[][4] = {
-		{"good"},	    {"\033[2J", "1", ""}, {"good", "", ""},
-		{"good", "-1", ""}, {"good", "1\n", ""},  {"good", "1", "\033[2J"},
-		{"good", "1"},
+	static const char *const invalid[] = {
+		"name=good\n",
+		"name=\033[2J\nsize=1\nsha256=\n",
+		"name=good\nsize=\nsha256=\n",
+		"name=good\nsize=-1\nsha256=\n",
+		"name=good\nsize=1\\n\nsha256=\n",
+		"name=good\nsize=1\nsha256=\033[2J\n",
+		"name=good\nsize=1\n",
 	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-		check_list(OCRE_IPC_GET_IMAGES, invalid[i], 0, false);
+		check_list(OCRE_IPC_IMAGES, invalid[i], 0, false);
 	}
 
-	check_list(OCRE_IPC_GET_IMAGES, (char *[]){"good", "1", "", "good", "20", "0a", NULL}, 2, true);
-	check_list(OCRE_IPC_GET_IMAGES, (char *[]){"good", "1", "", "good", "1", NULL}, 1, false);
-	check_list(OCRE_IPC_GET_VOLUMES, (char *[]){"good", NULL}, 1, true);
-	check_list(OCRE_IPC_GET_VOLUMES, (char *[]){"good", "../good", NULL}, 1, false);
+	/* The order in an entry does not matter, except for the first one. There can be new fields. */
+
+	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nsha256=\nname=good\nnew=1\nsha256=0a\nsize=20\n", 2, true);
+	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nsha256=\nname=good\nsize=1\n", 1, false);
+	check_list(OCRE_IPC_IMAGES, "", 0, true);
+	check_list(OCRE_IPC_VOLUMES, "name=good\n", 1, true);
+	check_list(OCRE_IPC_VOLUMES, "name=good\nname=../good\n", 1, false);
+	check_list(OCRE_IPC_CONTAINERS, "id=good\nimage=a\nid=good\nimage=a\nstatus=new\ndetached=1\n", 2, true);
+	check_list(OCRE_IPC_CONTAINERS, "id=good\nimage=a\nid=\033[2J\nimage=a\n", 1, false);
+	check_list(OCRE_IPC_CONTAINERS, "id=good\nimage=\033[2J\n", 0, false);
+	check_list(OCRE_IPC_CONTAINERS, "id=good\n", 0, false);
 }
 
 void test_partial_request(void)
 {
 	/* One byte at a time */
 
-	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
+	static const char request[] = "ocre 1 containers\n\n";
 
 	int s = raw_connect();
 
-	for (size_t i = 0; i < sizeof(frame); i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, &frame[i], 1, NULL, 0));
+	for (size_t i = 0; i < sizeof(request) - 1; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, &request[i], 1, NULL, 0));
 		usleep(POLL_INTERVAL_US);
 	}
 
-	struct ocre_ipc_response response = raw_response(s);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-	TEST_ASSERT_EQUAL_INT32(0, response.result);
-	ocre_ipc_response_clear(&response);
+	struct ocre_ipc_message answer = raw_answer(s);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+	TEST_ASSERT_NULL(ocre_ipc_get(&answer, "id"));
+	ocre_ipc_clear(&answer);
 }
 
 void test_idle_client(void)
@@ -455,9 +553,7 @@ void test_idle_client(void)
 	/* These should not prevent others from being served */
 
 	int idle = raw_connect();
-	int incomplete = raw_connect();
-	const uint8_t frame[] = {0x45, 0x9f};
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(incomplete, frame, sizeof(frame), NULL, 0));
+	int incomplete = raw_request("ocre 1 containers\n");
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 
@@ -467,12 +563,8 @@ void test_idle_client(void)
 
 void test_client_gone_before_response(void)
 {
-	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
-
 	for (int i = 0; i < 100; i++) {
-		int s = raw_connect();
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, frame, sizeof(frame), NULL, 0));
-		close(s);
+		close(raw_request("ocre 1 containers\n\n"));
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
@@ -488,17 +580,12 @@ void test_many_clients(void)
 	/* The backlog is limited, so connect() blocks until the daemon accepts some. So, send the requests right away.
 	 */
 
-	const uint8_t frame[] = {0x45, 0x9f, OCRE_IPC_VERSION, OCRE_IPC_GET_CONTAINER_COUNT, 0xf6, 0xff};
-
 	for (int i = 0; i < count; i++) {
-		sockets[i] = raw_connect();
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[i], frame, sizeof(frame), NULL, 0));
+		sockets[i] = raw_request("ocre 1 containers\n\n");
 	}
 
 	for (int i = 0; i < count; i++) {
-		struct ocre_ipc_response response = raw_response(sockets[i]);
-		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-		ocre_ipc_response_clear(&response);
+		assert_error(sockets[i], OCRE_IPC_OK);
 	}
 }
 
@@ -518,22 +605,66 @@ void test_long_id(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* The answer with all of them is much larger than what the client reads at once */
 void test_many_containers(void)
 {
-	struct ocre_container *containers[100];
-	struct ocre_container *list[101];
+	struct ocre_container *containers[300];
+	struct ocre_container *list[301];
 
-	for (int i = 0; i < 100; i++) {
-		containers[i] = ocre_context_create_container(context, "return0.wasm", NULL, false, NULL);
+	for (int i = 0; i < 300; i++) {
+		char id[128];
+
+		snprintf(id, sizeof(id), "%0100d", i);
+		containers[i] = ocre_context_create_container(context, "return0.wasm", id, false, NULL);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 	}
 
-	TEST_ASSERT_EQUAL_INT(100, ocre_context_get_container_count(context));
-	TEST_ASSERT_EQUAL_INT(100, list_containers(context, list, 101));
+	TEST_ASSERT_EQUAL_INT(300, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(300, list_containers(context, list, 301));
 
-	for (int i = 0; i < 100; i++) {
+	for (int i = 0; i < 300; i++) {
 		TEST_ASSERT_EQUAL_PTR(containers[i], list[i]);
 	}
+}
+
+/* Somebody has damaged the files of a container. The others are still there, and the user can remove this one. */
+void test_list_with_a_broken_container(void)
+{
+	char output[1024];
+	static const char *const configs[] = {"garbage", "image=\033[31mX"};
+
+	for (size_t i = 0; i < sizeof(configs) / sizeof(configs[0]); i++) {
+		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "return0.wasm", "broken", false, NULL));
+
+		FILE *f = fopen(WORKDIR "/containers/broken/config", "w");
+		TEST_ASSERT_NOT_NULL(f);
+
+		/* Each setting ends with a zero byte */
+
+		fwrite(configs[i], 1, strlen(configs[i]) + 1, f);
+		fclose(f);
+
+		/* The ones after it are also there */
+
+		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "return0.wasm", "good", false, NULL));
+
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "good\tCREATED\treturn0.wasm\n"), output);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "broken\tERROR\tunknown\n"), output);
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm broken", output, sizeof(output)));
+		TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " rm good", output, sizeof(output)));
+	}
+}
+
+/* There is only one message, and it says what the user wanted to do */
+void test_messages_of_the_cli(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls other 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("Failed to stat image 'other'\n", output);
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " wait other 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("Failed to get container 'other'\n", output);
 }
 
 void test_start_and_remove_while_running(void)
@@ -629,35 +760,23 @@ void test_foreground_client_gone(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
-static int raw_request(const struct ocre_ipc_request *request)
-{
-	uint8_t *frame;
-	size_t len;
-
-	int s = raw_connect();
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(request, &frame, &len));
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, frame, len, NULL, 0));
-	free(frame);
-
-	return s;
-}
-
 void test_half_closed_client(void)
 {
 	/* The client will not send anything else, but it still wants the response */
 
 	struct ocre_container *container = start_sleep("id");
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
-	int s = raw_request(&request);
+	int s = raw_request("ocre 1 wait\nid=id\n\n");
 	TEST_ASSERT_EQUAL_INT(0, shutdown(s, SHUT_WR));
 
 	usleep(300000);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 
-	struct ocre_ipc_response response = raw_response(s);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-	ocre_ipc_response_clear(&response);
+	struct ocre_ipc_message answer = raw_answer(s);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+	TEST_ASSERT_EQUAL_STRING("9", ocre_ipc_get(&answer, "signal"));
+	TEST_ASSERT_NULL(ocre_ipc_get(&answer, "exit_code"));
+	ocre_ipc_clear(&answer);
 }
 
 void test_many_waiters(void)
@@ -666,20 +785,17 @@ void test_many_waiters(void)
 
 	int sockets[200];
 	const int count = sizeof(sockets) / sizeof(sockets[0]);
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
 
 	struct ocre_container *container = start_sleep("id");
 
 	for (int i = 0; i < count; i++) {
-		sockets[i] = raw_request(&request);
+		sockets[i] = raw_request("ocre 1 wait\nid=id\n\n");
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 
 	for (int i = 0; i < count; i++) {
-		struct ocre_ipc_response response = raw_response(sockets[i]);
-		TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_OK, response.error);
-		ocre_ipc_response_clear(&response);
+		assert_error(sockets[i], OCRE_IPC_OK);
 	}
 }
 
@@ -690,20 +806,24 @@ void test_too_many_waiters(void)
 	int sockets[600];
 	int refused = 0;
 	const int count = sizeof(sockets) / sizeof(sockets[0]);
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_WAIT, .id = "id"};
 
 	struct ocre_container *container = start_sleep("id");
 
 	for (int i = 0; i < count; i++) {
-		sockets[i] = raw_request(&request);
+		sockets[i] = raw_request("ocre 1 wait\nid=id\n\n");
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 
 	for (int i = 0; i < count; i++) {
-		struct ocre_ipc_response response = raw_response(sockets[i]);
-		refused += response.error != OCRE_IPC_OK;
-		ocre_ipc_response_clear(&response);
+		struct ocre_ipc_message answer = raw_answer(sockets[i]);
+
+		if (answer.error) {
+			TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_BUSY, answer.error);
+			refused++;
+		}
+
+		ocre_ipc_clear(&answer);
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(0, refused);
@@ -919,7 +1039,7 @@ void test_large_arguments(void)
 
 void test_too_large_arguments(void)
 {
-	static char large[OCRE_IPC_MESSAGE_MAX + 1];
+	static char large[OCRE_IPC_REQUEST_MAX + 1];
 	memset(large, 'x', sizeof(large) - 1);
 
 	const struct ocre_container_args args = {.argv = (const char *[]){large, NULL}};
@@ -1224,7 +1344,7 @@ static void send_garbage(void)
 	char buffer[64];
 	int s = raw_connect();
 
-	TEST_ASSERT_EQUAL_INT(8, send(s, "\xff\xff\xff\xff\xff\xff\xff\xff", 8, MSG_NOSIGNAL));
+	TEST_ASSERT_EQUAL_INT(9, send(s, "garbage\n\n", 9, MSG_NOSIGNAL));
 
 	while (recv(s, buffer, sizeof(buffer), 0) > 0) {
 	}
@@ -1383,9 +1503,9 @@ void test_daemon_of_another_user(void)
 	TEST_ASSERT_EQUAL_INT(1, read(ready[0], &byte, 1));
 	close(ready[0]);
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINER_COUNT};
-	struct ocre_ipc_response response;
-	int rc = ocre_ipc_call(path, &request, NULL, 0, &response);
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+	struct ocre_ipc_message answer;
+	int rc = ocre_ipc_call(path, &request, NULL, &answer);
 	int status = daemon_wait(pid);
 	unlink(path);
 
@@ -1524,24 +1644,14 @@ void test_image_is_not_a_file(void)
 	unlink(path);
 	TEST_ASSERT_EQUAL_INT(0, mkfifo(path, 0600));
 
-	int s = raw_connect();
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_CREATE_CONTAINER, .image = "fifo.wasm"};
-	uint8_t *frame;
-	size_t len;
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_request_encode(&request, &frame, &len));
-	int rc = ocre_ipc_send(s, frame, len, NULL, 0);
-	free(frame);
+	int s = raw_request("ocre 1 create\nimage=fifo.wasm\n\n");
 
 	struct pollfd pfd = {.fd = s, .events = POLLIN};
 	int answered = poll(&pfd, 1, 5000);
 	unlink(path);
 
-	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_EQUAL_INT(1, answered);
-
-	struct ocre_ipc_response response = raw_response(s);
-	TEST_ASSERT_EQUAL_UINT32(OCRE_IPC_ERROR_FAILED, response.error);
-	ocre_ipc_response_clear(&response);
+	assert_error(s, OCRE_IPC_ERROR_FAILED);
 }
 
 #define OCRE_CLI OCRE_CLI_PATH
@@ -2100,12 +2210,12 @@ int main(void)
 
 	UNITY_BEGIN();
 	RUN_TEST(test_error_not_found);
-	RUN_TEST(test_error_malformed);
-	RUN_TEST(test_error_unknown_command);
-	RUN_TEST(test_error_version);
+	RUN_TEST(test_error_reasons);
+	RUN_TEST(test_refused_requests);
 	RUN_TEST(test_error_start_without_stdio);
 	RUN_TEST(test_error_start_with_too_many_fds);
-	RUN_TEST(test_malformed_response);
+	RUN_TEST(test_another_daemon);
+	RUN_TEST(test_messages_of_the_daemon);
 	RUN_TEST(test_invalid_lists);
 	RUN_TEST(test_partial_request);
 	RUN_TEST(test_idle_client);
@@ -2113,6 +2223,8 @@ int main(void)
 	RUN_TEST(test_many_clients);
 	RUN_TEST(test_long_id);
 	RUN_TEST(test_many_containers);
+	RUN_TEST(test_list_with_a_broken_container);
+	RUN_TEST(test_messages_of_the_cli);
 	RUN_TEST(test_start_and_remove_while_running);
 	RUN_TEST(test_exit_status);
 	RUN_TEST(test_start_not_executed);

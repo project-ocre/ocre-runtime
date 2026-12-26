@@ -855,14 +855,15 @@ void test_silent_and_invalid_clients(void)
 
 	int silent = connect_control("id");
 	int half = connect_control("id");
-	TEST_ASSERT_EQUAL_INT(2, write(half, "\x58\x20", 2));
+	TEST_ASSERT_EQUAL_INT(12, write(half, "ocre 1 kill\n", 12));
 
 	/* It refuses what is not a request, and then hangs up */
 
 	int invalid = connect_control("id");
-	TEST_ASSERT_EQUAL_INT(4, write(invalid, "ping", 4));
+	TEST_ASSERT_EQUAL_INT(6, write(invalid, "ping\n\n", 6));
 
 	TEST_ASSERT_GREATER_THAN_INT(0, read(invalid, output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, strncmp(output, "ocre 1 error malformed\n", 23));
 	TEST_ASSERT_EQUAL_INT(0, read(invalid, output, sizeof(output)));
 	close(invalid);
 

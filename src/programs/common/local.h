@@ -9,8 +9,6 @@
 #define OCRE_LOCAL_H
 
 #include <stdbool.h>
-#include <stddef.h>
-#include <sys/types.h>
 
 #include <ocre/ipc/protocol.h>
 
@@ -42,15 +40,13 @@ void ocre_local_unlock(struct local *local);
 /**
  * @brief Serve a request
  *
- * @param fds File descriptors for the request
+ * @param fds The standard streams of the client, if the request needs them. Otherwise NULL.
  * @param client Socket of who sent the request. If it is disconnected while waiting for the container, give up. This
  * also kills a container that is not detached, if the request was to start it. Negative if there is no such socket.
- * @param[out] response The response. Should be cleared with ocre_ipc_response_clear(), even on failure.
- *
- * @return 0 if there is a response, even if it reports an error. Negative otherwise.
+ * @param[out] answer The answer. Should be cleared with ocre_ipc_clear().
  */
-int ocre_local_call(struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		    int client, struct ocre_ipc_response *response);
+void ocre_local_call(struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
+		     struct ocre_ipc_message *answer);
 
 /**
  * @brief Start the containers that should be running according to their restart policies

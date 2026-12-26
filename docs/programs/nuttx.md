@@ -83,6 +83,6 @@ If the terminal is gone, for example because telnet lost its connection, it is t
 
 The threads and file descriptors of NuttX belong to a program, and end with it. So the containers have to belong to a program that does not end, which is `ocred`.
 
-`ocre` connects to a local socket, and sends its arguments, together with its standard streams. `ocred` runs the command in a new thread, with the [Ocre Shell](../Design.md#components), and writes the output directly to the streams that it got. At the end, it sends the exit status. `src/programs/nuttx/command.h` describes the messages. This is not the [protocol of the daemon for Linux](../DaemonProtocol.md), because both programs are always in the same firmware.
+`ocre` connects to a local socket, and sends its arguments, together with its standard streams. `ocred` runs the command in a new thread, with the [Ocre Shell](../Design.md#components), and writes the output directly to the streams that it got. At the end, it sends the exit status. `src/programs/nuttx/command.h` describes the messages. This is not the [protocol of the daemon for Linux](../DaemonProtocol.md) yet, but it will be.
 
 Each command that runs needs a thread. There can be `CONFIG_OCRE_MAX_COMMANDS` at the same time, including the ones that wait for a container. The next one fails with "Too many commands are running".

@@ -8,18 +8,18 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
-#include <grp.h>
 #include <poll.h>
-#include <pwd.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/peer.h>
+
+#define RECEIVE_SIZE 4096
 
 /* Properly aligned buffer for the control message */
 union control {
@@ -65,9 +65,10 @@ int ocre_ipc_connect(const char *path)
 	return s;
 }
 
-int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, size_t fd_count)
+int ocre_ipc_send(int socket, const void *data, size_t len, const int *fds, size_t fd_count)
 {
 	union control control;
+	const char *next = data;
 
 	if (fd_count > OCRE_IPC_STDIO_COUNT) {
 		errno = EINVAL;
@@ -76,7 +77,7 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
 
 	while (len) {
 		struct iovec iov = {
-			.iov_base = (void *)data,
+			.iov_base = (void *)next,
 			.iov_len = len,
 		};
 
@@ -105,7 +106,7 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
 			return -1;
 		}
 
-		data += n;
+		next += n;
 		len -= n;
 		fd_count = 0;
 	}
@@ -113,7 +114,7 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
 	return 0;
 }
 
-ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, size_t *fd_count)
+ssize_t ocre_ipc_receive(int socket, void *buffer, size_t size, int *fds, size_t *fd_count)
 {
 	union control control;
 
@@ -176,118 +177,62 @@ static bool is_disconnected(int error)
 	return error == ECONNRESET || error == EPIPE;
 }
 
-static int receive_response(int socket, struct ocre_ipc_response *response)
+static int receive_answer(int socket, struct ocre_ipc_message *answer)
 {
 	int ret = -1;
-	size_t received = 0;
-	size_t offset = 0;
+	char *data = NULL;
+	size_t size = 0;
 	size_t len = 0;
 
-	uint8_t *buffer = malloc(OCRE_IPC_FRAME_MAX);
-	if (!buffer) {
-		fprintf(stderr, "Failed to allocate memory for the response\n");
-		return -1;
-	}
+	while (!ocre_ipc_find_end(data, len)) {
+		if (len == size) {
+			size = size ? 2 * size : RECEIVE_SIZE;
 
-	int complete;
-	while ((complete = ocre_ipc_frame_decode(buffer, received, &offset, &len)) == 0) {
-		ssize_t n = recv(socket, buffer + received, OCRE_IPC_FRAME_MAX - received, 0);
-		if (n < 0) {
-			if (errno == EINTR) {
-				continue;
-			}
-			if (is_disconnected(errno)) {
-				ret = 1;
+			char *new_data = realloc(data, size);
+			if (!new_data) {
+				fprintf(stderr, "Failed to allocate memory for the answer\n");
 				goto finish;
 			}
-			fprintf(stderr, "Failed to receive the response: %s\n", strerror(errno));
-			goto finish;
+
+			data = new_data;
 		}
 
-		if (n == 0) {
+		ssize_t n = recv(socket, data + len, size - len, 0);
+		if (n < 0 && errno == EINTR) {
+			continue;
+		}
+
+		if (n == 0 || (n < 0 && is_disconnected(errno))) {
 			ret = 1;
 			goto finish;
 		}
 
-		received += n;
+		if (n < 0) {
+			fprintf(stderr, "Failed to receive the answer: %s\n", strerror(errno));
+			goto finish;
+		}
+
+		len += n;
 	}
 
-	enum ocre_ipc_error error = OCRE_IPC_ERROR_MALFORMED;
+	if (ocre_ipc_decode(data, len, true, answer)) {
+		const char *reason = ocre_ipc_get(answer, "message");
 
-	if (complete > 0) {
-		error = ocre_ipc_response_decode(buffer + offset, len, response);
-	}
-
-	if (error) {
-		fprintf(stderr, "Invalid response: %s\n", ocre_ipc_strerror(error));
+		fprintf(stderr, "Invalid answer: %s\n", reason ? reason : "not enough memory");
+		ocre_ipc_clear(answer);
 		goto finish;
 	}
 
 	ret = 0;
 
 finish:
-	free(buffer);
+	free(data);
 
 	return ret;
 }
 
-/* Get the information about the directory of a file */
-static int stat_directory(const char *path, struct stat *st)
-{
-	struct sockaddr_un address;
-
-	/* The path fits here, and it is not the only thing in it */
-
-	if (ocre_ipc_address(path, &address)) {
-		return -1;
-	}
-
-	char *slash = strrchr(address.sun_path, '/');
-	if (!slash) {
-		return stat(".", st);
-	}
-
-	slash[slash == address.sun_path ? 1 : 0] = '\0';
-
-	return stat(address.sun_path, st);
-}
-
-/* The daemon of the system has its own user. Its socket is the default one of the packages, /run/ocre/ocre.sock. Only
- * root can create a directory in /run, so root has decided who owns this one, and nobody else can create files in it.
- *
- * This is not true for any other path, and also not for the default one of a build from the source, which is in /tmp.
- */
-static bool is_user_of_system_daemon(const char *path, uid_t user)
-{
-	struct stat st;
-
-	return path && !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH) && !stat_directory(path, &st) && st.st_uid == user &&
-	       !(st.st_mode & S_IWOTH);
-}
-
-/* Any user can create a socket, for example in /tmp. Whoever listens there gets our files. So only trust our own user,
- * root, and the daemon of the system.
- */
-static int check_peer_user(int s, const char *path)
-{
-	struct ucred peer;
-	socklen_t len = sizeof(peer);
-
-	if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
-		fprintf(stderr, "Failed to get the user of the control socket: %s\n", strerror(errno));
-		return -1;
-	}
-
-	if (peer.uid != 0 && peer.uid != geteuid() && !is_user_of_system_daemon(path, peer.uid)) {
-		fprintf(stderr, "The control socket belongs to another user (%ld)\n", (long)peer.uid);
-		return -1;
-	}
-
-	return 0;
-}
-
 /* Wait until there is something to receive. Fails if the client is gone before this. */
-static int wait_for_response(int socket, int client)
+static int wait_for_answer(int socket, int client)
 {
 	struct pollfd pfds[] = {{.fd = socket, .events = POLLIN}, {.fd = client}};
 
@@ -304,27 +249,28 @@ static int wait_for_response(int socket, int client)
 	}
 }
 
-/* The path is where the socket is connected to, or NULL */
-static int exchange(int socket, const char *path, const struct ocre_ipc_request *request, const int *fds,
-		    size_t fd_count, int client, struct ocre_ipc_response *response)
+/* The path is only set if it is the one of the system. Check ocre_platform_check_peer(). */
+static int exchange(int socket, const char *system_path, const struct ocre_ipc_message *request, const int *fds,
+		    int client, struct ocre_ipc_message *answer)
 {
 	int ret = -1;
-	uint8_t *frame = NULL;
+	char *data = NULL;
 	size_t len = 0;
 
-	memset(response, 0, sizeof(*response));
+	*answer = (struct ocre_ipc_message){0};
 
-	enum ocre_ipc_error error = ocre_ipc_request_encode(request, &frame, &len);
+	enum ocre_ipc_error error = ocre_ipc_encode(request, false, &data, &len);
 	if (error) {
-		fprintf(stderr, "Failed to encode the request: %s\n", ocre_ipc_strerror(error));
+		fprintf(stderr, "Failed to send the request: %s\n",
+			error == OCRE_IPC_ERROR_TOO_LARGE ? "it is too large" : "not enough memory");
 		return -1;
 	}
 
-	if (check_peer_user(socket, path)) {
+	if (ocre_platform_check_peer(socket, system_path)) {
 		goto finish;
 	}
 
-	if (ocre_ipc_send(socket, frame, len, fds, fd_count)) {
+	if (ocre_ipc_send(socket, data, len, fds, fds ? OCRE_IPC_STDIO_COUNT : 0)) {
 		if (is_disconnected(errno)) {
 			ret = 1;
 			goto finish;
@@ -333,58 +279,28 @@ static int exchange(int socket, const char *path, const struct ocre_ipc_request 
 		goto finish;
 	}
 
-	if (client >= 0 && wait_for_response(socket, client)) {
+	if (client >= 0 && wait_for_answer(socket, client)) {
 		goto finish;
 	}
 
-	ret = receive_response(socket, response);
+	ret = receive_answer(socket, answer);
 
 finish:
-	free(frame);
+	free(data);
 
 	return ret;
 }
 
-int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
-		      struct ocre_ipc_response *response)
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
+		      struct ocre_ipc_message *answer)
 {
-	return exchange(socket, NULL, request, fds, fd_count, client, response);
+	return exchange(socket, NULL, request, fds, client, answer);
 }
 
-/* Tell the user who can use the socket. Without access to its directory, only the directory is known. */
-static void explain_permissions(const char *path)
+int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds,
+		  struct ocre_ipc_message *answer)
 {
-	struct stat st;
-	mode_t group_bit = S_IWGRP;
-	char buffer[4096];
-	struct group group_entry;
-	struct group *group = NULL;
-	struct passwd user_entry;
-	struct passwd *user = NULL;
-
-	if (stat(path, &st)) {
-		group_bit = S_IXGRP;
-
-		if (stat_directory(path, &st)) {
-			return;
-		}
-	}
-
-	if ((st.st_mode & group_bit) && st.st_gid != 0 &&
-	    !getgrgid_r(st.st_gid, &group_entry, buffer, sizeof(buffer), &group) && group) {
-		fprintf(stderr,
-			"Only the members of the group '%s' can use it. To join it, run this command and log in "
-			"again:\n  sudo usermod -aG %s \"$USER\"\n",
-			group->gr_name, group->gr_name);
-	} else if (!getpwuid_r(st.st_uid, &user_entry, buffer, sizeof(buffer), &user) && user) {
-		fprintf(stderr, "Only the user '%s' can use it\n", user->pw_name);
-	}
-}
-
-int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		  struct ocre_ipc_response *response)
-{
-	memset(response, 0, sizeof(*response));
+	*answer = (struct ocre_ipc_message){0};
 
 	int s = ocre_ipc_connect(path);
 	if (s < 0) {
@@ -393,15 +309,19 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, cons
 		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(error));
 
 		if (error == EACCES) {
-			explain_permissions(path);
+			ocre_platform_explain_access(path);
 		}
 
 		return -1;
 	}
 
-	int rc = exchange(s, path, request, fds, fd_count, -1, response);
+	/* This is the one of the packages, or the one in /tmp of a build from the source */
+
+	const bool is_default = !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH);
+
+	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, answer);
 	if (rc > 0) {
-		fprintf(stderr, "The connection was closed before the response\n");
+		fprintf(stderr, "The connection was closed before the answer\n");
 		rc = -1;
 	}
 

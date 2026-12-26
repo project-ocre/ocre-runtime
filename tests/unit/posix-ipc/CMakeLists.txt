@@ -10,6 +10,11 @@ ocre_add_unit_test(protocol
     LIBRARIES OcreIpc
 )
 
+# A test compares the requests with the page that describes them
+target_compile_definitions(test_protocol PRIVATE
+    OCRE_PROTOCOL_PAGE="${CMAKE_CURRENT_LIST_DIR}/../../../docs/DaemonProtocol.md"
+)
+
 ocre_add_unit_test(transport
     SOURCES transport.c
     LIBRARIES OcreIpc
@@ -21,7 +26,7 @@ ocre_add_unit_test(system_socket
     SOURCES
         system_socket.c
         ../../../src/ipc/transport.c
-    LIBRARIES OcreIpc
+    LIBRARIES OcreIpc OcrePlatform
 )
 
 target_compile_definitions(test_system_socket PRIVATE

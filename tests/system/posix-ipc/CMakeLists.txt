@@ -83,6 +83,7 @@ foreach(source ${OCRE_TESTS})
 endforeach()
 
 target_sources(test_ocred PRIVATE
+    ../../unit/common/capture.c
     ../../unit/common/http_server.c
 )
 

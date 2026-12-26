@@ -9,7 +9,6 @@
 #define OCRE_IPC_TRANSPORT_H
 
 #include <stddef.h>
-#include <stdint.h>
 #include <sys/types.h>
 #include <sys/un.h>
 
@@ -39,7 +38,7 @@ int ocre_ipc_connect(const char *path);
  *
  * @return 0 on success, negative on failure. In this case errno is set.
  */
-int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, size_t fd_count);
+int ocre_ipc_send(int socket, const void *data, size_t len, const int *fds, size_t fd_count);
 
 /**
  * @brief Receive available bytes and file descriptors
@@ -55,41 +54,39 @@ int ocre_ipc_send(int socket, const uint8_t *data, size_t len, const int *fds, s
  *
  * @return Same as recv(). If there are too many file descriptors, negative, and errno is EPROTO.
  */
-ssize_t ocre_ipc_receive(int socket, uint8_t *buffer, size_t size, int *fds, size_t *fd_count);
+ssize_t ocre_ipc_receive(int socket, void *buffer, size_t size, int *fds, size_t *fd_count);
 
 /**
- * @brief Send a request to a connected socket and wait for the response
+ * @brief Send a request to a connected socket and wait for the answer
  *
  * It fails if the other end is not run by the same user or root.
  *
  * @param socket The socket. It is not closed.
  * @param request The request
- * @param fds File descriptors to be sent along. Can be NULL.
- * @param fd_count Number of file descriptors to be sent
- * @param client Give up if this other socket is disconnected before the response. Negative to always wait.
- * @param[out] response The response. Should be cleared with ocre_ipc_response_clear(), even on failure.
+ * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent along, or NULL
+ * @param client Give up if this other socket is disconnected before the answer. Negative to always wait.
+ * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
  *
- * @return 0 if a response was received, even if it reports an error. 1 if the other end was closed before that, without
+ * @return 0 if an answer was received, even if it reports an error. 1 if the other end was closed before that, without
  * any message for the user. Negative otherwise.
  */
-int ocre_ipc_exchange(int socket, const struct ocre_ipc_request *request, const int *fds, size_t fd_count, int client,
-		      struct ocre_ipc_response *response);
+int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
+		      struct ocre_ipc_message *answer);
 
 /**
- * @brief Send a request to the daemon and wait for the response
+ * @brief Send a request to the daemon and wait for the answer
  *
  * Besides the same user and root, at OCRE_IPC_DEFAULT_SOCKET_PATH the daemon can also be run by the user that owns the
  * directory of the socket. In the packages, only root can create this directory.
  *
  * @param path Path of the control socket
  * @param request The request
- * @param fds File descriptors to be sent to the daemon. Can be NULL.
- * @param fd_count Number of file descriptors to be sent
- * @param[out] response The response. Should be cleared with ocre_ipc_response_clear(), even on failure.
+ * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent to the daemon, or NULL
+ * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
  *
- * @return 0 if a response was received, even if it reports an error. Negative otherwise.
+ * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_call(const char *path, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		  struct ocre_ipc_response *response);
+int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds,
+		  struct ocre_ipc_message *answer);
 
 #endif /* OCRE_IPC_TRANSPORT_H */

@@ -27,7 +27,7 @@
 
 #include "server.h"
 
-/* Clients that we have to respond to without waiting for a container */
+/* Clients that we have to answer without waiting for a container */
 #define MAX_ACTIVE_CLIENTS 128
 #define LISTEN_BACKLOG	   16
 #define RECEIVE_CHUNK_SIZE 4096
@@ -263,23 +263,12 @@ static void client_send(struct client *client)
 	client_close(client);
 }
 
-void ocred_server_respond(struct client *client, const struct ocre_ipc_response *response)
+void ocred_server_respond(struct client *client, const struct ocre_ipc_message *answer)
 {
-	if (response->error) {
-		fprintf(stderr, "Response: %s: %s (result=%d)\n", ocre_ipc_strcommand(response->command),
-			ocre_ipc_strerror(response->error), response->result);
-	}
-
-	enum ocre_ipc_error error = ocre_ipc_response_encode(response, &client->tx, &client->tx_len);
-	if (error) {
-		const struct ocre_ipc_response failure = {.command = response->command, .error = error};
-
-		fprintf(stderr, "Failed to encode the response: %s\n", ocre_ipc_strerror(error));
-
-		if (ocre_ipc_response_encode(&failure, &client->tx, &client->tx_len)) {
-			client_close(client);
-			return;
-		}
+	if (ocre_ipc_encode(answer, true, &client->tx, &client->tx_len)) {
+		fprintf(stderr, "Failed to allocate memory for answer\n");
+		client_close(client);
+		return;
 	}
 
 	client->state = CLIENT_SENDING;
@@ -288,11 +277,11 @@ void ocred_server_respond(struct client *client, const struct ocre_ipc_response 
 	client_send(client);
 }
 
-void ocred_server_respond_result(struct client *client, uint32_t command, uint32_t error, int32_t result)
+static void respond_error(struct client *client, enum ocre_ipc_error error)
 {
-	const struct ocre_ipc_response response = {.command = command, .error = error, .result = result};
+	const struct ocre_ipc_message answer = {.error = error};
 
-	ocred_server_respond(client, &response);
+	ocred_server_respond(client, &answer);
 }
 
 /* Each client that waits uses a file descriptor for as long as the container runs. Leave some for the containers, and
@@ -316,35 +305,30 @@ static bool too_many_waiting(const struct server *server)
 
 static void client_process(struct server *server, struct client *client)
 {
-	size_t offset, len;
+	struct ocre_ipc_message request;
 
-	int complete = ocre_ipc_frame_decode(client->rx, client->rx_len, &offset, &len);
-	if (complete == 0) {
+	if (!ocre_ipc_find_end(client->rx, client->rx_len) && client->rx_len <= OCRE_IPC_REQUEST_MAX) {
 		return;
 	}
 
-	/* There must be nothing after the request */
+	enum ocre_ipc_error error = ocre_ipc_decode(client->rx, client->rx_len, false, &request);
 
-	if (complete < 0 || client->rx_len > offset + len) {
-		ocred_server_respond_result(client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
-		return;
-	}
+	const struct ocre_ipc_info *info = ocre_ipc_get_info(request.request);
 
-	struct ocre_ipc_request request;
-
-	enum ocre_ipc_error error = ocre_ipc_request_decode(client->rx + offset, len, &request);
 	if (error) {
-		ocred_server_respond_result(client, request.command, error, 0);
-	} else if ((request.command == OCRE_IPC_CONTAINER_START || request.command == OCRE_IPC_CONTAINER_WAIT) &&
-		   too_many_waiting(server)) {
-		fprintf(stderr, "Too many clients are waiting for containers\n");
-		ocred_server_respond_result(client, request.command, OCRE_IPC_ERROR_FAILED, 0);
+		/* What we got is the answer */
+
+		ocred_server_respond(client, &request);
+	} else if (client->fd_count != (info->files ? OCRE_IPC_STDIO_COUNT : 0)) {
+		respond_error(client, OCRE_IPC_ERROR_MALFORMED);
+	} else if (info->waits && too_many_waiting(server)) {
+		respond_error(client, OCRE_IPC_ERROR_BUSY);
 	} else {
-		client->command = request.command;
+		client->request = request.request;
 		server->request(client, &request);
 	}
 
-	ocre_ipc_request_clear(&request);
+	ocre_ipc_clear(&request);
 
 	/* If they were needed, they have already been duplicated */
 
@@ -353,7 +337,7 @@ static void client_process(struct server *server, struct client *client)
 
 static void client_receive(struct server *server, struct client *client)
 {
-	uint8_t chunk[RECEIVE_CHUNK_SIZE];
+	char chunk[RECEIVE_CHUNK_SIZE];
 
 	ssize_t n = ocre_ipc_receive(client->socket, chunk, sizeof(chunk), client->fds, &client->fd_count);
 	if (n < 0 && errno == EAGAIN) {
@@ -362,7 +346,7 @@ static void client_receive(struct server *server, struct client *client)
 
 	if (n < 0 && errno == EPROTO) {
 		fprintf(stderr, "Got more than %d file descriptors\n", OCRE_IPC_STDIO_COUNT);
-		ocred_server_respond_result(client, 0, OCRE_IPC_ERROR_MALFORMED, 0);
+		respond_error(client, OCRE_IPC_ERROR_MALFORMED);
 		return;
 	}
 
@@ -371,7 +355,7 @@ static void client_receive(struct server *server, struct client *client)
 		return;
 	}
 
-	uint8_t *rx = realloc(client->rx, client->rx_len + n);
+	char *rx = realloc(client->rx, client->rx_len + n);
 	if (!rx) {
 		fprintf(stderr, "Failed to allocate memory for request\n");
 		client_close(client);

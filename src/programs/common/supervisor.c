@@ -24,6 +24,7 @@
 #include "../../ocre/restart.h"
 #include "../daemon/ocred/server.h"
 
+#include "answer.h"
 #include "output.h"
 #include "process.h"
 #include "supervisor.h"
@@ -111,7 +112,7 @@ static void restore_status(void)
 
 /* Start the process of the container. Without the files of a client, it has no input, and its output goes to the log.
  */
-static int start_process(const int *fds, const bool *explicit_stdio)
+static int start_process(const int *fds, const bool *direct)
 {
 	int ret = -1;
 	int targets[2] = {OCRE_OUTPUT_LOG_ONLY, OCRE_OUTPUT_LOG_ONLY};
@@ -136,7 +137,7 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 	 * was explicitly set is used directly.
 	 */
 
-	if (fds && (!config.detached || explicit_stdio[STDIN_FILENO])) {
+	if (fds && (!config.detached || direct[STDIN_FILENO])) {
 		params.stdio[STDIN_FILENO] = fds[STDIN_FILENO];
 	} else if (config.interactive) {
 		input_fd = ocre_output_start_input(output);
@@ -148,7 +149,7 @@ static int start_process(const int *fds, const bool *explicit_stdio)
 	}
 
 	for (int i = 0; fds && i < 2; i++) {
-		if (explicit_stdio[STDOUT_FILENO + i]) {
+		if (direct[STDOUT_FILENO + i]) {
 			targets[i] = OCRE_OUTPUT_IGNORED;
 			params.stdio[STDOUT_FILENO + i] = fds[STDOUT_FILENO + i];
 		} else if (!config.detached) {
@@ -227,22 +228,24 @@ static void stop(void)
 	}
 }
 
-static bool is_waiting(const struct client *client, uint32_t command)
-{
-	return client->state == CLIENT_WAITING && client->command == command;
-}
-
-/* Tell the clients that are waiting for this */
-static void respond_waiting(uint32_t command, enum ocre_ipc_error error, int32_t result)
+/* Tell the clients that are waiting for this. With the exit status, unless it is NULL. */
+static void respond_waiting(enum ocre_ipc_request request, enum ocre_ipc_error error, const int *status)
 {
 	struct client *client;
+	struct ocre_ipc_message answer = {.error = error};
+
+	if (!error && status) {
+		ocre_answer_add_exit_status(&answer, *status);
+	}
 
 	LL_FOREACH(server.clients, client)
 	{
-		if (is_waiting(client, command)) {
-			ocred_server_respond_result(client, command, error, result);
+		if (client->state == CLIENT_WAITING && client->request == request) {
+			ocred_server_respond(client, &answer);
 		}
 	}
+
+	ocre_ipc_clear(&answer);
 }
 
 /* From now on, our messages do not go to who started the container */
@@ -259,7 +262,7 @@ static void container_started(void)
 
 	if (config.detached) {
 		redirect_messages();
-		respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, 0);
+		respond_waiting(OCRE_IPC_START, OCRE_IPC_OK, NULL);
 	}
 }
 
@@ -359,30 +362,32 @@ static void container_ended(void)
 
 	/* Who still waits has started a container that is not detached, or one that did not start */
 
-	respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, !started ? -1 : config.detached ? 0 : exit_status);
-	respond_waiting(OCRE_IPC_CONTAINER_WAIT, started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED, exit_status);
+	const enum ocre_ipc_error error = started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED;
+
+	respond_waiting(OCRE_IPC_START, error, config.detached ? NULL : &exit_status);
+	respond_waiting(OCRE_IPC_WAIT, error, &exit_status);
 }
 
-static void handle_start(struct client *client, const struct ocre_ipc_request *request)
+/* Returns an error, or changes the state of the client */
+static enum ocre_ipc_error handle_start(struct client *client, const struct ocre_ipc_message *request)
 {
-	if (client->fd_count != OCRE_IPC_STDIO_COUNT) {
-		fprintf(stderr, "Expected %d file descriptors, but got %zu\n", OCRE_IPC_STDIO_COUNT, client->fd_count);
-		ocred_server_respond_result(client, request->command, OCRE_IPC_ERROR_MALFORMED, 0);
-		return;
-	}
+	/* The files that the container uses itself */
+
+	const bool direct[OCRE_IPC_STDIO_COUNT] = {ocre_ipc_get(request, "direct_stdin"),
+						   ocre_ipc_get(request, "direct_stdout"),
+						   ocre_ipc_get(request, "direct_stderr")};
 
 	if (running) {
-		ocred_server_respond_result(client, request->command, OCRE_IPC_OK, -1);
-		return;
+		return OCRE_IPC_ERROR_IN_USE;
 	}
 
 	if (server.listener < 0) {
-		/* We are about to end, so nobody would take care of the process. Without a response, who has asked
+		/* We are about to end, so nobody would take care of the process. Without an answer, who has asked
 		 * tries again, and then starts another supervisor.
 		 */
 
 		client->state = CLIENT_CLOSED;
-		return;
+		return OCRE_IPC_OK;
 	}
 
 	requested = true;
@@ -393,76 +398,80 @@ static void handle_start(struct client *client, const struct ocre_ipc_request *r
 
 	stopped = false;
 
-	if (ocre_restart_parse(config.restart, &restart) || start_process(client->fds, request->explicit_stdio)) {
-		ocred_server_respond_result(client, request->command, OCRE_IPC_OK, -1);
-		return;
+	if (ocre_restart_parse(config.restart, &restart) || start_process(client->fds, direct)) {
+		return OCRE_IPC_ERROR_FAILED;
 	}
 
 	ocre_store_set_restart(&entry, restart.policy != RESTART_NO);
 
 	client->state = CLIENT_WAITING;
+
+	return OCRE_IPC_OK;
 }
 
-static void handle_wait(struct client *client)
+static enum ocre_ipc_error handle_wait(struct client *client, struct ocre_ipc_message *answer)
 {
 	if (running) {
 		client->state = CLIENT_WAITING;
+	} else if (!started_before) {
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	} else {
-		ocred_server_respond_result(client, client->command,
-					    started_before ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED, previous_status);
+		ocre_answer_add_exit_status(answer, previous_status);
 	}
+
+	return OCRE_IPC_OK;
 }
 
-static int32_t handle_kill(void)
+static enum ocre_ipc_error handle_kill(void)
 {
 	if (!running && restart_time == NEVER) {
-		return -1;
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 
 	stop();
 
-	return 0;
+	return OCRE_IPC_OK;
 }
 
 /* The system suspends the process, so this does not depend on the runtime engine. It can still be killed. */
-static int32_t handle_pause(void)
+static enum ocre_ipc_error handle_pause(void)
 {
 	if (!pid || !started || stopped || paused || kill(pid, SIGSTOP)) {
-		return -1;
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 
 	paused = true;
 
-	return 0;
+	return OCRE_IPC_OK;
 }
 
-static int32_t handle_unpause(void)
+static enum ocre_ipc_error handle_unpause(void)
 {
 	if (!pid || !paused || kill(pid, SIGCONT)) {
-		return -1;
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 
 	paused = false;
 
-	return 0;
+	return OCRE_IPC_OK;
 }
 
 /* If the container has not started yet, the process receives the signal when it has */
-static int send_stop_signal(void)
+static enum ocre_ipc_error send_stop_signal(void)
 {
 	if (kill(pid, SIGTERM)) {
-		return -1;
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 
 	if (paused) {
 		handle_unpause();
 	}
 
-	return 0;
+	return OCRE_IPC_OK;
 }
 
 /* Ask the container to end. Who requests this has to kill it if it takes too long. */
-static int32_t handle_stop(void)
+static enum ocre_ipc_error handle_stop(void)
 {
 	if (!pid) {
 		return handle_kill();
@@ -471,7 +480,7 @@ static int32_t handle_stop(void)
 	if (stopped) {
 		/* It was already requested */
 
-		return 0;
+		return OCRE_IPC_OK;
 	}
 
 	stopped = true;
@@ -480,36 +489,35 @@ static int32_t handle_stop(void)
 	return send_stop_signal();
 }
 
-/* The result is 1 if the container has an input */
-static void handle_attach(struct client *client)
+/* The answer comes immediately, and tells if the container has an input */
+static enum ocre_ipc_error handle_attach(const struct client *client, struct ocre_ipc_message *answer)
 {
-	int32_t result = -1;
-
-	if (client->fd_count != OCRE_IPC_STDIO_COUNT) {
-		ocred_server_respond_result(client, client->command, OCRE_IPC_ERROR_MALFORMED, 0);
-		return;
-	}
-
 	/* It could also be about to start again */
 
-	if ((running || restart_time != NEVER) && !ocre_output_attach(output, client->fds)) {
-		result = config.detached && config.interactive;
+	if (!running && restart_time == NEVER) {
+		return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 
-	ocred_server_respond_result(client, client->command, OCRE_IPC_OK, result);
+	if (ocre_output_attach(output, client->fds)) {
+		return OCRE_IPC_ERROR_BUSY;
+	}
+
+	ocre_ipc_add(answer, "input", config.detached && config.interactive ? "1" : NULL);
+
+	return OCRE_IPC_OK;
 }
 
-static int32_t handle_remove(void)
+static enum ocre_ipc_error handle_remove(void)
 {
 	if (running) {
-		return -1;
+		return OCRE_IPC_ERROR_IN_USE;
 	}
 
 	stop();
 	config.auto_remove = true;
 	finish();
 
-	return 0;
+	return OCRE_IPC_OK;
 }
 
 static ocre_container_status_t get_status(void)
@@ -521,59 +529,57 @@ static ocre_container_status_t get_status(void)
 	return started_before ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_CREATED;
 }
 
-static void handle_request(struct client *client, const struct ocre_ipc_request *request)
+static void handle_request(struct client *client, const struct ocre_ipc_message *request)
 {
-	struct ocre_ipc_response response = {.command = request->command};
+	struct ocre_ipc_message answer = {0};
 
-	switch (request->command) {
-		case OCRE_IPC_CONTAINER_START:
-			handle_start(client, request);
-			return;
-		case OCRE_IPC_CONTAINER_WAIT:
-			handle_wait(client);
-			return;
-		case OCRE_IPC_CONTAINER_ATTACH:
-			handle_attach(client);
-			return;
-		case OCRE_IPC_GET_CONTAINER:
+	switch (request->request) {
+		case OCRE_IPC_START:
+			answer.error = handle_start(client, request);
 			break;
-		case OCRE_IPC_REMOVE_CONTAINER:
-			response.result = handle_remove();
+		case OCRE_IPC_WAIT:
+			answer.error = handle_wait(client, &answer);
 			break;
-		case OCRE_IPC_CONTAINER_GET_STATUS:
-			response.result = get_status();
+		case OCRE_IPC_ATTACH:
+			answer.error = handle_attach(client, &answer);
 			break;
-		case OCRE_IPC_CONTAINER_GET_IMAGE:
-			response.string = config.image;
+		case OCRE_IPC_CONTAINERS:
+			ocre_answer_add_container(&answer, container_id, config.image, get_status(), config.detached);
 			break;
-		case OCRE_IPC_CONTAINER_IS_DETACHED:
-			response.result = config.detached;
+		case OCRE_IPC_REMOVE:
+			answer.error = handle_remove();
 			break;
-		case OCRE_IPC_CONTAINER_KILL:
-			response.result = handle_kill();
+		case OCRE_IPC_KILL:
+			answer.error = handle_kill();
 			break;
-		case OCRE_IPC_CONTAINER_PAUSE:
-			response.result = handle_pause();
+		case OCRE_IPC_PAUSE:
+			answer.error = handle_pause();
 			break;
-		case OCRE_IPC_CONTAINER_UNPAUSE:
-			response.result = handle_unpause();
+		case OCRE_IPC_UNPAUSE:
+			answer.error = handle_unpause();
 			break;
-		case OCRE_IPC_CONTAINER_STOP:
-			response.result = handle_stop();
+		case OCRE_IPC_STOP:
+			answer.error = handle_stop();
 			break;
 		default:
-			response.error = OCRE_IPC_ERROR_COMMAND;
+			answer.error = OCRE_IPC_ERROR_UNKNOWN_REQUEST;
 			break;
 	}
 
-	ocred_server_respond(client, &response);
+	/* If it waits, the answer comes later */
+
+	if (client->state == CLIENT_RECEIVING) {
+		ocred_server_respond(client, &answer);
+	}
+
+	ocre_ipc_clear(&answer);
 }
 
 static void handle_disconnected(const struct client *client)
 {
 	/* Who has started a container that is not detached does not want it anymore */
 
-	if (client->command == OCRE_IPC_CONTAINER_START && !config.detached) {
+	if (client->request == OCRE_IPC_START && !config.detached) {
 		stop();
 	}
 }

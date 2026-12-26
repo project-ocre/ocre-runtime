@@ -50,18 +50,20 @@ void ocre_connection_close(struct connection *connection)
 	free(connection);
 }
 
-int ocre_connection_call(struct connection *connection, const struct ocre_ipc_request *request, const int *fds,
-			 size_t fd_count, struct ocre_ipc_response *response)
+int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
+			 struct ocre_ipc_message *answer)
 {
 	if (verbose) {
+		const char *id = ocre_ipc_get(request, "id");
+
 		fprintf(stderr, "Request to '%s': %s (id=%s)\n", connection->socket_path,
-			ocre_ipc_strcommand(request->command), request->id ? request->id : "none");
+			ocre_ipc_get_info(request->request)->name, id ? id : "none");
 	}
 
-	int rc = ocre_ipc_call(connection->socket_path, request, fds, fd_count, response);
+	int rc = ocre_ipc_call(connection->socket_path, request, fds, answer);
 
 	if (verbose && !rc) {
-		fprintf(stderr, "Response: %s (result=%d)\n", ocre_ipc_strerror(response->error), response->result);
+		fprintf(stderr, "Response: %s\n", answer->error ? "error" : "ok");
 	}
 
 	return rc;

@@ -13,6 +13,3 @@
 [submodule "tests/Unity"]
 	path = tests/Unity
 	url = https://github.com/ThrowTheSwitch/Unity.git
-[submodule "src/ipc/zcbor"]
-	path = src/ipc/zcbor
-	url = https://github.com/NordicSemiconductor/zcbor.git

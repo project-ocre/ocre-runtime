@@ -18,6 +18,7 @@
 
 #define DEFAULT_TIMEOUT_S  10
 #define POLL_INTERVAL_MS   50
+#define LAST_INTERVAL_MS   500
 #define CTRL_C		   0x03
 
 /* A container that was killed usually ends at once. Until this time, what the user types is for the next command. */
@@ -71,12 +72,19 @@ static bool is_running(struct ocre_container *container)
 
 static bool wait_until_stopped(struct ocre_container *container, int timeout_ms)
 {
-	for (int elapsed = 0; is_running(container); elapsed += POLL_INTERVAL_MS) {
-		if (elapsed >= timeout_ms) {
+	int interval_ms = POLL_INTERVAL_MS;
+
+	/* With a daemon, each look is a request. So look less often if it takes long. */
+
+	while (is_running(container)) {
+		if (timeout_ms <= 0) {
 			return false;
 		}
 
-		usleep(POLL_INTERVAL_MS * 1000);
+		interval_ms = interval_ms < timeout_ms ? interval_ms : timeout_ms;
+		usleep(interval_ms * 1000);
+		timeout_ms -= interval_ms;
+		interval_ms = 2 * interval_ms < LAST_INTERVAL_MS ? 2 * interval_ms : LAST_INTERVAL_MS;
 	}
 
 	return true;

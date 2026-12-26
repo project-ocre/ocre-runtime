@@ -16,6 +16,7 @@ target_sources(OcrePlatform
     # file_alloc_read.c
     lstat.c
     path.c
+    peer.c
     empty_input.c
     lock.c
     random.c

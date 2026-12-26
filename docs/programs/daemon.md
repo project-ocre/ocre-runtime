@@ -135,4 +135,4 @@ The client is built with the `OcreClient` library, which implements the same API
 
 ## Protocol
 
-The messages between the client and the daemon are described in the [daemon protocol](../DaemonProtocol.md). The client and the daemon must be from the same version. Otherwise, the requests are refused.
+The messages between the client and the daemon are described in the [daemon protocol](../DaemonProtocol.md). You can also use it from another language. If the client and the daemon do not speak the same version of the protocol, the requests are refused, and the message names both versions.

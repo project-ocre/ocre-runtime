@@ -57,7 +57,7 @@ get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
 # Third-party code is not interesting
 list(APPEND OCRE_COVERAGE_ARGS
     -instr-profile=default.profdata
-    -ignore-filename-regex=/\(zcbor|uthash\)/
+    -ignore-filename-regex=/uthash/
     @objects.txt
     --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
 )
