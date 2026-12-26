@@ -53,6 +53,37 @@ config OCRE_DEFAULT_WORKING_DIRECTORY
 		parent directory must exist, and the file system must have
 		directories.
 
+config OCRE_DOWNLOAD_HTTPS
+	bool "Downloads with https"
+	default n
+	depends on NETUTILS_WEBCLIENT
+	depends on CRYPTO_MBEDTLS && MBEDTLS_SSL_CLI_C && MBEDTLS_NET_C
+	depends on MBEDTLS_X509_CRT_PARSE_C && MBEDTLS_PEM_PARSE_C && MBEDTLS_PSA_CRYPTO_C
+	depends on DEV_URANDOM_ARCH || DEV_URANDOM_RANDOM_POOL || OCRE_TLS_TEST_RANDOM
+	---help---
+		"ocre pull" also accepts https. The certificate of the server is
+		always verified, so set OCRE_HTTPS_CA_FILES.
+
+		TLS is not secure if somebody can predict the random numbers. So this
+		needs a source of them in the hardware, or the entropy pool.
+
+config OCRE_HTTPS_CA_FILES
+	string "Files with the trusted certificates"
+	default ""
+	depends on OCRE_DOWNLOAD_HTTPS
+	---help---
+		Absolute paths of the certificates of the authorities, separated by
+		spaces, in the PEM or DER format. The build puts them into the
+		firmware. Without any, all the downloads with https fail.
+
+config OCRE_TLS_TEST_RANDOM
+	bool "Allow https with random numbers that can be predicted"
+	default n
+	depends on DEV_URANDOM
+	---help---
+		Only for tests, for example in the simulator. Never use this in a
+		device.
+
 config OCRE_CONTAINER_STACK_SIZE
 	int "Stack size of a container"
 	default 65536 if ARCH_SIM
