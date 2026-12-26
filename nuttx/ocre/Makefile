@@ -100,6 +100,7 @@ ifneq ($(CONFIG_OCRE_VFS_TIMER)$(CONFIG_OCRE_VFS_TIMERFD),)
 CSRCS += $(SRC)/vfs/drivers/timer.c
 endif
 CSRCS-$(CONFIG_OCRE_VFS_GPIO) += $(SRC)/vfs/drivers/gpio.c $(SRC)/platform/nuttx/gpio.c
+CSRCS-$(CONFIG_OCRE_VFS_MMIO) += $(SRC)/vfs/drivers/mmio.c
 CSRCS-$(CONFIG_OCRE_VFS_BIND) += $(SRC)/vfs/drivers/bind.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c

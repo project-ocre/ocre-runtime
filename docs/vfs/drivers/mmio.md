@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Driver mmio
 
-A file that is the registers of a device. The offset in the file is the offset of the register. Use it for a device that neither Zephyr nor Ocre has a driver for. If there is one, such as [`gpio`](gpio.md), use that one.
+A file that is the registers of a device. The offset in the file is the offset of the register. Use it for a device that neither the system nor Ocre has a driver for. If there is one, such as [`gpio`](gpio.md), use that one.
 
-It is only for Zephyr, on processors without an MMU, such as an Arm Cortex-M. It is not enabled by default. Read about its [security](#security) before.
+It is for Zephyr and NuttX, where the firmware can use the registers directly: on Zephyr a processor without an MMU, such as an Arm Cortex-M, and on NuttX a flat build (`CONFIG_BUILD_FLAT`). It is not enabled by default. Read about its [security](#security) before.
 
 **Experimental:** this driver can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
@@ -65,7 +65,7 @@ Who can use this driver can control the whole system. For example, a DMA control
 
 This is about who creates the containers. The container itself can only access the registers from its options.
 
-Ocre does not check if Zephyr or another container uses the same device.
+Ocre does not check if the system or another container uses the same device.
 
 ## Example
 
@@ -110,7 +110,7 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o counter.wasm counter.c
 ```
 
-The device is in the board `mps2/an521/cpu0`, which QEMU simulates. From the directory of the west workspace, build the firmware with the driver, and start it:
+The device is in the board `mps2/an521/cpu0`, which QEMU simulates. This is with Zephyr. From the directory of the west workspace, build the firmware with the driver, and start it:
 
 ```sh
 ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0 -DCONFIG_OCRE_VFS_MMIO=y
@@ -139,4 +139,6 @@ value |= 1;
 pwrite(device, &value, sizeof(value), 0x24);
 ```
 
-This is not atomic. If Zephyr or another container changes the same register in between, their change is lost.
+This is not atomic. If the system or another container changes the same register in between, their change is lost.
+
+On NuttX, the option is the same: add `CONFIG_OCRE_VFS_MMIO=y` to a file, with the range if the processor is not a Cortex-M, and give it to the [script of the firmware](../../samples/firmware.md) with `-c FILE`.

@@ -179,7 +179,7 @@ buses/default/.0011223344556677.back
 
 ## Add a driver to Ocre
 
-1. Write it in `src/vfs/drivers` if it is for all the systems, or in `src/platform/zephyr/vfs` if it is only for Zephyr. Follow the [rules](WritingDrivers.md#the-rules).
+1. Write it in `src/vfs/drivers`. What is different for each system goes behind an interface in `src/platform/include/ocre/platform`, as for `gpio`. Follow the [rules](WritingDrivers.md#the-rules).
 2. Add it to `src/vfs/CMakeLists.txt`, `src/vfs/drivers.h`, and the list `builtin_drivers` in `src/vfs/vfs.c`. If it also works on NuttX, add it to `nuttx/ocre/Makefile`.
 3. Add its option `CONFIG_OCRE_VFS_...` to `zephyr/Kconfig`, to `nuttx/ocre/Kconfig` if it also works on NuttX, and to `src/platform/posix/include/ocre/platform/config.h` if it also works on Linux.
 4. Write its page in `docs/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.

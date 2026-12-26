@@ -80,7 +80,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Connections to the network: [`tcp_client`](docs/vfs/drivers/tcp_client.md), [`tcp_server`](docs/vfs/drivers/tcp_server.md) and [`net`](docs/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
 | Timers and messages: [`timer`](docs/vfs/drivers/timer.md), [`timerfd`](docs/vfs/drivers/timerfd.md) and [`messages`](docs/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
 | A pin of the board: [`gpio`](docs/vfs/drivers/gpio.md) | No | ✅ | ✅ |
-| The registers of a device: [`mmio`](docs/vfs/drivers/mmio.md) | No | ✅ | No |
+| The registers of a device: [`mmio`](docs/vfs/drivers/mmio.md) | No | ✅ | ✅ |
 | **[Command line](docs/cli/commands.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files | In RAM | In RAM |
