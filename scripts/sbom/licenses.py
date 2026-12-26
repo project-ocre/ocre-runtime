@@ -12,9 +12,24 @@ import re
 
 CONFIGURATION = pathlib.Path(__file__).with_name("licenses.conf")
 
+# The ones of SPDX, without the line for the copyright, and the others that are not in the source code
+TEXTS = CONFIGURATION.with_name("texts")
+
 # The end is for the comments that finish in the same line
 TAG = re.compile(
     rb"SPDX-License-Identifier:[ \t]*(.+?)[ \t]*(?:\*/|-->)?[ \t]*\r?$", re.MULTILINE)
+
+# Somebody has the copyright. It is not a part of the text of a license, such as "the above copyright notice" or "THE
+# COPYRIGHT HOLDERS".
+COPYRIGHT = re.compile(
+    r"(?:SPDX-FileCopyrightText:|Copyright (?=\(c\)|©|\d)|"
+    r"(?-i:(?:Copyright (?=[A-Z])|copyright (?=[A-Z][a-z]))(?!Holder|Notice|Owner))).*?"
+    r"(?=\s*(?:\*/)?\s*$)", re.IGNORECASE | re.MULTILINE)
+
+# If the line only has years, the name is in the next one
+ONLY_YEARS = re.compile(r"\D*[\d\s,-]+")
+NEXT_LINE = re.compile(
+    r"[ \t]*\r?\n[ \t]*[*#/;]*[ \t]*((?!SPDX|Copyright|Licensed|Permission)[A-Z].*?)[ \t]*\r?$", re.MULTILINE)
 
 
 class LicenseError(Exception):
@@ -24,6 +39,18 @@ class LicenseError(Exception):
 def find_in_file(data):
     """The licenses in the SPDX lines of a file, without repetitions"""
     return list(dict.fromkeys(tag.decode("utf-8", "replace") for tag in TAG.findall(data)))
+
+
+def find_copyrights(text):
+    """The lines with a copyright, without repetitions"""
+    result = []
+    for match in COPYRIGHT.finditer(text):
+        line = match[0]
+        name = NEXT_LINE.match(text, match.end())
+        if name and ONLY_YEARS.fullmatch(line):
+            line += f" {name[1]}"
+        result.append(line)
+    return list(dict.fromkeys(result))
 
 
 def join(expressions):
@@ -81,9 +108,13 @@ class Licenses:
                 return values
         return None
 
+    def find_file(self, name):
+        """What somebody has written about a file, because its own lines are missing or wrong"""
+        return self._find(self.files, name)
+
     def of_file(self, name, found):
         """The license of a file, or None. Usually, it is the one that the lines for SPDX in the file have"""
-        rule = self._find(self.files, name)
+        rule = self.find_file(name)
         expression = join(found) if found else None
         # Somebody has read the file. If its lines are wrong, the rule has to say which ones, so that it ends when they
         # are corrected.
@@ -91,12 +122,25 @@ class Licenses:
             return rule["license"]
         return expression
 
-    def describe(self, name):
-        """The text of the license of a file with an exception, or at least what we know about it"""
-        rule = self._find(self.exceptions, name)
-        if rule and "text" in rule:
-            return (self.root / rule["text"]).read_text(encoding="utf-8")
-        return rule and rule["reason"]
+    def describe(self, license, name, path):
+        """The text of a license that is not in the list of SPDX, for this file or library"""
+        rule = self._find(self.exceptions, name) or self.find_library(
+            path.name) or {}
+        if "text" in rule:
+            # In this repository, or next to the file, or in the compiler that the library belongs to
+            for directory in (self.root, *path.parents):
+                text = directory / rule["text"]
+                if text.is_file():
+                    return text.read_text(encoding="utf-8")
+            raise LicenseError(
+                f"There is no {rule['text']}, with the text of {license}, for {path}")
+        text = TEXTS / f"{license}.txt"
+        if text.is_file():
+            return text.read_text(encoding="utf-8")
+        if rule:
+            raise LicenseError(f"There is no text of {license}, for {path}")
+        # The check of the licenses fails later
+        return "Check the files with this license"
 
     def find_library(self, name):
         """What we know about a file that comes from the compiler or from the distribution"""
@@ -104,10 +148,14 @@ class Licenses:
 
     def accepts(self, expression, name=None):
         """If we can use this license, for the file with this name"""
+        return self.choose(expression, name) is not None
+
+    def choose(self, expression, name=None):
+        """The licenses that we have to comply with, or None. If there is a choice, it is the first one that is accepted"""
         if name:
             rule = self._find(self.exceptions, name)
             if rule and rule["license"] == expression:
-                return True
+                return frozenset(split(expression))
         tokens = re.findall(r"[()]|[^\s()]+", expression)
         result = self._any(tokens)
         if tokens:
@@ -120,14 +168,16 @@ class Licenses:
         result = self._all(tokens)
         while tokens and tokens[0] == "OR":
             tokens.pop(0)
-            result = self._all(tokens) or result
+            other = self._all(tokens)
+            result = other if result is None else result
         return result
 
     def _all(self, tokens):
         result = self._one(tokens)
         while tokens and tokens[0] == "AND":
             tokens.pop(0)
-            result = self._one(tokens) and result
+            other = self._one(tokens)
+            result = None if None in (result, other) else result | other
         return result
 
     def _one(self, tokens):
@@ -144,4 +194,4 @@ class Licenses:
             if not tokens:
                 raise LicenseError("Unexpected end of a license expression")
             token = f"{token} WITH {tokens.pop(0)}"
-        return token in self.accepted
+        return frozenset((token,)) if token in self.accepted else None

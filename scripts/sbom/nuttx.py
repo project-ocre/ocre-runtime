@@ -161,14 +161,16 @@ def main():
     parser.add_argument("--name", required=True,
                         help="name of the firmware, such as ocre-nuttx-esp32s3-devkit")
     parser.add_argument("--package", type=pathlib.Path,
-                        help="the file with the firmware, to add its checksum")
+                        help="the file with the firmware, to add its checksum. The default is nuttx.uf2 or nuttx.bin")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
 
     try:
         sbom = NuttxSbom(args.source, args.build, args.licenses)
         sbom.add_firmware()
-        write(sbom.create(args.name, args.package), args.output)
+        files = [args.package] if args.package else [
+            path for path in (sbom.build / "firmware" / name for name in ("nuttx.uf2", "nuttx.bin")) if path.exists()]
+        write(sbom.create(args.name, files[0] if files else None), args.output)
     except (SbomError, LicenseError, OSError) as error:
         sys.exit(f"{parser.prog}: {error}")
 

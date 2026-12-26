@@ -66,6 +66,20 @@ The script reads the map that the linker writes, and the files `Make.dep` of Nut
 
 The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. If there is a security problem in Mbed TLS, check both.
 
+## The licenses for the users of a firmware
+
+Most licenses want that whoever gets the program also gets their text, and the copyrights of the files. If you give a firmware to others, for example in a product, create one file with everything from its SBOM, and add it:
+
+```sh
+scripts/sbom/notices.py --output LICENSES.txt sbom.spdx.json
+```
+
+It has the text of each license, with the copyrights of each project that uses it, and the `NOTICE` files that the Apache License asks for. If a file has a choice of licenses, it uses the first one that is [accepted](#the-accepted-licenses). It fails if the text of a license is missing, so there is never an incomplete file.
+
+The packages for Linux and the OCI image have their licenses in `/usr/share/doc/ocre-*/copyright`, which [the build](#add-code-from-another-project) creates.
+
+The images that you add to the firmware are not in the file.
+
 ## The accepted licenses
 
 Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
@@ -75,8 +89,10 @@ Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
 | `[accepted]` | The accepted licenses, and why |
 | `[component NAME]` | Other projects in the repository, or that the build downloads. The modules of Zephyr are not necessary here |
 | `[library NAME]` | Shared libraries, and parts of the compiler |
-| `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it. If the line is wrong, `instead_of` has what it says |
-| `[exception PATH]` | Files with a license that is only accepted for them, and why. If SPDX does not know the license, `text` is the path of the file with its text, for the SBOM |
+| `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it. If the line is wrong, `instead_of` has what it says. If the script does not find the copyright of the file, it is in `copyright` |
+| `[exception PATH]` | Files with a license that is only accepted for them, and why |
+
+The texts of the licenses are in `scripts/sbom/texts`, with the name that SPDX has for them. If SPDX does not know the license, its name starts with `LicenseRef-`, and its text is also in the SBOM. If this text is in a file of Ocre, of the other project or of the compiler, do not copy it: the section has `text` with the path, which starts in the root of Ocre or in any directory above the file.
 
 The accepted licenses are permissive, so Ocre can be a part of a product that is not open source. But most of them want their text in the documentation of the product.
 
@@ -84,7 +100,9 @@ The accepted licenses are permissive, so Ocre can be a part of a product that is
 
 `the license is not known`: the file has no line with `SPDX-License-Identifier`. Read the file, and the license of its project. Add a section `[file ...]` with the license, and write in `reason` where you found it. Never guess it. If you cannot find it, nobody is allowed to use the file.
 
-`... is not accepted`: do not use this code, or ask in the pull request. The maintainers decide if it goes to `[accepted]` or, only for these files, to an `[exception ...]`.
+`... is not accepted`: do not use this code, or ask in the pull request. The maintainers decide if it goes to `[accepted]` or, only for these files, to an `[exception ...]`. In both cases, also add its text.
+
+`There is no text of ...`: add the text of the license to `scripts/sbom/texts`. For the ones of SPDX, take it from [its list](https://github.com/spdx/license-list-data/tree/main/text), without the line for the copyright, because this comes from the files.
 
 `does not belong to any component` and `is not in licenses.conf`: there is a new project or library. Add its section.
 

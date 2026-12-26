@@ -45,11 +45,12 @@ jobs:
       - name: Build firmware
         run: src/samples/firmware/nuttx/build.sh ${{ matrix.board }}
 
-      - name: Create the SBOM of the firmware, and check the licenses
+      - name: Create the SBOM and the licenses of the firmware
         run: |
           scripts/sbom/nuttx.py --build build --name ocre-nuttx-${{ matrix.board }} \
             --output build/firmware/sbom.spdx.json
           scripts/sbom/check.py build/firmware/sbom.spdx.json
+          scripts/sbom/notices.py --output build/firmware/LICENSES.txt build/firmware/sbom.spdx.json
 
       - name: Upload firmware
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -29,7 +29,7 @@ Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a workin
 
 If Zephyr does not find the board, run `west update` again.
 
-The firmware of the Wi-Fi chip is binary code of Infineon, with [its own license](../../../src/samples/firmware/zephyr/cyw43439/LICENCE.cypress). It allows to distribute it "solely for use in connection with Cypress integrated circuit products", such as this chip. If you give your firmware to others, add this file. The build copies it to `build/LICENCE.cypress`.
+The firmware of the Wi-Fi chip is binary code of Infineon, with [its own license](../../../src/samples/firmware/zephyr/cyw43439/LICENCE.cypress). It allows to distribute it "solely for use in connection with Cypress integrated circuit products", such as this chip. If you give your firmware to others, add [all its licenses](../../Sbom.md#the-licenses-for-the-users-of-a-firmware), or at least this file. The build copies it to `build/LICENCE.cypress`.
 
 ## Build
 

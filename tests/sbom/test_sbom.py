@@ -18,7 +18,7 @@ import unittest
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "sbom"
 sys.path.insert(0, str(SCRIPTS))
 
-from licenses import Licenses  # noqa: E402
+from licenses import Licenses, find_copyrights  # noqa: E402
 from zephyr import WestDocuments  # noqa: E402
 
 LICENSES = """
@@ -283,24 +283,91 @@ class SbomTest(unittest.TestCase):
                 *([] if accepted else ["other/used.c: 'MIT-Strange' is not accepted"]))
 
     def test_license_that_spdx_does_not_know(self):
-        """The document has to describe it"""
+        """The document has to have its text"""
         self.files["other/used.c"] = self.files["other/used.c"].replace(
             "MIT", "LicenseRef-Strange")
-        self.licenses.write_text(
-            LICENSES + "[exception other/used.c]\nlicense = LicenseRef-Strange\nreason = It is in LICENSE.txt\n")
+        exception = "[exception other/used.c]\nlicense = LicenseRef-Strange\nreason = A test\n"
+        self.licenses.write_text(LICENSES + exception)
         self.compile()
-        document = self.create()
-        self.check()
-        self.assertEqual([{"licenseId": "LicenseRef-Strange", "name": "Strange", "extractedText": "It is in LICENSE.txt"}],
-                         document["hasExtractedLicensingInfos"])
+        self.create(message="There is no text of LicenseRef-Strange")
 
-        # Better with the complete text
-        (self.source / "strange.txt").write_text("Do what you want\n")
-        self.licenses.write_text(
-            self.licenses.read_text() + "text = strange.txt\n")
-        document = self.create()
-        self.assertEqual("Do what you want\n",
-                         document["hasExtractedLicensingInfos"][0]["extractedText"])
+        self.licenses.write_text(LICENSES + exception + "text = strange.txt\n")
+        self.create(message="There is no strange.txt")
+
+        # In the root of the source code, or in a directory above the file
+        for directory in (self.source / "other", self.source):
+            (directory / "strange.txt").write_text(f"From {directory}\n")
+            document = self.create()
+            self.assertEqual([{"licenseId": "LicenseRef-Strange", "name": "Strange",
+                               "extractedText": f"From {directory}\n"}], document["hasExtractedLicensingInfos"])
+            self.check()
+
+    def test_copyrights(self):
+        for text, copyrights in (
+                ("// Copyright (c) 2020 Somebody */",
+                 ["Copyright (c) 2020 Somebody"]),
+                (" * Copyright The Project\n * COPYRIGHT 2001 Him",
+                 ["Copyright The Project", "COPYRIGHT 2001 Him"]),
+                ("# SPDX-FileCopyrightText: 2001 Her\n# SPDX-FileCopyrightText: 2001 Her",
+                 ["SPDX-FileCopyrightText: 2001 Her"]),
+                ("From NGINX copyright Igor Sysoev\n",
+                 ["copyright Igor Sysoev"]),
+                # The name can be in the next line
+                (" * Copyright (c) 1982, 1986\n *\tThe University.  All rights reserved.\n",
+                 ["Copyright (c) 1982, 1986 The University.  All rights reserved."]),
+                ("// Copyright 2020\n// SPDX-License-Identifier: MIT",
+                 ["Copyright 2020"]),
+                ("// Copyright 2020\n\n// Something else", ["Copyright 2020"]),
+                ("the above copyright notice, THE COPYRIGHT HOLDERS, regarding copyright ownership", []),
+        ):
+            with self.subTest(text):
+                self.assertEqual(copyrights, find_copyrights(text))
+
+    def notices(self, *messages):
+        """What has to be given to others, or the messages if it fails"""
+        output = self.root / "LICENSES.txt"
+        output.unlink(missing_ok=True)
+        result = run(sys.executable, SCRIPTS / "notices.py",
+                     "--licenses", self.licenses, "--output", output, self.output)
+        for message in messages:
+            self.assertIn(message, result.stdout)
+        self.assertEqual(bool(messages), result.returncode != 0, result.stdout)
+        self.assertEqual(not messages, output.exists())
+        return "" if messages else output.read_text()
+
+    def test_notices(self):
+        self.files["other/macro.h"] = "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#define ZERO 0\n"
+        self.files["other/NOTICE.h"] = ""
+        self.compile()
+        (self.source / "other/NOTICE").write_text("This is from Somebody\n")
+        self.create()
+        text = self.notices()
+        self.assertIn(
+            "\nother\n    (There is no copyright in other/macro.h)\n    Copyright (c) 2020 Somebody\n", text)
+        self.assertIn("Permission is hereby granted, free of charge", text)
+        self.assertIn("Version 2.0, January 2004", text)
+        # From the start files, with their exception
+        self.assertIn("GNU GENERAL PUBLIC LICENSE\nVersion 3", text)
+        self.assertIn("GCC RUNTIME LIBRARY EXCEPTION", text)
+        self.assertIn("NOTICE of other\n", text)
+        self.assertIn("This is from Somebody\n", text)
+        # There is a choice, and glibc is a shared library
+        self.assertNotIn("GPL-2.0-only", text)
+        self.assertNotIn("LGPL", text)
+
+    def test_notices_without_text(self):
+        self.licenses.write_text(LICENSES.replace(
+            "MIT = Permissive", "MIT = Permissive\nZlib = Permissive"))
+        self.files["other/used.c"] = self.files["other/used.c"].replace(
+            "MIT", "Zlib")
+        self.compile()
+        self.create()
+        self.check()
+        self.notices("Zlib.txt", "for Zlib")
+
+        # Nobody has accepted this one
+        self.licenses.write_text(LICENSES)
+        self.notices("other/used.c: 'Zlib' is not accepted")
 
     def test_reasons(self):
         self.compile()
@@ -483,7 +550,8 @@ reason = It is in the text of the license
                           "./apps/tool/tool.c": "Apache-2.0", "./apps/tool/fast.s": "Apache-2.0",
                           "./nuttx/vendor/libradio.a": "MIT"},
                          {file["fileName"]: file["licenseConcluded"] for file in document["files"]})
-        packages = {package["name"]: package for package in document["packages"]}
+        packages = {package["name"]
+            : package for package in document["packages"]}
         self.assertEqual("1.2", packages["text"]["versionInfo"])
         self.assertNotIn("missing", packages)
         self.check()
@@ -589,6 +657,9 @@ reason = It is in the text of the license
         """The real one can be read, and what it says about this repository exists"""
         licenses = Licenses()
         root = SCRIPTS.parents[1]
+        for expression in licenses.accepted:
+            for name in expression.split(" WITH "):
+                self.assertTrue((SCRIPTS / f"texts/{name}.txt").exists(), name)
         for component in licenses.components.values():
             if "path" in component:
                 self.assertTrue((root / component["path"]).is_dir())

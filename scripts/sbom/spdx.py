@@ -15,7 +15,7 @@ import re
 import shlex
 import subprocess
 
-from licenses import CONFIGURATION, Licenses, find_in_file, join, split
+from licenses import CONFIGURATION, Licenses, find_copyrights, find_in_file, join, split
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HOMEPAGE = "https://github.com/project-ocre/ocre-runtime"
@@ -198,8 +198,9 @@ class Sbom:
         name = (pathlib.PurePosixPath(component.prefix) /
                 path.relative_to(component.path)).as_posix()
         found = [license] if license else find_in_file(data)
-        copyrights = re.findall(r"(?:SPDX-FileCopyrightText:|Copyright (?=\(c\)|©|\d)).*?(?=\s*(?:\*/)?\s*$)",
-                                data.decode("utf-8", "replace"), re.IGNORECASE | re.MULTILINE)
+        rule = self.licenses.find_file(name) or {}
+        copyrights = [rule["copyright"]] if "copyright" in rule else find_copyrights(
+            data.decode("utf-8", "replace"))
         identifier = hashlib.sha256(name.encode()).hexdigest()[:16]
         concluded = self.licenses.of_file(name, found) or "NOASSERTION"
         if concluded != "NOASSERTION" and found and concluded != join(found):
@@ -215,27 +216,37 @@ class Sbom:
             ],
             "licenseConcluded": concluded,
             "licenseInfoInFiles": sorted({part for expression in found for part in split(expression)}) or ["NONE"],
-            "copyrightText": "\n".join(dict.fromkeys(copyrights)) or "NOASSERTION",
+            "copyrightText": "\n".join(copyrights) or "NOASSERTION",
         }
         self.files[path] = file
         for part in split(file["licenseConcluded"]):
             # A license that is not in the list of SPDX, so the document has to say what it is
             if part.startswith("LicenseRef-"):
                 self.extracted.setdefault(
-                    part, self.licenses.describe(name) or "Check the files with this license")
+                    part, self.licenses.describe(part, name, path))
         package = self._add_package("Component", component.name, {
-            "primaryPackagePurpose": "SOURCE", **component.package, "filesAnalyzed": True, "hasFiles": []})
+            "primaryPackagePurpose": "SOURCE", **component.package, **self._find_notices(component.path),
+            "filesAnalyzed": True, "hasFiles": []})
         package["hasFiles"].append(file["SPDXID"])
         return file["SPDXID"]
 
+    @staticmethod
+    def _find_notices(directory):
+        """The Apache License wants that everybody who gets the program also gets this file"""
+        notices = [path.read_text(encoding="utf-8", errors="replace").strip()
+                   for path in sorted(directory.glob("NOTICE*")) if path.suffix in ("", ".txt", ".md")]
+        return {"attributionTexts": notices} if notices else {}
+
     def _add_library(self, path, kind, program):
         """A part of the compiler or of the distribution"""
-        rule = self.licenses.find_library(pathlib.Path(path).name)
+        path = pathlib.Path(path)
+        rule = self.licenses.find_library(path.name)
         if not rule:
             raise SbomError(
                 f"{program} uses the library {path}, which is not in licenses.conf")
         if rule["license"].startswith("LicenseRef-"):
-            self.extracted[rule["license"]] = rule["reason"]
+            self.extracted[rule["license"]] = self.licenses.describe(
+                rule["license"], path.name, path)
         package = {
             "supplier": "NOASSERTION",
             "licenseConcluded": rule["license"],
