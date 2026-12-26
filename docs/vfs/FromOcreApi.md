@@ -11,7 +11,12 @@ Older versions of Ocre had the capability `ocre:api`. It was for timers, pins, m
 
 ## What happens with an old image
 
-The source code has to be changed, and compiled again. Until then, its container is not created:
+The program has to be compiled again. There are two ways:
+
+- **Without changing its source code:** the [Ocre SDK](https://github.com/project-ocre/ocre-sdk#ocre_api) has the library `ocre_api`, with the same functions as before, but on top of virtual files. It uses them at fixed paths, such as `/dev/timerfd`, and its page has the options `-D` for them.
+- **With virtual files:** the rest of this page has what to use for each function. This is better for a program that you still develop.
+
+Until then, its container is not created:
 
 | Message | Reason |
 |---------|--------|
