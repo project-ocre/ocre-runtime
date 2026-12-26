@@ -100,9 +100,11 @@ CSRCS-$(CONFIG_OCRE_VFS_TCP_CLIENT) += $(SRC)/vfs/drivers/tcp_client.c
 CSRCS-$(CONFIG_OCRE_VFS_BIND) += $(SRC)/vfs/drivers/bind.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c
-CSRCS-$(CONFIG_OCRE_VFS_STREAM) += $(SRC)/vfs/drivers/stream.c
-CSRCS-$(CONFIG_OCRE_VFS_STREAM) += $(SRC)/vfs/drivers/stream_memory.c
-ifneq ($(CONFIG_OCRE_VFS_MESSAGES)$(CONFIG_OCRE_VFS_STREAM),)
+# Both drivers are in these files
+ifneq ($(CONFIG_OCRE_VFS_STREAM)$(CONFIG_OCRE_VFS_PIPE),)
+CSRCS += $(SRC)/vfs/drivers/stream.c $(SRC)/vfs/drivers/stream_memory.c
+endif
+ifneq ($(CONFIG_OCRE_VFS_MESSAGES)$(CONFIG_OCRE_VFS_STREAM)$(CONFIG_OCRE_VFS_PIPE),)
 CSRCS += $(SRC)/vfs/drivers/bus.c
 endif
 CSRCS += $(CSRCS-y)

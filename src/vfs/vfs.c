@@ -101,6 +101,9 @@ static const struct ocre_vfs_driver *const builtin_drivers[] = {
 #ifdef CONFIG_OCRE_VFS_STREAM
 	&ocre_vfs_stream_driver,
 #endif
+#ifdef CONFIG_OCRE_VFS_PIPE
+	&ocre_vfs_pipe_driver,
+#endif
 #ifdef CONFIG_OCRE_VFS_GPIO
 	&ocre_vfs_gpio_driver,
 #endif
