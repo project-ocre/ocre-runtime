@@ -78,6 +78,7 @@ jobs:
 
       - name: Run mini
         working-directory: build-samples
+        shell: bash # with pipefail, so this fails if the sample does
         run: |
           EXPECTED_LOG="powered by Ocre"
           echo "Running application..."
@@ -92,6 +93,7 @@ jobs:
 
       - name: Run custom runtime
         working-directory: build-samples
+        shell: bash # with pipefail, so this fails if the sample does
         run: |
           echo "Running application..."
           stdbuf -oL -eL timeout 20s ./src/samples/custom-runtime/posix/ocre_custom_runtime | tee linux_run.log
@@ -111,6 +113,7 @@ jobs:
 
       - name: Run demo
         working-directory: build-samples
+        shell: bash # with pipefail, so this fails if the sample does
         run: |
           EXPECTED_LOG="Demo completed successfully"
           echo "Running application..."

@@ -25,6 +25,9 @@ import threading
 COLOR = re.compile(rb"\x1b\[[0-9;]*m")
 RESULT = re.compile(rb"^(\d+) Tests (\d+) Failures (\d+) Ignored")
 
+# Unity prints the file of each test: "tests/system/context.c:123:test_name:PASS"
+TEST = rb"%s:\d+:\w+:(PASS|FAIL|IGNORE)"
+
 
 def stop(process, sig):
     try:
@@ -56,7 +59,14 @@ def main():
                         default=360, help="in seconds (default: %(default)s)")
     parser.add_argument("-c", "--command", type=shlex.split,
                         help="run this instead of the west build directory")
+    parser.add_argument("-s", "--source",
+                        help="fail if no test is from this file, such as context.c: "
+                        "the program could be the one of another suite")
     args = parser.parse_args()
+
+    test = args.source and re.compile(
+        rb"(^|[^\w.-])" + TEST % re.escape(args.source.encode()))
+    found = not test
 
     # With a terminal, the simulator prints each line immediately
     parent, child = pty.openpty()
@@ -75,7 +85,9 @@ def main():
     result = None
     try:
         for line in read_lines(parent):
-            result = RESULT.match(COLOR.sub(b"", line))
+            line = COLOR.sub(b"", line)
+            found = found or bool(test.search(line))
+            result = RESULT.match(line)
             if result:
                 break
         timed_out = not timer.is_alive()
@@ -97,6 +109,10 @@ def main():
         return 1
 
     total, failures = int(result[1]), int(result[2])
+    if not found:
+        print(f"\nERROR: no test of {args.source} has run")
+        return 1
+
     status = "OK" if total and not failures else "ERROR"
     print(f"\n{status}: {total} tests, {failures} failures")
     return 0 if status == "OK" else 1

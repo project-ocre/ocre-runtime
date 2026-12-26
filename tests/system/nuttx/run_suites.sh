@@ -34,14 +34,8 @@ STATUS=0
 for suite in "$@"; do
     # The command line has another configuration. In the same directory, NuttX would build everything again.
     case "$suite" in
-        cli)
-            build="build/$BOARD-cli"
-            command="$DIRECTORY/../cli/test_cli.py nuttx $BOARD $build"
-            ;;
-        *)
-            build="build/$BOARD"
-            command="$DIRECTORY/run.sh $BOARD $build"
-            ;;
+        cli) build="build/$BOARD-cli" ;;
+        *) build="build/$BOARD" ;;
     esac
 
     printf '\n===== %s: build =====\n' "$suite"
@@ -49,7 +43,13 @@ for suite in "$@"; do
         result="FAILED to build"
     else
         printf '\n===== %s: run =====\n' "$suite"
-        if $command; then
+        if [ "$suite" = cli ]; then
+            "$DIRECTORY/../cli/test_cli.py" nuttx "$BOARD" "$build"
+        else
+            "$DIRECTORY/run.sh" "$BOARD" "$build" 120 "$suite"
+        fi
+
+        if [ $? -eq 0 ]; then
             result="passed"
         else
             result="FAILED"

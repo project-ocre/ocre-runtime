@@ -12,7 +12,8 @@ find_program(LLVM_COV NAMES llvm-cov REQUIRED)
 
 set(COVERAGE_C_FLAGS "-fprofile-instr-generate -fcoverage-mapping")
 
-# Each group of tests is a separate build, because all of them build Ocre in their own way
+# Each group of tests is a separate build, because all of them build Ocre in their own way. The targets after the first
+# one run programs that are not tests, such as the samples.
 function(add_coverage_tests name directory target)
     # Never two at the same time: the runtime engine writes version.h in its source directory, which is the same for all
     get_property(previous GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
@@ -25,9 +26,20 @@ function(add_coverage_tests name directory target)
         VERBATIM
     )
 
+    # One after the other, because they use the same working directory of Ocre. They would all write default.profraw
+    # there, so each process gets its own file.
+    set(others)
+    foreach(other ${ARGN})
+        list(APPEND others
+            COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/${name}/${other}.%m.profraw
+                $(MAKE) -C ${name} ${other}
+        )
+    endforeach()
+
     add_custom_target(${name}
         COMMAND $(MAKE) -C ${name}
         COMMAND $(MAKE) -C ${name} ${target}
+        ${others}
         DEPENDS ${name}-configure
         VERBATIM
     )
@@ -35,7 +47,7 @@ function(add_coverage_tests name directory target)
     set_property(GLOBAL APPEND PROPERTY OCRE_COVERAGE_TESTS ${name})
 endfunction()
 
-add_coverage_tests(OcreSystemTests system/posix run-systests)
+add_coverage_tests(OcreSystemTests system/posix run-systests run-mini run-custom-runtime run-demo)
 add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests)
 add_coverage_tests(OcreSystemTestsDaemonless system/posix-daemonless run-systests)
 add_coverage_tests(OcreUnitTests unit run-unittests)
@@ -58,9 +70,11 @@ add_custom_target(default.profdata
     VERBATIM
 )
 
-# All the programs that contain the code to be reported, so that a new test cannot be forgotten
+# All the programs that contain the code to be reported, so that a new test cannot be forgotten. A program is only in
+# the report if it has one of these names: the tests, the programs for the user, and the samples.
 add_custom_target(objects.txt
-    COMMAND find ${OCRE_COVERAGE_TESTS} -type f -executable "(" -name "test_*" -o -name ocre -o -name ocred ")"
+    COMMAND find ${OCRE_COVERAGE_TESTS} -type f -executable
+        "(" -name "test_*" -o -name ocre -o -name ocred -o -name "ocre_*" ")"
         -printf "--object=%p\\n" > objects.txt
     DEPENDS ${OCRE_COVERAGE_TESTS}
     VERBATIM

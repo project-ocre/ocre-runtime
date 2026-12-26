@@ -17,6 +17,10 @@ target_link_libraries(Unity PUBLIC zephyr_interface)
 
 target_compile_definitions(Unity PUBLIC UNITY_INCLUDE_CONFIG_H)
 
+# Do not lose the results of the previous tests if one of them crashes or hangs, as on Linux and NuttX
+
+target_compile_definitions(Unity PUBLIC UNITY_USE_FLUSH_STDOUT)
+
 target_include_directories(Unity PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../Unity/src
     ${CMAKE_CURRENT_LIST_DIR}

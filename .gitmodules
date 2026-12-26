@@ -6,7 +6,7 @@
 [submodule "wasm-micro-runtime"]
 	path = wasm-micro-runtime
 	url = https://github.com/project-ocre/wasm-micro-runtime.git
-	branch = staging
+	branch = next
 [submodule "ocre-sdk"]
 	path = ocre-sdk
 	url = https://github.com/project-ocre/ocre-sdk.git

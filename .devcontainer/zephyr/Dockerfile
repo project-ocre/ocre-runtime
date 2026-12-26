@@ -51,6 +51,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean -y\
     && update-alternatives --install /usr/bin/python python /usr/bin/python3 50
 
+# The repository is mounted from the computer, and can belong to another user than the one in the container. Then git
+# refuses to use it, and the build of Ocre fails. The only repositories here are the ones that the user brings.
+RUN git config --system --add safe.directory '*'
+
 # Install wasi-sdk (pre-built binaries available for x86_64 and arm64 only)
 RUN ARCH=$(uname -m); \
     if [ "$ARCH" = "aarch64" ]; then ARCH=arm64; fi; \
