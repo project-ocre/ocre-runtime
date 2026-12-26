@@ -27,7 +27,7 @@
 #include <unity.h>
 
 #include <ocre/vfs.h>
-#include <ocre/vfs_container.h>
+#include "../../../src/vfs/vfs_container.h"
 
 #include "fail_alloc.h"
 #include "files.h"

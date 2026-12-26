@@ -35,7 +35,9 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 #include <ocre/vfs.h>
-#include <ocre/vfs_container.h>
+
+/* Not public: the tests of the core are here too, so that they also run on the devices */
+#include "../../src/vfs/vfs_container.h"
 
 #include "apps/files_wasm.h"
 #include "apps/hostile_wasm.h"

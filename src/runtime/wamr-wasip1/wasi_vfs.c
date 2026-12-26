@@ -17,7 +17,8 @@
 #include <ocre/platform/log.h>
 
 #include <ocre/vfs.h>
-#include <ocre/vfs_container.h>
+
+#include "../../vfs/vfs_container.h"
 
 /* Not part of the public interface of WAMR */
 

@@ -75,14 +75,6 @@ What can be done with a file. These are used to open and to poll it:
 .. doxygenfunction:: ocre_vfs_unwatch
 .. doxygenfunction:: ocre_vfs_now
 
-Virtual files for a runtime engine
-----------------------------------
-
-A :doc:`custom runtime engine <CustomRuntime>` uses these functions to serve the virtual files of its container. They
-are in ``<ocre/vfs_container.h>``. This interface is experimental too.
-
-.. doxygenfile:: vfs_container.h
-
 Command line
 ------------
 

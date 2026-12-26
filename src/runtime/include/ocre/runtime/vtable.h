@@ -69,8 +69,8 @@ struct ocre_runtime_vtable {
 	 * @param context_workdir Working directory of the context that the instance belongs to. Never NULL, but it can
 	 * be relative. It is different for each context, and the same for all its containers, also if they run in
 	 * different processes. It is only for what connects the containers of a context, such as some drivers of
-	 * virtual files: give it to ocre_vfs_create(). A runtime engine without this ignores it. The container must
-	 * not get access to this directory. The string is only valid until this function returns.
+	 * virtual files. A runtime engine without this ignores it. The container must not get access to this
+	 * directory. The string is only valid until this function returns.
 	 * @param capabilities A NULL-terminated array of capabilities for the runtime instance
 	 * @param argv A NULL-terminated array of command line arguments to be passed to the
 	 * container

@@ -178,7 +178,7 @@ Everything that the container can open is in `devices`. Each one is `PATH=DRIVER
 - In a path and in a value, there is a `\` before each `=`, `,` and `\`.
 - Ocre does not check if the source and the driver exist.
 
-The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. Some of them connect containers, and need the [context](#the-context). For a directory, `ocre_vfs_directory()` gives its path in the host, and the runtime engine has to do the rest.
+A custom runtime engine cannot use the drivers of Ocre yet: the interface for this is not public, because it still follows what the built-in runtime engine needs. So a custom runtime engine has to serve by itself the devices that its containers can have, such as the directories of `bind`.
 
 If your containers cannot have a device, let `create()` fail and write a message.
 
@@ -187,7 +187,7 @@ If your containers cannot have a device, let `create()` fail and write a message
 `context_workdir` is the working directory of the context, with the images and the files of all its containers. It is there for what connects the containers of a context, and only these:
 
 - All the containers of a context get the same path, and the ones of another context get another one. On Linux, each container can be in its own process, so this is the only thing that they have in common.
-- Give it to `ocre_vfs_create()` if you use the drivers of Ocre. The drivers [`messages`, `stream` and `pipe`](vfs/README.md#the-drivers) need it.
+- The built-in runtime engine gives it to the drivers [`messages`, `stream` and `pipe`](vfs/README.md#the-drivers), which connect the containers of a context.
 - It can be relative, as the default one on Linux.
 
 **Never give a container access to this directory.** Its own files are in the source of the device with the path `/`.

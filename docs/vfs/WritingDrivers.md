@@ -425,7 +425,7 @@ static int shared_mount(const struct ocre_vfs_options *options, void **mnt)
 ```
 
 - It is only valid in `mount()`, as the options are.
-- It is `NULL` if there is no context, for example in a test that calls `ocre_vfs_create()` without one.
+- It is `NULL` if there is no context, as in the tests of Ocre for the drivers. With the Ocre Library, there is always one.
 - In an application with the Ocre Library, on Zephyr and on NuttX, all the containers are in the same process, so a list in memory is enough. In the [daemon](../programs/daemon.md) and [daemonless](../programs/daemonless.md) programs, each container has its own process. Then the driver needs something in this directory, such as a socket.
 - Do not give the container access to this directory.
 

@@ -16,9 +16,9 @@
 #include <ocre/platform/log.h>
 
 #include <ocre/vfs.h>
-#include <ocre/vfs_container.h>
 
 #include "drivers.h"
+#include "vfs_container.h"
 
 LOG_MODULE_REGISTER(vfs, CONFIG_OCRE_LOG_LEVEL);
 
