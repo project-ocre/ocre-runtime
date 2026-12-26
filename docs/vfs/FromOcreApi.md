@@ -9,6 +9,8 @@ Older versions of Ocre had the capability `ocre:api`. It was for timers, pins, m
 
 **There is no replacement for the sensors yet.**
 
+The drivers of this page, `timer`, `timerfd`, `gpio` and `messages`, are still [experimental](README.md#stable-and-experimental): what the container reads and writes there can change in a later version of Ocre.
+
 ## What happens with an old image
 
 The program has to be compiled again. There are two ways:

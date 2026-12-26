@@ -11,6 +11,10 @@ It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `
 
 **Nothing is dropped.** If one side is slow, the other one waits. But a `write()` that returns only means that the data is in the buffer of the connection, as with TCP. It does not mean that the other program has read it: that program can still end before. If your program has to be sure, the other side has to answer, for example with `ok` after it saved the data. Without this answer, connect again and send it again.
 
+To talk to a program on another device, use the drivers [`tcp_client`](tcp_client.md) and [`tcp_server`](tcp_server.md): their files work in the same way. To send values to everybody who is interested, use [`messages`](messages.md).
+
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```

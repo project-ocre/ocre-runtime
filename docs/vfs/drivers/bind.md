@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Driver bind
 
-A file, a directory or a device of the host, in a path of the container.
+A file, a directory or a device of the host, in a path of the container. Use it to give a container a configuration file, a directory with data, or a serial port.
 
 The option [`-v`](../../WritingContainers.md#files) and the capability `filesystem` are short forms of it, and usually easier to write:
 
@@ -18,6 +18,8 @@ The option [`-v`](../../WritingContainers.md#files) and the capability `filesyst
 | A [volume](../../OcreCli.md#volume-management) | `-v my-data:/data` | No |
 
 It works on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. Only a container [without other virtual files](#only-directories) can have directories without this. The container does not need the capability `filesystem`.
+
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
 ## Options
 
@@ -263,6 +265,8 @@ How many files can be open is [limited](../../ZephyrConfiguration.md#limits) for
 The paths are the ones of NuttX, such as `/data/app.conf`. [Symbolic links](#symbolic-links) are handled as on Linux. A serial port was not tested.
 
 ### GPIO
+
+For a pin, the driver [`gpio`](gpio.md) is usually better: it also waits for a change of the pin, and the same image works on Zephyr. With `bind`, the container gets the device of NuttX as it is.
 
 With `CONFIG_DEV_GPIO=y`, and if the board supports it, NuttX has a device for each pin, such as `/dev/gpio2`. `ls /dev` shows them. NuttX decides which pins are for input or output, and the container cannot change this.
 

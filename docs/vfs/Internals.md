@@ -15,9 +15,12 @@ flowchart LR
     wasi -->|virtual files| core[vfs.c]
     wasi -->|everything else| engine[Runtime engine]
     core --> drivers[Drivers]
+    drivers -->|watch| watch[watch.c]
     drivers -.->|notify| core
-    drivers <--> watch[watch.c]
+    watch -.->|notify| core
 ```
+
+The solid arrows are calls that do the work. The dotted ones only tell the core that something has changed, so that it asks the driver again.
 
 | Part | File | What it does |
 |------|------|--------------|
@@ -83,7 +86,7 @@ A driver that says that it is ready, but then returns `-EAGAIN`, is asked again 
 
 Each container has these. They are always taken in this order:
 
-1. `wasi->lock`: the table of file descriptors. It is never held while something waits, or while a function of a driver runs, except `close()`.
+1. `wasi->lock`: the table of file descriptors. It is never held while something waits, or while a function of a driver runs.
 2. `driver_lock`: held while a function of a driver runs, but never while it waits.
 3. The locks of the drivers.
 4. `lock` of `watch.c`, and then `lock` of `vfs.c`: the generation, and the number of users of each file.
@@ -177,7 +180,7 @@ buses/default/.0011223344556677.back
 ## Add a driver to Ocre
 
 1. Write it in `src/vfs/drivers` if it is for all the systems, or in `src/platform/zephyr/vfs` if it is only for Zephyr. Follow the [rules](WritingDrivers.md#the-rules).
-2. Add it to `src/vfs/CMakeLists.txt`, `src/vfs/drivers.h`, and the list `builtin_drivers` in `src/vfs/vfs.c`.
-3. Add its option `CONFIG_OCRE_VFS_...` to `zephyr/Kconfig`, and to `src/platform/posix/include/ocre/platform/config.h` if it also works on Linux.
-4. Write its page in `docs/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](README.md#the-drivers) and to `docs/README.md`.
+2. Add it to `src/vfs/CMakeLists.txt`, `src/vfs/drivers.h`, and the list `builtin_drivers` in `src/vfs/vfs.c`. If it also works on NuttX, add it to `nuttx/ocre/Makefile`.
+3. Add its option `CONFIG_OCRE_VFS_...` to `zephyr/Kconfig`, to `nuttx/ocre/Kconfig` if it also works on NuttX, and to `src/platform/posix/include/ocre/platform/config.h` if it also works on Linux.
+4. Write its page in `docs/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
 5. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../tests/SystemTests.md#examples-of-the-documentation).

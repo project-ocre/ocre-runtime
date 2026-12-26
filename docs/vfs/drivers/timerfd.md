@@ -19,6 +19,8 @@ WASI has no `timerfd_create()`, so the C library does not have it either. The [O
 
 The rest is only for who writes such a library for another language, or uses the file without one.
 
+**Experimental:** the functions of `sys/timerfd.h` are the ones of Linux, and do not change. But the [format](#format) that the library uses for the file can still change in a later version of Ocre. Then compile the image again, with the Ocre SDK of that version. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```

@@ -11,6 +11,8 @@ Without `dst` and `port`, it is a directory, and [the container chooses the serv
 
 It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_CLIENT`, which is enabled by default if there are virtual files and TCP.
 
+**Stable** with `dst` and `port`: what the container reads and writes there does not change in a later version of Ocre. The [directory](#the-container-chooses-the-server) is experimental. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```
@@ -30,6 +32,8 @@ Ocre does not look for the server when the container is created. It does this ea
 
 With `-D /tcp=tcp_client`, there is a file in `/tcp` for every server, such as `/tcp/example.com:80` and `/tcp/127.0.0.1:80`. An IPv6 address needs brackets: `/tcp/[::1]:80`. The directory is always empty when it is listed. If the name is not `HOST:PORT` with a valid port, `open()` fails with `ENOENT`.
 
+**Experimental:** the names of the files in this directory can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). With `dst` and `port`, there are no such names, and nothing changes.
+
 The names are looked up one after the other. So if a DNS server does not answer, the other names of this directory have to wait. An address does not need this.
 
 To also accept connections, use the driver [`net`](net.md).
@@ -42,18 +46,21 @@ Each time that the file is opened, it is a new connection.
 |----------|--------------|
 | `open()` | Waits until the connection is established. Open it for reading and writing (`O_RDWR`) to use both directions |
 | `open()` with `O_NONBLOCK` | Does not wait. See [without waiting](#without-waiting) |
-| `read()`, `recv()` | Waits until there is something, and returns what there is. Returns 0 if the server closed the connection |
-| `write()`, `send()` | Sends the data. If the buffers of the system are full, it waits until there is room. It can write only a part: check what it returns |
-| `poll()` | It can be read if something arrived, or if the server closed the connection. It can be written if there is room |
-| `shutdown()` | Closes one direction, or both. See [Zephyr](#zephyr) |
-| `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |
+| `read()`, `recv()` | Waits for data, and returns what there is. Returns 0 at the end, when the server has closed the connection and everything was read |
+| `write()`, `send()` | Sends the data. If the buffers of the system are full, it waits until there is room. It can write only a part, so [write in a loop](stream.md#write-everything) |
+| `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
+| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffers of the system |
+| `shutdown()` | Ends only one direction, or both. With `SHUT_WR`, the server reads the rest and then the end, and can still answer. See [Zephyr](#zephyr) |
+| `close()` | Ends the connection. It never waits. The system still sends what was written |
 | `stat()`, `fstat()` | A socket, with the size 0 |
+| `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |
 | `ftruncate()` | Fails with `EINVAL` |
-| `close()` | Closes the connection. It never waits. The system still sends what was written |
 
 It is a stream of bytes. A read can return a part of what the server wrote, or more than one of its writes together.
 
 The flags of `recv()` are not supported: it fails with `ENOTSUP`.
+
+The connections between containers of the same device, with the drivers [`stream`](stream.md) and [`pipe`](pipe.md), work in the same way, and do not need the network.
 
 ### Without waiting
 
@@ -85,13 +92,19 @@ On a connection that worked before:
 | `read()`, `write()` | `ECONNRESET` | The server ended the connection without closing it |
 | `write()`        | `EPIPE`      | The connection is closed. There is no signal `SIGPIPE` |
 | `shutdown()`     | `ENOTCONN`   | It is not connected |
+| `read()`, `write()` | `EAGAIN`  | Only with `O_NONBLOCK` |
+
+## Security
+
+- With `dst` and `port`, the container only reaches this server. It cannot choose another one, or another port.
+- Without them, it can reach everything that the device can reach, also services that only listen on the device itself, such as `127.0.0.1`.
+- There is no encryption. Everybody on the way can read and change the data.
 
 ## Limits
 
-- There is no encryption. Everybody on the way can read and change the data.
 - There is no time limit for `read()`. If the server disappears without closing the connection, for example because it lost its power, a read waits forever. Use `poll()` with a time limit.
 - It is only for connections to a server. To accept connections, use the driver [`tcp_server`](tcp_server.md).
-- On Zephyr and NuttX, each option `-D` can have up to `CONFIG_OCRE_VFS_TCP_SOCKETS` connections at the same time, which is 5.
+- Each option `-D` can have up to 256 connections at the same time on Linux. On Zephyr and NuttX, it is `CONFIG_OCRE_VFS_TCP_SOCKETS`, which is 5. If there are more, `open()` fails with `EMFILE`.
 
 ## Example
 

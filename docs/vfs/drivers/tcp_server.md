@@ -11,6 +11,10 @@ A file that accepts connections from the network. The container is a server on t
 
 It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_SERVER`, which is enabled by default if there are virtual files and TCP.
 
+If the clients are only containers of the same device, use the driver [`stream`](stream.md): its server works in the same way, and does not need the network.
+
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```

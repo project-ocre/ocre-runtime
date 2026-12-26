@@ -9,6 +9,8 @@ A file that can be read each time that a timer expires. Use it to do something r
 
 It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_TIMER`, which is enabled by default with `CONFIG_OCRE_VFS`.
 
+**Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```
