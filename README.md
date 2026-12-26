@@ -100,6 +100,32 @@ In the shell that appears:
 ocre:~$ ocre run hello-world.wasm
 ```
 
+## Try it on NuttX
+
+This runs the firmware in the simulator of NuttX, so you do not need a board. You need Docker, or a Linux computer with [the tools](docs/GetStartedNuttx.md#tools). This uses our image with all the tools:
+
+```sh
+git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
+cd ocre-runtime
+docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx bash
+```
+
+Build the firmware, together with an image for a first container, and start it:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world sim /tmp/ocre
+/tmp/ocre/firmware/nuttx
+```
+
+In the shell that appears:
+
+```
+nsh> ocre run hello-world.wasm
+nsh> poweroff
+```
+
+## Supported boards
+
 These boards are supported. Others can work too: check how to add one for [Zephyr](docs/AddZephyrBoard.md) or [NuttX](docs/samples/firmware.md#nuttx).
 
 | Board | With Zephyr | With NuttX |
