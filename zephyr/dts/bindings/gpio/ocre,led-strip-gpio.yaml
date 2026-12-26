@@ -1,0 +1,60 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A GPIO port on top of a strip of LEDs with colors, such as a WS2812.
+
+  Each pin is one LED: 1 is white, and 0 is off. So a LED that gets its
+  color as data can be used like one that is connected to a pin. There
+  are only outputs.
+
+  For example, for a board with one LED:
+
+    / {
+      aliases {
+        led0 = &rgb_led;
+      };
+
+      rgb_led_port: rgb-led-port {
+        compatible = "ocre,led-strip-gpio";
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <1>;
+        led-strip = <&led_strip>;
+      };
+
+      leds {
+        compatible = "gpio-leds";
+
+        rgb_led: rgb_led {
+          gpios = <&rgb_led_port 0 GPIO_ACTIVE_HIGH>;
+        };
+      };
+    };
+
+compatible: "ocre,led-strip-gpio"
+
+include: [gpio-controller.yaml, base.yaml]
+
+properties:
+  led-strip:
+    type: phandle
+    required: true
+    description: The strip. Its driver sends the colors
+
+  ngpios:
+    required: true
+    description: The number of LEDs. It cannot be more than chain-length of the strip
+
+  brightness:
+    type: int
+    default: 16
+    description: |
+      The level of each color when a LED is on, from 1 to 255. These LEDs
+      are very bright, so the default is low
+
+gpio-cells:
+  - pin
+  - flags

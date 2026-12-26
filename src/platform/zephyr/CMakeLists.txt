@@ -32,6 +32,12 @@ target_link_libraries(OcrePlatform
 # Ensure generated headers are ready before compiling
 add_dependencies(OcrePlatform zephyr_generated_headers)
 
+# A library of Zephyr, because only its devicetree refers to the devices in it. The linker would leave them out.
+if(CONFIG_OCRE_GPIO_LED_STRIP)
+    zephyr_library_named(ocre_gpio_led_strip)
+    zephyr_library_sources(gpio_led_strip.c)
+endif()
+
 # Separate, because it needs the HTTP client of Zephyr
 if(CONFIG_OCRE_DOWNLOAD)
     add_library(OcrePlatformDownload)

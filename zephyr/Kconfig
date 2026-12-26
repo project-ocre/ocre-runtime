@@ -80,6 +80,28 @@ config NET_SOCKETS_SERVICE_STACK_SIZE
 	depends on NET_SOCKETS_SERVICE
 	default 2048 if XTENSA
 
+# The next option cannot select it, because some of its drivers select GPIO
+
+config LED_STRIP
+	default y if DT_HAS_OCRE_LED_STRIP_GPIO_ENABLED
+
+config OCRE_GPIO_LED_STRIP
+	bool "GPIO port for a strip of LEDs"
+	default y
+	depends on DT_HAS_OCRE_LED_STRIP_GPIO_ENABLED
+	depends on GPIO && LED_STRIP
+	help
+	  Use LEDs that get their color as data, such as a WS2812, like the
+	  ones that are connected to a pin. The devicetree needs a node
+	  "ocre,led-strip-gpio".
+
+config OCRE_GPIO_LED_STRIP_INIT_PRIORITY
+	int "Initialization priority of the GPIO port for a strip of LEDs"
+	default 91
+	depends on OCRE_GPIO_LED_STRIP
+	help
+	  It has to be after CONFIG_LED_STRIP_INIT_PRIORITY.
+
 comment "Storage partition"
 
 config OCRE_STORAGE_PARTITION

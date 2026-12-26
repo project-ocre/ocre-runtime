@@ -11,6 +11,9 @@ list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
 include(${CMAKE_CURRENT_LIST_DIR}/../../apps/libc_apps.cmake)
 
+# The devicetree of the simulator has a strip of LEDs that only exists in this test
+list(APPEND DTS_ROOT ${CMAKE_CURRENT_LIST_DIR})
+
 include(../qemu.cmake)
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
@@ -25,8 +28,13 @@ target_sources(app
     ${OCRE_DOCS_EXAMPLES_DIR}/temperature.c
 )
 
+if(CONFIG_OCRE_GPIO_LED_STRIP)
+    target_sources(app PRIVATE led_strip.c)
+endif()
+
 target_include_directories(app
     PRIVATE
+    .
     ${OCRE_DOCS_EXAMPLES_DIR}
 )
 
