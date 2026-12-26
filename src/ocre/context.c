@@ -334,9 +334,6 @@ static void *get_shared_heap(struct ocre_context *context)
 		return context->shared_heap;
 	}
 
-#ifdef CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL
-	context->shared_heap = (void *)CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS;
-#else
 	context->shared_heap = ocre_platform_malloc(CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
 	if (!context->shared_heap) {
 		LOG_ERR("Failed to allocate memory for the shared heap of size %zu",
@@ -346,8 +343,6 @@ static void *get_shared_heap(struct ocre_context *context)
 
 	memset(context->shared_heap, 0, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
 	context->owns_shared_heap = true;
-#endif
-
 	context->shared_heap_size = CONFIG_OCRE_SHARED_HEAP_BUF_SIZE;
 
 	return context->shared_heap;

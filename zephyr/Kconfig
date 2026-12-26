@@ -204,40 +204,6 @@ config OCRE_SHARED_HEAP
 
 if OCRE_SHARED_HEAP
 
-choice OCRE_SHARED_HEAP_MODE
-    prompt "Shared heap mode"
-    default OCRE_SHARED_HEAP_BUF_VIRTUAL
-    help
-      Select the shared heap memory mode:
-      - Physical: Map physical hardware registers (e.g., GPIO) to WASM address space
-      - Virtual: Allocate shared heap from regular RAM
-
-config OCRE_SHARED_HEAP_BUF_PHYSICAL
-    bool "Physical (hardware register mapping)"
-    help
-      Enable physical memory mapping for hardware access.
-      Maps physical hardware registers (like GPIO at 0x42020000) to WASM address space.
-      Use this when containers need direct access to hardware peripherals.
-
-config OCRE_SHARED_HEAP_BUF_VIRTUAL
-    bool "Virtual (RAM allocation)"
-    help
-      Enable virtual shared heap allocated from regular RAM.
-      Use this for normal inter-module communication without
-      direct hardware access.
-
-endchoice
-
-if OCRE_SHARED_HEAP_BUF_PHYSICAL
-
-config OCRE_SHARED_HEAP_BUF_ADDRESS
-    hex "Shared heap buffer address"
-    default 0x00
-    help
-      Shared heap buffer address. Memory address of hardware registers.
-
-endif # OCRE_SHARED_HEAP_BUF_PHYSICAL
-
 config OCRE_SHARED_HEAP_BUF_SIZE
     int "Shared heap buffer size in bytes"
     default 65536
