@@ -34,14 +34,25 @@ LOG_MODULE_REGISTER(vfs_bus_directory, CONFIG_OCRE_LOG_LEVEL);
 
 #define SEPARATOR  ','
 
-#define ID_LEN	   16
 #define OPEN_FLAGS (O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
 
 /* Only fails to join if others remove the new file each time */
 
 #define MAX_TRIES  100
 
-int ocre_vfs_bus_for_each(const char *directory, int (*function)(void *arg, const char *name, char role, int fd),
+/* Also its socket. The file is the last one, so if this process ends in between, others still find it. */
+
+static void remove_leftover(int dir, const char *file)
+{
+	char socket[1 + OCRE_VFS_BUS_ID_LEN + 1];
+
+	snprintf(socket, sizeof(socket), ".%s", strchr(file, SEPARATOR) + 2);
+	unlinkat(dir, socket, 0);
+	unlinkat(dir, file, 0);
+}
+
+int ocre_vfs_bus_for_each(const char *directory,
+			  int (*function)(void *arg, const char *name, char role, const char *id, int fd),
 			  bool (*filter)(void *arg, const char *name, char role), void *arg)
 {
 	int rc = 0;
@@ -60,7 +71,7 @@ int ocre_vfs_bus_for_each(const char *directory, int (*function)(void *arg, cons
 		const char *separator = strchr(entry->d_name, SEPARATOR);
 		size_t len = separator ? (size_t)(separator - entry->d_name) : 0;
 
-		if (!separator || len >= sizeof(name)) {
+		if (!separator || len >= sizeof(name) || strlen(separator) != 2 + OCRE_VFS_BUS_ID_LEN) {
 			continue;
 		}
 
@@ -84,9 +95,9 @@ int ocre_vfs_bus_for_each(const char *directory, int (*function)(void *arg, cons
 		if (!flock(fd, LOCK_SH | LOCK_NB)) {
 			/* Its process ended without leaving */
 
-			unlinkat(dirfd(dir), entry->d_name, 0);
+			remove_leftover(dirfd(dir), entry->d_name);
 		} else if (errno == EWOULDBLOCK) {
-			rc = function ? function(arg, name, role, fd) : 0;
+			rc = function ? function(arg, name, role, separator + 2, fd) : 0;
 		}
 
 		close(fd);
@@ -163,7 +174,7 @@ static int create_locked(const char *path)
 
 int ocre_vfs_bus_join(const char *directory, const char *name, char role, char **path)
 {
-	const size_t size = strlen(directory) + 1 + strlen(name) + 2 + ID_LEN + 1;
+	const size_t size = strlen(directory) + 1 + strlen(name) + 2 + OCRE_VFS_BUS_ID_LEN + 1;
 	int rc = create_directories(directory);
 
 	if (rc) {

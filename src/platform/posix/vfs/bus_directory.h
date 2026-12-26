@@ -10,6 +10,10 @@
 
 #include <stdbool.h>
 
+/* The ID of a member: hexadecimal digits */
+
+#define OCRE_VFS_BUS_ID_LEN 16
+
 /*
  * The members of a bus, on Linux. There is no process that knows all of them, because each container has its own one.
  * So each member is a file in the directory of the bus:
@@ -19,8 +23,13 @@
  * It is a pipe with a name (FIFO), so others can send something to this member. It never waits for its other end,
  * because it is always open for reading and writing. The data is only in the memory of the kernel.
  *
+ * A member can have a socket too, for connections. It is next to the file, and its name is a dot and the same ID. The
+ * member itself creates and removes it.
+ *
  * The member keeps the file locked. The kernel removes the lock when its process ends, also after a crash. A file
- * without a lock belongs to nobody, and who finds it removes it.
+ * without a lock belongs to nobody, and who finds it removes it, with its socket.
+ *
+ * No ID is used twice. So who removes the files of an old member never removes the ones of a new one.
  *
  * All the functions return a negative errno value on failure.
  */
@@ -39,10 +48,11 @@ int ocre_vfs_bus_join(const char *directory, const char *name, char role, char *
 void ocre_vfs_bus_leave(int fd, char *path);
 
 /* Calls function() with each member that filter() accepts, or all of them if it is NULL, until it does not return 0,
- * and returns this value. The descriptor is only valid during the call. If one of the members cannot be opened,
- * continues with the others, and then returns the error. */
+ * and returns this value. The ID and the descriptor are only valid during the call. If one of the members cannot be
+ * opened, continues with the others, and then returns the error. */
 
-int ocre_vfs_bus_for_each(const char *directory, int (*function)(void *arg, const char *name, char role, int fd),
+int ocre_vfs_bus_for_each(const char *directory,
+			  int (*function)(void *arg, const char *name, char role, const char *id, int fd),
 			  bool (*filter)(void *arg, const char *name, char role), void *arg);
 
 #endif /* OCRE_BUS_DIRECTORY_H */

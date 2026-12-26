@@ -167,7 +167,7 @@ static uint32_t remove_oldest(struct sending *sending, int fd)
 	return ocre_vfs_messages_add(sending->removed.lost, 1);
 }
 
-static int deliver(void *arg, const char *name, char role, int fd)
+static int deliver(void *arg, const char *name, char role, const char *id, int fd)
 {
 	struct sending *sending = arg;
 	struct record *record = &sending->message;
@@ -327,7 +327,7 @@ static bool has_topic(void *arg, const char *name, char role)
 	return role == READER || role == WRITER;
 }
 
-static int add_topic(void *arg, const char *name, char role, int fd)
+static int add_topic(void *arg, const char *name, char role, const char *id, int fd)
 {
 	const struct listing *listing = arg;
 
