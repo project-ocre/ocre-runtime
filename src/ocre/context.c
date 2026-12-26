@@ -21,6 +21,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/lstat.h>
 #include <ocre/platform/memory.h>
 
 #include "container.h"
@@ -31,6 +32,7 @@
 #include "image.h"
 #include "ocre.h"
 #include "restart.h"
+#include "util/directory.h"
 #include "util/names.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
@@ -115,17 +117,23 @@ static void join_ended_thread_locked(struct ocre_context *context)
 	context->has_ended_thread = false;
 }
 
-static int lock_context(struct ocre_context *context)
+/* A mutex that is valid does not fail, so nobody has to decide what to do then */
+static void lock_context(struct ocre_context *context)
 {
 	int rc = pthread_mutex_lock(&context->mutex);
 	if (rc) {
 		LOG_ERR("Failed to lock context mutex: rc=%d", rc);
-		return -1;
 	}
 
 	join_ended_thread_locked(context);
+}
 
-	return 0;
+static void unlock_context(struct ocre_context *context)
+{
+	int rc = pthread_mutex_unlock(&context->mutex);
+	if (rc) {
+		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
+	}
 }
 
 static int ocre_context_remove_container_locked(struct ocre_context *context, struct ocre_container *container)
@@ -213,36 +221,18 @@ error:
 	return NULL;
 };
 
-struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id)
+static struct ocre_container *get_container_by_id_locked(const struct ocre_context *context, const char *id)
 {
 	struct container_node *node;
 
 	LL_FOREACH(context->containers, node)
 	{
-		const char *container_id = ocre_container_get_id(node->container);
-		if (!container_id) {
-			LOG_ERR("Failed to get container ID");
-			return NULL;
-		}
-
-		if (!strcmp(container_id, id)) {
+		if (!strcmp(ocre_container_get_id(node->container), id)) {
 			return node->container;
 		}
 	}
 
 	return NULL;
-}
-
-/* Stop or kill a container, but not because the user does not want it anymore. So it still starts after a reset. */
-static int end_container(const struct container_node *node, int (*end)(struct ocre_container *container))
-{
-	ocre_container_set_directory(node->container, NULL);
-
-	int rc = end(node->container);
-
-	ocre_container_set_directory(node->container, node->kept ? node->working_directory : NULL);
-
-	return rc;
 }
 
 int ocre_context_destroy(struct ocre_context *context)
@@ -258,9 +248,7 @@ int ocre_context_destroy(struct ocre_context *context)
 		return -1;
 	}
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	/* Remove all containers. The next context loads the ones that are kept from their directories. */
 
@@ -274,7 +262,7 @@ int ocre_context_destroy(struct ocre_context *context)
 		ocre_context_remove_container_locked(context, node->container);
 	}
 
-	pthread_mutex_unlock(&context->mutex);
+	unlock_context(context);
 
 	return ocre_context_close(context);
 }
@@ -335,35 +323,53 @@ static void *get_shared_heap(struct ocre_context *context)
 }
 #endif
 
-/* From now on, the container is there again after a reset */
-static int save_container(const char *dir, const char *image, bool detached, const struct ocre_container_args *args)
+/* If Ocre stops before it removes its containers, for example because of a reset, their directories are still there.
+ * And a device without a source of random numbers can get the same ones again after each boot.
+ */
+static int container_directory_exists(const struct ocre_context *context, const char *id)
 {
-	const struct ocre_container_config config = {
-		.image = (char *)image,
-		.runtime = (char *)args->runtime,
-		.detached = detached,
-		.interactive = args->interactive,
-		.restart = (char *)args->restart,
-		.argv = (char **)args->argv,
-		.envp = (char **)args->envp,
-		.capabilities = (char **)args->capabilities,
-		.mounts = (char **)args->mounts,
-		.devices = (char **)args->devices,
-	};
+	struct stat st;
 
-	int rc = ocre_container_store_write_config(dir, &config);
-	if (rc) {
-		LOG_ERR("Failed to save container in '%s': errno=%d", dir, errno);
+	char *path = ocre_util_path("%s/" OCRE_CONTAINERS_DIR "/%s", context->working_directory, id);
+	if (!path) {
+		return -1;
 	}
 
-	return rc;
+	int exists = ocre_platform_lstat(path, &st) == 0;
+
+	free(path);
+
+	return exists;
+}
+
+/* Get a random ID that no container of the context has. Returns 0 on success. */
+static int make_unique_random_id_locked(const struct ocre_context *context, char id[OCRE_RANDOM_ID_SIZE])
+{
+	for (int i = 0; i < OCRE_RANDOM_ID_TRIES; i++) {
+		if (ocre_util_generate_random_id(id)) {
+			return -1;
+		}
+
+		if (get_container_by_id_locked(context, id)) {
+			continue;
+		}
+
+		int exists = container_directory_exists(context, id);
+		if (exists <= 0) {
+			return exists;
+		}
+	}
+
+	/* Gave up */
+
+	return -1;
 }
 
 /* If the container was not just created, its directory already exists. Otherwise it is created, but only if the
- * container has files or if it is kept.
+ * container has files or if it is kept. The file descriptors of stdio are the default ones if they are 0 or negative.
  */
-static struct ocre_container *add_container(struct ocre_context *context, const char *image, const char *container_id,
-					    bool detached, const struct ocre_container_args *arguments,
+static struct ocre_container *add_container(struct ocre_context *context, const char *container_id,
+					    const struct ocre_container_config *config, const int stdio[3],
 					    enum origin origin)
 {
 	const char *computed_container_id = NULL;
@@ -372,7 +378,6 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
 	char *image_path = NULL;
-	char *volumes_dir = NULL;
 	void *shared_heap = NULL;
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	int rc;
@@ -383,40 +388,38 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	}
 
 	const bool load = origin != CREATED;
-	const bool kept = keeps_containers(context) && !arguments->auto_remove;
+	const bool kept = keeps_containers(context) && !config->auto_remove;
 
-	if (ocre_util_check_names(image, container_id)) {
+	if (ocre_util_check_names(config->image, container_id)) {
 		return NULL;
 	}
 
 	struct restart restart;
 
-	if (ocre_restart_parse(arguments->restart, &restart)) {
-		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
+	if (ocre_restart_parse(config->restart, &restart)) {
+		LOG_ERR("Invalid restart policy '%s'", config->restart);
 		return NULL;
 	}
 
-	if (restart.policy != RESTART_NO && (!detached || arguments->auto_remove)) {
+	if (restart.policy != RESTART_NO && (!config->detached || config->auto_remove)) {
 		LOG_ERR("Only a detached container that is not automatically removed can have a restart policy");
 		return NULL;
 	}
 
-	if (lock_context(context)) {
-		return NULL;
-	}
+	lock_context(context);
 
 	/* Container name checks */
 
 	if (!container_id) {
 		/* If no container ID is provided, generate a random one */
 
-		if (ocre_util_make_unique_random_container_id(context, random_id)) {
+		if (make_unique_random_id_locked(context, random_id)) {
 			LOG_ERR("Failed to generate random container ID");
 			goto error;
 		}
 
 		computed_container_id = random_id;
-	} else if (ocre_context_get_container_by_id_locked(context, container_id)) {
+	} else if (get_container_by_id_locked(context, container_id)) {
 		LOG_ERR("Container with ID '%s' already exists", container_id);
 		goto error;
 	} else {
@@ -433,8 +436,8 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	memset(node, 0, sizeof(struct container_node));
 
-	if (arguments->mounts) {
-		node->mounts = ocre_util_string_array_deep_dup(arguments->mounts);
+	if (config->mounts) {
+		node->mounts = ocre_util_string_array_deep_dup((const char **)config->mounts);
 		if (!node->mounts) {
 			LOG_ERR("Failed to allocate memory for mounts");
 			goto error;
@@ -443,43 +446,26 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Build the full path to the image */
 
-	image_path = malloc(strlen(context->working_directory) + strlen("/images/") + strlen(image) + 1);
+	image_path = ocre_util_path("%s/" OCRE_IMAGES_DIR "/%s", context->working_directory, config->image);
 	if (!image_path) {
 		LOG_ERR("Failed to allocate memory for image path");
 		goto error;
 	}
 
-	strcpy(image_path, context->working_directory);
-	strcat(image_path, "/images/");
-	strcat(image_path, image);
-
 	// TODO: check if image exists
-
-	volumes_dir = malloc(strlen(context->working_directory) + strlen("/" OCRE_VOLUMES_DIR) + 1);
-	if (!volumes_dir) {
-		LOG_ERR("Failed to allocate memory for volumes path");
-		goto error;
-	}
-
-	sprintf(volumes_dir, "%s/" OCRE_VOLUMES_DIR, context->working_directory);
 
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
-	const bool has_filesystem = ocre_util_string_array_lookup(arguments->capabilities, "filesystem");
+	const bool has_filesystem = ocre_util_string_array_lookup((const char **)config->capabilities, "filesystem");
 
 	if (has_filesystem || load || kept) {
-		container_workdir = malloc(strlen(context->working_directory) + strlen("/containers/") +
-					   strlen(computed_container_id) + 1);
+		container_workdir = ocre_util_path("%s/" OCRE_CONTAINERS_DIR "/%s", context->working_directory,
+						   computed_container_id);
 		if (!container_workdir) {
 			LOG_ERR("Failed to allocate memory for working directory");
 			goto error;
 		}
-
-		snprintf(container_workdir,
-			 strlen(context->working_directory) + strlen("/containers/") + strlen(computed_container_id) +
-				 1,
-			 "%s/containers/%s", context->working_directory, computed_container_id);
 
 		rc = load ? 0 : mkdir(container_workdir, 0755);
 		if (rc) {
@@ -496,13 +482,11 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	if (has_filesystem && origin != UNUSABLE) {
 		/* The container only has access to a subdirectory, so there is room for its metadata */
 
-		container_rootfs = malloc(strlen(container_workdir) + strlen(ROOTFS_DIR) + 1);
+		container_rootfs = ocre_util_path("%s" ROOTFS_DIR, container_workdir);
 		if (!container_rootfs) {
 			LOG_ERR("Failed to allocate memory for root filesystem path");
 			goto error;
 		}
-
-		sprintf(container_rootfs, "%s" ROOTFS_DIR, container_workdir);
 
 		rc = mkdir(container_rootfs, 0755);
 		if (rc && !(load && errno == EEXIST)) {
@@ -513,7 +497,8 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 #endif
 
 #ifdef CONFIG_OCRE_SHARED_HEAP
-	if (origin != UNUSABLE && ocre_util_string_array_lookup(arguments->capabilities, "ocre:shared_heap")) {
+	if (origin != UNUSABLE &&
+	    ocre_util_string_array_lookup((const char **)config->capabilities, "ocre:shared_heap")) {
 		shared_heap = get_shared_heap(context);
 		if (!shared_heap) {
 			goto error;
@@ -523,22 +508,25 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Create the container */
 
-	container =
-		ocre_container_create(image_path, container_rootfs, context->working_directory, volumes_dir,
-				      shared_heap, shared_heap ? context->shared_heap_size : 0, computed_container_id,
-				      detached, arguments, origin == LOADED, origin != UNUSABLE);
+	container = ocre_container_create(image_path, container_rootfs, context->working_directory,
+					  kept ? container_workdir : NULL, shared_heap,
+					  shared_heap ? context->shared_heap_size : 0, computed_container_id, config,
+					  stdio, origin == LOADED, origin != UNUSABLE);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;
 	}
 
-	if (kept && !load && save_container(container_workdir, image, detached, arguments)) {
+	/* From now on, the container is there again after a reset */
+
+	if (kept && !load && ocre_container_store_write_config(container_workdir, config)) {
+		LOG_ERR("Failed to save container in '%s': errno=%d", container_workdir, errno);
 		ocre_container_destroy(container);
 		container = NULL;
 		goto error;
 	}
 
-	if (arguments->auto_remove) {
+	if (config->auto_remove) {
 		ocre_container_set_auto_remove(container, context);
 	}
 
@@ -547,10 +535,6 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	node->container = container;
 	node->working_directory = container_workdir;
 	node->kept = kept;
-
-	if (kept) {
-		ocre_container_set_directory(container, container_workdir);
-	}
 
 	LL_APPEND(context->containers, node);
 
@@ -577,13 +561,8 @@ error:
 success:
 	free(image_path);
 	free(container_rootfs);
-	free(volumes_dir);
 
-	rc = pthread_mutex_unlock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
-		return NULL;
-	}
+	unlock_context(context);
 
 	return container;
 }
@@ -594,88 +573,78 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 {
 	static const struct ocre_container_args none = {0};
 
-	return add_container(context, image, container_id, detached, arguments ? arguments : &none, CREATED);
-}
-
-/* Read the settings of a container that was saved */
-static int read_config(const struct ocre_context *context, const char *id, struct ocre_container_config *config)
-{
-	const size_t size = strlen(context->working_directory) + strlen("/containers/") + strlen(id) + 1;
-
-	memset(config, 0, sizeof(*config));
-
-	char *dir = malloc(size);
-	if (!dir) {
-		return -1;
+	if (!arguments) {
+		arguments = &none;
 	}
 
-	snprintf(dir, size, "%s/containers/%s", context->working_directory, id);
+	/* The settings are only read */
 
-	int rc = ocre_container_store_read_config(dir, config);
+	const struct ocre_container_config config = {
+		.image = (char *)image,
+		.runtime = (char *)arguments->runtime,
+		.detached = detached,
+		.auto_remove = arguments->auto_remove,
+		.interactive = arguments->interactive,
+		.restart = (char *)arguments->restart,
+		.argv = (char **)arguments->argv,
+		.envp = (char **)arguments->envp,
+		.capabilities = (char **)arguments->capabilities,
+		.mounts = (char **)arguments->mounts,
+		.devices = (char **)arguments->devices,
+	};
+	const int stdio[3] = {arguments->stdin_fd, arguments->stdout_fd, arguments->stderr_fd};
 
-	free(dir);
-
-	return rc;
+	return add_container(context, container_id, &config, stdio, CREATED);
 }
 
 /* Load the containers that were saved before the last reset */
 static void load_containers(struct ocre_context *context)
 {
-	char **ids;
-	char *containers_dir = malloc(strlen(context->working_directory) + sizeof("/containers"));
+	static const int stdio[3] = {0};
+	char **ids = NULL;
+	char *containers_dir = ocre_util_path("%s/" OCRE_CONTAINERS_DIR, context->working_directory);
 
 	if (!containers_dir) {
 		LOG_ERR("Failed to allocate memory for the path of the containers");
 		return;
 	}
 
-	sprintf(containers_dir, "%s/containers", context->working_directory);
-
 	if (ocre_container_store_list(containers_dir, &ids) < 0) {
 		LOG_ERR("Failed to list the containers in '%s': errno=%d", containers_dir, errno);
 	}
 
-	free(containers_dir);
-
 	for (int i = 0; ids && ids[i]; i++) {
 		const struct ocre_container *container = NULL;
-		struct ocre_container_config config;
+		struct ocre_container_config config = {0};
+		char *dir = ocre_util_path("%s/%s", containers_dir, ids[i]);
 
-		int rc = read_config(context, ids[i], &config);
-		if (rc) {
+		if (!dir || ocre_container_store_read_config(dir, &config)) {
 			LOG_ERR("Failed to read the settings of container '%s': errno=%d", ids[i], errno);
+		} else {
+			container = add_container(context, ids[i], &config, stdio, LOADED);
 		}
 
-		const struct ocre_container_args arguments = {
-			.runtime = config.runtime,
-			.argv = (const char **)config.argv,
-			.envp = (const char **)config.envp,
-			.capabilities = (const char **)config.capabilities,
-			.mounts = (const char **)config.mounts,
-			.devices = (const char **)config.devices,
-			.restart = config.restart,
-			.interactive = config.interactive,
-		};
-
-		if (!rc) {
-			container = add_container(context, config.image, ids[i], config.detached, &arguments, LOADED);
-		}
+		free(dir);
 
 		if (!container) {
 			/* For example, this firmware does not have the runtime engine. Do not hide the container. Its
 			 * image and its volumes are still used, because another firmware could run it again.
 			 */
 
-			const struct ocre_container_args mounts = {.mounts = arguments.mounts};
-			const char *image = config.image && ocre_is_valid_name(config.image) ? config.image : "unknown";
+			const struct ocre_container_config unusable = {
+				.image = config.image && ocre_is_valid_name(config.image) ? config.image : "unknown",
+				.detached = config.detached,
+				.mounts = config.mounts,
+			};
 
 			LOG_ERR("Container '%s' cannot be used. It can only be removed.", ids[i]);
-			add_container(context, image, ids[i], config.detached, &mounts, UNUSABLE);
+			add_container(context, ids[i], &unusable, stdio, UNUSABLE);
 		}
 
 		ocre_container_config_clear(&config);
 	}
 
+	free(containers_dir);
 	ocre_util_string_array_free(ids);
 }
 
@@ -683,25 +652,22 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   const struct ocre_container_config *config, bool saved, int stdin_fd,
 						   int stdout_fd, int stderr_fd)
 {
-	const struct ocre_container_args arguments = {
-		.runtime = config->runtime,
-		.argv = (const char **)config->argv,
-		.envp = (const char **)config->envp,
-		.capabilities = (const char **)config->capabilities,
-		.mounts = (const char **)config->mounts,
-		.devices = (const char **)config->devices,
-		.stdin_fd = stdin_fd,
-		.stdout_fd = stdout_fd,
-		.stderr_fd = stderr_fd,
-	};
+	const int stdio[3] = {stdin_fd, stdout_fd, stderr_fd};
 
 	if (!container_id) {
 		LOG_ERR("Invalid container ID");
 		return NULL;
 	}
 
-	return add_container(context, config->image, container_id, config->detached, &arguments,
-			     saved ? LOADED : PREPARED);
+	/* The caller does these for the container */
+
+	struct ocre_container_config own = *config;
+
+	own.auto_remove = false;
+	own.interactive = false;
+	own.restart = NULL;
+
+	return add_container(context, container_id, &own, stdio, saved ? LOADED : PREPARED);
 }
 
 /* Get the containers that have to start, and hold them. Returns 0 on success. With an error, there can still be some of
@@ -716,9 +682,7 @@ static int get_containers_to_start(struct ocre_context *context, struct ocre_con
 	*containers = NULL;
 	*count = 0;
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	LL_COUNT(context->containers, node, size);
 
@@ -747,7 +711,7 @@ static int get_containers_to_start(struct ocre_context *context, struct ocre_con
 		}
 	}
 
-	pthread_mutex_unlock(&context->mutex);
+	unlock_context(context);
 
 	return ret;
 }
@@ -790,22 +754,27 @@ int ocre_context_start_at_boot(struct ocre_context *context)
 	return ret;
 }
 
+/* What end_containers() does with the ones that are running */
+enum action {
+	CHECK,
+	STOP,
+	KILL,
+};
+
 static bool is_active(ocre_container_status_t status)
 {
 	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
 }
 
-/* Returns 1 if some of them are still running, 0 if not, or -1 on error, also if one of them can never end. If end is
- * NULL, this only looks.
+/* Returns 1 if some of them are still running, 0 if not, or -1 if one of them can never end. This is not because the
+ * user does not want them anymore, so they still start after a reset.
  */
-static int end_containers(struct ocre_context *context, int (*end)(struct ocre_container *container))
+static int end_containers(struct ocre_context *context, enum action action)
 {
 	int running = 0;
 	struct container_node *node;
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	LL_FOREACH(context->containers, node)
 	{
@@ -815,14 +784,14 @@ static int end_containers(struct ocre_context *context, int (*end)(struct ocre_c
 		 * which is fine.
 		 */
 
-		if (end && (is_active(status) || status == OCRE_CONTAINER_STATUS_STOPPED)) {
-			const int rc = end_container(node, end);
+		if (action != CHECK && (is_active(status) || status == OCRE_CONTAINER_STATUS_STOPPED)) {
+			const int rc = ocre_container_end(node->container, action == KILL, false);
 
 			/* It can have started again just before this */
 
 			status = ocre_container_get_status(node->container);
 
-			if (rc && end == ocre_container_kill && status == OCRE_CONTAINER_STATUS_PAUSED) {
+			if (rc && action == KILL && status == OCRE_CONTAINER_STATUS_PAUSED) {
 				LOG_ERR("Container '%s' stays paused", ocre_container_get_id(node->container));
 				running = -1;
 				break;
@@ -832,18 +801,9 @@ static int end_containers(struct ocre_context *context, int (*end)(struct ocre_c
 		running = is_active(status) ? 1 : running;
 	}
 
-	pthread_mutex_unlock(&context->mutex);
+	unlock_context(context);
 
 	return running;
-}
-
-static int64_t get_time_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms)
@@ -855,15 +815,15 @@ int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms)
 		return -1;
 	}
 
-	const int64_t deadline = get_time_ms() + (timeout_ms > 0 ? timeout_ms : 0);
-	int running = end_containers(context, timeout_ms > 0 ? ocre_container_stop : ocre_container_kill);
+	const int64_t deadline = ocre_now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+	int running = end_containers(context, timeout_ms > 0 ? STOP : KILL);
 
 	/* Most of the time they end at once, so do not wait for long at the beginning */
 
-	while (running > 0 && get_time_ms() < deadline + KILL_TIMEOUT_MS) {
+	while (running > 0 && ocre_now_ms() < deadline + KILL_TIMEOUT_MS) {
 		usleep(interval_us);
 		interval_us = 2 * interval_us < STOP_INTERVAL_US ? 2 * interval_us : STOP_INTERVAL_US;
-		running = end_containers(context, get_time_ms() < deadline ? NULL : ocre_container_kill);
+		running = end_containers(context, ocre_now_ms() < deadline ? CHECK : KILL);
 	}
 
 	if (running > 0) {
@@ -875,36 +835,26 @@ int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms)
 
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
 {
-	int rc = -1;
-
 	if (!context || !container) {
 		LOG_ERR("Invalid arguments");
 		return -1;
 	}
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
-	rc = ocre_context_remove_container_locked(context, container);
+	int rc = ocre_context_remove_container_locked(context, container);
 	if (rc) {
 		LOG_ERR("Failed to remove container: rc=%d", rc);
 	}
 
-	int ret = pthread_mutex_unlock(&context->mutex);
-	if (ret) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", ret);
-		return -1;
-	}
+	unlock_context(context);
 
 	return rc;
 }
 
 void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container)
 {
-	if (lock_context(context)) {
-		return;
-	}
+	lock_context(context);
 
 	if (ocre_context_remove_container_locked(context, container)) {
 		LOG_ERR("Failed to automatically remove container");
@@ -913,7 +863,7 @@ void ocre_context_container_ended(struct ocre_context *context, struct ocre_cont
 		context->has_ended_thread = true;
 	}
 
-	pthread_mutex_unlock(&context->mutex);
+	unlock_context(context);
 }
 
 int ocre_context_hold_container(struct ocre_context *context, struct ocre_container *container)
@@ -925,9 +875,7 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
 		return -1;
 	}
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	/* If it is not there, it could already be freed, so do not use it before */
 
@@ -937,7 +885,7 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
 		ocre_container_hold(container);
 	}
 
-	pthread_mutex_unlock(&context->mutex);
+	unlock_context(context);
 
 	return node ? 0 : -1;
 }
@@ -967,9 +915,7 @@ static int remove_unused(struct ocre_context *context, const char *name,
 
 	/* No container can be created until it is removed */
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	LL_FOREACH(context->containers, node)
 	{
@@ -984,11 +930,7 @@ static int remove_unused(struct ocre_context *context, const char *name,
 		ret = remove_it(context->working_directory, name);
 	}
 
-	int rc = pthread_mutex_unlock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
-		return -1;
-	}
+	unlock_context(context);
 
 	return ret;
 }
@@ -1028,7 +970,6 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 
 int ocre_context_get_container_count(struct ocre_context *context)
 {
-	int rc;
 	int count = 0;
 	struct container_node *node = NULL;
 
@@ -1037,17 +978,11 @@ int ocre_context_get_container_count(struct ocre_context *context)
 		return -1;
 	}
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	LL_COUNT(context->containers, node, count);
 
-	rc = pthread_mutex_unlock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
-		return -1;
-	}
+	unlock_context(context);
 
 	return count;
 }
@@ -1065,7 +1000,6 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 
 int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size)
 {
-	int rc;
 	int count = 0;
 	struct container_node *node = NULL;
 
@@ -1074,9 +1008,7 @@ int ocre_context_get_containers(struct ocre_context *context, struct ocre_contai
 		return -1;
 	}
 
-	if (lock_context(context)) {
-		return -1;
-	}
+	lock_context(context);
 
 	LL_FOREACH(context->containers, node)
 	{
@@ -1087,35 +1019,23 @@ int ocre_context_get_containers(struct ocre_context *context, struct ocre_contai
 		containers[count++] = node->container;
 	}
 
-	rc = pthread_mutex_unlock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
-		return -1;
-	}
+	unlock_context(context);
 
 	return count;
 }
 
 struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
 {
-	int rc;
-
 	if (!context || !id) {
 		LOG_ERR("Invalid arguments");
 		return NULL;
 	}
 
-	if (lock_context(context)) {
-		return NULL;
-	}
+	lock_context(context);
 
-	struct ocre_container *ret = ocre_context_get_container_by_id_locked(context, id);
+	struct ocre_container *ret = get_container_by_id_locked(context, id);
 
-	rc = pthread_mutex_unlock(&context->mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
-		return NULL;
-	}
+	unlock_context(context);
 
 	return ret;
 }

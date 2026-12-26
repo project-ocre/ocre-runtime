@@ -40,7 +40,7 @@ ocre_add_unit_test(context
     SOURCES context.c
     LIBRARIES OcreTestLibrary
     WRAP ocre_platform_random pthread_mutex_init pthread_cond_init sem_init pthread_mutex_destroy pthread_cond_destroy
-    sem_destroy
+    sem_destroy mkdir
 )
 
 target_include_directories(test_context PRIVATE
@@ -106,7 +106,7 @@ ocre_add_unit_test(pull
 ocre_add_unit_test(util
     SOURCES util.c
     LIBRARIES OcreTestLibrary
-    WRAP rmdir opendir closedir
+    WRAP rmdir opendir closedir mkdir
 )
 
 target_include_directories(test_util PRIVATE

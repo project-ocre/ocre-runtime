@@ -10,23 +10,13 @@
 
 #include <ocre/runtime/vtable.h>
 
-/**
- * @class ocre_context
- * @headerfile ocre.h <ocre/ocre.h>
- * @brief Ocre Context
- *
- * The context is created by ocre_create_context() and destroyed by ocre_destroy_context(). It is used to interact with
- * Ocre Library and passed around as pointers.
- *
- * The Ocre Context is a manager for a set of containers on their own runtime engines.
- */
 struct ocre_context;
 
 /**
  * @brief Initialize the Ocre Library and register runtime engines
  *
  * This function initializes the Ocre Library and register optional additional runtime engines. It must be called
- * exactly once before any other Ocre Library functions are used.
+ * before any other function of the Ocre Library. It can be called again after ocre_deinitialize().
  *
  * @param vtable A pointer to a NULL-terminated Array of runtime engine vtables to register. Can be NULL.
  *
@@ -46,7 +36,8 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[]);
  * of them cannot be used, for example because this version does not have its runtime engine, its status is ERROR, and
  * it can only be removed. Check ocre_context_start_at_boot() to start them.
  *
- * @param workdir The working directory for the new context. Absolute path, NULL for default.
+ * @param workdir The working directory for the new context, or NULL for the default one. It can be relative to the
+ * current directory. Then the paths that a runtime engine gets are relative too.
  *
  * @return a pointer to the newly created Ocre Context on success, NULL on failure
  */

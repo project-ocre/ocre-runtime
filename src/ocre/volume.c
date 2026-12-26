@@ -18,75 +18,9 @@
 
 #include "util/directory.h"
 #include "util/rm_rf.h"
-#include "util/string_array.h"
 #include "volume.h"
 
 LOG_MODULE_REGISTER(volume, CONFIG_OCRE_LOG_LEVEL);
-
-/* Create the volume if needed, and get the mount for its directory */
-static char *resolve(const char *volumes_dir, const char *mount)
-{
-	if (!volumes_dir) {
-		LOG_ERR("Volumes are not supported");
-		return NULL;
-	}
-
-	/* The first one is the end of the source of the mount */
-
-	if (strchr(volumes_dir, ':')) {
-		LOG_ERR("Volumes need a working directory without ':' in its path");
-		return NULL;
-	}
-
-	size_t size = strlen(volumes_dir) + strlen("/") + strlen(mount) + 1;
-
-	char *resolved = malloc(size);
-	if (!resolved) {
-		LOG_ERR("Failed to allocate memory for mount");
-		return NULL;
-	}
-
-	/* Stop at the end of the source while creating the directory */
-
-	size_t source_len = strcspn(mount, ":");
-
-	snprintf(resolved, size, "%s/%.*s", volumes_dir, (int)source_len, mount);
-
-	if (ocre_util_create_directory(volumes_dir) || ocre_util_create_directory(resolved)) {
-		free(resolved);
-		return NULL;
-	}
-
-	strcat(resolved, mount + source_len);
-
-	return resolved;
-}
-
-char **ocre_volume_resolve_mounts(const char *volumes_dir, const char **mounts)
-{
-	char **resolved = ocre_util_string_array_deep_dup(mounts);
-	if (!resolved) {
-		LOG_ERR("Failed to allocate memory for mounts");
-		return NULL;
-	}
-
-	for (size_t i = 0; resolved[i]; i++) {
-		if (resolved[i][0] == '/') {
-			continue;
-		}
-
-		char *mount = resolve(volumes_dir, resolved[i]);
-		if (!mount) {
-			ocre_util_string_array_free(resolved);
-			return NULL;
-		}
-
-		free(resolved[i]);
-		resolved[i] = mount;
-	}
-
-	return resolved;
-}
 
 bool ocre_volume_is_in_mounts(char *const *mounts, const char *name)
 {
@@ -104,15 +38,10 @@ bool ocre_volume_is_in_mounts(char *const *mounts, const char *name)
 /* Get the path of a volume, or of the directory with all of them if name is NULL */
 static char *get_path(const char *workdir, const char *name)
 {
-	size_t size = strlen(workdir) + strlen("/" OCRE_VOLUMES_DIR "/") + (name ? strlen(name) : 0) + 1;
-
-	char *path = malloc(size);
+	char *path = ocre_util_path("%s/" OCRE_VOLUMES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 	if (!path) {
 		LOG_ERR("Failed to allocate memory for volume path");
-		return NULL;
 	}
-
-	snprintf(path, size, "%s/" OCRE_VOLUMES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 
 	return path;
 }

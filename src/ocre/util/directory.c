@@ -6,6 +6,9 @@
  */
 
 #include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <ocre/platform/config.h>
@@ -17,28 +20,25 @@ LOG_MODULE_REGISTER(directory, CONFIG_OCRE_LOG_LEVEL);
 
 int ocre_util_create_directory(const char *path)
 {
-	int rc;
 	struct stat st;
 
-	rc = stat(path, &st);
-	if (rc && errno == ENOENT) {
-		LOG_INF("Directory '%s' does not exist, creating...", path);
-		rc = mkdir(path, 0755);
-		if (rc && errno == EEXIST) {
-			/* Somebody else has just created it */
+	/* It is fine if it is already there. Look first, because Zephyr logs an error if mkdir() fails. */
 
-			rc = stat(path, &st);
-		} else if (rc) {
-			LOG_ERR("Failed to create directory '%s': errno=%d", path, errno);
-			return -1;
-		} else {
+	if (stat(path, &st)) {
+		if (!mkdir(path, 0755)) {
+			LOG_INF("Created directory '%s'", path);
 			return 0;
 		}
-	}
 
-	if (rc) {
-		LOG_ERR("Failed to check directory '%s': errno=%d", path, errno);
-		return -1;
+		/* Somebody else could have just created it */
+
+		const int error = errno;
+
+		if (stat(path, &st)) {
+			LOG_ERR("Failed to create directory '%s': errno=%d", path, error);
+			errno = error;
+			return -1;
+		}
 	}
 
 	if (!S_ISDIR(st.st_mode)) {
@@ -46,7 +46,26 @@ int ocre_util_create_directory(const char *path)
 		return -1;
 	}
 
-	LOG_INF("Directory '%s' already exists", path);
-
 	return 0;
+}
+
+char *ocre_util_path(const char *format, ...)
+{
+	va_list args;
+
+	/* clang-tidy 18 for x86-64 does not see va_start() in a file that is built for more than one program */
+
+	va_start(args, format);
+	/* NOLINTNEXTLINE(clang-analyzer-valist.Uninitialized): it was initialized in the line before */
+	const int len = vsnprintf(NULL, 0, format, args);
+	va_end(args);
+
+	char *path = len < 0 ? NULL : malloc(len + 1);
+	if (path) {
+		va_start(args, format);
+		vsnprintf(path, len + 1, format, args);
+		va_end(args);
+	}
+
+	return path;
 }

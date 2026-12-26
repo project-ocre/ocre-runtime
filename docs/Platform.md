@@ -165,7 +165,7 @@ Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the appli
 
 The runtime engine stops a container that is blocked with the signal `SIGUSR1`. It installs the handler only once after the boot, but NuttX removes it when the program exits. `blocking_op.c` installs it each time that Ocre is initialized. Without it, the next program could not stop its containers.
 
-**Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](cli/commands.md#container-create) keeps one stack. When such a container ends, or one that was created with `-d` and `--rm`, it uses a second stack for a moment, if there is memory for it.
+**Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](cli/commands.md#container-create) keeps its stack, and uses the same one for the next run.
 
 **User memory.** If the board has external RAM, NuttX can add it to the heap.
 

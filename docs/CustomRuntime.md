@@ -82,7 +82,7 @@ Ocre does not open the image. It only makes the path, which is `images/NAME` in 
 
 Ocre does not check if the file exists either. If the runtime engine cannot open it, `create()` must fail.
 
-The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.`.
+The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.` or `-`.
 
 ## The functions
 
@@ -107,8 +107,8 @@ Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpaus
 1. `ocre_initialize()` calls `init()` once for each runtime engine. If one fails, it calls `deinit()` for the ones before it, and fails. It does not call `deinit()` for the one that failed, so `init()` must clean up after itself.
 2. `ocre_context_create_container()` calls `create()`. If it fails, no other function is called for this container.
 3. `ocre_container_start()` creates a thread, which calls `thread_execute()`. While it runs, the API can call `kill()`, `stop()`, `pause()` and `unpause()`.
-4. After `thread_execute()` returns, the container can be started again, by the application or because of its restart policy. Then `thread_execute()` is called again with the same pointer, in a new thread. Only a container that starts again because of its restart policy uses the same thread if there is no memory for a new one. There are never two at the same time for one container.
-5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after its thread has ended. A container that removes itself calls it too, from another thread, or from its own one if there is no memory for another one. The end of the context does the same for all its containers. If one is running, it is killed first.
+4. After `thread_execute()` returns, the container can be started again, by the application or because of its restart policy. Then `thread_execute()` is called again with the same pointer: in a new thread if the application starts it, and in the same thread if it is the restart policy. So do not keep anything in the thread from one call to the next. There are never two at the same time for one container.
+5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after `thread_execute()` has returned. A container that removes itself calls it too, from its own thread. The end of the context does the same for all its containers. If one is running, it is killed first.
 6. `ocre_deinitialize()` destroys the contexts, and then calls `deinit()`. After this, the application can call `ocre_initialize()` again. If a container is still running, its context is not destroyed, and `deinit()` is not called for any runtime engine.
 
 ## Threads

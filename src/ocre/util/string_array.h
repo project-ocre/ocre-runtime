@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifndef STRING_ARRAY_H
+#define STRING_ARRAY_H
+
 #include <stddef.h>
 
 /* returns the size of a string array including the NULL termination
@@ -26,3 +29,5 @@ void ocre_util_string_array_free(char **array);
  * returns NULL if not found
  */
 const char *ocre_util_string_array_lookup(const char **array, const char *key);
+
+#endif /* STRING_ARRAY_H */

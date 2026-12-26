@@ -309,15 +309,25 @@ static void test_create_rejects_unreadable_mounts(void)
 {
 	int status;
 	char mount[300];
+	char readable[300];
 	char expected[400];
 
+	/* Only the directory of the mount decides. The temporary directory is for its owner, and would also be a
+	 * reason.
+	 */
+
+	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_dir, 0755));
 	tmp_mkdir("private");
+	tmp_mkdir("public");
 	snprintf(mount, sizeof(mount), "%s:/data", tmp_path("private"));
+	snprintf(readable, sizeof(readable), "%s:/data", tmp_path("public"));
 	snprintf(expected, sizeof(expected), "The user 'nobody' cannot read '%s'\n", tmp_path("private"));
 	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("private"), 0700));
+	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("public"), 0755));
 
 	const char *mounts[] = {"/dev:/dev", mount, NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
+	const struct ocre_container_args readable_args = {.mounts = (const char *[]){"/dev:/dev", readable, NULL}};
 
 	if (geteuid() != 0) {
 		TEST_IGNORE_MESSAGE("Only root can use more than one user");
@@ -335,9 +345,10 @@ static void test_create_rejects_unreadable_mounts(void)
 
 		capture_start();
 		const bool created = create_with_args("id", &args);
+		const bool other = create_with_args("other", &readable_args);
 		capture_stop();
 
-		_exit(!created && strstr(captured_stderr, expected) ? 0 : 1);
+		_exit(!created && other && strstr(captured_stderr, expected) ? 0 : 1);
 	}
 
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
@@ -517,6 +528,11 @@ static void test_devices_in_relative_directory(void)
 		.mounts = (const char *[]){"data:/data", NULL},
 	};
 
+	char cwd[256];
+
+	/* The tests that come after this one get their directory back */
+
+	TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
 	tmp_mkdir("relative");
 	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_path(".")));
 
@@ -526,8 +542,23 @@ static void test_devices_in_relative_directory(void)
 	snprintf(expected, sizeof(expected), "/=bind,src=%s /data=bind,src=%s",
 		 tmp_path("relative/containers/a/rootfs"), tmp_path("relative/volumes/data"));
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
-	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
-	TEST_ASSERT_EQUAL_INT(0, chdir("/"));
+	const int rc = ocre_destroy_context(other);
+
+	TEST_ASSERT_EQUAL_INT(0, chdir(cwd));
+	TEST_ASSERT_EQUAL_INT(0, rc);
+}
+
+static int existing; /* How often it was tried to create a directory that is already there */
+
+int __real_mkdir(const char *path, mode_t mode);
+
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+	const int rc = __real_mkdir(path, mode);
+
+	existing += rc && errno == EEXIST;
+
+	return rc;
 }
 
 static void test_create_with_volumes(void)
@@ -551,7 +582,9 @@ static void test_create_with_volumes(void)
 
 	tmp_write("volumes/other/file", "abc", 3);
 
+	existing = 0;
 	TEST_ASSERT_NOT_NULL(create_with_args("b", &args));
+	TEST_ASSERT_EQUAL_INT(0, existing);
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_TRUE(tmp_exists("volumes/other/file"));
@@ -652,16 +685,52 @@ static void test_create_with_bad_volume_directory(void)
 	assert_count(0);
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
 	TEST_ASSERT_TRUE(tmp_exists("volumes/vol"));
+}
 
-	/* The path of the volume would end in the middle of the path of the working directory */
+/* A mount ends its source with a ':', but this is not about the working directory */
+static void test_volume_in_directory_with_colon(void)
+{
+	char expected[512];
+	const char *mounts[] = {"vol:/a", NULL};
+	const struct ocre_container_args args = {.mounts = mounts};
 
 	tmp_mkdir("a:b");
 
 	struct ocre_context *other = ocre_create_context(tmp_path("a:b"));
 	TEST_ASSERT_NOT_NULL(other);
-	TEST_ASSERT_NULL(ocre_context_create_container(other, "image", "a", true, &args));
-	TEST_ASSERT_FALSE(tmp_exists("a:b/volumes"));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image", "a", true, &args));
+	snprintf(expected, sizeof(expected), "/a=bind,src=%s", tmp_path("a:b/volumes/vol"));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
+	TEST_ASSERT_TRUE(tmp_exists("a:b/volumes/vol"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+}
+
+/* A container that is not created does not leave new volumes behind */
+static void test_volumes_of_failed_create(void)
+{
+	const char *old[] = {"old:/a", NULL};
+	const char *mounts[] = {"old:/a", "/dev:/dev", "new:/b", NULL};
+	const char *devices[] = {"/b/.=null", NULL};
+
+	TEST_ASSERT_NOT_NULL(create_with_args("a", &(const struct ocre_container_args){.mounts = old}));
+
+	/* The runtime engine refuses it, for example because there is no such image */
+
+	fake.create_fails = true;
+	TEST_ASSERT_NULL(create_with_args("b", &(const struct ocre_container_args){.mounts = mounts}));
+	fake.create_fails = false;
+
+	TEST_ASSERT_TRUE(tmp_exists("volumes/old"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/new"));
+
+	/* Two things are on the same path */
+
+	TEST_ASSERT_NULL(
+		create_with_args("b", &(const struct ocre_container_args){.mounts = mounts, .devices = devices}));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/new"));
+
+	TEST_ASSERT_NOT_NULL(create_with_args("b", &(const struct ocre_container_args){.mounts = mounts}));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/new"));
 }
 
 static void test_create_same_id_fails(void)
@@ -1167,7 +1236,7 @@ static void test_load_and_close(void)
 	}
 }
 
-/* Older versions allowed two mounts with the same path, and the container only saw the last one */
+/* Each path can only be used once, also in a container that was saved */
 static void test_load_repeated_mounts(void)
 {
 	tmp_mkdir("containers/a");
@@ -1178,14 +1247,38 @@ static void test_load_repeated_mounts(void)
 	};
 
 	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, false, -1, -1, -1));
-	TEST_ASSERT_NOT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1));
-	TEST_ASSERT_EQUAL_STRING("/a=bind,src=/usr /b=bind,src=/dev", fake_last()->devices);
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1));
 
-	/* This was never allowed */
-
-	tmp_mkdir("containers/b");
+	config.mounts = (char *[]){"/tmp:/a", NULL};
 	config.devices = (char *[]){"/a=null", NULL};
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "b", &config, true, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1));
+}
+
+/* The process of a container gets all its settings, but the supervisor does some of them */
+static void test_load_settings_of_the_supervisor(void)
+{
+	tmp_mkdir("containers/a");
+
+	const struct ocre_container_config config = {
+		.image = "image.wasm",
+		.detached = true,
+		.auto_remove = true,
+		.interactive = true,
+		.restart = "always",
+	};
+
+	struct ocre_container *container = ocre_context_load_container(context, "a", &config, false, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+
+	/* It does not start again by itself, and it is not removed */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	fake_exit(fake_last(), 1);
+	ASSERT_EXIT_CODE(1, container);
+	usleep(300000);
+	ASSERT_STATUS(STOPPED, container);
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
+	assert_count(1);
 }
 
 static void test_load_failure_keeps_files(void)
@@ -1301,6 +1394,8 @@ int main(void)
 	RUN_TEST(test_remove_volume);
 	RUN_TEST(test_remove_image);
 	RUN_TEST(test_create_with_bad_volume_directory);
+	RUN_TEST(test_volume_in_directory_with_colon);
+	RUN_TEST(test_volumes_of_failed_create);
 	RUN_TEST(test_create_same_id_fails);
 	RUN_TEST(test_create_same_id_keeps_files);
 	RUN_TEST(test_create_random_id_ignores_old_directories);
@@ -1326,6 +1421,7 @@ int main(void)
 	RUN_TEST(test_concurrent_life_cycles);
 	RUN_TEST(test_load_and_close);
 	RUN_TEST(test_load_repeated_mounts);
+	RUN_TEST(test_load_settings_of_the_supervisor);
 	RUN_TEST(test_load_failure_keeps_files);
 	RUN_TEST(test_remove_loaded_container);
 	RUN_TEST(test_shared_heap);

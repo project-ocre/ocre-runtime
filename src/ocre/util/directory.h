@@ -16,4 +16,12 @@
  */
 int ocre_util_create_directory(const char *path);
 
+/**
+ * Make a path from its parts, as printf() does. Nobody has to count the bytes.
+ *
+ * @param format The format of printf()
+ * @return The path, to be freed by the caller, or NULL if there is no memory
+ */
+char *ocre_util_path(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 #endif /* DIRECTORY_H */

@@ -34,9 +34,9 @@
  *
  * Used to initialize Ocre Runtime Library and create contexts.
  *
- * See ocre.h file documentation.
+ * See library.h file documentation.
  *
- * ## Ocre Context Control: used to create and remove contexts.
+ * ## Ocre Context Control: used to create and remove containers, and to manage images and volumes.
  *
  * See ocre_context class for documentation.
  *

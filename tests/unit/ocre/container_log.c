@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -43,7 +44,14 @@ static bool open_stream_fails;
 
 int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 {
-	if (open_stream_fails || stream_count == STREAMS) {
+	if (stream_count == STREAMS) {
+		/* This would look like the failure that some tests ask for */
+
+		fprintf(stderr, "The test needs more than %d streams\n", STREAMS);
+		abort();
+	}
+
+	if (open_stream_fails) {
 		errno = ENFILE;
 		return -1;
 	}
@@ -201,10 +209,14 @@ void tearDown(void)
 	open_stream_fails = false;
 	pthread_create_fails = false;
 	sem_post(&wake_up);
-	ocre_fixture_tear_down();
+
+	/* The checks of the fixture end this function after a test that failed, so close everything before them */
+
+	ocre_deinitialize();
 	close_pipe(keyboard);
 	close_pipe(screen);
 	close_pipe(errors);
+	ocre_fixture_tear_down();
 }
 
 /* Logs */
@@ -524,13 +536,11 @@ static void test_logs_without_memory(void)
 	struct ocre_container *container = create_container("c");
 	struct fake_container *f = fake_last();
 
-	/* The container is more important than its log. The first allocation is for the start, and the second for the
-	 * log.
-	 */
+	/* The container is more important than its log, which is the only allocation of the start */
 
-	fail_alloc_start(2);
+	fail_alloc_start(1);
 	int rc = ocre_container_start(container);
-	fail_alloc_stop();
+	TEST_ASSERT_TRUE(fail_alloc_stop());
 
 	TEST_ASSERT_EQUAL_INT(0, rc);
 	fake_write(f, 1, "lost\n");

@@ -5,9 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stddef.h>
-
-#include <ocre/ocre.h>
+#ifndef UNIQUE_RANDOM_ID_H
+#define UNIQUE_RANDOM_ID_H
 
 /* Size of a random container ID, including the zero at the end */
 #define OCRE_RANDOM_ID_SIZE  8
@@ -20,8 +19,4 @@
  */
 int ocre_util_generate_random_id(char id[OCRE_RANDOM_ID_SIZE]);
 
-/* generates a random container ID that is not in use in the context
- * returns 0 on success
- */
-int ocre_util_make_unique_random_container_id(const struct ocre_context *context,
-					      char container_id[OCRE_RANDOM_ID_SIZE]);
+#endif /* UNIQUE_RANDOM_ID_H */

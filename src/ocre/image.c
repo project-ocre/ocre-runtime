@@ -17,24 +17,19 @@
 #include <ocre/platform/log.h>
 
 #include "image.h"
+#include "ocre.h"
+#include "util/directory.h"
 #include "util/sha256_file.h"
-
-#define IMAGES_DIR "/images"
 
 LOG_MODULE_REGISTER(image, CONFIG_OCRE_LOG_LEVEL);
 
 /* Get the path of an image, or of the directory with all of them if name is NULL */
 static char *get_path(const char *workdir, const char *name)
 {
-	size_t size = strlen(workdir) + strlen(IMAGES_DIR "/") + (name ? strlen(name) : 0) + 1;
-
-	char *path = malloc(size);
+	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 	if (!path) {
 		LOG_ERR("Failed to allocate memory for image path");
-		return NULL;
 	}
-
-	snprintf(path, size, "%s" IMAGES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 
 	return path;
 }

@@ -51,6 +51,8 @@ struct fake_container {
 
 	/* What it is doing now */
 	bool executing;
+	bool ready; /**< The semaphore was posted in this run, or in the last one */
+	bool is_paused;
 	bool exit_requested;
 	int exit_code;
 };
@@ -63,7 +65,6 @@ struct fake_runtime {
 	bool create_fails;
 	bool exit_at_once; /**< The containers exit with exit_code, without waiting for fake_exit() */
 	bool never_ready;  /**< The containers start, but do not post to the semaphore until this is false */
-	bool few_threads;  /**< It is not possible to create a new thread each time, so the same one can be used */
 	bool ignores_kill; /**< kill() succeeds, but the containers continue, as code that only calculates can do */
 	int exit_code;	   /**< Used by exit_at_once and by kill() */
 	int init_result;   /**< Returned by init(). There is one more below for each of the others. */

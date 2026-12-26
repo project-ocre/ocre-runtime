@@ -19,9 +19,6 @@ struct fake_runtime fake = {
 
 /* Memory allocations can fail on purpose in the code under test, so do not allocate any memory here */
 
-/* Something of the runtime engine could still belong to the thread */
-static __thread bool executed_here;
-
 static void misuse(const char *what)
 {
 	if (!fake.misuse) {
@@ -55,7 +52,6 @@ void fake_runtime_reset(void)
 	fake.create_fails = false;
 	fake.exit_at_once = false;
 	fake.never_ready = false;
-	fake.few_threads = false;
 	fake.ignores_kill = false;
 	fake.exit_code = 0;
 	fake.init_result = 0;
@@ -154,6 +150,12 @@ static void *create(const struct ocre_runtime_vtable *runtime, const char *conta
 {
 	pthread_mutex_lock(&fake.mutex);
 
+	if (fake.count == FAKE_CONTAINERS) {
+		/* Otherwise this would look like the failure that some tests ask for */
+
+		misuse("The test needs more containers than the fake has");
+	}
+
 	if (fake.create_fails || fake.count == FAKE_CONTAINERS) {
 		unlock();
 		return NULL;
@@ -208,10 +210,6 @@ static int fake_destroy(void *runtime_context)
 		misuse("destroy() was called while the container was running or paused");
 	}
 
-	if (executed_here && !fake.few_threads) {
-		misuse("destroy() was called before the thread of the container has ended");
-	}
-
 	container->destroyed++;
 	unlock();
 
@@ -226,13 +224,9 @@ static int fake_thread_execute(void *runtime_context, sem_t *sem)
 		misuse("thread_execute() was called while the container was running");
 	}
 
-	if (executed_here && !fake.few_threads) {
-		misuse("thread_execute() was called twice in the same thread");
-	}
-
-	executed_here = true;
-
 	container->executing = true;
+	container->ready = false;
+	container->is_paused = false;
 	container->executed++;
 	pthread_cond_broadcast(&fake.cond);
 
@@ -241,6 +235,7 @@ static int fake_thread_execute(void *runtime_context, sem_t *sem)
 	}
 
 	sem_post(sem);
+	container->ready = true;
 
 	if (fake.exit_at_once) {
 		container->exit_code = fake.exit_code;
@@ -262,9 +257,21 @@ static int fake_thread_execute(void *runtime_context, sem_t *sem)
 	return exit_code;
 }
 
-static int fake_stop(void *runtime_context)
+/* The other functions are only for a container that is ready. It can also have just ended. */
+static struct fake_container *lock_ready(void *runtime_context, const char *what)
 {
 	struct fake_container *container = lock(runtime_context);
+
+	if (!container->ready) {
+		misuse(what);
+	}
+
+	return container;
+}
+
+static int fake_stop(void *runtime_context)
+{
+	struct fake_container *container = lock_ready(runtime_context, "stop() was called before the semaphore");
 	container->stopped++;
 	unlock();
 
@@ -273,7 +280,7 @@ static int fake_stop(void *runtime_context)
 
 static int fake_kill(void *runtime_context)
 {
-	struct fake_container *container = lock(runtime_context);
+	struct fake_container *container = lock_ready(runtime_context, "kill() was called before the semaphore");
 
 	container->killed++;
 
@@ -289,8 +296,14 @@ static int fake_kill(void *runtime_context)
 
 static int fake_pause(void *runtime_context)
 {
-	struct fake_container *container = lock(runtime_context);
+	struct fake_container *container = lock_ready(runtime_context, "pause() was called before the semaphore");
+
+	if (container->is_paused) {
+		misuse("pause() was called for a paused container");
+	}
+
 	container->paused++;
+	container->is_paused = !fake.pause_result;
 	unlock();
 
 	return fake.pause_result;
@@ -299,7 +312,13 @@ static int fake_pause(void *runtime_context)
 static int fake_unpause(void *runtime_context)
 {
 	struct fake_container *container = lock(runtime_context);
+
+	if (!container->is_paused) {
+		misuse("unpause() was called for a container that is not paused");
+	}
+
 	container->unpaused++;
+	container->is_paused = container->is_paused && fake.unpause_result;
 
 	if (!container->stopped && !container->killed) {
 		container->unpaused_before_request++;

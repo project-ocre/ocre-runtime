@@ -25,9 +25,11 @@ const struct ocre_config ocre_build_configuration = {
 
 static int is_valid_name(const char *id, size_t len)
 {
-	/* Cannot be empty or start with a dot '.' */
+	/* Cannot be empty or start with a dot '.'. A name that starts with a hyphen '-' would be taken for an option
+	 * by the commands.
+	 */
 
-	if (len == 0 || id[0] == '.') {
+	if (len == 0 || id[0] == '.' || id[0] == '-') {
 		return 0;
 	}
 

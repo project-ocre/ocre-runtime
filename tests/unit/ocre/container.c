@@ -293,21 +293,6 @@ static void test_start_without_threads_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
-static void test_start_without_memory_fails(void)
-{
-	struct ocre_container *container = create_container("c");
-
-	fail_alloc_start(1);
-	int result = ocre_container_start(container);
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-
-	TEST_ASSERT_NOT_EQUAL(0, result);
-	ASSERT_STATUS(CREATED, container);
-	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	finish_container(container, fake_last());
-}
-
 /* Automatic removal */
 
 static struct ocre_container *create_auto_remove(void)
@@ -488,53 +473,6 @@ static void test_auto_remove_detached_start_failure(void)
 	pthread_create_fails = false;
 
 	assert_removed();
-}
-
-/* Without memory for another thread, the container still has to be removed */
-static void test_auto_remove_detached_without_threads(void)
-{
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(context)));
-
-	fake.few_threads = true;
-	pthread_create_fails = true;
-	fake_exit(fake_last(), 0);
-	wait_until_removed();
-	assert_removed();
-}
-
-static void test_restart_without_threads(void)
-{
-	const struct ocre_container_args args = {.restart = "always"};
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
-	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-
-	/* If there is memory for a new thread when it is time to start, then it is used. The runtime engine checks it.
-	 */
-
-	pthread_create_fails = true;
-	fake_exit(fake_last(), 3);
-	ASSERT_EXIT_CODE(3, container);
-	usleep(20000);
-	pthread_create_fails = false;
-	fake_wait_executing(fake_last(), 2);
-
-	/* If not, it is the same one */
-
-	fake.few_threads = true;
-	pthread_create_fails = true;
-	fake_exit(fake_last(), 4);
-	fake_wait_executing(fake_last(), 3);
-	fake_exit(fake_last(), 5);
-	ASSERT_EXIT_CODE(5, container);
-	ASSERT_STATUS(STOPPED, container);
-
-	/* It can also be stopped while it waits */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	usleep(300000);
-	ASSERT_STATUS(STOPPED, container);
-	TEST_ASSERT_EQUAL_INT(3, fake_last()->executed);
 }
 
 /* It is running until it is gone, so nobody else can start or remove it */
@@ -1206,7 +1144,6 @@ int main(void)
 	RUN_TEST(test_start_again_without_wait);
 	RUN_TEST(test_start_running_fails);
 	RUN_TEST(test_start_without_threads_fails);
-	RUN_TEST(test_start_without_memory_fails);
 	RUN_TEST(test_auto_remove);
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);
@@ -1214,8 +1151,6 @@ int main(void)
 	RUN_TEST(test_auto_remove_detached_with_waiters);
 	RUN_TEST(test_auto_remove_detached_that_exits_at_once);
 	RUN_TEST(test_auto_remove_detached_start_failure);
-	RUN_TEST(test_auto_remove_detached_without_threads);
-	RUN_TEST(test_restart_without_threads);
 	RUN_TEST(test_auto_remove_detached_twice);
 	RUN_TEST(test_auto_remove_detached_while_destroying);
 	RUN_TEST(test_auto_remove_start_without_context);

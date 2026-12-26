@@ -41,7 +41,7 @@ struct ocre_context;
 struct ocre_container_args {
 	/** @brief name of the runtime engine
 	 *
-	 * With NULL, Ocre selects the best one for the image.
+	 * With NULL, it is the built-in one, "wamr/wasip1". Ocre does not look at the image.
 	 */
 	const char *runtime;
 
@@ -108,7 +108,7 @@ struct ocre_container_args {
 	 *
 	 * The current implementation supports the following:
 	 * - "/absolute/path/on/host:/absolute/path/in/container" to mount a directory or a file from the host into the
-	 * container, or a character device of Linux. It must exist.
+	 * container, or a character device of Linux or NuttX. It must exist.
 	 * - "name:/absolute/path/in/container" to mount a volume. This is a directory managed by Ocre, in the "volumes"
 	 * subdirectory of the working directory. It is created if it does not exist, and it is not removed with the
 	 * container. The names follow the same rules as the names of the containers.
@@ -254,8 +254,8 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
  * @memberof ocre_context
  *
  * A pointer to a container is valid until the container is removed. This is not enough if somebody else can remove it
- * in the meantime: another thread, or the container itself if it is detached and was created with auto_remove. For a
- * container that removes itself, call this before ocre_container_start(). For a pointer from another function, such as
+ * in the meantime: another thread, or the container itself if it was created with auto_remove. For a container that
+ * removes itself, call this before ocre_container_start(). For a pointer from another function, such as
  * ocre_context_get_container_by_id(), call this immediately after it. When you do not need the pointer anymore, call
  * ocre_container_release().
  *
@@ -354,8 +354,8 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name);
  *
  * It is downloaded by whoever has the working directory. So with a daemon, this is the daemon and not the client.
  *
- * The Ocre Library only has this together with the OcrePull library, which needs libcurl or, on Zephyr,
- * CONFIG_OCRE_DOWNLOAD.
+ * The Ocre Library only has this together with the OcrePull library, which needs libcurl on Linux and
+ * CONFIG_OCRE_DOWNLOAD on Zephyr. On NuttX, it is in the library with CONFIG_NETUTILS_WEBCLIENT.
  *
  * @param context A pointer to the context that will have the image
  * @param url Where to download it from, with http or https. On Zephyr and NuttX, https needs
@@ -413,7 +413,7 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
  *
  * @param context A pointer to the context in which to get the number of containers
  *
- * @return The number of containers in the context
+ * @return The number of containers in the context, negative on failure
  */
 int ocre_context_get_container_count(struct ocre_context *context);
 

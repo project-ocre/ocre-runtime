@@ -20,7 +20,9 @@
 #include <ocre/common.h>
 
 #include "container_directory.h"
+#include "util/directory.h"
 #include "util/rm_rf.h"
+#include "util/sha256_file.h"
 #include "util/string_array.h"
 
 #include "fail_alloc.h"
@@ -44,7 +46,7 @@ void tearDown(void)
 
 static void test_valid_names(void)
 {
-	static const char *const names[] = {"a", "0", "_", "-", "hello.wasm", "a.b_c-d.0", "a..b", "a.", "-n", "__"};
+	static const char *const names[] = {"a", "0", "_", "a-", "hello.wasm", "a.b_c-d.0", "a..b", "a.", "n-n", "__"};
 
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		TEST_ASSERT_TRUE_MESSAGE(ocre_is_valid_name(names[i]), names[i]);
@@ -58,6 +60,12 @@ static void test_invalid_names(void)
 	TEST_ASSERT_FALSE(ocre_is_valid_name("."));
 	TEST_ASSERT_FALSE(ocre_is_valid_name(".."));
 	TEST_ASSERT_FALSE(ocre_is_valid_name(".a"));
+
+	/* A command would take these for an option */
+
+	TEST_ASSERT_FALSE(ocre_is_valid_name("-"));
+	TEST_ASSERT_FALSE(ocre_is_valid_name("-n"));
+	TEST_ASSERT_FALSE(ocre_is_valid_name("--rm"));
 }
 
 static void test_name_characters(void)
@@ -71,7 +79,7 @@ static void test_name_characters(void)
 		const char middle[] = {'a', (char)c, 'a', '\0'};
 		const char last[] = {'a', (char)c, '\0'};
 
-		TEST_ASSERT_EQUAL_INT_MESSAGE(valid && c != '.', !!ocre_is_valid_name(first), first);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(valid && c != '.' && c != '-', !!ocre_is_valid_name(first), first);
 		TEST_ASSERT_EQUAL_INT_MESSAGE(valid, !!ocre_is_valid_name(middle), middle);
 		TEST_ASSERT_EQUAL_INT_MESSAGE(valid, !!ocre_is_valid_name(last), last);
 	}
@@ -151,6 +159,57 @@ static void test_string_array_lookup(void)
 	TEST_ASSERT_NULL(ocre_util_string_array_lookup(array, NULL));
 	TEST_ASSERT_NULL(ocre_util_string_array_lookup(empty, "one"));
 	TEST_ASSERT_NULL(ocre_util_string_array_lookup(NULL, "one"));
+}
+
+/* Create a directory */
+
+static bool read_only;
+static int existing; /* How often it was tried to create a directory that is already there */
+
+int __real_mkdir(const char *path, mode_t mode);
+
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+	if (read_only) {
+		errno = EROFS;
+		return -1;
+	}
+
+	const int rc = __real_mkdir(path, mode);
+
+	existing += rc && errno == EEXIST;
+
+	return rc;
+}
+
+static void test_create_directory(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new")));
+	TEST_ASSERT_TRUE(tmp_exists("new"));
+
+	/* Zephyr would log an error for each mkdir() of a directory that is already there */
+
+	existing = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new")));
+	TEST_ASSERT_EQUAL_INT(0, existing);
+
+	tmp_write("file", "x", 1);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("file")));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("missing/new")));
+
+	/* The directories can be prepared before, in a file system that cannot be written. The systems do not have the
+	 * same error for this.
+	 */
+
+	read_only = true;
+	const int rc = ocre_util_create_directory(tmp_path("new"));
+	const int rc_missing = ocre_util_create_directory(tmp_path("other"));
+	const int error = errno;
+	read_only = false;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(-1, rc_missing);
+	TEST_ASSERT_EQUAL_INT(EROFS, error);
 }
 
 /* Recursive removal */
@@ -361,6 +420,49 @@ static void test_rm_rf_without_memory(void)
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
+/* The digest of a file */
+
+static void test_sha256_file(void)
+{
+	static char data[3000];
+	char hash[OCRE_SHA256_SIZE] = "";
+
+	tmp_write("small", "abc", 3);
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_sha256_file(tmp_path("small"), hash));
+	TEST_ASSERT_EQUAL_STRING("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash);
+
+	/* It is read in several parts */
+
+	memset(data, 'a', sizeof(data));
+	tmp_write("large", data, sizeof(data));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_sha256_file(tmp_path("large"), hash));
+	TEST_ASSERT_EQUAL_STRING("556ac82f23f64d2f41b3fb3b9a171791364021aa95c0af6df9e2b5e1d88c8038", hash);
+}
+
+static void test_sha256_file_errors(void)
+{
+	char hash[OCRE_SHA256_SIZE] = "";
+
+	tmp_write("empty", "", 0);
+	tmp_write("file", "abc", 3);
+	tmp_mkdir("directory");
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(NULL, hash));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("file"), NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("missing"), hash));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("empty"), hash));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("directory"), hash));
+
+	fail_alloc_start(1);
+	const int rc = ocre_util_sha256_file(tmp_path("file"), hash);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_LESS_THAN_INT(0, rc);
+
+	/* Nothing was written */
+
+	TEST_ASSERT_EQUAL_STRING("", hash);
+}
+
 /* The directory of a container */
 
 static void test_remove_container_directory(void)
@@ -416,6 +518,7 @@ int main(void)
 	RUN_TEST(test_string_array_dup_empty);
 	RUN_TEST(test_string_array_dup_without_memory);
 	RUN_TEST(test_string_array_lookup);
+	RUN_TEST(test_create_directory);
 	RUN_TEST(test_rm_rf_tree);
 	RUN_TEST(test_rm_rf_deep_tree);
 	RUN_TEST(test_rm_rf_directory_that_stays);
@@ -423,6 +526,8 @@ int main(void)
 	RUN_TEST(test_rm_rf_errors);
 	RUN_TEST(test_rm_rf_does_not_follow_links);
 	RUN_TEST(test_rm_rf_without_memory);
+	RUN_TEST(test_sha256_file);
+	RUN_TEST(test_sha256_file_errors);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);
 	RUN_TEST(test_remove_container_directory_errors);

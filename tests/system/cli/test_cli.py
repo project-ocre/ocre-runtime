@@ -1079,9 +1079,9 @@ class Containers(TestCase):
     def test_names(self):
         self.ok("ocre create -n c cli.wasm")
         self.fails("ocre create -n c cli.wasm", "Failed to create container")
-        for name in ("A", "a/b", "..", ".a", "a:b", "'a b'", "a+"):
+        for name in ("A", "a/b", "..", ".a", "a:b", "'a b'", "a+", "-", "-n"):
             self.fails(f"ocre create -n {name} cli.wasm", "Invalid characters")
-        for name in ("a-b_c.9", "0", "-", "_"):
+        for name in ("a-b_c.9", "0", "a-", "_"):
             self.assertEqual(f"{name}\n", self.ok(
                 f"ocre create -n {name} cli.wasm"))
             self.ok(f"ocre rm {name}")

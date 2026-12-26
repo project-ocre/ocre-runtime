@@ -19,14 +19,14 @@ int ocre_util_check_names(const char *image, const char *container_id)
 {
 	if (container_id && !ocre_is_valid_name(container_id)) {
 		LOG_ERR("Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'",
+			"cannot start with '.' or '-'",
 			container_id);
 		return -1;
 	}
 
 	if (!ocre_is_valid_name(image)) {
 		LOG_ERR("Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'",
+			"cannot start with '.' or '-'",
 			image ? image : "");
 		return -1;
 	}

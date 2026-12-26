@@ -284,6 +284,16 @@ static void test_context_removes_old_containers(void)
 	tmp_mkdir("containers/old/dir");
 	tmp_write("containers/old/dir/file", "x", 1);
 	tmp_write("containers/file", "x", 1);
+
+	/* These were saved, the second one before its name was refused. The third one was about to be removed. */
+
+	tmp_mkdir("containers/saved");
+	tmp_write("containers/saved/config", "image=a", 8);
+	tmp_mkdir("containers/-n");
+	tmp_write("containers/-n/config", "image=a", 8);
+	tmp_mkdir("containers/.removed");
+	tmp_write("containers/.removed/config", "image=a", 8);
+
 	tmp_write("images/image.wasm", "x", 1);
 	tmp_write("something", "x", 1);
 
@@ -292,6 +302,9 @@ static void test_context_removes_old_containers(void)
 
 	TEST_ASSERT_FALSE(tmp_exists("containers/old"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/file"));
+	TEST_ASSERT_TRUE(tmp_exists("containers/saved/config"));
+	TEST_ASSERT_TRUE(tmp_exists("containers/-n/config"));
+	TEST_ASSERT_FALSE(tmp_exists("containers/.removed"));
 	TEST_ASSERT_TRUE(tmp_exists("images/image.wasm"));
 	TEST_ASSERT_TRUE(tmp_exists("something"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));

@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifndef CONTEXT_H
+#define CONTEXT_H
+
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -46,9 +49,9 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   const struct ocre_container_config *config, bool saved, int stdin_fd,
 						   int stdout_fd, int stderr_fd);
 
-struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id);
-
 /* Called by the thread of a container with automatic removal, after the container has ended. It removes the container.
  * The thread must end soon after this, and must not lock the context again.
  */
 void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container);
+
+#endif /* CONTEXT_H */
