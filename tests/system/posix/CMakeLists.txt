@@ -51,9 +51,6 @@ list(APPEND OCRE_TESTS
     vfs
 )
 
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/src/ocre/var/lib/ocre/images)
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/src/ocre/var/lib/ocre/containers)
-
 foreach(test ${OCRE_TESTS})
     add_executable(test_${test}
         ../${test}.c
@@ -145,6 +142,33 @@ add_custom_command(
     VERBATIM
 )
 
+# What "make install" gives is enough for an application. The compiler only gets the installed files, with the same
+# options as the libraries, which can have a sanitizer or the coverage.
+set(OCRE_INSTALLED ${CMAKE_CURRENT_BINARY_DIR}/installed)
+separate_arguments(OCRE_INSTALL_C_FLAGS NATIVE_COMMAND "${CMAKE_C_FLAGS}")
+
+add_custom_command(
+    OUTPUT test_install.testpass
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${OCRE_INSTALLED}
+    COMMAND ${CMAKE_COMMAND} --install ${CMAKE_BINARY_DIR} --prefix ${OCRE_INSTALLED}
+    COMMAND ${CMAKE_C_COMPILER} ${OCRE_INSTALL_C_FLAGS} -I${OCRE_INSTALLED}/include
+        ${CMAKE_CURRENT_LIST_DIR}/install.c -o test_install -L${OCRE_INSTALLED}/lib
+        -lOcreCore -lOcreRuntimeWamr -lOcreVfs -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread
+    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_install.%p.profraw
+        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_install ocre ../test_install
+    DEPENDS
+        install.c
+        OcreCore
+        OcreRuntimeWamr
+        OcreVfs
+        OcrePlatform
+        OcreCommon
+        OcrePull
+        OcrePlatformDownload
+        vmlib
+    VERBATIM
+)
+
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS
@@ -155,4 +179,5 @@ add_custom_target(run-systests
         test_input_output.testpass
         test_vfs.testpass
         test_docs.testpass
+        test_install.testpass
 )

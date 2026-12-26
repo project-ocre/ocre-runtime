@@ -249,4 +249,4 @@ sudo systemctl enable --now ocred.service
 
 This does not install the manual pages, because the build of Ocre does not need the tools that make them. To have them, [make them first](RenderDocs.md#manual-pages), and add `-DOCRE_MAN_DIR=$PWD/build/man` to the first command.
 
-The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library.
+The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreRuntimeWamr -lOcreVfs -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread`. [Linux application](EmbeddingOcre.md) shows the other way, which builds the library together with the application.
