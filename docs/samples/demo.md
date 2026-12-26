@@ -12,11 +12,14 @@ Currently it will run the following scenarios in order:
 1. `hello-world.wasm`
     - Prints a nice ASCII art
 
-2. `blinky.wasm` runs for 2 seconds
-    - Prints some logs to stdout
+2. `filesystem.wasm`
+    - Writes and reads files in its own root directory
 
-3. `subscriber.wasm` and `publisher.wasm` run alongside for 4 seconds
-    - Exchange messages between the containers
+3. `shared-filesystem-writer.wasm`, and then `shared-filesystem-reader.wasm`
+    - The second one reads what the first one wrote in a volume that both have
+
+4. `sleep5_return0.wasm`
+    - Is killed after 2 seconds, before it ends by itself
 
 It requires the [state information](../StateInformation.md) directory
 to load the images from.

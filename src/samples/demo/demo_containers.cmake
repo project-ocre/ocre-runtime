@@ -6,7 +6,8 @@
 # The images that main.c runs
 set(OCRE_DEMO_IMAGES
     "hello-world.wasm"
-    "blinky.wasm"
-    "subscriber.wasm"
-    "publisher.wasm"
+    "filesystem.wasm"
+    "shared-filesystem-writer.wasm"
+    "shared-filesystem-reader.wasm"
+    "sleep5_return0.wasm"
 )
