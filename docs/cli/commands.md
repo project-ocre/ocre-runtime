@@ -401,7 +401,7 @@ The following shortcut commands are available for convenience:
 Container and image IDs, and the names of volumes, must follow specific naming conventions:
 
 - Valid characters are lowercase alphanumeric [a-z0-9] plus underscore (\_), hyphen (-), and dot (.)
-- Cannot start with a dot (.)
+- Cannot start with a dot (.) or a hyphen (-)
 
 ## Examples
 

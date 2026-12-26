@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The line that the user types in a shell of Zephyr */
+/* The line that the user types for attach, in a shell of Zephyr or in a terminal of NuttX */
 
 #include <string.h>
 

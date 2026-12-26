@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The log of a container in memory, which is used on Zephyr */
+/* The log of a container in memory, which is used on Zephyr and NuttX */
 
 #include <string.h>
 

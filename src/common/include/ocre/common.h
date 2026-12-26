@@ -28,13 +28,13 @@ struct ocre_config {
 extern const struct ocre_config ocre_build_configuration;
 
 /**
- * @brief Check if a container or image names is valid
+ * @brief Check if the name of a container, an image or a volume is valid
  * @memberof ocre_context
  *
- * Checks if a container or image name is valid. A valid container or image name must not be NULL, empty, or start with
- * a dot '.'. It can only contain alphanumeric characters, dots, underscores, and hyphens.
+ * A valid name must not be NULL, empty, or start with a dot '.' or a hyphen '-'. It can only contain lowercase letters
+ * (a to z), digits, dots, underscores, and hyphens.
  *
- * @param id A pointer to the container or image ID to check
+ * @param id A pointer to the name to check
  *
  * @return Zero if invalid, 1 if valid
  */
@@ -45,7 +45,7 @@ int ocre_is_valid_name(const char *id);
  * @memberof ocre_context
  *
  * A valid mount is "<source>:<destination>" or "<source>:<destination>:ro". The source is an absolute path or the name
- * of a volume, which follows the same rules as the names of the containers. The destination is an absolute path without
+ * of a volume, which follows the rules of ocre_is_valid_name(). The destination is an absolute path without
  * ':', but not "/".
  *
  * @param mount The mount to check. Must not be NULL.

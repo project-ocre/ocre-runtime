@@ -5,40 +5,51 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdbool.h>
+#ifndef CONTAINER_H
+#define CONTAINER_H
 
-#include <ocre/ocre.h>
+#include <stdbool.h>
+#include <stddef.h>
 
 struct ocre_container;
+struct ocre_container_config;
+struct ocre_context;
 
-/* saved is for a container that existed before. It can have settings that are not allowed anymore for a new one.
+/* config has the settings, as chosen when the container was created. Its image, auto_remove and the policy that was
+ * already checked are for the context. stdio has the file descriptors for the standard input, output and error. Each
+ * one is the default if it is 0 or negative.
+ *
+ * saved is for a container that existed before. Then the sources of its mounts do not have to exist yet.
  *
  * If usable is false, this is only the place of a container that was saved, but that does not work here. Its status is
- * ERROR, and it can only be removed. The arguments are ignored.
+ * ERROR, and it can only be removed. The settings are ignored, except for detached.
  *
- * rootfs is the root directory of the container, or NULL, and context_workdir is the directory of its context.
+ * rootfs is the root directory of the container, or NULL, and context_workdir is the directory of its context. The
+ * volumes of the mounts are created there.
  *
- * volumes_dir is the directory of the named volumes. It is only needed if there are any in the mounts.
+ * directory is where the container is saved, or NULL if it is not. Then it is remembered there if the container has to
+ * start after a reset. The string must stay valid until the container is destroyed.
  *
  * shared_heap is the memory with shared_heap_size bytes for the ocre:shared_heap capability. NULL if the container does
  * not have it.
  */
 struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
-					     const char *volumes_dir, void *shared_heap, size_t shared_heap_size,
-					     const char *container_id, bool detached,
-					     const struct ocre_container_args *arguments, bool saved, bool usable);
+					     const char *directory, void *shared_heap, size_t shared_heap_size,
+					     const char *container_id, const struct ocre_container_config *config,
+					     const int stdio[3], bool saved, bool usable);
 int ocre_container_destroy(struct ocre_container *container);
 
-/* The container is removed from the context when it exits or if it fails to start. ocre_container_start() does this, or
- * the container itself if it is detached.
+/* The container is removed from the context when it exits or if it fails to start. Its own thread does this, or
+ * ocre_container_start() if it could not be started.
  */
 void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context);
 
-/* The container is saved in this directory, so remember there if it has to start after a reset. This is only written if
- * the user starts or stops it. With NULL, nothing is written anymore, until this is called again with the same
- * directory. The string must stay valid until the container is destroyed.
+/* What ocre_container_stop() and ocre_container_kill() do. Without by_user, this is not what the user wants, for
+ * example because the application ends. So it does not change if the container starts after a reset.
  */
-void ocre_container_set_directory(struct ocre_container *container, const char *directory);
+int ocre_container_end(struct ocre_container *container, bool kill, bool by_user);
 
 /* The structure is only freed after one more ocre_container_release() */
 void ocre_container_hold(struct ocre_container *container);
+
+#endif /* CONTAINER_H */

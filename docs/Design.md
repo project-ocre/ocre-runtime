@@ -64,7 +64,7 @@ An Ocre container can be in one of the following states:
 
 Both also work for a paused container: it continues, so that it can end.
 
-A detached container can have a restart policy, but not together with `auto_remove`: then it is not created. After it exits, it is **Stopped**, and a new thread waits until it is time to run it again. All the functions can be used in the meantime. `ocre_container_stop()` and `ocre_container_kill()` end this, and `ocre_container_start()` does not wait.
+A detached container can have a restart policy, but not together with `auto_remove`: then it is not created. After it exits, it is **Stopped**, and its thread waits until it is time to run it again. All the functions can be used in the meantime. `ocre_container_stop()` and `ocre_container_kill()` end this, and `ocre_container_start()` does not wait.
 
 A container that was created with `auto_remove` is removed when it exits. The thread of the container does this. The container is **Running** until it is gone, and only then `ocre_container_start()` and `ocre_container_wait()` return. If it cannot be started, `ocre_container_start()` removes it. A pointer to a container is valid until the container is removed. To use a detached container with `auto_remove` after it was started, call `ocre_context_hold_container()` **before** `ocre_container_start()`, because it can already be gone when this returns. If another thread can remove the container, call it as soon as you have the pointer. It fails if the container is already gone. Call `ocre_container_release()` when you do not need the pointer anymore.
 

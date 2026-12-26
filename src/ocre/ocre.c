@@ -39,7 +39,6 @@ struct runtime_node {
 
 struct context_node {
 	struct ocre_context *context;
-	char *working_directory;
 	int lock;
 	struct context_node *next;
 };
@@ -48,81 +47,59 @@ static struct runtime_node *runtimes = NULL;
 static struct context_node *contexts = NULL;
 static pthread_mutex_t contexts_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* A mutex that is valid does not fail, so nobody has to decide what to do then */
+static void lock_contexts(void)
+{
+	int rc = pthread_mutex_lock(&contexts_mutex);
+	if (rc) {
+		LOG_ERR("Failed to lock mutex: rc=%d", rc);
+	}
+}
+
+static void unlock_contexts(void)
+{
+	int rc = pthread_mutex_unlock(&contexts_mutex);
+	if (rc) {
+		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
+	}
+}
+
 int ocre_populate_context_workdir(const char *working_directory)
 {
-	int rc = -1;
-	char *containers_path = NULL;
-	char *images_path = NULL;
+	static const char *const names[] = {"", "/" OCRE_CONTAINERS_DIR, "/" OCRE_IMAGES_DIR};
 
-	rc = ocre_util_create_directory(working_directory);
-	if (rc) {
-		LOG_ERR("Failed to create Ocre working directory '%s': errno=%d", working_directory, errno);
-		return -1;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		char *path = ocre_util_path("%s%s", working_directory, names[i]);
+
+		int rc = path ? ocre_util_create_directory(path) : -1;
+		if (rc) {
+			LOG_ERR("Failed to create directory '%s%s': errno=%d", working_directory, names[i], errno);
+		}
+
+		free(path);
+
+		if (rc) {
+			return -1;
+		}
 	}
 
-	containers_path = malloc(strlen(working_directory) + strlen("/containers") + 1);
-	if (!containers_path) {
-		LOG_ERR("Failed to allocate memory for container workdir path");
-		rc = -1;
-		goto finish;
-	}
-
-	sprintf(containers_path, "%s/containers", working_directory);
-
-	rc = ocre_util_create_directory(containers_path);
-	if (rc) {
-		LOG_ERR("Failed to create Ocre containers directory '%s': errno=%d", containers_path, errno);
-		goto finish;
-	}
-
-	images_path = malloc(strlen(working_directory) + strlen("/images") + 1);
-	if (!images_path) {
-		LOG_ERR("Failed to allocate memory for images path");
-		rc = -1;
-		goto finish;
-	}
-
-	sprintf(images_path, "%s/images", working_directory);
-
-	rc = ocre_util_create_directory(images_path);
-	if (rc) {
-		LOG_ERR("Failed to create Ocre images directory '%s': errno=%d", images_path, errno);
-		goto finish;
-	}
-
-finish:
-	free(containers_path);
-	free(images_path);
-
-	return rc;
+	return 0;
 }
 
 #if CONFIG_OCRE_FILESYSTEM
-/* The daemonless program on Linux saves the settings of its containers, so they stay in the context until the user
- * removes them. Anything else is left from a process that did not exit cleanly.
+/* The daemonless program on Linux saves the settings of its containers, and so does the library if it keeps them. They
+ * stay until the user removes them, also the ones with a name that is not allowed anymore. Anything else is left from a
+ * process that did not exit cleanly. In doubt, it stays.
  */
-static bool is_saved_container(const char *name, const char *path)
+static bool is_saved_container(const char *path)
 {
 	struct stat st;
-	char *config_path;
-	bool ret;
+	char *config = ocre_util_path("%s/" OCRE_CONTAINER_CONFIG_FILE, path);
+	const bool saved = !config || !stat(config, &st);
 
-	if (name[0] == '.') {
-		return false;
-	}
+	free(config);
 
-	config_path = malloc(strlen(path) + strlen("/" OCRE_CONTAINER_CONFIG_FILE) + 1);
-	if (!config_path) {
-		return true;
-	}
-
-	sprintf(config_path, "%s/" OCRE_CONTAINER_CONFIG_FILE, path);
-
-	ret = !stat(config_path, &st);
-
-	free(config_path);
-
-	return ret;
+	return saved;
 }
 
 int ocre_delete_container_workdirs(const char *working_directory)
@@ -131,13 +108,11 @@ int ocre_delete_container_workdirs(const char *working_directory)
 	DIR *d = NULL;
 	const struct dirent *dir = NULL;
 
-	char *containers_path = malloc(strlen(working_directory) + strlen("/containers") + 1);
+	char *containers_path = ocre_util_path("%s/" OCRE_CONTAINERS_DIR, working_directory);
 	if (!containers_path) {
 		LOG_ERR("Failed to allocate memory for container workdir path");
 		return -1;
 	}
-
-	sprintf(containers_path, "%s/containers", working_directory);
 
 	d = opendir(containers_path);
 	if (!d) {
@@ -150,17 +125,15 @@ int ocre_delete_container_workdirs(const char *working_directory)
 			continue;
 		}
 
-		char *container_workdir_path = malloc(strlen(containers_path) + strlen(dir->d_name) + 2);
+		char *container_workdir_path = ocre_util_path("%s/%s", containers_path, dir->d_name);
 		if (!container_workdir_path) {
 			LOG_ERR("Failed to allocate memory for container workdir path");
 			goto finish;
 		}
 
-		strcpy(container_workdir_path, containers_path);
-		strcat(container_workdir_path, "/");
-		strcat(container_workdir_path, dir->d_name);
+		/* A name with a dot is for something that is being removed */
 
-		if (is_saved_container(dir->d_name, container_workdir_path)) {
+		if (dir->d_name[0] != '.' && is_saved_container(container_workdir_path)) {
 			free(container_workdir_path);
 			continue;
 		}
@@ -247,7 +220,6 @@ static int ocre_destroy_context_locked(struct ocre_context *context)
 			LL_DELETE(contexts, node);
 
 			ocre_platform_unlock_directory(node->lock);
-			free(node->working_directory);
 			free(node);
 
 			return 0;
@@ -269,15 +241,11 @@ struct ocre_context *ocre_create_context(const char *workdir)
 		LOG_INF("Using default working directory: %s", workdir);
 	}
 
-	rc = pthread_mutex_lock(&contexts_mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock mutex: rc=%d", rc);
-		return NULL;
-	}
+	lock_contexts();
 
 	LL_FOREACH(contexts, elt)
 	{
-		if (is_same_directory(elt->working_directory, workdir)) {
+		if (is_same_directory(ocre_context_get_working_directory(elt->context), workdir)) {
 			LOG_INF("Context already exists for working directory: %s", workdir);
 			goto error;
 		}
@@ -292,15 +260,9 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	memset(add, 0, sizeof(struct context_node));
 	add->lock = -1;
 
-	add->working_directory = strdup(workdir);
-	if (!add->working_directory) {
-		LOG_ERR("Failed to allocate memory for working directory: errno=%d", errno);
-		goto error;
-	}
-
 	/* Initialize working directory */
 
-	rc = ocre_populate_context_workdir(add->working_directory);
+	rc = ocre_populate_context_workdir(workdir);
 	if (rc) {
 		LOG_ERR("Failed to populate Ocre working directory: rc=%d", rc);
 		goto error;
@@ -308,22 +270,22 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	/* Another process could be running containers from this directory: do not touch them */
 
-	add->lock = ocre_platform_lock_directory(add->working_directory, false);
+	add->lock = ocre_platform_lock_directory(workdir, false);
 	if (add->lock < 0) {
 		if (errno == EBUSY) {
-			LOG_ERR("Working directory '%s' is in use by another process", add->working_directory);
+			LOG_ERR("Working directory '%s' is in use by another process", workdir);
 		} else {
-			LOG_ERR("Failed to lock working directory '%s': errno=%d", add->working_directory, errno);
+			LOG_ERR("Failed to lock working directory '%s': errno=%d", workdir, errno);
 		}
 
 		goto error;
 	}
 
 #if CONFIG_OCRE_FILESYSTEM
-	ocre_delete_container_workdirs(add->working_directory);
+	ocre_delete_container_workdirs(workdir);
 #endif
 
-	context = ocre_context_create(add->working_directory, NULL, 0, true);
+	context = ocre_context_create(workdir, NULL, 0, true);
 	if (!context) {
 		LOG_ERR("Failed to create Ocre context");
 		goto error;
@@ -338,50 +300,33 @@ struct ocre_context *ocre_create_context(const char *workdir)
 error:
 	if (add) {
 		ocre_platform_unlock_directory(add->lock);
-		free(add->working_directory);
 	}
 
 	free(add);
 
 finish:
-	rc = pthread_mutex_unlock(&contexts_mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
-	}
+	unlock_contexts();
 
 	return context;
 };
 
 int ocre_destroy_context(struct ocre_context *context)
 {
-	int rc = -1;
-
 	if (!context) {
 		LOG_ERR("Invalid context");
 		return -1;
 	}
 
-	rc = pthread_mutex_lock(&contexts_mutex);
-	if (rc) {
-		LOG_ERR("Failed to lock mutex: rc=%d", rc);
-		return -1;
-	}
+	lock_contexts();
 
-	int ret = 0;
-
-	rc = ocre_destroy_context_locked(context);
+	int rc = ocre_destroy_context_locked(context);
 	if (rc) {
 		LOG_ERR("Failed to destroy context: rc=%d", rc);
-		ret = -1;
 	}
 
-	rc = pthread_mutex_unlock(&contexts_mutex);
-	if (rc) {
-		LOG_ERR("Failed to unlock mutex: rc=%d", rc);
-		return -1;
-	}
+	unlock_contexts();
 
-	return ret;
+	return rc ? -1 : 0;
 };
 
 int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])

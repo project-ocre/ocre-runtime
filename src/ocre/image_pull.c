@@ -16,6 +16,8 @@
 #include <ocre/platform/log.h>
 
 #include "image_pull.h"
+#include "ocre.h"
+#include "util/directory.h"
 
 LOG_MODULE_REGISTER(image_pull, CONFIG_OCRE_LOG_LEVEL);
 
@@ -28,15 +30,11 @@ int ocre_image_pull(const char *workdir, const char *url, const char *name, int 
 		return -1;
 	}
 
-	size_t size = strlen(workdir) + strlen("/images/") + strlen(name) + 1;
-
-	char *path = malloc(size);
+	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR "/%s", workdir, name);
 	if (!path) {
 		LOG_ERR("Failed to allocate memory for image path");
 		return -1;
 	}
-
-	snprintf(path, size, "%s/images/%s", workdir, name);
 
 	int ret = 1;
 

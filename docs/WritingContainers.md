@@ -15,7 +15,7 @@ An image is a single WebAssembly file. There are no layers and no metadata: ever
 
 The file must be a WebAssembly module for WASI preview 1 (`wasm32-wasi` or `wasm32-wasip1`). WASI preview 2 and the component model are not supported. Any language that can produce such a module can be used. The samples and the tests of Ocre use C.
 
-The name of the image is the name of the file in the `images` directory. It can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.`.
+The name of the image is the name of the file in the `images` directory. It can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.` or `-`.
 
 ## Build an image
 

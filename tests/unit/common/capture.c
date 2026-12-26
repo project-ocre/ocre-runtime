@@ -7,11 +7,11 @@
 
 #define _GNU_SOURCE
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include <unistd.h>
-
-#include <unity.h>
 
 #include "capture.h"
 
@@ -23,6 +23,17 @@ char captured_stderr[CAPTURE_SIZE];
 static char *const outputs[] = {captured_stdout, captured_stderr};
 static int files[2];
 static int saved[2];
+static bool capturing;
+
+/* The sanitizers write their reports to the standard error and end the program. They must not be lost. */
+void __sanitizer_set_report_fd(void *fd) __attribute__((weak));
+
+static void set_report_fd(int fd)
+{
+	if (__sanitizer_set_report_fd) {
+		__sanitizer_set_report_fd((void *)(intptr_t)fd);
+	}
+}
 
 /* Do not assert anything while the output is redirected, because nobody would see it */
 
@@ -35,11 +46,22 @@ void capture_start(void)
 		saved[i] = dup(STDOUT_FILENO + i);
 		dup2(files[i], STDOUT_FILENO + i);
 	}
+
+	set_report_fd(saved[1]);
+	capturing = true;
 }
 
 void capture_stop(void)
 {
+	/* A test that failed in between calls this from its tearDown() */
+
+	if (!capturing) {
+		return;
+	}
+
 	fflush(NULL);
+	capturing = false;
+	set_report_fd(STDERR_FILENO);
 
 	for (int i = 0; i < 2; i++) {
 		dup2(saved[i], STDOUT_FILENO + i);
@@ -47,7 +69,6 @@ void capture_stop(void)
 
 		ssize_t len = pread(files[i], outputs[i], CAPTURE_SIZE - 1, 0);
 		close(files[i]);
-		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, len);
-		outputs[i][len] = '\0';
+		outputs[i][len > 0 ? len : 0] = '\0';
 	}
 }

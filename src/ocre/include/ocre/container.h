@@ -48,7 +48,9 @@
 /** True if the container was terminated */
 #define OCRE_WIFSIGNALED(status)      (OCRE_WTERMSIG(status) != 0)
 
-/** The reason why the container was terminated. One of the OCRE_SIGNAL_* values. */
+/** The reason why the container was terminated: one of the OCRE_SIGNAL_* values. With the daemon and daemonless
+ * programs, it can also be another signal of the system that ended the process of the container, for example 11.
+ */
 #define OCRE_WTERMSIG(status)	      ((status) & 0x7f)
 
 /** Terminated because of an error, such as an invalid memory access. Same value as SIGABRT. */
@@ -177,9 +179,10 @@ const char *ocre_container_get_image(const struct ocre_container *container);
  *
  * Pauses a container in the context. The container must be in the RUNNING state, otherwise it will fail.
  *
- * With the daemon and daemonless, the system suspends the process of the container. Otherwise, the runtime engine does
- * it. The built-in one cannot stop an AOT image while it calculates, but only at the end of its next call to the system
- * that can wait. This function does not wait for it, so the state is already PAUSED.
+ * With the daemon and daemonless programs on Linux, the system suspends the process of the container. Otherwise, also
+ * in ocred on NuttX, the runtime engine does it. The built-in one cannot stop an AOT image while it calculates, but
+ * only at the end of its next call to the system that can wait. This function does not wait for it, so the state is
+ * already PAUSED.
  *
  * @param container A pointer to the container to pause
  *
@@ -313,8 +316,8 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
  * @memberof ocre_container
  *
  * Use this if ocre_container_start() is not always called from the same terminal. For example, on Zephyr there can be
- * several shells. This is only for the next time that the container starts. While the container runs, it fails, because
- * the output belongs to who started it.
+ * several shells, and on NuttX ocred runs the commands of several terminals. This is only for the next time that the
+ * container starts. While the container runs, it fails, because the output belongs to who started it.
  *
  * It only changes something where the output of the containers is logged: check ocre_container_logs(). Otherwise, the
  * containers always write to the output of this program.
@@ -358,7 +361,7 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd);
  *
  * Detached containers run on background.
  *
- * @param container A pointer to the container to terminate
+ * @param container A pointer to the container
  *
  * @return true if container is detached, false otherwise
  */

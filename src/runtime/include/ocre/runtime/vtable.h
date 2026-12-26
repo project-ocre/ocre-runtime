@@ -110,7 +110,8 @@ struct ocre_runtime_vtable {
 	 *
 	 * This function is called inside a thread when the container is started. It should execute
 	 * the container's main function, block and eventually return the exit status. After this, it can
-	 * be called again for the same instance, in a new thread.
+	 * be called again for the same instance: in a new thread, or in the same one if the container
+	 * starts again because of its restart policy.
 	 *
 	 * The exit status must be made with OCRE_W_EXITCODE() of ocre/container.h, for example
 	 * OCRE_W_EXITCODE(exit_code, 0) if the container ended by itself, or

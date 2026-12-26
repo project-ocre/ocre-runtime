@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "capture.h"
 #include "ocre_fixture.h"
 
 struct ocre_context *context;
@@ -27,8 +28,13 @@ void ocre_fixture_set_up(void)
 void ocre_fixture_tear_down(void)
 {
 	fail_alloc_stop();
+	capture_stop();
 
 	ocre_deinitialize();
+
+	/* After a test that failed or was ignored, Unity stops here at the first assertion. So clean up before. */
+
+	tmp_dir_remove();
 
 	for (int i = 0; i < fake.count; i++) {
 		TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake.containers[i].destroyed, fake.containers[i].id);
@@ -36,8 +42,6 @@ void ocre_fixture_tear_down(void)
 
 	TEST_ASSERT_EQUAL_INT(fake.init_count, fake.deinit_count);
 	TEST_ASSERT_NULL_MESSAGE(fake.misuse, fake.misuse);
-
-	tmp_dir_remove();
 }
 
 struct ocre_container *create_container(const char *id)

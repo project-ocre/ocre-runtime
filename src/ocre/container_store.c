@@ -19,6 +19,7 @@
 
 #include "container_store.h"
 #include "ocre.h"
+#include "util/directory.h"
 
 #ifndef O_CLOEXEC
 /* There are no other processes, for example on Zephyr */
@@ -29,14 +30,7 @@
 
 static char *get_path(const char *dir, const char *name, const char *file)
 {
-	const size_t size = strlen(dir) + strlen(name) + strlen(file) + 3;
-
-	char *path = malloc(size);
-	if (path) {
-		snprintf(path, size, "%s/%s%s%s", dir, name, *file ? "/" : "", file);
-	}
-
-	return path;
+	return ocre_util_path("%s/%s%s%s", dir, name, *file ? "/" : "", file);
 }
 
 /* Returns when it is on the disk */
@@ -64,7 +58,8 @@ static int write_file(const char *path, const void *data, size_t len)
 	return ret;
 }
 
-/* On Linux, a new or a removed file is only on the disk after this. It is not an error if the system does not need it.
+/* On Linux, a new or a removed file is only on the disk after this. NuttX also takes this path. It is not an error if
+ * the system does not need it, or cannot do it.
  */
 static void sync_directory(const char *dir)
 {

@@ -98,6 +98,20 @@ static struct ocre_container *create_with_policy(const char *id, const char *pol
 	return container;
 }
 
+/* The fake of the newest container with this ID. After the context was opened again, there is more than one. */
+static struct fake_container *get_fake(const char *id)
+{
+	for (int i = fake.count - 1; i >= 0; i--) {
+		if (!strcmp(fake.containers[i].id, id)) {
+			return &fake.containers[i];
+		}
+	}
+
+	TEST_FAIL_MESSAGE(id);
+
+	return NULL;
+}
+
 static struct ocre_container *get(struct ocre_context *from, const char *id)
 {
 	struct ocre_container *container = ocre_context_get_container_by_id(from, id);
@@ -146,10 +160,7 @@ static void test_settings(void)
 		TEST_ASSERT_FALSE(ocre_container_is_detached(container));
 		TEST_ASSERT_EQUAL_STRING("other.wasm", ocre_container_get_image(container));
 
-		const struct fake_container *f = &fake.containers[fake.count - 1];
-		if (strcmp(f->id, "c")) {
-			f--;
-		}
+		const struct fake_container *f = get_fake("c");
 
 		TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, f->runtime);
 		TEST_ASSERT_EQUAL_STRING(tmp_path("images/other.wasm"), f->image_path);
@@ -427,9 +438,7 @@ static void test_stop_containers(void)
 	timeout_ms = 100;
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, timeout_ms));
 	ASSERT_STATUS(STOPPED, get(context, "running"));
-	for (int i = fake.count - 1; strcmp(fake.containers[i].id, "running"); i--) {
-		f = &fake.containers[i - 1];
-	}
+	f = get_fake("running");
 	TEST_ASSERT_EQUAL_INT(1, f->stopped);
 	TEST_ASSERT_GREATER_THAN_INT(0, f->killed);
 
@@ -568,6 +577,7 @@ static void test_unusable(void)
 	reopen();
 	fake.create_fails = false;
 	assert_unusable("c", "image.wasm");
+	TEST_ASSERT_TRUE(ocre_container_is_detached(get(context, "c")));
 
 	/* Nothing to start is not an error */
 
@@ -593,6 +603,7 @@ static void test_unusable(void)
 		tmp_write("containers/bad/config", invalid[i].config, invalid[i].size);
 		reopen();
 		assert_unusable("bad", invalid[i].image);
+		TEST_ASSERT_EQUAL(i == 1, ocre_container_is_detached(get(context, "bad")));
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "bad")));
