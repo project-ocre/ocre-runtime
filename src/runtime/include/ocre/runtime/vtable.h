@@ -64,6 +64,7 @@ struct ocre_runtime_vtable {
 	 * can be anything managed internally by the runtime engine. It cannot be NULL, as it will indicate
 	 * error. This value is passed as a parameter to the other functions in this interface.
 	 *
+	 * @param container_id Name of the container. Never NULL. It is only valid until this function returns.
 	 * @param img_path Path to the image file. It is relative if the working directory of the context is relative,
 	 * as the default one on Linux is.
 	 * @param context_workdir Working directory of the context that the instance belongs to. Never NULL, but it can
@@ -128,9 +129,10 @@ struct ocre_runtime_vtable {
 	/**
 	 * @brief Stop a runtime instance
 	 *
-	 * This function is called when a runtime instance is requested to stop. This is guaranteed
-	 * to be called only when the container is running or paused. If it is paused, unpause is
-	 * called after this function.
+	 * This function is called when a runtime instance is requested to stop. It is called after the semaphore of
+	 * thread_execute() was posted, while Ocre sees the container as running or paused. The container can also
+	 * have just ended: thread_execute() has returned, but Ocre does not know it yet. Then do nothing, and return
+	 * an error. If it is paused, unpause is called after this function.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure
@@ -140,9 +142,11 @@ struct ocre_runtime_vtable {
 	/**
 	 * @brief Kill a runtime instance
 	 *
-	 * This function is called when a runtime instance is requested to be killed. This is
-	 * guaranteed to be called only when the container is running or paused. This should terminate
-	 * the container immediately. If it is paused, unpause is called after this function.
+	 * This function is called when a runtime instance is requested to be killed. It is called after the semaphore
+	 * of thread_execute() was posted, while Ocre sees the container as running or paused. The container can also
+	 * have just ended: thread_execute() has returned, but Ocre does not know it yet. Then do nothing, and return
+	 * an error. This should terminate the container immediately. If it is paused, unpause is called after this
+	 * function.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure
@@ -152,8 +156,9 @@ struct ocre_runtime_vtable {
 	/**
 	 * @brief Pause a runtime instance
 	 *
-	 * This function is called when a runtime instance is requested to be paused. This is
-	 * guaranteed to be called only when the container is running.
+	 * This function is called when a runtime instance is requested to be paused. It is called after the semaphore
+	 * of thread_execute() was posted, while Ocre sees the container as running. The container can also have just
+	 * ended: thread_execute() has returned, but Ocre does not know it yet. Then do nothing, and return an error.
 	 *
 	 * @param runtime_context Pointer to the runtime context
 	 * @return 0 on success, non-zero on failure

@@ -314,7 +314,8 @@ config OCRE_VFS_BIND
 	default y
 	depends on OCRE_FILESYSTEM
 	---help---
-		A file or a directory of NuttX, which can be read-only.
+		A file, a directory or a character device of NuttX, which can be
+		read-only.
 
 config OCRE_VFS_GPIO
 	bool "Driver 'gpio'"

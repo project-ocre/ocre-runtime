@@ -187,7 +187,7 @@ static void *fake_create(const char *container_id, const char *img_path, const c
 		misuse("create() was called without init()");
 	}
 
-	return create(&wamr_vtable, container_id, img_path, context_workdir, capabilities, argv, envp, devices,
+	return create(&ocre_wamr_vtable, container_id, img_path, context_workdir, capabilities, argv, envp, devices,
 		      shared_heap, shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
 }
 
@@ -311,7 +311,7 @@ static int fake_unpause(void *runtime_context)
 
 /* This replaces the one of WAMR, which is always registered by ocre_initialize() */
 
-const struct ocre_runtime_vtable wamr_vtable = {
+const struct ocre_runtime_vtable ocre_wamr_vtable = {
 	.runtime_name = "wamr/wasip1",
 	.init = fake_init,
 	.deinit = fake_deinit,

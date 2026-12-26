@@ -363,7 +363,7 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 	}
 
 	memset(wamr, 0, sizeof(struct runtime_node));
-	wamr->runtime = &wamr_vtable;
+	wamr->runtime = &ocre_wamr_vtable;
 
 	LL_APPEND(runtimes, wamr);
 

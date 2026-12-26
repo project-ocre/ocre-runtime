@@ -29,11 +29,6 @@
 
 struct ocre_vfs_member;
 
-/* What is sent to a member: the topic in the first line, if it reads all of them, and the message */
-
-#define OCRE_VFS_MESSAGES_LINE_MAX  (OCRE_VFS_BUS_NAME_MAX + 1)
-#define OCRE_VFS_MESSAGES_TOTAL_MAX (OCRE_VFS_MESSAGES_LINE_MAX + CONFIG_OCRE_VFS_MESSAGES_SIZE)
-
 /* Adds a member, for open(). It is a reader if the file is open for reading. Otherwise it only shows that somebody has
  * the topic open.
  *

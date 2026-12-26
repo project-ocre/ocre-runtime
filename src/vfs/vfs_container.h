@@ -183,13 +183,15 @@ int ocre_vfs_poll(struct ocre_vfs_file *file, int64_t *timeout);
 /** Get a number that changes each time that something changes in a file */
 uint32_t ocre_vfs_generation(struct ocre_vfs *vfs);
 
-/** Wait until the generation is not this one anymore, or for the time limit */
+/** Wait until the generation is not this one anymore, or for the time limit. It also returns 0 after one second, so
+ * call it in a loop. */
 int ocre_vfs_wait(struct ocre_vfs *vfs, uint32_t generation, int64_t timeout, void *caller);
 
 /** Set the waker for ocre_vfs_wait_begin() */
 void ocre_vfs_set_waker(struct ocre_vfs *vfs, const struct ocre_vfs_waker *waker);
 
-/** Begin to wait with the waker. Returns 1 if something has already changed: then do not call ocre_vfs_wait_end(). */
+/** Begin to wait with the waker. Returns 0 if the caller waits now: it calls ocre_vfs_wait_end() later. Returns 1 if
+ * something has already changed, or -EINTR if the container has to end: then do not call ocre_vfs_wait_end(). */
 int ocre_vfs_wait_begin(struct ocre_vfs *vfs, uint32_t generation);
 
 /** End to wait with the waker */
