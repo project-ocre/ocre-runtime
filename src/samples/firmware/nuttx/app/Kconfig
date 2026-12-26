@@ -42,6 +42,23 @@ config OCRE_FIRMWARE_RAM_FLASH_SIZE
 		that has none. It needs RAMMTD. The content is lost when the system
 		restarts.
 
+config OCRE_FIRMWARE_FLASH_FILE
+	string "File with the content of a simulated flash"
+	default "flash.bin"
+	depends on SIM_HOSTFS && FILEMTD
+	---help---
+		For the simulator. The device is a flash, and its content is in this
+		file of the computer. The path is relative to the current directory.
+		If the file does not exist, it is created. So the content is still
+		there when the simulator starts again.
+
+config OCRE_FIRMWARE_FLASH_FILE_SIZE
+	int "Size of a new file with a simulated flash"
+	default 16777216
+	depends on SIM_HOSTFS && FILEMTD
+	---help---
+		In bytes
+
 config OCRE_FIRMWARE_MOUNT_OPTIONS
 	string "Options of the file system"
 	default ""

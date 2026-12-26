@@ -12,7 +12,7 @@ You do not need a board to try the [firmware](../../samples/firmware.md#nuttx) f
 | Name in NuttX | `sim` | `qemu-armv7a` |
 | What it is | A program for Linux. It is the quickest to build and to debug | An emulated computer with an Arm Cortex-A7 |
 | Memory | The one of your computer | 128 MB |
-| Images and volumes | A flash of 16 MB in RAM, with littlefs. **Everything is lost at the end** | The same |
+| Images and volumes | A flash of 16 MB with littlefs, in the file `flash.bin` | A flash of 64 MB with littlefs. **Without a [file](#keep-the-flash), everything is lost at the end** |
 | Network | The one of your computer | An own one, inside of QEMU. There, your computer is `10.0.2.2` |
 
 ## Build
@@ -47,6 +47,24 @@ nsh> ocre run hello-world.wasm
 ```
 
 To end the simulator, type `poweroff`. To end QEMU, type Ctrl-A, and then X.
+
+## Keep the flash
+
+The simulator creates the file `flash.bin` in the current directory, and uses it again the next time. So the images and the volumes are still there, as on a real board. To begin again with an empty flash, delete the file.
+
+The images of the build are only written if there is none with the same name yet. So also delete the file if you have changed one of them. The build option `CONFIG_OCRE_FIRMWARE_FLASH_FILE` is the name of the file, and `CONFIG_OCRE_FIRMWARE_FLASH_FILE_SIZE` its size.
+
+For QEMU, create a file once. It must have exactly 64 MB:
+
+```sh
+dd if=/dev/zero bs=1M count=64 | tr '\000' '\377' > flash.bin
+```
+
+Then add this option to the command above:
+
+```sh
+-drive if=pflash,unit=1,format=raw,file=flash.bin
+```
 
 ## Network
 
