@@ -6,8 +6,9 @@
 ifneq ($(CONFIG_SYSTEM_OCRE),)
 CONFIGURED_APPS += $(APPDIR)/system/ocre
 
-# The programs that use the library include <ocre/ocre.h>
+# The programs that use the library include <ocre/ocre.h>, and <ocre/vfs.h> if they have their own drivers of virtual
+# files
 
-CFLAGS += $(foreach dir,common ocre runtime,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
-CXXFLAGS += $(foreach dir,common ocre runtime,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
+CFLAGS += $(foreach dir,common ocre runtime vfs,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
+CXXFLAGS += $(foreach dir,common ocre runtime vfs,${INCDIR_PREFIX}$(APPDIR)/system/ocre/ocre/src/$(dir)/include)
 endif

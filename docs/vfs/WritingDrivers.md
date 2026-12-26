@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Writing a driver
 
-A driver serves [virtual files](README.md) with functions of your application. This page shows how to write one, step by step. It works in the same way on Linux and on Zephyr.
+A driver serves [virtual files](README.md) with functions of your application. This page shows how to write one, step by step. It works in the same way on Linux, Zephyr and NuttX.
 
 The application needs the [Ocre Library](Library.md). To add a driver to the programs and the firmware of Ocre instead, check [how virtual files work](Internals.md#add-a-driver-to-ocre).
 
@@ -353,7 +353,7 @@ add_executable(app main.c temperature.c)
 target_link_libraries(app PRIVATE OcreCore OcreVfs)
 ```
 
-On Zephyr, do the same with the target of [your application](../CustomZephyrApplication.md), and set `CONFIG_OCRE_VFS=y`.
+On Zephyr, do the same with the target of [your application](../CustomZephyrApplication.md), and set `CONFIG_OCRE_VFS=y`. On NuttX, every program that [uses the library](../GetStartedNuttx.md#add-it-to-your-own-system) can include `<ocre/vfs.h>`, and the virtual files are already enabled.
 
 With `room.wasm` in the images, the application prints:
 
