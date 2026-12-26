@@ -57,7 +57,7 @@ ocre_add_unit_test(container
 ocre_add_unit_test(container_restart
     SOURCES container_restart.c
     LIBRARIES OcreTestLibrary
-    WRAP clock_gettime pthread_cond_timedwait
+    WRAP clock_gettime pthread_cond_timedwait pthread_create pthread_join
 )
 
 # Containers that survive a reset. These two files replace the ones of the library.

@@ -416,12 +416,14 @@ static bool cancel_restart_locked(struct ocre_container *container)
 		return false;
 	}
 
-	container->stopped = true;
-	notify_all(container);
+	/* Its thread is about to end. Before we know it, somebody else could already start it, and it could end and
+	 * wait again. So look at each time: a container that still waits has a thread.
+	 */
 
-	/* Its thread is about to end. Somebody else could already start it after that. */
+	while (container->restarting) {
+		container->stopped = true;
+		notify_all(container);
 
-	while (container->restarting && container->stopped) {
 		if (pthread_cond_wait(&container->cond_stop, &container->mutex)) {
 			break;
 		}
