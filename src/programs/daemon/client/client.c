@@ -635,6 +635,11 @@ static int replace_closed_fds(int fds[OCRE_IPC_STDIO_COUNT], int *null_fd)
 
 int ocre_container_start(struct ocre_container *container)
 {
+	return ocre_container_start_and_wait(container, NULL);
+}
+
+int ocre_container_start_and_wait(struct ocre_container *container, int *status)
+{
 	int ret = -1;
 	int null_fd = -1;
 	int fds[OCRE_IPC_STDIO_COUNT];
@@ -642,6 +647,10 @@ int ocre_container_start(struct ocre_container *container)
 
 	if (!container) {
 		return -1;
+	}
+
+	if (status) {
+		*status = 0;
 	}
 
 	struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START, .id = container->id};
@@ -653,7 +662,13 @@ int ocre_container_start(struct ocre_container *container)
 
 	if (!replace_closed_fds(fds, &null_fd) &&
 	    !call_with_fds(container->context, &request, fds, OCRE_IPC_STDIO_COUNT, &response)) {
-		ret = response.result;
+		/* A container that is not detached has ended, and this is its exit status */
+
+		ret = response.result < 0 ? -1 : 0;
+
+		if (!ret && status) {
+			*status = response.result;
+		}
 
 		if (ret && response.string) {
 			print_messages(response.string);

@@ -12,22 +12,13 @@ target_sources(OcreShell
     print.c
     shell.c
     image.c
-    image/ls.c
-    image/pull.c
-    image/rm.c
     volume.c
     container.c
     container/attach.c
     container/create.c
-    container/kill.c
     container/logs.c
-    container/pause.c
     container/ps.c
-    container/rm.c
-    container/start.c
     container/stop.c
-    container/unpause.c
-    container/wait.c
 )
 
 target_include_directories(OcreShell

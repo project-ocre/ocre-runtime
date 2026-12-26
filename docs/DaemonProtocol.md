@@ -63,7 +63,7 @@ All the parameters of the command are mandatory, and there cannot be any other.
 | 4       | Get container count   | ignored  |             | `result` is the number of containers           |
 | 5       | Get containers        | ignored  | max: int    | `strings` are the IDs, at most `max`, and `result` is how many |
 | 6       | Get working directory | ignored  |             | `string` is the absolute path                  |
-| 7       | Start container       | required | see below   | `result` is 0 on success                       |
+| 7       | Start container       | required | see below   | `result` is negative on failure. Otherwise see below |
 | 8       | Get status            | required |             | `result` is a value of `ocre_container_status_t` |
 | 9       | Get image             | required |             | `string` is the name of the image              |
 | 10      | Is detached           | required |             | `result` is 1 if detached, or 0                |
@@ -118,8 +118,8 @@ What the daemon does with each file descriptor:
 
 When the response is sent depends on the container:
 
-- If it is detached, when it has started.
-- If it is not detached, when it has exited. If the client disconnects before this, the container is killed. To get the exit status, send a wait command after the response.
+- If it is detached, when it has started. `result` is 0.
+- If it is not detached, when it has exited. `result` is its exit status, which is never negative. If the client disconnects before this, the container is killed.
 
 ### Wait for container
 

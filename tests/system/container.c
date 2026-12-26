@@ -592,6 +592,37 @@ void test_ocre_container_trap(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+void test_ocre_container_start_and_wait(void)
+{
+	int status = -1;
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(NULL, &status));
+
+	/* It has already ended */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, NULL));
+
+	/* It is already removed, so nobody else can tell the exit code */
+
+	const struct ocre_container_args args = {.auto_remove = true};
+	struct ocre_container *removed =
+		ocre_context_create_container(context, "return1.wasm", "removed", false, &args);
+	TEST_ASSERT_NOT_NULL(removed);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(removed, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "removed"));
+
+	/* A detached container still runs */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status));
+}
+
 /* On Zephyr, this depends on the memory reserved for the cache of the files */
 void test_open_files_at_the_same_time(void)
 {
@@ -964,6 +995,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_closed_connection);
 #endif
 	RUN_TEST(test_ocre_container_trap);
+	RUN_TEST(test_ocre_container_start_and_wait);
 	RUN_TEST(test_open_files_at_the_same_time);
 	RUN_TEST(test_ocre_container_files_in_mount);
 	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);

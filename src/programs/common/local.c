@@ -810,8 +810,8 @@ int ocre_local_call(struct local *local, const struct ocre_ipc_request *request,
 		ocre_store_close(&entry);
 
 		if (!ret) {
-			if (response->result && (request->command == OCRE_IPC_CONTAINER_START ||
-						 request->command == OCRE_IPC_REMOVE_CONTAINER)) {
+			if (response->result < 0 && (request->command == OCRE_IPC_CONTAINER_START ||
+						     request->command == OCRE_IPC_REMOVE_CONTAINER)) {
 				fprintf(stderr, "Container '%s' is running\n", request->id);
 			}
 

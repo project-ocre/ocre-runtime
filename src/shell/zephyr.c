@@ -6,7 +6,7 @@
  */
 
 #include <errno.h>
-#include <getopt.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <zephyr/kernel.h>
@@ -17,7 +17,25 @@
 
 static bool write_to_shell(void *arg, const void *data, size_t len)
 {
-	shell_fprintf(arg, SHELL_NORMAL, "%.*s", (int)len, (const char *)data);
+	const char *text = data;
+
+	/* The format ends a string at a zero byte, so each of them is written by itself */
+
+	while (len) {
+		const char *zero = memchr(text, '\0', len);
+		const size_t part = zero ? (size_t)(zero - text) : len;
+
+		if (part) {
+			shell_fprintf(arg, SHELL_NORMAL, "%.*s", (int)part, text);
+		}
+
+		if (zero) {
+			shell_fprintf(arg, SHELL_NORMAL, "%c", '\0');
+		}
+
+		text += part + (zero ? 1 : 0);
+		len -= part + (zero ? 1 : 0);
+	}
 
 	return true;
 }
@@ -45,7 +63,7 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 	int fd = ocre_platform_open_stream(&functions);
 	if (fd < 0) {
 		shell_error(sh, "Failed to open the output: errno=%d", errno);
-		return -1;
+		return 1;
 	}
 
 	const struct ocre_shell_io io = {
@@ -56,10 +74,6 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		.err = fd,
 		.mode = "firmware",
 	};
-
-	/* The shell only does this for the commands that run in its own thread */
-
-	optind = 1;
 
 	int rc = ocre_shell(ctx, &io, argc, argv);
 

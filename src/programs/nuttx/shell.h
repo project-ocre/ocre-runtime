@@ -27,22 +27,24 @@ int ocred_getopt_long(int argc, char *const argv[], const char *options, const s
 struct getopt_s *ocred_getopt_variables(void);
 
 #undef optarg
+#undef opterr
 #undef optind
 #undef optopt
 
 #define getopt	    ocred_getopt
 #define getopt_long ocred_getopt_long
 #define optarg	    (ocred_getopt_variables()->go_optarg)
+#define opterr	    (ocred_getopt_variables()->go_opterr)
 #define optind	    (ocred_getopt_variables()->go_optind)
 #define optopt	    (ocred_getopt_variables()->go_optopt)
 
 /* These take as long as the container runs, and need the terminal of the user */
 
-int ocred_container_start(struct ocre_container *container);
+int ocred_container_start_and_wait(struct ocre_container *container, int *status);
 int ocred_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			   const char *detach_keys);
 
-#define ocre_container_start  ocred_container_start
-#define ocre_container_attach ocred_container_attach
+#define ocre_container_start_and_wait ocred_container_start_and_wait
+#define ocre_container_attach	      ocred_container_attach
 
 #endif /* OCRE_NUTTX_SHELL_H */

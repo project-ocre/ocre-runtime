@@ -36,6 +36,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, or a server on any port, as a file. The driver [`net`](docs/vfs/drivers/net.md) explains it. The functions for sockets still work.
 - **[AOT images](docs/WritingContainers.md#aot-images)**, which are compiled to native code.
 - `ocre wait` tells how a container ended: exit code, error, or killed.
+- **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the programs, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/cli/commands.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
 - The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed.
 - `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
 - [Custom runtime engines](docs/CustomRuntime.md), with a sample.

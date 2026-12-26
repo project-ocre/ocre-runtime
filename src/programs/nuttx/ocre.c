@@ -180,5 +180,7 @@ int main(int argc, char *argv[])
 
 	close(s);
 
-	return ret ? EXIT_FAILURE : EXIT_SUCCESS;
+	/* The same numbers as on the other systems. Without a result, the command has failed. */
+
+	return ret < 0 ? EXIT_FAILURE : ret;
 }

@@ -120,19 +120,34 @@ static void terminate(int signum)
 	errno = saved_errno;
 }
 
-/* The command of the calling thread */
-static struct command *get_command(void)
+/* The command of the calling thread, or NULL if it has none. The mutex must be locked. */
+static struct command *find_command(void)
 {
 	const pthread_t self = pthread_self();
-	struct command *command = commands;
 
-	pthread_mutex_lock(&mutex);
-
-	while (!command->used || !pthread_equal(command->thread, self)) {
-		command++;
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		if (commands[i].used && pthread_equal(commands[i].thread, self)) {
+			return &commands[i];
+		}
 	}
 
+	return NULL;
+}
+
+/* The command of the calling thread. Only the threads of the commands call the shell. */
+static struct command *get_command(void)
+{
+	pthread_mutex_lock(&mutex);
+
+	struct command *command = find_command();
+
 	pthread_mutex_unlock(&mutex);
+
+	if (!command) {
+		/* Better than to use the memory after the commands */
+
+		abort();
+	}
 
 	return command;
 }
@@ -169,6 +184,14 @@ int ocred_getopt_long(int argc, char *const argv[], const char *options, const s
 	struct command *command = get_command();
 	struct getopt_s *shared = &task_get_info()->ta_getopt;
 
+	/* The shell asks to stop at the first argument that is not an option, as the standard says. This is always so
+	 * here, and '+' would be one more option.
+	 */
+
+	if (*options == '+') {
+		options++;
+	}
+
 	pthread_mutex_lock(&mutex);
 
 	*shared = command->options;
@@ -188,12 +211,12 @@ int ocred_getopt(int argc, char *const argv[], const char *options)
 	return ocred_getopt_long(argc, argv, options, NULL, NULL);
 }
 
-int ocred_container_start(struct ocre_container *container)
+int ocred_container_start_and_wait(struct ocre_container *container, int *status)
 {
 	struct command *command = get_command();
 
 	if (ocre_container_is_detached(container)) {
-		return ocre_container_start(container);
+		return ocre_container_start_and_wait(container, status);
 	}
 
 	/* The shell holds the container until the command ends */
@@ -207,7 +230,7 @@ int ocred_container_start(struct ocre_container *container)
 	command->foreground = container;
 	pthread_mutex_unlock(&mutex);
 
-	const int rc = ocre_container_start(container);
+	const int rc = ocre_container_start_and_wait(container, status);
 
 	pthread_mutex_lock(&mutex);
 

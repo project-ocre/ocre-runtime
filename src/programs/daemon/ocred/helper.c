@@ -190,7 +190,7 @@ static int call_with_messages(struct local *local, const struct ocre_ipc_request
 	if (messages >= 0) {
 		char *string = release_messages(messages, old_stderr);
 
-		if ((rc || response->error || response->result) && string && string[0] && !response->string) {
+		if ((rc || response->error || response->result < 0) && string && string[0] && !response->string) {
 			response->string = string;
 		} else {
 			free(string);

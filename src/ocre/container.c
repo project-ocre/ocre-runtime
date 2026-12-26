@@ -1342,7 +1342,7 @@ static int wait_locked(struct ocre_container *container, int *status)
 }
 
 /* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
-static int start_container(struct ocre_container *container, bool *not_started)
+static int start_container(struct ocre_container *container, bool *not_started, int *exit_status)
 {
 	int ret = -1;
 
@@ -1404,7 +1404,7 @@ static int start_container(struct ocre_container *container, bool *not_started)
 		if (!container->detached) {
 			/* This will block until the container thread exits */
 
-			ret = wait_locked(container, NULL);
+			ret = wait_locked(container, exit_status);
 			if (ret) {
 				LOG_ERR("Failed to wait for container '%s'", container->id);
 			}
@@ -1419,7 +1419,16 @@ finish:
 
 int ocre_container_start(struct ocre_container *container)
 {
+	return ocre_container_start_and_wait(container, NULL);
+}
+
+int ocre_container_start_and_wait(struct ocre_container *container, int *status)
+{
 	bool not_started = false;
+
+	if (status) {
+		*status = 0;
+	}
 
 	if (!container) {
 		LOG_ERR("Invalid arguments");
@@ -1432,7 +1441,7 @@ int ocre_container_start(struct ocre_container *container)
 
 	struct ocre_context *context = container->auto_remove;
 
-	int rc = start_container(container, &not_started);
+	int rc = start_container(container, &not_started, status);
 
 	/* If it runs, it removes itself when it ends. Nobody else does it for one that could not be started. After it
 	 * was removed, do not use the context: it can be gone too.

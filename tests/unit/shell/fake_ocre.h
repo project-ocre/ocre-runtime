@@ -21,11 +21,12 @@ struct ocre_container {
 	const char *id; /**< NULL if there is no such container */
 	const char *image;
 	ocre_container_status_t status;
-	bool removed; /**< Somebody has removed it after it was listed. As with the daemon, the pointer is still valid.
-		       */
-	bool gone;    /**< The same, but the pointer is not valid anymore */
-	int exit_code;
-	int held; /**< How many times it was not released yet */
+	bool detached;
+	bool removed;  /**< Somebody has removed it after it was listed. As with the daemon, the pointer is still valid.
+			*/
+	bool gone;     /**< The same, but the pointer is not valid anymore */
+	int exit_code; /**< The exit status, as ocre_container_wait() gives it */
+	int held;      /**< How many times it was not released yet */
 };
 
 /** What the shell sees through the public functions of the Ocre Library */

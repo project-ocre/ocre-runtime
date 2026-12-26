@@ -224,10 +224,10 @@ static void test_result(void)
 
 static void test_errors(void)
 {
-	assert_contains("Usage: ocre", run("ocre", -1));
-	assert_contains("Invalid command: 'ocre nothing'", run("ocre nothing", -1));
-	assert_contains("Failed to get container 'nothing'", run("ocre kill nothing", -1));
-	assert_contains("Missing URL schema", run("ocre pull nothing/image.wasm", -1));
+	assert_contains("Usage: ocre", run("ocre", 1));
+	assert_contains("Invalid command: 'ocre nothing'", run("ocre nothing", 1));
+	assert_contains("Failed to get container 'nothing'", run("ocre kill nothing", 1));
+	assert_contains("Missing URL schema", run("ocre pull nothing/image.wasm", 1));
 }
 
 /* Longer than the buffers in the way */
@@ -240,7 +240,7 @@ static void test_long_message(void)
 	name[sizeof(name) - 1] = '\0';
 	snprintf(command, sizeof(command), "ocre kill %s", name);
 
-	assert_contains(name, run(command, -1));
+	assert_contains(name, run(command, 1));
 }
 
 /* The options have to work in each command, not only in the first one */
@@ -402,8 +402,8 @@ static void test_foreground(void)
 static void test_no_keyboard(void)
 {
 	assert_contains("id", run("ocre run -d -i -n id cat.wasm", 0));
-	assert_contains("not possible to attach", run("ocre attach id", -1));
-	assert_contains("not possible to follow", run("ocre logs -f id", -1));
+	assert_contains("not possible to attach", run("ocre attach id", 1));
+	assert_contains("not possible to follow", run("ocre logs -f id", 1));
 	assert_contains("id", run("ocre kill id", 0));
 	assert_contains("137", run("ocre wait id", 0));
 	assert_contains("id", run("ocre rm id", 0));
