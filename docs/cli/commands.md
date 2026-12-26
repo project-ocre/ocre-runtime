@@ -325,6 +325,7 @@ http and https URLs are supported. With https, the certificate of the server and
 
 - A redirection to another URL is followed, at most 10 times. If the URL has https, it never goes to http.
 - An image is refused if the server uses https and does not tell the length of the image, which is rare. Otherwise somebody in the network could cut the image. On Linux, this is only a problem with HTTP/1.
+- The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds.
 
 On Linux:
 

@@ -12,6 +12,8 @@
 
 #define MIN(a, b)			   ((a) < (b) ? (a) : (b))
 
+#define ARRAY_SIZE(array)		   (sizeof(array) / sizeof((array)[0]))
+
 #define CONTAINER_OF(pointer, type, field) ((type *)((char *)(pointer) - offsetof(type, field)))
 
 /* 1 if it is defined as 1, and otherwise 0. As in Zephyr. */

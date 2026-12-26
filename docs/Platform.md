@@ -60,7 +60,7 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 
 | Header | Functions | What they are for |
 |--------|-----------|-------------------|
-| `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On a system with a single process, such as Zephyr, they do nothing |
+| `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On Zephyr, which has a single program and no locks for files, they keep a list in memory |
 | `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
 | `path.h` | `ocre_platform_absolute_path()` | The absolute path of a file or directory. On a system without a current directory, it only copies the path |
 | `access.h` | `ocre_platform_may_read_directory()` | Tells if the user of this process can read the source of a mount. On a system without users, it is always true |
@@ -110,7 +110,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Container loading | `mmap(2)`, in `file_mmap.c` | `open(2)`, `malloc(3)` and `read(2)`, in `file_alloc_read.c` | The same as on Zephyr |
 | User memory | `malloc(3)`, `realloc(3)` and `free(3)` | `aligned_alloc(3)`, `realloc(3)` and `free(3)`, or the [shared multi heap](#zephyr) | `malloc(3)`, `realloc(3)` and `free(3)` |
 | Random numbers | `getrandom(2)` | `sys_rand_get()` | `getrandom(2)`. Check [below](#nuttx) |
-| Lock of the working directory | `flock(2)`, on the file `.lock` in it | None | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` |
+| Lock of the working directory | `flock(2)`, on the file `.lock` in it | A list in memory | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` |
 | Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](ZephyrConfiguration.md#stacks) | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator |
 | Threads that the containers create | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](ZephyrConfiguration.md#threads) | Allocated by the system |
 | Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
@@ -140,7 +140,7 @@ For the options of an application, check [Configuration for Zephyr](ZephyrConfig
 
 **Container loading.** Zephyr does not support `mmap(2)`, and file streams were broken in Zephyr 4.3.0. This was not checked again in newer versions.
 
-**User memory.** If `CONFIG_SHARED_MULTI_HEAP` is enabled, the functions are `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL`, and `shared_multi_heap_free()`. In this case, `ocre_platform_realloc()` is not implemented: it always returns `NULL`. Check the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation of Zephyr, or [Adding a Zephyr board](AddZephyrBoard.md).
+**User memory.** If `CONFIG_SHARED_MULTI_HEAP` is enabled, the functions are `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL`, and `shared_multi_heap_free()`. In this case, `ocre_platform_realloc()` is `shared_multi_heap_realloc()`. Check the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation of Zephyr, or [Adding a Zephyr board](AddZephyrBoard.md).
 
 **Threads that the containers create.** The runtime engine does not allocate them on Zephyr. `container_threads.c` gives it the memory for them when Zephyr starts, and waits until they have ended before the runtime engine is destroyed.
 
@@ -148,7 +148,7 @@ For the options of an application, check [Configuration for Zephyr](ZephyrConfig
 
 **Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](ZephyrConfiguration.md#downloads-with-https), with Mbed TLS.
 
-**Working directory.** It is not locked: there is only one process, and `ocre_create_context()` already refuses to use a directory twice.
+**Working directory.** Zephyr has no locks for files. There is only one program, so `lock.c` keeps a list of the directories that are in use. It compares them without `.`, `..` and repeated `/`: Zephyr has no links and no current directory, so this finds a directory under any of its names. Only on FAT, a name with other capital letters is not found.
 
 ### NuttX
 

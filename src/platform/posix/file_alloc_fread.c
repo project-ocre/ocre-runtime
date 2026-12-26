@@ -5,7 +5,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <string.h>
 #include <stdint.h>
 #include <errno.h>
 #include <stdio.h>
@@ -14,6 +13,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
+#include <ocre/platform/file.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/memory.h>
 
@@ -21,61 +21,66 @@ LOG_MODULE_REGISTER(file_alloc_fread, CONFIG_OCRE_LOG_LEVEL);
 
 void *ocre_platform_load_file(const char *path, size_t *size)
 {
+	int save_errno;
+	void *buffer = NULL;
+	struct stat finfo;
+
 	if (!path) {
 		LOG_ERR("Invalid arguments");
-		goto error;
+		errno = EINVAL;
+		return NULL;
+	}
+
+	/* Opening a FIFO would block until somebody writes to it */
+
+	if (!stat(path, &finfo) && !S_ISREG(finfo.st_mode)) {
+		LOG_ERR("'%s' is not a regular file", path);
+		errno = EINVAL;
+		return NULL;
 	}
 
 	FILE *fp = fopen(path, "rb");
 	if (!fp) {
-		LOG_ERR("Failed to open file '%s' errno=%d", path, errno);
+		save_errno = errno;
+		LOG_ERR("Failed to open file '%s': errno=%d", path, save_errno);
+		errno = save_errno;
+		return NULL;
+	}
+
+	if (fstat(fileno(fp), &finfo) < 0) {
+		save_errno = errno;
+		LOG_ERR("Failed to get file info: errno=%d", save_errno);
 		goto error;
 	}
 
-	int fd = fileno(fp);
-	if (fd < 0) {
-		LOG_ERR("Failed to get file descriptor errno=%d", errno);
-		goto close_file;
-	}
-
-	struct stat finfo;
-
-	int rc;
-	rc = fstat(fd, &finfo);
-	if (rc < 0) {
-		LOG_ERR("Failed to get file info: rc=%d errno=%d", rc, errno);
-		goto close_file;
-	}
-
-	size_t file_size = (size_t)finfo.st_size;
-
-	LOG_INF("File size to load: %zu", file_size);
+	const size_t file_size = finfo.st_size;
 
 	if (!file_size) {
 		LOG_ERR("File is empty");
-		goto close_file;
+		save_errno = EINVAL;
+		goto error;
 	}
 
-	void *buffer = ocre_platform_malloc(file_size);
+	buffer = ocre_platform_malloc(file_size);
 	if (!buffer) {
-		LOG_ERR("Failed to allocate memory for file buffer size=%zu errno=%d", file_size, errno);
-		goto close_file;
+		LOG_ERR("Failed to allocate memory for file buffer size=%zu", file_size);
+		save_errno = ENOMEM;
+		goto error;
 	}
 
-	memset(buffer, 0, file_size);
+	/* fread() reads until it has everything, or until the end */
 
-	/* Read from file into buffer */
+	errno = 0;
 
-	size_t bytes_read = fread(buffer, 1, file_size, fp);
-
-	if (bytes_read != file_size) {
-		LOG_ERR("Failed to read file bytes_read=%zu errno=%d", bytes_read, errno);
-		goto free_buffer;
+	const size_t done = fread(buffer, 1, file_size, fp);
+	if (done != file_size) {
+		save_errno = errno ? errno : EIO;
+		LOG_ERR("Failed to read file: %zu of %zu bytes errno=%d", done, file_size, save_errno);
+		goto error;
 	}
 
-	rc = fclose(fp);
-	if (rc) {
-		LOG_ERR("Failed to close file rc=%d errno=%d", rc, errno);
+	if (fclose(fp)) {
+		LOG_ERR("Failed to close file: errno=%d", errno);
 	}
 
 	*size = file_size;
@@ -84,16 +89,14 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 
 	return buffer;
 
-free_buffer:
-	ocre_platform_free(buffer);
-
-close_file:
-	rc = fclose(fp);
-	if (rc) {
-		LOG_ERR("Failed to close file: rc=%d errno=%d", rc, errno);
+error:
+	if (buffer) {
+		ocre_platform_free(buffer);
 	}
 
-error:
+	fclose(fp);
+	errno = save_errno;
+
 	return NULL;
 }
 

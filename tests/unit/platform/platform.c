@@ -11,6 +11,8 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,9 +29,20 @@
 #include "fail_alloc.h"
 #include "files.h"
 
+/* The system gives a part of what a read asks for, as a slow disk or a signal can do */
+static bool short_reads;
+
+ssize_t __real_read(int fd, void *buffer, size_t size);
+
+ssize_t __wrap_read(int fd, void *buffer, size_t size)
+{
+	return __real_read(fd, buffer, short_reads && size > 1000 ? 1000 : size);
+}
+
 void setUp(void)
 {
 	tmp_dir_create();
+	short_reads = false;
 }
 
 void tearDown(void)
@@ -75,6 +88,14 @@ static void test_load_large_file(void)
 	check_load(5 * 1024 * 1024 + 3);
 }
 
+static void test_load_file_in_parts(void)
+{
+	short_reads = true;
+	check_load(999);
+	check_load(1001);
+	check_load(64 * 1024 + 3);
+}
+
 /* The runtime engine changes the image in memory while it loads it */
 static void test_load_file_is_a_private_copy(void)
 {
@@ -106,12 +127,45 @@ static void test_load_file_errors(void)
 	tmp_write("empty", "", 0);
 	tmp_mkdir("directory");
 
+	/* Who calls it prints errno */
+
+	errno = 0;
 	TEST_ASSERT_NULL(ocre_platform_load_file(NULL, &size));
+	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("missing"), &size));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("empty"), &size));
+	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+
+	/* Only a regular file can be an image */
+
+	errno = 0;
 	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("directory"), &size));
+	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+/* Opening it waits until somebody writes to it. This test has it open, so that a loader without the check ends too. */
+static void test_load_fifo(void)
+{
+	size_t size;
+
+	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("fifo"), 0600));
+
+	int fd = open(tmp_path("fifo"), O_RDWR | O_NONBLOCK);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(3, write(fd, "abc", 3));
+
+	errno = 0;
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("fifo"), &size));
+	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+
+	/* And it was not read */
+
+	char data[4];
+	TEST_ASSERT_EQUAL_INT(3, read(fd, data, sizeof(data)));
+	close(fd);
 }
 
 static void test_load_file_without_memory(void)
@@ -194,8 +248,10 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_load_file);
 	RUN_TEST(test_load_large_file);
+	RUN_TEST(test_load_file_in_parts);
 	RUN_TEST(test_load_file_is_a_private_copy);
 	RUN_TEST(test_load_file_errors);
+	RUN_TEST(test_load_fifo);
 	RUN_TEST(test_load_file_without_memory);
 	RUN_TEST(test_unload_nothing);
 	RUN_TEST(test_lstat);

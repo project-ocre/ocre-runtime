@@ -20,9 +20,8 @@ struct fake_tls {
 	uint32_t problems; /**< What is wrong with the certificate of the server, as in Mbed TLS */
 	int error;	   /**< errno of a handshake that fails for another reason */
 
-	int receive_error; /**< errno of recv() */
+	int receive_error; /**< errno of recv(). EAGAIN is its time limit. */
 	int closed_after; /**< The server closes the connection after we waited for data this many times. 0 if never. */
-	int delay;	  /**< How long it takes to receive something, in seconds */
 
 	/* What was requested for the last socket */
 

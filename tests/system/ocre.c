@@ -137,7 +137,6 @@ void test_ocre_create_context_inside_file(void)
 	TEST_ASSERT_NULL(inside_ctx);
 }
 
-#ifndef __ZEPHYR__
 void test_ocre_create_context_locked(void)
 {
 	/* The working directory is locked, so the same directory with another name is refused too */
@@ -156,7 +155,6 @@ void test_ocre_create_context_locked(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
 }
-#endif
 
 /* Returns the value that was in the shared heap of the context, and adds one to it */
 static int use_shared_heap(struct ocre_context *context)
@@ -218,9 +216,7 @@ int main(void)
 	RUN_TEST(test_ocre_destroy_null_context);
 	RUN_TEST(test_ocre_destroy_context_twice);
 	RUN_TEST(test_ocre_create_context_inside_file);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_create_context_locked);
-#endif
 	RUN_TEST(test_ocre_shared_heap_of_each_context);
 	return UNITY_END();
 }

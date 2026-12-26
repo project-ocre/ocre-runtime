@@ -5,4 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifndef OCRE_PLATFORM_LOG_H
+#define OCRE_PLATFORM_LOG_H
+
 #include <zephyr/logging/log.h>
+
+#endif /* OCRE_PLATFORM_LOG_H */

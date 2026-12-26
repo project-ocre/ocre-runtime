@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 
+#include <ocre/platform/file.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/memory.h>
 

@@ -13,7 +13,8 @@
 
 /* The part of the interface of Zephyr that we use */
 
-#define MSEC_PER_SEC 1000
+#define MSEC_PER_SEC   1000
+#define SYS_FOREVER_MS (-1)
 
 enum http_method {
 	HTTP_GET = 1,
@@ -72,6 +73,7 @@ struct http_request {
 	const char *url;
 	const char *protocol;
 	const char *host;
+	const char *port;
 };
 
 int http_client_req(int sock, struct http_request *req, int32_t timeout, void *user_data);

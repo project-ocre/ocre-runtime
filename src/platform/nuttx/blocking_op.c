@@ -16,7 +16,7 @@
  * Use the implementation of the engine, but install the handler each time that it is initialized.
  */
 
-int ocre_platform_engine_blocking_op_init(void);
+static int ocre_platform_engine_blocking_op_init(void);
 
 #define os_blocking_op_init ocre_platform_engine_blocking_op_init
 #include <posix_blocking_op.c>

@@ -9,7 +9,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,18 +25,22 @@
 
 #include <ocre/platform/download.h>
 
-#define CONNECT_TIMEOUT_SECONDS 30L
+/* To connect, and to give up if nothing is received for this long */
+#define TIMEOUT_SECONDS ((long)OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS)
 
-/* Give up if nothing is received for this long */
-#define STALL_TIMEOUT_SECONDS	60L
+/* The signal that cancels the downloads, or 0. Any thread can get the signal, and all that download have to see it. */
+static atomic_int interrupted;
 
-static volatile sig_atomic_t interrupted;
+/* The handlers belong to the process. So the first download of several threads takes them, and the last one gives them
+ * back.
+ */
+static pthread_mutex_t signals_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int downloads;
+static struct sigaction old_int, old_term;
 
 static void handle_signal(int signal)
 {
-	(void)signal;
-
-	interrupted = 1;
+	interrupted = signal;
 }
 
 /* Called by libcurl at least once per second. Anything but zero cancels the download. */
@@ -116,9 +122,9 @@ static int download(const char *url, FILE *file, int messages)
 	curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
 	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
-	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT_SECONDS);
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, TIMEOUT_SECONDS);
 	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, STALL_TIMEOUT_SECONDS);
+	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, TIMEOUT_SECONDS);
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
 	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_fd);
@@ -154,13 +160,14 @@ static int download(const char *url, FILE *file, int messages)
 	}
 
 	/* libcurl only fails if the status is an error. But a redirection without a new URL has no file either, only a
-	 * text that explains it.
+	 * text that explains it. The text for both is the one of the other systems.
 	 */
 
 	long status = 0;
 
-	if (rc == CURLE_OK && !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
-		snprintf(message, sizeof(message), "The server answered with the status %ld", status);
+	if ((rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR) &&
+	    !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
+		snprintf(message, sizeof(message), "the server answered with the status %ld", status);
 		rc = CURLE_HTTP_RETURNED_ERROR;
 	}
 
@@ -182,23 +189,46 @@ static int download(const char *url, FILE *file, int messages)
 	return rc == CURLE_OK ? 0 : -1;
 }
 
-/* If the user presses Ctrl-C, the temporary file must still be removed */
-static int download_interruptible(const char *url, FILE *file, int messages)
+/* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
+static void take_signals(void)
 {
 	const struct sigaction action = {.sa_handler = handle_signal};
-	struct sigaction old_int, old_term;
 
-	interrupted = 0;
+	pthread_mutex_lock(&signals_mutex);
 
-	sigaction(SIGINT, &action, &old_int);
-	sigaction(SIGTERM, &action, &old_term);
+	if (!downloads++) {
+		interrupted = 0;
 
-	int rc = download(url, file, messages);
+		sigaction(SIGINT, &action, &old_int);
+		sigaction(SIGTERM, &action, &old_term);
+	}
 
-	sigaction(SIGINT, &old_int, NULL);
-	sigaction(SIGTERM, &old_term, NULL);
+	pthread_mutex_unlock(&signals_mutex);
+}
 
-	return rc;
+/* The signal was for the process, and not only for the download. So when nothing is left to clean up, the process gets
+ * it again, with the handler that it had.
+ */
+static void give_signals(void)
+{
+	int signal = 0;
+
+	pthread_mutex_lock(&signals_mutex);
+
+	if (!--downloads) {
+		sigaction(SIGINT, &old_int, NULL);
+		sigaction(SIGTERM, &old_term, NULL);
+
+		signal = interrupted;
+	}
+
+	pthread_mutex_unlock(&signals_mutex);
+
+	/* Not only this thread, which can have it blocked */
+
+	if (signal) {
+		kill(getpid(), signal);
+	}
 }
 
 /* Open the temporary file, and lock it for as long as it is open. If the system crashed during the last download of the
@@ -262,13 +292,15 @@ static int download_to_fd(const char *url, int fd, int messages)
 	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
 		dprintf(messages, "Failed to initialize libcurl\n");
 	} else {
-		rc = download_interruptible(url, file, messages);
+		rc = download(url, file, messages);
 		curl_global_cleanup();
 	}
 
-	/* This writes what is still in the buffer, so it can fail too */
+	/* This writes what is still in the buffer, so it can fail too. And the data has to be on the disk before the
+	 * file gets its final name: after a power failure, some file systems have the name, and not the content.
+	 */
 
-	if (fclose(file) && !rc) {
+	if ((fclose(file) || fsync(fd)) && !rc) {
 		dprintf(messages, "Failed to write the temporary file: %s\n", strerror(errno));
 		rc = -1;
 	}
@@ -295,6 +327,8 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	sprintf(temporary, "%.*s.%s", (int)(name - filepath), filepath, name);
 
+	take_signals();
+
 	int fd = open_temporary(temporary, messages);
 	if (fd < 0) {
 		goto finish;
@@ -317,6 +351,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 finish:
 	free(temporary);
+	give_signals();
 
 	return ret;
 }

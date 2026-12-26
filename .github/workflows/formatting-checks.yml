@@ -62,3 +62,6 @@ jobs:
 
       - name: Test the scripts for a release
         run: python3 tests/release/test_release.py
+
+      - name: Test the script for the trusted certificates
+        run: python3 tests/unit/platform/test_ca_certificates.py

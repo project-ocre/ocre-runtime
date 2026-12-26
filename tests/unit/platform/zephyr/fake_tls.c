@@ -9,12 +9,12 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <time.h>
 
 #include <mbedtls/x509_crt.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/net/tls_credentials.h>
 
+#include "fake_http.h"
 #include "fake_tls.h"
 
 #undef socket
@@ -151,6 +151,11 @@ ssize_t fake_recv(int s, void *data, size_t len, int flags)
 int fake_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
 	const bool closed = fake_tls.closed_after && fake_tls.waits >= fake_tls.closed_after;
+	const bool tls = fake_tls.protocol == IPPROTO_TLS_1_2 || fake_tls.protocol == IPPROTO_TLS_1_3;
+
+	if (!tls) {
+		return __wrap_poll(fds, count, timeout);
+	}
 
 	/* In Zephyr, this would use all the processor */
 
@@ -161,15 +166,4 @@ int fake_poll(struct pollfd *fds, nfds_t count, int timeout)
 	fds->revents = closed ? 0 : fds->events;
 
 	return !closed;
-}
-
-int __real_clock_gettime(clockid_t clock, struct timespec *now);
-
-int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
-{
-	int rc = __real_clock_gettime(clock, now);
-
-	now->tv_sec += (time_t)fake_tls.waits * fake_tls.delay;
-
-	return rc;
 }
