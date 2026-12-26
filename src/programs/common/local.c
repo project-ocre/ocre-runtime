@@ -525,13 +525,18 @@ static void list_storage(const struct local *local, const struct ocre_ipc_reques
 	response->result = strings.count / (images ? OCRE_IPC_IMAGE_STRINGS : 1);
 }
 
-/* If the client is gone, end the download in the same way as if the user had interrupted it */
-static void *watch_client(void *arg)
+static void wait_until_gone(int client)
 {
-	struct pollfd pfd = {.fd = (int)(intptr_t)arg};
+	struct pollfd pfd = {.fd = client};
 
 	while (poll(&pfd, 1, -1) <= 0) {
 	}
+}
+
+/* If the client is gone, end the download in the same way as if the user had interrupted it */
+static void *cancel_download(void *arg)
+{
+	wait_until_gone((int)(intptr_t)arg);
 
 	for (;;) {
 		/* The download could be about to start. After it, the signal is ignored. */
@@ -555,7 +560,7 @@ static int pull(const struct local *local, const struct ocre_ipc_request *reques
 
 		prctl(PR_SET_PDEATHSIG, SIGTERM);
 
-		if (pthread_create(&thread, NULL, watch_client, (void *)(intptr_t)client)) {
+		if (pthread_create(&thread, NULL, cancel_download, (void *)(intptr_t)client)) {
 			fprintf(stderr, "Failed to create a thread\n");
 			return -1;
 		}
@@ -567,9 +572,38 @@ static int pull(const struct local *local, const struct ocre_ipc_request *reques
 			       fd_count == OCRE_IPC_STDIO_COUNT ? fds[STDERR_FILENO] : -1);
 }
 
+/* This process is only for this request */
+static void *end_process(void *arg)
+{
+	wait_until_gone((int)(intptr_t)arg);
+	ocre_process_end(0);
+}
+
+/* A terminal is writable if it has space for a part of the data, and then a write can still block. If nobody reads it,
+ * this is for as long as it is open. So another thread has to see that the client is gone.
+ */
+static int start_watching(int client, pthread_t *thread)
+{
+	if (client >= 0 && pthread_create(thread, NULL, end_process, (void *)(intptr_t)client)) {
+		fprintf(stderr, "Failed to create a thread\n");
+		return -1;
+	}
+
+	return 0;
+}
+
+static void stop_watching(int client, pthread_t thread)
+{
+	if (client >= 0) {
+		pthread_cancel(thread);
+		pthread_join(thread, NULL);
+	}
+}
+
 static void print_logs(const struct local *local, const struct ocre_ipc_request *request, const int *fds, int client,
 		       struct ocre_ipc_response *response)
 {
+	pthread_t thread = 0;
 	struct store_entry entry;
 
 	if (ocre_store_open(local->containers_dir, request->id, &entry)) {
@@ -579,11 +613,17 @@ static void print_logs(const struct local *local, const struct ocre_ipc_request 
 
 	ocre_store_close(&entry);
 
+	if (start_watching(client, &thread)) {
+		response->result = -1;
+		return;
+	}
+
 	char *dir = ocre_store_path(local->containers_dir, request->id);
 
-	response->result = dir ? ocre_output_print(dir, request->follow, client, fds[1], fds[2]) : -1;
+	response->result = dir ? ocre_output_print(dir, request->follow, fds[1], fds[2]) : -1;
 
 	free(dir);
+	stop_watching(client, thread);
 }
 
 /* Start the supervisor of a container, and wait until it is ready. This closes the container.
