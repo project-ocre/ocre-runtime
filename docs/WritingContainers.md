@@ -107,7 +107,7 @@ To keep files longer, or to share them, use a mount: a directory of the host wit
 - The destination must be an absolute path, and cannot be `/`.
 - A mount can always be written. For a read-only one, use the driver [`bind`](vfs/drivers/bind.md).
 - Mounts do not need the `filesystem` capability.
-- The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange files. For messages, use the driver [`messages`](vfs/drivers/messages.md), and for a connection between two containers, [`stream`](vfs/drivers/stream.md).
+- The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange files. For messages, use the driver [`messages`](vfs/drivers/messages.md), and for connections between containers, [`stream`](vfs/drivers/stream.md) or [`pipe`](vfs/drivers/pipe.md).
 - If the directory does not exist, the container starts, but exits at once with an error. A volume is created if it does not exist.
 
 A container cannot leave these directories, not even with `..` or a symbolic link.

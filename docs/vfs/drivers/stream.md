@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Driver stream
 
-A connection between two containers. One container is the *server*: it accepts the connections of its *clients*, and can talk to several of them at the same time. For a client, the connection is only a file. Use it for questions and answers, such as a database, and for data that must arrive complete. The containers do not need the network.
+Connections between containers. One container is the *server*: it accepts the connections of its *clients*, and can talk to several of them at the same time. For a client, the connection is only a file. Use it for questions and answers, such as a database, and for data that must arrive complete. The containers do not need the network. If there are only two containers, the driver [`pipe`](pipe.md) is simpler, and it does not matter which one starts first.
 
 It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_STREAM`, which is enabled by default with `CONFIG_OCRE_VFS`.
 

@@ -1,0 +1,191 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Driver pipe
+
+A connection between exactly two containers. Both sides are the same: each one opens its file, and then both can read and write. It does not matter which one starts first. Use it for two containers that work together, such as one that reads a sensor and another one that evaluates the data. The containers do not need the network.
+
+It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_PIPE`, which is enabled by default with `CONFIG_OCRE_VFS`.
+
+**What one side writes is kept until the other side reads it, but only while one of the two has the file open.** So if a program writes something and ends before the other container has opened its file, the data is lost. To avoid this, [wait for the other side](#wait-for-the-other-side) before the program ends.
+
+If one container has to talk to several others, use the driver [`stream`](stream.md). To send values to everybody who is interested, use [`messages`](messages.md).
+
+## Options
+
+```
+-D PATH=pipe,name=NAME[,bus=NAME][,packet][,ro]
+-D PATH=pipe,name=NAME[,bus=NAME][,packet],wo
+```
+
+| Option      | What it does |
+|-------------|--------------|
+| `name=NAME` | The name of the pipe, the same for both sides. It is always needed |
+| `bus=NAME`  | Only containers with the same bus reach each other. Without it, the bus is `default` |
+| `packet`    | Each `write()` is one [packet](#packets). Both sides need it |
+| `ro`        | The container can only read |
+| `wo`        | The container can only write |
+
+A name has up to 64 characters: lowercase letters, digits, `.`, `_` and `-`. It cannot begin with a `.`. These are the rules for the names of containers too.
+
+A [topic](messages.md) or a [server](stream.md) with the same name is something else, also on the same bus.
+
+## Functions
+
+| Function | What it does |
+|----------|--------------|
+| `open()` | Opens one side. It does not wait for the other one. If there are already two, it fails with `EBUSY` |
+| `read()`, `recv()` | Waits for data, also if the other side is not there yet, and returns what there is. Returns 0 at the end, when the other side has closed the file and everything was read |
+| `write()`, `send()` | Puts the data into the buffer. If it is full, waits for the other side. It can write only a part, so [write in a loop](stream.md#write-everything) |
+| `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
+| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffer |
+| `shutdown()` | Ends only one direction. With `SHUT_WR`, the other side reads the rest and then the end, and can still answer. With `SHUT_RD`, what was not read is lost |
+| `close()` | Ends the connection. If the other side is there, it can still read what is in the buffer |
+| `stat()`, `fstat()` | A socket |
+| `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |
+
+- **Only one direction.** If a side opens the file only for reading, or only for writing, the other direction has ended for the other side: a read returns 0, and a write fails with `EPIPE`.
+- **If one side ends or is killed,** the other one reads the rest, and then the end. There is no error for what the other side did not read. If your program has to know this, use [`stream`](stream.md#if-the-other-side-does-not-read-everything).
+- **Starting again.** The next container that opens the pipe after this gets a new one, also if the other side still has the old one open. That side sees the end of the old one. To continue, it has to close the file and open it again.
+- **A container that is paused** keeps its side. The other one waits when the buffer is full.
+- As with `stream`, a successful `write()` only means that the data is in the buffer, not that the other program has read it.
+
+### Wait for the other side
+
+End writing, and then read until the end. The read only returns 0 after the other side was there and has closed its file, or ended writing too:
+
+```c
+shutdown(fd, SHUT_WR);
+
+while (read(fd, buffer, sizeof(buffer)) > 0) {
+}
+```
+
+For this, the pipe must be open for reading and writing.
+
+### Packets
+
+With the option `packet`, one `write()` is one packet, of 1 to 1024 bytes, and each `read()` returns exactly one. A packet is written completely or not at all. If the buffer of `read()` is too small, it fails with `EMSGSIZE`, and the packet is still there. Several buffers of `writev()` are one packet.
+
+## Errors
+
+| Function  | Error        | Reason |
+|-----------|--------------|--------|
+| `open()`  | `EBUSY`      | Two containers already have the pipe open |
+| `open()`  | `EPROTOTYPE` | The other side is there, and only one of the two has the option `packet` |
+| `open()`  | `EACCES`     | For writing with `ro`, or for reading with `wo` |
+| `open()`  | `ENOMEM`     | There is no memory for the buffers |
+| `write()` | `EPIPE`      | The other side was there and has left, or it does not read. There is no signal |
+| `write()` | `EMSGSIZE`   | The packet has more than 1024 bytes |
+| `read()`  | `EMSGSIZE`   | The buffer is too small for the packet. The next read gets the same one |
+| `read()`, `write()` | `EAGAIN` | Only with `O_NONBLOCK` |
+
+## Security
+
+- A container only reaches the pipe in its options. It cannot choose another name or bus.
+- A container does not know who is on the other side. Every container with this name in its options can be the second one, and then the right one gets `EBUSY`. If this matters, give the two containers their own `bus`.
+- With `ro` or `wo`, data can only go in one direction, whatever the program does.
+- A bus belongs to a [working directory](../../StateInformation.md). Containers of two daemons, or of two users with the daemonless program, never reach each other.
+
+## Limits
+
+- On Linux, a pipe is two named pipes in the [working directory](../../StateInformation.md#buses), one for each direction. The data is only in memory: usually up to 64 KB for each direction. Each side uses up to five file descriptors of the host. The file system must support pipes, as most do, but not FAT.
+- On Zephyr and NuttX, a pipe needs two buffers of `CONFIG_OCRE_VFS_STREAM_SIZE` in the heap (1024 bytes for each direction), and about 100 bytes more. The driver `stream` has the same option.
+- If a container waits with a full buffer, and the other side opens the pipe and leaves without reading anything, on Linux the container can notice this only after one second.
+
+## Example
+
+One container has a question, and the other one the answer. This one multiplies the numbers that it gets. Save it as `multiply.c`:
+
+<!-- file: multiply.c -->
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+	FILE *question = fopen("/dev/link", "r+");
+	int a, b;
+
+	if (!question) {
+		perror("/dev/link");
+		return 1;
+	}
+
+	if (fscanf(question, "%d %d", &a, &b) == 2) {
+		dprintf(fileno(question), "%d\n", a * b);
+	}
+
+	fclose(question);
+
+	return 0;
+}
+```
+
+And this one asks. It writes the question, and then it reads until the other side has closed the pipe. Save it as `question.c`:
+
+<!-- file: question.c -->
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+int main(void)
+{
+	int fd = open("/dev/link", O_RDWR);
+	char answer[16];
+	ssize_t size;
+
+	if (fd < 0) {
+		perror("/dev/link");
+		return 1;
+	}
+
+	dprintf(fd, "6 7\n");
+	shutdown(fd, SHUT_WR);
+	printf("6 * 7 = ");
+
+	while ((size = read(fd, answer, sizeof(answer))) > 0) {
+		printf("%.*s", (int)size, answer);
+	}
+
+	return 0;
+}
+```
+
+```sh
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o multiply.wasm multiply.c
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o question.wasm question.c
+```
+
+It does not matter which one starts first:
+
+<!-- run: linux, firmware, nuttx -->
+
+```sh
+ocre run -d -n multiply -D /dev/link=pipe,name=link multiply.wasm
+ocre run --rm -D /dev/link=pipe,name=link question.wasm
+```
+
+```
+6 * 7 = 42
+```
+
+<!-- run: linux, firmware, nuttx -->
+
+```sh
+ocre run -d -n question -D /dev/link=pipe,name=link question.wasm
+ocre run --rm -D /dev/link=pipe,name=link multiply.wasm
+ocre wait question
+ocre logs question
+```
+
+```
+6 * 7 = 42
+```
+
+Remove the containers that ran in the background with `ocre rm multiply` and `ocre rm question`.
