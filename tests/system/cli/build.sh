@@ -24,7 +24,11 @@ shift
 
 # test_cli.py creates the certificates of its servers with these
 python3 "$CLI/test_cli.py" certificates build.certificates
-set -- "-DOCRE_HTTPS_CA_FILES=$PWD/build.certificates/ec/ca.pem;$PWD/build.certificates/rsa/ca.der" "$@"
+CERTIFICATES="$PWD/build.certificates/ec/ca.pem;$PWD/build.certificates/rsa/ca.der"
+
+# Each download reads all the certificates, so this also tests that Mbed TLS accepts the ones of a release
+CERTIFICATES="$CERTIFICATES;$(grep '^/' "$ROOT/src/samples/firmware/certificates.conf" | paste -s -d ';' -)"
+set -- "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES" "$@"
 
 case "$BOARD" in
     native_sim*)

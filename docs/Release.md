@@ -21,6 +21,8 @@ The versions follow [Semantic Versioning](https://semver.org/). Look at the sect
 
 ## 2. Prepare it
 
+Check that no [trusted authority](samples/firmware.md#the-firmware-of-a-release) of the firmware is going to be removed [from the list of Mozilla](https://wiki.mozilla.org/CA/Root_CA_Lifecycles) soon. If there is one, replace it in `src/samples/firmware/certificates.conf`. The firmware on a device keeps the old list until it is updated.
+
 Open a pull request with these changes:
 
 1. In `src/common/version.h`, the new version.

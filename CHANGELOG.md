@@ -20,7 +20,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **[OCI image](docs/OciImage.md)** with the daemon, for Docker and Podman.
 - **[NuttX](docs/GetStartedNuttx.md):** the same `ocre` command and the same library as on the other systems, and a firmware for two boards.
 - **New boards:** the [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) and the [ESP32-S3-DevKitC-1](docs/boards/zephyr/esp32s3_devkitc.md), both with Wi-Fi, and with Zephyr or NuttX. The containers use their external memory.
-- **Firmware ready to flash**, for Zephyr and NuttX.
+- **Firmware ready to flash**, for Zephyr and NuttX. It trusts [some certificate authorities](docs/samples/firmware.md#the-firmware-of-a-release), so `ocre pull` can download from GitHub and other large services.
 - **[Virtual files](docs/vfs/README.md)** (experimental): with `-D PATH=DRIVER`, a container gets a timer, a pin, a connection to one server, a file of the host, the registers of a device, or messages and connections to other containers. It uses them like any other file, without a special library. The drivers and their options can still change.
 - **Restart policies:** `--restart` with `no`, `on-failure[:MAX_RETRIES]`, `always` and `unless-stopped`.
 - **Containers after a restart of the system:** they are still there, also on devices, and the ones with the policies `always` and `unless-stopped` start again. In your own application, enable `CONFIG_OCRE_KEEP_CONTAINERS`.

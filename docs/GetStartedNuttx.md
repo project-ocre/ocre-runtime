@@ -172,7 +172,7 @@ By default, `ocre pull` only supports http. For https, NuttX needs these options
 For our firmware, choose the certificates with `-t`. For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem esp32s3-devkit
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem esp32s3-devkit
 ```
 
 The certificate of the server and its name are always verified. Without any trusted certificate, every download with https fails. They are part of the firmware, so to change them, the firmware has to be updated. If a server redirects to another one, you need the authorities of both.

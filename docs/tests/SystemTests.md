@@ -172,7 +172,7 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build
 
 For `native_sim`, the board is `native_sim/native/64`.
 
-`build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
+`build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. It also adds [the ones of a release](../samples/firmware.md#the-firmware-of-a-release), which are in the Devcontainers and in the package `ca-certificates`, to test that Mbed TLS accepts them. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
 
 ### On NuttX
 

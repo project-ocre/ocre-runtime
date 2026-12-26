@@ -43,7 +43,10 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Build firmware
-        run: src/samples/firmware/nuttx/build.sh ${{ matrix.board }}
+        run: |
+          # shellcheck disable=SC2046 # one option for each file
+          src/samples/firmware/nuttx/build.sh $(sed -n 's|^/|-t /|p' src/samples/firmware/certificates.conf) \
+            ${{ matrix.board }}
 
       - name: Create the SBOM and the licenses of the firmware
         run: |
