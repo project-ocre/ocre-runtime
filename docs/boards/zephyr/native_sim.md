@@ -5,117 +5,85 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Zephyr Board: `native_sim`
 
-The **native_sim** board is a simulated Zephyr target that runs on your host Linux machine. It allows you to develop and test Zephyr applications without needing physical hardware. The native_sim board is particularly useful for rapid iteration, testing, and debugging.
+**native_sim** is the simulator of Zephyr. The firmware is a program that runs on your Linux computer, so you can develop, test and debug without a board. There is nothing to flash, the console is your terminal, the debugging tools of Linux work with it, and the network needs no hardware. CI also runs its tests with it. More information can be found in the [Zephyr documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html).
 
-For detailed information, see the [Zephyr Native Simulator Documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html).
+| Feature | In Ocre |
+|---------|---------|
+| 64-bit variant, `native_sim/native/64` | Supported by the `mini`, `demo` and `firmware` samples. CI uses this one |
+| 32-bit variant, `native_sim` | Supported by the same samples. On a 64-bit computer, it needs [`gcc-multilib`](#build) |
+| Memory | 10 MB for `malloc()` in both variants, with `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=10485760`. This is more than the default of Zephyr |
+| Flash | Simulated, with 32 MB (`flash0`). 16 MB of it are the [storage partition](../../BuildSystemZephyr.md#storage-partition), for the images of the containers |
+| Network | In the `firmware` sample, in [two ways](#network) |
+| LEDs, buttons, sensors and other hardware | None |
 
-## Architecture Support
+## Build
 
-Both **native_sim/native/64** (64-bit) and **native_sim** (32-bit) variants are supported for the following Ocre samples:
+Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository:
 
-- **mini**
-- **demo**
-- **firmware**
-
-**Note:** The 32-bit variant requires `gcc-multilib` to be installed on your host machine (see [Prerequisites](#prerequisites)) if you are running on a 64-bit system.
-
-## Networking
-
-For the **firmware** sample, native_sim board supports two distinct networking modes, configurable at build time:
-
-### 1. TAP Network Interface (Default)
-
-The TAP (TAP Virtual Network Interface) mode creates a virtual Ethernet network interface on your host machine, allowing the simulated board to communicate with the actual network.
-
-**Configuration:**
-
-- Uses `CONFIG_ETH_NATIVE_TAP=y` (enabled by default)
-- No additional configuration file needed
-
-### 2. NSOS (Native Sockets) Mode
-
-The NSOS (Native Sockets) mode uses the host machine's native socket implementation, allowing the simulated board to use the host's network stack directly.
-
-**Characteristics:**
-
-- Uses host native sockets API
-- Based on `CONFIG_NET_SOCKETS` and `CONFIG_NET_SOCKETS_OFFLOAD`
-- Uses separate `overlay-nsos.conf` configuration
-
-**Configuration File:**
-The NSOS mode uses board overlay configuration at:
-
-```
-boards/overlay-nsos.conf
-```
-
-## Build Instructions
-
-### Prerequisites
-
-Start with [Getting Started with Zephyr](../../GetStartedZephyr.md) to get a working build environment.
-
-To build for the 32-bit `native_sim` variant on a 64-bit system, install `gcc-multilib` on your host machine:
-
-```bash
-sudo apt install gcc-multilib
-```
-
-**Note:** this is not required for 32-bit systems.
-
-### Building with TAP Networking (Default)
-
-To build native_sim with TAP networking, from the root of the repository:
-
-```bash
+```sh
 west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/
 ```
 
-Alternatively, the `native_sim` board could be used for supported 32-bit platforms.
+This command does not preload any image. To add some, use `OCRE_SDK_PRELOADED_IMAGES`, as described in the [firmware sample](../../samples/firmware.md#building). The build writes them to `build/flash.bin`, which is the flash of the simulation.
 
-These commands do not preload any image. To add some, use `OCRE_SDK_PRELOADED_IMAGES`, as described in the [firmware sample](../../samples/firmware.md#building). The build writes them to `build/flash.bin`, which is the flash of the simulation.
+For the 32-bit variant, use `native_sim` as the board. On a 64-bit computer, this needs `gcc-multilib`. A 32-bit computer does not need it. The [tools for Ubuntu](../../GetStartedZephyr.md#tools-for-ubuntu) already have it, but the Devcontainer does not. To install it:
 
-### Building with NSOS Networking
-
-To build native_sim with Native Sockets (NSOS):
-
-```bash
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+```sh
+sudo apt install gcc-multilib
 ```
 
-Alternatively, the `native_sim` board could be used for supported 32-bit platforms.
+## Run
 
-## Running the Simulation
+After the build, with any of the two networks, start the simulation from the same directory:
 
-After building, regardless of which network method was used, run the native_sim application with the following command:
-
-```bash
+```sh
 west build -t run
 ```
 
-## Serial Console
+## Console
 
-Unlike physical boards, native_sim outputs to your terminal directly. You will see output similar to:
+There is no serial port: the console is the terminal where you started the simulation. You see something like this:
 
-```
+```text
 *** Booting Zephyr OS build <version> ***
 
 ocre:~$
 ```
 
-To interact with the Ocre shell, type commands directly in the same terminal.
+Type the commands in the same terminal, for example to run a container, if you have preloaded its image:
 
-## Test Network Connectivity
-
-Once running, check network configuration with:
-
+```text
+ocre:~$ ocre run hello-world.wasm
 ```
+
+The commands are in [Ocre CLI](../../cli/commands.md), and [ocre in a firmware](../../cli/firmware.md) has what is different from Linux.
+
+## Network
+
+Only the `firmware` sample has a network. There are two ways, and you choose one when you build it:
+
+| | TAP | NSOS (native sockets) |
+|---|---|---|
+| What it is | A virtual Ethernet interface on your computer. With it, the simulation can communicate with the real network | The simulation uses the sockets of your computer, and so its network, directly |
+| Options | `CONFIG_ETH_NATIVE_TAP=y`. This is the default, so no other file is needed | `CONFIG_NET_SOCKETS` and `CONFIG_NET_SOCKETS_OFFLOAD`, in the file `boards/overlay-nsos.conf` of the sample |
+| Build | With the command [above](#build) | With `-DEXTRA_CONF_FILE=boards/overlay-nsos.conf` |
+| Your computer needs | The interface `zeth`. The [networking documentation of Zephyr](https://docs.zephyrproject.org/latest/connectivity/networking/index.html) explains how to create it | Nothing |
+
+To build it with NSOS, from the root of the repository:
+
+```sh
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+```
+
+When it runs, check the network in its console:
+
+```text
 ocre:~$ net iface
 ```
 
-**Example TAP mode output:**
+With TAP, the output is like this:
 
-```
+```text
 Interface eth0 (0x4ba390) (Ethernet) [1]
 ===================================
 Link addr : 02:00:5E:00:53:31
@@ -125,9 +93,9 @@ Device    : zeth0 (0x4b8b50)
 Status    : oper=UP, admin=UP, carrier=ON
 ```
 
-**Example NSOS mode output:**
+And with NSOS:
 
-```
+```text
 Interface net0 (0x4c1988) (<unknown type>) [1]
 =========================================
 MTU       : 1500
@@ -138,40 +106,14 @@ IPv4 unicast addresses (max 1):
     192.0.2.1/255.255.255.0 overridable preferred infinite
 ```
 
-## Memory Configuration
+With NSOS, a web server on your computer has the address `127.0.0.1`. The [first example](../../vfs/README.md#the-first-example) of the virtual files downloads an image in this way.
 
-Both the `native_sim/native/64` and the `native_sim` variant have more memory than the default of Zephyr:
+## Test
 
-```
-CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=10485760  # 10 MB malloc arena
-```
-
-Flash and storage partitions are sized appropriately for simulation:
-
-```
-flash0:     32 MB (simulated)
-storage:    16 MB (for container images)
-```
-
-## Advantages for Development
-
-- **Fast iteration**: No hardware flashing required
-- **Easy debugging**: Direct terminal access and debugging tools
-- **Network simulation**: Test networking without physical network setup
-- **CI/CD compatible**: Can run in automated testing pipelines
+CI uses `native_sim/native/64` for the [system tests on Zephyr](../../tests/SystemTests.md#zephyr), and for the [end-to-end tests](../../tests/SystemTests.md#on-native_sim-and-in-qemu) of the `firmware` sample. The second link explains how to run them on your computer.
 
 ## Limitations
 
-- **32-bit requires gcc-multilib on 64-bit systems**: Install `gcc-multilib` on your machine before building the 32-bit variant
-- **Hardware peripherals**: No hardware-specific peripherals available (GPIO, sensors, etc.)
-
-## References
-
-- [Zephyr Native Simulator Documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html)
-- [Zephyr Networking Documentation](https://docs.zephyrproject.org/latest/connectivity/networking/index.html)
-- [Firmware Sample Documentation](../../samples/firmware.md)
-
-See the main documentation for:
-
-- [Zephyr Build System](../../BuildSystemZephyr.md)
-- [Get started Zephyr](../../GetStartedZephyr.md)
+- It only runs on Linux.
+- The 32-bit variant needs `gcc-multilib` on a 64-bit computer. Install it before you build this variant.
+- There is no hardware: no LED, no button and no sensors. A container can still use the simulated [pins](../../vfs/drivers/gpio.md#blink) of the port `gpio0`, if the firmware is built with `-DCONFIG_GPIO=y`.

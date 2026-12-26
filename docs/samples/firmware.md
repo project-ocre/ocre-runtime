@@ -73,48 +73,17 @@ You can also replace `b_u585i_iot02a` with another [board](../GetStartedZephyr.m
 
 ## Flashing
 
-This sample will load the container images from the state information directory,
-which in Zephyr is `/lfs/ocre` by default. This directory could have an `images`
-subdirectory preloaded with images. Additional images can be pulled with `ocre pull` command.
+The preloaded images are in the storage partition, in `/lfs/ocre/images`. `west flash` alone only writes the firmware, so there are no images then.
 
-If we just use `west flash` here, it will flash the main app partition, but if the
-images are not in the filesystem, there will be no preloaded images.
-
-As part of the build artifacts, on supported platforms, is `merged.hex` which is
-a hex file providing the application and the storage_partition with the state information data with the preloaded images for the sample.
-
-To flash this hex, use a command like:
+The first time, flash the file with both, as [merged.hex](../BuildSystemZephyr.md#mergedhex) explains:
 
 ```sh
 west flash --hex-file build/zephyr/merged.hex
 ```
 
-For the `esp32s3_devkitc`, the file is `merged.bin`:
+After this, `west flash` is enough. Without preloaded images, flash only the firmware, and download the images with `ocre pull`.
 
-```sh
-west flash --bin-file build/zephyr/merged.bin
-```
-
-Note that the `--hex-file` option might be different depending on your runner,
-and the `merged.hex` file might not have been built for your board because of
-missing configuration.
-Check the [Zephyr build system](../BuildSystemZephyr.md) document for more information.
-
-Depending on the size, it might take a long time to flash it.
-For this reason we recommend doing this the first time, so it will preload the images,
-and for subsequent development and flashing of Ocre, we can then just do:
-
-```sh
-west flash
-```
-
-which should not erase the storage partition.
-
-If you monitor the UART or console from your Zephyr board, you should get the execution output.
-
-If it is not possible to flash the storage_partition with west, as a workaround,
-it is possible to flash only the firmware with `west flash`, and then use `ocre pull` to populate the images
-directory.
+The shell of the firmware is in the console of the board.
 
 ## Using the ocre command
 
