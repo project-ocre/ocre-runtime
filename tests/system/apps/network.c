@@ -37,6 +37,7 @@ IMPORT(fd_close) int32_t fd_close(int32_t fd);
 IMPORT(sock_open) int32_t sock_open(int32_t pool_fd, uint32_t family, uint32_t type, int32_t *fd);
 IMPORT(sock_connect) int32_t sock_connect(int32_t fd, const struct address *address);
 IMPORT(sock_bind) int32_t sock_bind(int32_t fd, const struct address *address);
+IMPORT(sock_set_reuse_addr) int32_t sock_set_reuse_addr(int32_t fd, int32_t reuse);
 IMPORT(sock_listen) int32_t sock_listen(int32_t fd, uint32_t backlog);
 IMPORT(sock_accept) int32_t sock_accept(int32_t fd, uint32_t flags, int32_t *client);
 IMPORT(sock_recv)
@@ -142,6 +143,10 @@ void _start(void)
 
 		return;
 	}
+
+	/* The system can still know the connections of another server with this port, which has already ended */
+
+	check(sock_set_reuse_addr(fd, 1));
 
 	/* All the addresses */
 
