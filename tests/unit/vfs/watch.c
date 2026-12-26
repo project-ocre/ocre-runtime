@@ -26,12 +26,17 @@
 
 #define FILES 8
 
-static int fail_poll;	/* Atomic. The threads of the driver do not work anymore */
-static int fail_many;	/* Atomic. More files than this are too many for the system */
-static int many_failed; /* Atomic. How often this happened */
-static int fail_thread; /* The next thread cannot be created */
+static int fail_poll;	      /* Atomic. The error of the next poll() of the thread of the driver */
+static bool fail_poll_always; /* Atomic. And of all the ones after it */
+static int fail_many;	      /* Atomic. More files than this are too many for the system */
+static int many_failed;	      /* Atomic. How often this happened */
+static int fail_thread;	      /* The next thread cannot be created */
 static int fail_event;
-static int fail_alloc_in_thread; /* Which allocation of the next thread fails */
+static int fail_alloc_in_thread; /* Atomic. Which allocation of the next thread of the driver fails */
+static int failing_threads;	 /* Atomic. How many threads were started like this */
+static int driver_threads;	 /* Atomic. How many threads the driver started */
+static pthread_t test_thread;
+static bool starting_worker; /* Only for the thread of the test */
 
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int __real_eventfd(unsigned int value, int flags);
@@ -44,7 +49,10 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 	const int fail = __atomic_load_n(&fail_poll, __ATOMIC_SEQ_CST);
 
 	if (timeout < 0 && fail) {
-		__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
+		if (!__atomic_load_n(&fail_poll_always, __ATOMIC_SEQ_CST)) {
+			__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
+		}
+
 		errno = fail;
 		return -1;
 	}
@@ -81,16 +89,32 @@ static void *failing_thread(void *arg)
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg)
 {
+	/* The workers of the test are not the thread of the driver */
+
+	if (pthread_equal(pthread_self(), test_thread) && starting_worker) {
+		return __real_pthread_create(thread, attr, function, arg);
+	}
+
 	if (fail_thread) {
 		return EAGAIN;
 	}
 
+	__atomic_add_fetch(&driver_threads, 1, __ATOMIC_SEQ_CST);
+
 	if (__atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST)) {
+		__atomic_add_fetch(&failing_threads, 1, __ATOMIC_SEQ_CST);
 		thread_function = function;
 		function = failing_thread;
 	}
 
 	return __real_pthread_create(thread, attr, function, arg);
+}
+
+static void start_worker(struct worker *worker, int (*function)(void *arg), void *arg)
+{
+	starting_worker = true;
+	worker_start(worker, function, arg);
+	starting_worker = false;
 }
 
 /* A driver with a pipe for each file. It can be read if there is something in it. */
@@ -107,6 +131,7 @@ static int pipe_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
 	TEST_ASSERT_LESS_THAN_INT(FILES, next_pipe);
 	file->data = &pipes[next_pipe++];
+	__atomic_store_n(&((struct pipe_file *)file->data)->timeout, 0, __ATOMIC_SEQ_CST);
 
 	return pipe(((struct pipe_file *)file->data)->fds) ? -errno : 0;
 }
@@ -177,6 +202,29 @@ static void wait_for_threads(int count)
 	TEST_ASSERT_EQUAL_INT(count, count_threads());
 }
 
+/* The last poll() of the driver for this file got this time limit */
+
+static void wait_for_timeout(const struct pipe_file *data, int64_t timeout)
+{
+	for (int i = 0; i < 500 && __atomic_load_n(&data->timeout, __ATOMIC_SEQ_CST) != timeout; i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_TRUE(__atomic_load_n(&data->timeout, __ATOMIC_SEQ_CST) == timeout);
+}
+
+/* The thread of the driver was started since then, and not more than once each second. A slow machine can need longer
+ * than one second for a part of a test. */
+
+static void check_driver_threads(int64_t since)
+{
+	const int threads = __atomic_load_n(&driver_threads, __ATOMIC_SEQ_CST);
+	const int seconds = (int)((ocre_vfs_now() - since) / 1000000000);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(1, threads);
+	TEST_ASSERT_LESS_OR_EQUAL_INT(1 + seconds, threads);
+}
+
 static int threads_before;
 
 void setUp(void)
@@ -190,6 +238,7 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_thread = fail_event = 0;
+	__atomic_store_n(&fail_poll_always, false, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&fail_many, 0, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
@@ -219,7 +268,7 @@ static int check_wakes_up(struct ocre_vfs_file *file)
 {
 	struct worker worker;
 
-	worker_start(&worker, read_one, file);
+	start_worker(&worker, read_one, file);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 
 	const int64_t start = ocre_vfs_now();
@@ -255,7 +304,7 @@ static void test_several_files(void)
 		/* The thread also uses it, as in the runtime engine */
 
 		ocre_vfs_get(files[i]);
-		worker_start(&workers[i], read_one, files[i]);
+		start_worker(&workers[i], read_one, files[i]);
 	}
 
 	for (int i = 0; i < FILES; i++) {
@@ -365,35 +414,92 @@ static void test_no_memory(void)
 	ocre_vfs_close(file);
 }
 
-/* The thread itself fails. It wakes up everybody, and the next one that waits starts another thread. */
+/* The thread itself fails. It wakes up everybody, and who still waits looks by itself from time to time. */
 
 static void test_thread_fails(void)
 {
 	for (int i = 0; i < 4; i++) {
 		struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+		const int alloc = i < 2 ? i + 1 : 0;
+		const bool interrupted = i == 2;
 
-		__atomic_store_n(&fail_alloc_in_thread, i < 2 ? i + 1 : 0, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&failing_threads, 0, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&driver_threads, 0, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&fail_alloc_in_thread, alloc, __ATOMIC_SEQ_CST);
 
 		/* The first one is not a failure */
 
-		__atomic_store_n(&fail_poll, i == 2 ? EINTR : i == 3 ? ENOMEM : 0, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&fail_poll, interrupted ? EINTR : i == 3 ? ENOMEM : 0, __ATOMIC_SEQ_CST);
 
 		struct worker worker;
-
-		worker_start(&worker, read_one, file);
-		usleep(50000);
-		__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
-		send_byte(file);
-
-		/* The one that did not notice it would need one second */
-
 		const int64_t start = ocre_vfs_now();
 
+		start_worker(&worker, read_one, file);
+
+		/* After a failure, the thread is gone, and the file is looked at from time to time. An interrupted
+		 * thread is still there, with the worker. */
+
+		if (interrupted) {
+			for (int n = 0; n < 500 && __atomic_load_n(&fail_poll, __ATOMIC_SEQ_CST); n++) {
+				usleep(10000);
+			}
+		} else {
+			wait_for_timeout(&pipes[next_pipe - 1], 20000000);
+		}
+
+		wait_for_threads(threads_before + (interrupted ? 2 : 1));
+		TEST_ASSERT_EQUAL_INT(0, __atomic_load_n(&fail_poll, __ATOMIC_SEQ_CST));
+		TEST_ASSERT_TRUE(!alloc == !__atomic_load_n(&failing_threads, __ATOMIC_SEQ_CST));
+
+		/* A thread that fails again and again without a pause would use the whole processor */
+
+		check_driver_threads(start);
+
+		if (interrupted) {
+			wait_for_timeout(&pipes[next_pipe - 1], OCRE_VFS_FOREVER);
+		}
+
+		__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
+
+		/* If nobody looked at the file, this would not end */
+
+		send_byte(file);
 		TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
-		TEST_ASSERT_LESS_THAN_INT(1500, (int)((ocre_vfs_now() - start) / 1000000));
 		ocre_vfs_close(file);
 		wait_for_threads(threads_before);
 	}
+}
+
+/* While the thread cannot work, it is not started for each file that waits */
+
+static void test_thread_keeps_failing(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	struct worker worker;
+
+	__atomic_store_n(&driver_threads, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&fail_poll_always, true, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&fail_poll, ENOMEM, __ATOMIC_SEQ_CST);
+
+	const int64_t start = ocre_vfs_now();
+
+	start_worker(&worker, read_one, file);
+	usleep(300000);
+	check_driver_threads(start);
+	wait_for_timeout(&pipes[0], 20000000);
+
+	/* It is tried again after one second */
+
+	for (int i = 0; i < 500 && __atomic_load_n(&driver_threads, __ATOMIC_SEQ_CST) < 2; i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(2, __atomic_load_n(&driver_threads, __ATOMIC_SEQ_CST));
+	check_driver_threads(start);
+
+	send_byte(file);
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	ocre_vfs_close(file);
 }
 
 /* The system cannot wait for so many files. Then some of them look from time to time. */
@@ -410,7 +516,7 @@ static void test_too_many_files(void)
 
 	for (int i = 0; i < 3; i++) {
 		files[i] = mounted_file(OCRE_VFS_READ, false);
-		worker_start(&workers[i], read_one, files[i]);
+		start_worker(&workers[i], read_one, files[i]);
 	}
 
 	usleep(500000);
@@ -452,7 +558,7 @@ static void test_stress(void)
 
 	for (int i = 0; i < 4; i++) {
 		files[i] = mounted_file(OCRE_VFS_READ, false);
-		worker_start(&workers[i], open_and_close, files[i]);
+		start_worker(&workers[i], open_and_close, files[i]);
 	}
 
 	for (int i = 0; i < 4; i++) {
@@ -474,6 +580,8 @@ int main(void)
 	long id;
 	char path[64];
 
+	test_thread = pthread_self();
+
 	/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads, so
 	 * they also have to wait until the system has removed this one, which can be a moment after pthread_join().
 	 */
@@ -488,8 +596,13 @@ int main(void)
 		usleep(1000);
 	}
 
+	/* Not with an assertion, which needs a test that it can end */
+
+	if (ocre_vfs_register_driver(&pipe_driver)) {
+		return 1;
+	}
+
 	UNITY_BEGIN();
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&pipe_driver));
 	RUN_TEST(test_wakes_up);
 	RUN_TEST(test_several_files);
 	RUN_TEST(test_replace);
@@ -497,6 +610,7 @@ int main(void)
 	RUN_TEST(test_no_event);
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_thread_fails);
+	RUN_TEST(test_thread_keeps_failing);
 	RUN_TEST(test_too_many_files);
 	RUN_TEST(test_stress);
 

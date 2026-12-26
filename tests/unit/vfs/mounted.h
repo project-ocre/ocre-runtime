@@ -25,6 +25,13 @@ extern struct ocre_vfs *mounted_vfs;
 /** @brief Mount "/f=DEVICE", and start. Returns false if it is refused. */
 bool mounted_create(const char *device);
 
+/**
+ * @brief Mount "/f=DEVICE" again and again, and each time another allocation of memory fails
+ *
+ * It must be refused each time, until no allocation fails anymore. Then it is mounted.
+ */
+void mounted_create_no_memory(const char *device);
+
 /** @brief Unmount it, if there is something. For tearDown(). */
 void mounted_destroy(void);
 

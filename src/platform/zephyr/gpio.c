@@ -32,7 +32,16 @@ struct ocre_platform_gpio {
 	atomic_t changes;
 	void (*changed)(void *arg);
 	void *arg;
+	gpio_flags_t interrupt;
+	struct ocre_platform_gpio *next;
 };
+
+/* The pins with edge, the newest first. Each one has its callback, but the interrupt belongs to the pin of the board:
+ * two of them can be the same pin. Then the newest decides which edges both see.
+ */
+
+static struct ocre_platform_gpio *edge_pins;
+static K_MUTEX_DEFINE(edge_pins_lock);
 
 static void pin_changed(const struct device *port, struct gpio_callback *callback, gpio_port_pins_t pins)
 {
@@ -112,7 +121,11 @@ static int find_pin_by_name(const char *name, struct ocre_platform_gpio *gpio, g
 static int find_pin(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio *gpio,
 		    gpio_flags_t *flags)
 {
-	static const gpio_flags_t pulls[] = {0, GPIO_PULL_UP, GPIO_PULL_DOWN};
+	static const gpio_flags_t pulls[] = {
+		[OCRE_PLATFORM_GPIO_PULL_NONE] = 0,
+		[OCRE_PLATFORM_GPIO_PULL_UP] = GPIO_PULL_UP,
+		[OCRE_PLATFORM_GPIO_PULL_DOWN] = GPIO_PULL_DOWN,
+	};
 
 	gpio->port = device_get_by_dt_nodelabel(options->port);
 	if (!is_port(gpio->port)) {
@@ -134,11 +147,17 @@ static int find_pin(const struct ocre_platform_gpio_options *options, struct ocr
 
 static int start_interrupt(struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
 {
-	static const gpio_flags_t edges[] = {0, GPIO_INT_EDGE_TO_ACTIVE, GPIO_INT_EDGE_TO_INACTIVE, GPIO_INT_EDGE_BOTH};
+	static const gpio_flags_t edges[] = {
+		[OCRE_PLATFORM_GPIO_EDGE_NONE] = 0,
+		[OCRE_PLATFORM_GPIO_EDGE_RISING] = GPIO_INT_EDGE_TO_ACTIVE,
+		[OCRE_PLATFORM_GPIO_EDGE_FALLING] = GPIO_INT_EDGE_TO_INACTIVE,
+		[OCRE_PLATFORM_GPIO_EDGE_BOTH] = GPIO_INT_EDGE_BOTH,
+	};
 
 	gpio->edge = true;
 	gpio->changed = options->changed;
 	gpio->arg = options->arg;
+	gpio->interrupt = edges[options->edge];
 	k_work_init(&gpio->work, call_changed);
 	gpio_init_callback(&gpio->callback, pin_changed, BIT(gpio->pin));
 
@@ -147,12 +166,46 @@ static int start_interrupt(struct ocre_platform_gpio *gpio, const struct ocre_pl
 		return rc;
 	}
 
-	rc = gpio_pin_interrupt_configure(gpio->port, gpio->pin, edges[options->edge]);
+	k_mutex_lock(&edge_pins_lock, K_FOREVER);
+
+	rc = gpio_pin_interrupt_configure(gpio->port, gpio->pin, gpio->interrupt);
+	if (!rc) {
+		gpio->next = edge_pins;
+		edge_pins = gpio;
+	}
+
+	k_mutex_unlock(&edge_pins_lock);
+
 	if (rc) {
 		gpio_remove_callback(gpio->port, &gpio->callback);
 	}
 
 	return rc;
+}
+
+/* Another container can still wait for the same pin. Then the interrupt stays, with the edges of the newest one. */
+static void stop_interrupt(struct ocre_platform_gpio *gpio)
+{
+	gpio_flags_t interrupt = GPIO_INT_DISABLE;
+
+	k_mutex_lock(&edge_pins_lock, K_FOREVER);
+
+	struct ocre_platform_gpio **position = &edge_pins;
+	while (*position != gpio) {
+		position = &(*position)->next;
+	}
+	*position = gpio->next;
+
+	for (const struct ocre_platform_gpio *other = edge_pins; other; other = other->next) {
+		if (other->port == gpio->port && other->pin == gpio->pin) {
+			interrupt = other->interrupt;
+			break;
+		}
+	}
+
+	gpio_pin_interrupt_configure(gpio->port, gpio->pin, interrupt);
+
+	k_mutex_unlock(&edge_pins_lock);
 }
 
 int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
@@ -191,7 +244,7 @@ void ocre_platform_gpio_close(struct ocre_platform_gpio *pin)
 	if (pin->edge) {
 		struct k_work_sync sync;
 
-		gpio_pin_interrupt_configure(pin->port, pin->pin, GPIO_INT_DISABLE);
+		stop_interrupt(pin);
 		gpio_remove_callback(pin->port, &pin->callback);
 		k_work_cancel_sync(&pin->work, &sync);
 	}

@@ -50,6 +50,21 @@
 
 static pid_t other_process; /* Of the test that runs now */
 
+#ifndef PIPE_IN_MEMORY
+static bool slow_join; /* Atomic. The second side needs more time for its last step, the mark that it is there */
+
+int __real_fchmod(int fd, mode_t mode);
+
+int __wrap_fchmod(int fd, mode_t mode)
+{
+	if (__atomic_load_n(&slow_join, __ATOMIC_SEQ_CST)) {
+		usleep(2000);
+	}
+
+	return __real_fchmod(fd, mode);
+}
+#endif
+
 void setUp(void)
 {
 	tmp_dir_create();
@@ -58,6 +73,9 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
+#ifndef PIPE_IN_MEMORY
+	__atomic_store_n(&slow_join, false, __ATOMIC_SEQ_CST);
+#endif
 
 	if (other_process > 0) {
 		kill(other_process, SIGKILL);
@@ -224,8 +242,8 @@ static void test_open(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_path_stat(vfs, mount, "", &st));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_SOCKET_STREAM, st.type);
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, try_open(vfs, "/a/x", RW, false, &file));
-	TEST_ASSERT_EQUAL_INT(-EACCES, try_open(vfs, "/ro", RW, false, &file));
-	TEST_ASSERT_EQUAL_INT(-EACCES, try_open(vfs, "/ro", W, false, &file));
+	TEST_ASSERT_EQUAL_INT(-EROFS, try_open(vfs, "/ro", RW, false, &file));
+	TEST_ASSERT_EQUAL_INT(-EROFS, try_open(vfs, "/ro", W, false, &file));
 	TEST_ASSERT_EQUAL_INT(-EACCES, try_open(vfs, "/wo", R, false, &file));
 
 	for (int i = 0; i < 3; i++) {
@@ -824,6 +842,44 @@ static int write_one(void *file)
 	return (int)ocre_vfs_write(file, "x", 1, 0, false, NULL);
 }
 
+/* The first side waits for data, and the second one only reads. The first side has to see the end each time, also
+ * when it looks at the pipe while the second side is still on its way in. If not, it waits for one second.
+ */
+
+static void test_second_side_only_reads(void)
+{
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs *other = create_files(tmp_dir);
+	int slow = 0;
+
+#ifndef PIPE_IN_MEMORY
+	__atomic_store_n(&slow_join, true, __ATOMIC_SEQ_CST);
+#endif
+
+	for (int i = 0; i < 20; i++) {
+		struct ocre_vfs_file *first = open_file(vfs, "/a");
+		struct ocre_vfs_file *second;
+		struct worker reader;
+
+		worker_start(&reader, read_one, first);
+		TEST_ASSERT_TRUE(worker_wait_blocked(&reader));
+
+		const int64_t start = ocre_vfs_now();
+
+		TEST_ASSERT_EQUAL_INT(0, try_open(other, "/ro", R, false, &second));
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&reader));
+		slow += ocre_vfs_now() - start > INT64_C(900000000);
+		ocre_vfs_close(first);
+		ocre_vfs_close(second);
+	}
+
+	/* A machine that is busy can be this slow, but not each time */
+
+	TEST_ASSERT_LESS_THAN_INT(10, slow);
+	ocre_vfs_destroy(vfs);
+	ocre_vfs_destroy(other);
+}
+
 /* If who waits is not woken up, it only looks again after one second */
 
 static void test_wake_up(void)
@@ -1323,6 +1379,7 @@ int main(void)
 	RUN_TEST(test_nothing_is_lost);
 	RUN_TEST(test_same_moment);
 	RUN_TEST(test_wake_up);
+	RUN_TEST(test_second_side_only_reads);
 	RUN_TEST(test_no_memory);
 #ifndef PIPE_IN_MEMORY
 	RUN_TEST(test_killed_process);

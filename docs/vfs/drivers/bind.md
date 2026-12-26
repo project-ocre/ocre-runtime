@@ -44,7 +44,7 @@ On Linux, the path is seen by the program that runs the containers. For the daem
 | `poll()` | It can always be read and written |
 | `stat()`, `fstat()` | A regular file, with its size and the time of the last change. On Zephyr, the time is 0 |
 | `ftruncate()` | Changes the size, if it is open for writing. Otherwise, it fails with `EINVAL` |
-| `fsync()` | Does nothing. The system decides when it writes the data to the disk |
+| `fsync()`, `fdatasync()` | Save the file, as `fsync()` of the host does. On Zephyr and NuttX, some file systems only write the data to the storage then, or when the file is closed |
 | `unlink()`, `rename()` | Fail with `EBUSY`. The container can change the content, but not remove the file |
 
 The file is looked up each time that it is opened. If the host replaces it with another one, the container sees the new one when it opens it again. If the host removes it, `open()` fails with `ENOENT`, also with `O_CREAT`.

@@ -30,6 +30,7 @@ LOG_MODULE_REGISTER(platform_gpio, CONFIG_OCRE_LOG_LEVEL);
 struct ocre_platform_gpio {
 	int fd;
 	bool edge;
+	bool poll_failed; /* It was already in the log */
 	unsigned int changes;
 };
 
@@ -79,8 +80,12 @@ static bool is_suitable(enum gpio_pintype_e type, const struct ocre_platform_gpi
 
 static int set_type(int fd, const struct ocre_platform_gpio_options *options)
 {
-	static const enum gpio_pintype_e inputs[] = {GPIO_INPUT_PIN, GPIO_INTERRUPT_RISING_PIN,
-						     GPIO_INTERRUPT_FALLING_PIN, GPIO_INTERRUPT_BOTH_PIN};
+	static const enum gpio_pintype_e inputs[] = {
+		[OCRE_PLATFORM_GPIO_EDGE_NONE] = GPIO_INPUT_PIN,
+		[OCRE_PLATFORM_GPIO_EDGE_RISING] = GPIO_INTERRUPT_RISING_PIN,
+		[OCRE_PLATFORM_GPIO_EDGE_FALLING] = GPIO_INTERRUPT_FALLING_PIN,
+		[OCRE_PLATFORM_GPIO_EDGE_BOTH] = GPIO_INTERRUPT_BOTH_PIN,
+	};
 	enum gpio_pintype_e type;
 
 	if (ioctl(fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
@@ -168,9 +173,17 @@ unsigned int ocre_platform_gpio_changes(struct ocre_platform_gpio *pin, int *fd)
 
 	/* There was an interrupt since the last time that somebody has read the level */
 
-	if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+	int rc = poll(&pfd, 1, 0);
+
+	if (rc > 0 && (pfd.revents & POLLIN)) {
 		ocre_platform_gpio_get(pin);
 		pin->changes++;
+	} else if (rc < 0 && !pin->poll_failed) {
+		/* Without this, the pin only looks as if it never changed */
+
+		pin->poll_failed = true;
+		LOG_ERR("Failed to look for a change of a pin: errno=%d. CONFIG_DEV_GPIO_NPOLLWAITERS can be too small",
+			errno);
 	}
 
 	*fd = pin->fd;

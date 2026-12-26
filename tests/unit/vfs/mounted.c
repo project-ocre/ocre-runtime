@@ -9,6 +9,7 @@
 
 #include <unity.h>
 
+#include "fail_alloc.h"
 #include "mounted.h"
 
 struct ocre_vfs *mounted_vfs;
@@ -26,6 +27,22 @@ bool mounted_create(const char *device)
 	}
 
 	return mounted_vfs;
+}
+
+void mounted_create_no_memory(const char *device)
+{
+	for (int n = 1;; n++) {
+		fail_alloc_start(n);
+
+		const bool created = mounted_create(device);
+
+		if (!fail_alloc_stop()) {
+			TEST_ASSERT_TRUE_MESSAGE(created, device);
+			return;
+		}
+
+		TEST_ASSERT_FALSE_MESSAGE(created, device);
+	}
 }
 
 void mounted_destroy(void)

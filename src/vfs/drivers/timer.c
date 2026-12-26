@@ -12,7 +12,12 @@
 #include <string.h>
 #include <time.h>
 
+#include <ocre/platform/config.h>
+#include <ocre/platform/log.h>
+
 #include "../drivers.h"
+
+LOG_MODULE_REGISTER(vfs_timer, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * The drivers timer and timerfd. Each time that the file is opened, it is another timer. There is no thread or
@@ -177,6 +182,8 @@ static int timer_mount(const struct ocre_vfs_options *options, void **mnt)
 
 	if (!parse_option(options, "every", &every) || !parse_option(options, "after", &after) ||
 	    !parse_option(options, "once", &once) || (every && once) || (after && !every)) {
+		LOG_ERR("The options are every=TIME with after=TIME, or once=TIME. A time is a number that is not 0, "
+			"with us, ms or s");
 		return -EINVAL;
 	}
 
@@ -228,13 +235,10 @@ static ssize_t timer_write(struct ocre_vfs_file *file, const void *buffer, size_
 	struct timer *timer = file->data;
 	char text[80];
 
-	if (size >= sizeof(text)) {
-		return -EINVAL;
+	const ssize_t done = ocre_vfs_first_line(buffer, size, text, sizeof(text));
+	if (done < 0) {
+		return done;
 	}
-
-	memcpy(text, buffer, size);
-	text[size] = '\0';
-	text[strcspn(text, "\n")] = '\0';
 
 	if (!strcmp(text, "stop")) {
 		timer->next = 0;
@@ -265,7 +269,7 @@ static ssize_t timer_write(struct ocre_vfs_file *file, const void *buffer, size_
 
 	ocre_vfs_notify(file);
 
-	return (ssize_t)size;
+	return done;
 }
 
 static int timer_poll(struct ocre_vfs_file *file, int64_t *timeout)

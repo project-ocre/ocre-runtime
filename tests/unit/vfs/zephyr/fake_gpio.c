@@ -50,31 +50,68 @@ void k_work_init(struct k_work *work, void (*handler)(struct k_work *work))
 	work->handler = handler;
 }
 
+/* Puts a pointer where there is none, or takes it away. Returns false if there is nothing to do. */
+
+static bool replace(void **list, void *old, void *new)
+{
+	for (int i = 0; i < FAKE_GPIO_USERS; i++) {
+		if (list[i] == old) {
+			list[i] = new;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static int count(void **list)
+{
+	int used = 0;
+
+	for (int i = 0; i < FAKE_GPIO_USERS; i++) {
+		used += list[i] != NULL;
+	}
+
+	return used;
+}
+
 int k_work_submit(struct k_work *work)
 {
-	fake_gpio.submitted = work;
+	/* A work is only once in the queue */
 
-	return 1;
+	if (replace((void **)fake_gpio.submitted, work, work)) {
+		return 0;
+	}
+
+	return replace((void **)fake_gpio.submitted, NULL, work) ? 1 : -1;
 }
 
 bool k_work_cancel_sync(struct k_work *work, struct k_work_sync *sync)
 {
-	const bool pending = fake_gpio.submitted == work;
-
-	fake_gpio.submitted = NULL;
-
-	return pending;
+	return replace((void **)fake_gpio.submitted, work, NULL);
 }
 
 void fake_gpio_run_work(void)
 {
-	struct k_work *work = fake_gpio.submitted;
+	for (int i = 0; i < FAKE_GPIO_USERS; i++) {
+		struct k_work *work = fake_gpio.submitted[i];
 
-	fake_gpio.submitted = NULL;
+		fake_gpio.submitted[i] = NULL;
 
-	if (work) {
-		work->handler(work);
+		if (work) {
+			work->handler(work);
+		}
 	}
+}
+
+int fake_gpio_callbacks(void)
+{
+	return count((void **)fake_gpio.callbacks);
+}
+
+int fake_gpio_pending(void)
+{
+	return count((void **)fake_gpio.submitted);
 }
 
 void sys_slist_init(sys_slist_t *list)
@@ -117,16 +154,16 @@ void gpio_init_callback(struct gpio_callback *callback,
 
 int gpio_add_callback(const struct device *port, struct gpio_callback *callback)
 {
-	if (!fake_gpio.callback_error) {
-		fake_gpio.callback = callback;
+	if (fake_gpio.callback_error) {
+		return fake_gpio.callback_error;
 	}
 
-	return fake_gpio.callback_error;
+	return replace((void **)fake_gpio.callbacks, NULL, callback) ? 0 : -1;
 }
 
 int gpio_remove_callback(const struct device *port, struct gpio_callback *callback)
 {
-	fake_gpio.callback = NULL;
+	replace((void **)fake_gpio.callbacks, callback, NULL);
 
 	return 0;
 }
@@ -178,7 +215,13 @@ void fake_gpio_change(int level)
 
 	fake_gpio.level = level;
 
-	if (changed && fake_gpio.callback && (fake_gpio.interrupt & edge)) {
-		fake_gpio.callback->handler(&devices[0], fake_gpio.callback, fake_gpio.callback->pins);
+	/* The interrupt is the one of the pin, for all its callbacks */
+
+	for (int i = 0; changed && (fake_gpio.interrupt & edge) && i < FAKE_GPIO_USERS; i++) {
+		struct gpio_callback *callback = fake_gpio.callbacks[i];
+
+		if (callback) {
+			callback->handler(&devices[0], callback, callback->pins);
+		}
 	}
 }

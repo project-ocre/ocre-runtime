@@ -823,7 +823,9 @@ static int accept_one(void *server)
 	return rc;
 }
 
-/* If who waits is not woken up, it only looks again after one second */
+/* If who waits is not woken up, the test does not end: the unit tests build the core without the wait of one second
+ * after which it looks again by itself.
+ */
 
 static void test_wake_up(void)
 {
@@ -832,7 +834,6 @@ static void test_wake_up(void)
 	struct ocre_vfs *client_vfs = create_files(tmp_dir);
 	struct ocre_vfs_file *server = open_file(vfs, "/server");
 	struct worker worker;
-	int64_t waited = 0;
 
 	TEST_ASSERT_NOT_NULL(server);
 
@@ -842,11 +843,9 @@ static void test_wake_up(void)
 		worker_start(&worker, accept_one, server);
 		TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 
-		int64_t start = ocre_vfs_now();
 		struct ocre_vfs_file *client = open_file(client_vfs, "/client");
 
 		TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
-		waited += ocre_vfs_now() - start;
 		ocre_vfs_close(client);
 
 		/* read(), because of data and because of the end */
@@ -859,7 +858,6 @@ static void test_wake_up(void)
 		for (int end = 0; end < 2; end++) {
 			worker_start(&worker, read_one, client);
 			TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
-			start = ocre_vfs_now();
 
 			if (end) {
 				TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(accepted, OCRE_VFS_WRITE));
@@ -868,7 +866,6 @@ static void test_wake_up(void)
 			}
 
 			TEST_ASSERT_EQUAL_INT(end ? 0 : 3, worker_join(&worker));
-			waited += ocre_vfs_now() - start;
 		}
 
 		/* write(), because of room and because of the end */
@@ -879,7 +876,6 @@ static void test_wake_up(void)
 
 			worker_start(&worker, write_one, client);
 			TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
-			start = ocre_vfs_now();
 
 			if (end) {
 				ocre_vfs_close(accepted);
@@ -889,13 +885,11 @@ static void test_wake_up(void)
 			}
 
 			TEST_ASSERT_EQUAL_INT(end ? -EPIPE : 1, worker_join(&worker));
-			waited += ocre_vfs_now() - start;
 		}
 
 		ocre_vfs_close(client);
 	}
 
-	TEST_ASSERT_LESS_THAN_INT(3000, (int)(waited / 1000000));
 	ocre_vfs_close(server);
 	ocre_vfs_destroy(vfs);
 	ocre_vfs_destroy(client_vfs);

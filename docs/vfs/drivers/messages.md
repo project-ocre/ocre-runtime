@@ -97,7 +97,8 @@ A buffer that is large enough for every message has this size:
 
 | Function  | Error      | Reason |
 |-----------|------------|--------|
-| `open()`  | `EACCES`   | For writing with `ro`, for reading with `wo`, or `.all` for writing |
+| `open()`  | `EROFS`    | For writing with `ro` |
+| `open()`  | `EACCES`   | For reading with `wo`, or `.all` for writing |
 | `open()`, `stat()` | `EINVAL` | The name is not valid |
 | `open()`, `stat()` | `ENAMETOOLONG` | The name has more than 64 characters |
 | `open()`, `stat()` | `ENOENT` | `.all` with `wo` |

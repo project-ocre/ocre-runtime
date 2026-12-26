@@ -33,8 +33,11 @@
 static int fail_fstat; /* The calls until one fails */
 static int fail_open;  /* The error of the next one */
 static int fail_seek;
+static int fail_sync;
+static int syncs; /* How many times the driver saved a file */
 
 int __real_fstat(int fd, struct stat *st);
+int __real_fsync(int fd);
 int __real_openat(int dir, const char *path, int flags, ...);
 off_t __real_lseek(int fd, off_t offset, int whence);
 
@@ -75,6 +78,18 @@ off_t __wrap_lseek(int fd, off_t offset, int whence)
 	return __real_lseek(fd, offset, whence);
 }
 
+int __wrap_fsync(int fd)
+{
+	syncs++;
+
+	if (fail_sync) {
+		errno = EIO;
+		return -1;
+	}
+
+	return __real_fsync(fd);
+}
+
 static int fds_before;
 
 void setUp(void)
@@ -87,15 +102,19 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
-	fail_fstat = fail_open = fail_seek = 0;
+	fail_fstat = fail_open = fail_seek = fail_sync = syncs = 0;
 	mounted_destroy();
 
 	for (int i = 0; i < 500 && count_open_fds() != fds_before; i++) {
 		usleep(10000);
 	}
 
-	TEST_ASSERT_EQUAL_INT(fds_before, count_open_fds());
+	/* After a test that failed, an assertion ends this function */
+
+	const int fds_after = count_open_fds();
+
 	tmp_dir_remove();
+	TEST_ASSERT_EQUAL_INT(fds_before, fds_after);
 }
 
 static bool mount_path(const char *path, const char *more)
@@ -191,6 +210,14 @@ static void test_read_write(void)
 	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_read(file, buffer, 1, 0, false, NULL));
 	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_write(file, "x", 1, 0, false, NULL));
 	fail_seek = 0;
+
+	/* fsync() of the container is the one of the host */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_sync(file));
+	TEST_ASSERT_EQUAL_INT(1, syncs);
+	fail_sync = 1;
+	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_sync(file));
+	TEST_ASSERT_EQUAL_INT(2, syncs);
 	ocre_vfs_close(file);
 }
 
@@ -363,6 +390,11 @@ static void test_open_fails(void)
 	fail_open = EACCES;
 	TEST_ASSERT_EQUAL_INT(-EACCES, mounted_open(OCRE_VFS_READ, false, &file));
 
+	/* There is nothing below a file */
+
+	fail_open = 0;
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_open_path("x", OCRE_VFS_READ, false, &file));
+
 	/* This one would mean to wait */
 
 	fail_open = EAGAIN;
@@ -401,6 +433,8 @@ static void test_device(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
 	TEST_ASSERT_TRUE(st.type == OCRE_VFS_CHARACTER_DEVICE && !st.size);
 	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_truncate(file, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_sync(file));
+	TEST_ASSERT_EQUAL_INT(0, syncs);
 	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, 1, 0, true, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(file, &timeout));
 

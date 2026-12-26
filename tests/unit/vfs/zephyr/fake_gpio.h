@@ -56,6 +56,9 @@ typedef long atomic_val_t;
 #define atomic_inc(value)	  __atomic_fetch_add(value, 1, __ATOMIC_SEQ_CST)
 #define atomic_get(value)	  __atomic_load_n(value, __ATOMIC_SEQ_CST)
 
+#define K_FOREVER		  0
+#define K_MUTEX_DEFINE(name)	  struct fake_mutex name = {PTHREAD_MUTEX_INITIALIZER}
+
 #define k_mutex			  fake_mutex
 #define k_mutex_init(lock)	  pthread_mutex_init(&(lock)->mutex, NULL)
 #define k_mutex_lock(lock, limit) pthread_mutex_lock(&(lock)->mutex)
@@ -141,6 +144,8 @@ int gpio_pin_set(const struct device *port, gpio_pin_t pin, int value);
 
 /* For the test */
 
+#define FAKE_GPIO_USERS 2
+
 struct fake_gpio {
 	/* The next call fails with this error */
 	int configure_error, callback_error, interrupt_error, get_error, set_error;
@@ -148,10 +153,10 @@ struct fake_gpio {
 	int level;     /**< Logical level of the pin that was configured last */
 	int unchanged; /**< How many times gpio_pin_set() was called with the level that it already had */
 	int pin;
-	gpio_flags_t flags;	/**< With which it was configured */
-	gpio_flags_t interrupt; /**< The same, for its interrupt */
-	struct gpio_callback *callback;
-	struct k_work *submitted; /**< Runs in fake_gpio_run_work() */
+	gpio_flags_t flags;				  /**< With which it was configured */
+	gpio_flags_t interrupt;				  /**< The same, for its interrupt */
+	struct gpio_callback *callbacks[FAKE_GPIO_USERS]; /**< NULL where there is none */
+	struct k_work *submitted[FAKE_GPIO_USERS];	  /**< They run in fake_gpio_run_work(). The same */
 };
 
 extern struct fake_gpio fake_gpio;
@@ -161,5 +166,11 @@ void fake_gpio_change(int level);
 
 /** @brief Do what the system work queue does */
 void fake_gpio_run_work(void);
+
+/** @brief How many callbacks the port has */
+int fake_gpio_callbacks(void);
+
+/** @brief How many works wait for fake_gpio_run_work() */
+int fake_gpio_pending(void);
 
 #endif /* OCRE_TEST_FAKE_GPIO_H */

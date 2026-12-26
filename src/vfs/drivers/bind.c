@@ -152,7 +152,7 @@ static int stat_path(const char *path, struct ocre_vfs_stat *st)
 
 #else
 
-/* Zephyr has no symbolic links */
+/* Without O_PATH, this does not look for symbolic links. So a system that has them also needs O_PATH. */
 
 static char *resolve(const char *path)
 {
@@ -386,6 +386,20 @@ static int bind_truncate(struct ocre_vfs_file *file, uint64_t size)
 	return ftruncate(data->fd, (off_t)size) ? -errno : 0;
 }
 
+/* Some filesystems only write to the storage here, or when the file is closed */
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static int bind_sync(struct ocre_vfs_file *file)
+{
+	const struct bind_file *data = file->data;
+
+	if (data->is_device) {
+		return 0;
+	}
+
+	return fsync(data->fd) ? -errno : 0;
+}
+
 static int bind_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
 	const struct bind_mount *mount = mnt;
@@ -434,6 +448,7 @@ const struct ocre_vfs_driver ocre_vfs_bind_driver = {
 	.write = bind_write,
 	.poll = bind_poll,
 	.truncate = bind_truncate,
+	.sync = bind_sync,
 	.stat = bind_stat,
 	.file_stat = bind_file_stat,
 };

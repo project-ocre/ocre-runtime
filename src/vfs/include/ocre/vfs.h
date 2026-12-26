@@ -180,6 +180,12 @@ struct ocre_vfs_driver {
 	/** Change the size of a regular file. Can be NULL */
 	int (*truncate)(struct ocre_vfs_file *file, uint64_t size);
 
+	/**
+	 * Save what was written, as fsync() does: after it returns 0, the data is where a loss of power does not reach
+	 * it. NULL if there is nothing to save: then fsync() of the container succeeds.
+	 */
+	int (*sync)(struct ocre_vfs_file *file);
+
 	/** Get information about a path. If NULL, the mount point is a character device and there is nothing below it
 	 */
 	int (*stat)(void *mnt, const char *path, struct ocre_vfs_stat *st);

@@ -64,7 +64,7 @@ NuttX itself registers other pins of the boards as `gpio0`, `gpio1` and so on, o
 
 The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge.
 
-Each file that waits for a change of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If two containers wait for different edges of the same pin, the last one that was created decides.
+Each file that waits for a change of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If there are too few, the log of Ocre says it once, and the pin looks as if it did not change.
 
 ### Ports
 
@@ -73,6 +73,8 @@ On Zephyr, to find the labels of the ports for the option `port`, look for `gpio
 ### When the pin is configured
 
 The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
+
+Two containers can wait for the changes of the same pin. When one of them is removed, the other one still gets the changes. If they have different edges, the one that was created last decides for both on Zephyr. On NuttX, use the same edge for both: with different ones, the driver of NuttX disables the interrupt, and neither gets a change until both containers are removed.
 
 ## Functions
 
@@ -83,7 +85,7 @@ There are three kinds of files:
 | `open()` | Always works | Only for reading. Otherwise, it fails with `EACCES` | The same |
 | `read()` | Returns what was written last | Returns the level | Waits for the next change, and returns the level after it |
 | `read()` again | The end of the file. Open it again, or use `pread()` with the offset 0 | The same | Waits for the next change |
-| `write()` | `0`, `1` or `toggle`, which changes it to the opposite. An end of the line after it is allowed | Fails with `EBADF` | The same |
+| `write()` | `0`, `1` or `toggle`, which changes it to the opposite. An end of the line after it is allowed. Of several lines, only the first one is done, and the result is its size: the C library then writes the rest again | Fails with `EBADF` | The same |
 | `poll()` | It can always be read and written | It can always be read | It can be read after a change |
 | `lseek()`, `pread()` | As in any file | The same | Fail with `ESPIPE` |
 | `stat()`, `fstat()` | A regular file, with the size 2 | The same | A character device |

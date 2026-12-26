@@ -127,6 +127,22 @@ static int test_list(void)
 	CHECK(FAILS(open("/dev/null", O_WRONLY | O_CREAT | O_EXCL, 0666), EEXIST));
 	CHECK(FAILS(open("/dev/null", O_RDONLY | O_DIRECTORY), ENOTDIR));
 
+	/* The longest path has 4096 bytes after the directory that it is relative to, which is "/" here */
+
+	const size_t longest = 4096;
+	char *path = large[0];
+
+	memset(path, '/', longest + 2);
+	memcpy(path + 1, "dev", 3);
+	strcpy(path + longest - 3, "null");
+	CHECK(strlen(path + 1) == longest);
+	CHECK(!stat(path, &st) && S_ISCHR(st.st_mode));
+
+	path[longest - 3] = '/';
+	strcpy(path + longest - 2, "null");
+	CHECK(FAILS(stat(path, &st), ENAMETOOLONG));
+	CHECK(FAILS(open(path, O_RDONLY), ENAMETOOLONG));
+
 	return 0;
 }
 
@@ -1482,6 +1498,40 @@ static int test_bind_link(void)
 	return 0;
 }
 
+/* /shared: a directory of the host with "loop", a link to the same directory. So each directory that is opened from the
+ * last one can have a longer path. The limit is for all of it: if not, the path that Ocre keeps would have no end. */
+
+static int test_bind_long_path(void)
+{
+	char path[1000];
+	int opened = 0;
+	int next;
+	int dir = open("/shared", O_RDONLY | O_DIRECTORY);
+
+	CHECK(dir >= 0);
+
+	/* 199 bytes: "loop/loop/ ... /loop" */
+
+	path[0] = '\0';
+
+	for (int i = 0; i < 40; i++) {
+		strcat(path, i ? "/loop" : "loop");
+	}
+
+	while ((next = openat(dir, path, O_RDONLY | O_DIRECTORY)) >= 0 && opened < 100) {
+		CHECK(!close(dir));
+		dir = next;
+		opened++;
+	}
+
+	/* "/shared" and 20 times the path with a "/" are 4007 bytes */
+
+	CHECK(next < 0 && errno == ENAMETOOLONG && opened == 20);
+	CHECK(!close(dir));
+
+	return 0;
+}
+
 /* /dir, /ro: the same directory of the host, with "data" and "sub/inner", which contain "host". /ro/null: null */
 
 static int test_bind_directory(void)
@@ -1795,8 +1845,8 @@ static int test_messages(void)
 
 	/* The options. Not even the names can be read with wo. */
 
-	CHECK(FAILS(open("/ro/one", O_WRONLY), EACCES));
-	CHECK(FAILS(open("/ro/one", O_RDWR), EACCES));
+	CHECK(FAILS(open("/ro/one", O_WRONLY), EROFS));
+	CHECK(FAILS(open("/ro/one", O_RDWR), EROFS));
 	CHECK(FAILS(open("/wo/one", O_RDONLY), EACCES));
 	CHECK(FAILS(open("/wo/one", O_RDWR), EACCES));
 	CHECK(FAILS(open("/wo/.all", O_RDONLY), ENOENT));
@@ -1946,7 +1996,7 @@ static int test_messages_lost(void)
 	int without = open("/bus/one", O_RDONLY | O_NONBLOCK);
 
 	CHECK(out >= 0 && one >= 0 && topic >= 0 && all >= 0 && without >= 0);
-	CHECK(FAILS(open("/topic", O_WRONLY), EACCES));
+	CHECK(FAILS(open("/topic", O_WRONLY), EROFS));
 	CHECK(FAILS(read(one, buffer, sizeof(buffer)), EAGAIN));
 
 	/* Nothing is lost. The message can have more lines. */
@@ -2227,7 +2277,7 @@ static int test_pipe(void)
 
 	CHECK(!stat("/pipe", &st) && S_ISSOCK(st.st_mode));
 	CHECK(FAILS(open("/pipe/a", O_RDWR), ENOTDIR));
-	CHECK(FAILS(open("/ro", O_RDWR), EACCES));
+	CHECK(FAILS(open("/ro", O_RDWR), EROFS));
 
 	/* The first side does not wait for the second one. What it writes does. */
 
@@ -2586,6 +2636,7 @@ int main(int argc, char **argv)
 		{"bind_directory", test_bind_directory},
 		{"bind_root", test_bind_root},
 		{"bind_link", test_bind_link},
+		{"bind_long_path", test_bind_long_path},
 		{"open_all", test_open_all},
 		{"bind_device", test_bind_device},
 		{"gpio_output", test_gpio_output},

@@ -413,11 +413,15 @@ static void test_invalid(void)
 
 	set(file, 9 * S, S);
 
-	for (size_t size = 0; size <= sizeof(data); size++) {
+	for (size_t size = 1; size <= sizeof(data); size++) {
 		if (size != 4 && size != 40) {
 			TEST_ASSERT_EQUAL_INT(-EINVAL, write_bytes(file, data, size));
 		}
 	}
+
+	/* The driver does not get a write of nothing */
+
+	TEST_ASSERT_EQUAL_INT(0, write_bytes(file, data, 0));
 
 	/* Each other flag, and also what has to be 0 */
 

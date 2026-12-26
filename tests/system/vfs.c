@@ -399,7 +399,10 @@ void setUp(void)
 
 void tearDown(void)
 {
-	ocre_destroy_context(context);
+	/* After a test that failed, an assertion ends this function. So clean up first. */
+
+	const int rc = ocre_destroy_context(context);
+
 	ocre_deinitialize();
 
 	for (int i = 0; i < 2; i++) {
@@ -407,6 +410,7 @@ void tearDown(void)
 		close(output[i]);
 	}
 
+	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_EQUAL_INT(0, mounted);
 	TEST_ASSERT_EQUAL_INT(0, opened);
 	TEST_ASSERT_FALSE(broken);
@@ -563,11 +567,7 @@ void test_invalid_devices(void)
 		"/dev/x=net,port=80",
 		"/dev/x=bind",
 		"/dev/x=bind,src=",
-		"/dev/x=bind,src=tmp",
 		"/dev/x=bind,src=/missing",
-		"/dev/x=bind,src=/tmp,ro=1",
-		"/dev/a:b=bind,src=/tmp",
-		"/=bind,src=/dev/null",
 		"/dev/x=messages,topic=",
 		"/dev/x=messages,topic=Upper",
 		"/dev/x=messages,bus=..",
@@ -612,6 +612,11 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,name=led2,edge=both",
 		"/dev/x=gpio,name=led4,out",
 #endif
+#else
+		/* Linux does not have the driver, and on NuttX a pin only has a name */
+		"/dev/x=gpio,port=gpio0,pin=0",
+#endif
+#ifdef CONFIG_OCRE_VFS_MMIO
 		"/dev/x=mmio",
 		"/dev/x=mmio,addr=0x20000000",
 		"/dev/x=mmio,size=4",
@@ -625,8 +630,7 @@ void test_invalid_devices(void)
 		"/dev/x=mmio,addr=0,size=4",
 		"/dev/x=mmio,addr=0x20000000,size=0xfffffffffffffffc",
 #else
-		/* These need Zephyr */
-		"/dev/x=gpio,port=gpio0,pin=0",
+		/* The driver is not in the build */
 		"/dev/x=mmio,addr=0x20000000,size=4",
 #endif
 	};
@@ -639,12 +643,6 @@ void test_invalid_devices(void)
 
 	const struct ocre_container_args twice = {.devices = LIST("/dev/x=null", "/dev//x/=null")};
 	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
-
-	const struct ocre_container_args mounted_twice = {
-		.mounts = LIST("/tmp:/tmp"),
-		.devices = LIST("/tmp=null"),
-	};
-	TEST_ASSERT_NULL(create("vfs.wasm", &mounted_twice));
 
 	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&test_vfs_driver));
 }
@@ -1255,6 +1253,62 @@ static void remove_directory(const char *directory)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+/* What is wrong with a file or a directory of the host. The source exists in all of them: a source that does not exist
+ * is refused first, whatever else is wrong.
+ */
+void test_invalid_bind(void)
+{
+	/* The directory of the test is between the two parts */
+
+	static const struct {
+		const char *path, *options;
+	} invalid[] = {
+		{"/dev/x", ",ro=1"},
+		{"/dev/a:b", ""},
+		{"/", "/data"},
+		{"/dev/x", "/data,ro=1"},
+	};
+	char directory[] = HOST_DIRECTORY;
+	char device[192];
+
+	create_directory(directory);
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		snprintf(device, sizeof(device), "%s=bind,src=%s%s", invalid[i].path, directory, invalid[i].options);
+
+		const struct ocre_container_args args = {.devices = LIST("/dev/ok=test", device)};
+
+		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &args), device);
+	}
+
+	/* The path of the source has to be absolute. Zephyr has no other paths. */
+
+	const struct ocre_container_args relative = {.devices = LIST("/dev/x=bind,src=.")};
+	TEST_ASSERT_NULL(create("vfs.wasm", &relative));
+
+	snprintf(device, sizeof(device), "%s:/dir", directory);
+
+	const struct ocre_container_args mounted_twice = {
+		.mounts = LIST(device),
+		.devices = LIST("/dir=null"),
+	};
+	TEST_ASSERT_NULL(create("vfs.wasm", &mounted_twice));
+
+	/* Without the mistakes, the same sources are accepted */
+
+	char file[192];
+
+	snprintf(device, sizeof(device), "/dev/x=bind,src=%s,ro", directory);
+	snprintf(file, sizeof(file), "/dev/y=bind,src=%s/data,ro", directory);
+
+	const struct ocre_container_args valid = {.devices = LIST(device, file)};
+	struct ocre_container *container = create("vfs.wasm", &valid);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	remove_directory(directory);
+}
+
 void test_limit(void)
 {
 	char directory[] = HOST_DIRECTORY;
@@ -1779,7 +1833,7 @@ void test_no_memory_to_start(void)
 		failed_attach = false;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-		TEST_ASSERT_TRUE(failed_attach == (status != 0));
+		TEST_ASSERT_EQUAL_INT(failed_attach ? OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0) : 0, status);
 		fail_attach = fail_attach < 0 ? 1 : fail_attach + 1;
 	} while (failed_attach);
 
@@ -1795,6 +1849,24 @@ void test_no_memory_to_start(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	remove_image(context, "start.wasm");
 	remove_directory(directory);
+
+	/* Without a start function, the virtual files are prepared after the instance exists, which is another path */
+
+	const struct ocre_container_args later = {.argv = LIST("null"), .devices = LIST("/dev/null=null")};
+	int status = 0;
+
+	container = create("vfs.wasm", &later);
+	TEST_ASSERT_NOT_NULL(container);
+
+	fail_attach = -1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	fail_attach = 0;
+
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0), status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
 #endif
@@ -2171,20 +2243,19 @@ void test_gpio_register(void)
 }
 #endif
 
-void test_mmio(void)
+#ifndef CONFIG_OCRE_SHARED_HEAP
+/* A container must not run without what it asked for */
+void test_no_shared_heap(void)
 {
-	static uint32_t registers[10] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0xbbbbbbbb};
-	char all[64], read_only[64], bytes[64];
+	const struct ocre_container_args args = {
+		.argv = LIST("null"),
+		.capabilities = LIST("ocre:shared_heap"),
+		.devices = LIST("/dev/null=null"),
+	};
 
-	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
-	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[1]);
-	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[1]);
-
-	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
-
-	static const uint32_t expected[] = {0xaaaaaaaa, 0x61000000, 1, 0x12345678, 3, 4, 5, 6, 7, 0xbbbbbbbb};
-	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 10);
+	TEST_ASSERT_NULL(create("vfs.wasm", &args));
 }
+#endif
 
 #else
 
@@ -2233,6 +2304,26 @@ void test_bind_link(void)
 	run(LIST("bind_link"), NULL, NULL, LIST(shared_device, file_device));
 
 	expect_host(directory, "outside", "host");
+	clear_directory(directory);
+	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+}
+
+void test_bind_long_path(void)
+{
+	char directory[] = HOST_DIRECTORY;
+	char link[128], device[160];
+
+	make_directory(directory);
+	snprintf(link, sizeof(link), "%s/loop", directory);
+
+	if (symlink(".", link)) {
+		TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
+		TEST_IGNORE_MESSAGE("The file system has no symbolic links");
+	}
+
+	snprintf(device, sizeof(device), "/shared=bind,src=%s,ro", directory);
+	run(LIST("bind_long_path"), NULL, NULL, LIST(device));
+
 	clear_directory(directory);
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
@@ -2340,14 +2431,37 @@ void test_bind_device(void)
 
 #endif
 
+#ifdef CONFIG_OCRE_VFS_MMIO
+/* The memory of the test is the device */
+void test_mmio(void)
+{
+	static uint32_t registers[10] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0xbbbbbbbb};
+	char all[64], read_only[64], bytes[64];
+
+	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
+	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[1]);
+	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[1]);
+
+	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
+
+	static const uint32_t expected[] = {0xaaaaaaaa, 0x61000000, 1, 0x12345678, 3, 4, 5, 6, 7, 0xbbbbbbbb};
+	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 10);
+}
+#endif
+
 int main(void)
 {
+	/* Not with an assertion, which needs a test that it can end */
+
+	if (ocre_vfs_register_driver(&test_vfs_driver) || ocre_vfs_register_driver(&temperature_driver)) {
+		return 1;
+	}
+
 	UNITY_BEGIN();
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&test_vfs_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&temperature_driver));
 	RUN_TEST(test_paths);
 	RUN_TEST(test_find);
 	RUN_TEST(test_invalid_devices);
+	RUN_TEST(test_invalid_bind);
 	RUN_TEST(test_escaped_options);
 	RUN_TEST(test_list);
 	RUN_TEST(test_filesystem);
@@ -2413,7 +2527,9 @@ int main(void)
 #else
 	RUN_TEST(test_gpio_register);
 #endif
-	RUN_TEST(test_mmio);
+#ifndef CONFIG_OCRE_SHARED_HEAP
+	RUN_TEST(test_no_shared_heap);
+#endif
 #else
 	/* The two threads of vfs_race.c compute at the same time, for one second. In the simulator of Zephyr, the clock
 	 * stands still while a program computes. On a board, a thread that a container creates does not have the
@@ -2427,11 +2543,15 @@ int main(void)
 	 */
 
 	RUN_TEST(test_bind_link);
+	RUN_TEST(test_bind_long_path);
 	RUN_TEST(test_bind_device);
 	RUN_TEST(test_tcp_client_half_close);
 	RUN_TEST(test_tcp_client_name);
 	RUN_TEST(test_end_waiting_to_connect);
 	RUN_TEST(test_end_waiting_to_send);
+#endif
+#ifdef CONFIG_OCRE_VFS_MMIO
+	RUN_TEST(test_mmio);
 #endif
 	return UNITY_END();
 }

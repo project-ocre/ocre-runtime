@@ -24,12 +24,24 @@
 
 static int64_t added; /* Atomic */
 
+/* The clocks stand still, so that only pass() moves the time. If not, a slow machine could reach the next millisecond
+ * between two lines of a test. A test that really waits lets them run. */
+
+static struct timespec stopped_at[2];
+static bool running; /* Atomic */
+
 int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
 	const int64_t more = __atomic_load_n(&added, __ATOMIC_SEQ_CST);
-	const int rc = __real_clock_gettime(clock, now);
+	int rc = 0;
+
+	if (__atomic_load_n(&running, __ATOMIC_SEQ_CST) || (clock != CLOCK_MONOTONIC && clock != CLOCK_REALTIME)) {
+		rc = __real_clock_gettime(clock, now);
+	} else {
+		*now = stopped_at[clock == CLOCK_REALTIME];
+	}
 
 	now->tv_sec += more / 1000000000;
 	now->tv_nsec += more % 1000000000;
@@ -50,6 +62,9 @@ static void pass(int64_t ms)
 void setUp(void)
 {
 	added = 0;
+	running = false;
+	__real_clock_gettime(CLOCK_MONOTONIC, &stopped_at[0]);
+	__real_clock_gettime(CLOCK_REALTIME, &stopped_at[1]);
 }
 
 void tearDown(void)
@@ -290,13 +305,21 @@ static void test_commands(void)
 	pass(1);
 	mounted_expect(file, "1\n");
 
-	/* With the end of the line, and what is after it */
+	/* With the end of the line. What is after it is the next command: the answer does not count it, so the
+	 * program writes it again. It can be longer than a command. */
 
 	TEST_ASSERT_EQUAL_INT(9, mounted_write(file, "once 100\n"));
-	TEST_ASSERT_EQUAL_INT(14, mounted_write(file, "once 200\nstop\n"));
+	TEST_ASSERT_EQUAL_INT(9, mounted_write(file, "once 200\nstop\n"));
 	pass(150);
 	expect_nothing(file);
 	pass(50);
+	mounted_expect(file, "1\n");
+
+	memset(longest, '\n', sizeof(longest));
+	memcpy(longest, "once 300", 8);
+	TEST_ASSERT_EQUAL_INT(9, ocre_vfs_write(file, longest, sizeof(longest), 0, true, NULL));
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_write(file, longest + 9, sizeof(longest) - 9, 0, true, NULL));
+	pass(300);
 	mounted_expect(file, "1\n");
 
 	/* A new command also replaces what was not read */
@@ -347,6 +370,8 @@ static void test_change_while_waiting(void)
 	struct ocre_vfs_file *file = open_timer("timer,once=3600000");
 	struct worker worker;
 
+	__atomic_store_n(&running, true, __ATOMIC_SEQ_CST);
+
 	worker_start(&worker, read_one, file);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 	TEST_ASSERT_EQUAL_INT(7, mounted_write(file, "once 20"));
@@ -364,6 +389,8 @@ static void test_no_memory(void)
 {
 	struct ocre_vfs_file *file;
 
+	mounted_create_no_memory("timer,every=1");
+	mounted_destroy();
 	TEST_ASSERT_TRUE(mounted_create("timer"));
 
 	/* The third one is in the driver */

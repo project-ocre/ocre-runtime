@@ -77,7 +77,8 @@ With the option `packet`, one `write()` is one packet, of 1 to 1024 bytes, and e
 |-----------|--------------|--------|
 | `open()`  | `EBUSY`      | Two containers already have the pipe open |
 | `open()`  | `EPROTOTYPE` | The other side is there, and only one of the two has the option `packet` |
-| `open()`  | `EACCES`     | For writing with `ro`, or for reading with `wo` |
+| `open()`  | `EROFS`      | For writing with `ro` |
+| `open()`  | `EACCES`     | For reading with `wo` |
 | `open()`  | `ENOMEM`     | There is no memory for the buffers |
 | `write()` | `EPIPE`      | The other side was there and has left, or it does not read. There is no signal |
 | `write()` | `EMSGSIZE`   | The packet has more than 1024 bytes |
