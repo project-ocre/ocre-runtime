@@ -150,8 +150,13 @@ static int messages_open(void *mnt, const char *path, struct ocre_vfs_file *file
 		return rc;
 	}
 
-	if (((file->flags & OCRE_VFS_READ) && mount->write_only) ||
-	    ((file->flags & OCRE_VFS_WRITE) && (mount->read_only || !topic))) {
+	/* The same error as for the other drivers with this option */
+
+	if ((file->flags & OCRE_VFS_WRITE) && mount->read_only) {
+		return -EROFS;
+	}
+
+	if (((file->flags & OCRE_VFS_READ) && mount->write_only) || ((file->flags & OCRE_VFS_WRITE) && !topic)) {
 		return -EACCES;
 	}
 
@@ -315,7 +320,10 @@ static int messages_readdir(void *mnt, const char *path, unsigned int index, cha
 		return -EACCES;
 	}
 
-	/* The list does not change until the last index */
+	/* The list does not change until the last index. It is the one of the mount, because the driver does not know
+	 * which open directory asks. So two lists of the same directory at the same time, in one container, share it:
+	 * the second one replaces what the first one reads, which can then skip or repeat a name.
+	 */
 
 	if (!index) {
 		forget_names(mount);

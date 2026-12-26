@@ -195,7 +195,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
 		}
 
-		return -1;
+		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
 	}
 
 	/* From now on, the instance can be killed */
@@ -724,7 +724,10 @@ static void *instance_create(const char *container_id, const char *img_path, con
 				goto error;
 			}
 #else
-			LOG_ERR("The shared heap is not enabled");
+			/* Otherwise, the container would run without the memory that it asked for */
+
+			LOG_ERR("The capability 'ocre:shared_heap' is not in this build: CONFIG_OCRE_SHARED_HEAP");
+			goto error;
 #endif
 		} else if (!strcmp(*cap, "ocre:api")) {
 			/* Otherwise, the container would only fail when it needs it */

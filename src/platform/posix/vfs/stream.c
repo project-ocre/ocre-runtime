@@ -484,26 +484,36 @@ static int join_pipe(struct ocre_vfs_stream *stream, int dir, const char *id, in
 
 	/* -ENXIO: the first side does not read */
 
-	rc = open_fifo(dir, id, OCRE_VFS_BUS_BACK, O_WRONLY);
-	if (rc < 0 && rc != -ENXIO) {
-		return rc;
+	const int back = open_fifo(dir, id, OCRE_VFS_BUS_BACK, O_WRONLY);
+	if (back < 0 && back != -ENXIO) {
+		return back;
 	}
 
-	if (rc >= 0 && (flags & OCRE_VFS_WRITE)) {
-		stream->write_fd = rc;
-	} else if (rc >= 0) {
-		close(rc);
+	const bool writes = back >= 0 && (flags & OCRE_VFS_WRITE);
+
+	if (writes) {
+		stream->write_fd = back;
 	}
 
-	/* If the first side is ending now, it has already left the bus. Then its data can be lost. */
+	/* If the first side is ending now, it has already left the bus. Then its data can be lost. From now on, the
+	 * first side takes the end of the data as the end of the pipe.
+	 */
 
 	if (!flock(member, LOCK_SH | LOCK_NB)) {
-		return -ENOENT;
+		rc = -ENOENT;
+	} else {
+		rc = fchmod(member, 0600 | JOINED) ? -errno : 0;
 	}
 
-	/* The last step: from now on, the first side takes the end of the data as the end of the pipe */
+	/* A side that does not write closes this end only after the mark. Before it, the first side would take the
+	 * end of the data for a second side that gave up, and wait for another one.
+	 */
 
-	return fchmod(member, 0600 | JOINED) ? -errno : 0;
+	if (back >= 0 && !writes) {
+		close(back);
+	}
+
+	return rc;
 }
 
 /* Somebody can still wait for this descriptor. Then ocre_vfs_notify() has to be called after this. */

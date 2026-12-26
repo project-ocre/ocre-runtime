@@ -146,6 +146,9 @@ int ocre_vfs_shutdown(struct ocre_vfs_file *file, int how);
 /** Change the size of a file */
 int ocre_vfs_truncate(struct ocre_vfs_file *file, uint64_t size);
 
+/** Save what was written to a file, as fsync() does. Returns 0 if the driver has nothing to save. */
+int ocre_vfs_sync(struct ocre_vfs_file *file);
+
 /** Get information about an open file */
 int ocre_vfs_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st);
 

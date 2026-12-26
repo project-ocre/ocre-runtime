@@ -99,7 +99,7 @@ On Linux, all of them are available.
 
 The capability `ocre:api` does not exist anymore, and a container that asks for it is not created. [Use virtual files instead](vfs/FromOcreApi.md).
 
-**Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
+A container that asks for `ocre:shared_heap` is also not created if the build does not have it. **Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
 
 ## Files
 

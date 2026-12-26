@@ -49,6 +49,11 @@ LOG_MODULE_REGISTER(wasi_vfs, CONFIG_OCRE_LOG_LEVEL);
 
 #define MAX_SUBSCRIPTIONS 1024
 
+/* A longer path is refused, also together with the directory that it is relative to. It is copied, and the copy stays
+ * for as long as a directory is open. In a firmware, this memory is the one of all the containers. */
+
+#define MAX_PATH_SIZE	  4096
+
 /* A directory entry with the longest name is smaller */
 
 #define MIN_DIR_SIZE	  1024
@@ -594,6 +599,12 @@ static wasi_errno_t locate_locked(struct wasi_vfs *wasi, wasi_fd_t dirfd, const 
 		return rc == -EPERM ? __WASI_ENOTCAPABLE : to_wasi_errno(rc);
 	}
 
+	/* With a link to its own directory, each directory that is opened from the last one has a longer path */
+
+	if (strlen(location->full) > MAX_PATH_SIZE) {
+		return __WASI_ENAMETOOLONG;
+	}
+
 	enum ocre_vfs_place place = ocre_vfs_find(wasi->vfs, location->full, &location->mount, &location->relative);
 
 	if (place == OCRE_VFS_INSIDE) {
@@ -632,6 +643,10 @@ static wasi_errno_t locate(struct wasi_vfs *wasi, wasi_fd_t dirfd, const char *p
 
 	*location = (struct location){.place = PLACE_NOWHERE, .fd = -1};
 
+	if (path_len > MAX_PATH_SIZE) {
+		return __WASI_ENAMETOOLONG;
+	}
+
 	/* Another thread of the container could change the path after it was checked, and before WAMR reads it */
 
 	char *copy = malloc((size_t)path_len + 1);
@@ -658,6 +673,23 @@ static wasi_errno_t locate(struct wasi_vfs *wasi, wasi_fd_t dirfd, const char *p
 	}
 
 	return err;
+}
+
+/* Takes the absolute path out of the location, for a directory that stays open. The block was allocated for the path
+ * of the container, which can be much longer: "././././dev" is "/dev". */
+
+static char *take_full(struct location *location)
+{
+	char *full = location->full;
+	char *smaller = realloc(full, strlen(full) + 1);
+
+	location->full = NULL;
+
+	if (smaller) {
+		return smaller;
+	}
+
+	return full;
 }
 
 /* For the functions that change a path, which is only possible in the host */
@@ -1368,22 +1400,43 @@ WASI_FUNCTION(fd_filestat_get, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_fil
 	return __WASI_ESUCCESS;
 }
 
-/* Functions that do not do anything for virtual files */
+/* Saves a virtual file. Returns false for a file of the runtime engine. */
+
+static bool sync_fd(wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_errno_t *answer)
+{
+	struct fd_entry_vfs entry;
+
+	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+		case KIND_FILE:
+			*answer = to_wasi_errno(ocre_vfs_sync(entry.file));
+			ocre_vfs_put(entry.file);
+			return true;
+		case KIND_DIRECTORY:
+			*answer = __WASI_ESUCCESS;
+			return true;
+		case KIND_CLOSED:
+			*answer = __WASI_EBADF;
+			return true;
+		default:
+			return false;
+	}
+}
 
 WASI_FUNCTION(fd_datasync, (wasm_exec_env_t exec_env, wasi_fd_t fd))
 {
 	wasi_errno_t answer;
 
-	return answer_fd(exec_env, fd, __WASI_ESUCCESS, __WASI_ESUCCESS, &answer) ? answer
-										  : host_fd_datasync(exec_env, fd);
+	return sync_fd(exec_env, fd, &answer) ? answer : host_fd_datasync(exec_env, fd);
 }
 
 WASI_FUNCTION(fd_sync, (wasm_exec_env_t exec_env, wasi_fd_t fd))
 {
 	wasi_errno_t answer;
 
-	return answer_fd(exec_env, fd, __WASI_ESUCCESS, __WASI_ESUCCESS, &answer) ? answer : host_fd_sync(exec_env, fd);
+	return sync_fd(exec_env, fd, &answer) ? answer : host_fd_sync(exec_env, fd);
 }
+
+/* Functions that do not do anything for virtual files */
 
 WASI_FUNCTION(fd_fdstat_set_rights,
 	      (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_rights_t base, wasi_rights_t inheriting))
@@ -1613,8 +1666,7 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 	}
 
 	if (entry.type == FD_DIRECTORY) {
-		entry.path = location->full;
-		location->full = NULL;
+		entry.path = take_full(location);
 	}
 
 	*fd = add_reserved(wasi, &entry);
@@ -1670,7 +1722,7 @@ static wasi_errno_t track_directory(wasm_exec_env_t exec_env, struct location *l
 		.fd = fd,
 		.type = FD_HOST_DIRECTORY,
 		.read_only = location->read_only,
-		.path = location->full,
+		.path = take_full(location),
 	};
 
 	location->full = NULL;

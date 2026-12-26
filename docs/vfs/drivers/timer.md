@@ -54,13 +54,13 @@ Each time that the file is opened, it is another timer. If there is an option, i
 
 A time has the same form as in the options, such as `every 10s after 250ms`. There is exactly one space between the words. An end of the line after the command is allowed. A new command replaces the one before, also what has expired and was not read yet.
 
-Each `write()` is one command. With the functions of `stdio.h`, call `fflush()` after each one.
+Each line is one command. If a `write()` has several lines, the first one runs, and the result of `write()` is its size. The C library, and the functions of most languages that write everything, then write the rest again, so the commands run one after the other. With the functions of `stdio.h`, call `fflush()` when a command has to run now. A line has at most 79 bytes.
 
 ## Errors
 
 | Function  | Error      | Reason |
 |-----------|------------|--------|
-| `write()` | `EINVAL`   | It is not a command, or a time is not valid. The timer does not change |
+| `write()` | `EINVAL`   | It is not a command, a time is not valid, or the line is too long. The timer does not change |
 | `read()`  | `EMSGSIZE` | The buffer is too small for the line. The next read gets it. 32 bytes are always enough |
 | `read()`  | `EAGAIN`   | Only with `O_NONBLOCK` |
 

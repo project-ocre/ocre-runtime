@@ -450,6 +450,7 @@ The comments in `src/vfs/include/ocre/vfs.h` describe all the functions and type
 - **Files that take time to open**, such as connections. `open()` returns `-EAGAIN`, and is called again.
 - **Servers**, with `accept()`, such as [`tcp_server`](drivers/tcp_server.md).
 - **A directory of the host**, with `directory()`. The runtime engine serves it.
+- **Data that has to be saved**, with `sync()`, which is `fsync()` of the container. Without it, `fsync()` succeeds and does nothing.
 
 The drivers of Ocre in `src/vfs/drivers` are more examples.
 

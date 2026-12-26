@@ -22,11 +22,14 @@
 
 LOG_MODULE_REGISTER(vfs, CONFIG_OCRE_LOG_LEVEL);
 
-#define NS_PER_S   1000000000
+#define NS_PER_S 1000000000
 
-/* A thread that waits checks this often if it has to give up, in case that nobody called ocre_vfs_wake() */
+/* A thread that waits checks this often if it has to give up, in case that nobody called ocre_vfs_wake(). The unit
+ * tests make it long, so that a wake-up that is missing does not pass as a slow one. */
 
-#define MAX_WAIT   NS_PER_S
+#ifndef OCRE_VFS_MAX_WAIT
+#define OCRE_VFS_MAX_WAIT NS_PER_S
+#endif
 
 /* If a driver says that it is ready, but it is not, do not use the whole CPU */
 
@@ -767,7 +770,7 @@ int ocre_vfs_wait(struct ocre_vfs *vfs, uint32_t generation, int64_t timeout, vo
 		return -EINTR;
 	}
 
-	int64_t until = ocre_vfs_now() + (timeout < MAX_WAIT ? timeout : MAX_WAIT);
+	int64_t until = ocre_vfs_now() + (timeout < OCRE_VFS_MAX_WAIT ? timeout : OCRE_VFS_MAX_WAIT);
 	struct timespec ts = {.tv_sec = until / NS_PER_S, .tv_nsec = until % NS_PER_S};
 
 	pthread_mutex_lock(&vfs->lock);
@@ -1159,6 +1162,12 @@ ssize_t ocre_vfs_read(struct ocre_vfs_file *public, void *buffer, size_t size, u
 		return -EINVAL;
 	}
 
+	/* The drivers do not agree about what nothing is: one message, the end of the file, or an error */
+
+	if (!size) {
+		return 0;
+	}
+
 	return run(file, &op, nonblock, caller, NULL);
 }
 
@@ -1174,6 +1183,10 @@ ssize_t ocre_vfs_write(struct ocre_vfs_file *public, const void *buffer, size_t 
 
 	if (!file->mount->driver->write) {
 		return -EINVAL;
+	}
+
+	if (!size) {
+		return 0;
 	}
 
 	return run(file, &op, nonblock, caller, NULL);
@@ -1204,6 +1217,21 @@ int ocre_vfs_truncate(struct ocre_vfs_file *public, uint64_t size)
 
 	pthread_mutex_lock(&file->vfs->driver_lock);
 	int rc = file->mount->driver->truncate(public, size);
+	pthread_mutex_unlock(&file->vfs->driver_lock);
+
+	return rc;
+}
+
+int ocre_vfs_sync(struct ocre_vfs_file *public)
+{
+	struct open_file *file = (struct open_file *)public;
+
+	if (!file->mount->driver->sync) {
+		return 0;
+	}
+
+	pthread_mutex_lock(&file->vfs->driver_lock);
+	int rc = file->mount->driver->sync(public);
 	pthread_mutex_unlock(&file->vfs->driver_lock);
 
 	return rc;

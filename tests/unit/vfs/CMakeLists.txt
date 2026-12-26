@@ -5,6 +5,12 @@
 
 add_subdirectory(../../../src/vfs OcreVfs)
 
+# A thread that waits looks again by itself after this time. With one second, a test would not see that nothing woke
+# it up: it would only be slower. With one hour, the test does not end, and its time limit says it.
+target_compile_definitions(OcreVfs PRIVATE
+    OCRE_VFS_MAX_WAIT=3600000000000
+)
+
 add_library(OcreTestVfs STATIC
     mounted.c
 )
@@ -56,7 +62,7 @@ ocre_add_unit_test(vfs_tcp
 ocre_add_unit_test(vfs_bind
     SOURCES bind.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP openat fstat lseek
+    WRAP openat fstat lseek fsync
 )
 
 ocre_add_unit_test(vfs_messages
@@ -93,9 +99,15 @@ target_compile_definitions(test_vfs_stream_memory PRIVATE
     STREAM_IN_MEMORY
 )
 
+# With the core as a firmware has it, which replaces the one of the library. This test starts other processes with
+# fork(), also while the thread that waits for the files of the drivers still exists. Such a process believes that it
+# has the thread, so only the look of the core after one second ends its waits.
 ocre_add_unit_test(vfs_pipe
-    SOURCES pipe.c
+    SOURCES
+        pipe.c
+        ../../../src/vfs/vfs.c
     LIBRARIES OcreTestVfs OcrePlatform
+    WRAP fchmod
 )
 
 ocre_add_unit_test(vfs_pipe_memory

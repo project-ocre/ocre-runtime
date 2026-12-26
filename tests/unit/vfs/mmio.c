@@ -98,9 +98,21 @@ static void test_options(void)
 
 	TEST_ASSERT_FALSE(mounted_create("mmio,size=4"));
 	TEST_ASSERT_FALSE(mounted_create("mmio,addr=x,size=4"));
-	fail_alloc_start(5);
-	TEST_ASSERT_FALSE(mount_registers(0, "size=4"));
-	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	/* Each allocation fails once */
+
+	for (int n = 1;; n++) {
+		fail_alloc_start(n);
+
+		const bool mounted = mount_registers(0, "size=4");
+
+		if (!fail_alloc_stop()) {
+			TEST_ASSERT_TRUE(mounted);
+			break;
+		}
+
+		TEST_ASSERT_FALSE(mounted);
+	}
 }
 
 static int read_at(struct ocre_vfs_file *file, void *data, size_t size, uint64_t offset)
@@ -179,8 +191,13 @@ static void test_files(void)
 
 int main(void)
 {
+	/* Not with an assertion, which needs a test that it can end */
+
+	if (ocre_vfs_register_driver(&ocre_vfs_mmio_driver)) {
+		return 1;
+	}
+
 	UNITY_BEGIN();
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&ocre_vfs_mmio_driver));
 	RUN_TEST(test_options);
 	RUN_TEST(test_access);
 	RUN_TEST(test_files);

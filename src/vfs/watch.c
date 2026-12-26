@@ -27,6 +27,28 @@ LOG_MODULE_REGISTER(vfs_watch, CONFIG_OCRE_LOG_LEVEL);
 
 #define FALLBACK_WAIT 20000000
 
+#ifdef CONFIG_OCRE_VFS_NO_WATCH_THREAD
+
+/* The system does not allow a thread that waits for these files. Who waits for one looks again from time to time. */
+
+void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *timeout)
+{
+	if (*timeout > FALLBACK_WAIT) {
+		*timeout = FALLBACK_WAIT;
+	}
+}
+
+void ocre_vfs_unwatch(struct ocre_vfs_file *file)
+{
+}
+
+#else
+
+/* After the thread failed, or could not be started, do not try again before this time. If not, who waits would start
+ * a thread that fails, again and again. */
+
+#define THREAD_RETRY INT64_C(1000000000)
+
 struct watch {
 	struct ocre_vfs_file *file;
 	int fd;
@@ -44,6 +66,7 @@ static bool waiting;	 /* The thread is in poll(), and uses the watches without t
 static size_t max_files; /* The system cannot wait for more. Only known after it failed. */
 static unsigned int rounds;
 static int event;
+static int64_t retry_at; /* 0 if a thread can be started now */
 
 /* Returns false if there is not enough memory */
 
@@ -138,6 +161,7 @@ static void *watch_thread(void *arg)
 				ocre_vfs_notify(watch->file);
 			}
 
+			retry_at = ocre_vfs_now() + THREAD_RETRY;
 			break;
 		}
 	}
@@ -157,13 +181,15 @@ static bool start_thread_locked(void)
 {
 	pthread_t thread;
 
-#ifdef CONFIG_OCRE_VFS_NO_WATCH_THREAD
-	return false;
-#endif
-
 	if (running) {
 		return true;
 	}
+
+	if (retry_at && ocre_vfs_now() < retry_at) {
+		return false;
+	}
+
+	retry_at = ocre_vfs_now() + THREAD_RETRY;
 
 	event = ocre_platform_event_create();
 	if (event < 0) {
@@ -179,6 +205,8 @@ static bool start_thread_locked(void)
 		close(event);
 		return false;
 	}
+
+	retry_at = 0;
 
 	pthread_detach(thread);
 	running = true;
@@ -255,6 +283,12 @@ void ocre_vfs_unwatch(struct ocre_vfs_file *file)
 		watches_count--;
 		watch->removed = true;
 
+		/* The files that could not be watched are gone. The next ones can try. */
+
+		if (!watches) {
+			retry_at = 0;
+		}
+
 		if (waiting) {
 			unsigned int round = rounds;
 
@@ -270,3 +304,5 @@ void ocre_vfs_unwatch(struct ocre_vfs_file *file)
 
 	free(watch);
 }
+
+#endif /* CONFIG_OCRE_VFS_NO_WATCH_THREAD */

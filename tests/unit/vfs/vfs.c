@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,12 +37,15 @@ static struct {
 	int poll_result; /* Atomic */
 	int read_result; /* Atomic */
 	int accept_result;
+	int sync_result;
 	int64_t timeout;
 
 	int mounted;
 	int opened;
 	int reads; /* Atomic */
-	int inside;
+	int syncs;
+	int inside;  /* Atomic */
+	bool broken; /* Atomic. The core did not keep a rule */
 	uint64_t offset;
 	size_t size;
 	int flags;
@@ -53,11 +57,27 @@ static struct {
 static struct ocre_vfs *vfs;
 static bool gives_up;
 
-static int enter(int result)
-{
-	/* Never two at the same time for the same container */
+/* The functions of the driver also run in the threads of a test, where an assertion cannot end the test. They only
+ * note what is wrong, and tearDown() looks at it. */
 
-	TEST_ASSERT_EQUAL_INT(1, __atomic_add_fetch(&driver.inside, 1, __ATOMIC_SEQ_CST));
+static void expect(bool condition)
+{
+	if (!condition) {
+		__atomic_store_n(&driver.broken, true, __ATOMIC_SEQ_CST);
+	}
+}
+
+/* Never two at the same time for the same container. Each function of the driver begins with enter() and ends with
+ * leave(). In between, another thread gets its chance to come in, if the core does not stop it. */
+
+static void enter(void)
+{
+	expect(__atomic_add_fetch(&driver.inside, 1, __ATOMIC_SEQ_CST) == 1);
+	sched_yield();
+}
+
+static int leave(int result)
+{
 	__atomic_sub_fetch(&driver.inside, 1, __ATOMIC_SEQ_CST);
 
 	return result;
@@ -94,6 +114,8 @@ static const char *fake_directory(void *mnt, bool *read_only)
 
 static int fake_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
+	enter();
+
 	/* The first time, data is NULL. If it was not finished, it is called again with the same file. */
 
 	if (!file->data) {
@@ -113,90 +135,109 @@ static int fake_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 
 	__atomic_store_n(&driver.last, file, __ATOMIC_SEQ_CST);
 
-	return enter(result);
+	return leave(result);
 }
 
 static void fake_close(struct ocre_vfs_file *file)
 {
-	TEST_ASSERT_EQUAL_PTR(&driver, file->data);
+	enter();
+	expect(file->data == &driver);
 	driver.opened--;
-	enter(0);
+	leave(0);
 }
 
 static ssize_t fake_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
 {
+	enter();
 	driver.offset = offset;
 	driver.size = size;
 	__atomic_add_fetch(&driver.reads, 1, __ATOMIC_SEQ_CST);
 
-	return enter(__atomic_load_n(&driver.read_result, __ATOMIC_SEQ_CST));
+	return leave(__atomic_load_n(&driver.read_result, __ATOMIC_SEQ_CST));
 }
 
 static ssize_t fake_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
 {
+	enter();
 	driver.offset = offset;
 	driver.size = size;
 
-	return enter(__atomic_load_n(&driver.read_result, __ATOMIC_SEQ_CST));
+	return leave(__atomic_load_n(&driver.read_result, __ATOMIC_SEQ_CST));
 }
 
 static int fake_poll(struct ocre_vfs_file *file, int64_t *timeout)
 {
-	TEST_ASSERT_TRUE(*timeout == OCRE_VFS_FOREVER);
+	enter();
+	expect(*timeout == OCRE_VFS_FOREVER);
 
 	if (driver.timeout) {
 		*timeout = driver.timeout;
 	}
 
-	return enter(__atomic_load_n(&driver.poll_result, __ATOMIC_SEQ_CST));
+	return leave(__atomic_load_n(&driver.poll_result, __ATOMIC_SEQ_CST));
 }
 
 static int fake_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 {
+	enter();
+
 	if (!driver.accept_result) {
 		client->data = &driver;
 		driver.opened++;
 	}
 
-	return enter(driver.accept_result);
+	return leave(driver.accept_result);
 }
 
 static int fake_shutdown(struct ocre_vfs_file *file, int how)
 {
-	return enter(how == OCRE_VFS_WRITE ? 0 : -ENOTCONN);
+	enter();
+
+	return leave(how == OCRE_VFS_WRITE ? 0 : -ENOTCONN);
 }
 
 static int fake_truncate(struct ocre_vfs_file *file, uint64_t size)
 {
+	enter();
 	driver.offset = size;
 
-	return enter(0);
+	return leave(0);
+}
+
+static int fake_sync(struct ocre_vfs_file *file)
+{
+	enter();
+	driver.syncs++;
+
+	return leave(driver.sync_result);
 }
 
 static int fake_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
-	TEST_ASSERT_EQUAL_INT(OCRE_VFS_CHARACTER_DEVICE, st->type);
-	TEST_ASSERT_TRUE(!st->size && !st->mtime);
+	enter();
+	expect(st->type == OCRE_VFS_CHARACTER_DEVICE && !st->size && !st->mtime);
 
 	if (!strcmp(path, "missing")) {
-		return enter(-ENOENT);
+		return leave(-ENOENT);
 	}
 
 	st->type = OCRE_VFS_REGULAR_FILE;
 	st->size = strlen(path);
 
-	return enter(0);
+	return leave(0);
 }
 
 static int fake_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
 {
+	enter();
+
 	if (index) {
-		return enter(-ENOENT);
+		return leave(-ENOENT);
 	}
 
 	strcpy(name, "entry");
 
-	return enter(0);
+	return leave(0);
 }
 
 static const char *const fake_options[] = {"value", "a,b", "flag", NULL};
@@ -215,6 +256,7 @@ static const struct ocre_vfs_driver fake_driver = {
 	.accept = fake_accept,
 	.shutdown = fake_shutdown,
 	.truncate = fake_truncate,
+	.sync = fake_sync,
 	.stat = fake_stat,
 	.readdir = fake_readdir,
 };
@@ -273,7 +315,7 @@ int __wrap_pthread_condattr_init(pthread_condattr_t *attr)
 
 static bool give_up(void *caller)
 {
-	TEST_ASSERT_EQUAL_PTR(&vfs, caller);
+	expect(caller == &vfs);
 
 	return __atomic_load_n(&gives_up, __ATOMIC_SEQ_CST);
 }
@@ -292,6 +334,7 @@ void tearDown(void)
 	ocre_vfs_destroy(vfs);
 	TEST_ASSERT_EQUAL_INT(0, driver.mounted);
 	TEST_ASSERT_EQUAL_INT(0, driver.opened);
+	TEST_ASSERT_FALSE_MESSAGE(driver.broken, "The driver saw something that the core must not do");
 }
 
 static struct ocre_vfs *create(const char *device)
@@ -736,9 +779,21 @@ static void test_open(void)
 	TEST_ASSERT_TRUE(driver.size == 4 && driver.offset == 6);
 	TEST_ASSERT_EQUAL_INT(-EBADF, ocre_vfs_read(other, driver.path, 8, 0, false, &vfs));
 
+	/* Nothing to read or to write is not for the driver, which could take it for a message or for a command */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, driver.path, 0, 1, false, &vfs));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_write(other, "", 0, 2, false, &vfs));
+	TEST_ASSERT_TRUE(driver.size == 4 && driver.offset == 6);
+	TEST_ASSERT_EQUAL_INT(-EBADF, ocre_vfs_write(file, "", 0, 0, false, &vfs));
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_truncate(other, 9));
 	TEST_ASSERT_TRUE(driver.offset == 9);
 	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_truncate(file, 9));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_sync(other));
+	TEST_ASSERT_EQUAL_INT(1, driver.syncs);
+	driver.sync_result = -EIO;
+	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_sync(file));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(file, OCRE_VFS_WRITE));
 	TEST_ASSERT_EQUAL_INT(-ENOTCONN, ocre_vfs_shutdown(file, OCRE_VFS_READ));
@@ -782,6 +837,7 @@ static void test_small_drivers(void)
 	TEST_ASSERT_EQUAL_INT(READ_WRITE, ocre_vfs_poll(file, &timeout));
 	TEST_ASSERT_TRUE(timeout == OCRE_VFS_FOREVER);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_sync(file));
 	ocre_vfs_close(file);
 
 	ocre_vfs_find(vfs, "/plain", &mount, &relative);
@@ -1134,9 +1190,20 @@ static void test_waker(void)
 
 static int use_files(void *arg)
 {
+	const struct ocre_vfs_mount *mount;
+	const char *relative;
+
+	if (ocre_vfs_find(vfs, "/f", &mount, &relative) != OCRE_VFS_INSIDE) {
+		return 1;
+	}
+
 	for (int i = 0; i < 300; i++) {
-		struct ocre_vfs_file *file = open_file("/f", READ_WRITE, i % 2);
+		struct ocre_vfs_file *file;
 		char byte;
+
+		if (ocre_vfs_open(vfs, mount, relative, READ_WRITE, i % 2, &vfs, &file)) {
+			return 1;
+		}
 
 		ocre_vfs_read(file, &byte, 1, 0, i % 3, &vfs);
 		ocre_vfs_notify(file);
@@ -1178,13 +1245,19 @@ static void test_now(void)
 
 int main(void)
 {
+	static const struct ocre_vfs_driver *const drivers[] = {
+		&fake_driver, &empty_driver, &host_driver, &plain_driver, &server_driver, &number_driver,
+	};
+
+	/* Not with an assertion, which needs a test that it can end */
+
+	for (size_t i = 0; i < sizeof(drivers) / sizeof(drivers[0]); i++) {
+		if (ocre_vfs_register_driver(drivers[i])) {
+			return 1;
+		}
+	}
+
 	UNITY_BEGIN();
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&fake_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&empty_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&host_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&plain_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&server_driver));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&number_driver));
 	RUN_TEST(test_register);
 	RUN_TEST(test_options);
 	RUN_TEST(test_invalid_devices);

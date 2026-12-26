@@ -37,7 +37,7 @@ If you call the Ocre Library from another thread, and not from `main()`, give th
 
 ## Features
 
-By default, containers can only compute and write to the console. Everything else is disabled. **If a container asks for a capability that is not enabled here, it is ignored without an error.**
+By default, containers can only compute and write to the console. Everything else is disabled. **If a container asks for a capability that is not enabled here, it is ignored without an error.** The exception is `ocre:shared_heap`: without `CONFIG_OCRE_SHARED_HEAP`, the container is not created.
 
 | Option | What it enables | Capability of the container |
 |--------|-----------------|-----------------------------|

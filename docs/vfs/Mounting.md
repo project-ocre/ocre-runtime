@@ -103,18 +103,20 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 |----------|--------------|
 | `open()` with `O_CREAT` | The file exists already, so this has no effect. With `O_EXCL`, it fails with `EEXIST` |
 | `open()` with `O_DIRECTORY`, or of something below the file | Fails with `ENOTDIR` |
+| A path of more than 4096 bytes, in any function | Fails with `ENAMETOOLONG`. A relative path counts together with its directory. This is for all the paths of a container that has a virtual file, also the ones of its usual files |
 | `open()` or `accept()` with too many files | Fails with `EMFILE`, and the driver does not notice it. So a client that waits for `accept()` is not lost. A thread that waits in one of them already counts. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr and NuttX, which is 16 by default. A directory of `bind` and what is in it do not count, because the runtime engine serves them |
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
 | `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
 | `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices and connections, they fail with `ESPIPE` |
 | `recv()`, `send()`, `accept()`, `shutdown()` | Only for connections. For the other files, they fail with `ENOTSOCK`. The flags of `recv()` are not supported: with one of them, it fails with `ENOTSUP` |
+| The other functions for sockets, such as `setsockopt()`, `getpeername()` and `recvfrom()` | They are in the library for sockets of the runtime engine, which does not know the virtual files: they fail with `EBADF` |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND` |
 | `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind`. With [`timerfd`](drivers/timerfd.md#get-the-time-that-is-left), `fstat()` gives the state of the timer instead |
 | `isatty()` | Always 0 |
 | `ftruncate()` | Fails with `EINVAL`, except for `bind` |
-| `fsync()`, `fdatasync()` | Do nothing, and succeed |
+| `fsync()`, `fdatasync()` | Save a file of [`bind`](drivers/bind.md#a-file). For the other drivers, they do nothing, and succeed |
 | `unlink()`, `rmdir()`, `rename()` | Fail with `EBUSY`. This is also for the directories that lead to a virtual file |
 | `mkdir()`, `symlink()`, and `link()` to this path | Fail with `EEXIST` |
 | `link()` from this path | Fails with `EXDEV` |
@@ -132,6 +134,8 @@ A function that waits can always be interrupted:
 A directory that is mounted with `bind` is served by the runtime engine, and not by a driver. So all of this is only for the directory itself, and not for the files in it.
 
 A symbolic link to a virtual file does not work.
+
+The file descriptors of virtual files are large numbers, from 1048576. `poll()` and `select()` work with them, but a program must not use one as the index of a small table.
 
 ## Errors
 
@@ -174,4 +178,4 @@ Each time that the container starts, its files are open for the first time. For 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
 - Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. The dangerous one is [`mmio`](drivers/mmio.md#security).
 - Ocre does not check if two containers use the same thing, for example the same pin.
-- **Do not use a virtual file to hide a secret** that is in a mounted directory. If the container can write there, it can make a symbolic link that leads to the file below. Mount another directory instead.
+- **Do not use a virtual file to hide a secret** that is in a mounted directory. A symbolic link in that directory leads to the file below, also a link that was already there, and also if the directory is read-only. Mount another directory instead.

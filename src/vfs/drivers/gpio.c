@@ -151,7 +151,7 @@ static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
 
 	int edge = parse_choice(options, "edge", edges);
 	if (edge < 0 || (output && (*output || edge))) {
-		LOG_ERR("A pin can have out, or edge=rising|falling|both, but not both of them");
+		LOG_ERR("A pin can have out, which has no value, or edge=rising|falling|both, but not both of them");
 		return -EINVAL;
 	}
 
@@ -294,13 +294,10 @@ static ssize_t gpio_write(struct ocre_vfs_file *file, const void *buffer, size_t
 	char text[8];
 	bool level;
 
-	if (size >= sizeof(text)) {
-		return -EINVAL;
+	const ssize_t done = ocre_vfs_first_line(buffer, size, text, sizeof(text));
+	if (done < 0) {
+		return done;
 	}
-
-	memcpy(text, buffer, size);
-	text[size] = '\0';
-	text[strcspn(text, "\n")] = '\0';
 
 	if (!strcmp(text, "0") || !strcmp(text, "1")) {
 		level = text[0] == '1';
@@ -317,7 +314,7 @@ static ssize_t gpio_write(struct ocre_vfs_file *file, const void *buffer, size_t
 
 	mount->level = level;
 
-	return size;
+	return done;
 }
 
 static int gpio_poll(struct ocre_vfs_file *file, int64_t *timeout)

@@ -161,8 +161,13 @@ static int stream_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 		return -ENOTDIR;
 	}
 
-	if (((file->flags & OCRE_VFS_READ) && mount->write_only) ||
-	    ((file->flags & OCRE_VFS_WRITE) && mount->read_only)) {
+	/* The same error as for the other drivers with this option */
+
+	if ((file->flags & OCRE_VFS_WRITE) && mount->read_only) {
+		return -EROFS;
+	}
+
+	if ((file->flags & OCRE_VFS_READ) && mount->write_only) {
 		return -EACCES;
 	}
 

@@ -185,6 +185,32 @@ static void test_options(void)
 	TEST_ASSERT_FALSE(tmp_exists("buses"));
 }
 
+/* What a container can ask for, and is not there */
+
+static void test_wrong_paths(void)
+{
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/bus=messages", "/topic=messages,topic=a"), tmp_dir, NULL);
+	const struct ocre_vfs_mount *mount;
+	const char *relative;
+	struct ocre_vfs_file *file;
+	char name[80];
+
+	TEST_ASSERT_NOT_NULL(vfs);
+	ocre_vfs_start(vfs);
+
+	ocre_vfs_find(vfs, "/bus", &mount, &relative);
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_open(vfs, mount, "Upper", OCRE_VFS_READ, false, NULL, &file));
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_open(vfs, mount, "a/b", OCRE_VFS_READ, false, NULL, &file));
+
+	/* A topic is not a directory */
+
+	ocre_vfs_find(vfs, "/topic", &mount, &relative);
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_readdir(vfs, mount, "", 0, name, sizeof(name)));
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_open(vfs, mount, "x", OCRE_VFS_READ, false, NULL, &file));
+
+	ocre_vfs_destroy(vfs);
+}
+
 static void test_contexts(void)
 {
 	char here_path[256], there_path[256];
@@ -231,7 +257,9 @@ static int read_one(void *file)
 	return (int)ocre_vfs_read(file, buffer, sizeof(buffer), 0, false, NULL);
 }
 
-/* If who waits is not woken up, it only looks again after one second */
+/* If who waits is not woken up, the test does not end: the unit tests build the core without the wait of one second
+ * after which it looks again by itself.
+ */
 
 static void test_wake_up(void)
 {
@@ -239,7 +267,6 @@ static void test_wake_up(void)
 	struct ocre_vfs *sender = create_files(tmp_dir);
 	struct ocre_vfs_file *in = open_topic(vfs, "a", OCRE_VFS_READ);
 	struct ocre_vfs_file *out = open_topic(sender, "a", OCRE_VFS_WRITE);
-	int64_t waited = 0;
 
 	TEST_ASSERT_TRUE(in && out);
 
@@ -249,14 +276,10 @@ static void test_wake_up(void)
 		worker_start(&worker, read_one, in);
 		TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 
-		const int64_t start = ocre_vfs_now();
-
 		TEST_ASSERT_EQUAL_INT(3, write_topic(out, "abc", 3));
 		TEST_ASSERT_EQUAL_INT(3, worker_join(&worker));
-		waited += ocre_vfs_now() - start;
 	}
 
-	TEST_ASSERT_LESS_THAN_INT(2000, (int)(waited / 1000000));
 	ocre_vfs_close(in);
 	ocre_vfs_close(out);
 	ocre_vfs_destroy(vfs);
@@ -790,6 +813,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_options);
+	RUN_TEST(test_wrong_paths);
 	RUN_TEST(test_contexts);
 	RUN_TEST(test_wake_up);
 	RUN_TEST(test_no_memory);
