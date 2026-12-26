@@ -37,6 +37,14 @@ CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/uni
 CFLAGS += -DUNITY_USE_FLUSH_STDOUT
 
 CFLAGS += -DOCRE_TEST_SOURCE='"$(OCRE_TEST_SOURCE)"'
+
+# Only for the suite of the virtual files: the driver of docs/vfs/WritingDrivers.md, which build.sh takes out of the page
+
+ifneq ($(OCRE_TEST_EXAMPLES),)
+CSRCS += temperature.c
+VPATH += $(OCRE_TEST_EXAMPLES)
+CFLAGS += ${INCDIR_PREFIX}$(OCRE_TEST_EXAMPLES)
+endif
 endif
 
 include $(APPDIR)/Application.mk

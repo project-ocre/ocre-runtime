@@ -2390,6 +2390,13 @@ void test_end_waiting_to_send(void)
 
 void test_bind_device(void)
 {
+#ifdef __NuttX__
+	/* The container would wait in its first read(), and so would each test after this one. For the driver bind, the
+	 * system has to do what O_NONBLOCK says. */
+
+	TEST_IGNORE_MESSAGE("On NuttX, read() of a pseudo terminal that was opened with O_NONBLOCK waits");
+#endif
+
 	char terminal[128];
 	char buffer[8] = "";
 	struct termios settings;

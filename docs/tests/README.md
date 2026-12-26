@@ -53,7 +53,7 @@ Start with the quickest one that covers your change:
 | `src/platform/nuttx`, or a file of `src/platform/posix` that NuttX uses | System on NuttX, for both `sim` and QEMU |
 | `src/programs/nuttx` | System on NuttX, for both `sim` and QEMU |
 | `src/shell`, `docs/cli` | Unit, end-to-end for all the targets, and the [manual pages](../RenderDocs.md#manual-pages) |
-| `src/vfs`, `src/platform/zephyr/vfs`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr, end-to-end on NuttX |
+| `src/vfs`, `src/platform/zephyr/gpio.c`, `src/platform/nuttx/gpio.c` | Unit, system on Linux and Zephyr, end-to-end on NuttX |
 | `docs/vfs` | System and end-to-end on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) and the options of the drivers, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
