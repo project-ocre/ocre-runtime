@@ -175,7 +175,7 @@ static void serve(struct local *local, const struct ocre_ipc_message *request, c
 	if (error) {
 		answer->error = error;
 	} else {
-		ocre_local_call(local, request, fd_count ? fds : NULL, client, answer);
+		ocre_local_call(local, request, fd_count ? fds : NULL, client, NULL, answer);
 	}
 
 	if (messages >= 0) {

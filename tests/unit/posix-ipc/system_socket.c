@@ -135,7 +135,7 @@ static int run_client(const char *path, uid_t user, bool in_group)
 
 		become(user, in_group);
 		capture_start();
-		int rc = ocre_ipc_call(path, &request, NULL, &answer);
+		int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer);
 		capture_stop();
 
 		if (!rc) {

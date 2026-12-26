@@ -34,6 +34,7 @@
 #include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/restart.h"
+#include "../../ocre/util/detach_keys.h"
 #include "../../ocre/util/directory.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
@@ -833,8 +834,271 @@ static enum ocre_ipc_error list(const struct local *local, int client, struct oc
 	return OCRE_IPC_OK;
 }
 
+/* Somebody who is attached to a container. The first file of each three is the input. */
+struct attached {
+	const struct local *local;
+	const char *id;
+	const int *user;
+	int container[OCRE_IPC_STDIO_COUNT]; /* Our ends of the pipes. Negative if closed. */
+	const sigset_t *wait_mask;
+	struct ocre_detach_keys keys;
+	bool terminal;	/* The input is typed by a user, so the keys and Ctrl-C are special */
+	bool has_input; /* The container wants the input */
+};
+
+/* What to do after copying some data, besides leaving (1) and failing (-1) */
+#define CONTINUE   2
+
+#define CHUNK_SIZE 4096
+#define CTRL_C	   0x03
+
+static void close_end(int *fd)
+{
+	if (*fd >= 0) {
+		close(*fd);
+		*fd = -1;
+	}
+}
+
+/* Returns 1 if there is something to do, 0 to try again, and negative if a signal has ended this */
+static int wait_for(const struct attached *attached, struct pollfd *pfds, nfds_t count)
+{
+	if (ppoll(pfds, count, NULL, attached->wait_mask) >= 0) {
+		return 1;
+	}
+
+	if (errno == EINTR) {
+		return attached->wait_mask ? -1 : 0;
+	}
+
+	perror("poll");
+
+	return -1;
+}
+
+static int write_all(const struct attached *attached, int fd, const char *data, size_t len)
+{
+	/* Who reads this can have stopped, for example a container that never reads its input. The user must still be
+	 * able to leave.
+	 */
+
+	while (len) {
+		sigset_t blocked;
+		struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+
+		if (wait_for(attached, &pfd, 1) < 0) {
+			return -1;
+		}
+
+		/* A terminal can still block, if there is not enough space for all of it */
+
+		pthread_sigmask(SIG_SETMASK, attached->wait_mask, &blocked);
+		ssize_t written = write(fd, data, len);
+		const int error = errno;
+		pthread_sigmask(SIG_SETMASK, &blocked, NULL);
+
+		if (written < 0 && (error != EINTR || attached->wait_mask) && error != EAGAIN) {
+			return -1;
+		}
+
+		data += written > 0 ? written : 0;
+		len -= written > 0 ? written : 0;
+	}
+
+	return 0;
+}
+
+static int copy_output(struct attached *attached, int i)
+{
+	char data[CHUNK_SIZE];
+
+	ssize_t len = read(attached->container[i], data, sizeof(data));
+	if (len < 0) {
+		return errno == EINTR ? CONTINUE : -1;
+	}
+
+	if (len == 0) {
+		close_end(&attached->container[i]);
+		return CONTINUE;
+	}
+
+	return write_all(attached, attached->user[i], data, len) ? -1 : CONTINUE;
+}
+
+/* The user has typed Ctrl-C. If this fails, the container has already ended. */
+static void interrupt(const struct attached *attached)
+{
+	struct ocre_ipc_message answer = {0};
+	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
+
+	ocre_ipc_add(&request, "id", attached->id);
+
+	if (!request.failed) {
+		call_container(attached->local, &request, NULL, -1, &answer);
+	}
+
+	ocre_ipc_clear(&answer);
+	ocre_ipc_clear(&request);
+}
+
+static int copy_input(struct attached *attached, bool *open)
+{
+	size_t len;
+	char typed[CHUNK_SIZE];
+	char data[CHUNK_SIZE + OCRE_DETACH_KEYS_MAX];
+	const char *ctrl_c = NULL;
+	bool left = false;
+
+	ssize_t count = read(attached->user[0], typed, sizeof(typed));
+	if (count < 0) {
+		return errno == EINTR || errno == EAGAIN ? CONTINUE : -1;
+	}
+
+	if (count == 0) {
+		/* We can still show the output */
+
+		*open = false;
+		close_end(&attached->container[0]);
+		return CONTINUE;
+	}
+
+	if (attached->terminal) {
+		left = ocre_util_detach_keys_match(&attached->keys, typed, count, data, &len);
+		ctrl_c = len ? memchr(data, CTRL_C, len) : NULL;
+		len = ctrl_c ? (size_t)(ctrl_c - data) : len;
+	} else {
+		memcpy(data, typed, count);
+		len = count;
+	}
+
+	if (attached->has_input && attached->container[0] >= 0 &&
+	    write_all(attached, attached->container[0], data, len)) {
+		close_end(&attached->container[0]);
+	}
+
+	if (ctrl_c) {
+		interrupt(attached);
+	}
+
+	return left ? 1 : CONTINUE;
+}
+
+/* Copy everything between the user and the container. Returns 0 if the container closed its output, 1 if the user typed
+ * the keys to leave, and negative on failure.
+ */
+static int copy(struct attached *attached)
+{
+	bool input_open = attached->terminal || attached->has_input;
+
+	while (attached->container[1] >= 0 || attached->container[2] >= 0) {
+		struct pollfd pfds[] = {
+			{.fd = input_open ? attached->user[0] : -1, .events = POLLIN},
+			{.fd = attached->container[1], .events = POLLIN},
+			{.fd = attached->container[2], .events = POLLIN},
+		};
+
+		int rc = wait_for(attached, pfds, OCRE_IPC_STDIO_COUNT);
+		if (rc < 0) {
+			return -1;
+		}
+
+		if (!rc) {
+			continue;
+		}
+
+		rc = CONTINUE;
+
+		for (int i = 1; i < OCRE_IPC_STDIO_COUNT && rc == CONTINUE; i++) {
+			if (pfds[i].revents) {
+				rc = copy_output(attached, i);
+			}
+		}
+
+		if (rc == CONTINUE && pfds[0].revents) {
+			rc = copy_input(attached, &input_open);
+		}
+
+		if (rc != CONTINUE) {
+			return rc;
+		}
+	}
+
+	return 0;
+}
+
+/* The supervisor must never wait for the user. So it gets pipes, and this copies the data between them and the files of
+ * the user, until the container ends or the user leaves.
+ */
+static enum ocre_ipc_error attach(const struct local *local, const struct ocre_ipc_message *request, const int *fds,
+				  int client, const sigset_t *wait_mask, struct ocre_ipc_message *answer)
+{
+	pthread_t thread = 0;
+	int theirs[] = {-1, -1, -1};
+	enum ocre_ipc_error ret = OCRE_IPC_ERROR_FAILED;
+	const char *keys = ocre_ipc_get(request, "keys");
+	struct ocre_ipc_message accepted = {0};
+	struct attached attached = {
+		.local = local,
+		.id = ocre_ipc_get(request, "id"),
+		.user = fds,
+		.container = {-1, -1, -1},
+		.wait_mask = wait_mask,
+		.terminal = ocre_ipc_get(request, "terminal"),
+	};
+
+	if (ocre_util_detach_keys_parse(&attached.keys, keys)) {
+		fprintf(stderr, "Invalid keys '%s'. They are for example 'ctrl-x,d'\n", keys);
+		return ret;
+	}
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		int ends[2];
+
+		if (pipe2(ends, O_CLOEXEC)) {
+			perror("pipe2");
+			goto finish;
+		}
+
+		/* The first one is the end to read from */
+
+		attached.container[i] = ends[i == 0 ? 1 : 0];
+		theirs[i] = ends[i == 0 ? 0 : 1];
+	}
+
+	if (start_watching(client, &thread)) {
+		goto finish;
+	}
+
+	ret = call_container(local, request, theirs, client, &accepted);
+	attached.has_input = ocre_ipc_get(&accepted, "input");
+	ocre_ipc_clear(&accepted);
+
+	/* The supervisor has its own copies. Without this, we would never know that it closed them. */
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_end(&theirs[i]);
+	}
+
+	if (!ret) {
+		const int rc = copy(&attached);
+
+		ret = rc < 0 ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK;
+		ocre_ipc_add(answer, "left", rc > 0 ? "1" : NULL);
+	}
+
+	stop_watching(client, thread);
+
+finish:
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_end(&theirs[i]);
+		close_end(&attached.container[i]);
+	}
+
+	return ret;
+}
+
 void ocre_local_call(struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
-		     struct ocre_ipc_message *answer)
+		     const sigset_t *wait_mask, struct ocre_ipc_message *answer)
 {
 	const char *id = ocre_ipc_get(request, "id");
 	const char *name = ocre_ipc_get(request, "name");
@@ -865,6 +1129,9 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 			break;
 		case OCRE_IPC_PULL:
 			answer->error = pull(local, request, fds, client);
+			break;
+		case OCRE_IPC_ATTACH:
+			answer->error = attach(local, request, fds, client, wait_mask, answer);
 			break;
 		case OCRE_IPC_LOGS:
 			answer->error = print_logs(local, request, fds, client);

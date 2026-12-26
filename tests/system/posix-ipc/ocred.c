@@ -1505,7 +1505,7 @@ void test_daemon_of_another_user(void)
 
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 	struct ocre_ipc_message answer;
-	int rc = ocre_ipc_call(path, &request, NULL, &answer);
+	int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer);
 	int status = daemon_wait(pid);
 	unlink(path);
 
@@ -1656,6 +1656,125 @@ void test_image_is_not_a_file(void)
 
 #define OCRE_CLI OCRE_CLI_PATH
 #include "../attach.h"
+
+/* Read from a pipe until this text arrives, or until its end if it is NULL */
+static void expect_from(int fd, const char *text)
+{
+	char output[1024];
+	size_t len = 0;
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	for (;;) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, ATTACH_TIMEOUT_MS), text ? text : "no end");
+
+		ssize_t n = read(fd, output + len, sizeof(output) - 1 - len);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, n);
+		len += n;
+		output[len] = '\0';
+
+		if (!n || (text && strstr(output, text))) {
+			TEST_ASSERT_EQUAL_MESSAGE(text != NULL, n > 0, output);
+			return;
+		}
+	}
+}
+
+/* A client in another language, which does not even have a terminal, but says that a user types */
+void test_attach_protocol(void)
+{
+	int input[2], output[2];
+	struct ocre_ipc_message answer;
+	static const char request[] = "ocre 1 attach\nid=id\nterminal=1\nkeys=q,ctrl-w\n\n";
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+
+	for (int i = 0; i < 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, pipe2(input, O_CLOEXEC));
+		TEST_ASSERT_EQUAL_INT(0, pipe2(output, O_CLOEXEC));
+
+		const int fds[] = {input[0], output[1], output[1]};
+		int s = raw_connect();
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, sizeof(request) - 1, fds, 3));
+		close(input[0]);
+		close(output[1]);
+
+		TEST_ASSERT_EQUAL_INT(6, write(input[1], "hello\n", 6));
+		expect_from(output[0], "hello\r\nhello\n");
+
+		if (i == 0) {
+			/* Leave with the keys */
+
+			TEST_ASSERT_EQUAL_INT(2, write(input[1], "q\027", 2));
+			answer = raw_answer(s);
+			TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+			TEST_ASSERT_EQUAL_STRING("1", ocre_ipc_get(&answer, "left"));
+			ocre_ipc_clear(&answer);
+			assert_running();
+		} else if (i == 1) {
+			/* Without saying anything. Then nobody uses our files anymore. */
+
+			close(s);
+			expect_from(output[0], NULL);
+			assert_running();
+		} else {
+			TEST_ASSERT_EQUAL_INT(1, write(input[1], "\003", 1));
+			answer = raw_answer(s);
+			TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+			TEST_ASSERT_NULL(ocre_ipc_get(&answer, "left"));
+			ocre_ipc_clear(&answer);
+		}
+
+		close(input[1]);
+		close(output[0]);
+	}
+
+	attach_run("timeout 5 " OCRE_CLI " wait id", "137\n");
+}
+
+/* The daemon is blocked, because nobody reads what the container writes. It still sees that the client is gone. */
+void test_attach_client_gone_while_writing(void)
+{
+	int output[2];
+	static const char request[] = "ocre 1 attach\nid=id\n\n";
+
+	/* Slowly, so that nothing is lost on the way to our pipe */
+
+	attach_run("((for i in $(seq 100); do seq 1000 1999; sleep 0.1; done) | " OCRE_CLI
+		   " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1",
+		   "");
+	TEST_ASSERT_EQUAL_INT(0, pipe2(output, O_CLOEXEC));
+
+	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+	int s = raw_connect();
+	const int fds[] = {null_fd, output[1], output[1]};
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, sizeof(request) - 1, fds, 3));
+	close(null_fd);
+	close(output[1]);
+
+	/* This is more than what fits */
+
+	usleep(4000000);
+	close(s);
+
+	/* What fits in the pipe, and then the end */
+
+	size_t total = 0;
+	ssize_t n;
+	char data[4096];
+	struct pollfd pfd = {.fd = output[0], .events = POLLIN};
+
+	usleep(500000);
+	while (poll(&pfd, 1, 1000) == 1 && (n = read(output[0], data, sizeof(data))) > 0) {
+		total += n;
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, n);
+	TEST_ASSERT_GREATER_THAN_size_t(0, total);
+	close(output[0]);
+	attach_run(OCRE_CLI " kill id > /dev/null", "");
+}
 
 /* Wait until the container has started at least this many times. It writes a line in each one. */
 static bool wait_for_runs(int count)
@@ -2200,6 +2319,52 @@ void test_logs_client_gone(void)
 	}
 }
 
+/* The same for who is attached. A terminal is worse than a pipe, because it takes a part of what is written. */
+void test_attach_client_gone_with_a_full_terminal(void)
+{
+	int terminals[3][2];
+	int sockets[3];
+	int children = 0;
+	static const char request[] = "ocre 1 attach\nid=id\n\n";
+
+	attach_run("(while sleep 0.02; do seq 1000 1999; done | " OCRE_CLI " run -n id cat.wasm > /dev/null 2>&1 &)",
+		   "");
+	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
+
+	/* The processes of the commands before this can still be ending */
+
+	usleep(500000);
+	children = count_daemon_children();
+
+	for (int i = 0; i < 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, openpty(&terminals[i][0], &terminals[i][1], NULL, NULL, NULL));
+		sockets[i] = raw_connect();
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[i], request, sizeof(request) - 1,
+						       (const int[]){terminals[i][1], terminals[i][1], terminals[i][1]},
+						       3));
+	}
+
+	usleep(3000000);
+	TEST_ASSERT_EQUAL_INT(children + 3, count_daemon_children());
+
+	for (int i = 0; i < 3; i++) {
+		close(sockets[i]);
+	}
+
+	for (int i = 0; i < POLL_COUNT && count_daemon_children() != children; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
+
+	for (int i = 0; i < 3; i++) {
+		close(terminals[i][0]);
+		close(terminals[i][1]);
+	}
+
+	attach_run(OCRE_CLI " kill id > /dev/null", "");
+}
+
 int main(void)
 {
 	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
@@ -2267,6 +2432,8 @@ int main(void)
 	RUN_TEST(test_background_daemon_same_terminal);
 	RUN_TEST(test_image_is_not_a_file);
 	RUN_ATTACH_TESTS();
+	RUN_TEST(test_attach_protocol);
+	RUN_TEST(test_attach_client_gone_while_writing);
 	RUN_TEST(test_restart_policy);
 	RUN_TEST(test_boot_fails);
 	RUN_TEST(test_daemon_restart_after_crash);
@@ -2280,5 +2447,6 @@ int main(void)
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_pull);
 	RUN_TEST(test_logs_client_gone);
+	RUN_TEST(test_attach_client_gone_with_a_full_terminal);
 	return UNITY_END();
 }

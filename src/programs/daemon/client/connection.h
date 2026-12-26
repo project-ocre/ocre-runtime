@@ -8,6 +8,8 @@
 #ifndef OCRE_CLIENT_CONNECTION_H
 #define OCRE_CLIENT_CONNECTION_H
 
+#include <signal.h>
+
 struct ocre_ipc_message;
 
 /*
@@ -30,7 +32,7 @@ void ocre_connection_close(struct connection *connection);
  * @brief Send a request and wait for the answer. Check ocre_ipc_call()
  */
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
-			 struct ocre_ipc_message *answer);
+			 const sigset_t *wait_mask, struct ocre_ipc_message *answer);
 
 /**
  * @brief From now on, write more messages to the standard error
