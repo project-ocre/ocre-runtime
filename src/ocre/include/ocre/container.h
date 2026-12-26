@@ -324,6 +324,31 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd);
 
 /**
+ * @brief Choose what a container that is not detached reads as its standard input
+ * @memberof ocre_container
+ *
+ * Use this if ocre_container_start() is not always called from the same terminal. Call it before
+ * ocre_container_start(), and with -1 after it, so that the container does not keep the terminal open. It can also be
+ * called while the container runs. But if the container is already waiting for input, it still gets this from the old
+ * one.
+ *
+ * The container has its own copy of the file descriptor. So the caller can close it, and still has to do this.
+ *
+ * This is only for a container that was created with -1 as its standard input. Before the first call, this is the one
+ * of this program. For a detached container, use ocre_container_attach().
+ *
+ * Only the Ocre Library on NuttX has this. On Linux and Zephyr it always fails, and the clients of the daemon do not
+ * have this function.
+ *
+ * @param container A pointer to the container
+ * @param stdin_fd The file descriptor to read from. With a negative number, the container has no input: it only finds
+ * the end of the file.
+ *
+ * @return Zero on success, non-zero on failure
+ */
+int ocre_container_set_input(struct ocre_container *container, int stdin_fd);
+
+/**
  * @brief Get detached mode
  * @memberof ocre_container
  *

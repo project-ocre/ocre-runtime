@@ -86,6 +86,7 @@ target_include_directories(test_container_log PRIVATE
 target_compile_definitions(test_container_log PRIVATE
     CONFIG_OCRE_CONTAINER_LOG_IN_RAM
     CONFIG_OCRE_CONTAINER_LOG_SIZE=512
+    CONFIG_OCRE_CONTAINER_INPUT
 )
 
 ocre_add_unit_test(storage
