@@ -64,6 +64,14 @@ else
     # The makefile of the test uses it. The object of the previous suite has the same name.
     export OCRE_TEST_SOURCE
     rm -f "$BUILD_DIR/apps/testing/ocre/.built" "$BUILD_DIR"/apps/testing/ocre/suite.c*.o
+
+    # The suite of the virtual files has its own programs, and tests the driver of the documentation
+    if [ "$SUITE" = vfs ]; then
+        cmake -S "$HERE/libc_apps" -B "$BUILD_DIR/libc_apps" > "$BUILD_DIR/libc_apps.log"
+        IMAGES="$IMAGES $(cat "$BUILD_DIR/libc_apps/images.txt")"
+        OCRE_TEST_EXAMPLES="$(cd "$BUILD_DIR/libc_apps/docs_examples" && pwd)"
+        export OCRE_TEST_EXAMPLES
+    fi
 fi
 
 set --
