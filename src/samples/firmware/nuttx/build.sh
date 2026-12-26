@@ -12,6 +12,7 @@
 #
 #   -i IMAGE  Put an image in the firmware: the name of one of ocre-sdk, such as hello-world, or the path of a file
 #   -c FILE   Add options of NuttX. If one is there more than once, the last one is used
+#   -t FILE   Trust the certificates in a file, for downloads with https
 #   -a DIR    Add the applications of a directory, which is like the one of the NuttX applications
 #
 # The options can be used several times. The result is in the directory "firmware" of BUILD_DIR.
@@ -29,7 +30,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 JOBS="${JOBS:-$(nproc)}"
 
 usage() {
-    echo "Usage: $0 [-i IMAGE]... [-c FILE]... [-a DIR]... BOARD [BUILD_DIR]"
+    echo "Usage: $0 [-i IMAGE]... [-c FILE]... [-t FILE]... [-a DIR]... BOARD [BUILD_DIR]"
     echo "These boards are supported:"
     echo "  esp32s3-devkit pimoroni-pico-plus-2-w qemu-armv7a sim"
     exit 2
@@ -38,10 +39,10 @@ usage() {
 # The options are read again below, when the build directory is there
 
 HAS_CONFIG=
-while getopts "i:c:a:" OPTION; do
+while getopts "i:c:t:a:" OPTION; do
     case "$OPTION" in
         c) HAS_CONFIG=1 ;;
-        i | a) ;;
+        i | t | a) ;;
         *) usage ;;
     esac
 done
@@ -131,14 +132,18 @@ CONFIG="$BUILD_DIR/extra.conf"
 IMAGES="$BUILD_DIR/images.c"
 
 cat "$HERE/prj.conf" > "$CONFIG"
-[ ! -f "$HERE/boards/$BOARD.conf" ] || cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
+if [ -f "$HERE/boards/$BOARD.conf" ]; then
+    ! grep -q "^CONFIG_OCRE_DOWNLOAD_HTTPS=y" "$HERE/boards/$BOARD.conf" || cat "$HERE/https.conf" >> "$CONFIG"
+    cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
+fi
 
 COUNT=0
 NAMES=
+CERTIFICATES=
 echo '#include "preload.h"' > "$IMAGES"
 
 OPTIND=1
-while getopts "i:c:a:" OPTION; do
+while getopts "i:c:t:a:" OPTION; do
     case "$OPTION" in
         i)
             FILE="$OPTARG"
@@ -158,6 +163,7 @@ while getopts "i:c:a:" OPTION; do
             COUNT=$((COUNT + 1))
             ;;
         c) cat "$OPTARG" >> "$CONFIG" ;;
+        t) CERTIFICATES="$CERTIFICATES $(cd "$(dirname "$OPTARG")" && pwd)/$(basename "$OPTARG")" ;;
         a)
             for DIR in "$OPTARG"/*/*; do
                 link_tree "$(cd "$DIR" && pwd)" "$BUILD_DIR/apps/${DIR#"$OPTARG"/}"
@@ -169,6 +175,15 @@ done
 
 printf 'const struct ocre_firmware_image ocre_firmware_images[] = {\n%s\t{0}};\n' "$NAMES" >> "$IMAGES"
 cmp -s "$IMAGES" "$FIRMWARE/images.c" || cp "$IMAGES" "$FIRMWARE/images.c"
+
+[ -z "$CERTIFICATES" ] || echo "CONFIG_OCRE_HTTPS_CA_FILES=\"${CERTIFICATES# }\"" >> "$CONFIG"
+
+# If somebody has disabled https with -c, the options that it needs are not there
+
+if ! grep "CONFIG_OCRE_DOWNLOAD_HTTPS[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"; then
+    grep -vxFf "$HERE/https.conf" "$CONFIG" > "$CONFIG.new"
+    mv "$CONFIG.new" "$CONFIG"
+fi
 
 add_options
 
