@@ -16,6 +16,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
 | Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
 | Bluetooth | Not used |
+| LED, and the BOOT button | Used by the containers, as [`led0`](#led) and `sw0` |
 
 The Pico Plus 2, without W, is not supported, because it has no network.
 
@@ -164,6 +165,16 @@ ocre:~$ wifi cred auto_connect
 ```
 
 The password is in the flash without encryption. Everybody with the board can read it. `wifi cred delete` does not remove it from the file, so use `fs rm /lfs/settings` and reset the board. Before you give the board to somebody else, write a complete `merged.hex`, which replaces the whole storage.
+
+## LED
+
+The LED of the board is on a pin of the Wi-Fi chip, and not of the microcontroller. For a container, it is a [pin](../../vfs/drivers/gpio.md) like others, with the name `led0`. Build the [example](../../vfs/drivers/gpio.md#blink), and run it:
+
+```
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+This needs Wi-Fi in the firmware, but no connection to a network. It is only an output.
 
 ## Test
 

@@ -37,7 +37,7 @@ These are the ones of the boards that Ocre supports. They work with the [firmwar
 | Board | LEDs | Button |
 |-------|------|--------|
 | [B-U585I-IOT02A](../../boards/zephyr/b_u585i_iot02a.md) | `led0`, `led1` | `sw0` |
-| [Pico Plus 2 W](../../boards/zephyr/pico_plus2.md) | None, because its LED belongs to the Wi-Fi chip | `sw0` |
+| [Pico Plus 2 W](../../boards/zephyr/pico_plus2.md#led) | `led0`, which is on the Wi-Fi chip | `sw0` |
 | [ESP32-S3-DevKitC-1](../../boards/zephyr/esp32s3_devkitc.md) | None, because the color of its LED is sent as data, and this driver cannot do this | `sw0` |
 
 The devicetree also says if the pin is active when it is low, and if it needs a resistor. So `1` means that the LED is on, or that the button is pressed, and the same command works on every board. The options `low` and `pull` are then not possible.
