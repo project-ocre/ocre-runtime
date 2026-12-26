@@ -132,7 +132,9 @@ It downloads the images with `ocre pull`, from a web server in the test. For htt
 
 Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 
-The differences between the targets are in `targets.py`. For example, the firmware does not start containers at boot. If something else is different, a test fails.
+The differences between the targets are in `targets.py`. For example, the shell of Zephyr has no pipes. If something else is different, a test fails.
+
+The test ends after 30 minutes, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this.
 
 The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
 
@@ -232,7 +234,7 @@ It takes about 8 minutes, because writing to the flash is slow. Without the addr
 
 ### Add a case
 
-Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After each case, the containers and volumes are removed.
+Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After `first.run()`, `first.status` is the exit status of the command. After each case, the containers and volumes are removed.
 
 If only some targets have a feature, add an attribute to `targets.py`, and `@needs("...")` before the function.
 

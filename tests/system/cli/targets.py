@@ -14,6 +14,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -41,17 +42,23 @@ class Target:
     has_socket_option = False
     has_workdir_option = False
 
-    #: A part of what "ocre -v run" shows, besides the address of the context
-    verbose_message = "Using context: "
+    #: A part of what "ocre -v run" shows. A firmware has nothing more to tell.
+    verbose_message = ""
 
-    #: The restart policy also starts the containers together with the system
-    has_start_at_boot = True
+    #: The test can tell everything to end, as when the system shuts down, and start it again: shut_down()
+    has_shutdown = True
 
     #: A container that never waits does not stop everything else
     has_preemption = True
 
-    #: Each container has a supervisor, which gets the signals of the system
-    has_supervisor = True
+    #: The test can send a signal to the daemon, to the supervisor of a container and to its process
+    can_signal_processes = True
+
+    #: The test can change the files of the working directory, and the directories of the mounts, behind Ocre
+    can_change_files = True
+
+    #: The log of a container is large, and it also has what the runtime engine tells about an error
+    has_engine_messages_in_log = True
 
     #: There are commands to start and stop all the containers together with the system
     has_service_commands = False
@@ -101,6 +108,9 @@ class Target:
 
     #: It has enough memory for the URL of a redirection with any length
     has_long_urls = True
+
+    #: A case has failed, so the logs can help
+    failed = False
 
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
@@ -247,9 +257,18 @@ class Linux(Target):
             os.geteuid())
         prefix = []
         if os.geteuid() == 0:
-            prefix = ["setpriv", f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups",
-                      # This user cannot write the profiles of the coverage
-                      "env", "LLVM_PROFILE_FILE=/dev/null"]
+            prefix = ["setpriv", f"--reuid={user.pw_uid}",
+                      f"--regid={user.pw_gid}", "--clear-groups"]
+            profile = os.environ.get("LLVM_PROFILE_FILE")
+            if profile:
+                # This user cannot write the profiles of the coverage where the others are, so it gets its own place
+                profiles = os.path.join(os.path.dirname(
+                    os.path.abspath(profile)), "test_cli.other")
+                shutil.rmtree(profiles, ignore_errors=True)
+                os.mkdir(profiles)
+                os.chmod(profiles, 0o777)
+                prefix += ["env",
+                           f"LLVM_PROFILE_FILE={profiles}/%m.profraw"]
         # To be able to enter the directories of the mounts, which are in this one
         os.chmod(self.directory, 0o711)
         with tempfile.TemporaryDirectory(prefix="ocre-cli-user-") as directory:
@@ -388,6 +407,24 @@ class Daemon(Linux):
         self.process.wait()
         self.start_daemon(os.path.join(self.directory, "ocre.sock"))
 
+    def stop_everything(self):
+        super().stop_everything()
+        self.check_daemon()
+
+    def read_log(self):
+        with open(self.log.name, encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    def check_daemon(self):
+        """The daemon was told to end. A sanitizer tells what it found in the log, and some also in the exit status."""
+        status = self.process.wait(20)
+        log = self.read_log()
+        problems = [text for text in (
+            "Sanitizer", "runtime error:") if text in log]
+        if status or problems:
+            raise AssertionError(
+                f"ocred ended with status {status} {problems}. Its log:\n{log}")
+
     def daemons(self):
         return {self.process.pid}
 
@@ -423,16 +460,24 @@ class Daemon(Linux):
 
     def stop(self):
         self.process.terminate()
-        self.process.wait(20)
-        self.log.close()
-        super().stop()
+        try:
+            self.check_daemon()
+            if self.failed:
+                log = self.read_log()
+                print(f"\nThe log of ocred:\n{log}", file=sys.stderr)
+        finally:
+            self.log.close()
+            super().stop()
 
 
 class OciImage(Daemon):
     """The daemon is in the OCI image, and the command line is in this computer. It is used as docs/OciImage.md says."""
 
     # Its processes are in the OCI container. The test of the daemon has these cases.
-    has_supervisor = False
+    can_signal_processes = False
+    # Nobody has tried these two with the image yet. The directories are in this computer, and the daemon is the same.
+    can_change_files = False
+    has_engine_messages_in_log = False
     has_users = False
     has_other_context = False
     # The daemon does not see the files in /tmp and the devices of this computer
@@ -525,6 +570,9 @@ class OciImage(Daemon):
         self.run_engine("stop", "-t", "20", self.name)
 
     def stop(self):
+        if self.failed:
+            log = self.run_engine("logs", self.name, check=False)
+            print(f"\nThe log of ocred:\n{log}", file=sys.stderr)
         self.run_engine("rm", "-f", "-v", self.name)
         Linux.stop(self)
 
@@ -537,8 +585,10 @@ class OciImage(Daemon):
 
 class Zephyr(Target):
     mode = "firmware"
-    has_start_at_boot = False
-    has_supervisor = False
+    has_shutdown = False
+    can_signal_processes = False
+    can_change_files = False
+    has_engine_messages_in_log = False
     has_users = False
     has_foreground_interrupt = False
     has_attach_end = False
@@ -598,6 +648,10 @@ class Firmware(Zephyr):
         self.start_delay = None if qemu else 5
         self.flash_file = None if qemu else os.path.join(
             build_dir, "flash.bin")
+        if self.flash_file:
+            # What the last run has left, as for NuttX
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.flash_file)
 
     def start(self):
         self.console = ConsoleTerminal(self.build_dir)
@@ -661,8 +715,10 @@ class Nuttx(Target):
     has_connected_button = True
     port = 2323
     container_port = 2324
-    has_start_at_boot = False
-    has_supervisor = False
+    has_shutdown = False
+    can_signal_processes = False
+    can_change_files = False
+    has_engine_messages_in_log = False
     has_attach_end = False
     has_users = False
     has_proxy = False
@@ -723,12 +779,15 @@ class Nuttx(Target):
         """Returns when it has ended"""
         self.console.start_command("pkill -15 ocred")
         self.console.expect("Ocre daemon stopping")
+        deadline = time.monotonic() + 60
         while True:
             # The commands that wait for a container also end now, and their output can be in the middle of a command
             self.console.wait(0.5)
             self.console.synchronize()
             if not self.is_daemon_running():
                 break
+            if time.monotonic() > deadline:
+                raise AssertionError("ocred does not end")
 
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]
@@ -780,6 +839,8 @@ class NuttxBoard(Nuttx):
     has_connected_button = False
     port = 23
     can_crash = False
+    # Nobody resets it
+    start_delay = None
 
     # pylint: disable-next=super-init-not-called
     def __init__(self, serial, address, server, certificates):
