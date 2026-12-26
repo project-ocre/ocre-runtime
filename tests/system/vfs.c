@@ -1636,9 +1636,7 @@ void test_random_calls(void)
 	for (int i = seed; i < seed + runs; i++) {
 		run_random("vfs_random.wasm", i, calls, false);
 		run_random("vfs_random.wasm", i, calls, true);
-#ifndef __ZEPHYR__
 		run_random("vfs_random_threads.wasm", i, calls, false);
-#endif
 	}
 }
 
@@ -2396,6 +2394,8 @@ int main(void)
 	RUN_TEST(test_usual_files);
 	RUN_TEST(test_hostile);
 	RUN_TEST(test_hostile_with_filesystem);
+	RUN_TEST(test_threads);
+	RUN_TEST(test_start_function_of_thread);
 #ifdef __ZEPHYR__
 #ifdef CONFIG_GPIO_EMUL
 	RUN_TEST(test_gpio_output);
@@ -2413,10 +2413,11 @@ int main(void)
 #endif
 	RUN_TEST(test_mmio);
 #else
-	/* The runtime engine does not prepare the threads that a container can create in Zephyr */
+	/* The two threads of vfs_race.c compute at the same time, for one second. In the simulator of Zephyr, the clock
+	 * stands still while a program computes. On a board, a thread that a container creates does not have the
+	 * priority of the thread of its container, so only one of the two runs.
+	 */
 
-	RUN_TEST(test_threads);
-	RUN_TEST(test_start_function_of_thread);
 	RUN_TEST(test_races);
 
 	/* These need the devices of Linux, a DNS server, or what the sockets of Zephyr do not have: to close only one

@@ -53,7 +53,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("build_dir", nargs="?", default="build")
     parser.add_argument("-t", "--timeout", type=float,
-                        default=180, help="in seconds (default: %(default)s)")
+                        default=360, help="in seconds (default: %(default)s)")
     parser.add_argument("-c", "--command", type=shlex.split,
                         help="run this instead of the west build directory")
     args = parser.parse_args()
