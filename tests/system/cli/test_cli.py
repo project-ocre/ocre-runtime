@@ -361,7 +361,9 @@ class General(TestCase):
         output = self.ok("ocre version")
         self.assertRegex(output, r"^Ocre version: \d+\.\d+")
         self.assertIn(f"\nMode: {target.mode}\n", output)
-        for text in ("Commit ID: ", "Build information: ", "Build date: "):
+        # Not the name of a tag
+        self.assertRegex(output, r"\nCommit ID: [0-9a-f]{40}(-dirty)?\n")
+        for text in ("Build information: ", "Build date: "):
             self.assertIn(f"\n{text}", output)
 
     def test_verbose(self):

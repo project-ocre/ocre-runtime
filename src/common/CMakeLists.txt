@@ -18,7 +18,7 @@ if(GIT_DIR)
         add_custom_command(
             OUTPUT commit_id.h
             COMMAND sh -c "echo '/* Auto-generated file. DO NOT EDIT */' > commit_id.h"
-            COMMAND sh -c "echo \"#define GIT_COMMIT_ID \\\"$(git describe --always --abbrev=0 --dirty)\\\"\" >> commit_id.h"
+            COMMAND sh -c "echo \"#define GIT_COMMIT_ID \\\"$(git describe --always --abbrev=0 --exclude='*' --dirty)\\\"\" >> commit_id.h"
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
             VERBATIM
             DEPENDS always_rebuild
@@ -28,7 +28,7 @@ if(GIT_DIR)
         add_custom_command(
             OUTPUT commit_id.h
             COMMAND sh -c "echo '/* Auto-generated file. DO NOT EDIT */' > ${CMAKE_CURRENT_BINARY_DIR}/include/commit_id.h"
-            COMMAND sh -c "echo \"#define GIT_COMMIT_ID \\\"$(git describe --always --abbrev=0 --dirty)\\\"\" >> ${CMAKE_CURRENT_BINARY_DIR}/include/commit_id.h"
+            COMMAND sh -c "echo \"#define GIT_COMMIT_ID \\\"$(git describe --always --abbrev=0 --exclude='*' --dirty)\\\"\" >> ${CMAKE_CURRENT_BINARY_DIR}/include/commit_id.h"
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
             VERBATIM
             DEPENDS always_rebuild
