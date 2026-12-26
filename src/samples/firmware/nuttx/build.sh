@@ -42,7 +42,13 @@ HAS_CONFIG=
 while getopts "i:c:t:a:" OPTION; do
     case "$OPTION" in
         c) HAS_CONFIG=1 ;;
-        i | t | a) ;;
+        a)
+            if [ ! -d "$OPTARG" ]; then
+                echo "$OPTARG is not a directory"
+                exit 2
+            fi
+            ;;
+        i | t) ;;
         *) usage ;;
     esac
 done
@@ -165,8 +171,16 @@ while getopts "i:c:t:a:" OPTION; do
         c) cat "$OPTARG" >> "$CONFIG" ;;
         t) CERTIFICATES="$CERTIFICATES $(cd "$(dirname "$OPTARG")" && pwd)/$(basename "$OPTARG")" ;;
         a)
-            for DIR in "$OPTARG"/*/*; do
-                link_tree "$(cd "$DIR" && pwd)" "$BUILD_DIR/apps/${DIR#"$OPTARG"/}"
+            # Without a match, the pattern itself is the name. A new category also has files, such as its
+            # Make.defs. The ones of NuttX stay.
+            for ENTRY in "$OPTARG"/*/*; do
+                TARGET="$BUILD_DIR/apps/${ENTRY#"$OPTARG"/}"
+                if [ -d "$ENTRY" ]; then
+                    link_tree "$(cd "$ENTRY" && pwd)" "$TARGET"
+                elif [ -f "$ENTRY" ] && { [ ! -e "$TARGET" ] || [ -L "$TARGET" ]; }; then
+                    mkdir -p "$(dirname "$TARGET")"
+                    ln -sf "$(cd "$(dirname "$ENTRY")" && pwd)/$(basename "$ENTRY")" "$TARGET"
+                fi
             done
             ;;
         *) ;;

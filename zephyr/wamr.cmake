@@ -68,7 +68,11 @@ set(WAMR_BUILD_LIBC_WASI 1)
 set(WAMR_BUILD_LIB_WASI_THREADS 1)
 set(WAMR_BUILD_LIB_PTHREAD 0)
 set(WAMR_BUILD_REF_TYPES 1)
-set(WAMR_BUILD_SHARED_HEAP 1)
+if (CONFIG_OCRE_SHARED_HEAP)
+    set(WAMR_BUILD_SHARED_HEAP 1)
+else()
+    set(WAMR_BUILD_SHARED_HEAP 0)
+endif()
 set(WASM_ENABLE_LOG 1)
 
 # The threads that the containers create come from src/platform/zephyr/container_threads.c. The runtime engine has to
