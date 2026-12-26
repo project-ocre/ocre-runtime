@@ -90,6 +90,7 @@ On a connection that worked before:
 | Function         | Error        | Reason |
 |------------------|--------------|--------|
 | `read()`, `write()` | `ECONNRESET` | The server ended the connection without closing it |
+| `read()`, `write()` | `ETIMEDOUT` | The server has [disappeared](#limits) |
 | `write()`        | `EPIPE`      | The connection is closed. There is no signal `SIGPIPE` |
 | `shutdown()`     | `ENOTCONN`   | It is not connected |
 | `read()`, `write()` | `EAGAIN`  | Only with `O_NONBLOCK` |
@@ -102,7 +103,7 @@ On a connection that worked before:
 
 ## Limits
 
-- There is no time limit for `read()`. If the server disappears without closing the connection, for example because it lost its power, a read waits forever. Use `poll()` with a time limit.
+- `read()` waits for as long as the server is there. If the server disappears without closing the connection, for example because it lost its power, `read()` fails with `ETIMEDOUT` after about two minutes: Ocre enables TCP keepalive, as for a [server](tcp_server.md#a-connection). If something that the container wrote did not arrive, the system decides how long it tries: on Linux, about 15 minutes. To notice it earlier, use `poll()` with a time limit. On Zephyr, this needs `CONFIG_NET_TCP_KEEPALIVE`, which the driver enables by default.
 - It is only for connections to a server. To accept connections, use the driver [`tcp_server`](tcp_server.md).
 - Each option `-D` can have up to 256 connections at the same time on Linux. On Zephyr and NuttX, it is `CONFIG_OCRE_VFS_TCP_SOCKETS`, which is 5. If there are more, `open()` fails with `EMFILE`.
 

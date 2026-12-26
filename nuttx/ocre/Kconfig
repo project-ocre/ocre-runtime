@@ -259,6 +259,8 @@ config OCRE_VFS_TCP_CLIENT
 	bool "Driver 'tcp_client'"
 	default y
 	depends on NET_IPv4 && NET_TCP
+	select NET_SOCKOPTS
+	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A file which is a connection to a server, or a directory where the
 		container chooses the server. To use names, it needs NETDB_DNSCLIENT.

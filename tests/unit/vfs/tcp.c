@@ -365,10 +365,15 @@ static void test_address(void)
 	snprintf(device, sizeof(device), "tcp_client,dst=127.0.0.1,port=00%d", port);
 	TEST_ASSERT_TRUE(mounted_create(device));
 
+	const int before = __atomic_load_n(&keep_alive, __ATOMIC_SEQ_CST);
 	struct ocre_vfs_file *file = open_client(true);
 
 	fail_thread = 0;
 	check_echo(file, listener);
+
+	/* A server that disappears is noticed */
+
+	TEST_ASSERT_EQUAL_INT(before + 1, __atomic_load_n(&keep_alive, __ATOMIC_SEQ_CST));
 	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_SOCKET_STREAM, st.type);
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_stat("x", &st));
