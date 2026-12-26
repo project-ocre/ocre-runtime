@@ -744,5 +744,5 @@ int ocre_supervisor_start(const char *absolute_workdir, const char *id, const st
 	workdir = absolute_workdir;
 	container_id = id;
 
-	exit(run(client, boot));
+	ocre_process_end(run(client, boot));
 }

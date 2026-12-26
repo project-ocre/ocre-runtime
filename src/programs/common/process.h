@@ -55,6 +55,14 @@ struct process_message {
 pid_t ocre_process_fork(const int *keep, int count);
 
 /**
+ * @brief End a process that was forked by one of these functions
+ *
+ * This is exit() without the destructors of the libraries. If the program had other threads during the fork, one of
+ * them can have had a lock of a library, which is never released here. A destructor would wait for it forever.
+ */
+_Noreturn void ocre_process_end(int status);
+
+/**
  * @brief Start the process of a container
  *
  * It is killed if the calling process ends.
