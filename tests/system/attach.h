@@ -12,7 +12,9 @@
 #include <pty.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -224,6 +226,88 @@ void test_attach_streams(void)
 		   "hello\n");
 }
 
+/* The keys are for the shell, and not for the container */
+void test_attach_in_background(void)
+{
+	static struct terminal terminal;
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	terminal_start(&terminal, "bash -c 'set -m; " OCRE_CLI
+				  " attach id & sleep 1; stty -a; read line; echo \"got <$line>\"; kill %1; wait %1'");
+	terminal_expect(&terminal, "Attached");
+	terminal_expect(&terminal, " icanon ");
+	terminal_expect(&terminal, " echo ");
+	terminal_type(&terminal, "hello\r");
+	terminal_expect(&terminal, "got <hello>");
+	terminal_end(&terminal);
+
+	assert_running();
+	attach_run(OCRE_CLI " logs id", "");
+}
+
+/* Somebody ends the command with a signal. The user still needs the terminal. */
+void test_attach_terminated(void)
+{
+	static struct terminal terminal;
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	terminal_start(&terminal, "sh -c 'echo pid=$$; exec " OCRE_CLI " attach id'; echo status=$?; stty -a");
+	terminal_expect(&terminal, "pid=");
+
+	while (!strchr(terminal.output, '\n')) {
+		TEST_ASSERT_TRUE(terminal_read(&terminal, ATTACH_TIMEOUT_MS));
+	}
+
+	const pid_t pid = atoi(terminal.output);
+
+	terminal_expect(&terminal, "Attached");
+	terminal_type(&terminal, "hello\r");
+	terminal_expect(&terminal, "hello\r\r\nhello\r\n");
+	TEST_ASSERT_EQUAL_INT(0, kill(pid, SIGTERM));
+	terminal_expect(&terminal, "status=1");
+	terminal_expect(&terminal, " icanon ");
+	terminal_expect(&terminal, " echo ");
+	TEST_ASSERT_EQUAL_INT(0, terminal_end(&terminal));
+	assert_running();
+}
+
+static volatile sig_atomic_t alarms;
+
+static void handle_alarm(int signum)
+{
+	(void)signum;
+
+	alarms++;
+}
+
+/* A program that uses the library can have its own signals. They do not mean that the user wants to leave. */
+void test_attach_with_other_signals(void)
+{
+	struct sigaction old_action;
+	const struct sigaction action = {.sa_handler = handle_alarm};
+	const struct itimerval often = {.it_interval = {.tv_usec = 20000}, .it_value = {.tv_usec = 20000}};
+	const struct itimerval never = {0};
+
+	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run("(sleep 1; " OCRE_CLI " kill id) > /dev/null 2>&1 &", "");
+
+	struct ocre_container *container = ocre_context_get_container_by_id(context, "id");
+	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+	alarms = 0;
+	sigaction(SIGALRM, &action, &old_action);
+	setitimer(ITIMER_REAL, &often, NULL);
+
+	const int rc = ocre_container_attach(container, null_fd, null_fd, null_fd, NULL);
+
+	setitimer(ITIMER_REAL, &never, NULL);
+	sigaction(SIGALRM, &old_action, NULL);
+	close(null_fd);
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_GREATER_THAN_INT(0, alarms);
+}
+
 void test_attach_without_input(void)
 {
 	static struct terminal terminal;
@@ -283,6 +367,9 @@ void test_attach_fails(void)
 		RUN_TEST(test_attach_without_controlling_terminal);                                                    \
 		RUN_TEST(test_attach_several);                                                                         \
 		RUN_TEST(test_attach_streams);                                                                         \
+		RUN_TEST(test_attach_in_background);                                                                   \
+		RUN_TEST(test_attach_terminated);                                                                      \
+		RUN_TEST(test_attach_with_other_signals);                                                              \
 		RUN_TEST(test_attach_without_input);                                                                   \
 		RUN_TEST(test_attach_slow_reader);                                                                     \
 		RUN_TEST(test_attach_many_times);                                                                      \

@@ -8,6 +8,7 @@
 #ifndef OCRE_IPC_TRANSPORT_H
 #define OCRE_IPC_TRANSPORT_H
 
+#include <signal.h>
 #include <stddef.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -82,11 +83,13 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const 
  * @param path Path of the control socket
  * @param request The request
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent to the daemon, or NULL
+ * @param wait_mask The signals to block while waiting, as in ppoll(). If one of the others arrives, this fails, and the
+ * daemon sees that the client is gone. NULL if no signal should do this.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
  *
  * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds,
+int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, const sigset_t *wait_mask,
 		  struct ocre_ipc_message *answer);
 
 #endif /* OCRE_IPC_TRANSPORT_H */

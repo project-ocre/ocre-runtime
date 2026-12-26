@@ -92,7 +92,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `kill`             | `id`                         |       | At once. The container ends a moment later |                                     |
 | `pause`, `unpause` | `id`                         |       | When it is done                         |                                        |
 | `remove`           | `id`                         |       | When it is done                         |                                        |
-| `attach`           | `id`                         | yes   | [below](#attach)                        | The container keeps running            |
+| `attach`           | `id`, `terminal`, `keys`     | yes   | [below](#attach)                        | The container keeps running            |
 | `logs`             | `id`, `follow`               | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
 | `images`           | `name`: only this one        |       | For each image: `name`, `size` in bytes, `sha256`. The last one can be empty | |
 | `pull`             | `name`, `url`                | yes   | When the image is complete              | The download is cancelled              |
@@ -140,9 +140,13 @@ With `direct_stdin=1`, `direct_stdout=1` or `direct_stderr=1`, the container use
 
 ### attach
 
-The files must be the ends of pipes: one to read the input from, and two to write the output and the errors to. The answer comes at once, with `input=1` if the container takes the input. After it, the client uses its ends of the pipes, and closes them to leave. The other ends are closed when the container stops.
+The daemon writes the new output to the files, and sends the first file to the container if it is detached and `interactive`. The answer comes when the container ends, or with `left=1` if the user has left it running. What does not fit in the files is lost, because the container never waits for you.
 
-The container never waits for the client. What does not fit in the pipes is lost.
+If the input is a terminal, the client must turn off the echo, the lines and the signals of the keys, and send `terminal=1`. Then the daemon looks for the keys to leave. `keys` has them, such as `ctrl-x,d`, which is also the default. Ctrl-C kills the container. After the answer, the client restores its terminal.
+
+If your program is in the background, do not send its terminal, because the daemon would get the keys of somebody else. Send `/dev/null`. The same happens if something stops your program with a signal while it is attached: the daemon still reads the terminal.
+
+Until the daemon looks at the terminal, the keys and Ctrl-C do nothing. So if the daemon does not answer, only a signal to the client helps.
 
 ## File descriptors
 
@@ -167,7 +171,7 @@ message=There is no runtime engine 'other'
 | `unknown_request` | The daemon is older than the client. The message has the name         |
 | `unknown_field`   | The same, for a field                                                 |
 | `too_large`       | The request is larger than the limit                                  |
-| `busy`            | Too many requests are waiting                                         |
+| `busy`            | Too many requests are waiting, or too many clients are attached to the container |
 | `not_found`       | There is no such container, image or volume                           |
 | `exists`          | There is already a container or an image with this name               |
 | `in_use`          | The container is running, or a container uses the image or the volume |
@@ -182,6 +186,7 @@ message=There is no runtime engine 'other'
 | Size of an answer                                  | None                                            |
 | Time to send the request, and to read the answer   | 10 seconds each                                 |
 | Requests at the same time                          | 1024, and half of them can wait for a container |
+| Clients that are attached to a container           | 16                                              |
 
 There is no limit for how long a request waits.
 
@@ -271,6 +276,6 @@ A real client also checks who listens, as described above.
 
 ## Supervisors
 
-The daemon and the [daemonless](programs/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. This socket is internal, and can change.
+The daemon and the [daemonless](programs/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. There, the files of `attach` are pipes, and the answer comes at once, with `input=1` if the container takes the input. This socket is internal, and can change.
 
 The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.

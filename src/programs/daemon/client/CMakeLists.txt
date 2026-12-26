@@ -13,11 +13,10 @@ add_library(OcreClient)
 target_sources(OcreClient
     PRIVATE
     ../../../ocre/container_config.c
-    ../../../ocre/util/detach_keys.c
     ../../../ocre/util/string_array.c
-    attach.c
     client.c
     socket.c
+    terminal.c
 )
 
 target_include_directories(OcreClient

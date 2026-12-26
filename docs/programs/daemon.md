@@ -65,6 +65,7 @@ For each request, the daemon starts a helper, which is a process that ends after
 - To start a container, it starts its [supervisor](daemonless.md#how-it-works), which starts the process that runs it.
 - If the container is running, it sends the request to the supervisor.
 - If it is not running, everything about the container is in its files.
+- While somebody is attached to a container, it copies the input and the output between them.
 
 So if the process of a container crashes, or if the daemon itself does, the other containers are not affected:
 
@@ -132,6 +133,7 @@ The client is built with the `OcreClient` library, which implements the same API
 - `ocre_initialize()` ignores the custom runtime engines, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
 - `ocre_destroy_context()` does not remove the containers. They are kept until they are removed.
 - `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
+- `ocre_container_attach()` returns -1 if the thread gets `SIGTERM`, `SIGHUP` or `SIGINT`. The handlers that the program has for other signals run after it returns.
 
 ## Protocol
 

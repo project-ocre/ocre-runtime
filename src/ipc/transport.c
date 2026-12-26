@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,13 +232,19 @@ finish:
 	return ret;
 }
 
-/* Wait until there is something to receive. Fails if the client is gone before this. */
-static int wait_for_answer(int socket, int client)
+/* Wait until there is something to receive. Fails if the client is gone before this, or if there is a signal that is
+ * not in the mask.
+ */
+static int wait_for_answer(int socket, int client, const sigset_t *wait_mask)
 {
 	struct pollfd pfds[] = {{.fd = socket, .events = POLLIN}, {.fd = client}};
 
 	for (;;) {
-		int rc = poll(pfds, 2, -1);
+		int rc = ppoll(pfds, 2, NULL, wait_mask);
+		if (rc < 0 && errno == EINTR && wait_mask) {
+			return -1;
+		}
+
 		if (rc < 0 && errno != EINTR) {
 			perror("poll");
 			return -1;
@@ -251,7 +258,7 @@ static int wait_for_answer(int socket, int client)
 
 /* The path is only set if it is the one of the system. Check ocre_platform_check_peer(). */
 static int exchange(int socket, const char *system_path, const struct ocre_ipc_message *request, const int *fds,
-		    int client, struct ocre_ipc_message *answer)
+		    int client, const sigset_t *wait_mask, struct ocre_ipc_message *answer)
 {
 	int ret = -1;
 	char *data = NULL;
@@ -279,7 +286,7 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 		goto finish;
 	}
 
-	if (client >= 0 && wait_for_answer(socket, client)) {
+	if ((client >= 0 || wait_mask) && wait_for_answer(socket, client, wait_mask)) {
 		goto finish;
 	}
 
@@ -294,10 +301,10 @@ finish:
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
 		      struct ocre_ipc_message *answer)
 {
-	return exchange(socket, NULL, request, fds, client, answer);
+	return exchange(socket, NULL, request, fds, client, NULL, answer);
 }
 
-int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds,
+int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, const sigset_t *wait_mask,
 		  struct ocre_ipc_message *answer)
 {
 	*answer = (struct ocre_ipc_message){0};
@@ -319,7 +326,7 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, cons
 
 	const bool is_default = !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH);
 
-	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, answer);
+	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, wait_mask, answer);
 	if (rc > 0) {
 		fprintf(stderr, "The connection was closed before the answer\n");
 		rc = -1;

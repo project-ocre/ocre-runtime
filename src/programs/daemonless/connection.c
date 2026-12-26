@@ -31,9 +31,9 @@ void ocre_connection_close(struct connection *connection)
 }
 
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
-			 struct ocre_ipc_message *answer)
+			 const sigset_t *wait_mask, struct ocre_ipc_message *answer)
 {
-	ocre_local_call((struct local *)connection, request, fds, -1, answer);
+	ocre_local_call((struct local *)connection, request, fds, -1, wait_mask, answer);
 
 	return 0;
 }

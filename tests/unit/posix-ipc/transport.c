@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -469,7 +470,7 @@ static int call(const char *text, const int *fds, struct daemon *d, struct ocre_
 	d->answer = text;
 
 	worker_start(&server, daemon_worker, d);
-	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, answer);
+	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, NULL, answer);
 	int server_result = worker_join(&server);
 	close(d->listener);
 	unlink(tmp_path("socket"));
@@ -635,6 +636,46 @@ static void test_exchange_client_gone(void)
 	close(pair[1]);
 }
 
+static void handle_alarm(int signum)
+{
+	(void)signum;
+}
+
+/* The daemon never answers, and the user wants to leave */
+static void test_call_ended_by_a_signal(void)
+{
+	sigset_t alarms, wait_mask;
+	struct sigaction old_action;
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+	const struct sigaction action = {.sa_handler = handle_alarm};
+	const struct itimerval soon = {.it_value = {.tv_usec = 100000}};
+
+	int listener = listen_at(tmp_path("socket"));
+
+	/* The signal can also come before we wait for it. It is not lost. */
+
+	sigemptyset(&alarms);
+	sigaddset(&alarms, SIGALRM);
+	pthread_sigmask(SIG_BLOCK, &alarms, &wait_mask);
+	sigaction(SIGALRM, &action, &old_action);
+
+	for (int i = 0; i < 2; i++) {
+		if (i == 0) {
+			setitimer(ITIMER_REAL, &soon, NULL);
+		} else {
+			raise(SIGALRM);
+		}
+
+		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait_mask, &answer));
+		ocre_ipc_clear(&answer);
+	}
+
+	sigaction(SIGALRM, &old_action, NULL);
+	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
+	close(listener);
+}
+
 static void test_call_cannot_be_sent(void)
 {
 	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
@@ -644,7 +685,7 @@ static void test_call_cannot_be_sent(void)
 	/* Nobody is listening */
 
 	ocre_ipc_add(&request, "id", "my-id");
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, &answer));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, NULL, &answer));
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 
@@ -655,7 +696,7 @@ static void test_call_cannot_be_sent(void)
 	ocre_ipc_add(&request, "id", large);
 
 	int listener = listen_at(tmp_path("socket"));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &answer));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, NULL, &answer));
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 
@@ -682,6 +723,7 @@ int main(void)
 	RUN_TEST(test_call_invalid_answers);
 	RUN_TEST(test_exchange_disconnected);
 	RUN_TEST(test_exchange_client_gone);
+	RUN_TEST(test_call_ended_by_a_signal);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();
 }

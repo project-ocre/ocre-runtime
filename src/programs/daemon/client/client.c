@@ -9,6 +9,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,8 +23,8 @@
 
 #include "../../../ocre/container_config.h"
 #include "../../common/answer.h"
-#include "attach.h"
 #include "connection.h"
+#include "terminal.h"
 
 /*
  * Implementation of the Ocre Library API that sends everything as requests to where the containers are. Check
@@ -155,11 +156,11 @@ static void print_messages(const struct ocre_ipc_message *answer)
 	}
 }
 
-/* Send a request with these files, or NULL. This clears the request. Returns OCRE_IPC_OK only if it was served. Then
- * the caller has to clear the answer.
+/* Send a request with these files, or NULL. This clears the request. With a signal mask, a signal that is not in it
+ * ends this while it waits. Returns OCRE_IPC_OK only if it was served. Then the caller has to clear the answer.
  */
 static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_ipc_message *request, const int *fds,
-				struct ocre_ipc_message *answer)
+				const sigset_t *wait_mask, struct ocre_ipc_message *answer)
 {
 	enum ocre_ipc_error error = OCRE_IPC_ERROR_FAILED;
 
@@ -167,7 +168,7 @@ static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_
 
 	if (request->failed) {
 		fprintf(stderr, "Failed to allocate memory for the request\n");
-	} else if (!ocre_connection_call(context->connection, request, fds, answer)) {
+	} else if (!ocre_connection_call(context->connection, request, fds, wait_mask, answer)) {
 		error = answer->failed ? OCRE_IPC_ERROR_FAILED : answer->error;
 	}
 
@@ -190,7 +191,7 @@ static enum ocre_ipc_error call_simple(const struct ocre_context *context, enum 
 
 	ocre_ipc_add(&request, name, value);
 
-	const enum ocre_ipc_error error = call(context, &request, NULL, &answer);
+	const enum ocre_ipc_error error = call(context, &request, NULL, NULL, &answer);
 
 	ocre_ipc_clear(&answer);
 
@@ -273,7 +274,7 @@ static int get_container(const struct ocre_context *context, const char *id, str
 
 	ocre_ipc_add(&request, "id", id);
 
-	if (call(context, &request, NULL, answer)) {
+	if (call(context, &request, NULL, NULL, answer)) {
 		return -1;
 	}
 
@@ -358,7 +359,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	request.failed = !request.fields;
 	ocre_ipc_add(&request, "id", container_id);
 
-	if (call(context, &request, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer)) {
 		return NULL;
 	}
 
@@ -512,7 +513,8 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
  * so it is replaced by /dev/null. This is common if we are run by another daemon.
  */
 static enum ocre_ipc_error call_with_files(const struct ocre_context *context, struct ocre_ipc_message *request,
-					   const int fds[OCRE_IPC_STDIO_COUNT], struct ocre_ipc_message *answer)
+					   const int fds[OCRE_IPC_STDIO_COUNT], const sigset_t *wait_mask,
+					   struct ocre_ipc_message *answer)
 {
 	int files[OCRE_IPC_STDIO_COUNT];
 
@@ -528,7 +530,7 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 		files[i] = fds[i] == null_fd || fcntl(fds[i], F_GETFD) < 0 ? null_fd : fds[i];
 	}
 
-	const enum ocre_ipc_error error = call(context, request, files, answer);
+	const enum ocre_ipc_error error = call(context, request, files, wait_mask, answer);
 
 	close(null_fd);
 
@@ -551,7 +553,7 @@ int ocre_context_pull_image(struct ocre_context *context, const char *url, const
 	ocre_ipc_add(&request, "name", name);
 	ocre_ipc_add(&request, "url", url);
 
-	const enum ocre_ipc_error error = call_with_files(context, &request, fds, &answer);
+	const enum ocre_ipc_error error = call_with_files(context, &request, fds, NULL, &answer);
 
 	ocre_ipc_clear(&answer);
 
@@ -591,7 +593,7 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 
 	ocre_ipc_add(&request, "name", name);
 
-	if (call(context, &request, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer)) {
 		return -1;
 	}
 
@@ -618,7 +620,7 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_VOLUMES};
 
-	if (!context || !callback || call(context, &request, NULL, &answer)) {
+	if (!context || !callback || call(context, &request, NULL, NULL, &answer)) {
 		return -1;
 	}
 
@@ -666,7 +668,7 @@ int ocre_context_get_containers(struct ocre_context *context, const char *id,
 
 	ocre_ipc_add(&request, "id", id);
 
-	if (call(context, &request, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer)) {
 		return -1;
 	}
 
@@ -695,7 +697,8 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 		struct ocre_ipc_message answer;
 		struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
-		const char *workdir = call(context, &request, NULL, &answer) ? NULL : ocre_ipc_get(&answer, "workdir");
+		const char *workdir =
+			call(context, &request, NULL, NULL, &answer) ? NULL : ocre_ipc_get(&answer, "workdir");
 
 		mutable_context->working_directory = workdir ? strdup(workdir) : NULL;
 		ocre_ipc_clear(&answer);
@@ -738,7 +741,8 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status)
 		ocre_ipc_add(&request, names[i], container->explicit_stdio[i] ? "1" : NULL);
 	}
 
-	const enum ocre_ipc_error error = call_with_files(container->context, &request, container->stdio, &answer);
+	const enum ocre_ipc_error error =
+		call_with_files(container->context, &request, container->stdio, NULL, &answer);
 
 	/* A container that is not detached has ended, and this is its exit status */
 
@@ -887,84 +891,47 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 	ocre_ipc_add(&request, "id", container->id);
 	ocre_ipc_add(&request, "follow", follow ? "1" : NULL);
 
-	const enum ocre_ipc_error error = call_with_files(container->context, &request, fds, &answer);
+	const enum ocre_ipc_error error = call_with_files(container->context, &request, fds, NULL, &answer);
 
 	ocre_ipc_clear(&answer);
 
 	return error ? -1 : 0;
 }
 
-static void interrupt(void *arg)
-{
-	ocre_container_kill(arg);
-}
-
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys)
 {
-	int ret = -1;
-	int pairs[OCRE_IPC_STDIO_COUNT][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+	struct ocre_client_terminal terminal;
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_ATTACH};
-	struct ocre_attach attach = {
-		.user = {stdin_fd, stdout_fd, stderr_fd},
-		.interrupt = interrupt,
-		.arg = container,
-	};
 
 	if (!container) {
 		return -1;
 	}
 
-	if (ocre_util_detach_keys_parse(&attach.keys, detach_keys)) {
-		fprintf(stderr, "Invalid keys '%s'. They are for example 'ctrl-x,d'\n", detach_keys);
-		return -1;
-	}
+	/* Who runs the containers copies the data, and looks for the keys */
 
-	/* The first of each pair is the end to read from */
+	ocre_client_terminal_open(&terminal, stdin_fd);
 
-	if (pipe2(pairs[0], O_CLOEXEC) || pipe2(pairs[1], O_CLOEXEC) || pipe2(pairs[2], O_CLOEXEC)) {
-		perror("pipe2");
-		goto finish;
-	}
-
-	const int fds[] = {pairs[0][0], pairs[1][1], pairs[2][1]};
+	const int fds[OCRE_IPC_STDIO_COUNT] = {terminal.input, stdout_fd, stderr_fd};
 
 	ocre_ipc_add(&request, "id", container->id);
+	ocre_ipc_add(&request, "terminal", terminal.raw ? "1" : NULL);
+	ocre_ipc_add(&request, "keys", detach_keys);
 
-	const enum ocre_ipc_error error = call(container->context, &request, fds, &answer);
+	const enum ocre_ipc_error error =
+		call_with_files(container->context, &request, fds, &terminal.wait_mask, &answer);
 
-	attach.has_input = ocre_ipc_get(&answer, "input");
+	const bool left = ocre_ipc_get(&answer, "left");
+
 	ocre_ipc_clear(&answer);
+	ocre_client_terminal_close(&terminal);
 
-	if (error) {
+	if (error == OCRE_IPC_ERROR_NOT_RUNNING || error == OCRE_IPC_ERROR_BUSY) {
 		fprintf(stderr, "Container '%s' is not running, or too many are attached to it\n", container->id);
-		goto finish;
 	}
 
-	/* The container has its own copies. Without this, we would never know that it closed them. */
-
-	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		const int ours = i == 0 ? 1 : 0;
-
-		attach.container[i] = pairs[i][ours];
-		pairs[i][ours] = -1;
-		close(pairs[i][!ours]);
-		pairs[i][!ours] = -1;
-	}
-
-	ret = ocre_attach_run(&attach);
-
-finish:
-	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		for (int j = 0; j < 2; j++) {
-			if (pairs[i][j] >= 0) {
-				close(pairs[i][j]);
-			}
-		}
-	}
-
-	return ret;
+	return error ? -1 : left ? 1 : 0;
 }
 
 int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd)
@@ -997,7 +964,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 	ocre_ipc_add(&request, "id", container->id);
 
-	const enum ocre_ipc_error error = call(container->context, &request, NULL, &answer);
+	const enum ocre_ipc_error error = call(container->context, &request, NULL, NULL, &answer);
 
 	if (!error && status) {
 		*status = read_exit_status(&answer);

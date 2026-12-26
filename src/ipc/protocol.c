@@ -35,7 +35,7 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 	[OCRE_IPC_PAUSE] = {"pause", {"id"}, 1, false, false},
 	[OCRE_IPC_UNPAUSE] = {"unpause", {"id"}, 1, false, false},
 	[OCRE_IPC_REMOVE] = {"remove", {"id"}, 1, false, false},
-	[OCRE_IPC_ATTACH] = {"attach", {"id"}, 1, true, false},
+	[OCRE_IPC_ATTACH] = {"attach", {"id", "terminal=1", "keys"}, 1, true, true},
 	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1"}, 1, true, true},
 	[OCRE_IPC_IMAGES] = {"images", {"name"}, 0, false, false},
 	[OCRE_IPC_PULL] = {"pull", {"name", "url"}, 2, true, false},
