@@ -74,7 +74,7 @@ function(ocre_add_unit_test name)
 
     add_custom_command(
         OUTPUT test_${name}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${name}.%p.profraw
+        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${name}.%m.profraw
             sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh test_${name} . ./test_${name}
         DEPENDS
             test_${name}
