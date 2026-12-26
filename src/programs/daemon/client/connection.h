@@ -8,10 +8,7 @@
 #ifndef OCRE_CLIENT_CONNECTION_H
 #define OCRE_CLIENT_CONNECTION_H
 
-#include <stddef.h>
-
-struct ocre_ipc_request;
-struct ocre_ipc_response;
+struct ocre_ipc_message;
 
 /*
  * Who serves the requests of the client. Each program has its own implementation: it is either the daemon, or the
@@ -30,10 +27,10 @@ struct connection *ocre_connection_open(const char *workdir);
 void ocre_connection_close(struct connection *connection);
 
 /**
- * @brief Send a request and wait for the response. Check ocre_ipc_call()
+ * @brief Send a request and wait for the answer. Check ocre_ipc_call()
  */
-int ocre_connection_call(struct connection *connection, const struct ocre_ipc_request *request, const int *fds,
-			 size_t fd_count, struct ocre_ipc_response *response);
+int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
+			 struct ocre_ipc_message *answer);
 
 /**
  * @brief From now on, write more messages to the standard error

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Which daemons the client trusts, as defined in <ocre/ipc/transport.h>. Each user has its own process here. */
+/* Which daemons the client trusts, as defined in <ocre/platform/peer.h>. Each user has its own process here. */
 
 #define _GNU_SOURCE
 
@@ -77,11 +77,9 @@ static pid_t start_daemon(const char *path, uid_t user)
 
 	pid_t pid = fork();
 	if (!pid) {
-		const struct ocre_ipc_response response = {.command = OCRE_IPC_GET_CONTAINER_COUNT, .result = 7};
+		static const char answer[] = "ocre 1 ok\nversion=7\n\n";
 		struct sockaddr_un address;
-		uint8_t buffer[64];
-		uint8_t *frame;
-		size_t len;
+		char buffer[64];
 
 		become(user, true);
 		umask(0);
@@ -89,7 +87,7 @@ static pid_t start_daemon(const char *path, uid_t user)
 		int s = socket(AF_UNIX, SOCK_STREAM, 0);
 
 		if (ocre_ipc_address(path, &address) || bind(s, (struct sockaddr *)&address, sizeof(address)) ||
-		    listen(s, 1) || ocre_ipc_response_encode(&response, &frame, &len) || write(ready[1], "", 1) != 1) {
+		    listen(s, 1) || write(ready[1], "", 1) != 1) {
 			_exit(UNEXPECTED);
 		}
 
@@ -98,7 +96,7 @@ static pid_t start_daemon(const char *path, uid_t user)
 			_exit(0);
 		}
 
-		ocre_ipc_send(client, frame, len, NULL, 0);
+		ocre_ipc_send(client, answer, sizeof(answer) - 1, NULL, 0);
 		_exit(1);
 	}
 
@@ -132,16 +130,18 @@ static int run_client(const char *path, uid_t user, bool in_group)
 
 	pid_t pid = fork();
 	if (!pid) {
-		const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINER_COUNT};
-		struct ocre_ipc_response response;
+		const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+		struct ocre_ipc_message answer;
 
 		become(user, in_group);
 		capture_start();
-		int rc = ocre_ipc_call(path, &request, NULL, 0, &response);
+		int rc = ocre_ipc_call(path, &request, NULL, &answer);
 		capture_stop();
 
 		if (!rc) {
-			end_client(response.result == 7 ? SERVED : UNEXPECTED);
+			const char *version = ocre_ipc_get(&answer, "version");
+
+			end_client(version && !strcmp(version, "7") ? SERVED : UNEXPECTED);
 		}
 
 		if (strstr(captured_stderr, "belongs to another user")) {

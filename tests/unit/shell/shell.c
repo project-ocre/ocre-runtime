@@ -579,6 +579,13 @@ static void test_stop(void)
 	fake.ignores_stop = true;
 	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
 	ASSERT_ACCEPTED("stop -t 0 c", "stop(c) kill(c) ");
+	TEST_ASSERT_EQUAL_INT(0, fake.time_ms);
+
+	/* Exactly after this time, also if it does not look all the time */
+
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t 3 c", "stop(c) kill(c) ");
+	TEST_ASSERT_EQUAL_INT(3000, fake.time_ms);
 
 	/* The other ways to write an option */
 

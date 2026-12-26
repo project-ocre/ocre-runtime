@@ -21,30 +21,30 @@
  * Server of a control socket
  *
  * Everything happens in the thread that calls ocred_server_process(), and nothing there blocks. Each client sends one
- * request, and gets one response, which can come later.
+ * request, and gets one answer, which can come later.
  */
 
 enum client_state {
 	CLIENT_RECEIVING, /**< Did not receive the full request yet */
-	CLIENT_WAITING,	  /**< Waiting for something to happen before we respond */
-	CLIENT_SENDING,	  /**< Sending the response */
+	CLIENT_WAITING,	  /**< Waiting for something to happen before we answer */
+	CLIENT_SENDING,	  /**< Sending the answer */
 	CLIENT_CLOSED,	  /**< To be freed */
 };
 
 struct client {
 	int socket;
 	enum client_state state;
-	int64_t deadline; /**< When to give up on receiving the request or on sending the response */
+	int64_t deadline; /**< When to give up on receiving the request or on sending the answer */
 
 	/* Request */
-	uint8_t *rx;
+	char *rx;
 	size_t rx_len;
 	int fds[OCRE_IPC_STDIO_COUNT]; /**< File descriptors received from the client */
 	size_t fd_count;
-	uint32_t command;
+	enum ocre_ipc_request request;
 
-	/* Response */
-	uint8_t *tx;
+	/* Answer */
+	char *tx;
 	size_t tx_len;
 	size_t tx_sent;
 
@@ -55,10 +55,10 @@ struct server {
 	const sigset_t *wait_mask; /**< Signals blocked while waiting. NULL to not change them. */
 
 	/**
-	 * Called for each request. It either responds, or changes the state to CLIENT_WAITING. The file descriptors are
-	 * closed after it returns.
+	 * Called for each valid request. It either answers, or changes the state to CLIENT_WAITING. If the request
+	 * needs the file descriptors, all of them are there. They are closed after it returns.
 	 */
-	void (*request)(struct client *client, const struct ocre_ipc_request *request);
+	void (*request)(struct client *client, const struct ocre_ipc_message *request);
 
 	/** Called when a client in the state CLIENT_WAITING is gone */
 	void (*disconnected)(const struct client *client);
@@ -113,13 +113,8 @@ void ocred_server_process(struct server *server, const struct pollfd *others, si
 void ocred_server_drain(struct server *server);
 
 /**
- * @brief Send the response to a client
+ * @brief Send the answer to a client
  */
-void ocred_server_respond(struct client *client, const struct ocre_ipc_response *response);
-
-/**
- * @brief Send a response with no strings to a client
- */
-void ocred_server_respond_result(struct client *client, uint32_t command, uint32_t error, int32_t result);
+void ocred_server_respond(struct client *client, const struct ocre_ipc_message *answer);
 
 #endif /* OCRED_SERVER_H */

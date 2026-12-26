@@ -30,10 +30,12 @@ void ocre_connection_close(struct connection *connection)
 	ocre_local_close((struct local *)connection);
 }
 
-int ocre_connection_call(struct connection *connection, const struct ocre_ipc_request *request, const int *fds,
-			 size_t fd_count, struct ocre_ipc_response *response)
+int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
+			 struct ocre_ipc_message *answer)
 {
-	return ocre_local_call((struct local *)connection, request, fds, fd_count, -1, response);
+	ocre_local_call((struct local *)connection, request, fds, -1, answer);
+
+	return 0;
 }
 
 void ocre_connection_set_verbose(void)

@@ -63,7 +63,6 @@ ocre_add_license("wasm-micro-runtime: attributions" ${OCRE_ENGINE_DIR}/ATTRIBUTI
 ocre_add_license("cloudabi-utils"
     ${OCRE_ENGINE_DIR}/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/LICENSE
 )
-ocre_add_license("zcbor" ${OCRE_SOURCE_DIR}/src/ipc/zcbor/LICENSE)
 ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
 ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/ocre/sha256/LICENSE)
 

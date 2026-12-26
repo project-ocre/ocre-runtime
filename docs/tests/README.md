@@ -137,14 +137,7 @@ The runtime engine is not checked for undefined behavior, because it is not our 
 
 ## Formatting and licenses
 
-Run the scripts from the root of the repository. All but the first one also use the files of the `src/ipc/zcbor` submodule, and fail there. CI runs them without the submodules. To do the same, commit your changes and use a new worktree:
-
-```sh
-git worktree add --detach ../ocre-format
-cd ../ocre-format
-```
-
-These are the scripts:
+Run these scripts from the root of the repository:
 
 | Script | Checks | Fixes the files |
 |--------|--------|-----------------|

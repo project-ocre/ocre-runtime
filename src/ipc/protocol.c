@@ -5,528 +5,384 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <zcbor_common.h>
-#include <zcbor_decode.h>
-#include <zcbor_encode.h>
-
 #include <ocre/ipc/protocol.h>
 
-/* Nested containers while decoding: message list, arguments list */
-#define DECODE_BACKUPS		   2
+#define MAGIC	       "ocre "
 
-/* The frame itself is the only thing that zcbor needs to go back to when encoding. One more for each nested list, in
- * case zcbor is built in canonical mode.
- */
-#define ENCODE_BACKUPS		   3
+/* Longer than the first line of any message that we know */
+#define FIRST_LINE_MAX 128
 
-#define CBOR_MAJOR_TYPE(byte)	   ((byte) >> 5)
-#define CBOR_ADDITIONAL_INFO(byte) ((byte) & 0x1f)
-#define CBOR_BYTE_STRING	   2
+/* The same table is in docs/DaemonProtocol.md. A test compares them. */
+static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
+	[OCRE_IPC_NONE] = {"none", {NULL}, 0, false, false},
+	[OCRE_IPC_INFO] = {"info", {NULL}, 0, false, false},
+	[OCRE_IPC_CONTAINERS] = {"containers", {"id"}, 0, false, false},
+	[OCRE_IPC_CREATE] = {"create",
+			     {"image", "id", "runtime", "detached=1", "auto_remove=1", "interactive=1", "restart",
+			      "arg*", "env*", "capability*", "mount*", "device*"},
+			     1,
+			     false,
+			     false},
+	[OCRE_IPC_START] = {"start", {"id", "direct_stdin=1", "direct_stdout=1", "direct_stderr=1"}, 1, true, true},
+	[OCRE_IPC_WAIT] = {"wait", {"id"}, 1, false, true},
+	[OCRE_IPC_STOP] = {"stop", {"id"}, 1, false, false},
+	[OCRE_IPC_KILL] = {"kill", {"id"}, 1, false, false},
+	[OCRE_IPC_PAUSE] = {"pause", {"id"}, 1, false, false},
+	[OCRE_IPC_UNPAUSE] = {"unpause", {"id"}, 1, false, false},
+	[OCRE_IPC_REMOVE] = {"remove", {"id"}, 1, false, false},
+	[OCRE_IPC_ATTACH] = {"attach", {"id"}, 1, true, false},
+	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1"}, 1, true, true},
+	[OCRE_IPC_IMAGES] = {"images", {"name"}, 0, false, false},
+	[OCRE_IPC_PULL] = {"pull", {"name", "url"}, 2, true, false},
+	[OCRE_IPC_REMOVE_IMAGE] = {"remove_image", {"name"}, 1, false, false},
+	[OCRE_IPC_VOLUMES] = {"volumes", {NULL}, 0, false, false},
+	[OCRE_IPC_REMOVE_VOLUME] = {"remove_volume", {"name"}, 1, false, false},
+};
 
-const char *ocre_ipc_strcommand(uint32_t command)
+/* What a program can use to know why a request was not served. They are also in the page. */
+static const char *const reasons[] = {
+	[OCRE_IPC_OK] = "",
+	[OCRE_IPC_ERROR_MALFORMED] = "malformed",
+	[OCRE_IPC_ERROR_VERSION] = "version",
+	[OCRE_IPC_ERROR_UNKNOWN_REQUEST] = "unknown_request",
+	[OCRE_IPC_ERROR_UNKNOWN_FIELD] = "unknown_field",
+	[OCRE_IPC_ERROR_TOO_LARGE] = "too_large",
+	[OCRE_IPC_ERROR_BUSY] = "busy",
+	[OCRE_IPC_ERROR_NOT_FOUND] = "not_found",
+	[OCRE_IPC_ERROR_EXISTS] = "exists",
+	[OCRE_IPC_ERROR_IN_USE] = "in_use",
+	[OCRE_IPC_ERROR_NOT_RUNNING] = "not_running",
+	[OCRE_IPC_ERROR_FAILED] = "failed",
+};
+
+const struct ocre_ipc_info *ocre_ipc_get_info(enum ocre_ipc_request request)
 {
-	switch (command) {
-		case OCRE_IPC_CREATE_CONTAINER:
-			return "create container";
-		case OCRE_IPC_GET_CONTAINER:
-			return "get container";
-		case OCRE_IPC_REMOVE_CONTAINER:
-			return "remove container";
-		case OCRE_IPC_GET_CONTAINER_COUNT:
-			return "get container count";
-		case OCRE_IPC_GET_CONTAINERS:
-			return "get containers";
-		case OCRE_IPC_GET_WORKING_DIRECTORY:
-			return "get working directory";
-		case OCRE_IPC_CONTAINER_START:
-			return "start container";
-		case OCRE_IPC_CONTAINER_GET_STATUS:
-			return "get container status";
-		case OCRE_IPC_CONTAINER_GET_IMAGE:
-			return "get container image";
-		case OCRE_IPC_CONTAINER_IS_DETACHED:
-			return "is container detached";
-		case OCRE_IPC_CONTAINER_PAUSE:
-			return "pause container";
-		case OCRE_IPC_CONTAINER_UNPAUSE:
-			return "unpause container";
-		case OCRE_IPC_CONTAINER_STOP:
-			return "stop container";
-		case OCRE_IPC_CONTAINER_KILL:
-			return "kill container";
-		case OCRE_IPC_CONTAINER_WAIT:
-			return "wait for container";
-		case OCRE_IPC_CONTAINER_ATTACH:
-			return "attach to container";
-		case OCRE_IPC_REMOVE_VOLUME:
-			return "remove volume";
-		case OCRE_IPC_REMOVE_IMAGE:
-			return "remove image";
-		case OCRE_IPC_GET_IMAGES:
-			return "get images";
-		case OCRE_IPC_GET_VOLUMES:
-			return "get volumes";
-		case OCRE_IPC_PULL_IMAGE:
-			return "pull image";
-		case OCRE_IPC_CONTAINER_LOGS:
-			return "container logs";
-		default:
-			return "unknown command";
-	}
+	return &requests[request];
 }
 
-const char *ocre_ipc_strerror(uint32_t error)
+void ocre_ipc_clear(struct ocre_ipc_message *message)
 {
-	switch (error) {
-		case OCRE_IPC_OK:
-			return "success";
-		case OCRE_IPC_ERROR_MALFORMED:
-			return "malformed message";
-		case OCRE_IPC_ERROR_VERSION:
-			return "the other side uses another version of the protocol";
-		case OCRE_IPC_ERROR_COMMAND:
-			return "unknown command";
-		case OCRE_IPC_ERROR_NOT_FOUND:
-			return "container not found";
-		case OCRE_IPC_ERROR_FAILED:
-			return "operation failed";
-		case OCRE_IPC_ERROR_TOO_LARGE:
-			return "message too large";
-		case OCRE_IPC_ERROR_NO_MEMORY:
-			return "out of memory";
-		default:
-			return "unknown error";
-	}
+	free(message->fields);
+
+	*message = (struct ocre_ipc_message){0};
 }
 
-int ocre_ipc_frame_decode(const uint8_t *data, size_t len, size_t *offset, size_t *message_len)
+void ocre_ipc_add(struct ocre_ipc_message *message, const char *name, const char *value)
 {
-	if (len == 0) {
-		return 0;
+	if (!value) {
+		return;
 	}
 
-	if (CBOR_MAJOR_TYPE(data[0]) != CBOR_BYTE_STRING) {
-		return -1;
+	const size_t size = strlen(name) + strlen("=") + strlen(value) + 1;
+
+	char *fields = realloc(message->fields, message->size + size);
+	if (!fields) {
+		message->failed = true;
+		return;
 	}
 
-	uint8_t info = CBOR_ADDITIONAL_INFO(data[0]);
-	size_t length_size;
-
-	if (info < 24) {
-		length_size = 0;
-	} else if (info == 24) {
-		length_size = 1;
-	} else if (info == 25) {
-		length_size = 2;
-	} else {
-		/* Larger than OCRE_IPC_MESSAGE_MAX or indefinite length */
-		return -1;
-	}
-
-	if (len < 1 + length_size) {
-		return 0;
-	}
-
-	size_t value = length_size ? 0 : info;
-	for (size_t i = 0; i < length_size; i++) {
-		value = (value << 8) | data[1 + i];
-	}
-
-	*offset = 1 + length_size;
-	*message_len = value;
-
-	return len - *offset >= value ? 1 : 0;
+	snprintf(fields + message->size, size, "%s=%s", name, value);
+	message->fields = fields;
+	message->size += size;
 }
 
-void ocre_ipc_strings_free(char **strings)
+const char *ocre_ipc_next(const struct ocre_ipc_message *message, const char *field)
 {
-	for (char **s = strings; s && *s; s++) {
-		free(*s);
-	}
+	field = field ? field + strlen(field) + 1 : message->fields;
 
-	free(strings);
+	return field && field < message->fields + message->size ? field : NULL;
 }
 
-/* Encoding helpers */
-
-static bool put_string(zcbor_state_t *state, const char *string)
+const char *ocre_ipc_get(const struct ocre_ipc_message *message, const char *name)
 {
-	if (!string) {
-		return zcbor_nil_put(state, NULL);
+	const char *field = NULL;
+	const char *value = NULL;
+
+	while (!value && (field = ocre_ipc_next(message, field))) {
+		value = ocre_ipc_value(field, name);
 	}
 
-	return zcbor_tstr_encode_ptr(state, string, strlen(string));
+	return value;
 }
 
-static bool put_strings(zcbor_state_t *state, char *const *strings)
+enum ocre_ipc_error ocre_ipc_encode(const struct ocre_ipc_message *message, bool answer, char **data, size_t *len)
 {
-	if (!strings) {
-		return zcbor_nil_put(state, NULL);
+	static const struct ocre_ipc_message failure = {.error = OCRE_IPC_ERROR_FAILED};
+
+	/* Without one of its fields, it would tell something else */
+
+	if (answer && message->failed) {
+		message = &failure;
 	}
 
-	size_t count = 0;
-	while (strings[count]) {
-		count++;
+	/* The longest message is the one where each byte needs a '\' */
+
+	char *out = message->failed ? NULL : malloc(FIRST_LINE_MAX + 2 * message->size);
+	if (!out) {
+		return OCRE_IPC_ERROR_FAILED;
 	}
 
-	if (!zcbor_list_start_encode(state, count)) {
-		return false;
-	}
+	const char *type = !answer ? requests[message->request].name : message->error ? "error " : "ok";
 
-	for (size_t i = 0; i < count; i++) {
-		if (!put_string(state, strings[i])) {
-			return false;
+	size_t n = snprintf(out, FIRST_LINE_MAX, MAGIC "%d %s%s\n", OCRE_IPC_VERSION, type,
+			    answer ? reasons[message->error] : "");
+
+	for (size_t i = 0; i < message->size; i++) {
+		const char c = message->fields[i];
+
+		if (c == '\\' || c == '\n') {
+			out[n++] = '\\';
 		}
+
+		out[n++] = c == '\n' ? 'n' : c == '\0' ? '\n' : c;
 	}
 
-	return zcbor_list_end_encode(state, count);
-}
+	out[n++] = '\n';
 
-static bool put_request(zcbor_state_t *state, const struct ocre_ipc_request *request)
-{
-	if (!zcbor_uint32_put(state, OCRE_IPC_VERSION) || !zcbor_uint32_put(state, request->command) ||
-	    !put_string(state, request->id)) {
-		return false;
-	}
-
-	switch (request->command) {
-		case OCRE_IPC_CREATE_CONTAINER:
-			return put_string(state, request->image) && put_string(state, request->runtime) &&
-			       zcbor_bool_put(state, request->detached) &&
-			       zcbor_bool_put(state, request->auto_remove) &&
-			       zcbor_bool_put(state, request->interactive) && put_string(state, request->restart) &&
-			       put_strings(state, request->argv) && put_strings(state, request->envp) &&
-			       put_strings(state, request->capabilities) && put_strings(state, request->mounts) &&
-			       put_strings(state, request->devices);
-		case OCRE_IPC_GET_CONTAINERS:
-			return zcbor_int32_put(state, request->max_size);
-		case OCRE_IPC_PULL_IMAGE:
-			return put_string(state, request->url);
-		case OCRE_IPC_CONTAINER_LOGS:
-			return zcbor_bool_put(state, request->follow);
-		case OCRE_IPC_CONTAINER_START:
-			for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-				if (!zcbor_bool_put(state, request->explicit_stdio[i])) {
-					return false;
-				}
-			}
-			return true;
-		default:
-			return true;
-	}
-}
-
-static bool put_response(zcbor_state_t *state, const struct ocre_ipc_response *response)
-{
-	return zcbor_uint32_put(state, OCRE_IPC_VERSION) && zcbor_uint32_put(state, response->command) &&
-	       zcbor_uint32_put(state, response->error) && zcbor_int32_put(state, response->result) &&
-	       put_string(state, response->string) && put_strings(state, response->strings);
-}
-
-/* Encodes either the request or the response, whichever is not NULL */
-static enum ocre_ipc_error encode(const struct ocre_ipc_request *request, const struct ocre_ipc_response *response,
-				  uint8_t **frame, size_t *len)
-{
-	/* The number of elements is only a hint for the size of the header of the list */
-	const size_t max_elements = 10;
-
-	uint8_t *buffer = malloc(OCRE_IPC_FRAME_MAX);
-	if (!buffer) {
-		return OCRE_IPC_ERROR_NO_MEMORY;
-	}
-
-	ZCBOR_STATE_E(state, ENCODE_BACKUPS, buffer, OCRE_IPC_FRAME_MAX, 1);
-
-	bool success = zcbor_bstr_start_encode(state) && zcbor_list_start_encode(state, max_elements) &&
-		       ((request && put_request(state, request)) || (response && put_response(state, response))) &&
-		       zcbor_list_end_encode(state, max_elements) && zcbor_bstr_end_encode(state, NULL);
-	if (!success) {
-		/* We control the structure of the message, so it can only fail for the lack of space */
-		free(buffer);
+	if (!answer && n > OCRE_IPC_REQUEST_MAX) {
+		free(out);
 		return OCRE_IPC_ERROR_TOO_LARGE;
 	}
 
-	*frame = buffer;
-	*len = state->payload - buffer;
+	*data = out;
+	*len = n;
 
 	return OCRE_IPC_OK;
 }
 
-enum ocre_ipc_error ocre_ipc_request_encode(const struct ocre_ipc_request *request, uint8_t **frame, size_t *len)
+size_t ocre_ipc_find_end(const char *data, size_t len)
 {
-	return encode(request, NULL, frame, len);
-}
-
-enum ocre_ipc_error ocre_ipc_response_encode(const struct ocre_ipc_response *response, uint8_t **frame, size_t *len)
-{
-	return encode(NULL, response, frame, len);
-}
-
-/* Decoding helpers. These return OCRE_IPC_OK on success. */
-
-static enum ocre_ipc_error check(bool success)
-{
-	return success ? OCRE_IPC_OK : OCRE_IPC_ERROR_MALFORMED;
-}
-
-static bool get_nil(zcbor_state_t *state)
-{
-	if (zcbor_nil_expect(state, NULL)) {
-		return true;
-	}
-
-	/* It is something else. Not an error. */
-
-	zcbor_pop_error(state);
-
-	return false;
-}
-
-static enum ocre_ipc_error get_string(zcbor_state_t *state, char **string)
-{
-	struct zcbor_string value;
-
-	if (!zcbor_tstr_decode(state, &value)) {
-		return OCRE_IPC_ERROR_MALFORMED;
-	}
-
-	/* It has to be representable as a C string */
-
-	if (value.len && memchr(value.value, '\0', value.len)) {
-		return OCRE_IPC_ERROR_MALFORMED;
-	}
-
-	*string = malloc(value.len + 1);
-	if (!*string) {
-		return OCRE_IPC_ERROR_NO_MEMORY;
-	}
-
-	memcpy(*string, value.value, value.len);
-	(*string)[value.len] = '\0';
-
-	return OCRE_IPC_OK;
-}
-
-static enum ocre_ipc_error get_string_or_nil(zcbor_state_t *state, char **string)
-{
-	return get_nil(state) ? OCRE_IPC_OK : get_string(state, string);
-}
-
-static enum ocre_ipc_error get_strings_or_nil(zcbor_state_t *state, char ***strings)
-{
-	if (get_nil(state)) {
-		return OCRE_IPC_OK;
-	}
-
-	if (!zcbor_list_start_decode(state)) {
-		return OCRE_IPC_ERROR_MALFORMED;
-	}
-
-	size_t count = 0;
-	size_t capacity = 8;
-
-	char **array = calloc(capacity, sizeof(char *));
-	if (!array) {
-		return OCRE_IPC_ERROR_NO_MEMORY;
-	}
-
-	enum ocre_ipc_error error;
-
-	while (!zcbor_array_at_end(state)) {
-		/* Always keep room for the terminator */
-
-		if (count + 1 == capacity) {
-			char **new_array = realloc(array, 2 * capacity * sizeof(char *));
-			if (!new_array) {
-				error = OCRE_IPC_ERROR_NO_MEMORY;
-				goto error;
-			}
-
-			array = new_array;
-			capacity *= 2;
+	for (size_t i = 0; i < len; i++) {
+		if (data[i] == '\n' && (i == 0 || data[i - 1] == '\n')) {
+			return i + 1;
 		}
-
-		error = get_string(state, &array[count]);
-		if (error) {
-			goto error;
-		}
-
-		array[++count] = NULL;
 	}
 
-	if (!zcbor_list_end_decode(state)) {
-		error = OCRE_IPC_ERROR_MALFORMED;
-		goto error;
-	}
+	return 0;
+}
 
-	*strings = array;
+/* Make an answer that tells what is wrong with a message */
+__attribute__((format(printf, 3, 4))) static enum ocre_ipc_error
+refuse(struct ocre_ipc_message *message, enum ocre_ipc_error error, const char *format, ...)
+{
+	char text[256];
+	va_list args;
 
-	return OCRE_IPC_OK;
+	/* This can come from the message */
 
-error:
-	array[count] = NULL;
-	ocre_ipc_strings_free(array);
+	va_start(args, format);
+	vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+
+	ocre_ipc_clear(message);
+	message->error = error;
+	ocre_ipc_add(message, "message", text);
 
 	return error;
 }
 
-/* Every message starts with a version, which defines the meaning of the rest */
-static enum ocre_ipc_error get_start(zcbor_state_t *state, uint32_t *command)
+/* Read "ocre VERSION TYPE", and get the type, which is the rest of the line */
+static enum ocre_ipc_error decode_first_line(char *line, bool answer, struct ocre_ipc_message *message,
+					     const char **type)
 {
-	uint32_t version;
+	char *end = NULL;
+	const char *digits = line + strlen(MAGIC);
 
-	if (!zcbor_list_start_decode(state) || !zcbor_uint32_decode(state, &version)) {
-		return OCRE_IPC_ERROR_MALFORMED;
+	if (strncmp(line, MAGIC, strlen(MAGIC)) || *digits < '0' || *digits > '9') {
+		return refuse(message, OCRE_IPC_ERROR_MALFORMED, "This is not a message of Ocre");
+	}
+
+	const unsigned long version = strtoul(digits, &end, 10);
+
+	if (*end != ' ') {
+		return refuse(message, OCRE_IPC_ERROR_MALFORMED, "This is not a message of Ocre");
 	}
 
 	if (version != OCRE_IPC_VERSION) {
-		return OCRE_IPC_ERROR_VERSION;
+		return refuse(message, OCRE_IPC_ERROR_VERSION,
+			      "ocred speaks version %lu of the protocol, and the client speaks version %lu",
+			      answer ? version : OCRE_IPC_VERSION, answer ? OCRE_IPC_VERSION : version);
 	}
 
-	return check(zcbor_uint32_decode(state, command));
-}
-
-static enum ocre_ipc_error get_end(zcbor_state_t *state)
-{
-	return check(zcbor_list_end_decode(state) && zcbor_payload_at_end(state));
-}
-
-static enum ocre_ipc_error get_create_parameters(zcbor_state_t *state, struct ocre_ipc_request *request)
-{
-	enum ocre_ipc_error error;
-
-	if ((error = get_string_or_nil(state, &request->image)) ||
-	    (error = get_string_or_nil(state, &request->runtime)) ||
-	    (error = check(zcbor_bool_decode(state, &request->detached))) ||
-	    (error = check(zcbor_bool_decode(state, &request->auto_remove))) ||
-	    (error = check(zcbor_bool_decode(state, &request->interactive))) ||
-	    (error = get_string_or_nil(state, &request->restart)) ||
-	    (error = get_strings_or_nil(state, &request->argv)) ||
-	    (error = get_strings_or_nil(state, &request->envp)) ||
-	    (error = get_strings_or_nil(state, &request->capabilities)) ||
-	    (error = get_strings_or_nil(state, &request->mounts)) ||
-	    (error = get_strings_or_nil(state, &request->devices))) {
-		return error;
-	}
+	*type = end + 1;
 
 	return OCRE_IPC_OK;
 }
 
-static enum ocre_ipc_error get_parameters(zcbor_state_t *state, struct ocre_ipc_request *request)
+static enum ocre_ipc_error decode_type(const char *type, bool answer, struct ocre_ipc_message *message)
 {
-	switch (request->command) {
-		case OCRE_IPC_CREATE_CONTAINER:
-			return get_create_parameters(state, request);
-		case OCRE_IPC_GET_CONTAINERS:
-			return check(zcbor_int32_decode(state, &request->max_size));
-		case OCRE_IPC_PULL_IMAGE:
-			return get_string(state, &request->url);
-		case OCRE_IPC_CONTAINER_LOGS:
-			return check(zcbor_bool_decode(state, &request->follow));
-		case OCRE_IPC_CONTAINER_START:
-			for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-				if (!zcbor_bool_decode(state, &request->explicit_stdio[i])) {
-					return OCRE_IPC_ERROR_MALFORMED;
-				}
+	const char *reason = answer && !strncmp(type, "error ", strlen("error ")) ? type + strlen("error ") : NULL;
+
+	if (reason) {
+		/* There can be more of them in the future, and then this is what they mean for us */
+
+		message->error = OCRE_IPC_ERROR_FAILED;
+
+		for (int i = 1; i < OCRE_IPC_ERROR_FAILED; i++) {
+			if (!strcmp(reason, reasons[i])) {
+				message->error = i;
 			}
-			return OCRE_IPC_OK;
-		case OCRE_IPC_GET_CONTAINER_COUNT:
-		case OCRE_IPC_GET_WORKING_DIRECTORY:
-			return OCRE_IPC_OK;
-		case OCRE_IPC_GET_CONTAINER:
-		case OCRE_IPC_REMOVE_CONTAINER:
-		case OCRE_IPC_CONTAINER_GET_STATUS:
-		case OCRE_IPC_CONTAINER_GET_IMAGE:
-		case OCRE_IPC_CONTAINER_IS_DETACHED:
-		case OCRE_IPC_CONTAINER_PAUSE:
-		case OCRE_IPC_CONTAINER_UNPAUSE:
-		case OCRE_IPC_CONTAINER_STOP:
-		case OCRE_IPC_CONTAINER_KILL:
-		case OCRE_IPC_CONTAINER_WAIT:
-		case OCRE_IPC_CONTAINER_ATTACH:
-		case OCRE_IPC_REMOVE_VOLUME:
-		case OCRE_IPC_REMOVE_IMAGE:
-		case OCRE_IPC_GET_IMAGES:
-		case OCRE_IPC_GET_VOLUMES:
-			return OCRE_IPC_OK;
-		default:
-			return OCRE_IPC_ERROR_COMMAND;
-	}
-}
+		}
 
-static bool needs_id(uint32_t command)
-{
-	switch (command) {
-		case OCRE_IPC_CREATE_CONTAINER:
-		case OCRE_IPC_GET_CONTAINER_COUNT:
-		case OCRE_IPC_GET_CONTAINERS:
-		case OCRE_IPC_GET_WORKING_DIRECTORY:
-		case OCRE_IPC_GET_IMAGES:
-		case OCRE_IPC_GET_VOLUMES:
-			return false;
-		default:
-			return true;
-	}
-}
-
-enum ocre_ipc_error ocre_ipc_request_decode(const uint8_t *message, size_t len, struct ocre_ipc_request *request)
-{
-	enum ocre_ipc_error error;
-
-	memset(request, 0, sizeof(*request));
-
-	ZCBOR_STATE_D(state, DECODE_BACKUPS, message, len, 1, 0);
-
-	if ((error = get_start(state, &request->command)) || (error = get_string_or_nil(state, &request->id)) ||
-	    (error = get_parameters(state, request)) || (error = get_end(state))) {
-		return error;
+		return OCRE_IPC_OK;
 	}
 
-	return check(request->id || !needs_id(request->command));
+	if (answer) {
+		return !strcmp(type, "ok") ? OCRE_IPC_OK
+					   : refuse(message, OCRE_IPC_ERROR_MALFORMED, "This is not an answer");
+	}
+
+	for (int i = OCRE_IPC_NONE + 1; i < OCRE_IPC_REQUEST_COUNT; i++) {
+		if (!strcmp(type, requests[i].name)) {
+			message->request = i;
+			return OCRE_IPC_OK;
+		}
+	}
+
+	return refuse(message, OCRE_IPC_ERROR_UNKNOWN_REQUEST, "There is no request '%s'", type);
 }
 
-void ocre_ipc_request_clear(struct ocre_ipc_request *request)
+/* The other direction of ocre_ipc_encode() */
+static enum ocre_ipc_error decode_fields(const char *data, const char *end, struct ocre_ipc_message *message)
 {
-	free(request->id);
-	free(request->image);
-	free(request->runtime);
-	free(request->restart);
-	free(request->url);
-	ocre_ipc_strings_free(request->argv);
-	ocre_ipc_strings_free(request->envp);
-	ocre_ipc_strings_free(request->capabilities);
-	ocre_ipc_strings_free(request->mounts);
-	ocre_ipc_strings_free(request->devices);
+	bool in_name = true;
 
-	memset(request, 0, sizeof(*request));
-}
+	if (data == end) {
+		return OCRE_IPC_OK;
+	}
 
-enum ocre_ipc_error ocre_ipc_response_decode(const uint8_t *message, size_t len, struct ocre_ipc_response *response)
-{
-	enum ocre_ipc_error error;
+	message->fields = malloc(end - data);
+	if (!message->fields) {
+		return refuse(message, OCRE_IPC_ERROR_FAILED, "Not enough memory for the message");
+	}
 
-	memset(response, 0, sizeof(*response));
+	for (; data < end; data++) {
+		char c = *data;
 
-	ZCBOR_STATE_D(state, DECODE_BACKUPS, message, len, 1, 0);
+		if (c == '\n') {
+			if (in_name) {
+				return refuse(message, OCRE_IPC_ERROR_MALFORMED, "There is a line without '='");
+			}
 
-	if ((error = get_start(state, &response->command)) ||
-	    (error = check(zcbor_uint32_decode(state, &response->error) &&
-			   zcbor_int32_decode(state, &response->result))) ||
-	    (error = get_string_or_nil(state, &response->string)) ||
-	    (error = get_strings_or_nil(state, &response->strings)) || (error = get_end(state))) {
-		return error;
+			c = '\0';
+			in_name = true;
+		} else if (c == '=') {
+			in_name = false;
+		} else if (c == '\\' && !in_name) {
+			/* There is always another one, because the last one is the end of the line */
+
+			data++;
+
+			if (*data != 'n' && *data != '\\') {
+				return refuse(message, OCRE_IPC_ERROR_MALFORMED, "Only 'n' and '\\' can follow a '\\'");
+			}
+
+			c = *data == 'n' ? '\n' : '\\';
+		}
+
+		message->fields[message->size++] = c;
 	}
 
 	return OCRE_IPC_OK;
 }
 
-void ocre_ipc_response_clear(struct ocre_ipc_response *response)
+/* Find a field in the table. Returns its position, or negative if the request does not have it. The rule is what comes
+ * after its name there.
+ */
+static int find_field(const struct ocre_ipc_info *info, const char *field, const char **rule)
 {
-	free(response->string);
-	ocre_ipc_strings_free(response->strings);
+	const size_t len = strcspn(field, "=");
 
-	memset(response, 0, sizeof(*response));
+	for (int i = 0; info->fields[i]; i++) {
+		if (strcspn(info->fields[i], "=*") == len && !strncmp(info->fields[i], field, len)) {
+			*rule = info->fields[i] + len;
+			return i;
+		}
+	}
+
+	return -1;
+}
+
+/* So a setting is never lost without a message, for example if the client is newer */
+static enum ocre_ipc_error check_fields(struct ocre_ipc_message *message)
+{
+	unsigned int found = 0;
+	const char *rule = NULL;
+	const char *field = NULL;
+	const struct ocre_ipc_info *info = &requests[message->request];
+
+	while ((field = ocre_ipc_next(message, field))) {
+		const int len = strcspn(field, "=");
+		const int i = find_field(info, field, &rule);
+
+		if (i < 0) {
+			return refuse(message, OCRE_IPC_ERROR_UNKNOWN_FIELD, "The request '%s' has no field '%.*s'",
+				      info->name, len, field);
+		}
+
+		if (*rule == '=' && strcmp(field + len, rule)) {
+			return refuse(message, OCRE_IPC_ERROR_MALFORMED, "The field '%.*s' can only be 1", len, field);
+		}
+
+		if (*rule != '*' && (found & (1U << i))) {
+			return refuse(message, OCRE_IPC_ERROR_MALFORMED, "The field '%.*s' is there more than once",
+				      len, field);
+		}
+
+		found |= 1U << i;
+	}
+
+	for (int i = 0; i < info->required; i++) {
+		if (!(found & (1U << i))) {
+			return refuse(message, OCRE_IPC_ERROR_MALFORMED, "The request '%s' needs the field '%s'",
+				      info->name, info->fields[i]);
+		}
+	}
+
+	return OCRE_IPC_OK;
+}
+
+enum ocre_ipc_error ocre_ipc_decode(const char *data, size_t len, bool answer, struct ocre_ipc_message *message)
+{
+	char line[FIRST_LINE_MAX];
+	const char *type = NULL;
+	enum ocre_ipc_error error;
+
+	*message = (struct ocre_ipc_message){0};
+
+	const char *line_end = memchr(data, '\n', len < sizeof(line) ? len : sizeof(line));
+	if (!line_end) {
+		return refuse(message, OCRE_IPC_ERROR_MALFORMED, "This is not a message of Ocre");
+	}
+
+	memcpy(line, data, line_end - data);
+	line[line_end - data] = '\0';
+
+	/* The first line is the same in all the versions, and maybe nothing else */
+
+	if ((error = decode_first_line(line, answer, message, &type))) {
+		return error;
+	}
+
+	if (!answer && len > OCRE_IPC_REQUEST_MAX) {
+		return refuse(message, OCRE_IPC_ERROR_TOO_LARGE, "The request is larger than %d bytes",
+			      OCRE_IPC_REQUEST_MAX);
+	}
+
+	if (ocre_ipc_find_end(data, len) != len || memchr(data, '\0', len)) {
+		return refuse(message, OCRE_IPC_ERROR_MALFORMED,
+			      "There is a zero byte in the message, or something after it");
+	}
+
+	if ((error = decode_type(type, answer, message)) ||
+	    (error = decode_fields(line_end + 1, data + len - 1, message))) {
+		return error;
+	}
+
+	return answer ? OCRE_IPC_OK : check_fields(message);
 }

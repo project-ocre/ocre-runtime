@@ -34,10 +34,12 @@
 #include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/restart.h"
+#include "../../ocre/util/directory.h"
 #include "../../ocre/util/names.h"
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
 #include "../../ocre/volume.h"
+#include "answer.h"
 #include "local.h"
 #include "output.h"
 #include "process.h"
@@ -49,6 +51,9 @@
 #define RETRY_COUNT	   (30 * 1000000 / RETRY_INTERVAL_US)
 
 #define CANCEL_INTERVAL_US 100000
+
+/* The image of a container that cannot be read, or that does not answer. The Ocre Library uses the same one. */
+#define UNKNOWN_IMAGE	   "unknown"
 
 struct local {
 	char *workdir;
@@ -127,8 +132,11 @@ void ocre_local_close(struct local *local)
 	free(local);
 }
 
-/* Create the directory of a container. This claims the ID, so it is the only thing that must be atomic. */
-static char *create_directory(const struct local *local, const char *id, char random_id[OCRE_RANDOM_ID_SIZE])
+/* Create the directory of a container. This claims the ID, so it is the only thing that must be atomic. Sets the error
+ * if somebody else already has the ID.
+ */
+static char *create_directory(const struct local *local, const char *id, char random_id[OCRE_RANDOM_ID_SIZE],
+			      enum ocre_ipc_error *exists)
 {
 	for (int i = 0; i < OCRE_RANDOM_ID_TRIES; i++) {
 		if (!id && ocre_util_generate_random_id(random_id)) {
@@ -152,6 +160,7 @@ static char *create_directory(const struct local *local, const char *id, char ra
 					error == EEXIST ? ", but it is not a container. Remove it first." : "");
 			}
 
+			*exists = error == EEXIST ? OCRE_IPC_ERROR_EXISTS : *exists;
 			free(path);
 			return NULL;
 		}
@@ -211,64 +220,60 @@ static int save(const char *dir, const struct ocre_container_config *config)
 	return rc;
 }
 
-static void create(const struct local *local, const struct ocre_ipc_request *request,
-		   struct ocre_ipc_response *response)
+/* Why something could not be done with an image or a volume */
+static enum ocre_ipc_error find_reason(const struct local *local, const char *directory, const char *name)
 {
+	char *path = ocre_util_path("%s/%s/%s", local->workdir, directory, name);
+	const bool exists = !path || !access(path, F_OK);
+
+	free(path);
+
+	/* The name must not tell anything about the other files */
+
+	return exists && ocre_is_valid_name(name) ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_ERROR_NOT_FOUND;
+}
+
+static enum ocre_ipc_error create_container(const struct local *local, const char *chosen_id,
+					    const struct ocre_container_config *config, struct ocre_ipc_message *answer)
+{
+	enum ocre_ipc_error ret = OCRE_IPC_ERROR_FAILED;
 	char random_id[OCRE_RANDOM_ID_SIZE];
-	const char *id = request->id ? request->id : random_id;
-	const struct ocre_container_config config = {
-		.image = request->image,
-		.runtime = request->runtime,
-		.detached = request->detached,
-		.auto_remove = request->auto_remove,
-		.interactive = request->interactive,
-		.restart = request->restart,
-		.argv = request->argv,
-		.envp = request->envp,
-		.capabilities = request->capabilities,
-		.mounts = request->mounts,
-		.devices = request->devices,
-	};
-
-	response->error = OCRE_IPC_ERROR_FAILED;
-
-	if (ocre_util_check_names(request->image, request->id)) {
-		return;
-	}
-
+	const char *id = chosen_id ? chosen_id : random_id;
 	struct restart restart;
 
-	if (ocre_restart_parse(request->restart, &restart)) {
+	if (ocre_util_check_names(config->image, chosen_id)) {
+		return ret;
+	}
+
+	if (ocre_restart_parse(config->restart, &restart)) {
 		fprintf(stderr,
 			"Invalid restart policy '%s'. Valid are 'no', 'on-failure[:MAX_RETRIES]', 'always' and "
 			"'unless-stopped'\n",
-			request->restart);
-		return;
+			config->restart);
+		return ret;
 	}
 
-	if (restart.policy != RESTART_NO && (!request->detached || request->auto_remove)) {
+	if (restart.policy != RESTART_NO && (!config->detached || config->auto_remove)) {
 		fprintf(stderr,
 			"Only a detached container that is not automatically removed can have a restart policy\n");
-		return;
+		return ret;
 	}
 
 	int lock = lock_containers(local, true);
 	if (lock < 0) {
-		return;
+		return ret;
 	}
 
-	char *dir = create_directory(local, request->id, random_id);
+	char *dir = create_directory(local, chosen_id, random_id, &ret);
 	if (!dir) {
 		goto finish;
 	}
 
-	response->string = strdup(id);
-
-	if (response->string && !ocre_process_check(local->workdir, id, &config) && !save(dir, &config)) {
-		response->error = OCRE_IPC_OK;
+	if (!ocre_process_check(local->workdir, id, config) && !save(dir, config)) {
+		ocre_ipc_add(answer, "id", id);
+		ret = OCRE_IPC_OK;
 	} else {
-		free(response->string);
-		response->string = NULL;
+		ret = find_reason(local, OCRE_IMAGES_DIR, config->image);
 
 		if (ocre_container_directory_remove(dir)) {
 			fprintf(stderr, "Failed to remove '%s'\n", dir);
@@ -279,6 +284,27 @@ static void create(const struct local *local, const struct ocre_ipc_request *req
 
 finish:
 	close(lock);
+
+	return ret;
+}
+
+static enum ocre_ipc_error create(const struct local *local, const struct ocre_ipc_message *request,
+				  struct ocre_ipc_message *answer)
+{
+	struct ocre_container_config config;
+	enum ocre_ipc_error ret = OCRE_IPC_ERROR_FAILED;
+
+	/* The fields are the ones of the file with the settings, and the ID, which is ignored there */
+
+	if (ocre_container_config_decode(request->fields, request->size, &config)) {
+		fprintf(stderr, "Failed to read the settings of the container: %s\n", strerror(errno));
+	} else {
+		ret = create_container(local, ocre_ipc_get(request, "id"), &config, answer);
+	}
+
+	ocre_container_config_clear(&config);
+
+	return ret;
 }
 
 static int connect_supervisor(const struct store_entry *entry)
@@ -315,21 +341,20 @@ static bool remove_abandoned(const struct local *local, const char *id, const st
 }
 
 /* Either connect to the supervisor of a container, or make sure that there is none, by getting the lock */
-static enum ocre_ipc_error find(const struct local *local, const struct ocre_ipc_request *request, bool keep_abandoned,
-				struct store_entry *entry, int *s)
+static enum ocre_ipc_error find(const struct local *local, enum ocre_ipc_request request, const char *id,
+				bool keep_abandoned, struct store_entry *entry, int *s)
 {
-	const bool exclusive =
-		request->command == OCRE_IPC_CONTAINER_START || request->command == OCRE_IPC_REMOVE_CONTAINER;
+	const bool exclusive = request == OCRE_IPC_START || request == OCRE_IPC_REMOVE;
 
 	for (int i = 0; i < RETRY_COUNT; i++) {
 		*s = -1;
 
-		if (!request->id || ocre_store_open(local->containers_dir, request->id, entry)) {
+		if (ocre_store_open(local->containers_dir, id, entry)) {
 			return OCRE_IPC_ERROR_NOT_FOUND;
 		}
 
 		if (!ocre_store_lock(entry, exclusive)) {
-			if (!keep_abandoned && remove_abandoned(local, request->id, entry)) {
+			if (!keep_abandoned && remove_abandoned(local, id, entry)) {
 				ocre_store_close(entry);
 				return OCRE_IPC_ERROR_NOT_FOUND;
 			}
@@ -348,12 +373,13 @@ static enum ocre_ipc_error find(const struct local *local, const struct ocre_ipc
 		usleep(RETRY_INTERVAL_US);
 	}
 
-	fprintf(stderr, "Container '%s' is in use\n", request->id);
+	fprintf(stderr, "Container '%s' is in use\n", id);
 
 	return OCRE_IPC_ERROR_FAILED;
 }
 
-static void list(const struct local *local, const struct ocre_ipc_request *request, struct ocre_ipc_response *response)
+/* Get the IDs of the containers, from the oldest to the newest. Returns NULL on failure. */
+static char **get_ids(const struct local *local)
 {
 	char **ids;
 	int count = 0;
@@ -361,8 +387,7 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	int total = ocre_container_store_list(local->containers_dir, &ids);
 	if (total < 0) {
 		fprintf(stderr, "Failed to open '%s': %s\n", local->containers_dir, strerror(errno));
-		response->error = OCRE_IPC_ERROR_FAILED;
-		return;
+		return NULL;
 	}
 
 	for (int i = 0; i < total; i++) {
@@ -382,46 +407,21 @@ static void list(const struct local *local, const struct ocre_ipc_request *reque
 	}
 
 	ids[count] = NULL;
-	response->result = count;
 
-	if (request->command == OCRE_IPC_GET_CONTAINER_COUNT) {
-		ocre_ipc_strings_free(ids);
-		return;
-	}
-
-	/* Only as many as requested */
-
-	for (int i = request->max_size > 0 ? request->max_size : 0; i < count; i++) {
-		free(ids[i]);
-		ids[i] = NULL;
-		response->result--;
-	}
-
-	response->strings = ids;
-}
-
-static bool uses(const struct ocre_container_config *config, uint32_t command, const char *name)
-{
-	if (command == OCRE_IPC_REMOVE_IMAGE) {
-		return !strcmp(config->image, name);
-	}
-
-	return ocre_volume_is_in_mounts(config->mounts, name);
+	return ids;
 }
 
 /* Returns 1 if a container uses the image or the volume, and negative on failure */
-static int is_used(const struct local *local, uint32_t command, const char *name)
+static int is_used(const struct local *local, bool image, const char *name)
 {
 	int ret = 0;
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
-	struct ocre_ipc_response response = {0};
 
-	list(local, &request, &response);
-	if (response.error) {
+	char **ids = get_ids(local);
+	if (!ids) {
 		return -1;
 	}
 
-	for (char **id = response.strings; !ret && *id; id++) {
+	for (char **id = ids; !ret && *id; id++) {
 		struct store_entry entry;
 		struct ocre_container_config config;
 
@@ -433,7 +433,7 @@ static int is_used(const struct local *local, uint32_t command, const char *name
 
 		if (ocre_store_read_config(&entry, &config)) {
 			ret = -1;
-		} else if (uses(&config, command, name)) {
+		} else if (image ? !strcmp(config.image, name) : ocre_volume_is_in_mounts(config.mounts, name)) {
 			fprintf(stderr, "'%s' is used by container '%s'\n", name, *id);
 			ret = 1;
 		}
@@ -442,51 +442,31 @@ static int is_used(const struct local *local, uint32_t command, const char *name
 		ocre_store_close(&entry);
 	}
 
-	ocre_ipc_response_clear(&response);
+	ocre_util_string_array_free(ids);
 
 	return ret;
 }
 
 /* Remove an image or a volume, but only if no container uses it */
-static int remove_unused(const struct local *local, uint32_t command, const char *name)
+static enum ocre_ipc_error remove_unused(const struct local *local, bool image, const char *name)
 {
 	int lock = lock_containers(local, false);
 	if (lock < 0) {
-		return -1;
+		return OCRE_IPC_ERROR_FAILED;
 	}
 
-	int ret = is_used(local, command, name);
-	if (!ret) {
-		ret = command == OCRE_IPC_REMOVE_IMAGE ? ocre_image_remove(local->workdir, name)
-						       : ocre_volume_remove(local->workdir, name);
+	int rc = is_used(local, image, name);
+	if (!rc) {
+		rc = image ? ocre_image_remove(local->workdir, name) : ocre_volume_remove(local->workdir, name);
 	}
 
 	close(lock);
 
-	return ret;
-}
-
-/* An array of strings that grows */
-struct strings {
-	char **array;
-	size_t count;
-	bool failed;
-};
-
-static void add_string(struct strings *strings, const char *string)
-{
-	char *copy = strings->failed ? NULL : strdup(string);
-	char **array = copy ? realloc(strings->array, (strings->count + 2) * sizeof(char *)) : NULL;
-
-	if (!array) {
-		strings->failed = true;
-		free(copy);
-		return;
+	if (rc >= 0) {
+		return rc ? OCRE_IPC_ERROR_IN_USE : OCRE_IPC_OK;
 	}
 
-	array[strings->count++] = copy;
-	array[strings->count] = NULL;
-	strings->array = array;
+	return find_reason(local, image ? OCRE_IMAGES_DIR : OCRE_VOLUMES_DIR, name);
 }
 
 static void add_image(void *arg, const struct ocre_image *image)
@@ -495,34 +475,14 @@ static void add_image(void *arg, const struct ocre_image *image)
 
 	snprintf(size, sizeof(size), "%ju", (uintmax_t)image->size);
 
-	add_string(arg, image->name);
-	add_string(arg, size);
-	add_string(arg, image->sha256);
+	ocre_ipc_add(arg, "name", image->name);
+	ocre_ipc_add(arg, "size", size);
+	ocre_ipc_add(arg, "sha256", image->sha256);
 }
 
 static void add_volume(void *arg, const char *name)
 {
-	add_string(arg, name);
-}
-
-/* List the images or the volumes. The result is how many, or negative on failure. */
-static void list_storage(const struct local *local, const struct ocre_ipc_request *request,
-			 struct ocre_ipc_response *response)
-{
-	const bool images = request->command == OCRE_IPC_GET_IMAGES;
-	struct strings strings = {0};
-
-	int rc = images ? ocre_image_list(local->workdir, request->id, add_image, &strings)
-			: ocre_volume_list(local->workdir, add_volume, &strings);
-
-	if (rc || strings.failed) {
-		ocre_ipc_strings_free(strings.array);
-		response->result = -1;
-		return;
-	}
-
-	response->strings = strings.array;
-	response->result = strings.count / (images ? OCRE_IPC_IMAGE_STRINGS : 1);
+	ocre_ipc_add(arg, "name", name);
 }
 
 static void wait_until_gone(int client)
@@ -548,8 +508,8 @@ static void *cancel_download(void *arg)
 	return NULL;
 }
 
-static int pull(const struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		int client)
+static enum ocre_ipc_error pull(const struct local *local, const struct ocre_ipc_message *request, const int *fds,
+				int client)
 {
 	pthread_t thread;
 
@@ -562,14 +522,16 @@ static int pull(const struct local *local, const struct ocre_ipc_request *reques
 
 		if (pthread_create(&thread, NULL, cancel_download, (void *)(intptr_t)client)) {
 			fprintf(stderr, "Failed to create a thread\n");
-			return -1;
+			return OCRE_IPC_ERROR_FAILED;
 		}
 
 		pthread_detach(thread);
 	}
 
-	return ocre_image_pull(local->workdir, request->url, request->id,
-			       fd_count == OCRE_IPC_STDIO_COUNT ? fds[STDERR_FILENO] : -1);
+	const int rc = ocre_image_pull(local->workdir, ocre_ipc_get(request, "url"), ocre_ipc_get(request, "name"),
+				       fds[STDERR_FILENO]);
+
+	return rc < 0 ? OCRE_IPC_ERROR_FAILED : rc ? OCRE_IPC_ERROR_EXISTS : OCRE_IPC_OK;
 }
 
 /* This process is only for this request */
@@ -600,30 +562,31 @@ static void stop_watching(int client, pthread_t thread)
 	}
 }
 
-static void print_logs(const struct local *local, const struct ocre_ipc_request *request, const int *fds, int client,
-		       struct ocre_ipc_response *response)
+static enum ocre_ipc_error print_logs(const struct local *local, const struct ocre_ipc_message *request, const int *fds,
+				      int client)
 {
 	pthread_t thread = 0;
 	struct store_entry entry;
+	const char *id = ocre_ipc_get(request, "id");
 
-	if (ocre_store_open(local->containers_dir, request->id, &entry)) {
-		response->error = OCRE_IPC_ERROR_NOT_FOUND;
-		return;
+	if (ocre_store_open(local->containers_dir, id, &entry)) {
+		return OCRE_IPC_ERROR_NOT_FOUND;
 	}
 
 	ocre_store_close(&entry);
 
 	if (start_watching(client, &thread)) {
-		response->result = -1;
-		return;
+		return OCRE_IPC_ERROR_FAILED;
 	}
 
-	char *dir = ocre_store_path(local->containers_dir, request->id);
+	char *dir = ocre_store_path(local->containers_dir, id);
 
-	response->result = dir ? ocre_output_print(dir, request->follow, fds[1], fds[2]) : -1;
+	const int rc = dir ? ocre_output_print(dir, ocre_ipc_get(request, "follow"), fds[1], fds[2]) : -1;
 
 	free(dir);
 	stop_watching(client, thread);
+
+	return rc ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK;
 }
 
 /* Start the supervisor of a container, and wait until it is ready. This closes the container.
@@ -664,27 +627,6 @@ static int start_supervisor(const struct local *local, const char *id, struct st
 	return pair[0];
 }
 
-/* Start the supervisor of a container, and send the request to it */
-static int start(const struct local *local, struct store_entry *entry, const struct ocre_ipc_request *request,
-		 const int *fds, size_t fd_count, int client, struct ocre_ipc_response *response)
-{
-	int s = start_supervisor(local, request->id, entry, false);
-	if (s < 0) {
-		response->result = -1;
-		return 0;
-	}
-
-	int ret = ocre_ipc_exchange(s, request, fds, fd_count, client, response);
-	if (ret > 0) {
-		fprintf(stderr, "The supervisor of container '%s' ended unexpectedly\n", request->id);
-		ret = -1;
-	}
-
-	close(s);
-
-	return ret;
-}
-
 static bool should_boot(const struct store_entry *entry)
 {
 	int exit_status;
@@ -704,23 +646,17 @@ static bool should_boot(const struct store_entry *entry)
 int ocre_local_boot(struct local *local)
 {
 	int ret = 0;
-	const struct ocre_ipc_request get_containers = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
-	struct ocre_ipc_response response = {0};
 
-	list(local, &get_containers, &response);
-	if (response.error) {
+	char **ids = get_ids(local);
+	if (!ids) {
 		return -1;
 	}
 
-	/* From the oldest to the newest */
-
-	for (int i = 0; i < response.result; i++) {
+	for (char **id = ids; *id; id++) {
 		int s;
 		struct store_entry entry;
-		const struct ocre_ipc_request request = {.command = OCRE_IPC_CONTAINER_START,
-							 .id = response.strings[i]};
 
-		enum ocre_ipc_error error = find(local, &request, false, &entry, &s);
+		enum ocre_ipc_error error = find(local, OCRE_IPC_START, *id, false, &entry, &s);
 		if (error) {
 			/* It is fine if somebody has removed it in the meantime */
 
@@ -729,9 +665,9 @@ int ocre_local_boot(struct local *local)
 		}
 
 		if (s < 0 && should_boot(&entry)) {
-			fprintf(stderr, "Starting container '%s'\n", request.id);
+			fprintf(stderr, "Starting container '%s'\n", *id);
 
-			s = start_supervisor(local, request.id, &entry, true);
+			s = start_supervisor(local, *id, &entry, true);
 			ret = s < 0 ? -1 : ret;
 		}
 
@@ -742,145 +678,204 @@ int ocre_local_boot(struct local *local)
 		ocre_store_close(&entry);
 	}
 
-	ocre_ipc_response_clear(&response);
+	ocre_util_string_array_free(ids);
 
 	return ret;
 }
 
 /* Serve a request for a container that is not running */
-static void serve(const struct local *local, const struct store_entry *entry, const struct ocre_ipc_request *request,
-		  struct ocre_ipc_response *response)
+static enum ocre_ipc_error serve(const struct local *local, const struct store_entry *entry,
+				 enum ocre_ipc_request request, const char *id, struct ocre_ipc_message *answer)
 {
 	int exit_status = 0;
 	struct ocre_container_config config;
-	bool started = !ocre_store_read_status(entry, &exit_status);
+	const bool started = !ocre_store_read_status(entry, &exit_status);
 
-	switch (request->command) {
-		case OCRE_IPC_GET_CONTAINER:
-			break;
-		case OCRE_IPC_REMOVE_CONTAINER:
-			response->result = ocre_store_remove(local->containers_dir, request->id);
-			break;
-		case OCRE_IPC_CONTAINER_GET_STATUS:
-			response->result = started ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_CREATED;
-			break;
-		case OCRE_IPC_CONTAINER_WAIT:
-			response->error = started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED;
-
-			/* It did not end by itself */
-
-			response->result = exit_status == STORE_STATUS_UNKNOWN ? OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)
-									       : exit_status;
-			break;
-		case OCRE_IPC_CONTAINER_GET_IMAGE:
-		case OCRE_IPC_CONTAINER_IS_DETACHED:
-			if (ocre_store_read_config(entry, &config)) {
-				response->error = OCRE_IPC_ERROR_FAILED;
-			} else if (request->command == OCRE_IPC_CONTAINER_IS_DETACHED) {
-				response->result = config.detached;
-			} else {
-				response->string = config.image;
-				config.image = NULL;
+	switch (request) {
+		case OCRE_IPC_CONTAINERS:
+			if (!ocre_store_read_config(entry, &config)) {
+				ocre_answer_add_container(answer, id, config.image,
+							  started ? OCRE_CONTAINER_STATUS_STOPPED
+								  : OCRE_CONTAINER_STATUS_CREATED,
+							  config.detached);
 			}
 
 			ocre_container_config_clear(&config);
-			break;
+
+			return answer->fields ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED;
+		case OCRE_IPC_REMOVE:
+			return ocre_store_remove(local->containers_dir, id) ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK;
+		case OCRE_IPC_WAIT:
+			if (!started) {
+				return OCRE_IPC_ERROR_NOT_RUNNING;
+			}
+
+			/* Without a status, it did not end by itself */
+
+			ocre_answer_add_exit_status(answer, exit_status == STORE_STATUS_UNKNOWN
+								    ? OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)
+								    : exit_status);
+
+			return OCRE_IPC_OK;
 		default:
 			/* Nothing else is possible if it is not running */
 
-			response->result = -1;
-			break;
+			return OCRE_IPC_ERROR_NOT_RUNNING;
 	}
 }
 
-int ocre_local_call(struct local *local, const struct ocre_ipc_request *request, const int *fds, size_t fd_count,
-		    int client, struct ocre_ipc_response *response)
+/* Serve a request for one container */
+static enum ocre_ipc_error call_container(const struct local *local, const struct ocre_ipc_message *request,
+					  const int *fds, int client, struct ocre_ipc_message *answer)
 {
 	int s;
-	int ret = 0;
+	int rc = 0;
 	struct store_entry entry;
+	const char *id = ocre_ipc_get(request, "id");
+	const bool start = request->request == OCRE_IPC_START;
 
-	*response = (struct ocre_ipc_response){.command = request->command};
-
-	switch (request->command) {
-		case OCRE_IPC_CREATE_CONTAINER:
-			create(local, request, response);
-			return 0;
-		case OCRE_IPC_GET_CONTAINER_COUNT:
-		case OCRE_IPC_GET_CONTAINERS:
-			list(local, request, response);
-			return 0;
-		case OCRE_IPC_GET_WORKING_DIRECTORY:
-			response->string = strdup(local->workdir);
-			return 0;
-		case OCRE_IPC_REMOVE_VOLUME:
-		case OCRE_IPC_REMOVE_IMAGE:
-			response->result = remove_unused(local, request->command, request->id);
-			return 0;
-		case OCRE_IPC_GET_IMAGES:
-		case OCRE_IPC_GET_VOLUMES:
-			list_storage(local, request, response);
-			return 0;
-		case OCRE_IPC_PULL_IMAGE:
-			response->result = pull(local, request, fds, fd_count, client);
-			return 0;
-		case OCRE_IPC_CONTAINER_LOGS:
-			print_logs(local, request, fds, client, response);
-			return 0;
-		default:
-			break;
-	}
-
-	/* If the supervisor ends before it responds, then the result is in the files. In this
-	 * case, do not remove the container before getting it.
+	/* If the supervisor ends before it answers, then the result is in the files. In this case, do not remove the
+	 * container before getting it. But there is no other try if the client is gone.
 	 */
 
-	for (int i = 0; i < 2; i++) {
-		response->error = find(local, request, i > 0, &entry, &s);
-		if (response->error) {
-			return 0;
+	for (int tries = 0; tries < 2 && rc >= 0; tries++) {
+		enum ocre_ipc_error error = find(local, request->request, id, tries > 0, &entry, &s);
+		if (error) {
+			return error;
 		}
 
-		if (s < 0) {
-			break;
+		if (s < 0 && start) {
+			s = start_supervisor(local, id, &entry, false);
+			if (s < 0) {
+				return OCRE_IPC_ERROR_FAILED;
+			}
+
+			/* This one is for us, so never start the container a second time */
+
+			tries = 2;
+		} else if (s < 0) {
+			error = serve(local, &entry, request->request, id, answer);
+			ocre_store_close(&entry);
+			return error;
 		}
 
-		ret = ocre_ipc_exchange(s, request, fds, fd_count, client, response);
+		rc = ocre_ipc_exchange(s, request, fds, client, answer);
 		close(s);
 		ocre_store_close(&entry);
 
-		if (!ret) {
-			if (response->result < 0 && (request->command == OCRE_IPC_CONTAINER_START ||
-						     request->command == OCRE_IPC_REMOVE_CONTAINER)) {
-				fprintf(stderr, "Container '%s' is running\n", request->id);
+		if (!rc) {
+			if (answer->error == OCRE_IPC_ERROR_IN_USE) {
+				fprintf(stderr, "Container '%s' is running\n", id);
 			}
 
-			return 0;
+			return answer->error;
 		}
 
-		ocre_ipc_response_clear(response);
-		*response = (struct ocre_ipc_response){.command = request->command};
+		ocre_ipc_clear(answer);
 	}
 
-	if (s >= 0) {
-		if (ret > 0) {
-			fprintf(stderr, "The connection to container '%s' was closed before the response\n",
-				request->id);
-		}
-		return -1;
+	if (rc > 0) {
+		fprintf(stderr, "The connection to container '%s' was closed before the answer\n", id);
 	}
 
-	ret = 0;
+	return OCRE_IPC_ERROR_FAILED;
+}
 
-	if (request->command == OCRE_IPC_CONTAINER_START) {
-		ret = start(local, &entry, request, fds, fd_count, client, response);
-	} else {
-		serve(local, &entry, request, response);
+/* Add what there is to know about a container to the answer. If it is running, it tells it itself. */
+static enum ocre_ipc_error describe(const struct local *local, const char *id, int client,
+				    struct ocre_ipc_message *answer)
+{
+	static const char *const names[] = {"id", "image", "status", "detached"};
+	enum ocre_ipc_error error = OCRE_IPC_ERROR_FAILED;
+	struct ocre_ipc_message info = {0};
+	struct ocre_ipc_message request = {.request = OCRE_IPC_CONTAINERS};
+
+	ocre_ipc_add(&request, "id", id);
+
+	if (!request.failed) {
+		error = call_container(local, &request, NULL, client, &info);
 	}
 
-	ocre_store_close(&entry);
+	for (size_t i = 0; !error && i < sizeof(names) / sizeof(names[0]); i++) {
+		ocre_ipc_add(answer, names[i], ocre_ipc_get(&info, names[i]));
+	}
 
-	return ret;
+	answer->failed = answer->failed || info.failed;
+
+	ocre_ipc_clear(&request);
+	ocre_ipc_clear(&info);
+
+	/* If there is something wrong with it, the user still has to see it, to remove it */
+
+	if (error && error != OCRE_IPC_ERROR_NOT_FOUND) {
+		ocre_answer_add_container(answer, id, UNKNOWN_IMAGE, OCRE_CONTAINER_STATUS_ERROR, false);
+		error = OCRE_IPC_OK;
+	}
+
+	return error;
+}
+
+static enum ocre_ipc_error list(const struct local *local, int client, struct ocre_ipc_message *answer)
+{
+	char **ids = get_ids(local);
+	if (!ids) {
+		return OCRE_IPC_ERROR_FAILED;
+	}
+
+	for (char **id = ids; *id; id++) {
+		/* It could have been removed in the meantime */
+
+		describe(local, *id, client, answer);
+	}
+
+	ocre_util_string_array_free(ids);
+
+	return OCRE_IPC_OK;
+}
+
+void ocre_local_call(struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
+		     struct ocre_ipc_message *answer)
+{
+	const char *id = ocre_ipc_get(request, "id");
+	const char *name = ocre_ipc_get(request, "name");
+
+	*answer = (struct ocre_ipc_message){0};
+
+	switch (request->request) {
+		case OCRE_IPC_INFO:
+			ocre_ipc_add(answer, "version", ocre_build_configuration.version);
+			ocre_ipc_add(answer, "workdir", local->workdir);
+			break;
+		case OCRE_IPC_CREATE:
+			answer->error = create(local, request, answer);
+			break;
+		case OCRE_IPC_REMOVE_VOLUME:
+		case OCRE_IPC_REMOVE_IMAGE:
+			answer->error = remove_unused(local, request->request == OCRE_IPC_REMOVE_IMAGE, name);
+			break;
+		case OCRE_IPC_IMAGES:
+			if (ocre_image_list(local->workdir, name, add_image, answer)) {
+				answer->error = name ? OCRE_IPC_ERROR_NOT_FOUND : OCRE_IPC_ERROR_FAILED;
+			}
+			break;
+		case OCRE_IPC_VOLUMES:
+			if (ocre_volume_list(local->workdir, add_volume, answer)) {
+				answer->error = OCRE_IPC_ERROR_FAILED;
+			}
+			break;
+		case OCRE_IPC_PULL:
+			answer->error = pull(local, request, fds, client);
+			break;
+		case OCRE_IPC_LOGS:
+			answer->error = print_logs(local, request, fds, client);
+			break;
+		case OCRE_IPC_CONTAINERS:
+			answer->error = id ? describe(local, id, client, answer) : list(local, client, answer);
+			break;
+		default:
+			answer->error = call_container(local, request, fds, client, answer);
+			break;
+	}
 }
 
 /* Returns true if there was still a supervisor */
@@ -915,18 +910,15 @@ static bool shut_down(const struct local *local, const char *id, bool force)
 int ocre_local_shut_down(struct local *local, bool force)
 {
 	int running = 0;
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
-	struct ocre_ipc_response response = {0};
+	char **ids = get_ids(local);
 
-	list(local, &request, &response);
-
-	for (int i = 0; i < response.result; i++) {
-		if (shut_down(local, response.strings[i], force)) {
+	for (char **id = ids; id && *id; id++) {
+		if (shut_down(local, *id, force)) {
 			running++;
 		}
 	}
 
-	ocre_ipc_response_clear(&response);
+	ocre_util_string_array_free(ids);
 
 	return running;
 }

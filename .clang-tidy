@@ -23,6 +23,6 @@ ExtraArgs:
   - -Wextra
   - -Wno-unused-parameter
 WarningsAsErrors: '*'
-# Our headers, but not the ones of uthash and zcbor
+# Our headers, but not the ones of uthash
 HeaderFilterRegex: '/src/(common|ipc/include|ocre|platform|programs|runtime|samples|shell)/'
 ...

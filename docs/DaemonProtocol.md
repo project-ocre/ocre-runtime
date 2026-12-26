@@ -5,225 +5,272 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon protocol
 
-This is how a client talks to the [daemon](programs/daemon.md) on Linux. You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](programs/daemon.md#client-library) instead.
+This is how a program talks to `ocred`, the [daemon for Linux](programs/daemon.md). The `ocre` command uses it. You need this page to write a client in another language. A program in C uses the [client library](programs/daemon.md#client-library), which has the same functions as the Ocre Library.
 
-The same messages are used to talk to the supervisor of a container, by the daemon and by the [daemonless](programs/daemonless.md) program. A supervisor only knows about its own container.
+`ocred` on NuttX does not use this protocol yet. It has [its own messages](programs/nuttx.md#how-it-works), and will change to this one.
 
-`ocred` on NuttX does not use this protocol. It has [its own messages](programs/nuttx.md#how-it-works).
+You can try it in a shell:
 
-The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
+```sh
+printf 'ocre 1 containers\n\n' | nc -U /run/ocre/ocre.sock
+```
 
 ## Connection
 
-The daemon listens on a UNIX domain socket of type `SOCK_STREAM`. The default path is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the [package](Packages.md).
+The daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
+
+| Daemon                  | Path                  |
+| ----------------------- | --------------------- |
+| [Package](Packages.md)  | `/run/ocre/ocre.sock` |
+| Build from the source   | `/tmp/ocre.sock`      |
+| `ocred -H PATH`         | `PATH`                |
 
 There is one connection for each request:
 
 1. The client connects and sends one request.
-2. The daemon sends one response and closes the connection.
+2. The daemon sends one answer, and closes the connection.
 
-The client must not send anything after the request, but it can shut down its side of the connection.
+You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). In version 1, no request takes anything after it.
 
-The client has 10 seconds to send the whole request, and then 10 seconds to receive the response once it is ready. After this the daemon closes the connection. There is no limit for how long the daemon takes to respond, because some requests wait for a container.
+There are no passwords. The permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
 
-There is no authentication. The permissions of the socket decide who can connect: the user that runs the daemon and, with the option `-G`, a group.
+A client must check who listens before it sends its files, with `SO_PEERCRED`. Any user can create a socket in `/tmp`. Trust your own user and root. At `/run/ocre/ocre.sock`, also trust the owner of `/run/ocre`, if others cannot write there.
 
-## Frames
+## Messages
 
-Each message is a list encoded in [CBOR](https://www.rfc-editor.org/rfc/rfc8949). To know where it ends without decoding it, the list is wrapped in a CBOR byte string:
+A message is lines of text. Each line ends with a line feed (byte 10). An empty line ends the message.
 
-| First byte     | Length of the message             |
-| -------------- | --------------------------------- |
-| `0x40`-`0x57`  | First byte minus `0x40`           |
-| `0x58`         | In the next byte                  |
-| `0x59`         | In the next 2 bytes, big endian   |
+```text
+ocre 1 create
+id=web
+image=server.wasm
+detached=1
+arg=--name
+arg=two words
+env=TEXT=first line\nsecond line
 
-Anything else is refused. So the maximum length of a message is 65535 bytes.
+```
 
-The lists can have a definite or an indefinite length. Strings are CBOR text strings of definite length and cannot contain a zero byte.
+- The first line of a request is `ocre`, the version of the protocol, and the name of the request, with one space between them.
+- The first line of an answer is `ocre`, the version, and `ok`, or `error` and a reason.
+- Each other line is a field: a name, `=`, and the value. The name ends at the first `=`.
+- A value can have any byte except zero. Write a line feed as `\n`, and `\` as `\\`. No other byte is special, and no other character can follow a `\`.
+- A field can be there more than once if it is a list. Then the order counts. Otherwise the order has no meaning.
+- `1` is yes. Leave the field out for no.
+- A field that is left out has its default.
+
+## Version
+
+This page describes version 1.
+
+- The client sends the version that it wants to use. If the daemon can use it, the answer has the same version.
+- If not, the answer is `error version`, with the version of the daemon in the first line, and a message that names both. A client that also knows this version can send the request again.
+- A client that does not know the version of an answer must stop, and tell the user both versions.
+
+```text
+client  ocre 2 containers
+
+daemon  ocre 1 error version
+        message=ocred speaks version 1 of the protocol, and the client speaks version 2
+
+```
+
+The first line, the fields, the empty line, and `error version` never change. So each pair can find out that it does not match.
 
 ## Requests
 
-A request is this list:
+"Files" means that the request needs [three file descriptors](#file-descriptors). A daemon refuses them for the others.
 
-| Element    | Type          | Description                                    |
-| ---------- | ------------- | ---------------------------------------------- |
-| version    | uint          | Version of the protocol. Currently 1           |
-| command    | uint          | One of the commands below                      |
-| id         | string or nil | ID of the container, or name of the volume or image |
-| parameters |               | Zero or more elements, depending on the command |
+| Request            | Fields                       | Files | Answer                                  | If the client closes the connection    |
+| ------------------ | ---------------------------- | ----- | --------------------------------------- | -------------------------------------- |
+| `info`             |                              |       | `version` of Ocre, and `workdir`        |                                        |
+| `containers`       | `id`: only this one          |       | For each container: `id`, `image`, `status`, `detached`. The oldest is first. Without any container, no fields | |
+| `create`           | [below](#create)             |       | `id`                                    |                                        |
+| `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr` | yes | [below](#start)                         | A container that is not detached is killed |
+| `wait`             | `id`                         |       | `exit_code` or `signal`, when the container ends | Nothing                       |
+| `stop`             | `id`                         |       | At once. The container ends when it wants |                                      |
+| `kill`             | `id`                         |       | At once. The container ends a moment later |                                     |
+| `pause`, `unpause` | `id`                         |       | When it is done                         |                                        |
+| `remove`           | `id`                         |       | When it is done                         |                                        |
+| `attach`           | `id`                         | yes   | [below](#attach)                        | The container keeps running            |
+| `logs`             | `id`, `follow`               | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
+| `images`           | `name`: only this one        |       | For each image: `name`, `size` in bytes, `sha256`. The last one can be empty | |
+| `pull`             | `name`, `url`                | yes   | When the image is complete              | The download is cancelled              |
+| `remove_image`     | `name`                       |       | When it is done                         |                                        |
+| `volumes`          |                              |       | For each volume: `name`                 |                                        |
+| `remove_volume`    | `name`                       |       | When it is done                         |                                        |
 
-All the parameters of the command are mandatory, and there cannot be any other.
+The `id` or the `name`, and the `url`, must be there, except where it says "only this one". `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image.
 
-| Command | Name                  | id       | Parameters  | Response                                       |
-| ------- | --------------------- | -------- | ----------- | ---------------------------------------------- |
-| 1       | Create container      | optional | see below   | `string` is the ID of the new container        |
-| 2       | Get container         | required |             | No error if the container exists               |
-| 3       | Remove container      | required |             | `result` is 0 on success                       |
-| 4       | Get container count   | ignored  |             | `result` is the number of containers           |
-| 5       | Get containers        | ignored  | max: int    | `strings` are the IDs, at most `max`, and `result` is how many |
-| 6       | Get working directory | ignored  |             | `string` is the absolute path                  |
-| 7       | Start container       | required | see below   | `result` is negative on failure. Otherwise see below |
-| 8       | Get status            | required |             | `result` is a value of `ocre_container_status_t` |
-| 9       | Get image             | required |             | `string` is the name of the image              |
-| 10      | Is detached           | required |             | `result` is 1 if detached, or 0                |
-| 11      | Pause container       | required |             | `result` is 0 on success                       |
-| 12      | Unpause container     | required |             | `result` is 0 on success                       |
-| 13      | Stop container        | required |             | `result` is 0 on success                       |
-| 14      | Kill container        | required |             | `result` is 0 on success                       |
-| 15      | Wait for container    | required |             | `result` is the exit status                    |
-| 16      | Attach to container   | required |             | `result` is 1 if it gets the input, 0 if not, and negative on failure |
-| 17      | Remove volume         | required |             | `result` is 0 on success, 1 if a container uses it, and negative on failure |
-| 18      | Remove image          | required |             | `result` is 0 on success, 1 if a container uses it, and negative on failure |
-| 19      | Get images            | optional |             | `result` is how many, or negative on failure. `strings` has 3 strings for each image: name, size in bytes, and SHA-256 |
-| 20      | Get volumes           | ignored  |             | `result` is how many, or negative on failure. `strings` are the names |
-| 21      | Pull image            | required | url: string | `result` is 0 on success, 1 if there is already an image with this name, and negative on failure |
-| 22      | Container logs        | required | follow: bool | `result` is 0 on success, and negative on failure |
+In a list, the first field of the answer in the table begins the next entry.
 
-Get images only returns the one with this name if there is an ID, and fails if it does not exist. The SHA-256 is 64 hexadecimal digits, or empty if the image is empty.
+`status` is `created`, `running`, `paused`, `stopped` or `error`. There can be more in the future.
 
-The commands do the same as the functions with similar names in `ocre/context.h` and `ocre/container.h`. The exit status must be read with the `OCRE_WIFEXITED()` family of macros from `ocre/container.h`.
+A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
 
-### Create container
+`follow` can only be `1`. `logs` and `pull` do not read the first file. `pull` writes the reason of a failure to the third one, and the progress if it is a terminal.
 
-| Parameter    | Type                   | Description                                        |
-| ------------ | ---------------------- | -------------------------------------------------- |
-| image        | string or nil          | Name of the image. It fails if it is nil           |
-| runtime      | string or nil          | Name of the runtime engine, or nil for the default |
-| detached     | bool                   | The start command does not wait for the exit       |
-| auto_remove  | bool                   | Remove the container when it exits, or if it fails to start |
-| interactive  | bool                   | Keep the input of a detached container open, to attach to it |
-| restart      | string or nil          | Restart policy, as in the `--restart` option. Nil is the same as `no` |
-| argv         | list of strings or nil | Arguments, without the name of the program         |
-| envp         | list of strings or nil | Environment variables, as `NAME=value`             |
-| capabilities | list of strings or nil | Capabilities                                       |
-| mounts       | list of strings or nil | Mounts, as `source:destination[:ro]`               |
-| devices      | list of strings or nil | [Virtual files](vfs/Mounting.md), as `path=driver[,option[=value]]...` |
+### create
 
-If the ID is nil, the daemon chooses a random one.
+These are the same names as in the [`config` file](StateInformation.md#settings-of-a-container) of a container. Only `image` must be there.
 
-### Start container
+| Field         | Meaning                                                           |
+| ------------- | ----------------------------------------------------------------- |
+| `id`          | Name of the container. Without it, the daemon chooses one         |
+| `image`       | Name of the image                                                 |
+| `runtime`     | The runtime engine                                                |
+| `detached`    | `1` if `start` does not wait for the end of the container         |
+| `auto_remove` | `1` to remove the container when it ends, or if it fails to start |
+| `interactive` | `1` to keep the input of a detached container open, for `attach`  |
+| `restart`     | The restart policy, as in the option `--restart`                  |
+| `arg`         | An argument, without the name of the program. A list              |
+| `env`         | An environment variable, as `NAME=value`. A list                  |
+| `capability`  | As in the option `-k`. A list                                     |
+| `mount`       | As in the option `-v`. A list                                     |
+| `device`      | As in the option `-D`. A list                                     |
 
-The parameters are 3 booleans, for the standard input, output and error. Each is true if the user has chosen a specific file for it, and false if it is just the one of the client process.
+The options are in the [reference of the commands](cli/commands.md#container-create).
 
-The client must also send exactly 3 file descriptors, in the same order, in one `SCM_RIGHTS` control message together with the first bytes of the request. This is how the container gets the terminal, files or pipes of the client. If one of them is closed in the client, send `/dev/null` instead.
+### start
 
-What the daemon does with each file descriptor:
+- A detached container: the answer comes when it has started, without fields. The files are not used.
+- Any other container: it reads the first file, and writes to the others. The answer comes when it has ended, with `exit_code` or `signal`. Before the answer, everything is written.
 
-| Boolean | Container    | Input          | Output and error                                        |
-| ------- | ------------ | -------------- | ------------------------------------------------------- |
-| true    | any          | Used directly  | Used directly                                           |
-| false   | not detached | Used directly  | Used through the supervisor, which also writes the log  |
-| false   | detached     | Ignored        | Ignored. The output goes to the log of the container    |
+With `direct_stdin=1`, `direct_stdout=1` or `direct_stderr=1`, the container uses this file itself, also if it is detached, and the output is not in the log.
 
-When the response is sent depends on the container:
+### attach
 
-- If it is detached, when it has started. `result` is 0.
-- If it is not detached, when it has exited. `result` is its exit status, which is never negative. If the client disconnects before this, the container is killed.
-
-### Wait for container
-
-The response is only sent when the container exits. If it is not running, it is sent immediately. More than one client can wait for the same container. If the client disconnects, nothing happens to the container.
-
-If the container is removed automatically, the wait command must be sent before it exits.
-
-### Attach to container
-
-The client must send exactly 3 file descriptors, as to start a container. They are the ends of pipes: one to read the input from, and two to write the output and the errors to. The response is sent immediately. After it, the client uses its ends of the pipes, and closes them to leave. The other ends are closed when the container stops.
+The files must be the ends of pipes: one to read the input from, and two to write the output and the errors to. The answer comes at once, with `input=1` if the container takes the input. After it, the client uses its ends of the pipes, and closes them to leave. The other ends are closed when the container stops.
 
 The container never waits for the client. What does not fit in the pipes is lost.
 
-### Pull image
+## File descriptors
 
-The daemon downloads the image. The client can send 3 file descriptors, as to start a container. The reason of a failure is written to the third one, and the progress if it is a terminal. If the client disconnects before the response, the download is cancelled.
+These are the standard input, output and error. Send exactly three, in this order, in one `SCM_RIGHTS` message together with the first byte of the request. If one of them is closed, send `/dev/null`.
 
-### Container logs
+The daemon never closes your files, only its own copies, before it sends the answer. If you send a pipe, somebody must read it, or the container waits.
 
-The client must send exactly 3 file descriptors, as to start a container. The daemon writes the logs to the last two, and then sends the response. If follow is true, this continues until the container stops, or until the client disconnects.
+## Errors
 
-## Responses
+```text
+ocre 1 error failed
+message=There is no runtime engine 'other'
 
-A response is this list, always with all the elements:
+```
 
-| Element | Type                   | Description                                       |
-| ------- | ---------------------- | ------------------------------------------------- |
-| version | uint                   | Version of the protocol. Currently 1              |
-| command | uint                   | Same as in the request, or 0 if it is not known   |
-| error   | uint                   | One of the errors below                           |
-| result  | int                    | Depends on the command, or 0                      |
-| string  | string or nil          | Depends on the command, or nil                    |
-| strings | list of strings or nil | Depends on the command, or nil                    |
+`message` is for the user. It can be there more than once, one for each line. Do not write control characters from it to a terminal. A program must only use the reason:
 
-The other elements are only valid if the error is 0. The exception is the failure to create or to start a container: then `string` can have the messages that tell why, also if the error is not 0.
+| Reason            | Meaning                                                               |
+| ----------------- | --------------------------------------------------------------------- |
+| `malformed`       | This is not a valid message, or the number of files is wrong          |
+| `version`         | The daemon does not speak this version                                |
+| `unknown_request` | The daemon is older than the client. The message has the name         |
+| `unknown_field`   | The same, for a field                                                 |
+| `too_large`       | The request is larger than the limit                                  |
+| `busy`            | Too many requests are waiting                                         |
+| `not_found`       | There is no such container, image or volume                           |
+| `exists`          | There is already a container or an image with this name               |
+| `in_use`          | The container is running, or a container uses the image or the volume |
+| `not_running`     | Only a running container can do this                                  |
+| `failed`          | Everything else. Treat an unknown reason in the same way              |
 
-The errors are:
+## Limits
 
-| Error | Meaning                                                                |
-| ----- | ---------------------------------------------------------------------- |
-| 0     | No error                                                               |
-| 1     | The request is malformed, or does not have 3 file descriptors to start |
-| 2     | The request uses another version of the protocol                       |
-| 3     | The command does not exist                                             |
-| 4     | There is no container with this ID                                     |
-| 5     | The operation failed. The reason is in the messages of the daemon      |
-| 6     | The response is too large                                              |
-| 7     | The daemon is out of memory                                            |
+| What                                               | Limit                                           |
+| -------------------------------------------------- | ----------------------------------------------- |
+| Size of a request                                  | 65535 bytes                                     |
+| Size of an answer                                  | None                                            |
+| Time to send the request, and to read the answer   | 10 seconds each                                 |
+| Requests at the same time                          | 1024, and half of them can wait for a container |
 
-There are two levels of failure. If the error is 0, the daemon has executed the command, but the operation itself can still have failed. This is reported in `result`, with the value that the function of the Ocre Library returned. For example, to kill a container that is not running gives error 0 and a `result` that is not 0.
+There is no limit for how long a request waits.
 
-## Versions
+If the request takes longer than 10 seconds to arrive, the daemon closes the connection without an answer. If it is too large, the daemon answers before it has read all of it. So the client can get an error while it sends, and can still read the answer `too_large`.
 
-The daemon only accepts requests with its own version of the protocol, and there is no negotiation. Any change in the messages must increment `OCRE_IPC_VERSION`. The version is always the first element, so it can be checked before the rest of the message is decoded.
+## How it can grow
+
+A new request, a new field and a new reason do not change the version. An old daemon refuses what it does not know, and says its name. A client must ignore the fields of an answer that it does not know. The version only changes if something that exists gets another meaning.
+
+A new request or a new field can also change what follows on the connection, for example so that it carries data after the answer. So send such data only after the answer `ok`: an older daemon refuses the request, and says why.
+
+The containers that run keep their supervisor when `ocred` is updated. So if there is a version 2, the daemon must still speak version 1 to these [supervisors](#supervisors).
 
 ## Example
 
-`ocre create -n hello -e A=1 hello-world.wasm` sends this request:
+`ocre run -n web server.wasm --port 80` sends two requests:
 
 ```text
-58 2e                                               frame: 46 bytes
-9f                                                  list, indefinite length
-   01                                               version 1
-   01                                               command 1, create container
-   65 68 65 6c 6c 6f                                id "hello"
-   70 68 65 6c 6c 6f 2d 77 6f 72 6c 64 2e 77 61 73 6d   image "hello-world.wasm"
-   f6                                               runtime nil
-   f4                                               detached false
-   f4                                               auto_remove false
-   f4                                               interactive false
-   f6                                               restart nil
-   9f ff                                            argv, empty
-   9f 63 41 3d 31 ff                                envp, "A=1"
-   9f ff                                            capabilities, empty
-   9f ff                                            mounts, empty
-   9f ff                                            devices, empty
-ff                                                  end of the list
+client  ocre 1 create
+        id=web
+        image=server.wasm
+        arg=--port
+        arg=80
+
+daemon  ocre 1 ok
+        id=web
+
+client  ocre 1 start                  with 3 file descriptors
+        id=web
+
+        ... the container runs, and writes to the files ...
+
+daemon  ocre 1 ok
+        exit_code=0
+
 ```
 
-And receives this response:
+`ocre logs -f web`. The user types Ctrl-C, so the client ends, and the connection with it:
 
 ```text
-4d                                                  frame: 13 bytes
-9f                                                  list, indefinite length
-   01                                               version 1
-   01                                               command 1
-   00                                               no error
-   00                                               result 0
-   65 68 65 6c 6c 6f                                string "hello"
-   f6                                               strings nil
-ff                                                  end of the list
+client  ocre 1 logs                   with 3 file descriptors
+        id=web
+        follow=1
+
+        ... the daemon writes to the files ...
+
+client  closes the connection
 ```
 
-This Python program asks a daemon in the default socket how many containers it has:
+A client in Python 3.9 or later:
 
 ```python
 import socket
 
-message = bytes([0x83, 1, 4, 0xF6])  # [1, 4, nil]
+def escape(text):
+    return text.replace("\\", "\\\\").replace("\n", "\\n")
 
-with socket.socket(socket.AF_UNIX) as s:
-    s.connect("/tmp/ocre.sock")
-    s.sendall(bytes([0x40 + len(message)]) + message)
-    print(s.recv(65538).hex(" "))
+def unescape(text):
+    # A zero byte is never in a message
+    return text.replace("\\\\", "\0").replace("\\n", "\n").replace("\0", "\\")
+
+def call(request, *fields, fds=(), path="/run/ocre/ocre.sock"):
+    """Sends a request. Returns the fields of the answer, as a list of (name, value)"""
+    lines = [f"ocre 1 {request}"] + [f"{name}={escape(value)}" for name, value in fields]
+    data = ("\n".join(lines) + "\n\n").encode()
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(path)
+        sent = socket.send_fds(s, [data], fds) if fds else 0
+        s.sendall(data[sent:])
+        answer = b""
+        while not answer.endswith(b"\n\n"):
+            part = s.recv(4096)
+            if not part:
+                raise ConnectionError("ocred closed the connection")
+            answer += part
+    first, *lines = answer.decode()[:-2].split("\n")
+    fields = [(name, unescape(value)) for name, _, value in (line.partition("=") for line in lines)]
+    if first != "ocre 1 ok":
+        raise RuntimeError(first + "".join(f"\n{value}" for name, value in fields if name == "message"))
+    return fields
+
+for name, value in call("containers"):
+    print(name, value)
 ```
 
-With one container, it prints `48 9f 01 04 00 01 f6 f6 ff`.
+A real client also checks who listens, as described above.
+
+## Supervisors
+
+The daemon and the [daemonless](programs/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. This socket is internal, and can change.
+
+The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.

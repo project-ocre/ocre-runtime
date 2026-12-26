@@ -390,7 +390,7 @@ class Daemon(Linux):
     mode = "daemon"
     variable = "OCRE_SOCKET"
     has_socket_option = True
-    verbose_message = ": start container (id=c)\nhello\nResponse: success (result=0)\n"
+    verbose_message = ": start (id=c)\nhello\nResponse: ok\n"
 
     def __init__(self, ocre, ocred):
         super().__init__(ocre)

@@ -34,10 +34,9 @@ cmake --build "$BUILD_DIR" --target OcreCommon > "$BUILD_DIR/headers.log" || {
     exit 1
 }
 
-# Only our code. The rest of the files are the runtime engine, zcbor, and what the build generates.
+# Only our code. The rest of the files are the runtime engine, and what the build generates.
 mkdir -p "$DATABASE_DIR"
-jq --arg src "$ROOT_DIR/src/" --arg zcbor "$ROOT_DIR/src/ipc/zcbor/" \
-    'map(select((.file | startswith($src)) and (.file | startswith($zcbor) | not)))' \
+jq --arg src "$ROOT_DIR/src/" 'map(select(.file | startswith($src)))' \
     "$BUILD_DIR/compile_commands.json" > "$DATABASE_DIR/compile_commands.json"
 
 FILE_COUNT=$(jq 'map(.file) | unique | length' "$DATABASE_DIR/compile_commands.json")
