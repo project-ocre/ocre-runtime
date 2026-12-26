@@ -28,19 +28,27 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 mkdir -p "$BUILD_DIR"
 
+# These paths have no spaces, and also not the names of the images
+
 if [ "$SUITE" = cli ]; then
     CONFIG=cli
     IMAGES=
 
+    # The firmware only trusts these authorities, which are new for each build directory
+    CERTIFICATES="$BUILD_DIR/certificates"
+    [ -d "$CERTIFICATES" ] || "$HERE/../cli/test_cli.py" certificates "$CERTIFICATES"
+    HTTPS="-t $CERTIFICATES/ec/ca.pem -t $CERTIFICATES/rsa/ca.der"
+
     # The others download it. A real board could have no network.
     case "$BOARD" in
-        sim | qemu-*) ;;
+        sim | qemu-*) HTTPS="-c $HERE/../../../src/samples/firmware/nuttx/https.conf -c $HERE/configs/random.conf $HTTPS" ;;
         *)
             IMAGES="$BUILD_DIR/cli.wasm"
             "$HERE/../cli/test_cli.py" image "$IMAGES"
             ;;
     esac
 else
+    HTTPS=
     CONFIG=suite
     IMAGES="blinky return0 return1 sleep5_return0 print_args cat hello-world filesystem"
 
@@ -58,10 +66,10 @@ fi
 
 set --
 [ ! -f "$HERE/configs/$BOARD.conf" ] || set -- "$@" -c "$HERE/configs/$BOARD.conf"
-# These names have no spaces
 for IMAGE in $IMAGES; do
     set -- "$@" -i "$IMAGE"
 done
 
-exec "$HERE/../../../src/samples/firmware/nuttx/build.sh" "$@" -c "$HERE/configs/$CONFIG.conf" -a "$HERE/apps" \
+# shellcheck disable=SC2086 # these are several arguments
+exec "$HERE/../../../src/samples/firmware/nuttx/build.sh" "$@" $HTTPS -c "$HERE/configs/$CONFIG.conf" -a "$HERE/apps" \
     "$BOARD" "$BUILD_DIR"

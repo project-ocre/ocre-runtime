@@ -3346,8 +3346,8 @@ def main():
             "--address", help="address of the board, if it has a network and telnet")
         arguments.add_argument(
             "--server", help="address of this computer, if the board has a network")
-    board.add_argument(
-        "--certificates", help="directory from build.sh, if the board has a network and https")
+        arguments.add_argument(
+            "--certificates", help="directory from build.sh, if the board has a network and https")
 
     image = programs.add_parser("image")
     image.add_argument(
@@ -3377,11 +3377,12 @@ def main():
         target = targets.Nuttx(args.board, args.build_dir)
     elif args.target in ("board", "nuttx-board") and (args.address is None) != (args.server is None):
         parser.error("--address and --server need each other")
+    elif args.target in ("board", "nuttx-board") and args.certificates and not args.address:
+        parser.error("--certificates needs --address")
     elif args.target == "nuttx-board":
-        target = targets.NuttxBoard(args.serial, args.address, args.server)
+        target = targets.NuttxBoard(
+            args.serial, args.address, args.server, args.certificates)
     elif args.target == "board":
-        if args.certificates and not args.address:
-            parser.error("--certificates needs --address")
         target = targets.Board(
             args.serial, args.address, args.server, args.certificates)
     else:
