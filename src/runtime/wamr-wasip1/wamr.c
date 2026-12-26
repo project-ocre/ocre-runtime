@@ -59,7 +59,7 @@ struct wamr_context {
 	char **dir_map_list;
 	size_t dir_map_list_len;
 #if CONFIG_OCRE_VFS
-	struct wasi_vfs *vfs; /* NULL without devices */
+	struct wasi_vfs *vfs; /* NULL if WAMR serves all the files */
 #endif
 	bool killed;  /* Protected by the semaphore */
 	bool stopped; /* It ended because of the signal. Protected by the semaphore */
@@ -474,13 +474,126 @@ static bool needs_ocre_api(wasm_module_t module)
 	return false;
 }
 
-static void *instance_create(const char *container_id, const char *img_path, const char *workdir,
-			     const char *context_workdir, const char **capabilities, const char **argv,
-			     const char **envp, const char **mounts, const char **devices, void *shared_heap,
-			     size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+/* Copy until the delimiter or the end, without the '\\' that take away the meaning of a character. Returns where it
+ * stopped in the text, and moves out to the end of the copy.
+ */
+static const char *copy_part(const char *text, char delimiter, char **out)
+{
+	while (*text && *text != delimiter) {
+		text += text[0] == '\\' && text[1] ? 1 : 0;
+		*(*out)++ = *text++;
+	}
+
+	**out = '\0';
+
+	return text;
+}
+
+/* If the device is a directory that can be written, get it in the form for WAMR, which is PATH::SOURCE. Returns NULL
+ * for everything else, which needs the virtual files.
+ */
+static char *get_mapping(const char *device)
+{
+	static const char driver[] = "=bind,src=";
+	struct stat st;
+	char *mapping = malloc(strlen(device) + 1);
+
+	if (!mapping) {
+		return NULL;
+	}
+
+	char *out = mapping;
+	const char *rest = copy_part(device, '=', &out);
+
+	/* WAMR would not find the end of the path */
+
+	if (strncmp(rest, driver, strlen(driver)) || strchr(mapping, ':')) {
+		goto error;
+	}
+
+	*out++ = ':';
+	*out++ = ':';
+
+	const char *source = out;
+
+	/* After a ',' there is another option */
+
+	if (*copy_part(rest + strlen(driver), ',', &out) || *source != '/') {
+		goto error;
+	}
+
+	/* If it does not exist, it could still be there when the container starts. Otherwise it does not start. */
+
+	if (stat(source, &st) || S_ISDIR(st.st_mode)) {
+		return mapping;
+	}
+
+error:
+	free(mapping);
+
+	return NULL;
+}
+
+/* Prepare the files of the container. If there are only directories that can be written, WAMR serves them alone, which
+ * is faster and does not need the virtual files.
+ */
+static int add_devices(struct wamr_context *context, const char **devices, const char *context_workdir)
+{
+	size_t count = 0;
+
+	while (devices && devices[count]) {
+		count++;
+	}
+
+	if (!count) {
+		return 0;
+	}
+
+	context->dir_map_list = calloc(count + 1, sizeof(char *));
+	if (!context->dir_map_list) {
+		LOG_ERR("Failed to allocate memory for dir_map_list");
+		return -1;
+	}
+
+	for (size_t i = 0; i < count; i++) {
+		context->dir_map_list[i] = get_mapping(devices[i]);
+		if (!context->dir_map_list[i]) {
+			break;
+		}
+
+		context->dir_map_list_len++;
+	}
+
+	if (context->dir_map_list_len == count) {
+		return 0;
+	}
+
+#if CONFIG_OCRE_VFS
+	while (context->dir_map_list_len) {
+		free(context->dir_map_list[--context->dir_map_list_len]);
+		context->dir_map_list[context->dir_map_list_len] = NULL;
+	}
+
+	context->vfs = ocre_wasi_vfs_create(context->module, devices, context_workdir, &context->dir_map_list,
+					    &context->dir_map_list_len);
+
+	return context->vfs ? 0 : -1;
+#else
+	(void)context_workdir;
+
+	LOG_ERR("'%s' needs the virtual files, which are not enabled. Without them, a container can only have "
+		"directories that it can write",
+		devices[context->dir_map_list_len]);
+
+	return -1;
+#endif
+}
+
+static void *instance_create(const char *container_id, const char *img_path, const char *context_workdir,
+			     const char **capabilities, const char **argv, const char **envp, const char **devices,
+			     void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	struct wamr_context *context = NULL;
-	char **new_dir_map_list = NULL;
 
 	if (!img_path) {
 		LOG_ERR("Invalid arguments");
@@ -606,85 +719,10 @@ static void *instance_create(const char *container_id, const char *img_path, con
 			LOG_INF("Network capability enabled");
 		}
 #endif
-#if CONFIG_OCRE_FILESYSTEM
-		else if (!strcmp(*cap, "filesystem") && workdir && !context->dir_map_list) {
-			context->dir_map_list = malloc((context->dir_map_list_len + 2) * sizeof(char *));
-			if (!context->dir_map_list) {
-				LOG_ERR("Failed to allocate memory for dir_map_list");
-				goto error;
-			}
-
-			memset(context->dir_map_list, 0, sizeof(char *));
-
-			context->dir_map_list[context->dir_map_list_len] = malloc(strlen("/::") + strlen(workdir) + 1);
-			if (!context->dir_map_list[context->dir_map_list_len]) {
-				LOG_ERR("Failed to allocate memory for dir_map_list[0]");
-				goto error;
-			}
-
-			sprintf(context->dir_map_list[context->dir_map_list_len], "/::%s", workdir);
-
-			context->dir_map_list_len++;
-
-			context->dir_map_list[context->dir_map_list_len] = NULL;
-
-			LOG_INF("Filesystem capability enabled");
-		}
-#endif
 	}
 
-	/* Add the mounts to the directory map list */
-
-	for (const char **mount = mounts; mount && *mount; mount++) {
-		const char *colon = strchr(*mount, ':');
-		if (!colon) {
-			LOG_ERR("Invalid mount format: %s", *mount);
-			goto error;
-		}
-
-		new_dir_map_list = realloc(context->dir_map_list, (context->dir_map_list_len + 2) * sizeof(char *));
-		if (!new_dir_map_list) {
-			LOG_ERR("Failed to allocate memory for dir_map_list");
-			goto error;
-		}
-
-		context->dir_map_list = new_dir_map_list;
-
-		/* Need the extra ':' */
-
-		context->dir_map_list[context->dir_map_list_len] = malloc(strlen(*mount) + 2);
-		if (!context->dir_map_list[context->dir_map_list_len]) {
-			LOG_ERR("Failed to allocate memory for dir_map_list[%zu]", context->dir_map_list_len);
-			goto error;
-		}
-
-		/* A mount is <host>:<container>, but WAMR expects <container>::<host> */
-
-		sprintf(context->dir_map_list[context->dir_map_list_len], "%s::%.*s", colon + 1, (int)(colon - *mount),
-			*mount);
-
-		LOG_INF("Enabled mount: %s", context->dir_map_list[context->dir_map_list_len]);
-
-		context->dir_map_list_len++;
-
-		/* Add the NULL */
-
-		context->dir_map_list[context->dir_map_list_len] = NULL;
-	}
-
-	/* Add the directories of the devices too */
-
-	if (devices && *devices) {
-#if CONFIG_OCRE_VFS
-		context->vfs = ocre_wasi_vfs_create(context->module, devices, context_workdir, &context->dir_map_list,
-						    &context->dir_map_list_len);
-		if (!context->vfs) {
-			goto error;
-		}
-#else
-		LOG_ERR("The virtual files are not enabled");
+	if (add_devices(context, devices, context_workdir)) {
 		goto error;
-#endif
 	}
 
 	wasm_runtime_set_wasi_args_ex(context->module, NULL, 0, (const char **)context->dir_map_list,

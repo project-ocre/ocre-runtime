@@ -489,14 +489,11 @@ void test_find(void)
 	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL, NULL);
 
 	TEST_ASSERT_NOT_NULL(vfs);
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/b/host"));
-	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_reserve(vfs, "/a/b"));
 
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_ABOVE, ocre_vfs_find(vfs, "/", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_ABOVE, ocre_vfs_find(vfs, "/a", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/ab", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/a/bc", &mount, &relative));
-	TEST_ASSERT_EQUAL_INT(OCRE_VFS_OUTSIDE, ocre_vfs_find(vfs, "/a/b/host/x", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(vfs, "/e/f", &mount, &relative));
 
 	/* The longest one wins */
@@ -512,8 +509,6 @@ void test_find(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_child(vfs, "/", 1, name, sizeof(name)));
 	TEST_ASSERT_EQUAL_STRING("e", name);
 	TEST_ASSERT_EQUAL_INT(-ENOENT, ocre_vfs_child(vfs, "/", 2, name, sizeof(name)));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_child(vfs, "/a/b", 1, name, sizeof(name)));
-	TEST_ASSERT_EQUAL_STRING("host", name);
 	TEST_ASSERT_TRUE(ocre_vfs_has_child(vfs, "/a", "b", 1));
 	TEST_ASSERT_FALSE(ocre_vfs_has_child(vfs, "/a", "bc", 2));
 
@@ -1259,18 +1254,30 @@ void test_vectors(void)
 void test_bind_directory(void)
 {
 	char directory[] = HOST_DIRECTORY;
-	char writable[128], read_only[128];
+	char writable[128], read_only[128], writable_mount[128], read_only_mount[128];
 
 	create_directory(directory);
 	snprintf(writable, sizeof(writable), "/dir=bind,src=%s", directory);
 	snprintf(read_only, sizeof(read_only), "/ro=bind,src=%s,ro", directory);
 
-	run(LIST("bind_directory"), NULL, NULL, LIST(writable, "/ro/null=null", read_only));
+	/* A mount does the same */
 
-	expect_host(directory, "data", "host");
-	expect_host(directory, "sub/inner", "host");
-	expect_host(directory, "new", "container");
-	remove_host(directory, "new");
+	snprintf(writable_mount, sizeof(writable_mount), "%s:/dir", directory);
+	snprintf(read_only_mount, sizeof(read_only_mount), "%s:/ro:ro", directory);
+
+	for (int i = 0; i < 2; i++) {
+		if (i) {
+			run(LIST("bind_directory"), NULL, LIST(writable_mount, read_only_mount), LIST("/ro/null=null"));
+		} else {
+			run(LIST("bind_directory"), NULL, NULL, LIST(writable, "/ro/null=null", read_only));
+		}
+
+		expect_host(directory, "data", "host");
+		expect_host(directory, "sub/inner", "host");
+		expect_host(directory, "new", "container");
+		remove_host(directory, "new");
+	}
+
 	remove_directory(directory);
 }
 

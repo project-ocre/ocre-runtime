@@ -16,7 +16,7 @@
  * Virtual files for the containers, with the drivers of <ocre/vfs.h>.
  *
  * The WASI functions of WAMR are replaced. The new ones handle the virtual files, and call WAMR for everything else. A
- * container without devices always goes directly to WAMR.
+ * container that does not need this always goes directly to WAMR.
  */
 
 struct wasi_vfs;
@@ -28,8 +28,8 @@ void ocre_wasi_vfs_deinit(void);
 
 /* context_workdir is the working directory of the context.
  *
- * dir_map_list, which ends with NULL, is the list of directories for WAMR. The directories of the devices are added to
- * it. It has to be given to WAMR after this, without changes.
+ * The directories of the devices are stored in dir_map_list, which must be empty, and ends with NULL. It has to be
+ * given to WAMR after this, without changes. The caller has to free it, also on error.
  */
 struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
 				      char ***dir_map_list, size_t *dir_map_list_len);

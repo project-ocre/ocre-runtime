@@ -271,7 +271,8 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `Failed to create thread: rc=11` | Increase `CONFIG_POSIX_THREAD_THREADS_MAX` |
 | `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
 | `Failed to initialize the virtual files: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
-| `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist |
+| `'...' needs the virtual files, which are not enabled` | Enable [`CONFIG_OCRE_VFS`](vfs/README.md#zephyr). It is also needed for a mount of a file, or with `:ro` |
+| `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist anymore |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |

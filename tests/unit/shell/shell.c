@@ -210,10 +210,10 @@ static void test_create_defaults(void)
 static void test_create_all_options(void)
 {
 	ASSERT_ACCEPTED(
-		"container create -d -n my-id -r some/runtime -v /a:/b -v vol_1.x:/e/f -k networking -k my:capability "
+		"container create -d -n my-id -r some/runtime -v /a:/b:ro -v vol_1.x:/e/f -k networking -k my:capability "
 		"-e A=1 -e B= -D /dev/null=null -D /a\\=b=driver,option=5 --rm image.wasm one two",
 		"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
-		"envp=[A=1|B=] capabilities=[networking|my:capability] mounts=[/a:/b|vol_1.x:/e/f] "
+		"envp=[A=1|B=] capabilities=[networking|my:capability] mounts=[/a:/b:ro|vol_1.x:/e/f] "
 		"devices=[/dev/null=null|/a\\=b=driver,option=5]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
@@ -286,6 +286,7 @@ static void test_create_invalid_options(void)
 		"-v .:/a image",
 		"-v /a image",
 		"-v /a:b image",
+		"-v /a:/b:rw image",
 		"-v /a:/ image",
 		"-v /a: image",
 		"-v :/a image",

@@ -168,10 +168,9 @@ static pthread_t fake_starter;
 static int fake_signal;
 #endif
 
-static void *fake_create(const char *container_id, const char *img_path, const char *workdir,
-			 const char *context_workdir, const char **capabilities, const char **argv, const char **envp,
-			 const char **mounts, const char **devices, void *shared_heap, size_t shared_heap_size,
-			 int stdin_fd, int stdout_fd, int stderr_fd)
+static void *fake_create(const char *container_id, const char *img_path, const char *context_workdir,
+			 const char **capabilities, const char **argv, const char **envp, const char **devices,
+			 void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
 {
 	return &fake_stop;
 }

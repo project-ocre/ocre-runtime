@@ -32,7 +32,7 @@ The interface between the core and a runtime engine is `<ocre/vfs_container.h>`.
 
 When the runtime engine starts, `ocre_wasi_vfs_init()` looks for its functions for files, keeps their addresses, and registers other functions with the same names. The ones registered last are found first. The runtime engine itself is not changed.
 
-Each new function first asks if the container has virtual files. If not, it calls the original one directly. Otherwise, it finds out what the file descriptor or the path is:
+Each new function first asks if the container has virtual files. If not, it calls the original one directly. This is also so if it [only has directories](drivers/bind.md#only-directories) that it can write: then `wamr.c` gives them to the runtime engine, and there is no core. Otherwise, it finds out what the file descriptor or the path is:
 
 | It is | What happens |
 |-------|--------------|
@@ -42,7 +42,7 @@ Each new function first asks if the container has virtual files. If not, it call
 
 - **File descriptors.** The ones of virtual files start at 2^20, because the runtime engine only uses low numbers.
 - **Paths.** WASI has no absolute paths. A program opens a path relative to a directory that it already has. So for each directory that is open, there is its absolute path in the container. If the container has no directory `/`, it gets a virtual one.
-- **Directories of the host,** from [`bind`](drivers/bind.md), are given to the runtime engine, as the mounts of `-v` are. For `ro`, the rights to change something are taken away from the directory in the runtime engine. Everything that is opened from it inherits this. The checks in `wasi_vfs.c` only give better errors.
+- **Directories of the host,** from [`bind`](drivers/bind.md), are given to the runtime engine. This includes the mounts of `-v` and the root directory of `filesystem`, which Ocre translates to `bind` before the runtime engine gets them. For `ro`, the rights to change something are taken away from the directory in the runtime engine. Everything that is opened from it inherits this. The checks in `wasi_vfs.c` only give better errors.
 - **Functions that run early.** A module can have functions that run while the runtime engine creates the instance, before Ocre gets it. So the first WASI function that is called prepares the virtual files, if this was not done yet. The instance of a new thread also has such functions. There, the container has no files yet, also not usual ones, and the functions of the runtime engine return an error.
 - **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB, so that each call of the container is one call of the driver.
 

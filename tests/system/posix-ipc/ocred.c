@@ -566,17 +566,24 @@ void test_exit_status(void)
 
 void test_start_not_executed(void)
 {
-	/* It is accepted, and then it exits because the runtime engine cannot instantiate it */
+	/* It is accepted, and then it exits because the runtime engine cannot instantiate it: it has one page of
+	 * memory, and a byte of data far after its end
+	 */
 
-	const struct ocre_container_args args = {
-		.mounts = (const char *[]){"/does/not/exist:/does/not/exist", NULL},
+	static const uint8_t image[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02,
+		0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 'm',	'e',  'm',  'o',  'r',
+		'y',  0x02, 0x00, 0x06, '_',  's',  't',  'a',	'r',  't',  0x00, 0x00, 0x0a, 0x04, 0x01, 0x02,
+		0x00, 0x0b, 0x0b, 0x0b, 0x01, 0x00, 0x41, 0x80, 0x80, 0x80, 0x80, 0x04, 0x0b, 0x01, 'x',
 	};
+
+	write_image(context, "invalid.wasm", image, sizeof(image));
 
 	for (int detached = 0; detached <= 1; detached++) {
 		int status = 0;
 
-		struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", NULL, NULL,
-										 detached, false, &args, -1, -1, -1);
+		struct ocre_container *container = ocre_context_create_container(context, "invalid.wasm", NULL, NULL,
+										 detached, false, NULL, -1, -1, -1);
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));

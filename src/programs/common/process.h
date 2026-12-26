@@ -25,6 +25,7 @@ struct process_params {
 	const char *workdir; /**< Absolute path of the working directory */
 	const char *id;
 	const struct ocre_container_config *config;
+	bool is_new; /**< It was not saved yet. Check ocre_context_load_container(). */
 
 	/** For the container. None of them can be one of the standard streams. */
 	int stdio[OCRE_IPC_STDIO_COUNT];
@@ -66,7 +67,7 @@ pid_t ocre_process_fork(const int *keep, int count);
 pid_t ocre_process_start(const struct process_params *params, int *messages);
 
 /**
- * @brief Check if a container can be loaded, in another process, because an invalid image could crash it
+ * @brief Check if a new container can be loaded, in another process, because an invalid image could crash it
  *
  * This also creates its root filesystem.
  *

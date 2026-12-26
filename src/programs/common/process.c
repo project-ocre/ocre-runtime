@@ -59,8 +59,8 @@ static struct ocre_container *load(const struct process_params *params)
 		return NULL;
 	}
 
-	return ocre_context_load_container(context, params->id, params->config, params->stdio[0], params->stdio[1],
-					   params->stdio[2]);
+	return ocre_context_load_container(context, params->id, params->config, !params->is_new, params->stdio[0],
+					   params->stdio[1], params->stdio[2]);
 }
 
 /* The container stays in its directory */
@@ -275,7 +275,13 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config)
 {
 	int status;
-	const struct process_params params = {.workdir = workdir, .id = id, .config = config, .stdio = {-1, -1, -1}};
+	const struct process_params params = {
+		.workdir = workdir,
+		.id = id,
+		.config = config,
+		.is_new = true,
+		.stdio = {-1, -1, -1},
+	};
 
 	pid_t pid = flush_and_fork();
 	if (!pid) {

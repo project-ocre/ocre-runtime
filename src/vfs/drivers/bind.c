@@ -174,6 +174,13 @@ static int stat_path(const char *path, struct ocre_vfs_stat *st)
 {
 	struct stat host = {0};
 
+	/* stat() does not work for "/" */
+
+	if (!strcmp(path, "/")) {
+		st->type = OCRE_VFS_DIRECTORY;
+		return 0;
+	}
+
 	return stat(path, &host) ? -errno : to_vfs_stat(&host, st);
 }
 

@@ -37,9 +37,11 @@ int ocre_context_close(struct ocre_context *context);
 /* Like ocre_context_create_container(), but the container is already in the context: it has a directory, which is not
  * changed, except for the root filesystem if it is missing. ocre_context_remove_container() removes it from the
  * context, with its directory. This does not remove it when it exits, even if this is in the settings.
+ *
+ * saved is false for a container that is new, and was not saved yet.
  */
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
-						   const struct ocre_container_config *config, int stdin_fd,
+						   const struct ocre_container_config *config, bool saved, int stdin_fd,
 						   int stdout_fd, int stderr_fd);
 
 struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id);

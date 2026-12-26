@@ -563,25 +563,6 @@ void test_ocre_container_trap(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
-void test_ocre_container_not_executed(void)
-{
-	/* The runtime engine prepares the container after it is started, so the start succeeds */
-
-	const struct ocre_container_args args = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
-
-	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
-	TEST_ASSERT_NOT_NULL(container);
-
-	int status = 0;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
-	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
-}
-
 /* On Zephyr, this depends on the memory reserved for the cache of the files */
 void test_open_files_at_the_same_time(void)
 {
@@ -738,6 +719,36 @@ void test_ocre_container_files_in_mount(void)
 void test_ocre_container_files_in_mount_and_filesystem(void)
 {
 	run_files_with_mount((const char *[]){"filesystem", NULL});
+}
+
+void test_ocre_container_not_executed(void)
+{
+	const struct ocre_container_args missing = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
+
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &missing,
+						       -1, -1, -1));
+
+	/* The runtime engine opens the directories after the container is started, so the start succeeds */
+
+	char directory[256];
+	char mount[300];
+	const struct ocre_container_args args = {.mounts = (const char *[]){mount, NULL}};
+
+	create_mount_source(directory, sizeof(directory));
+	snprintf(mount, sizeof(mount), "%s:/mnt", directory);
+
+	struct ocre_container *container =
+		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
+	TEST_ASSERT_NOT_NULL(container);
+	remove_mount_source(directory);
+
+	int status = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
+	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
 void test_ocre_container_volume(void)

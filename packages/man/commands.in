@@ -77,10 +77,12 @@ Name of the container.
 .BI \-e " VAR" = VALUE
 Set an environment variable.
 .TP
-.BI \-v " SOURCE" : DESTINATION
-Mount a volume, or a directory if
+.BI \-v " SOURCE" : DESTINATION\fR[\fB:ro\fR]
+Mount a volume, or a directory or a file if
 .I SOURCE
-is an absolute path. The user that runs the container must be allowed to read it.
+is an absolute path. It must exist, and the user that runs the container must be allowed to read it. With
+.BR :ro ,
+the container cannot change anything there.
 .TP
 .BI \-k " CAPABILITY"
 Allow something to the container, such as

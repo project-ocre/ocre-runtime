@@ -38,12 +38,8 @@ struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context
 				 bool (*give_up)(void *caller));
 void ocre_vfs_destroy(struct ocre_vfs *vfs);
 
-/* Reserves a path which is not served by a driver, like a directory of the host. It is only listed. */
-
-int ocre_vfs_reserve(struct ocre_vfs *vfs, const char *path);
-
-/* Directories of the host that a driver wants to be served by the engine. For the rest of the functions, they are the
- * same as the reserved ones. Returns the path in the host, or NULL after the last one. */
+/* Directories of the host that a driver wants to be served by the engine. For the rest of the functions, they are only
+ * names in a list. Returns the path in the host, or NULL after the last one. */
 
 const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const char **path, bool *read_only);
 
@@ -66,7 +62,7 @@ int ocre_vfs_join(const char *base, const char *path, size_t path_len, char **re
 enum ocre_vfs_place ocre_vfs_find(struct ocre_vfs *vfs, const char *path, const struct ocre_vfs_mount **mount,
 				  const char **relative);
 
-/* Names of what is mounted or reserved exactly one level below path, and of the directories that lead to other mounts.
+/* Names of what is mounted exactly one level below path, and of the directories that lead to other mounts.
  * Returns -ENOENT after the last one. */
 
 int ocre_vfs_child(struct ocre_vfs *vfs, const char *path, unsigned int index, char *name, size_t size);

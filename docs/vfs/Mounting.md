@@ -150,8 +150,9 @@ For the last one, the messages of Ocre say more. Without a daemon, they are in t
 | `The driver '...' does not have the option '...'` | |
 | `The option '...' was given twice` | |
 | `Invalid value for the option '...': '...'` | It is not a number, or it is too small or too large |
-| `There are two devices in '...'` | |
-| `Something else is mounted on '...'` | There is a mount with the same path, or the capability `filesystem` with a `bind` on `/` |
+| `Something else is mounted on '...'` | Two virtual files or mounts have the same path, or there is a `bind` on `/` and the capability `filesystem` |
+| `The path of '...' is outside of the root directory` | It has too many `..` |
+| `Cannot use '...': ...` | The source of a `bind` or of a mount. The number is a negative `errno` value, for example -2 if it does not exist |
 | `Only a directory can be mounted on '/'` | |
 | `The path of a directory cannot have ':': ...` | Only for a directory with [`bind`](drivers/bind.md) |
 | `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
@@ -168,6 +169,6 @@ Each time that the container starts, its files are open for the first time. For 
 ## Security
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
-- Who can create containers can use all the drivers. With `bind`, this is every file that the user of Ocre can use, as with `-v`. The dangerous one is [`mmio`](drivers/mmio.md#security).
+- Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. The dangerous one is [`mmio`](drivers/mmio.md#security).
 - Ocre does not check if two containers use the same thing, for example the same pin.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. If the container can write there, it can make a symbolic link that leads to the file below. Mount another directory instead.

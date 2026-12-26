@@ -146,9 +146,8 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
 | To accept connections, UDP, or servers that it only knows later | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
-| A directory that it can write, also shared with others | A mount, [`-v`](../WritingContainers.md#files) |
-| Only one file of the host, or something read-only | The driver [`bind`](drivers/bind.md) |
-| A serial port or another device of Linux | The driver [`bind`](drivers/bind.md#devices-of-linux) |
+| Directories or files of the host, also shared with others or read-only | A mount, [`-v`](../WritingContainers.md#files), which is a short form of the driver [`bind`](drivers/bind.md) |
+| A serial port or another device of Linux | A mount, or the driver [`bind`](drivers/bind.md#devices-of-linux) |
 | To send values or events to other containers, or to get them | The driver [`messages`](drivers/messages.md) |
 | To ask another container, or to send data to it that must arrive complete | The driver [`pipe`](drivers/pipe.md) for two containers, and [`stream`](drivers/stream.md) for a server with several clients |
 | A pin | The driver [`gpio`](drivers/gpio.md) |
@@ -158,7 +157,7 @@ They can be used together. A container can also have virtual files without any c
 
 ## Zephyr
 
-Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sample enables it. Without it, a container with virtual files is not created.
+Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sample enables it. Without it, a container with virtual files is not created. Only [directories](drivers/bind.md#only-directories) that can be written also work without it.
 
 | Option                       | Default                                           |
 |------------------------------|---------------------------------------------------|

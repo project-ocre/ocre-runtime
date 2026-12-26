@@ -13,6 +13,7 @@ target_sources(OcrePlatform
     file_mmap.c
     # file_alloc_read.c
     lstat.c
+    path.c
     lock.c
     random.c
 )

@@ -79,6 +79,12 @@ OCRE_API = (HEADER + b"\1\4\1\x60\0\0" + b"\2\x12\1\3env\x0aocre_sleep\0\0" + b"
 LOOP = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
         + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\x09\1\7\0\3\x40\x0c\0\x0b\x0b")
 
+# This is valid, but it can never start, because the data is far after the end of the memory:
+# (module (memory (export "memory") 1) (func (export "_start")) (data (i32.const 0x40000000) "x"))
+OUTSIDE = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
+           + b"\7\x13\2\6memory\2\0\6_start\0\0" + b"\x0a\4\1\2\0\x0b"
+           + b"\x0b\x0b\1\0\x41\x80\x80\x80\x80\4\x0b\1x")
+
 
 # A proxy gets the complete URL, and not only the path
 URL_FOR_PROXY = "http://ocre.invalid/cli.wasm"
@@ -202,6 +208,7 @@ def setUpModule():
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "old.wasm": OCRE_API,
+        "outside.wasm": OUTSIDE,
         "data.wasm": bytes(range(256)) * 400,
         # The name that the examples of the documentation use
         "hello-world.wasm": read_app("cli"),
@@ -508,7 +515,9 @@ class General(TestCase):
             "-v .a:/b cli.wasm": "source must be absolute path or the name of a volume",
             "-v a:b cli.wasm": "destination must be absolute path",
             "-v a:/ cli.wasm": "destination must not be '/'",
-            "-v /a cli.wasm": "must be <source>:<destination>",
+            "-v /a cli.wasm": "must be <source>:<destination>[:ro]",
+            "-v /a:/b:rw cli.wasm": "the only option is 'ro'",
+            "-v /a:/:ro cli.wasm": "destination must not be '/'",
             "-v /a:b cli.wasm": "destination must be absolute path",
             "-v /a:/ cli.wasm": "destination must not be '/'",
             "-D": "Invalid option",
@@ -954,15 +963,44 @@ class Containers(TestCase):
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
+    @needs("has_network")
     def test_not_executed(self):
-        # The directory does not exist
-        first.run("ocre run -n c -v /does/not/exist:/mnt cli.wasm")
+        self.pull("outside.wasm")
+        first.run("ocre run -n c outside.wasm")
         self.assertEqual("127\n", self.ok("ocre wait c"))
         self.ok("ocre rm c")
         # This succeeds, because it is only found out after the start
-        self.ok("ocre create -d -n c -v /does/not/exist:/mnt cli.wasm")
+        self.ok("ocre create -d -n c outside.wasm")
         self.ok("ocre start c")
         self.assertEqual("127\n", self.ok("ocre wait c"))
+        self.ok("ocre rm c")
+        first.run("ocre run --rm -n c outside.wasm")
+        self.assertEqual({}, self.containers())
+
+    @needs("has_supervisor")
+    def test_mount_disappears(self):
+        # The source of a mount must exist each time that the container starts, for example a USB stick
+        for number, (options, starts) in enumerate((("-v {}:/a", True), ("-D /a=bind,src={}", True),
+                                                    ("-v {}:/a:ro", False), ("-v {}:/a -D /b=null", False))):
+            with self.subTest(options):
+                path = target.make_directory(first, f"source{number}")
+                self.ok(
+                    f"ocre create -n c {options.format(path)} cli.wasm out hello")
+                os.rmdir(path)
+                if starts:
+                    # The runtime engine opens a directory, so this can be tried again with a restart policy
+                    first.run("ocre start c")
+                    self.assertEqual("127\n", self.ok("ocre wait c"))
+                else:
+                    self.fails("ocre start c",
+                               "Failed to start container 'c'\n")
+                    self.assertStatus("CREATED", "c")
+                os.mkdir(path)
+                self.assertEqual("hello\nc\n", self.ok("ocre start c"))
+                self.ok("ocre rm c")
+        self.fails("ocre create -n c -v /does/not/exist:/a cli.wasm",
+                   "Failed to create container")
+        self.assertEqual({}, self.containers())
 
     def test_exceptions(self):
         self.ok("ocre run -d -n other cli.wasm wait")
@@ -1103,8 +1141,34 @@ class Containers(TestCase):
             f"ocre run --rm {options} cli.wasm read /dir/two/a.txt read /one/a.txt"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
             f"{options} cli.wasm read /one/missing.txt"))
+        # Without virtual files, the runtime engine only knows the directories, and not what is above them
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"{options} cli.wasm ls /"))
+        self.assertEqual("one\ndir\ndev\n", self.ok(
+            f"ocre run --rm {options} -D /dev/null=null cli.wasm ls /"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "cli.wasm read /one/a.txt"))
+
+    def test_read_only_mounts(self):
+        one = target.make_directory(first, "one")
+        self.ok("ocre run --rm -v data:/data cli.wasm write /data/a.txt volume")
+        self.ok(f"ocre run --rm -v {one}:/one cli.wasm write /one/a.txt hello")
+        file = f"{one}/a.txt"
+        options = f"-v {one}:/one:ro -v data:/data:ro -v {file}:/file:ro -v {file}:/rw"
+        self.assertEqual("hello\nvolume\nhello\n", self.ok(
+            f"ocre run --rm {options} cli.wasm read /one/a.txt read /data/a.txt read /file"))
+        for path in ("/one/a.txt", "/one/b.txt", "/data/a.txt", "/data/b.txt", "/file"):
+            with self.subTest(path):
+                self.assertEqual(("", "104\n"), self.run_and_wait(
+                    f"{options} cli.wasm write {path} changed"))
+        self.assertEqual("changed\n", self.ok(
+            f"ocre run --rm {options} cli.wasm write /rw changed read /one/a.txt"))
+        # A volume is also in use if it is read-only
+        self.ok("ocre create -n c -v data:/data:ro cli.wasm read /data/a.txt")
+        self.fails("ocre volume rm data", "is used by a container")
+        self.assertEqual("volume\nc\n", self.ok("ocre start c"))
+        self.ok("ocre rm c")
+        self.ok("ocre volume rm data")
 
     @needs("has_users")
     @needs("has_network")
@@ -1155,9 +1219,6 @@ class Containers(TestCase):
     def test_automatic_removal(self):
         self.assertEqual("hello\n", self.ok(
             "ocre run --rm -n c cli.wasm out hello"))
-        self.assertEqual({}, self.containers())
-        # Also if it fails to start
-        first.run("ocre run --rm -n c -v /does/not/exist:/mnt cli.wasm")
         self.assertEqual({}, self.containers())
         self.ok("ocre create --rm -n c cli.wasm out hello")
         self.assertStatus("CREATED", "c")
@@ -1985,7 +2046,12 @@ class Devices(TestCase):
                  "The option 'once' was given twice"),
                 ("-D /a=tcp_client,dst=x,port=0",
                  "Invalid value for the option 'port': '0'"),
-                ("-D /a=null -D /a=null", "There are two devices in '/a'"),
+                ("-D /a=null -D /a=null", "Something else is mounted on '/a'"),
+                (f"-v {one}:/a -v {one}:/b/../a/",
+                 "Something else is mounted on '/a'"),
+                (f"-v {one}/missing:/a", f"Cannot use '{one}/missing'"),
+                ("-D /a/../..=null",
+                 "The path of '/a/../..=null' is outside of the root directory"),
                 (f"-v {one}:/a -D /a=null",
                  "Something else is mounted on '/a'"),
                 (f"-k filesystem -D /=bind,src={one}",

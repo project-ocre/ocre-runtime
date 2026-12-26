@@ -41,8 +41,11 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 			   "  -i                       Keeps the input of a detached container open, for 'attach'\n");
 	ocre_shell_message(session, "  -n CONTAINER_ID          Specifies a container ID\n");
 	ocre_shell_message(session, "  -r RUNTIME               Specifies the runtime engine to use\n");
-	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container\n");
-	ocre_shell_message(session, "  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container\n");
+	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT[:ro]\n");
+	ocre_shell_message(session, "                           Adds a volume to be mounted into the container\n");
+	ocre_shell_message(session, "  -v /ABSPATH:MOUNTPOINT[:ro]\n");
+	ocre_shell_message(session,
+			   "                           Adds a directory or a file to be mounted into the container\n");
 	ocre_shell_message(session, "  -D PATH=DRIVER[,OPTION[=VALUE]]...\n");
 	ocre_shell_message(session,
 			   "                           Adds a virtual file, served by a driver, to the container\n");

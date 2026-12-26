@@ -139,7 +139,7 @@ static void test_settings(void)
 	}
 
 	for (int i = 0; i < 2; i++) {
-		char volume[256];
+		char devices[512];
 
 		reopen();
 		TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
@@ -156,14 +156,13 @@ static void test_settings(void)
 
 		TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, f->runtime);
 		TEST_ASSERT_EQUAL_STRING(tmp_path("images/other.wasm"), f->image_path);
-		TEST_ASSERT_EQUAL_STRING(tmp_path("containers/c/rootfs"), f->workdir);
 		TEST_ASSERT_EQUAL_STRING_ARRAY(args.argv, f->argv, 3);
 		TEST_ASSERT_NULL(f->argv[3]);
 		TEST_ASSERT_EQUAL_STRING("A=B", f->envp[0]);
 		TEST_ASSERT_EQUAL_STRING("filesystem networking", f->capabilities);
-		snprintf(volume, sizeof(volume), "%s:/data", tmp_path("volumes/data"));
-		TEST_ASSERT_EQUAL_STRING(volume, f->mounts);
-		TEST_ASSERT_EQUAL_STRING("/dev/null=null", f->devices);
+		snprintf(devices, sizeof(devices), "/=bind,src=%s /data=bind,src=%s /dev/null=null",
+			 tmp_path("containers/c/rootfs"), tmp_path("volumes/data"));
+		TEST_ASSERT_EQUAL_STRING(devices, f->devices);
 		TEST_ASSERT_TRUE(tmp_exists("containers/c/rootfs/file"));
 
 		/* It is still used */
@@ -558,6 +557,7 @@ static void test_unusable(void)
 		{"image=a.wasm\0runtime=missing", 28, "a.wasm"},
 		{"image=a.wasm\0detached=1\0restart=new-policy", 42, "a.wasm"},
 		{"image=a.wasm\0mount=x", 20, "a.wasm"},
+		{"image=a.wasm\0mount=/tmp:/a:new-option", 36, "a.wasm"},
 		{"image=../a", 10, "unknown"},
 		{"arg=a", 5, "unknown"},
 		{"", 0, "unknown"},
