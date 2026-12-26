@@ -6,11 +6,14 @@
 menuconfig OCRE_FIRMWARE
 	bool "Firmware sample of Ocre"
 	default n
-	depends on SYSTEM_OCRE_DAEMON
+	depends on SYSTEM_OCRE
 	depends on SYSTEM_NSH
 	---help---
 		Mounts the file system, starts ocred, and then the shell.
 		CONFIG_INIT_ENTRYPOINT must be "ocre_firmware_main".
+
+		Without SYSTEM_OCRE_DAEMON, there is no ocred, and the programs of
+		the shell can use the Ocre Library.
 
 if OCRE_FIRMWARE
 
