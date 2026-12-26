@@ -10,111 +10,185 @@
 
 #include <ocre/vfs.h>
 
-/*
- * The virtual files of one container. This is the interface for the runtime engines, not for the drivers.
+/**
+ * @file vfs_container.h
+ * @brief The virtual files of one container
+ *
+ * This is the interface for the runtime engines, not for the drivers. A runtime engine uses it to serve the files that
+ * its container opens.
  *
  * All the functions that return int or ssize_t return a negative errno value on failure.
  */
 
+/** The virtual files of one container. Create it with ocre_vfs_create(). */
 struct ocre_vfs;
+
+/** One of the devices of a container, from ocre_vfs_find() */
 struct ocre_vfs_mount;
 
+/** Where a path is, compared with what is mounted */
 enum ocre_vfs_place {
-	OCRE_VFS_OUTSIDE, /* Not a virtual file, and nothing is mounted below it */
-	OCRE_VFS_ABOVE,	  /* Not a virtual file, but something is mounted below it */
-	OCRE_VFS_INSIDE,  /* Served by a driver */
+	OCRE_VFS_OUTSIDE, /**< Not a virtual file, and nothing is mounted below it */
+	OCRE_VFS_ABOVE,	  /**< Not a virtual file, but something is mounted below it */
+	OCRE_VFS_INSIDE,  /**< Served by a driver */
 };
 
-/* Mounts all the devices, "PATH=DRIVER[,OPTION[=VALUE]]...". A '\' takes away the meaning of the next character.
+/**
+ * @brief Mount all the devices of a container
  *
- * context_workdir is the working directory of the context, for the drivers that connect its containers. Can be NULL,
- * and then these cannot be used.
+ * Each device is a text like "PATH=DRIVER[,OPTION[=VALUE]]...". A backslash takes away the meaning of the next
+ * character.
  *
- * give_up() tells if the thread that waits has to stop waiting, which then fails with -EINTR. It gets the caller given
- * to the functions that wait. If the answer changes, call ocre_vfs_wake(). Without this, it takes up to one second. Can
- * be NULL. */
-
+ * context_workdir is the working directory of the context, for the drivers that connect its containers. It can be NULL,
+ * and then these drivers cannot be used.
+ *
+ * give_up() tells if the thread that waits has to stop waiting, which then fails with -EINTR. It gets the caller that
+ * was given to the function that waits. If its answer changes, call ocre_vfs_wake(). Without this, it takes up to one
+ * second. It can be NULL.
+ *
+ * @return The virtual files, or NULL on failure
+ */
 struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir,
 				 bool (*give_up)(void *caller));
+
+/** Unmount all the devices, and free everything */
 void ocre_vfs_destroy(struct ocre_vfs *vfs);
 
-/* Directories of the host that a driver wants to be served by the engine. For the rest of the functions, they are only
- * names in a list. Returns the path in the host, or NULL after the last one. */
-
+/**
+ * @brief Get a directory of the host that a driver wants to be served by the runtime engine
+ *
+ * For the rest of the functions, these directories are only names in a list.
+ *
+ * @return The path in the host, or NULL after the last one
+ */
 const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const char **path, bool *read_only);
 
-/* Between start and interrupt, files can be waited for. After interrupt, everything that waits fails with -EINTR. */
-
+/** From now on, files can be waited for. Call it when the container starts. */
 void ocre_vfs_start(struct ocre_vfs *vfs);
+
+/** From now on, everything that waits fails with -EINTR. Call it when the container has to end. */
 void ocre_vfs_interrupt(struct ocre_vfs *vfs);
 
-/* Everything that waits checks again if it has to */
-
+/** Make everything that waits check again if it has to */
 void ocre_vfs_wake(struct ocre_vfs *vfs);
 
-/* Joins base, which is absolute, and path, and removes "." and "..". Fails with -EPERM if it goes above base. The
- * result has to be freed. */
-
+/**
+ * @brief Join two paths
+ *
+ * Joins base, which is absolute, and path, and removes "." and "..". It fails with -EPERM if the result is above base.
+ * The result has to be freed.
+ */
 int ocre_vfs_join(const char *base, const char *path, size_t path_len, char **result);
 
-/* Finds an absolute path without "." and "..". If it is inside a mount, also gives the path relative to it. */
-
+/**
+ * @brief Find where a path is
+ *
+ * The path is absolute, without "." and "..". If it is inside a mount, this also gives the mount, and the path relative
+ * to it.
+ */
 enum ocre_vfs_place ocre_vfs_find(struct ocre_vfs *vfs, const char *path, const struct ocre_vfs_mount **mount,
 				  const char **relative);
 
-/* Names of what is mounted exactly one level below path, and of the directories that lead to other mounts.
- * Returns -ENOENT after the last one. */
-
+/**
+ * @brief List what is mounted below a path
+ *
+ * These are the names of what is mounted exactly one level below path, and of the directories that lead to other
+ * mounts.
+ *
+ * @return 0, or -ENOENT after the last one
+ */
 int ocre_vfs_child(struct ocre_vfs *vfs, const char *path, unsigned int index, char *name, size_t size);
+
+/** Tell if ocre_vfs_child() has this name for this path */
 bool ocre_vfs_has_child(struct ocre_vfs *vfs, const char *path, const char *name, size_t name_len);
 
+/** Get information about a path inside a mount, without opening it */
 int ocre_vfs_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, struct ocre_vfs_stat *st);
+
+/** Get the name of an entry of a directory inside a mount. Returns -ENOENT after the last one. */
 int ocre_vfs_readdir(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, unsigned int index,
 		     char *name, size_t size);
 
-/* A file is freed when it is closed and nobody else is using it. Closing it wakes up who is waiting for it. */
-
+/**
+ * @brief Open a file inside a mount
+ *
+ * The flags are the ones of OCRE_VFS_READ. Without nonblock, this waits if the driver has to wait.
+ *
+ * A file is freed when it is closed and nobody else is using it.
+ */
 int ocre_vfs_open(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, int flags, bool nonblock,
 		  void *caller, struct ocre_vfs_file **file);
+
+/** Accept a client of a file that is a server. The client is a new file. */
 int ocre_vfs_accept(struct ocre_vfs_file *file, bool nonblock, void *caller, struct ocre_vfs_file **client);
+
+/** Close a file. This wakes up who is waiting for it. */
 void ocre_vfs_close(struct ocre_vfs_file *file);
+
+/** Use a file for some time, so that it is not freed if another thread closes it */
 void ocre_vfs_get(struct ocre_vfs_file *file);
+
+/** The opposite of ocre_vfs_get() */
 void ocre_vfs_put(struct ocre_vfs_file *file);
 
+/** Read from a file. The offset is only for regular files. Returns the number of bytes. */
 ssize_t ocre_vfs_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset, bool nonblock,
 		      void *caller);
+
+/** Write to a file. The offset is only for regular files. Returns the number of bytes. */
 ssize_t ocre_vfs_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset, bool nonblock,
 		       void *caller);
+
+/** End one direction of a connection, or both, as shutdown() does */
 int ocre_vfs_shutdown(struct ocre_vfs_file *file, int how);
+
+/** Change the size of a file */
 int ocre_vfs_truncate(struct ocre_vfs_file *file, uint64_t size);
+
+/** Get information about an open file */
 int ocre_vfs_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st);
 
-/* Waiting for several files:
- *
- *   for (;;) {
- *       generation = ocre_vfs_generation(vfs);
- *       ocre_vfs_poll() each file; stop if one is ready
- *       ocre_vfs_wait(vfs, generation, the shortest timeout, caller);
- *   }
- *
- * If other things have to be waited for at the same time, call something like poll() between ocre_vfs_wait_begin() and
- * ocre_vfs_wait_end() instead of ocre_vfs_wait(). The waker has to make it return: raise() is called when something
- * changes, and drain() when everybody noticed. ocre_vfs_wait_begin() returns 1 if something already changed. Then
- * ocre_vfs_wait_end() must not be called. */
-
+/** A time limit that never ends */
 #define OCRE_VFS_FOREVER INT64_MAX
 
+/**
+ * @brief How to wake up a thread that waits for the virtual files and for other things together
+ *
+ * To wait for several files:
+ *
+ * @code
+ * for (;;) {
+ *     generation = ocre_vfs_generation(vfs);
+ *     // ocre_vfs_poll() each file, and stop if one is ready
+ *     ocre_vfs_wait(vfs, generation, the_shortest_timeout, caller);
+ * }
+ * @endcode
+ *
+ * If other things have to be waited for at the same time, call something like poll() between ocre_vfs_wait_begin() and
+ * ocre_vfs_wait_end(), instead of ocre_vfs_wait(). The waker has to make it return.
+ */
 struct ocre_vfs_waker {
-	void (*raise)(void *arg);
-	void (*drain)(void *arg);
-	void *arg;
+	void (*raise)(void *arg); /**< Called when something changes */
+	void (*drain)(void *arg); /**< Called when everybody has noticed it */
+	void *arg;		  /**< Given to both functions */
 };
 
+/** Ask what can be done with a file now, as OCRE_VFS_READ. Also gives when to ask again at the latest. */
 int ocre_vfs_poll(struct ocre_vfs_file *file, int64_t *timeout);
+
+/** Get a number that changes each time that something changes in a file */
 uint32_t ocre_vfs_generation(struct ocre_vfs *vfs);
+
+/** Wait until the generation is not this one anymore, or for the time limit */
 int ocre_vfs_wait(struct ocre_vfs *vfs, uint32_t generation, int64_t timeout, void *caller);
+
+/** Set the waker for ocre_vfs_wait_begin() */
 void ocre_vfs_set_waker(struct ocre_vfs *vfs, const struct ocre_vfs_waker *waker);
+
+/** Begin to wait with the waker. Returns 1 if something has already changed: then do not call ocre_vfs_wait_end(). */
 int ocre_vfs_wait_begin(struct ocre_vfs *vfs, uint32_t generation);
+
+/** End to wait with the waker */
 void ocre_vfs_wait_end(struct ocre_vfs *vfs);
 
 #endif /* OCRE_VFS_CONTAINER_H */

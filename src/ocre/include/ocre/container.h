@@ -77,8 +77,8 @@
  * container's lifecycle.
  *
  * The status OCRE_CONTAINER_STATUS_EXITED is a transient status that indicates the container has exited but we did not
- * get the exit status yet. Upon calling ocre_container_wait(), the status will be updated to
- * OCRE_CONTAINER_STATUS_STOPPED in case it was OCRE_CONTAINER_STATUS_EXITED.
+ * get the exit status yet. The functions that read the status, such as ocre_container_get_status() and
+ * ocre_container_wait(), change it to OCRE_CONTAINER_STATUS_STOPPED.
  */
 typedef enum {
 	OCRE_CONTAINER_STATUS_UNKNOWN = 0, /**< Status is unknown */
