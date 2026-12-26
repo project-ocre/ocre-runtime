@@ -11,7 +11,7 @@ The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evalu
 |---------|---------|
 | 2 MB of internal flash | Used by the firmware |
 | 64 MB of external flash | 16 MB are the [storage partition](../../BuildSystemZephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
-| 8 MB of external RAM (PSRAM) | In the `firmware` sample, used for the images and the memory of the containers |
+| 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers, but on this board only by the `firmware` sample. The `demo` and `mini` samples do not enable it here |
 | Wi-Fi module, an EMW3080 | Not supported by Zephyr |
 | Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre pull` and for the containers |
 | Two LEDs, and the user button | Used by the containers, as [`led0`, `led1`](#leds-and-button) and `sw0` |
