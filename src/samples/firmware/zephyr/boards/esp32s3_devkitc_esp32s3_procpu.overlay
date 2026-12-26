@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/dt-bindings/led/led.h>
+
 &psram0 {
 	size = <DT_SIZE_M(8)>;
 };
@@ -18,6 +20,54 @@
 			compatible = "zephyr,mapped-partition";
 			label = "storage";
 			reg = <0x400000 DT_SIZE_M(4)>;
+		};
+	};
+};
+
+/* The LED is a WS2812, which gets its color as data. The generator of pulses of the chip (RMT) sends it. This is for the
+ * version 1.1 of the board. For 1.0, there is overlay-esp32s3-devkitc-v1.0.overlay.
+ */
+
+&pinctrl {
+	rmt_led: rmt_led {
+		group1 {
+			pinmux = <RMT_OUT0_GPIO38>;
+		};
+	};
+};
+
+&rmt {
+	pinctrl-0 = <&rmt_led>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/ {
+	aliases {
+		led0 = &rgb_led;
+	};
+
+	led_strip: ws2812 {
+		compatible = "worldsemi,ws2812-pulse-io";
+		pulse-ios = <&rmt 0>;
+		chain-length = <1>;
+		color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
+		reset-delay = <300>;
+	};
+
+	rgb_led_port: rgb-led-port {
+		compatible = "ocre,led-strip-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+		led-strip = <&led_strip>;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		rgb_led: rgb_led {
+			gpios = <&rgb_led_port 0 GPIO_ACTIVE_HIGH>;
 		};
 	};
 };

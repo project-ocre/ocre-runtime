@@ -15,6 +15,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | External RAM (PSRAM), depending on the module | Used by the containers |
 | Wi-Fi | Supported by the `firmware` sample. It needs [libraries of Espressif](#wi-fi) |
 | Bluetooth | Not used |
+| LED with colors, and the BOOT button | Used by the containers, as [`led0`](#led) and `sw0` |
 
 ## Modules
 
@@ -161,6 +162,25 @@ ocre:~$ wifi cred auto_connect
 ```
 
 The password is in the flash without encryption. Everybody with the board can read it.
+
+## LED
+
+The LED of the board is a WS2812, which can have any color. For a container, it is a [pin](../../vfs/drivers/gpio.md) with the name `led0`, that is on or off. It is then white, and not very bright. Build the [example](../../vfs/drivers/gpio.md#blink), and run it:
+
+```
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+There are two versions of the board, and the LED is not on the same pin. If it does not light, use the other one:
+
+| Version of the board | Pin of the LED | Option for the build of the `firmware` sample |
+|----------------------|----------------|-----------------------------------------------|
+| [1.1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html) | GPIO38 | None. This is the default |
+| [1.0](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.0.html) | GPIO48 | `-DEXTRA_DTC_OVERLAY_FILE=boards/overlay-esp32s3-devkitc-v1.0.overlay` |
+
+The firmware cannot find out which one it is. This pin is also on the header of the board, so do not connect anything else there.
+
+For more than one overlay, separate them with a semicolon, as for the [storage](#storage): `"-DEXTRA_DTC_OVERLAY_FILE=boards/a.overlay;boards/b.overlay"`.
 
 ## Random numbers
 
