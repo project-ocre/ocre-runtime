@@ -326,9 +326,13 @@ config OCRE_VFS_TCP_CLIENT
     depends on NET_TCP
     select NET_SOCKETS
     imply DNS_RESOLVER
+    imply NET_TCP_KEEPALIVE
     help
       A file which is a connection to a server, or a directory where the
       container chooses the server.
+
+      It enables NET_TCP_KEEPALIVE, to notice when a server has disappeared.
+      This can be disabled.
 
 config OCRE_VFS_TCP_SERVER
     bool "Driver 'tcp_server'"

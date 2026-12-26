@@ -42,7 +42,9 @@ LOG_MODULE_REGISTER(vfs_tcp, CONFIG_OCRE_LOG_LEVEL);
 #define MSG_NOSIGNAL 0
 #endif
 
-/* A connection to a client that has disappeared ends after about two minutes, or it would keep its socket forever */
+/* A connection whose other side has disappeared ends after about two minutes. If not, a client that is gone would keep
+ * its socket forever, and a read from a server that lost its power would never end.
+ */
 
 #define KEEP_ALIVE_IDLE	    60
 #define KEEP_ALIVE_INTERVAL 10
@@ -629,6 +631,14 @@ static int prepare_socket(int fd)
 	return 0;
 }
 
+/* Only for a socket that is connected: a server that listens has no other side */
+
+static void set_connected(struct connection *connection)
+{
+	ocre_platform_keep_alive(connection->fd, KEEP_ALIVE_IDLE, KEEP_ALIVE_INTERVAL, KEEP_ALIVE_COUNT);
+	connection->state = CONNECTED;
+}
+
 /* The same, but with a new socket that uses the interface of the mount */
 
 static int create_socket(struct connection *connection, int family)
@@ -661,7 +671,7 @@ static void connect_next(struct connection *connection)
 
 		if (!error) {
 			if (!connect(connection->fd, address->ai_addr, address->ai_addrlen)) {
-				connection->state = CONNECTED;
+				set_connected(connection);
 				return;
 			}
 
@@ -717,7 +727,7 @@ static void advance(struct connection *connection)
 		}
 
 		if (!error) {
-			connection->state = CONNECTED;
+			set_connected(connection);
 		} else {
 			connection->error = -error;
 			connect_next(connection);
@@ -921,8 +931,7 @@ static int tcp_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 		return rc;
 	}
 
-	ocre_platform_keep_alive(connection->fd, KEEP_ALIVE_IDLE, KEEP_ALIVE_INTERVAL, KEEP_ALIVE_COUNT);
-	connection->state = CONNECTED;
+	set_connected(connection);
 	client->data = connection;
 
 	return 0;
