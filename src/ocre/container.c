@@ -239,15 +239,6 @@ static int open_own_input(struct ocre_container *container)
 	return STDIN_FILENO;
 }
 
-/* Never called, because own_input is always -1. Zephyr has no dup2(). */
-static int change_own_input(const struct ocre_container *container, int fd)
-{
-	(void)container;
-	(void)fd;
-
-	return -1;
-}
-
 #endif
 
 static void close_input(struct ocre_container *container)
@@ -1877,8 +1868,10 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 		LOG_DBG("Container '%s' was removed", container->id);
 	} else if (container->own_input < 0) {
 		LOG_ERR("The input of container '%s' cannot be changed", container->id);
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
 	} else {
 		ret = change_own_input(container, stdin_fd);
+#endif
 	}
 
 	pthread_mutex_unlock(&container->mutex);
