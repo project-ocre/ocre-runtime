@@ -35,8 +35,6 @@
 
 #include <nuttx/tls.h>
 
-#include <uthash/utlist.h>
-
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/stream.h>
@@ -70,25 +68,13 @@ struct command {
 
 	struct ocre_container *foreground; /* The container that it waits for. Ctrl-C kills it. */
 	bool killing;			   /* The main thread uses it now, so it must stay valid */
-};
-
-/* The input of a container that is not detached. While it runs, it is the one of the command that has started it. The
- * container always uses the same file descriptor.
- */
-struct input {
-	char *id;
-	int fd;
-	bool used;     /* A command waits for the container, and only it can change or close the file descriptor */
-	bool checking; /* Only the thread that has set this can remove it */
-	struct input *next;
-	struct input *next_checked;
+	struct ocre_container *input;	   /* It reads the input of this command. Only one command can do this. */
 };
 
 /* These keep their values after the program ends, so they are initialized each time that it starts */
 static struct command commands[CONFIG_OCRE_MAX_COMMANDS];
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t killed = PTHREAD_COND_INITIALIZER;
-static struct input *inputs;
 static struct ocre_context *context;
 static volatile sig_atomic_t stopping;
 static int wake[2]; /* To end the poll() of the main thread */
@@ -139,99 +125,24 @@ static struct command *get_command(void)
 	return command;
 }
 
-/* From now on, the container reads this instead */
-static void set_input(int input_fd, int fd)
+/* Returns false if the container already reads the input of another command, which has to keep it */
+static bool use_input(struct command *command, struct ocre_container *container)
 {
-	const int null_fd = fd < 0 ? open("/dev/null", O_RDONLY | O_CLOEXEC) : -1;
-
-	if (dup2(fd < 0 ? null_fd : fd, input_fd) < 0) {
-		fprintf(stderr, "Failed to set the input of a container: %s\n", strerror(errno));
-	}
-
-	if (null_fd >= 0) {
-		close(null_fd);
-	}
-}
-
-/* Close the inputs of the containers that were removed */
-static void clean_inputs(void)
-{
-	struct input *checked = NULL;
-	struct input *removed = NULL;
-	struct input *input, *tmp;
+	bool used = false;
 
 	pthread_mutex_lock(&mutex);
 
-	LL_FOREACH(inputs, input)
-	{
-		if (!input->checking) {
-			input->checking = true;
-			LL_PREPEND2(checked, input, next_checked);
-		}
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		used = used || (commands[i].used && commands[i].input == container);
+	}
+
+	if (!used) {
+		command->input = container;
 	}
 
 	pthread_mutex_unlock(&mutex);
 
-	LL_FOREACH_SAFE2(checked, input, tmp, next_checked)
-	{
-		if (!ocre_context_get_container_by_id(context, input->id)) {
-			LL_DELETE2(checked, input, next_checked);
-			LL_PREPEND2(removed, input, next_checked);
-		}
-	}
-
-	pthread_mutex_lock(&mutex);
-
-	LL_FOREACH2(checked, input, next_checked)
-	{
-		input->checking = false;
-	}
-
-	LL_FOREACH_SAFE2(removed, input, tmp, next_checked)
-	{
-		if (input->used) {
-			/* The next time */
-
-			input->checking = false;
-			continue;
-		}
-
-		LL_DELETE(inputs, input);
-		close(input->fd);
-		free(input->id);
-		free(input);
-	}
-
-	pthread_mutex_unlock(&mutex);
-}
-
-/* Returns NULL if another command waits for the container. It has to keep the input. */
-static struct input *use_input(const char *id)
-{
-	struct input *input;
-
-	pthread_mutex_lock(&mutex);
-
-	LL_FOREACH(inputs, input)
-	{
-		if (!strcmp(input->id, id)) {
-			/* This is the newest one. An older container with the same ID could still have one too. */
-
-			break;
-		}
-	}
-
-	if (input && input->used) {
-		input = NULL;
-	}
-
-	if (input) {
-		input->used = true;
-	}
-
-	pthread_mutex_unlock(&mutex);
-
-	return input;
+	return !used;
 }
 
 /* The next functions are for the shell. Check shell.h. */
@@ -265,53 +176,6 @@ int ocred_getopt(int argc, char *const argv[], const char *options)
 	return ocred_getopt_long(argc, argv, options, NULL, NULL);
 }
 
-struct ocre_container *ocred_context_create_container(struct ocre_context *ctx, const char *image, const char *runtime,
-						      const char *id, bool detached, bool auto_remove,
-						      const struct ocre_container_args *arguments, int stdin_fd,
-						      int stdout_fd, int stderr_fd)
-{
-	/* An older container with the same ID can still have one */
-
-	clean_inputs();
-
-	if (detached) {
-		return ocre_context_create_container(ctx, image, runtime, id, detached, auto_remove, arguments,
-						     stdin_fd, stdout_fd, stderr_fd);
-	}
-
-	struct ocre_container *container = NULL;
-	struct input *input = calloc(1, sizeof(struct input));
-	const int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-
-	if (input && fd >= 0) {
-		container = ocre_context_create_container(ctx, image, runtime, id, detached, auto_remove, arguments, fd,
-							  stdout_fd, stderr_fd);
-	}
-
-	if (container && !(input->id = strdup(ocre_container_get_id(container)))) {
-		ocre_context_remove_container(ctx, container);
-		container = NULL;
-	}
-
-	if (!container) {
-		free(input);
-
-		if (fd >= 0) {
-			close(fd);
-		}
-
-		return NULL;
-	}
-
-	input->fd = fd;
-
-	pthread_mutex_lock(&mutex);
-	LL_PREPEND(inputs, input);
-	pthread_mutex_unlock(&mutex);
-
-	return container;
-}
-
 int ocred_container_start(struct ocre_container *container)
 {
 	struct command *command = get_command();
@@ -322,10 +186,9 @@ int ocred_container_start(struct ocre_container *container)
 
 	/* The shell holds the container until the command ends */
 
-	struct input *input = use_input(ocre_container_get_id(container));
-
-	if (input) {
-		set_input(input->fd, command->fds[STDIN_FILENO]);
+	const bool has_input = use_input(command, container);
+	if (has_input) {
+		ocre_container_set_input(container, command->fds[STDIN_FILENO]);
 	}
 
 	pthread_mutex_lock(&mutex);
@@ -344,13 +207,14 @@ int ocred_container_start(struct ocre_container *container)
 
 	pthread_mutex_unlock(&mutex);
 
-	if (input) {
-		/* The user has to get it back, also if the container is still there */
+	if (has_input) {
+		/* The user has to get it back. If the container was removed, this fails, but then it is already closed.
+		 */
 
-		set_input(input->fd, -1);
+		ocre_container_set_input(container, -1);
 
 		pthread_mutex_lock(&mutex);
-		input->used = false;
+		command->input = NULL;
 		pthread_mutex_unlock(&mutex);
 	}
 
@@ -926,7 +790,6 @@ static int run(int listener, const char *workdir)
 	const struct sigaction action = {.sa_handler = terminate};
 
 	memset(commands, 0, sizeof(commands));
-	inputs = NULL;
 	stopping = 0;
 
 	if (pipe2(wake, O_CLOEXEC | O_NONBLOCK)) {
@@ -960,17 +823,6 @@ static int run(int listener, const char *workdir)
 	/* The containers are only in the memory, so this also removes their files */
 
 	ret = ocre_destroy_context(context);
-
-	/* The end of the program closes the files */
-
-	struct input *input, *tmp;
-
-	LL_FOREACH_SAFE(inputs, input, tmp)
-	{
-		LL_DELETE(inputs, input);
-		free(input->id);
-		free(input);
-	}
 
 finish:
 	ocre_deinitialize();

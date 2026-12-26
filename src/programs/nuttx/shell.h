@@ -36,16 +36,6 @@ struct getopt_s *ocred_getopt_variables(void);
 #define optind	    (ocred_getopt_variables()->go_optind)
 #define optopt	    (ocred_getopt_variables()->go_optopt)
 
-/* A container that is not detached reads the input of the command that starts it, which is not known when it is created
- */
-
-struct ocre_container *ocred_context_create_container(struct ocre_context *ctx, const char *image, const char *runtime,
-						      const char *id, bool detached, bool auto_remove,
-						      const struct ocre_container_args *arguments, int stdin_fd,
-						      int stdout_fd, int stderr_fd);
-
-#define ocre_context_create_container ocred_context_create_container
-
 /* These take as long as the container runs, and need the terminal of the user */
 
 int ocred_container_start(struct ocre_container *container);
