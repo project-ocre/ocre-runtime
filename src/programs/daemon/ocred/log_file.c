@@ -55,7 +55,7 @@ static void reopen(int signum)
 	errno = saved_errno;
 }
 
-int ocred_log_file_open(const char *path, sigset_t *wait_mask)
+int ocred_log_file_open(const char *path)
 {
 	sigset_t signals;
 
@@ -73,8 +73,7 @@ int ocred_log_file_open(const char *path, sigset_t *wait_mask)
 
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGHUP);
-	pthread_sigmask(SIG_BLOCK, &signals, wait_mask);
-	sigdelset(wait_mask, SIGHUP);
+	pthread_sigmask(SIG_BLOCK, &signals, NULL);
 
 	const struct sigaction action = {.sa_handler = reopen, .sa_flags = SA_RESTART};
 	sigaction(SIGHUP, &action, NULL);

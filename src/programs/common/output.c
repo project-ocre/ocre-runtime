@@ -158,6 +158,27 @@ static void write_log(struct ocre_output *output, int input, const char *data, s
 	close_fd(&output->log);
 }
 
+/* Get our own file descriptor for where the output of the container goes */
+static int open_target(int fd)
+{
+	/* A terminal can stop to take the output at any moment, also in the middle of a write, and then the supervisor
+	 * would not answer anybody. The flag must not change the terminal of the user, so this is not a duplicate.
+	 */
+
+	if (isatty(fd)) {
+		char path[32];
+
+		snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+
+		const int own = open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+		if (own >= 0) {
+			return own;
+		}
+	}
+
+	return fcntl(fd, F_DUPFD_CLOEXEC, 0);
+}
+
 static bool is_ready(int fd, short events)
 {
 	struct pollfd pfd = {.fd = fd, .events = events};
@@ -460,7 +481,7 @@ int ocre_output_start(struct ocre_output *output, const int targets[2], int ends
 		ends[i] = pair[1];
 
 		if (targets[i] >= 0) {
-			output->inputs[i].target = fcntl(targets[i], F_DUPFD_CLOEXEC, 0);
+			output->inputs[i].target = open_target(targets[i]);
 			if (output->inputs[i].target < 0) {
 				goto error;
 			}

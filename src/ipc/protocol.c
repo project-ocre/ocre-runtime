@@ -63,6 +63,16 @@ const char *ocre_ipc_strcommand(uint32_t command)
 			return "attach to container";
 		case OCRE_IPC_REMOVE_VOLUME:
 			return "remove volume";
+		case OCRE_IPC_REMOVE_IMAGE:
+			return "remove image";
+		case OCRE_IPC_GET_IMAGES:
+			return "get images";
+		case OCRE_IPC_GET_VOLUMES:
+			return "get volumes";
+		case OCRE_IPC_PULL_IMAGE:
+			return "pull image";
+		case OCRE_IPC_CONTAINER_LOGS:
+			return "container logs";
 		default:
 			return "unknown command";
 	}

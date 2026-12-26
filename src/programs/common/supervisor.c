@@ -51,6 +51,7 @@ static bool paused;	   /* The process is suspended */
 static int64_t start_time; /* When the process was started */
 static int64_t restart_time = NEVER;
 static int64_t kill_time = NEVER; /* When to kill the container, because the supervisor has to end */
+static bool ending;		  /* The container was already told that the supervisor has to end */
 static struct restart restart;
 static struct ocre_output *output;
 
@@ -96,7 +97,9 @@ static void setup_signals(sigset_t *wait_mask)
 	signal(SIGHUP, SIG_IGN);
 }
 
-/* The container did not run, so nothing has changed */
+/* The container did not run, so its status is the one of the last time. Its log is already the one of this try, as on
+ * the other systems.
+ */
 static void restore_status(void)
 {
 	if (started_before) {
@@ -373,6 +376,15 @@ static void handle_start(struct client *client, const struct ocre_ipc_request *r
 		return;
 	}
 
+	if (server.listener < 0) {
+		/* We are about to end, so nobody would take care of the process. Without a response, who has asked
+		 * tries again, and then starts another supervisor.
+		 */
+
+		client->state = CLIENT_CLOSED;
+		return;
+	}
+
 	requested = true;
 
 	/* The log has the output since this moment */
@@ -577,7 +589,8 @@ static void end_container(void)
 		return;
 	}
 
-	if (kill_time == NEVER) {
+	if (!ending) {
+		ending = true;
 		kill_time = ocred_server_now() + OCRE_SUPERVISOR_STOP_TIMEOUT_MS;
 
 		/* If the user has already stopped it, it got the signal then */
@@ -588,7 +601,10 @@ static void end_container(void)
 	}
 
 	if (ocred_server_now() >= kill_time) {
+		/* Only once. Until the process is gone, there is nothing else to do than to wait for it. */
+
 		kill(pid, SIGKILL);
+		kill_time = NEVER;
 	}
 }
 
@@ -654,6 +670,17 @@ static int run(int client, bool boot)
 	sigset_t wait_mask;
 
 	setup_signals(&wait_mask);
+
+	/* The input of a container comes with the request to start it. Ours is the one of who started us, for example
+	 * a pipe, and its other end would never see that nobody reads it.
+	 */
+
+	const int null_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+
+	if (null_fd >= 0 && null_fd != STDIN_FILENO) {
+		dup2(null_fd, STDIN_FILENO);
+		close(null_fd);
+	}
 
 	server = (struct server){
 		.wait_mask = &wait_mask,

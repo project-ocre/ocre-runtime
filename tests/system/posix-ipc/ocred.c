@@ -122,9 +122,14 @@ static int run(const char *command, char *output, size_t size)
 	FILE *f = popen(command, "r");
 	TEST_ASSERT_NOT_NULL(f);
 
+	/* Do not wait forever if something is wrong. The machine can be very slow. */
+
 	while (len < size - 1) {
-		size_t n = fread(output + len, 1, size - 1 - len, f);
-		if (n == 0) {
+		struct pollfd pfd = {.fd = fileno(f), .events = POLLIN};
+		TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, 60000), "The output did not end");
+
+		ssize_t n = read(pfd.fd, output + len, size - 1 - len);
+		if (n <= 0) {
 			break;
 		}
 		len += n;

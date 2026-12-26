@@ -42,14 +42,19 @@
 
 #include "command.h"
 
-#define LISTEN_BACKLOG	  4
-#define RETRY_INTERVAL_MS 50
+#define LISTEN_BACKLOG	   4
+#define RETRY_INTERVAL_MS  50
+
+/* How long a client can take to send its command. Until then it has one of the places for the commands, and ocred
+ * cannot end.
+ */
+#define RECEIVE_TIMEOUT_MS 10000
 
 /* How long the containers can take to end when ocred stops. Then they are killed. */
-#define STOP_TIMEOUT_MS	  10000
+#define STOP_TIMEOUT_MS	   10000
 
 /* Then, how often to look for new containers if there are still commands */
-#define STOP_INTERVAL_MS  1000
+#define STOP_INTERVAL_MS   1000
 
 /* The containers do not start by themselves without CONFIG_OCRE_KEEP_CONTAINERS */
 #ifdef CONFIG_OCRE_START_DELAY
@@ -410,7 +415,18 @@ static int execute(struct command *command, int argc, char *argv[])
 	return ret;
 }
 
-static int receive_header(struct command *command, struct command_header *header)
+/* Wait for the next part of a command. Returns false if the client takes too long. The main thread does not wait for
+ * this connection until the command is complete.
+ */
+static bool wait_for_client(int s, int64_t deadline)
+{
+	struct pollfd pfd = {.fd = s, .events = POLLIN};
+	const int64_t remaining_ms = deadline - get_time_ms();
+
+	return remaining_ms > 0 && poll(&pfd, 1, remaining_ms) > 0;
+}
+
+static int receive_header(struct command *command, struct command_header *header, int64_t deadline)
 {
 	struct iovec iov = {.iov_base = header, .iov_len = sizeof(*header)};
 	union {
@@ -424,7 +440,7 @@ static int receive_header(struct command *command, struct command_header *header
 		.msg_controllen = sizeof(control.buffer),
 	};
 
-	const ssize_t len = recvmsg(command->socket, &message, 0);
+	const ssize_t len = wait_for_client(command->socket, deadline) ? recvmsg(command->socket, &message, 0) : -1;
 	const struct cmsghdr *cmsg = len > 0 ? CMSG_FIRSTHDR(&message) : NULL;
 
 	if (!cmsg || cmsg->cmsg_type != SCM_RIGHTS || cmsg->cmsg_len != CMSG_LEN(sizeof(command->fds))) {
@@ -437,7 +453,7 @@ static int receive_header(struct command *command, struct command_header *header
 }
 
 /* Returns the arguments in one block of memory, or NULL on failure */
-static char *receive_arguments(int s, size_t size)
+static char *receive_arguments(int s, size_t size, int64_t deadline)
 {
 	size_t received = 0;
 
@@ -447,7 +463,7 @@ static char *receive_arguments(int s, size_t size)
 	}
 
 	while (received < size) {
-		const ssize_t len = read(s, text + received, size - received);
+		const ssize_t len = wait_for_client(s, deadline) ? read(s, text + received, size - received) : -1;
 		if (len <= 0) {
 			free(text);
 			return NULL;
@@ -467,7 +483,11 @@ static int receive_and_execute(struct command *command)
 	int ret = -1;
 	struct command_header header;
 
-	char *text = receive_header(command, &header) ? NULL : receive_arguments(command->socket, header.size);
+	const int64_t deadline = get_time_ms() + RECEIVE_TIMEOUT_MS;
+
+	char *text = receive_header(command, &header, deadline)
+			     ? NULL
+			     : receive_arguments(command->socket, header.size, deadline);
 	if (!text) {
 		return -1;
 	}

@@ -275,7 +275,7 @@ int main(int argc, char *argv[])
 	const char *workdir = NULL;
 	const char *pid_file = NULL;
 	const char *log_file = NULL;
-	sigset_t wait_mask, log_wait_mask;
+	sigset_t wait_mask;
 	const char *socket_path = NULL;
 	const char *group = NULL;
 	gid_t gid = -1;
@@ -338,7 +338,7 @@ int main(int argc, char *argv[])
 	leave_terminal();
 
 	if (log_file) {
-		if (ocred_log_file_open(log_file, &log_wait_mask)) {
+		if (ocred_log_file_open(log_file)) {
 			return 1;
 		}
 
@@ -382,12 +382,18 @@ int main(int argc, char *argv[])
 
 	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
 
+	/* Before the socket is closed. After that, another daemon can already have its own one with this path, and the
+	 * containers can take some seconds to stop.
+	 */
+
+	unlink(socket_path);
 	close(server.listener);
 	stop_containers(local, &helpers);
 
-	ret = 0;
-
 	ocre_local_close(local);
+	ocred_pid_file_release();
+
+	return 0;
 
 finish_socket:
 	unlink(socket_path);
