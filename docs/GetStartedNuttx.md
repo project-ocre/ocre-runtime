@@ -15,6 +15,8 @@ Use the `nuttx` [Devcontainer](Devcontainers.md). It has the compilers for all t
 
 You do not have to install NuttX. The builds here download it, always in the same version.
 
+**On macOS, the build directory must be inside of the container,** such as `/tmp/ocre`. NuttX writes to one library from many processes, and in a directory that Docker shares with macOS, the library is damaged. The build then ends with `undefined reference` for all the programs. The build directory is the last argument of the script. Copy the firmware from there to the shared directory, to flash it.
+
 ## Try it
 
 From the root of this repository, build the [firmware](samples/firmware.md#nuttx) sample for the simulator, with an image, and start it:
