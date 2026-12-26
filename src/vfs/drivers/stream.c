@@ -19,8 +19,11 @@
 LOG_MODULE_REGISTER(vfs_stream, CONFIG_OCRE_LOG_LEVEL);
 
 /*
- * Connections between containers. With the option "server", the file is a server: accept() gives a new file for each
- * client. Without it, open() connects to the server with this name.
+ * Connections between containers, with two drivers:
+ *
+ * - stream: with the option "server", the file is a server, and accept() gives a new file for each client. Without it,
+ *   open() connects to the server with this name.
+ * - pipe: always between two containers. Both sides are the same, and none of them waits for the other one in open().
  *
  * Nothing is dropped: who writes waits if the other side is slower. With the option "packet", one write is one packet,
  * and one read too.
@@ -29,14 +32,16 @@ LOG_MODULE_REGISTER(vfs_stream, CONFIG_OCRE_LOG_LEVEL);
 struct stream_mount {
 	struct ocre_vfs_bus bus;
 	char *name;
-	bool server;
+	enum ocre_vfs_stream_role role;
 	bool packet;
+	bool read_only;	 /* Only for a pipe */
+	bool write_only; /* The same */
 };
 
 struct stream_file {
 	const struct stream_mount *mount;
 	struct ocre_vfs_stream *stream;
-	bool listening;
+	enum ocre_vfs_stream_role role;
 	int state; /* 0 if it is connected or listening, -EAGAIN if it waits for this, or why it failed */
 };
 
@@ -49,19 +54,14 @@ static void stream_unmount(void *mnt)
 	free(mount);
 }
 
-static int stream_mount(const struct ocre_vfs_options *options, void **mnt)
+/* The options have already been checked, except the name and the bus */
+
+static int create_mount(const struct ocre_vfs_options *options, enum ocre_vfs_stream_role role, void **mnt)
 {
 	const char *name = ocre_vfs_option(options, "name");
-	const char *server = ocre_vfs_option(options, "server");
-	const char *packet = ocre_vfs_option(options, "packet");
-
-	if (!name || (server && *server) || (packet && *packet)) {
-		LOG_ERR("The options are name=NAME, bus=NAME, server and packet, and the name is needed");
-		return -EINVAL;
-	}
 
 	if (ocre_vfs_bus_check_name(name)) {
-		LOG_ERR("Invalid name of a stream: '%s'", name);
+		LOG_ERR("Invalid name of a connection: '%s'", name);
 		return -EINVAL;
 	}
 
@@ -70,8 +70,10 @@ static int stream_mount(const struct ocre_vfs_options *options, void **mnt)
 		return -ENOMEM;
 	}
 
-	mount->server = server != NULL;
-	mount->packet = packet != NULL;
+	mount->role = role;
+	mount->packet = ocre_vfs_option(options, "packet") != NULL;
+	mount->read_only = ocre_vfs_option(options, "ro") != NULL;
+	mount->write_only = ocre_vfs_option(options, "wo") != NULL;
 
 	int rc = ocre_vfs_bus_init(&mount->bus, options);
 	if (!rc) {
@@ -89,23 +91,62 @@ static int stream_mount(const struct ocre_vfs_options *options, void **mnt)
 	return 0;
 }
 
+static bool has_value(const char *option)
+{
+	return option && *option;
+}
+
+static int stream_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	const char *server = ocre_vfs_option(options, "server");
+
+	if (!ocre_vfs_option(options, "name") || has_value(server) || has_value(ocre_vfs_option(options, "packet"))) {
+		LOG_ERR("The options are name=NAME, bus=NAME, server and packet, and the name is needed");
+		return -EINVAL;
+	}
+
+	return create_mount(options, server ? OCRE_VFS_STREAM_SERVER : OCRE_VFS_STREAM_CLIENT, mnt);
+}
+
+static int pipe_mount(const struct ocre_vfs_options *options, void **mnt)
+{
+	const char *read_only = ocre_vfs_option(options, "ro");
+	const char *write_only = ocre_vfs_option(options, "wo");
+
+	if (!ocre_vfs_option(options, "name") || has_value(read_only) || has_value(write_only) ||
+	    has_value(ocre_vfs_option(options, "packet")) || (read_only && write_only)) {
+		LOG_ERR("The options are name=NAME, bus=NAME, packet, and ro or wo, and the name is needed");
+		return -EINVAL;
+	}
+
+	return create_mount(options, OCRE_VFS_STREAM_PIPE, mnt);
+}
+
 /* 0 if it is connected, or what the functions of the driver have to return. If the container did not want to wait in
  * open(), this continues. */
 
 static int check_connection(struct ocre_vfs_file *file)
 {
 	struct stream_file *data = file->data;
-
-	if (data->listening) {
-		return -ENOTCONN;
-	}
+	const struct stream_mount *mount = data->mount;
 
 	if (data->state == -EAGAIN) {
-		data->state = ocre_vfs_stream_connect(data->mount->bus.directory, data->mount->name,
-						      data->mount->packet, file, &data->stream);
+		data->state = ocre_vfs_stream_open(mount->bus.directory, mount->name, data->role, mount->packet, file,
+						   &data->stream);
 	}
 
 	return data->state;
+}
+
+static void stream_close(struct ocre_vfs_file *file)
+{
+	struct stream_file *data = file->data;
+
+	if (data->stream) {
+		ocre_vfs_stream_close(data->stream);
+	}
+
+	free(data);
 }
 
 static int stream_open(void *mnt, const char *path, struct ocre_vfs_file *file)
@@ -120,40 +161,31 @@ static int stream_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 		return -ENOTDIR;
 	}
 
+	if (((file->flags & OCRE_VFS_READ) && mount->write_only) ||
+	    ((file->flags & OCRE_VFS_WRITE) && mount->read_only)) {
+		return -EACCES;
+	}
+
 	struct stream_file *data = calloc(1, sizeof(*data));
 	if (!data) {
 		return -ENOMEM;
 	}
 
 	data->mount = mount;
-	data->listening = mount->server;
-
-	int rc = mount->server
-			 ? ocre_vfs_stream_listen(mount->bus.directory, mount->name, mount->packet, file, &data->stream)
-			 : ocre_vfs_stream_connect(mount->bus.directory, mount->name, mount->packet, file,
-						   &data->stream);
-
-	if (rc && rc != -EAGAIN) {
-		if (data->stream) {
-			ocre_vfs_stream_close(data->stream);
-		}
-
-		free(data);
-		return rc;
-	}
-
-	data->state = rc;
+	data->role = mount->role;
+	data->state = -EAGAIN;
 	file->data = data;
 
+	int rc = check_connection(file);
+
+	if (rc && rc != -EAGAIN) {
+		/* close() is not called for it */
+
+		stream_close(file);
+		file->data = NULL;
+	}
+
 	return rc;
-}
-
-static void stream_close(struct ocre_vfs_file *file)
-{
-	struct stream_file *data = file->data;
-
-	ocre_vfs_stream_close(data->stream);
-	free(data);
 }
 
 /* cppcheck-suppress constParameterCallback ; this is the type of the callback */
@@ -161,7 +193,7 @@ static int stream_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *clien
 {
 	const struct stream_file *server = file->data;
 
-	if (!server->listening) {
+	if (server->role != OCRE_VFS_STREAM_SERVER) {
 		return -EINVAL;
 	}
 
@@ -179,15 +211,23 @@ static int stream_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *clien
 	}
 
 	data->mount = server->mount;
+	data->role = OCRE_VFS_STREAM_CLIENT;
 	client->data = data;
 
 	return 0;
 }
 
+static int check_transfer(struct ocre_vfs_file *file)
+{
+	const struct stream_file *data = file->data;
+
+	return data->role == OCRE_VFS_STREAM_SERVER ? -ENOTCONN : check_connection(file);
+}
+
 static ssize_t stream_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
 {
 	const struct stream_file *data = file->data;
-	int rc = check_connection(file);
+	int rc = check_transfer(file);
 
 	return rc ? rc : ocre_vfs_stream_read(data->stream, buffer, size);
 }
@@ -195,7 +235,7 @@ static ssize_t stream_read(struct ocre_vfs_file *file, void *buffer, size_t size
 static ssize_t stream_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
 {
 	const struct stream_file *data = file->data;
-	int rc = check_connection(file);
+	int rc = check_transfer(file);
 
 	if (rc) {
 		return rc;
@@ -211,7 +251,7 @@ static ssize_t stream_write(struct ocre_vfs_file *file, const void *buffer, size
 static int stream_poll(struct ocre_vfs_file *file, int64_t *timeout)
 {
 	const struct stream_file *data = file->data;
-	int rc = data->listening ? 0 : check_connection(file);
+	int rc = check_connection(file);
 
 	if (rc && rc != -EAGAIN) {
 		/* The next read or write tells why */
@@ -226,7 +266,7 @@ static int stream_shutdown(struct ocre_vfs_file *file, int how)
 {
 	const struct stream_file *data = file->data;
 
-	if (data->listening || data->state) {
+	if (data->role == OCRE_VFS_STREAM_SERVER || data->state) {
 		return -ENOTCONN;
 	}
 
@@ -253,6 +293,22 @@ const struct ocre_vfs_driver ocre_vfs_stream_driver = {
 	.write = stream_write,
 	.poll = stream_poll,
 	.accept = stream_accept,
+	.shutdown = stream_shutdown,
+	.stat = stream_stat,
+};
+
+static const char *const pipe_options[] = {"name", "bus", "packet", "ro", "wo", NULL};
+
+const struct ocre_vfs_driver ocre_vfs_pipe_driver = {
+	.name = "pipe",
+	.options = pipe_options,
+	.mount = pipe_mount,
+	.unmount = stream_unmount,
+	.open = stream_open,
+	.close = stream_close,
+	.read = stream_read,
+	.write = stream_write,
+	.poll = stream_poll,
 	.shutdown = stream_shutdown,
 	.stat = stream_stat,
 };

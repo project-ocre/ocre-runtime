@@ -87,6 +87,22 @@ target_compile_definitions(test_vfs_stream_memory PRIVATE
     STREAM_IN_MEMORY
 )
 
+ocre_add_unit_test(vfs_pipe
+    SOURCES pipe.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+ocre_add_unit_test(vfs_pipe_memory
+    SOURCES
+        pipe.c
+        ../../../src/vfs/drivers/stream_memory.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
+target_compile_definitions(test_vfs_pipe_memory PRIVATE
+    PIPE_IN_MEMORY
+)
+
 # The drivers for Zephyr, with the functions of Zephyr that they need. The core of the test is the one of Linux, so the
 # tests register them.
 

@@ -40,14 +40,17 @@ LOG_MODULE_REGISTER(vfs_bus_directory, CONFIG_OCRE_LOG_LEVEL);
 
 #define MAX_TRIES  100
 
-/* Also its socket. The file is the last one, so if this process ends in between, others still find it. */
+/* Also the ones next to it. The file is the last one, so if this process ends in between, others still find it. */
 
 static void remove_leftover(int dir, const char *file)
 {
-	char socket[1 + OCRE_VFS_BUS_ID_LEN + 1];
+	const char *id = strchr(file, SEPARATOR) + 2;
+	char name[1 + OCRE_VFS_BUS_ID_LEN + sizeof(OCRE_VFS_BUS_BACK)];
 
-	snprintf(socket, sizeof(socket), ".%s", strchr(file, SEPARATOR) + 2);
-	unlinkat(dir, socket, 0);
+	snprintf(name, sizeof(name), ".%s", id);
+	unlinkat(dir, name, 0);
+	snprintf(name, sizeof(name), ".%s" OCRE_VFS_BUS_BACK, id);
+	unlinkat(dir, name, 0);
 	unlinkat(dir, file, 0);
 }
 

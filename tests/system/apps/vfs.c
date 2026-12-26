@@ -534,6 +534,10 @@ static int test_wait(const char *operation, bool stop)
 		{"read-stream", "/server", O_RDWR},
 		{"write-stream", "/server", O_RDWR},
 		{"poll-mixed-stream", "/server", O_RDWR},
+		{"read-pipe", "/pipe", O_RDWR},
+		{"write-pipe", "/pipe", O_RDWR},
+		{"poll-pipe", "/pipe", O_RDWR},
+		{"poll-mixed-pipe", "/pipe", O_RDWR},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -582,7 +586,8 @@ static int test_wait(const char *operation, bool stop)
 		rc = accept(fd, NULL, NULL);
 	} else if (!strcmp(operation, "write")) {
 		rc = write(fd, "x", 1);
-	} else if (!strcmp(operation, "send") || !strcmp(operation, "write-stream")) {
+	} else if (!strcmp(operation, "send") || !strcmp(operation, "write-stream") ||
+		   !strcmp(operation, "write-pipe")) {
 		/* Until the buffers of both sides are full */
 
 		while ((rc = write(fd, large[0], sizeof(large[0]))) > 0) {
@@ -2034,6 +2039,156 @@ static int test_stream_packets(void)
 	return 0;
 }
 
+/* /pipe=pipe,name=a, /ro=pipe,name=a,ro, /packet=pipe,name=p,packet */
+
+static int test_pipe(void)
+{
+	char buffer[1024] = "";
+	struct stat st;
+
+	CHECK(!stat("/pipe", &st) && S_ISSOCK(st.st_mode));
+	CHECK(FAILS(open("/pipe/a", O_RDWR), ENOTDIR));
+	CHECK(FAILS(open("/ro", O_RDWR), EACCES));
+
+	/* The first side does not wait for the second one. What it writes does. */
+
+	int first = open("/pipe", O_RDWR | O_NONBLOCK);
+	CHECK(first >= 0);
+	CHECK(!fstat(first, &st) && S_ISSOCK(st.st_mode));
+	CHECK(FAILS(accept(first, NULL, NULL), ENOTSOCK));
+	CHECK(FAILS(read(first, buffer, sizeof(buffer)), EAGAIN));
+	CHECK(write(first, "early", 5) == 5);
+
+	int second = open("/pipe", O_RDWR);
+	CHECK(second >= 0);
+	CHECK(FAILS(open("/pipe", O_RDWR), EBUSY));
+	CHECK(FAILS(open("/ro", O_RDONLY), EBUSY));
+	CHECK(read(second, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "early", 5));
+	CHECK(send(second, "answer", 6, 0) == 6);
+
+	struct pollfd pfd = {.fd = first, .events = POLLIN | POLLOUT};
+
+	CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == (POLLIN | POLLOUT));
+	CHECK(recv(first, buffer, sizeof(buffer), 0) == 6 && !memcmp(buffer, "answer", 6));
+
+	/* Nothing is lost if it is full */
+
+	size_t written = 0, received = 0;
+	ssize_t size;
+
+	for (size_t i = 0; i < sizeof(large[0]); i++) {
+		large[0][i] = (char)(i * 7 + i / 256);
+	}
+
+	while ((size = write(first, large[0] + written % 1000, 1000 - written % 1000)) > 0) {
+		written += size;
+	}
+
+	CHECK(errno == EAGAIN && written >= 1000);
+
+	while (received < written && (size = read(second, large[1], 777)) > 0) {
+		for (ssize_t i = 0; i < size; i++) {
+			CHECK(large[1][i] == large[0][(received + i) % 1000]);
+		}
+
+		received += size;
+	}
+
+	CHECK(received == written);
+
+	/* One direction ends, and then the other side leaves. There is no error for what it did not read. */
+
+	CHECK(!shutdown(first, SHUT_WR));
+	CHECK(FAILS(write(first, "x", 1), EPIPE));
+	CHECK(read(second, buffer, sizeof(buffer)) == 0);
+	CHECK(write(second, "rest", 4) == 4);
+	CHECK(!close(second));
+
+	/* Who comes now gets a new pipe */
+
+	second = open("/ro", O_RDONLY | O_NONBLOCK);
+	CHECK(second >= 0);
+	CHECK(FAILS(read(second, buffer, sizeof(buffer)), EAGAIN));
+	CHECK(read(first, buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "rest", 4));
+	CHECK(read(first, buffer, sizeof(buffer)) == 0);
+	CHECK(!close(first));
+	first = open("/pipe", O_RDWR);
+	CHECK(first >= 0);
+	CHECK(write(first, "again", 5) == 5);
+	CHECK(read(first, buffer, sizeof(buffer)) == 0);
+	CHECK(read(second, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "again", 5));
+	CHECK(!close(second));
+	CHECK(FAILS(write(first, "x", 1), EPIPE));
+
+	/* Packets */
+
+	struct iovec pieces[] = {{"one ", 4}, {"packet", 6}};
+
+	first = open("/packet", O_RDWR | O_NONBLOCK);
+	CHECK(first >= 0);
+	CHECK(writev(first, pieces, 2) == 10);
+
+	/* In memory, there is no room for both */
+
+	CHECK(write(first, large[0], 1024) == 1024 || errno == EAGAIN);
+	second = open("/packet", O_RDWR);
+	CHECK(second >= 0);
+	CHECK(FAILS(read(second, buffer, 9), EMSGSIZE));
+	CHECK(read(second, buffer, sizeof(buffer)) == 10 && !memcmp(buffer, "one packet", 10));
+	CHECK(FAILS(write(second, large[0], 1025), EMSGSIZE));
+
+	/* Files left open are closed by Ocre */
+
+	return 0;
+}
+
+#define PIPE_SIZE 20000
+
+/* Both containers do the same. It does not matter which one is the first. */
+
+static int test_pipe_side(void)
+{
+	int fd = open("/pipe", O_RDWR | O_NONBLOCK);
+	size_t sent = 0, received = 0;
+	bool ended = false;
+
+	CHECK(fd >= 0);
+	CHECK(write(1, "ready", 5) == 5);
+
+	for (size_t i = 0; i < PIPE_SIZE; i++) {
+		large[0][i] = (char)(i * 7 + i / 256);
+	}
+
+	while (sent < PIPE_SIZE || !ended) {
+		struct pollfd pfd = {.fd = fd, .events = (ended ? 0 : POLLIN) | (sent < PIPE_SIZE ? POLLOUT : 0)};
+
+		CHECK(poll(&pfd, 1, 20000) == 1);
+
+		if (pfd.revents & POLLOUT) {
+			ssize_t size = write(fd, large[0] + sent, PIPE_SIZE - sent);
+
+			CHECK(size > 0 || errno == EAGAIN);
+			sent += size > 0 ? size : 0;
+
+			if (sent == PIPE_SIZE) {
+				CHECK(!shutdown(fd, SHUT_WR));
+			}
+		}
+
+		if (pfd.revents & POLLIN) {
+			ssize_t size = read(fd, large[1] + received, sizeof(large[1]) - received);
+
+			CHECK(size >= 0);
+			received += size;
+			ended = !size;
+		}
+	}
+
+	CHECK(received == PIPE_SIZE && !memcmp(large[0], large[1], PIPE_SIZE));
+
+	return 0;
+}
+
 #define STREAM_CLIENTS 2
 #define STREAM_SIZE    20000
 
@@ -2267,6 +2422,8 @@ int main(int argc, char **argv)
 		{"stream_packets", test_stream_packets},
 		{"stream_server", test_stream_server},
 		{"stream_client", test_stream_client},
+		{"pipe", test_pipe},
+		{"pipe_side", test_pipe_side},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

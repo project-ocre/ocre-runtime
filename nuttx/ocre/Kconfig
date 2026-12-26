@@ -292,28 +292,38 @@ config OCRE_VFS_STREAM
 	bool "Driver 'stream'"
 	default y
 	---help---
-		Files which are connections between two containers.
+		Files which are connections between containers: one of them is the
+		server, and can have several clients.
 
-if OCRE_VFS_STREAM
+config OCRE_VFS_PIPE
+	bool "Driver 'pipe'"
+	default y
+	---help---
+		Files which are connections between exactly two containers.
+
+if OCRE_VFS_STREAM || OCRE_VFS_PIPE
 
 config OCRE_VFS_STREAM_SIZE
 	int "Size of the buffers of a connection"
 	default 1024
 	range 1 65535
 	---help---
-		In bytes. Each connection has two of them, one for each direction.
-		This is also the maximum size of a packet, with the option "packet".
-		With the default, packets are the same as on Linux.
+		For 'stream' and 'pipe', in bytes. Each connection has two of them,
+		one for each direction. This is also the maximum size of a packet,
+		with the option "packet". With the default, packets are the same as
+		on Linux.
+
+# It has a value also without the driver, because both drivers are in the same files
 
 config OCRE_VFS_STREAM_QUEUE
-	int "Number of clients that can wait for each server"
+	int "Number of clients that can wait for each server" if OCRE_VFS_STREAM
 	default 4
 	range 1 1024
 	---help---
 		Until the server calls accept(). If there are more, they wait in
 		open(). With the default, this is the same as on Linux.
 
-endif # OCRE_VFS_STREAM
+endif # OCRE_VFS_STREAM || OCRE_VFS_PIPE
 
 endif # OCRE_VFS
 

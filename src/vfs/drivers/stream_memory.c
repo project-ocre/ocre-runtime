@@ -14,7 +14,7 @@
 
 /*
  * For the systems where all the containers are in the same process. A connection has one buffer for each direction, and
- * belongs to both sides together: the last one frees it.
+ * belongs to both sides together: the last one frees it. For a pipe, it is the same, but the second side comes later.
  */
 
 /* Before each packet */
@@ -31,6 +31,11 @@ enum {
 	CLIENT,
 	SERVER,
 	SIDES,
+
+	/* Of a pipe */
+
+	FIRST = CLIENT,
+	SECOND = SERVER,
 };
 
 /* One direction, with the data that one side has to read */
@@ -47,6 +52,7 @@ struct connection {
 	struct ocre_vfs_file *files[SIDES]; /* NULL if this side is closed, or not there yet */
 	unsigned int refs;
 	bool packet;
+	bool is_joined; /* Only for a pipe: the second side came. It can have left since then. */
 	size_t capacity;
 	struct direction to[SIDES];
 	char data[];
@@ -60,10 +66,10 @@ struct ocre_vfs_stream {
 	struct connection *connection;
 	int side;
 
-	/* For a server, and for a client that waits because its queue is full. These are in the list. */
+	/* For the list. It has the servers, the clients that wait because a queue is full, and the sides of pipes. */
 
 	struct ocre_vfs_stream *next;
-	bool listening;
+	enum ocre_vfs_stream_role role;
 	const char *directory;
 	const char *name;
 	bool packet;
@@ -79,7 +85,8 @@ static struct ocre_vfs_stream *streams;
 static struct ocre_vfs_stream *find_server_locked(const char *directory, const char *name)
 {
 	for (struct ocre_vfs_stream *stream = streams; stream; stream = stream->next) {
-		if (stream->listening && !strcmp(stream->name, name) && !strcmp(stream->directory, directory)) {
+		if (stream->role == OCRE_VFS_STREAM_SERVER && !strcmp(stream->name, name) &&
+		    !strcmp(stream->directory, directory)) {
 			return stream;
 		}
 	}
@@ -111,48 +118,11 @@ static void remove_locked(const struct ocre_vfs_stream *stream)
 static void notify_waiting_locked(const struct ocre_vfs_stream *server)
 {
 	for (const struct ocre_vfs_stream *stream = streams; stream; stream = stream->next) {
-		if (!stream->listening && !strcmp(stream->name, server->name) &&
+		if (stream->role == OCRE_VFS_STREAM_CLIENT && !strcmp(stream->name, server->name) &&
 		    !strcmp(stream->directory, server->directory)) {
 			ocre_vfs_notify(stream->file);
 		}
 	}
-}
-
-int ocre_vfs_stream_listen(const char *directory, const char *name, bool packet, struct ocre_vfs_file *file,
-			   struct ocre_vfs_stream **server)
-{
-	struct ocre_vfs_stream *stream =
-		calloc(1, sizeof(*stream) + CONFIG_OCRE_VFS_STREAM_QUEUE * sizeof(stream->queue[0]));
-	int rc = 0;
-
-	if (!stream) {
-		return -ENOMEM;
-	}
-
-	stream->file = file;
-	stream->listening = true;
-	stream->directory = directory;
-	stream->name = name;
-	stream->packet = packet;
-
-	pthread_mutex_lock(&lock);
-
-	if (find_server_locked(directory, name)) {
-		rc = -EADDRINUSE;
-	} else {
-		add_locked(stream);
-	}
-
-	pthread_mutex_unlock(&lock);
-
-	if (rc) {
-		free(stream);
-		return rc;
-	}
-
-	*server = stream;
-
-	return 0;
 }
 
 static struct connection *new_connection(bool packet)
@@ -166,7 +136,6 @@ static struct connection *new_connection(bool packet)
 		return NULL;
 	}
 
-	connection->refs = SIDES;
 	connection->packet = packet;
 	connection->capacity = capacity;
 
@@ -175,6 +144,31 @@ static struct connection *new_connection(bool packet)
 	}
 
 	return connection;
+}
+
+static void notify_locked(const struct connection *connection, int side)
+{
+	if (connection->files[side]) {
+		ocre_vfs_notify(connection->files[side]);
+	}
+}
+
+/* how is what this side does not want to do anymore: OCRE_VFS_READ, OCRE_VFS_WRITE or both */
+
+static void end_directions_locked(struct connection *connection, int side, int how)
+{
+	if (how & OCRE_VFS_READ) {
+		connection->to[side].ended = true;
+	}
+
+	if (how & OCRE_VFS_WRITE) {
+		connection->to[!side].ended = true;
+	}
+
+	/* Also for other threads that wait for this side */
+
+	notify_locked(connection, side);
+	notify_locked(connection, !side);
 }
 
 static int connect_locked(struct ocre_vfs_stream *stream)
@@ -198,6 +192,9 @@ static int connect_locked(struct ocre_vfs_stream *stream)
 		return -ENOMEM;
 	}
 
+	/* The queue has the other side */
+
+	stream->connection->refs = SIDES;
 	stream->side = CLIENT;
 	stream->connection->files[CLIENT] = stream->file;
 	server->queue[server->count++] = stream->connection;
@@ -206,18 +203,77 @@ static int connect_locked(struct ocre_vfs_stream *stream)
 	return 0;
 }
 
-int ocre_vfs_stream_connect(const char *directory, const char *name, bool packet, struct ocre_vfs_file *file,
-			    struct ocre_vfs_stream **stream)
+/* Finds the connection of a pipe that waits for its second side. NULL if a new one is needed. */
+
+static int find_pipe_locked(const struct ocre_vfs_stream *pipe, struct connection **connection)
+{
+	*connection = NULL;
+
+	for (const struct ocre_vfs_stream *stream = streams; stream; stream = stream->next) {
+		if (stream->role != OCRE_VFS_STREAM_PIPE || strcmp(stream->name, pipe->name) ||
+		    strcmp(stream->directory, pipe->directory)) {
+			continue;
+		}
+
+		if (!stream->connection->is_joined) {
+			*connection = stream->connection;
+			return stream->packet == pipe->packet ? 0 : -EPROTOTYPE;
+		}
+
+		/* If one side has left, the other one only reads what is left. This does not concern the new pipe. */
+
+		if (stream->connection->refs == SIDES) {
+			return -EBUSY;
+		}
+	}
+
+	return 0;
+}
+
+static int open_pipe_locked(struct ocre_vfs_stream *stream)
+{
+	struct connection *connection;
+	int rc = find_pipe_locked(stream, &connection);
+
+	if (rc) {
+		return rc;
+	}
+
+	if (connection) {
+		stream->side = SECOND;
+		connection->is_joined = true;
+	} else {
+		stream->side = FIRST;
+		connection = new_connection(stream->packet);
+		if (!connection) {
+			return -ENOMEM;
+		}
+	}
+
+	stream->connection = connection;
+	connection->refs++;
+	connection->files[stream->side] = stream->file;
+	end_directions_locked(connection, stream->side, ~stream->file->flags);
+
+	return 0;
+}
+
+int ocre_vfs_stream_open(const char *directory, const char *name, enum ocre_vfs_stream_role role, bool packet,
+			 struct ocre_vfs_file *file, struct ocre_vfs_stream **stream)
 {
 	const bool is_new = !*stream;
+	int rc = 0;
 
 	if (is_new) {
-		*stream = calloc(1, sizeof(**stream));
+		const size_t queue = role == OCRE_VFS_STREAM_SERVER ? CONFIG_OCRE_VFS_STREAM_QUEUE : 0;
+
+		*stream = calloc(1, sizeof(**stream) + queue * sizeof((*stream)->queue[0]));
 		if (!*stream) {
 			return -ENOMEM;
 		}
 
 		(*stream)->file = file;
+		(*stream)->role = role;
 		(*stream)->directory = directory;
 		(*stream)->name = name;
 		(*stream)->packet = packet;
@@ -225,13 +281,25 @@ int ocre_vfs_stream_connect(const char *directory, const char *name, bool packet
 
 	pthread_mutex_lock(&lock);
 
-	int rc = connect_locked(*stream);
+	switch (role) {
+		case OCRE_VFS_STREAM_SERVER:
+			rc = find_server_locked(directory, name) ? -EADDRINUSE : 0;
+			break;
+		case OCRE_VFS_STREAM_CLIENT:
+			rc = connect_locked(*stream);
+			break;
+		case OCRE_VFS_STREAM_PIPE:
+			rc = open_pipe_locked(*stream);
+			break;
+	}
 
-	/* It is in the list while it waits */
+	/* The list has the ones that others look for: a client only while it waits */
 
-	if (is_new && rc == -EAGAIN) {
+	const bool in_list = role == OCRE_VFS_STREAM_CLIENT ? rc == -EAGAIN : !rc;
+
+	if (is_new && in_list) {
 		add_locked(*stream);
-	} else if (!is_new && rc != -EAGAIN) {
+	} else if (!is_new && !in_list) {
 		remove_locked(*stream);
 	}
 
@@ -254,6 +322,7 @@ int ocre_vfs_stream_accept(struct ocre_vfs_stream *server, struct ocre_vfs_file 
 
 	if (has_client) {
 		new_stream->file = file;
+		new_stream->role = OCRE_VFS_STREAM_CLIENT;
 		new_stream->side = SERVER;
 		new_stream->connection = server->queue[0];
 		new_stream->connection->files[SERVER] = file;
@@ -271,13 +340,6 @@ int ocre_vfs_stream_accept(struct ocre_vfs_stream *server, struct ocre_vfs_file 
 	*stream = new_stream;
 
 	return 0;
-}
-
-static void notify_locked(const struct connection *connection, int side)
-{
-	if (connection->files[side]) {
-		ocre_vfs_notify(connection->files[side]);
-	}
 }
 
 /* The caller checked that there is enough data, or enough room */
@@ -433,18 +495,12 @@ int ocre_vfs_stream_shutdown(struct ocre_vfs_stream *stream, int how)
 
 	pthread_mutex_lock(&lock);
 
-	if (how & OCRE_VFS_READ) {
-		connection->to[stream->side].ended = true;
+	end_directions_locked(connection, stream->side, how);
+
+	if (stream->role == OCRE_VFS_STREAM_PIPE && (how & OCRE_VFS_READ)) {
+		connection->to[stream->side].count = 0;
 	}
 
-	if (how & OCRE_VFS_WRITE) {
-		connection->to[!stream->side].ended = true;
-	}
-
-	/* Also for other threads that wait for this side */
-
-	notify_locked(connection, CLIENT);
-	notify_locked(connection, SERVER);
 	pthread_mutex_unlock(&lock);
 
 	return 0;
@@ -458,11 +514,9 @@ static void end_side_locked(struct connection *connection, int side, bool accept
 	struct direction *to = &connection->to[!side];
 
 	to->reset = to->reset || from->count || !accepted;
-	from->ended = true;
 	from->count = 0;
-	to->ended = true;
 	connection->files[side] = NULL;
-	notify_locked(connection, !side);
+	end_directions_locked(connection, side, OCRE_VFS_READ | OCRE_VFS_WRITE);
 
 	if (!--connection->refs) {
 		free(connection);
@@ -473,17 +527,23 @@ void ocre_vfs_stream_close(struct ocre_vfs_stream *stream)
 {
 	pthread_mutex_lock(&lock);
 
-	if (stream->connection) {
-		end_side_locked(stream->connection, stream->side, true);
-	} else {
-		remove_locked(stream);
-	}
+	remove_locked(stream);
 
-	if (stream->listening) {
-		for (unsigned int i = 0; i < stream->count; i++) {
-			end_side_locked(stream->queue[i], SERVER, false);
+	if (stream->connection) {
+		if (stream->role == OCRE_VFS_STREAM_PIPE) {
+			/* The other side does not get an error for what was not read. Linux cannot tell it. */
+
+			stream->connection->to[stream->side].count = 0;
 		}
 
+		end_side_locked(stream->connection, stream->side, true);
+	}
+
+	for (unsigned int i = 0; i < stream->count; i++) {
+		end_side_locked(stream->queue[i], SERVER, false);
+	}
+
+	if (stream->role == OCRE_VFS_STREAM_SERVER) {
 		notify_waiting_locked(stream);
 	}
 

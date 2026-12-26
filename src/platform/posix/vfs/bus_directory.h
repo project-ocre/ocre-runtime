@@ -14,6 +14,10 @@
 
 #define OCRE_VFS_BUS_ID_LEN 16
 
+/* At the end of the name of the second file next to the one of the member */
+
+#define OCRE_VFS_BUS_BACK   ".back"
+
 /*
  * The members of a bus, on Linux. There is no process that knows all of them, because each container has its own one.
  * So each member is a file in the directory of the bus:
@@ -23,11 +27,11 @@
  * It is a pipe with a name (FIFO), so others can send something to this member. It never waits for its other end,
  * because it is always open for reading and writing. The data is only in the memory of the kernel.
  *
- * A member can have a socket too, for connections. It is next to the file, and its name is a dot and the same ID. The
- * member itself creates and removes it.
+ * A member can also have a socket, or two more pipes, for connections. They are next to the file, and their names are a
+ * dot and the same ID. The member itself creates and removes them.
  *
  * The member keeps the file locked. The kernel removes the lock when its process ends, also after a crash. A file
- * without a lock belongs to nobody, and who finds it removes it, with its socket.
+ * without a lock belongs to nobody, and who finds it removes it, with the ones next to it.
  *
  * No ID is used twice. So who removes the files of an old member never removes the ones of a new one.
  *

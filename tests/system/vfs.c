@@ -572,6 +572,9 @@ void test_invalid_devices(void)
 		"/dev/x=stream,name=Upper",
 		"/dev/x=stream,name=a,server=1",
 		"/dev/x=stream,name=a,topic=a",
+		"/dev/x=pipe",
+		"/dev/x=pipe,name=a,ro,wo",
+		"/dev/x=pipe,name=a,server",
 		"/=messages",
 #ifdef __ZEPHYR__
 		"/dev/x=gpio",
@@ -923,6 +926,38 @@ void test_end_waiting_for_stream(void)
 
 	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
 		end_waiting_with(operations[i], "/server=stream,name=a,server", "/client=stream,name=a");
+	}
+}
+
+void test_pipe(void)
+{
+	run(LIST("pipe"), NULL, NULL, LIST("/pipe=pipe,name=a", "/ro=pipe,name=a,ro", "/packet=pipe,name=p,packet"));
+}
+
+void test_pipe_between_containers(void)
+{
+	struct ocre_container *containers[2];
+	const struct ocre_container_args args = {.argv = LIST("pipe_side"), .devices = LIST("/pipe=pipe,name=a")};
+
+	for (int i = 0; i < 2; i++) {
+		containers[i] = create("vfs.wasm", &args);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		wait_until_ready();
+	}
+
+	for (int i = 0; i < 2; i++) {
+		expect_success(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+	}
+}
+
+void test_end_waiting_for_pipe(void)
+{
+	static const char *const operations[] = {"read-pipe", "write-pipe", "poll-pipe", "poll-mixed-pipe"};
+
+	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
+		end_waiting(operations[i], "/pipe=pipe,name=a");
 	}
 }
 
@@ -2252,6 +2287,9 @@ int main(void)
 	RUN_TEST(test_stream_packets);
 	RUN_TEST(test_stream_between_containers);
 	RUN_TEST(test_end_waiting_for_stream);
+	RUN_TEST(test_pipe);
+	RUN_TEST(test_pipe_between_containers);
+	RUN_TEST(test_end_waiting_for_pipe);
 	RUN_TEST(test_tcp_client);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_end_waiting_to_receive);

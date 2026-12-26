@@ -134,7 +134,7 @@ static int pipe_poll(struct ocre_vfs_file *file, int64_t *timeout)
 }
 
 static const struct ocre_vfs_driver pipe_driver = {
-	.name = "pipe",
+	.name = "watched",
 	.open = pipe_open,
 	.close = pipe_close,
 	.read = pipe_read,
@@ -174,7 +174,7 @@ void setUp(void)
 	next_pipe = 0;
 	fds_before = count_open_fds();
 	threads_before = count_threads();
-	TEST_ASSERT_TRUE(mounted_create("pipe"));
+	TEST_ASSERT_TRUE(mounted_create("watched"));
 }
 
 void tearDown(void)
