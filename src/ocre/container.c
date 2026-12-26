@@ -1333,7 +1333,11 @@ int ocre_container_stop(struct ocre_container *container)
 	}
 
 	if (!is_running_or_paused(container)) {
-		LOG_ERR("Container '%s' is not running", container->id);
+		/* It can have ended just now, and the end of the context tries it with all of them. So this is not an
+		 * error for the log, and the caller knows it.
+		 */
+
+		LOG_INF("Container '%s' is not running", container->id);
 		goto unlock_mutex;
 	}
 
@@ -1379,7 +1383,7 @@ int ocre_container_kill(struct ocre_container *container)
 	}
 
 	if (!is_running_or_paused(container)) {
-		LOG_ERR("Container '%s' is not running", container->id);
+		LOG_INF("Container '%s' is not running", container->id);
 		goto unlock_mutex;
 	}
 

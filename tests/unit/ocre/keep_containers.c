@@ -16,6 +16,7 @@
 
 #include "container_store.h"
 
+#include "capture.h"
 #include "ocre_fixture.h"
 
 #define LIST(...) ((const char *[]){__VA_ARGS__, NULL})
@@ -444,6 +445,38 @@ static void test_stop_containers(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/waiting/restart"));
 }
 
+/* The user sees the errors, and it is normal that not all the containers run */
+static void test_end_without_errors(void)
+{
+	create_container("created");
+
+	struct ocre_container *stopped = start_container("stopped");
+	fake_exit(fake_last(), 0);
+	ASSERT_EXIT_CODE(0, stopped);
+
+	struct ocre_container *waiting = create_with_policy("waiting", "always");
+	struct fake_container *f_waiting = fake_last();
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting));
+	fake_exit(f_waiting, 0);
+	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_STOPPED) {
+		usleep(1000);
+	}
+
+	start_container("running");
+
+	capture_start();
+	const int stop_result = ocre_context_stop_containers(context, 0);
+	const int destroy_result = ocre_destroy_context(context);
+	capture_stop();
+
+	context = ocre_create_context(tmp_dir);
+	TEST_ASSERT_NOT_NULL(context);
+
+	TEST_ASSERT_EQUAL_INT(0, stop_result);
+	TEST_ASSERT_EQUAL_INT(0, destroy_result);
+	TEST_ASSERT_NULL_MESSAGE(strstr(captured_stderr, "<err>"), captured_stderr);
+}
+
 static void test_failed_writes(void)
 {
 	/* There is no space for a new container */
@@ -661,6 +694,7 @@ int main(void)
 	RUN_TEST(test_user_changes_it);
 	RUN_TEST(test_writes);
 	RUN_TEST(test_stop_containers);
+	RUN_TEST(test_end_without_errors);
 	RUN_TEST(test_failed_writes);
 	RUN_TEST(test_failed_start);
 	RUN_TEST(test_unusable);
