@@ -280,16 +280,12 @@ void test_ocre_container_kill_writing(void)
 
 #ifndef __ZEPHYR__
 	/* On Zephyr, the output does not fit in the buffer of the socket pair. On other platforms it is larger, so
-	 * leave no room in it. The container blocks, because we do not read anything.
-	 *
-	 * This does not use MSG_DONTWAIT, because the local sockets of NuttX ignore it. */
+	 * leave no room in it. The container blocks, because we do not read anything. */
 
-	TEST_ASSERT_EQUAL_INT(0, fcntl(stdout_pair[1], F_SETFL, O_NONBLOCK));
-	while (write(stdout_pair[1], arg, sizeof(arg)) > 0) {
+	while (send(stdout_pair[1], arg, sizeof(arg), MSG_DONTWAIT) > 0) {
 	}
-	while (write(stdout_pair[1], arg, 1) > 0) {
+	while (send(stdout_pair[1], arg, 1, MSG_DONTWAIT) > 0) {
 	}
-	TEST_ASSERT_EQUAL_INT(0, fcntl(stdout_pair[1], F_SETFL, 0));
 #endif
 
 	struct ocre_container *container =
