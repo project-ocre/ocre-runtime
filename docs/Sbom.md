@@ -15,7 +15,7 @@ There is one for each package for Linux, and for the [firmware](samples/firmware
 |------|------------|
 | `SPDXRef-Package-...` | The package or the firmware, with the checksum of its file |
 | `SPDXRef-Program-...` | Each program. `GENERATED_FROM` has its source files, `STATIC_LINK` and `DYNAMIC_LINK` its libraries |
-| `SPDXRef-Component-...` | The projects that the source files come from, with the commit: Ocre, the runtime engine, Zephyr and others |
+| `SPDXRef-Component-...` | The projects that the source files come from, with the commit: Ocre, the runtime engine, Zephyr, NuttX and others |
 | `SPDXRef-Library-...` | What does not come from source code: shared libraries, and parts of the compiler and of the C library |
 | `SPDXRef-File-...` | Each source file and header, with its checksum and license |
 
@@ -25,7 +25,7 @@ These are not in the list:
 
 - The shared libraries, such as libcurl, are named, but without a version. It is the one of your system.
 - Headers of the compiler, the C library and the shared libraries.
-- The containers, which are not a part of Ocre. If you add images to the firmware for the `b_u585i_iot02a` or the `esp32s3_devkitc`, their files are there, but not what is in them.
+- The containers, which are not a part of Ocre. If you add images to the firmware for NuttX, or on Zephyr for the `b_u585i_iot02a` or the `esp32s3_devkitc`, their files are there, but not what is in them.
 
 ## Create it for Linux
 
@@ -40,7 +40,7 @@ This writes `build/sbom/ocre-daemon.spdx.json` and `build/sbom/ocre-daemonless.s
 
 For other programs in the same build, such as your own application, use `scripts/sbom/linux.py` directly. Its option `--help` shows how.
 
-## Create it for a firmware
+## Create it for a firmware with Zephyr
 
 This uses [`west spdx`](https://docs.zephyrproject.org/latest/develop/west/zephyr-cmds.html#software-bill-of-materials-west-spdx) of Zephyr, so it does not work for `native_sim`. The build needs an option of Zephyr:
 
@@ -52,6 +52,20 @@ scripts/sbom/check.py sbom.spdx.json
 
 `west spdx` writes four documents, which only know Ocre as one module, and have no headers and no libraries of the compiler. The script puts everything in one document. The original ones are in `build/spdx`.
 
+## Create it for a firmware with NuttX
+
+This works for the build directory of `build.sh`, which is `build` here:
+
+```sh
+src/samples/firmware/nuttx/build.sh esp32s3-devkit
+scripts/sbom/nuttx.py --build build --name ocre-nuttx-esp32s3-devkit --output sbom.spdx.json
+scripts/sbom/check.py sbom.spdx.json
+```
+
+The script reads the map that the linker writes, and the files `Make.dep` of NuttX. It does not need debug information, which would make the firmware for the ESP32-S3 larger.
+
+The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. If there is a security problem in Mbed TLS, check both.
+
 ## The accepted licenses
 
 Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
@@ -61,7 +75,7 @@ Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
 | `[accepted]` | The accepted licenses, and why |
 | `[component NAME]` | Other projects in the repository, or that the build downloads. The modules of Zephyr are not necessary here |
 | `[library NAME]` | Shared libraries, and parts of the compiler |
-| `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it |
+| `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it. If the line is wrong, `instead_of` has what it says |
 | `[exception PATH]` | Files with a license that is only accepted for them, and why. If SPDX does not know the license, `text` is the path of the file with its text, for the SBOM |
 
 The accepted licenses are permissive, so Ocre can be a part of a product that is not open source. But most of them want their text in the documentation of the product.
