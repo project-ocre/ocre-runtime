@@ -17,6 +17,7 @@ on:
 jobs:
   format-checks:
     name: Formatting checks
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
