@@ -64,7 +64,8 @@ struct ocre_runtime_vtable {
 	 * can be anything managed internally by the runtime engine. It cannot be NULL, as it will indicate
 	 * error. This value is passed as a parameter to the other functions in this interface.
 	 *
-	 * @param img_path Absolute path to the image file
+	 * @param img_path Path to the image file. It is relative if the working directory of the context is relative,
+	 * as the default one on Linux is.
 	 * @param context_workdir Working directory of the context that the instance belongs to. Never NULL, but it can
 	 * be relative. It is different for each context, and the same for all its containers, also if they run in
 	 * different processes. It is only for what connects the containers of a context, such as some drivers of
