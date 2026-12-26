@@ -300,7 +300,7 @@ west build -t run
 The flash is simulated in RAM, and it is lost when QEMU exits. To exit from QEMU, press `Ctrl-a` and then `x`.
 
 Zephyr does not exit when the tests finish. To stop automatically, in QEMU or in `native_sim`, use this instead of
-`west build -t run`. It fails if a test fails, or if the tests do not finish in 180 seconds:
+`west build -t run`. It fails if a test fails, or if the tests do not finish in 360 seconds:
 
 ```sh
 tests/system/zephyr/run.py

@@ -21,6 +21,7 @@
 #include "apps/image.h"
 #include "apps/shared_heap_wasm.h"
 #include "apps/sleep_wasm.h"
+#include "apps/threads_wasm.h"
 
 #ifndef __ZEPHYR__
 #include "apps/sockets_wasm.h"
@@ -875,6 +876,49 @@ void test_ocre_container_shared_heap(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[1]));
 }
 
+/* The threads that a container creates. Check apps/threads_wasm.h. */
+void test_ocre_container_threads(void)
+{
+	const struct ocre_container_args args = {.argv = (const char *[]){"all", NULL}};
+	struct ocre_container *container = create_from_bytes("threads.wasm", threads_wasm, sizeof(threads_wasm), &args);
+
+	/* Each time, it creates threads until there are no more. So the ones of the last time must be free again. */
+
+	for (int i = 0; i < 3; i++) {
+		int status = -1;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+void test_ocre_container_threads_stop_and_kill(void)
+{
+	struct ocre_container *container = create_from_bytes("threads.wasm", threads_wasm, sizeof(threads_wasm), NULL);
+
+	for (int i = 0; i < 2; i++) {
+		int status = -1;
+
+		/* It only exits because of the signal after its thread is running */
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, status);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		usleep(100000);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -909,5 +953,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
 	RUN_TEST(test_ocre_container_shared_heap);
+	RUN_TEST(test_ocre_container_threads);
+	RUN_TEST(test_ocre_container_threads_stop_and_kill);
 	return UNITY_END();
 }
