@@ -27,6 +27,8 @@
 #define FILES 8
 
 static int fail_poll;	/* Atomic. The threads of the driver do not work anymore */
+static int fail_many;	/* Atomic. More files than this are too many for the system */
+static int many_failed; /* Atomic. How often this happened */
 static int fail_thread; /* The next thread cannot be created */
 static int fail_event;
 static int fail_alloc_in_thread; /* Which allocation of the next thread fails */
@@ -44,6 +46,14 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 	if (timeout < 0 && fail) {
 		__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
 		errno = fail;
+		return -1;
+	}
+
+	const int max = __atomic_load_n(&fail_many, __ATOMIC_SEQ_CST);
+
+	if (max && count > (nfds_t)max) {
+		__atomic_add_fetch(&many_failed, 1, __ATOMIC_SEQ_CST);
+		errno = ENOMEM;
 		return -1;
 	}
 
@@ -181,6 +191,7 @@ void tearDown(void)
 {
 	fail_thread = fail_event = 0;
 	__atomic_store_n(&fail_poll, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&fail_many, 0, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
 	mounted_destroy();
 
@@ -385,6 +396,42 @@ static void test_thread_fails(void)
 	}
 }
 
+/* The system cannot wait for so many files. Then some of them look from time to time. */
+
+static void test_too_many_files(void)
+{
+	struct ocre_vfs_file *files[3];
+	struct worker workers[3];
+
+	/* The event of the thread is one of them */
+
+	__atomic_store_n(&many_failed, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&fail_many, 2, __ATOMIC_SEQ_CST);
+
+	for (int i = 0; i < 3; i++) {
+		files[i] = mounted_file(OCRE_VFS_READ, false);
+		worker_start(&workers[i], read_one, files[i]);
+	}
+
+	usleep(500000);
+
+	/* It does not try again all the time */
+
+	const int failed = __atomic_load_n(&many_failed, __ATOMIC_SEQ_CST);
+
+	TEST_ASSERT_GREATER_THAN_INT(0, failed);
+	TEST_ASSERT_LESS_THAN_INT(10, failed);
+
+	for (int i = 0; i < 3; i++) {
+		const int64_t start = ocre_vfs_now();
+
+		send_byte(files[i]);
+		TEST_ASSERT_EQUAL_INT(1, worker_join(&workers[i]));
+		TEST_ASSERT_LESS_THAN_INT(800, (int)((ocre_vfs_now() - start) / 1000000));
+		ocre_vfs_close(files[i]);
+	}
+}
+
 static int open_and_close(void *arg)
 {
 	struct ocre_vfs_file *file = arg;
@@ -450,6 +497,7 @@ int main(void)
 	RUN_TEST(test_no_event);
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_thread_fails);
+	RUN_TEST(test_too_many_files);
 	RUN_TEST(test_stress);
 
 	return UNITY_END();
