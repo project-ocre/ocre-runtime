@@ -15,6 +15,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the containers |
 | Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not used |
+| LED with colors, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
 ## Modules
 
@@ -67,6 +68,16 @@ nsh> ocre run hello-world.wasm
 It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi). The chip only supports 2.4 GHz.
 
 While it connects, the console can show many lines with `heap_caps_free: ... routing to free()`. They come from the libraries of Espressif, and are harmless.
+
+## LED and button
+
+For a container, they are [pins](../../vfs/drivers/gpio.md) with the names `led0` and `sw0`. The LED can have any color. Here, it is white, and not very bright. Build the [example](../../vfs/drivers/gpio.md#blink), and run it:
+
+```
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+There are [two versions of the board](../zephyr/esp32s3_devkitc.md#led), and the LED is not on the same pin. NuttX itself assumes 1.0, but this firmware is for 1.1. If the LED does not light, build it for 1.0 with the option `-c src/samples/firmware/nuttx/boards/esp32s3-devkit-v1.0.conf`.
 
 ## Test
 

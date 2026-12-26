@@ -15,6 +15,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 520 KB of internal RAM and 8 MB of external RAM (PSRAM) | One heap together, for NuttX and for the containers |
 | Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not supported by NuttX |
+| LED, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
 ## Build
 
@@ -101,6 +102,16 @@ python3 -m http.server 8000
 ```
 
 `telnetd &` allows more terminals with the network. It has no password and no encryption, so only use it in a network that you trust.
+
+## LED and button
+
+For a container, they are [pins](../../vfs/drivers/gpio.md) with the names `led0` and `sw0`. Build the [example](../../vfs/drivers/gpio.md#blink), and run it:
+
+```
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+The LED is on a pin of the Wi-Fi chip, and not of the microcontroller. It does not need a network, but the chip needs its firmware. If `wlan0` was not up before, `ocre run` waits for this the first time, about half a second. After that, the chip keeps running, also after `ifdown wlan0`. While the shell looks for networks with `wapi scan`, the LED can only change at the end.
 
 ## Test
 
