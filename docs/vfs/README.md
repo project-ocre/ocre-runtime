@@ -129,7 +129,7 @@ tick 2
 | [`messages`](drivers/messages.md)     | A topic: messages from one container to others          | Yes   | Yes    | Yes   |
 | [`stream`](drivers/stream.md)         | A connection to a server in another container          | Yes   | Yes    | Yes   |
 | [`pipe`](drivers/pipe.md)             | A connection between exactly two containers            | Yes   | Yes    | Yes   |
-| [`gpio`](drivers/gpio.md)             | A pin of the board                                     | No    | Yes    | No    |
+| [`gpio`](drivers/gpio.md)             | A pin of the board                                     | No    | Yes    | Yes   |
 | [`mmio`](drivers/mmio.md)             | The registers of a device                              | No    | Yes    | No    |
 
 On Linux, the ones with "Yes" are always there. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
@@ -177,7 +177,7 @@ The [limits](../ZephyrConfiguration.md#limits) say what else each container with
 
 ## NuttX
 
-The options have the same names, but `CONFIG_OCRE_VFS` is enabled by default. It enables `CONFIG_EVENT_FD`, because each container with virtual files needs one event. If more than two threads of a container wait at the same time, increase `CONFIG_EVENT_FD_NPOLLWAITERS`.
+The options have the same names, but `CONFIG_OCRE_VFS` is enabled by default. `CONFIG_OCRE_VFS_GPIO` depends on `CONFIG_DEV_GPIO`. It enables `CONFIG_EVENT_FD`, because each container with virtual files needs one event. If more than two threads of a container wait at the same time, increase `CONFIG_EVENT_FD_NPOLLWAITERS`.
 
 ## More
 

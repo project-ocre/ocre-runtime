@@ -121,7 +121,7 @@ ocre run -D /dev/tick=timer my-image.wasm
 
 ## Pins
 
-The driver is [`gpio`](drivers/gpio.md), only on Zephyr. For example, a LED and a button that have a name in the board:
+The driver is [`gpio`](drivers/gpio.md), on Zephyr and NuttX. For example, a LED and a button that have a name in the board:
 
 ```sh
 ocre run -D /dev/led=gpio,name=led0,out -D /dev/button=gpio,name=sw0,edge=both my-image.wasm

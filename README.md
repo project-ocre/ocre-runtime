@@ -39,7 +39,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
 | Network | ✅ | ✅ | ✅ |
 | [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, `bind`, `tcp_client`, [`messages`](docs/vfs/drivers/messages.md), [`stream`](docs/vfs/drivers/stream.md) and [`pipe`](docs/vfs/drivers/pipe.md) | ✅ | ✅ | ✅ |
-| The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | No |
+| The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | ✅ |
 | The driver [`mmio`](docs/vfs/drivers/mmio.md): the registers of a device as a virtual file | No | ✅ | No |
 | [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
 | **[Command line](docs/OcreCli.md)** | | | |

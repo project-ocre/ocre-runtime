@@ -263,6 +263,18 @@ config OCRE_VFS_BIND
 	---help---
 		A file or a directory of NuttX, which can be read-only.
 
+config OCRE_VFS_GPIO
+	bool "Driver 'gpio'"
+	default y
+	depends on DEV_GPIO
+	depends on DEV_GPIO_NPOLLWAITERS != 0
+	---help---
+		A file which is a pin of the board: a device in /dev that was
+		registered with gpio_pin_register() or gpio_pin_register_byname().
+
+		To wait for changes of a pin, DEV_GPIO_NPOLLWAITERS has to be at
+		least the number of files that wait for it, plus one.
+
 config OCRE_VFS_MESSAGES
 	bool "Driver 'messages'"
 	default y
