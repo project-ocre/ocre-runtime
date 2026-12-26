@@ -8,6 +8,9 @@
 #ifndef OCRE_SHELL_COMMAND_H
 #define OCRE_SHELL_COMMAND_H
 
+#include <stdbool.h>
+#include <string.h>
+
 #include <ocre/ocre.h>
 #include <ocre/shell/shell.h>
 
@@ -66,6 +69,22 @@ void ocre_shell_print(const struct ocre_shell_session *session, const char *form
 /* Write a message for the user, such as an error */
 void ocre_shell_message(const struct ocre_shell_session *session, const char *format, ...)
 	__attribute__((format(printf, 2, 3)));
+
+/* If the first argument of a command is '--porcelain', remove it and return true. Then the command prints its list for
+ * a program: only the entries, with one tab between the fields. The format is in docs/cli/commands.md, and scripts
+ * depend on it: new fields can only be added at the end of a line.
+ */
+static inline bool ocre_shell_take_porcelain(int *argc, char ***argv)
+{
+	if (*argc < 2 || strcmp((*argv)[1], "--porcelain") != 0) {
+		return false;
+	}
+
+	(*argc)--;
+	(*argv)++;
+
+	return true;
+}
 
 /* The exit code of a container as the user sees it. Same as the POSIX shell and other container engines: 128 + signal
  * if it was terminated.

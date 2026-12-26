@@ -1131,6 +1131,59 @@ static void test_volume_ls(void)
 	TEST_ASSERT_EQUAL_STRING("NAME\ndata\nother\n", captured_stdout);
 }
 
+/* For programs: only the entries, and one tab between the fields. Scripts depend on this, so do not change it. */
+static void test_porcelain(void)
+{
+	/* An empty list */
+
+	ASSERT_ACCEPTED("ps --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	ASSERT_ACCEPTED("image ls --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	ASSERT_ACCEPTED("volume ls --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+	add_container("a", OCRE_CONTAINER_STATUS_RUNNING);
+	add_container("b", OCRE_CONTAINER_STATUS_STOPPED);
+	fake.containers[0].detached = true;
+	fake.images[0] = (struct ocre_image){.name = "abc.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
+	fake.images[1] = (struct ocre_image){.name = "empty", .size = 0, .sha256 = ""};
+	fake.volumes[0] = "data";
+	fake.volumes[1] = "other";
+
+	ASSERT_ACCEPTED("ps --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("a\tRUNNING\timage.wasm\t1\nb\tSTOPPED\timage.wasm\t0\n", captured_stdout);
+	ASSERT_ACCEPTED("container ps --porcelain b", "");
+	TEST_ASSERT_EQUAL_STRING("b\tSTOPPED\timage.wasm\t0\n", captured_stdout);
+
+	ASSERT_ACCEPTED("images --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("abc.wasm\t3\t" SHA256_OF_ABC "\nempty\t0\t\n", captured_stdout);
+	ASSERT_ACCEPTED("image ls --porcelain abc.wasm", "");
+	TEST_ASSERT_EQUAL_STRING("abc.wasm\t3\t" SHA256_OF_ABC "\n", captured_stdout);
+
+	ASSERT_ACCEPTED("volume ls --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("data\nother\n", captured_stdout);
+}
+
+static void test_porcelain_errors(void)
+{
+	add_container("a", OCRE_CONTAINER_STATUS_RUNNING);
+
+	ASSERT_REFUSED("ps --porcelain missing");
+	ASSERT_REFUSED("ps --porcelain a b");
+	ASSERT_REFUSED("ps a --porcelain");
+	ASSERT_REFUSED("ps --porcelain --porcelain");
+	ASSERT_REFUSED("image ls --porcelain missing");
+	ASSERT_REFUSED("image ls --porcelain a b");
+	ASSERT_REFUSED("volume ls --porcelain a");
+
+	fake.containers[0].id = NULL;
+	fake.list_fails = true;
+	ASSERT_REFUSED("ps --porcelain");
+	ASSERT_REFUSED("image ls --porcelain");
+	ASSERT_REFUSED("volume ls --porcelain");
+}
+
 static void test_volume_rm(void)
 {
 	fake.volumes[0] = "c";
@@ -1218,6 +1271,8 @@ int main(void)
 	RUN_TEST(test_separate_shells);
 	RUN_TEST(test_volume_ls);
 	RUN_TEST(test_volume_rm);
+	RUN_TEST(test_porcelain);
+	RUN_TEST(test_porcelain_errors);
 	RUN_TEST(test_volume_wrong_arguments);
 	return UNITY_END();
 }

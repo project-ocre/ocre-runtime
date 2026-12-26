@@ -295,9 +295,11 @@ They are not the default, because they do not always arrive: inside `docker exec
 
 Lists containers in the Ocre context.
 
-Usage: `ocre container ps [CONTAINER]`
+Usage: `ocre container ps [--porcelain] [CONTAINER]`
 
 When called without arguments, lists all containers. When called with a container ID, shows information for that specific container.
+
+In a script, use [`--porcelain`](#output-for-programs).
 
 ### `container rm`
 
@@ -313,9 +315,11 @@ The container must be in STOPPED, CREATED, or ERROR status to be removed.
 
 Lists images in local storage.
 
-Usage: `ocre image ls [IMAGE]`
+Usage: `ocre image ls [--porcelain] [IMAGE]`
 
 When called without arguments, lists all images. When called with an image ID, shows information for that specific image.
+
+In a script, use [`--porcelain`](#output-for-programs).
 
 ### `image pull`
 
@@ -366,7 +370,9 @@ ocre run -v my-data:/data image.wasm
 
 Lists the volumes.
 
-Usage: `ocre volume ls`
+Usage: `ocre volume ls [--porcelain]`
+
+In a script, use [`--porcelain`](#output-for-programs).
 
 ### `volume rm`
 
@@ -375,6 +381,28 @@ Removes a volume and all the files in it.
 Usage: `ocre volume rm VOLUME`
 
 This is refused if a container uses the volume, even if the container is not running. Remove the container first.
+
+## Output for programs
+
+What `ps`, `image ls` and `volume ls` print is for people, and it can change in any version. With `--porcelain`, the output is for a script or another program, and it stays the same. The option comes directly after the command:
+
+```sh
+ocre ps --porcelain | while IFS="$(printf '\t')" read -r id status image detached rest; do
+    echo "$id is $status"
+done
+```
+
+There is one line for each entry, and no header. Without any entry, there is no output. The fields have one tab between them:
+
+| Command | Fields |
+|---------|--------|
+| `ocre ps --porcelain [CONTAINER]` | ID, status, image, and 1 if it is detached or 0 if not |
+| `ocre image ls --porcelain [IMAGE]` | Name, size in bytes, SHA-256. The last one is empty if the image is empty |
+| `ocre volume ls --porcelain` | Name |
+
+The status is `CREATED`, `RUNNING`, `PAUSED`, `STOPPED` or `ERROR`.
+
+A new version can add fields at the end of a line, and other words for the status. So ignore the fields that you do not know. The order of the lines has no meaning. If the command fails, its [exit status](#exit-status) is not 0, and the message is in the standard error.
 
 ## Exit status
 

@@ -471,6 +471,24 @@ class General(TestCase):
                 "http://example.com/", server.url("")))
             self.assertIn(expected[command.split()[1]], output, command)
 
+    def test_porcelain(self):
+        # For scripts: the same as the lists for people, without a header, and with a format that does not change
+        self.assertEqual("", self.ok("ocre ps --porcelain"))
+        self.ok("ocre run -d -n c -v data:/data cli.wasm wait")
+        self.ok("ocre create -n other cli.wasm")
+        self.assertEqual(["c\tRUNNING\tcli.wasm\t1", "other\tCREATED\tcli.wasm\t0"],
+                         sorted(self.ok("ocre ps --porcelain").splitlines()))
+        self.assertEqual("other\tCREATED\tcli.wasm\t0\n",
+                         self.ok("ocre ps --porcelain other"))
+        lines = self.ok("ocre image ls --porcelain").splitlines()
+        self.assertEqual(self.images(), {name: (digest, int(size))
+                         for name, size, digest in (line.split("\t") for line in lines)})
+        self.assertEqual(self.volumes(),
+                         sorted(self.ok("ocre volume ls --porcelain").splitlines()))
+        self.assertIn("data", self.volumes())
+        self.fails("ocre ps --porcelain missing",
+                   "Failed to get container 'missing'")
+
     def test_service_commands(self):
         if not target.has_service_commands:
             for command in ("ocre boot", "ocre shutdown"):

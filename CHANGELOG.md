@@ -39,6 +39,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the programs, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/cli/commands.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
 - The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed.
 - `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
+- **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/cli/commands.md#output-for-programs).
 - **A [protocol](docs/DaemonProtocol.md) of plain text for the daemon**, so a client can be written in any language, or in a shell script.
 - [Custom runtime engines](docs/CustomRuntime.md), with a sample.
 - An [SBOM](docs/Sbom.md) for each package and each firmware: the list of everything that is in it, with the licenses.
