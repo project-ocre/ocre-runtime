@@ -45,7 +45,7 @@ struct ocre_vfs_options {
 
 struct ocre_vfs_mount {
 	char *path;
-	const struct ocre_vfs_driver *driver; /* NULL if the path is only reserved */
+	const struct ocre_vfs_driver *driver; /* NULL if it is not mounted yet */
 	void *data;
 	const char *host_path; /* NULL if it is not a directory of the host */
 	bool read_only;	       /* Only for directories of the host */
@@ -502,13 +502,6 @@ static int add_mount(struct ocre_vfs *vfs, const char *path, struct ocre_vfs_mou
 	**mount = (struct ocre_vfs_mount){.path = full};
 
 	return 0;
-}
-
-int ocre_vfs_reserve(struct ocre_vfs *vfs, const char *path)
-{
-	struct ocre_vfs_mount *mount;
-
-	return add_mount(vfs, path, &mount);
 }
 
 const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const char **path, bool *read_only)

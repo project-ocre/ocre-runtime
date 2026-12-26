@@ -2609,50 +2609,15 @@ static bool add_preopen(struct wasi_vfs *wasi, const char *path, bool read_only)
 	return true;
 }
 
-/* PATH::HOST_PATH, from a mount */
-
-static bool add_mapping(struct wasi_vfs *wasi, const char *mapping)
-{
-	size_t len = strcspn(mapping, ":");
-	char *path;
-
-	if (*mapping != '/') {
-		LOG_ERR("Invalid directory '%s'", mapping);
-		return false;
-	}
-
-	while (len > 1 && mapping[1] == '/') {
-		mapping++;
-		len--;
-	}
-
-	if (ocre_vfs_join("/", mapping + 1, len - 1, &path)) {
-		LOG_ERR("Invalid directory '%s'", mapping);
-		return false;
-	}
-
-	bool ok = false;
-
-	if (ocre_vfs_reserve(wasi->vfs, path)) {
-		LOG_ERR("Something else is mounted on '%s'", path);
-	} else {
-		ok = add_preopen(wasi, path, false);
-	}
-
-	free(path);
-
-	return ok;
-}
-
 /* Adds a directory of a device to the ones of WAMR */
 
 static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *host_path, bool read_only,
 			  char ***dir_map_list, size_t *dir_map_list_len)
 {
-	/* WAMR would cut them */
+	/* WAMR would not find the end */
 
-	if (strchr(path, ':') || strchr(host_path, ':')) {
-		LOG_ERR("The path of a directory cannot have ':': '%s', '%s'", path, host_path);
+	if (strchr(path, ':')) {
+		LOG_ERR("The path of a directory cannot have ':': '%s'", path);
 		return false;
 	}
 
@@ -2699,16 +2664,10 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 		goto error;
 	}
 
-	/* The order has to be the same as in WAMR */
-
-	for (size_t i = 0; i < *dir_map_list_len; i++) {
-		if (!add_mapping(wasi, (*dir_map_list)[i])) {
-			goto error;
-		}
-	}
-
 	const char *path, *host_path;
 	bool read_only;
+
+	/* The order has to be the same as in WAMR */
 
 	for (unsigned int i = 0; (host_path = ocre_vfs_directory(wasi->vfs, i, &path, &read_only)); i++) {
 		if (!add_directory(wasi, path, host_path, read_only, dir_map_list, dir_map_list_len)) {

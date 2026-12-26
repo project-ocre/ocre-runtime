@@ -88,7 +88,7 @@ tr '\0' '\n' < config
 | `arg`         | Argument                                                    | Yes             |
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
 | `capability`  | Runtime engine capability                                   | Yes             |
-| `mount`       | Mount, as `SOURCE:DESTINATION`                              | Yes             |
+| `mount`       | Mount, as `SOURCE:DESTINATION[:ro]`                         | Yes             |
 | `device`      | [Virtual file](vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...` | Yes   |
 
 All of them are optional, except `image`. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.

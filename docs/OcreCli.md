@@ -78,8 +78,10 @@ Options:
   -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
-  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
-  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
+  -v VOLUME:MOUNTPOINT[:ro]
+                           Adds a volume to be mounted into the container
+  -v /ABSPATH:MOUNTPOINT[:ro]
+                           Adds a directory or a file to be mounted into the container
   -D PATH=DRIVER[,OPTION[=VALUE]]...
                            Adds a virtual file, served by a driver, to the container
   -k CAPABILITY            Adds a capability to the container
@@ -90,7 +92,7 @@ Options:
                            Needs '-d', and cannot be used with '--rm'
 ```
 
-Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
+Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Files](WritingContainers.md#files) has the rules for '-v'. With `:ro`, the container can only read what is mounted. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
 
@@ -150,8 +152,10 @@ Options:
   -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
-  -v VOLUME:MOUNTPOINT     Adds a volume to be mounted into the container
-  -v /ABSPATH:MOUNTPOINT   Adds a directory to be mounted into the container
+  -v VOLUME:MOUNTPOINT[:ro]
+                           Adds a volume to be mounted into the container
+  -v /ABSPATH:MOUNTPOINT[:ro]
+                           Adds a directory or a file to be mounted into the container
   -D PATH=DRIVER[,OPTION[=VALUE]]...
                            Adds a virtual file, served by a driver, to the container
   -k CAPABILITY            Adds a capability to the container
@@ -162,7 +166,7 @@ Options:
                            Needs '-d', and cannot be used with '--rm'
 ```
 
-Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
+Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Files](WritingContainers.md#files) has the rules for '-v'. With `:ro`, the container can only read what is mounted. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
 
 With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
 

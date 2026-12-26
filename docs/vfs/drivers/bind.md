@@ -5,17 +5,19 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Driver bind
 
-A file, a directory or a device of the host, in a path of the container. Use it for what a [mount](../../WritingContainers.md#files) (`-v`) cannot do:
+A file, a directory or a device of the host, in a path of the container.
+
+The option [`-v`](../../WritingContainers.md#files) and the capability `filesystem` are short forms of it, and usually easier to write:
 
 | | `-v` | `bind` |
 |---|---|---|
-| A directory | Yes | Yes |
-| A single file, or a device of Linux | No | Yes |
-| Read-only | No | Yes |
+| A directory, a file, or a device of Linux | `-v /srv/data:/data` | `-D /data=bind,src=/srv/data` |
+| Read-only | `-v /srv/data:/data:ro` | `-D /data=bind,src=/srv/data,ro` |
 | On `/` | No | Yes, a directory |
-| A [volume](../../OcreCli.md#volume-management) | Yes | No |
+| A path of the host with `:` | No | Yes |
+| A [volume](../../OcreCli.md#volume-management) | `-v my-data:/data` | No |
 
-It works on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. The container does not need the capability `filesystem`.
+It works on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. Only a container [without other virtual files](#only-directories) can have directories without this. The container does not need the capability `filesystem`.
 
 ## Options
 
@@ -53,9 +55,17 @@ Two containers can use the same file. There are no locks: they have to agree abo
 
 The runtime engine serves it, in the same way as for `-v`. The container can do everything that is possible with [its files](../../WritingContainers.md#files), and it cannot leave the directory. With `ro`, everything that would change something fails with `EROFS`.
 
-- The path in the host, and the one in the container, cannot have `:`.
+- The path in the container cannot have `:`.
 - It can be mounted on `/`, but not together with the capability `filesystem`, which does the same.
-- If it does not exist anymore when the container starts, the container ends with the exit code 127.
+- If it does not exist anymore when the container starts, the container ends with the exit code 127. With the [programs of Linux](#linux), it does not start, except if there are [only directories](#only-directories).
+
+### Only directories
+
+If everything that a container has are directories without `ro`, from `bind`, `-v` or `filesystem`, then the runtime engine serves them alone. This is a little faster, and on Zephyr and NuttX it does not need `CONFIG_OCRE_VFS`. There are some differences:
+
+- The directories that lead to a mounted one do not exist for the container. For example, with only `/srv/data`, it cannot list `/` or `/srv`. It also does not see `data` in the list of a directory that is mounted on `/srv`, but it can open `/srv/data`.
+- On Linux and NuttX, a [symbolic link](#symbolic-links) in `src` is followed again each time that the container starts.
+- If the source does not exist when the container starts, it always ends with the exit code 127. So a [restart policy](../../OcreCli.md#container-create) tries it again, for example until a USB stick is there.
 
 ## Devices of Linux
 
@@ -232,7 +242,7 @@ The device answered: 1.2
 
 ## Linux
 
-The [daemon](../../programs/daemon.md) and [daemonless](../../programs/daemonless.md) programs look for `src` again each time that the container starts. If it does not exist, the container does not start.
+The [daemon](../../programs/daemon.md) and [daemonless](../../programs/daemonless.md) programs look for `src` again each time that the container starts. If it does not exist, the container does not start, or [ends immediately](#only-directories).
 
 ### Symbolic links
 

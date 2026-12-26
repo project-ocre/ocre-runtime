@@ -44,8 +44,9 @@ int ocre_is_valid_name(const char *id);
  * @brief Check if a mount is valid
  * @memberof ocre_context
  *
- * A valid mount is "<source>:<destination>". The source is an absolute path or the name of a volume, which follows the
- * same rules as the names of the containers. The destination is an absolute path, but not "/".
+ * A valid mount is "<source>:<destination>" or "<source>:<destination>:ro". The source is an absolute path or the name
+ * of a volume, which follows the same rules as the names of the containers. The destination is an absolute path without
+ * ':', but not "/".
  *
  * @param mount The mount to check. Must not be NULL.
  *

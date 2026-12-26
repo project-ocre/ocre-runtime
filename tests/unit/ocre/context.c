@@ -124,10 +124,8 @@ static void test_create_defaults(void)
 	const struct fake_container *f = fake_last();
 	TEST_ASSERT_EQUAL_STRING("my-id", f->id);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("images/image.wasm"), f->image_path);
-	TEST_ASSERT_FALSE(f->has_workdir);
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
-	TEST_ASSERT_EQUAL_STRING("", f->mounts);
 	TEST_ASSERT_EQUAL_STRING("", f->devices);
 	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
 	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, f->fds[1]);
@@ -146,7 +144,8 @@ static void test_create_with_everything(void)
 	const char *argv[] = {arg, "", "--arg3", NULL};
 	const char *envp[] = {env, "EMPTY=", NULL};
 	const char *capabilities[] = {"networking", "filesystem", "my:capability", NULL};
-	const char *mounts[] = {"/dev:/dev", "/tmp:/a/b", NULL};
+	char expected[512];
+	const char *mounts[] = {"/dev:/dev", "/tmp:/a/b:ro", NULL};
 	const char *devices[] = {"/dev/null=null", "/a=x,y=z", NULL};
 	const struct ocre_container_args args = {
 		.argv = argv,
@@ -171,13 +170,13 @@ static void test_create_with_everything(void)
 	const struct fake_container *f = fake_last();
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", f->runtime->runtime_name);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("images/a_b-c.0"), f->image_path);
-	TEST_ASSERT_TRUE(f->has_workdir);
-	TEST_ASSERT_EQUAL_STRING(tmp_path("containers/id/rootfs"), f->workdir);
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem my:capability", f->capabilities);
-	TEST_ASSERT_EQUAL_STRING("/dev:/dev /tmp:/a/b", f->mounts);
-	TEST_ASSERT_EQUAL_STRING("/dev/null=null /a=x,y=z", f->devices);
+	snprintf(expected, sizeof(expected),
+		 "/=bind,src=%s /dev=bind,src=/dev /a/b=bind,src=/tmp,ro /dev/null=null /a=x,y=z",
+		 tmp_path("containers/id/rootfs"));
+	TEST_ASSERT_EQUAL_STRING(expected, f->devices);
 	TEST_ASSERT_EQUAL_STRING("arg 1", f->argv[0]);
 	TEST_ASSERT_EQUAL_STRING("", f->argv[1]);
 	TEST_ASSERT_EQUAL_STRING("--arg3", f->argv[2]);
@@ -268,8 +267,10 @@ static void test_create_rejects_unreadable_mounts(void)
 static void test_create_rejects_invalid_mounts(void)
 {
 	static const char *const mounts[] = {
-		"",	"/",	   "/tmp",  "./tmp:/tmp", ":/tmp", "/tmp:", "/tmp:tmp", "/tmp:/",    "vol",
-		"vol:", "vol:tmp", "vol:/", "Vol:/v",	  ".v:/v", "..:/v", "a/b:/v",	"a/../b:/v", "v ol:/v",
+		"",	     "/",	 "/tmp",       "./tmp:/tmp",  ":/tmp",	       "/tmp:",
+		"/tmp:tmp",  "/tmp:/",	 "vol",	       "vol:",	      "vol:tmp",       "vol:/",
+		"Vol:/v",    ".v:/v",	 "..:/v",      "a/b:/v",      "a/../b:/v",     "v ol:/v",
+		"/tmp:/:ro", "/tmp:/v:", "/tmp:/v:rw", "/tmp:/v:ro:", "/tmp:/v:ro:ro", "/tmp::ro",
 	};
 
 	for (size_t i = 0; i < sizeof(mounts) / sizeof(mounts[0]); i++) {
@@ -301,10 +302,157 @@ static void test_create_rejects_invalid_devices(void)
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
 }
 
+/* What the runtime engine gets for each mount and device */
+static void test_paths_of_devices(void)
+{
+	static const struct {
+		const char *mounts[3];
+		const char *devices[3];
+		const char *expected;
+	} cases[] = {
+		{{"/tmp:/a/"}, {NULL}, "/a=bind,src=/tmp"},
+		{{"/tmp://a/.//b/../c/."}, {NULL}, "/a/c=bind,src=/tmp"},
+		{{"/tmp:/.a/..b/...:ro"}, {NULL}, "/.a/..b/...=bind,src=/tmp,ro"},
+		{{NULL}, {"//a/./b=null,x=/./", "/a/../=bind,src=/tmp"}, "/a/b=null,x=/./ /=bind,src=/tmp"},
+
+		/* The special characters are still the same after this */
+
+		{{NULL}, {"/a\\=b\\/c=x,y=\\,", "/a=b=c"}, "/a\\=b/c=x,y=\\, /a=b=c"},
+
+		/* These are different paths */
+
+		{{"/tmp:/a", "/tmp:/a/b"},
+		 {"/a\\=bind=null", "/ab=null"},
+		 "/a=bind,src=/tmp /a/b=bind,src=/tmp /a\\=bind=null /ab=null"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct ocre_container_args args = {
+			.mounts = (const char **)cases[i].mounts,
+			.devices = (const char **)cases[i].devices,
+		};
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(create_with_args(NULL, &args), cases[i].expected);
+		TEST_ASSERT_EQUAL_STRING(cases[i].expected, fake_last()->devices);
+	}
+
+	char mount[300], expected[300];
+	const struct ocre_container_args args = {.mounts = (const char *[]){mount, NULL}};
+
+	tmp_mkdir("=,\\");
+	snprintf(mount, sizeof(mount), "%s:/a=b,c\\", tmp_path("=,\\"));
+	snprintf(expected, sizeof(expected), "/a\\=b\\,c\\\\=bind,src=%s", tmp_path("\\=\\,\\\\"));
+	TEST_ASSERT_NOT_NULL(create_with_args(NULL, &args));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
+}
+
+/* It is only checked for a new container. The runtime engine finds out the rest. */
+static void test_source_of_devices(void)
+{
+	static const struct {
+		const char *mounts[2];
+		const char *devices[2];
+		bool valid;
+	} cases[] = {
+		{{"/missing:/a"}, {NULL}, false},
+		{{"/missing:/a:ro"}, {NULL}, false},
+		{{NULL}, {"/a=bind,src=/missing"}, false},
+		{{NULL}, {"/a=bind,src=/tmp/a\\,b,ro"}, false},
+		{{"/dev/null:/a:ro"}, {NULL}, true},
+		{{NULL}, {"/a=bind,src=/tmp,ro"}, true},
+		{{NULL}, {"/a=bind,ro,src=/missing"}, true},
+		{{NULL}, {"/a=bind"}, true},
+		{{NULL}, {"/a=other,src=/missing"}, true},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct ocre_container_config config = {
+			.image = "image.wasm",
+			.mounts = (char **)cases[i].mounts,
+			.devices = (char **)cases[i].devices,
+		};
+		const struct ocre_container_args args = {
+			.mounts = (const char **)cases[i].mounts,
+			.devices = (const char **)cases[i].devices,
+		};
+
+		TEST_ASSERT_EQUAL(cases[i].valid, create_with_args(NULL, &args) != NULL);
+
+		/* A saved one could need a memory card that is not there yet */
+
+		char id[] = {'a' + i, '\0'};
+		char directory[32];
+
+		snprintf(directory, sizeof(directory), "containers/%s", id);
+		tmp_mkdir(directory);
+		TEST_ASSERT_EQUAL(cases[i].valid,
+				  ocre_context_load_container(context, id, &config, false, -1, -1, -1) != NULL);
+
+		if (!cases[i].valid) {
+			TEST_ASSERT_NOT_NULL(ocre_context_load_container(context, id, &config, true, -1, -1, -1));
+		}
+	}
+}
+
+static void test_create_rejects_repeated_paths(void)
+{
+	static const struct {
+		const char *mounts[3];
+		const char *devices[3];
+	} cases[] = {
+		{{"/tmp:/a", "/dev:/a"}, {NULL}},
+		{{"/tmp:/a", "/dev:/a/"}, {NULL}},
+		{{"/tmp:/b", "/dev:/a/../b:ro"}, {NULL}},
+		{{"/tmp:/a"}, {"//a=null"}},
+		{{NULL}, {"/a=null", "/a=bind,src=/tmp"}},
+		{{NULL}, {"/a\\=b=null", "/a\\=b=null"}},
+		{{NULL}, {"/=bind,src=/tmp"}},
+		{{"/tmp:/a/.."}, {NULL}},
+		{{"/tmp:/../a"}, {NULL}},
+		{{NULL}, {"/a/../..=null"}},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct ocre_container_args args = {
+			.capabilities = (const char *[]){"filesystem", NULL},
+			.mounts = (const char **)cases[i].mounts,
+			.devices = (const char **)cases[i].devices,
+		};
+
+		TEST_ASSERT_NULL(create_with_args("a", &args));
+	}
+
+	assert_count(0);
+	TEST_ASSERT_EQUAL_INT(0, fake.count);
+	TEST_ASSERT_FALSE(tmp_exists("containers/a"));
+}
+
+/* The runtime engine needs absolute paths, but the working directory can be relative */
+static void test_devices_in_relative_directory(void)
+{
+	char expected[512];
+	const struct ocre_container_args args = {
+		.capabilities = (const char *[]){"filesystem", NULL},
+		.mounts = (const char *[]){"data:/data", NULL},
+	};
+
+	tmp_mkdir("relative");
+	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_path(".")));
+
+	struct ocre_context *other = ocre_create_context("relative");
+	TEST_ASSERT_NOT_NULL(other);
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image", NULL, "a", true, false, &args, -1, -1, -1));
+	snprintf(expected, sizeof(expected), "/=bind,src=%s /data=bind,src=%s",
+		 tmp_path("relative/containers/a/rootfs"), tmp_path("relative/volumes/data"));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+	TEST_ASSERT_EQUAL_INT(0, chdir("/"));
+}
+
 static void test_create_with_volumes(void)
 {
 	char expected[512];
-	const char *mounts[] = {"my-vol_1.x:/a", "/dev:/dev", "other:/b:c", NULL};
+	const char *mounts[] = {"my-vol_1.x:/a", "/dev:/dev", "other:/b:ro", NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
 
 	TEST_ASSERT_FALSE(tmp_exists("volumes"));
@@ -312,9 +460,9 @@ static void test_create_with_volumes(void)
 	struct ocre_container *container = create_with_args("a", &args);
 	TEST_ASSERT_NOT_NULL(container);
 
-	snprintf(expected, sizeof(expected), "%s:/a /dev:/dev %s:/b:c", tmp_path("volumes/my-vol_1.x"),
-		 tmp_path("volumes/other"));
-	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->mounts);
+	snprintf(expected, sizeof(expected), "/a=bind,src=%s /dev=bind,src=/dev /b=bind,src=%s,ro",
+		 tmp_path("volumes/my-vol_1.x"), tmp_path("volumes/other"));
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 	TEST_ASSERT_TRUE(tmp_exists("volumes/my-vol_1.x"));
 	TEST_ASSERT_TRUE(tmp_exists("volumes/other"));
 
@@ -323,7 +471,7 @@ static void test_create_with_volumes(void)
 	tmp_write("volumes/other/file", "abc", 3);
 
 	TEST_ASSERT_NOT_NULL(create_with_args("b", &args));
-	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->mounts);
+	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_TRUE(tmp_exists("volumes/other/file"));
 }
@@ -880,7 +1028,7 @@ static struct ocre_container *load(struct ocre_context *other, const char *id, c
 		.capabilities = (char *[]){"filesystem", NULL},
 	};
 
-	return ocre_context_load_container(other, id, &config, -1, -1, -1);
+	return ocre_context_load_container(other, id, &config, true, -1, -1, -1);
 }
 
 static void test_load_and_close(void)
@@ -912,6 +1060,27 @@ static void test_load_and_close(void)
 	}
 }
 
+/* Older versions allowed two mounts with the same path, and the container only saw the last one */
+static void test_load_repeated_mounts(void)
+{
+	tmp_mkdir("containers/a");
+
+	struct ocre_container_config config = {
+		.image = "image.wasm",
+		.mounts = (char *[]){"/tmp:/a", "/dev:/b", "/usr:/a/", NULL},
+	};
+
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, false, -1, -1, -1));
+	TEST_ASSERT_NOT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1));
+	TEST_ASSERT_EQUAL_STRING("/a=bind,src=/usr /b=bind,src=/dev", fake_last()->devices);
+
+	/* This was never allowed */
+
+	tmp_mkdir("containers/b");
+	config.devices = (char *[]){"/a=null", NULL};
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "b", &config, true, -1, -1, -1));
+}
+
 static void test_load_failure_keeps_files(void)
 {
 	tmp_mkdir("containers/a");
@@ -922,7 +1091,7 @@ static void test_load_failure_keeps_files(void)
 	TEST_ASSERT_NULL(load(context, "a", "../image.wasm"));
 
 	const struct ocre_container_config config = {.image = "image.wasm", .runtime = "unknown"};
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1));
 
 	assert_count(0);
 	TEST_ASSERT_TRUE(tmp_exists("containers/a/file"));
@@ -937,7 +1106,7 @@ static void test_remove_loaded_container(void)
 	/* Also without the capability, which is when a container that is created does not have a directory */
 
 	const struct ocre_container_config config = {.image = "image.wasm"};
-	struct ocre_container *container = ocre_context_load_container(context, "a", &config, -1, -1, -1);
+	struct ocre_container *container = ocre_context_load_container(context, "a", &config, true, -1, -1, -1);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	assert_count(0);
@@ -1017,6 +1186,10 @@ int main(void)
 	RUN_TEST(test_create_rejects_invalid_mounts);
 	RUN_TEST(test_create_rejects_unreadable_mounts);
 	RUN_TEST(test_create_rejects_invalid_devices);
+	RUN_TEST(test_paths_of_devices);
+	RUN_TEST(test_source_of_devices);
+	RUN_TEST(test_create_rejects_repeated_paths);
+	RUN_TEST(test_devices_in_relative_directory);
 	RUN_TEST(test_create_with_volumes);
 	RUN_TEST(test_remove_volume);
 	RUN_TEST(test_remove_image);
@@ -1044,6 +1217,7 @@ int main(void)
 	RUN_TEST(test_concurrent_create_same_id);
 	RUN_TEST(test_concurrent_life_cycles);
 	RUN_TEST(test_load_and_close);
+	RUN_TEST(test_load_repeated_mounts);
 	RUN_TEST(test_load_failure_keeps_files);
 	RUN_TEST(test_remove_loaded_container);
 	RUN_TEST(test_shared_heap);

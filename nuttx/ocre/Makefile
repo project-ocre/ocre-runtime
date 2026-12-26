@@ -62,7 +62,7 @@ CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
 CSRCS += $(SRC)/platform/posix/access.c $(SRC)/platform/posix/file_alloc_read.c
 CSRCS += $(SRC)/platform/posix/lock.c $(SRC)/platform/posix/log.c
 CSRCS += $(SRC)/platform/posix/lstat.c $(SRC)/platform/posix/memory.c
-CSRCS += $(SRC)/platform/posix/random.c
+CSRCS += $(SRC)/platform/posix/path.c $(SRC)/platform/posix/random.c
 CSRCS += $(SRC)/platform/nuttx/stream.c
 
 # This one includes the file of WAMR that it replaces

@@ -223,6 +223,15 @@ static const struct ocre_vfs_driver fake_driver = {
 
 static const struct ocre_vfs_driver empty_driver = {.name = "empty"};
 
+/* Always a directory of the host */
+
+static const char *host_directory(void *mnt, bool *read_only)
+{
+	return "/host/dir";
+}
+
+static const struct ocre_vfs_driver host_driver = {.name = "host", .directory = host_directory};
+
 /* A file that can only be read, and that has its own information */
 
 static int plain_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st)
@@ -547,14 +556,10 @@ static void test_find(void)
 	/* In both orders */
 
 	for (int i = 0; i < 2; i++) {
-		vfs = ocre_vfs_create(i ? LIST("/a/b=fake", "/a/b/c/d=fake", "//e/./f/=fake")
-					: LIST("/e/f=fake", "/a/b/c/d=fake", "/a/b=fake"),
+		vfs = ocre_vfs_create(i ? LIST("/a/b=fake", "/a/b/c/d=fake", "/a/b/host=host", "//e/./f/=fake")
+					: LIST("/e/f=fake", "/a/b/host=host", "/a/b/c/d=fake", "/a/b=fake"),
 				      NULL, NULL);
 		TEST_ASSERT_NOT_NULL(vfs);
-		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/b/host"));
-		TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_reserve(vfs, "/a/b"));
-		TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_reserve(vfs, "relative"));
-		TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_reserve(vfs, "/../x"));
 
 		assert_place(OCRE_VFS_ABOVE, "/", NULL);
 		assert_place(OCRE_VFS_ABOVE, "/a", NULL);
@@ -578,9 +583,9 @@ static void test_children(void)
 {
 	char name[6];
 
-	vfs = ocre_vfs_create(LIST("/a/b=fake", "/a/c/d=fake", "/a/c/e=fake", "/longer=fake"), NULL, NULL);
+	vfs = ocre_vfs_create(LIST("/a/b=fake", "/a/c/d=fake", "/a/c/e=fake", "/longer=fake", "/a/host=host"), NULL,
+			      NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_reserve(vfs, "/a/host"));
 
 	/* The ones that lead to more than one mount are only there once */
 
@@ -1176,6 +1181,7 @@ int main(void)
 	UNITY_BEGIN();
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&fake_driver));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&empty_driver));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&host_driver));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&plain_driver));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&server_driver));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&number_driver));

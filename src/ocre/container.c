@@ -6,10 +6,12 @@
  */
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdbool.h>
@@ -23,6 +25,7 @@
 #include <ocre/platform/access.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/path.h>
 #include <ocre/platform/stream.h>
 #include <ocre/runtime/vtable.h>
 
@@ -658,6 +661,7 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 static int check_mount(const char *mount)
 {
 	char user[64];
+	struct stat st;
 
 	const char *error = ocre_check_mount(mount);
 	if (error) {
@@ -683,7 +687,8 @@ static int check_mount(const char *mount)
 	 * checked each time that a process loads the container to start it.
 	 */
 
-	const bool allowed = ocre_platform_may_read_directory(source, user, sizeof(user));
+	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
+			     ocre_platform_may_read_directory(source, user, sizeof(user));
 	if (!allowed) {
 		LOG_ERR("The user '%s' cannot read '%s'", user, source);
 	}
@@ -693,15 +698,261 @@ static int check_mount(const char *mount)
 	return allowed ? 0 : -1;
 }
 
-struct ocre_container *ocre_container_create(const char *img_path, const char *workdir, const char *context_workdir,
+/* Copy a path or a value to a device. Returns the end. */
+static char *put_escaped(char *out, const char *text, size_t len)
+{
+	for (; len; len--) {
+		if (strchr("\\=,", *text)) {
+			*out++ = '\\';
+		}
+
+		*out++ = *text++;
+	}
+
+	*out = '\0';
+
+	return out;
+}
+
+/* Copy a path or a value of a device, up to the delimiter or the end. Returns what follows it. */
+static const char *get_unescaped(char *out, const char *text, char delimiter)
+{
+	while (*text && *text != delimiter) {
+		text += text[0] == '\\' && text[1] ? 1 : 0;
+		*out++ = *text++;
+	}
+
+	*out = '\0';
+
+	return text;
+}
+
+/* Remove ".", ".." and repeated '/' from an absolute path. Fails if it goes above the root. */
+static int normalize(char *path)
+{
+	char *out = path;
+
+	/* What is written is always shorter than what was read */
+
+	for (const char *in = path + strspn(path, "/"); *in; in += strspn(in, "/")) {
+		const size_t len = strcspn(in, "/");
+
+		if (len == 2 && !strncmp(in, "..", 2)) {
+			if (out == path) {
+				return -1;
+			}
+
+			while (*--out != '/') {
+			}
+		} else if (len != 1 || *in != '.') {
+			*out++ = '/';
+			memmove(out, in, len);
+			out += len;
+		}
+
+		in += len;
+	}
+
+	if (out == path) {
+		*out++ = '/';
+	}
+
+	*out = '\0';
+
+	return 0;
+}
+
+/* Get a device with its path in the shortest form. Then the length is the one of the path with the '=', so that it can
+ * be compared with others.
+ */
+static char *normalize_device(const char *device, size_t *path_len)
+{
+	char *normalized = NULL;
+	char *path = malloc(strlen(device) + 1);
+
+	if (!path) {
+		return NULL;
+	}
+
+	const char *driver = get_unescaped(path, device, '=');
+
+	if (normalize(path)) {
+		LOG_ERR("The path of '%s' is outside of the root directory", device);
+		goto finish;
+	}
+
+	normalized = malloc(2 * strlen(path) + strlen(driver) + 1);
+	if (normalized) {
+		char *end = put_escaped(normalized, path, strlen(path));
+
+		strcpy(end, driver);
+		*path_len = end - normalized + 1;
+	}
+
+finish:
+	free(path);
+
+	return normalized;
+}
+
+/* Check the source of a directory or file of the host. The runtime engine only needs it when the container starts, but
+ * the user has to know about a mistake now.
+ */
+static bool has_source(const char *driver)
+{
+	static const char prefix[] = "bind,src=";
+	struct stat st;
+
+	if (strncmp(driver, prefix, strlen(prefix))) {
+		return true;
+	}
+
+	char *source = malloc(strlen(driver) + 1);
+	if (!source) {
+		return false;
+	}
+
+	get_unescaped(source, driver + strlen(prefix), ',');
+
+	/* On Zephyr, stat() does not work for "/" */
+
+	const bool exists = !strcmp(source, "/") || !stat(source, &st);
+	if (!exists) {
+		LOG_ERR("Cannot use '%s': %d", source, -errno);
+	}
+
+	free(source);
+
+	return exists;
+}
+
+/* Add a device to a list that has enough room. Each path can only be used once. */
+static int add_device(char **devices, const char *device, bool saved, bool replace)
+{
+	size_t len;
+	char *normalized = normalize_device(device, &len);
+
+	if (!normalized) {
+		return -1;
+	}
+
+	/* The source of a saved container could be there later, for example a memory card */
+
+	if (!saved && !has_source(normalized + len)) {
+		free(normalized);
+		return -1;
+	}
+
+	for (; *devices; devices++) {
+		if (strncmp(*devices, normalized, len)) {
+			continue;
+		}
+
+		if (!replace) {
+			LOG_ERR("Something else is mounted on '%.*s'", (int)len - 1, normalized);
+			free(normalized);
+			return -1;
+		}
+
+		free(*devices);
+		break;
+	}
+
+	*devices = normalized;
+
+	return 0;
+}
+
+/* Add a directory or a file of the host, with the driver "bind" */
+static int add_bind(char **devices, const char *path, size_t path_len, const char *source, size_t source_len,
+		    bool read_only, bool saved)
+{
+	int rc = -1;
+	char *absolute = NULL;
+	char *device = NULL;
+	char *copy = strndup(source, source_len);
+
+	if (copy) {
+		/* It is relative if it is in the working directory, and this one is relative */
+
+		absolute = ocre_platform_absolute_path(copy);
+	}
+
+	if (absolute) {
+		device = malloc(2 * (path_len + strlen(absolute)) + sizeof("=bind,src=,ro"));
+	}
+
+	if (device) {
+		char *end = put_escaped(device, path, path_len);
+
+		end += sprintf(end, "=bind,src=");
+		strcpy(put_escaped(end, absolute, strlen(absolute)), read_only ? ",ro" : "");
+
+		/* Older versions allowed two mounts with the same path, and the container only saw the last one */
+
+		rc = add_device(devices, device, saved, saved);
+	} else {
+		LOG_ERR("Failed to prepare the mount of '%.*s': errno=%d", (int)source_len, source, errno);
+	}
+
+	free(device);
+	free(absolute);
+	free(copy);
+
+	return rc;
+}
+
+/* Make the list of everything that the container can access: its root directory, which can be NULL, the mounts, and its
+ * devices. For the runtime engine, all of them are devices.
+ */
+static char **make_devices(const char *rootfs, const char **mounts, const char **devices, bool saved)
+{
+	/* The sizes count the NULL at the end too, but they are 0 if there is no array */
+
+	const size_t size = ocre_util_string_array_size(mounts) + ocre_util_string_array_size(devices) + 2;
+
+	char **all = calloc(size, sizeof(char *));
+	if (!all) {
+		LOG_ERR("Failed to allocate memory for the devices");
+		return NULL;
+	}
+
+	if (rootfs && add_bind(all, "/", 1, rootfs, strlen(rootfs), false, saved)) {
+		goto error;
+	}
+
+	for (; mounts && *mounts; mounts++) {
+		const char *path = strchr(*mounts, ':') + 1;
+		const size_t len = strcspn(path, ":");
+
+		if (add_bind(all, path, len, *mounts, path - *mounts - 1, path[len], saved)) {
+			goto error;
+		}
+	}
+
+	for (; devices && *devices; devices++) {
+		if (add_device(all, *devices, saved, false)) {
+			goto error;
+		}
+	}
+
+	return all;
+
+error:
+	ocre_util_string_array_free(all);
+
+	return NULL;
+}
+
+struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
 					     const char *volumes_dir, void *shared_heap, size_t shared_heap_size,
 					     const char *runtime, const char *container_id, bool detached,
 					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
-					     int stderr_fd, bool usable)
+					     int stderr_fd, bool saved, bool usable)
 {
 	int rc;
 	const char **capabilities = NULL;
-	const char **devices = NULL;
+	char **devices = NULL;
 	char **mounts = NULL;
 
 	if (!usable) {
@@ -780,7 +1031,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 
 	if (arguments) {
 		capabilities = arguments->capabilities;
-		devices = arguments->devices;
 
 		container->argv = ocre_util_string_array_deep_dup(arguments->argv);
 		container->envp = ocre_util_string_array_deep_dup(arguments->envp);
@@ -847,12 +1097,19 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 		}
 	}
 
+	devices = make_devices(rootfs, (const char **)mounts, arguments ? arguments->devices : NULL, saved);
+	ocre_util_string_array_free(mounts);
+
+	if (!devices) {
+		goto error_cond;
+	}
+
 	container->runtime_context = container->runtime->create(
-		container_id, img_path, workdir, context_workdir, capabilities, (const char **)container->argv,
-		(const char **)container->envp, (const char **)mounts, devices, shared_heap, shared_heap_size, stdin_fd,
+		container_id, img_path, context_workdir, capabilities, (const char **)container->argv,
+		(const char **)container->envp, (const char **)devices, shared_heap, shared_heap_size, stdin_fd,
 		stdout_fd, stderr_fd);
 
-	ocre_util_string_array_free(mounts);
+	ocre_util_string_array_free(devices);
 
 	if (!container->runtime_context) {
 		LOG_ERR("Failed to create container");

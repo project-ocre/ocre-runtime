@@ -92,27 +92,30 @@ struct ocre_container_args {
 
 	/** @brief Virtual mounts for the container.
 	 *
-	 * It is used to expose files. The format is in the form of "source:destination".
-	 *
-	 * This is a NULL-terminated array of pointers to standard (zero-terminated) character C strings and is in the
-	 * form "<source>:<destination>"
+	 * It is used to expose files and directories. This is a NULL-terminated array of pointers to standard
+	 * (zero-terminated) character C strings and is in the form "<source>:<destination>[:ro]". With ":ro", the
+	 * container cannot change them.
 	 *
 	 * The current implementation supports the following:
-	 * - "/absolute/path/to/dir/on/host:/absolute/path/in/container" to mount a directory from the host into the
-	 * container.
+	 * - "/absolute/path/on/host:/absolute/path/in/container" to mount a directory or a file from the host into the
+	 * container, or a character device of Linux. It must exist.
 	 * - "name:/absolute/path/in/container" to mount a volume. This is a directory managed by Ocre, in the "volumes"
 	 * subdirectory of the working directory. It is created if it does not exist, and it is not removed with the
 	 * container. The names follow the same rules as the names of the containers.
 	 *
-	 * Note: relative paths and file-mounts are not yet supported.
+	 * They are short forms of the driver "bind" in the devices: "/data=bind,src=/source,ro". Each path in the
+	 * container can only be used once, in all the mounts and devices.
 	 *
-	 * The Ocre Process should have the necessary permissions to access the source directory.
+	 * On Zephyr and NuttX, files and ":ro" need CONFIG_OCRE_VFS_BIND. Without it, the container is not created.
+	 *
+	 * The Ocre Process should have the necessary permissions to access the source.
 	 *
 	 * Example:
 	 * @code
 	 * const char *mounts[] = {
 	 *     "/dev:/dev",
 	 *     "my-data:/data",
+	 *     "/etc/app.conf:/etc/app.conf:ro",
 	 *     NULL
 	 * };
 	 * @endcode
@@ -128,7 +131,8 @@ struct ocre_container_args {
 	 * form "PATH=DRIVER[,OPTION[=VALUE]]...". To use one of the characters '=', ',' or '\' in a path, name or
 	 * value, write a '\' before it.
 	 *
-	 * On Zephyr and NuttX, this needs CONFIG_OCRE_VFS. Without it, the container is not created.
+	 * On Zephyr and NuttX, this needs CONFIG_OCRE_VFS. Without it, the container is not created. Only directories
+	 * with the driver "bind", and without its option "ro", always work.
 	 *
 	 * Example:
 	 * @code

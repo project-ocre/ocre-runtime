@@ -57,7 +57,7 @@ const char *ocre_check_mount(const char *mount)
 {
 	const char *colon = strchr(mount, ':');
 	if (!colon) {
-		return "must be <source>:<destination>";
+		return "must be <source>:<destination>[:ro]";
 	}
 
 	if (mount[0] != '/' && !is_valid_name(mount, colon - mount)) {
@@ -70,8 +70,13 @@ const char *ocre_check_mount(const char *mount)
 
 	/* We do not like anything to be mounted at '/'. We handle it with the 'filesystem' capability. */
 
-	if (colon[2] == '\0') {
+	if (colon[2] == '\0' || colon[2] == ':') {
 		return "destination must not be '/'";
+	}
+
+	const char *option = strchr(colon + 1, ':');
+	if (option && strcmp(option, ":ro")) {
+		return "the only option is 'ro'";
 	}
 
 	return NULL;

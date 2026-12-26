@@ -45,6 +45,7 @@
 /* Where a new container in the list comes from */
 enum origin {
 	CREATED,
+	PREPARED, /* It is new too, but it already has a directory */
 	LOADED,
 	UNUSABLE, /* It was saved, but it does not work here. The user can only remove it. */
 };
@@ -546,7 +547,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	container = ocre_container_create(image_path, container_rootfs, context->working_directory, volumes_dir,
 					  shared_heap, shared_heap ? context->shared_heap_size : 0, runtime,
 					  computed_container_id, detached, arguments, stdin_fd, stdout_fd, stderr_fd,
-					  origin != UNUSABLE);
+					  origin == LOADED, origin != UNUSABLE);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;
@@ -701,7 +702,7 @@ static void load_containers(struct ocre_context *context)
 }
 
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
-						   const struct ocre_container_config *config, int stdin_fd,
+						   const struct ocre_container_config *config, bool saved, int stdin_fd,
 						   int stdout_fd, int stderr_fd)
 {
 	const struct ocre_container_args arguments = {
@@ -718,7 +719,7 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 	}
 
 	return add_container(context, config->image, config->runtime, container_id, config->detached, false, &arguments,
-			     stdin_fd, stdout_fd, stderr_fd, LOADED);
+			     stdin_fd, stdout_fd, stderr_fd, saved ? LOADED : PREPARED);
 }
 
 /* Get the containers that have to start, and hold them. Returns 0 on success. With an error, there can still be some of

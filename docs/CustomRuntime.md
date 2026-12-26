@@ -132,13 +132,11 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, and of `C
 |----------|---------|---------------|
 | `container_id` | Name of the container | No |
 | `img_path` | Path of the image. If the working directory is relative, as the default one on Linux, this is relative too | No |
-| `workdir` | Host directory for the files of the container. It exists, and belongs to this container only | Yes, without the `filesystem` capability |
 | `context_workdir` | [Working directory of the context](#the-context). If you do not need it, ignore it | No |
 | `capabilities` | [What the container is allowed to use](#capabilities) | Yes |
 | `argv` | Arguments, without the name of the program | Yes |
 | `envp` | Environment variables, as `NAME=value` | Yes |
-| `mounts` | [Host directories](#mounts) for the container | Yes |
-| `devices` | [Virtual files](#virtual-files) for the container | Yes |
+| `devices` | [Files and directories](#files-and-directories) for the container | Yes |
 | `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
 | `stdin_fd`, `stdout_fd`, `stderr_fd` | File descriptors for the input and output | Never negative |
 
@@ -148,7 +146,7 @@ The lists end with `NULL`. A list can also be there, but be empty.
 
 | Valid until | Arguments |
 |-------------|-----------|
-| `create()` returns | `container_id`, `img_path`, `workdir`, `context_workdir`, `capabilities`, `mounts`, `devices` |
+| `create()` returns | `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
 
 The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.
@@ -157,24 +155,31 @@ The file descriptors belong to the application. Ocre neither duplicates nor clos
 
 Capabilities are strings, and Ocre gives all of them to the runtime engine. It only does something by itself for two:
 
-- `filesystem`: it creates the directory for `workdir`.
+- `filesystem`: it creates a directory for the container, which is then the [device](#files-and-directories) with the path `/`.
 - `ocre:shared_heap`: it allocates the memory for `shared_heap`.
 
 On Zephyr, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime engine must do the rest: give the container access to the directory or to the memory, and to nothing else.
 
 You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime engine does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
 
-### Mounts
+### Files and directories
 
-Each one is `SOURCE:DESTINATION`. Ocre checks that both are absolute paths, and that the destination is not `/`. It does not check if the source exists.
+Everything that the container can open is in `devices`. Each one is `PATH=DRIVER[,OPTION[=VALUE]]...`, as described in [Virtual files](vfs/Mounting.md):
 
-If your containers cannot have mounts, let `create()` fail when there are any.
+| From | Device |
+|------|--------|
+| The capability `filesystem` | `/=bind,src=DIRECTORY`. The directory exists, and belongs to this container only. It is the first one in the list |
+| A mount, `SOURCE:PATH` | `PATH=bind,src=SOURCE`. The source is a directory, a file or a device, and an absolute path. If it is a volume, this is its directory |
+| A mount, `SOURCE:PATH:ro` | `PATH=bind,src=SOURCE,ro`. The container must not change anything there |
+| A virtual file | The same text, only the path can be written in another way |
 
-### Virtual files
+- Ocre checks that each path is only there once. It is absolute, without `.`, `..` and repeated `/`.
+- In a path and in a value, there is a `\` before each `=`, `,` and `\`.
+- Ocre does not check if the source and the driver exist.
 
-Each one is `PATH=DRIVER[,OPTION[=VALUE]]...`, as described in [Virtual files](vfs/Mounting.md). Ocre checks that the path is absolute and that there is a driver, but not if the driver exists.
+The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. Some of them connect containers, and need the [context](#the-context). For a directory, `ocre_vfs_directory()` gives its path in the host, and the runtime engine has to do the rest.
 
-The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. Some of them connect containers, and need the [context](#the-context). If your containers cannot have virtual files, let `create()` fail when there are any.
+If your containers cannot have a device, let `create()` fail and write a message.
 
 ### The context
 
@@ -184,7 +189,7 @@ The runtime engine can use the drivers of Ocre with `<ocre/vfs_container.h>`. So
 - Give it to `ocre_vfs_create()` if you use the drivers of Ocre. The driver [`messages`](vfs/README.md#the-drivers) needs it.
 - It can be relative, as the default one on Linux.
 
-**Never give a container access to this directory.** Its own files are in `workdir`.
+**Never give a container access to this directory.** Its own files are in the source of the device with the path `/`.
 
 ### Shared heap
 
