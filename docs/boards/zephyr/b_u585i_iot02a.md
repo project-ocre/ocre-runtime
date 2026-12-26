@@ -5,265 +5,225 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Zephyr Board: `b_u585i_iot02a`
 
-The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evaluation-tools/b-u585i-iot02a.html) is a demonstration and development board featuring the **STM32U585AIUx** MCU.
+The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evaluation-tools/b-u585i-iot02a.html) is a demonstration and development board of ST with the **STM32U585AIUx** microcontroller. ST has its schematics and its data sheet on that page. Zephyr supports the board well, and has more information in its [documentation](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html).
 
-Apart from the SoC, internal 2MB flash (which usually holds the application), there is an external 64MB flash chip (which is usually used for the storage_partition). And also features an 8MB PSRAM which we use for the container memory.
+| Feature | In Ocre |
+|---------|---------|
+| 2 MB of internal flash | Used by the firmware |
+| 64 MB of external flash | 16 MB are the [storage partition](../../BuildSystemZephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
+| 8 MB of external RAM (PSRAM) | In the `firmware` sample, used for the images and the memory of the containers |
+| Wi-Fi module, an EMW3080 | Not supported by Zephyr |
+| Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre pull` and for the containers |
+| Two LEDs, and the user button | Used by the containers, as [`led0`, `led1`](#leds-and-button) and `sw0` |
+| Random numbers from the hardware | Used for the downloads with https |
 
-It is well supported by Zephyr, and more information can be found in Zephyr's [B-U585I-IOT02A Discovery kit](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html) documentation.
+## Build
 
-## Networking
+Start with [Get Started with Zephyr](../../GetStartedZephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository.
 
-### Wi-Fi Module Not Supported
+Without a shield, for development and tests that need no network:
 
-The onboard EMW3080 Wi-Fi module is **not supported** by Zephyr. For network connectivity, you **must use an Ethernet shield**.
-
-### Supported Ethernet Shields
-
-The board supports the following Ethernet shields, which connect via **SPI1**:
-
-#### ENC28J60 (Microchip)
-
-- **References**:
-  - [Microchip ENC28J60 Datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/39662e.pdf)
-  - [Zephyr ENC28J60 Driver Documentation](https://docs.zephyrproject.org/latest/hardware/peripherals/ethernet.html#microchip-enc28j60)
-
-#### W5500 (WizNet)
-
-- **References**:
-  - [WizNet W5500 Datasheet](https://docs.wiznet.io/Product/iEthernet/W5500/Datasheet)
-  - [Zephyr W5500 Driver Documentation](https://docs.zephyrproject.org/latest/hardware/peripherals/ethernet.html#wiznet-w5500)
-
-### Hardware Connections
-
-The Ethernet shields connect to the board via **SPI1** (Serial Peripheral Interface bus 1). This is the Ocre supported communication interface for these shields.
-
-#### SPI1 Pin Configuration
-
-All Ethernet shields use the same SPI1 pins on the b_u585i_iot02a board:
-
-| Function  | Pin name     | STM32U5 pin | Connector |
-| --------- | ------------ | ----------- | --------- |
-| SPI1_NSS  | PWM/CS/D10   | PE12        | CN13      |
-| SPI1_SCK  | SCK/D13      | PE13        | CN13      |
-| SPI1_MISO | MISO/D12     | PE14        | CN13      |
-| SPI1_MOSI | PWM/MOSI/D11 | PE15        | CN13      |
-| GND       | GND          | -           | CN13      |
-| VCC       | 5V           | -           | CN17      |
-
-#### Important:
-
-Each shield type uses a different interrupt GPIO pin:
-
-- **ENC28J60 Shield**: Interrupt on **PC1** (Pin name: **D8**) on **CN13**
-- **W5500 Shield**: Interrupt on **PD15** (Pin name: **D2**) on **CN14**
-
-### Detailed Connection Instructions
-
-#### Power and Ground
-
-1. Connect shield **GND** pin to any **GND** pin on the board
-2. Connect shield **5V** pin to any **5V** pin on the board
-
-#### SPI1 Connections
-
-3. Connect shield **CS** pin to board **PE12** (SPI1 Chip Select)
-4. Connect shield **CLK** pin to board **PE13** (SPI1 Serial Clock)
-5. Connect shield **MISO**/**SO** pin to board **PE14** (SPI1 Data In)
-6. Connect shield **MOSI**/**SI** pin to board **PE15** (SPI1 Data Out)
-
-#### Interrupt Connection
-
-7. Connect shield **INT** pin: to board **PC1** for **ENC28J60 shields**, or to board **PD15** for **W5500 shields**
-
-More detailed information can be found in [User Manual](https://www.st.com/resource/en/user_manual/um2839-discovery-kit-for-iot-node-with-stm32u5-series-stmicroelectronics.pdf).
-
-## Build Instructions
-
-### Prerequisites
-
-Start with [Getting Started with Zephyr](../../GetStartedZephyr.md) to get a working build environment.
-
-### Building Without Shield (No Networking)
-
-For development or testing without networking, from the root of the repository:
-
-```bash
+```sh
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/
 ```
 
-### Building with ENC28J60 Ethernet Shield
+With the ENC28J60 Ethernet shield:
 
-To build with the ENC28J60 shield:
-
-```bash
+```sh
 west build -p always -b b_u585i_iot02a --shield enc28j60 src/samples/firmware/zephyr/
 ```
 
-Replace `enc28j60` with `wiznet_w5500` if WIZnet W5500 ethernet shield is used.
+For the W5500 Ethernet shield of WIZnet, replace `enc28j60` with `wiznet_w5500`. [Network](#network) shows how to connect them.
 
-The firmware can download images with https, if you choose the [certificates to trust](../../samples/firmware.md#downloads-with-https). The random numbers for this come from the hardware.
+These commands do not preload any image. Add the ones that you need, for example:
 
-### Preloading Images
-
-The commands above do not preload any image. Add the ones you need, for example:
-
-```bash
+```sh
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
 ```
 
-### AoT
+The firmware can download images with https, if you choose the [certificates to trust](../../samples/firmware.md#downloads-with-https). The random numbers for this come from the hardware.
 
-For building AoT files use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler) with following configuration:
+## Flash
 
-```bash
-wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello-world.aot hello-world.wasm
-```
+`west flash` uses [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html) of ST for this board. It can write both flash chips with one command.
 
-Make sure to build wamrc in the wasm-micro-runtime submodule, not a separate clone, in order to match the versions.
+The first time, and when the images change, write everything. From the root of the repository:
 
-Since we use here hard-float ABI, make sure you enable FPU in boards' config. Additionally, MPU has to be disabled (or configured), since it might affect running AoT images from external memory. Furthermore, AoT config from Ocre has to be enabled. Hence, the necessary configuration shall include:
-
-```
-CONFIG_ARM_MPU=n
-CONFIG_FPU=y
-CONFIG_OCRE_WAMR_AOT=y
-```
-
-The `firmware` sample already has all three for this board.
-
-## Flashing
-
-### First Flash (with Preloaded Images)
-
-To flash the application and the storage partition, with the [preloaded images](#preloading-images) if you chose any:
-
-```bash
+```sh
 west flash --hex-file build/zephyr/merged.hex
 ```
 
-This writes both:
+This writes two things:
 
-- Application code to internal flash (2 MB)
-- 16MB of storage partition to external flash (64 MB total)
+| What | Where |
+|------|-------|
+| The firmware | The internal flash, which has 2 MB |
+| The storage partition of 16 MB, with the [preloaded images](#build) if you chose any | The external flash, which has 64 MB |
 
-**Time**: May take 1-2 minutes depending on image size.
+It can take 1 to 2 minutes, depending on the size of the images. It also replaces everything that was in the storage partition: the images, the volumes and the containers. [merged.hex](../../BuildSystemZephyr.md#mergedhex) has more information about this file and the preloaded images.
 
-For more information about preloaded images, see [Build System Zephyr](../../BuildSystemZephyr.md).
+After that, to write only the firmware:
 
-### Subsequent Flashes (Development)
-
-After the first flash with `merged.hex`, you can flash just the application code:
-
-```bash
+```sh
 west flash
 ```
 
-This only updates the application, leaving the storage partition intact.
+This leaves the storage partition as it is.
 
-## Serial Console
+To write `merged.hex` without `west`, for example the one of the [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release), use STM32CubeProgrammer directly. A part of the file is for the external flash, so first select the external loader `MX25LM51245G_STM32U585I-IOT02A`.
 
-The serial console can be accessed using `picocom`.
-This works both on native Linux and WSL, with a small setup.
+## Serial console
 
-### Native Linux
+The console is the serial port of the ST-Link of the board, with a speed of 115200 baud, which is the default of Zephyr. On Linux, the board usually appears as `/dev/ttyACM0`. Check it, and open the console with `picocom`, from any directory:
 
-The board usually appears as:
-
-```
-/dev/ttyACM0
-```
-
-Check with:
-
-```bash
+```sh
 ls /dev/ttyACM*
+picocom -b 115200 /dev/ttyACM0
 ```
 
-### WSL (Windows Subsystem for Linux)
+To exit, press Ctrl-A, and then Ctrl-X.
 
-WSL does not automatically expose USB serial devices.
-You must attach the ST-Link device using `usbipd`.
+With the `firmware` sample, press Enter to see the prompt, and run a container:
 
-#### 1. Install usbipd on Windows
+```text
+ocre:~$ ocre run hello-world.wasm
+```
 
-From PowerShell (Admin):
+The commands are in [Ocre CLI](../../cli/commands.md), and [ocre in a firmware](../../cli/firmware.md) has what is different from Linux.
+
+### In WSL
+
+This also works in WSL (Windows Subsystem for Linux), with a small setup. WSL does not see the USB serial devices on its own, so attach the ST-Link to it with `usbipd`.
+
+First install `usbipd` on Windows. In PowerShell, as administrator:
 
 ```powershell
 winget install usbipd
 ```
 
-#### 2. List USB devices
+List the USB devices, also in PowerShell, and look for ST-Link or STMicroelectronics:
 
 ```powershell
 usbipd list
 ```
 
-#### 3. Attach device to WSL (look for ST-Link / STMicroelectronics)
+Attach this device to WSL, with its bus ID from the list:
 
 ```powershell
 usbipd attach --busid <BUS_ID> --wsl
 ```
 
-Example:
+For example:
 
 ```powershell
 usbipd attach --busid 1-4 --wsl
 ```
 
-#### 4. Verify in WSL
+Then check it in WSL:
 
-```bash
+```sh
 ls /dev/ttyACM*
 ```
 
-You should now see:
+You should now see the device, and can use `picocom` as on Linux:
 
-```
+```text
 /dev/ttyACM0
 ```
 
-### Connect to the serial console
+## Network
 
-Open the serial console. Run picocom with 115200 baud (default Zephyr):
+The Wi-Fi module of the board is not supported by Zephyr. For a network, you must use an Ethernet shield, and build the firmware [for it](#build). These two are supported:
 
-```bash
-picocom -b 115200 /dev/ttyACM0
-```
+| Shield | Name in the build | Pin for its interrupt | More information |
+|--------|-------------------|-----------------------|------------------|
+| ENC28J60, of Microchip | `enc28j60` | PC1, which is D8 on CN13 | [Data sheet](https://ww1.microchip.com/downloads/en/DeviceDoc/39662e.pdf), [driver of Zephyr](https://docs.zephyrproject.org/latest/hardware/peripherals/ethernet.html#microchip-enc28j60) |
+| W5500, of WIZnet | `wiznet_w5500` | PD15, which is D2 on CN14 | [Data sheet](https://docs.wiznet.io/Product/iEthernet/W5500/Datasheet), [driver of Zephyr](https://docs.zephyrproject.org/latest/hardware/peripherals/ethernet.html#wiznet-w5500) |
 
-Exit with Ctrl-A, and then Ctrl-X.
+The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) is built without a shield, so it has no network on this board.
 
-## Test Network Connectivity
+### Connect the shield
 
-If the steps above were followed, you should see in the console:
+Both shields use SPI1, which is the SPI bus 1 of the microcontroller. It is the only interface that Ocre supports for them. They use the same pins, except for the interrupt:
 
-```
-ethernet@0: Link up
-```
+| Pin of the shield | Function | Name of the pin on the board | Pin of the STM32U5 | Connector |
+|-------------------|----------|------------------------------|--------------------|-----------|
+| CS | SPI1_NSS, the chip select | PWM/CS/D10 | PE12 | CN13 |
+| CLK | SPI1_SCK, the clock | SCK/D13 | PE13 | CN13 |
+| MISO, or SO | SPI1_MISO, the data to the board | MISO/D12 | PE14 | CN13 |
+| MOSI, or SI | SPI1_MOSI, the data from the board | PWM/MOSI/D11 | PE15 | CN13 |
+| INT, of the ENC28J60 | Interrupt | D8 | PC1 | CN13 |
+| INT, of the W5500 | Interrupt | D2 | PD15 | CN14 |
+| GND | Ground | GND | - | CN13 |
+| 5V | Power (VCC) | 5V | - | CN17 |
 
-The board automatically gets an IPv4 address, to see it type in the console:
+Any other GND pin and 5V pin of the board work too.
 
-```
+The [user manual](https://www.st.com/resource/en/user_manual/um2839-discovery-kit-for-iot-node-with-stm32u5-series-stmicroelectronics.pdf) of the board has more details about the connectors.
+
+### Check the connection
+
+The board gets an IPv4 address on its own, with DHCP. To see it, type in the console:
+
+```text
 ocre:~$ net iface
 ```
 
-**Output:**
+The output is long. For the interface `eth0`, it has lines like these when the cable is connected, with your address:
 
-```
-Interface eth0 (index 1)
-===========================
-Device    : ethernet@0
-Link state: UP
-IPv4 unicast addresses (1):
-  192.168.18.17/255.255.255.0 DHCP preferred
+```text
+Status    : oper=UP, admin=UP, carrier=ON
+IPv4 unicast addresses (max 1):
+    192.168.18.17/255.255.255.0 DHCP preferred
 ```
 
-## References
+The device of this interface is `ethernet@0` with the ENC28J60, and `eth-w5500@0` with the W5500.
 
-- [Zephyr B-U585I-IOT02A Documentation](https://docs.zephyrproject.org/latest/boards/st/b_u585i_iot02a/doc/index.html)
-- [Board Schematics and Datasheet](https://www.st.com/en/evaluation-tools/b-u585i-iot02a.html) (available from ST)
-- [Firmware Sample Documentation](../../samples/firmware.md)
+Then `ocre pull` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#telnet).
 
-See the main documentation for:
+## LEDs and button
 
-- [Zephyr Build System](../../BuildSystemZephyr.md)
-- [Get started Zephyr](../../GetStartedZephyr.md)
+For a container, the two LEDs and the button of the board are [pins](../../vfs/drivers/gpio.md) with a name:
+
+| Name | What it is | Pin of the STM32U5 |
+|------|------------|--------------------|
+| `led0` | The green LED, LD7 | PH7 |
+| `led1` | The red LED, LD6 | PH6 |
+| `sw0` | The user button | PC13 |
+
+Build the [example](../../vfs/drivers/gpio.md#blink), and run it:
+
+```text
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+There is also an example for [a button](../../vfs/drivers/gpio.md#a-button).
+
+## AOT
+
+An image can be compiled to native code before it is used, as [AOT images](../../WritingContainers.md#aot-images) explains. For this board, use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler), the compiler of the runtime engine, with these options. Run it in the directory of the image:
+
+```sh
+wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello-world.aot hello-world.wasm
+```
+
+Build `wamrc` in the `wasm-micro-runtime` submodule of the repository, and not in a separate clone, so that the versions match.
+
+The firmware needs these options:
+
+| Option | Why |
+|--------|-----|
+| `CONFIG_FPU=y` | The command above uses the hard-float ABI, so the floating point unit has to be enabled |
+| `CONFIG_ARM_MPU=n` | The memory protection unit can prevent that AOT images run from the external memory. Disable it, or configure it |
+| `CONFIG_OCRE_WAMR_AOT=y` | Enables AOT images in Ocre |
+
+The `firmware` sample already has all three for this board.
+
+## Test
+
+To check that everything works on your board, run the test of the [command line](../../tests/SystemTests.md#on-a-real-board). Its example with a network is for this board.
+
+## Limitations
+
+- There is no Wi-Fi, because Zephyr does not support the module of the board.
+- Without an Ethernet shield, the firmware has no network. Then only preloaded images can be used.

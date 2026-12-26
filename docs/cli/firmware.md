@@ -54,7 +54,7 @@ Only on NuttX:
 | Trusted certificates | The ones that were chosen in the build | The same |
 | Expired certificates | [Accepted by default](../ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | [Accepted in our firmware](../GetStartedNuttx.md#downloads-with-https), for the same reason |
 | A server with https that does not tell the length of the image | Refused | Refused, except if the server ends the encryption before it closes the connection |
-| Length of the URL of a redirection | 2048 characters | 2500 characters in our firmware. For your own, [choose it](../PlatformNuttx.md#images) |
+| Length of the URL of a redirection | 2048 characters | 2500 characters in our firmware. For your own, [choose it](../Platform.md#nuttx) |
 | Proxy | Not supported | Not supported |
 
 There is one more difference for a URL with http that redirects to https: if this server then redirects back to http, Linux follows it, and the firmware refuses it.

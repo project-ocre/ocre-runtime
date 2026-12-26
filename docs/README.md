@@ -86,7 +86,7 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 - [Contributing](../.github/CONTRIBUTING.md)
 - Build system: [Linux](BuildSystemLinux.md) and [Zephyr](BuildSystemZephyr.md)
 - Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [static analysis](tests/StaticAnalysis.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
-- [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md), [Zephyr](PlatformZephyr.md) and [NuttX](PlatformNuttx.md)
+- [Platform](Platform.md): what Ocre needs from the operating system, and how it is done on Linux, Zephyr and NuttX
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
 - [How virtual files work](vfs/Internals.md): from the program in a container to the driver
 - [Versioning](Versioning.md), [release procedure](Release.md) and [changelog](../CHANGELOG.md)

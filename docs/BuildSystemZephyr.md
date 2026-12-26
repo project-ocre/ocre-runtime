@@ -103,16 +103,7 @@ This section describes the build-time configuration required for Ocre to work.
 
 #### Version
 
-There are several components of the Ocre version that gets compiled in the project.
-
-The file `src/common/version.h` includes the Ocre Library version string.
-While the file `commit_id.h` includes the commit ID of the Ocre Library.
-If this file is not present in the source tree, the file is generated during the build process and is stored in the build directory.
-If the file does not exist, and the source tree is not a valid git repository, the build will fail.
-
-Note that these are unrelated to the Zephyr version and the Zephyr application version mechanism (i.e. through the use of the VERSION file in the Zephyr application directory).
-
-Check [Versioning](Versioning.md) documentation for more information.
+The version of Ocre and its commit ID are compiled into the library. [Versioning](Versioning.md) explains where they come from, and how a program reads them. They are not related to the version of Zephyr, or to the `VERSION` file of a Zephyr application.
 
 #### Kconfig
 
@@ -150,8 +141,22 @@ The `fstab.overlay` file is included by appending to the list `EXTRA_DTC_OVERLAY
 
 #### merged.hex
 
-With `CONFIG_OCRE_MERGE_HEX=y`, the build generates a `merged.hex` file, which includes the Zephyr application and the storage partition. It can be flashed if the flash programmer runner supports it.
-
-For the chips of Espressif, the file is `merged.bin`, because `esptool` cannot use `zephyr.hex`. Flash it with `west flash --bin-file build/zephyr/merged.bin`.
+With `CONFIG_OCRE_MERGE_HEX=y`, the build makes the file `merged.hex`. It has the Zephyr application and the storage partition, with the [state information](StateInformation.md) and the preloaded images.
 
 This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a` and `esp32s3_devkitc`, but not for `pico_plus2/rp2350b/m33_0/w`. It uses the storage partition variables described above, which are usually detected automatically.
+
+`west flash` alone only writes the application. So the first time, flash `merged.hex`, which also writes the images:
+
+```sh
+west flash --hex-file build/zephyr/merged.hex
+```
+
+For the chips of Espressif, the file is `merged.bin`, because `esptool` cannot use `zephyr.hex`:
+
+```sh
+west flash --bin-file build/zephyr/merged.bin
+```
+
+- The option `--hex-file` can be different for the runner of your board, which is the program that flashes it.
+- This can take a long time, because of the size. For the next times, `west flash` is enough: it does not erase the storage partition.
+- If there is no `merged.hex` for your board, or if its runner cannot flash it, flash only the application. Then download the images with `ocre pull`, in the [firmware](samples/firmware.md) sample.

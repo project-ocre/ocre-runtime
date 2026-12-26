@@ -82,48 +82,15 @@ You can also replace `b_u585i_iot02a` with another board. For `native_sim/native
 
 #### Flashing
 
-This sample will load the container images from the state information directory,
-which in Zephyr is `/lfs/ocre` by default. This directory should have an `images`
-subdirectory preloaded with the required images.
+This sample loads its images from the state information directory, which is `/lfs/ocre` on Zephyr. So the images have to be in the storage partition. `west flash` alone only writes the application, and then the demo fails.
 
-If we just use `west flash` here, it will flash the main app partition, but if the
-images are not in the filesystem, the demo will fail.
-
-As part of the build artifacts, on supported platforms, is `merged.hex` which is
-a hex file providing the application and the storage_partition with the state information data with the required preloaded images for the demo.
-
-To flash this hex, use a command like:
+The first time, flash the file with both, as [merged.hex](../BuildSystemZephyr.md#mergedhex) explains:
 
 ```sh
 west flash --hex-file build/zephyr/merged.hex
 ```
 
-For the `esp32s3_devkitc`, the file is `merged.bin`:
-
-```sh
-west flash --bin-file build/zephyr/merged.bin
-```
-
-Note that the `--hex-file` option might be different depending on your runner,
-and the `merged.hex` file might not have been built for your board because of
-missing configuration.
-Check the [Zephyr build system](../BuildSystemZephyr.md) document for more information.
-
-Depending on the size, it might take a long time to flash it.
-For this reason we recommend doing this the first time, so it will preload the images,
-and for subsequent development and flashing of Ocre, we can then just do:
-
-```sh
-west flash
-```
-
-which should not erase the storage partition.
-
-If you monitor the UART or console from your Zephyr board, you should get the execution output.
-
-If it is not possible to flash the storage_partition with west, as a workaround,
-it is possible to use the [firmware](firmware.md) sample with `ocre pull` to populate the images
-directory, and then flash just this demo with `west flash`.
+After this, `west flash` is enough. The output of the demo is in the console of the board.
 
 ## Customization
 

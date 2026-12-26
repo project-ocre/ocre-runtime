@@ -194,4 +194,4 @@ This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of 
 # CONFIG_OCRE_DOWNLOAD_HTTPS is not set
 ```
 
-The [NuttX platform](PlatformNuttx.md) page explains how it works, and what is different from the other systems.
+The [NuttX platform](Platform.md#nuttx) page explains how it works, and what is different from the other systems.

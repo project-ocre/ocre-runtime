@@ -47,7 +47,7 @@ RUN ARCH=$(uname -m); \
             tar zxvf - --strip-components=1 -C /opt/wasi-sdk; \
     else \
         mkdir -p /opt/wasi-sdk; \
-        echo "WASI-SDK not available for $(uname -m), skipping (use -DOCRE_BUILD_DEMO_CONTAINERS=OFF)"; \
+        echo "WASI-SDK not available for $(uname -m), skipping: the images of the containers cannot be built here"; \
     fi
 
 # The compiler for the ESP32-S3. It is also for other chips, and has a second C library and the library of C++. Without
