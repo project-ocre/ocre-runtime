@@ -28,8 +28,12 @@ for suite in "$@"; do
     if ! west build -p always -d "build/$suite" -b "$BOARD" "$DIRECTORY/$suite"; then
         result="FAILED to build"
     else
+        # The file with the tests of the suite, to be sure that this is the program that ran
+        source="$suite.c"
+        [ ! -f "$DIRECTORY/$suite/main.c" ] || source="$suite/main.c"
+
         printf '\n===== %s: run =====\n' "$suite"
-        if "$DIRECTORY/run.py" "build/$suite"; then
+        if "$DIRECTORY/run.py" -s "$source" "build/$suite"; then
             result="passed"
         else
             result="FAILED"

@@ -17,7 +17,7 @@
 #
 # It prints the names of the tests, or the complete output if something failed.
 #
-# Fails if the command fails, does not finish in time, or does not report success in the last line.
+# Fails if the command fails, does not finish in time, does not report success in the last line, or has run no test.
 
 if [ $# -lt 3 ]; then
     echo "Usage: $0 NAME DIRECTORY COMMAND [ARG...]"
@@ -37,12 +37,16 @@ rm -f "$NAME.testpass" "$NAME.testfail" "$NAME".*.profraw
 # The tests in the same directory also share the working directory of Ocre, and only one context can use it at a time.
 # So never run two of them at the same time, even with "make -j".
 exec 9> "$DIRECTORY/run_test.lock"
-flock 9
+if ! flock 9; then
+    echo "===== $NAME: failed to lock $DIRECTORY/run_test.lock ====="
+    exit 1
+fi
 
 (cd "$DIRECTORY" && exec timeout -k 10 "$TIMEOUT" "$@") < /dev/null > "$NAME.log" 2> "$NAME.err" 9>&-
 STATUS=$?
 
-if [ $STATUS -eq 0 ] && [ "$(tail -n 1 "$NAME.log")" = "OK" ]; then
+# A program of Unity without tests also ends with OK
+if [ $STATUS -eq 0 ] && [ "$(tail -n 1 "$NAME.log")" = "OK" ] && ! grep -q '^0 Tests ' "$NAME.log"; then
     cp "$NAME.log" "$NAME.testpass"
 
     # The names of the tests, so that it is possible to see in the log of CI what has run. The ones of Unity are in the
@@ -62,6 +66,8 @@ cat "$NAME.log"
 
 if [ $STATUS -eq 124 ] || [ $STATUS -eq 137 ]; then
     echo "===== $NAME did not finish in $TIMEOUT seconds ====="
+elif grep -q '^0 Tests ' "$NAME.log"; then
+    echo "===== $NAME has run no test ====="
 fi
 
 echo "===== $NAME FAILED with status $STATUS. The output is in $(pwd)/$NAME.log and $NAME.err ====="

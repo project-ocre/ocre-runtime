@@ -12,6 +12,11 @@
 
 set(SANITIZER OFF CACHE STRING "Sanitizer for the tests: OFF, ON or thread")
 
+# A wrong word would give the address sanitizer without a message
+if(NOT SANITIZER MATCHES "^(ON|OFF|thread)$")
+    message(FATAL_ERROR "SANITIZER is '${SANITIZER}'. It has to be OFF, ON or thread.")
+endif()
+
 if(SANITIZER STREQUAL "thread")
     string(APPEND CMAKE_C_FLAGS " -g -fno-omit-frame-pointer -fsanitize=thread")
 elseif(SANITIZER)

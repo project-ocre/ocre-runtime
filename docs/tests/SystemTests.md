@@ -312,6 +312,8 @@ To build and run several of them, one after the other, as CI does:
 tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context
 ```
 
+This also fails if the tests that ran are not the ones of the suite, or if there was no test.
+
 They can also be built for the `b_u585i_iot02a` and `esp32s3_devkitc/esp32s3/procpu` boards. As with the demo sample, flash
 `build/zephyr/merged.hex` or `merged.bin`, which has the program and the images, and read the result on the serial port.
 

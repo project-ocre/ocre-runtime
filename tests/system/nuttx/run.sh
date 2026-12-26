@@ -6,22 +6,24 @@
 
 # Run a system test that was already built with build.sh.
 #
-# Usage: run.sh BOARD [BUILD_DIR] [TIMEOUT]
+# Usage: run.sh BOARD [BUILD_DIR] [TIMEOUT] [SUITE]
 #
 # NuttX does not exit when the tests finish, so stop it when they print the result. The exit status is zero only if all
-# the tests passed. TIMEOUT is in seconds.
+# the tests passed. TIMEOUT is in seconds. With SUITE, it also fails if the tests are the ones of another suite: all the
+# suites are built in the same directory.
 
 BOARD="$1"
 BUILD_DIR="${2:-build}"
 TIMEOUT="${3:-120}"
+SUITE="${4:-}"
 
 case "$BOARD" in
     sim) COMMAND="$BUILD_DIR/nuttx/nuttx" ;;
     mps2-an521) COMMAND="qemu-system-arm -M mps2-an521 -nographic -kernel $BUILD_DIR/nuttx/nuttx" ;;
     *)
-        echo "Usage: $0 BOARD [BUILD_DIR] [TIMEOUT]"
+        echo "Usage: $0 BOARD [BUILD_DIR] [TIMEOUT] [SUITE]"
         exit 2
         ;;
 esac
 
-exec "$(dirname "$0")/../zephyr/run.py" -t "$TIMEOUT" -c "$COMMAND"
+exec "$(dirname "$0")/../zephyr/run.py" -t "$TIMEOUT" -c "$COMMAND" ${SUITE:+-s "$SUITE.c"}
