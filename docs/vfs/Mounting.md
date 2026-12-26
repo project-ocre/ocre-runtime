@@ -75,7 +75,7 @@ int main(int argc, char *argv[])
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o show.wasm show.c
 ```
 
-In the Zephyr shell, a command can only have `CONFIG_SHELL_CMD_BUFF_SIZE` characters (256 by default) and `CONFIG_SHELL_ARGC_MAX` words (20 by default). With many virtual files, increase them.
+In the Zephyr shell, a command can only have `CONFIG_SHELL_CMD_BUFF_SIZE` characters (256 by default) and `CONFIG_SHELL_ARGC_MAX` words (20 by default). With many virtual files, increase them. In the NuttX shell, these limits are `CONFIG_LINE_MAX` and `CONFIG_NSH_MAXARGUMENTS`: check the [options for NuttX](../GetStartedNuttx.md#options).
 
 ## Several virtual files
 
@@ -103,11 +103,12 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 |----------|--------------|
 | `open()` with `O_CREAT` | The file exists already, so this has no effect. With `O_EXCL`, it fails with `EEXIST` |
 | `open()` with `O_DIRECTORY`, or of something below the file | Fails with `ENOTDIR` |
-| `open()` or `accept()` with too many files | Fails with `EMFILE`, and the driver does not notice it. So a client that waits for `accept()` is not lost. A thread that waits in one of them already counts. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr. Files and directories of `bind` that the host serves do not count |
+| `open()` or `accept()` with too many files | Fails with `EMFILE`, and the driver does not notice it. So a client that waits for `accept()` is not lost. A thread that waits in one of them already counts. The maximum for each container is 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr and NuttX, which is 16 by default. A directory of `bind` and what is in it do not count, because the runtime engine serves them |
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
 | `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
 | `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices and connections, they fail with `ESPIPE` |
+| `recv()`, `send()`, `accept()`, `shutdown()` | Only for connections. For the other files, they fail with `ENOTSOCK`. The flags of `recv()` are not supported: with one of them, it fails with `ENOTSUP` |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND` |
 | `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind`. With [`timerfd`](drivers/timerfd.md#get-the-time-that-is-left), `fstat()` gives the state of the timer instead |
@@ -142,21 +143,23 @@ If something is wrong, the container is not created:
 | `Invalid device format: ...: path must be absolute` | The path does not start with `/` |
 | `Failed to create container` | Everything else |
 
-For the last one, the messages of Ocre say more. Without a daemon, they are in the terminal, before this one. With the daemon, they are in the [output of `ocred`](../programs/daemon.md). On Zephyr, they are in the log:
+For the last one, the messages of Ocre say more. Without a daemon, they are in the terminal, before this one. With the daemon, they are in the [output of `ocred`](../programs/daemon.md), also on NuttX. On Zephyr, they are in the log:
 
 | Message of Ocre | Reason |
 |--------------------|--------|
-| `There is no driver '...'` | The name is wrong, or the option of the driver is not enabled on Zephyr |
+| `There is no driver '...'` | The name is wrong, or the option of the driver is not enabled on Zephyr or NuttX |
 | `The driver '...' does not have the option '...'` | |
 | `The option '...' was given twice` | |
 | `Invalid value for the option '...': '...'` | It is not a number, or it is too small or too large |
 | `Something else is mounted on '...'` | Two virtual files or mounts have the same path, or there is a `bind` on `/` and the capability `filesystem` |
+| `There are two devices in '/net'` | The capability `networking` uses [`/net`](drivers/net.md#the-files), and a virtual file or a mount has the same path |
 | `The path of '...' is outside of the root directory` | It has too many `..` |
 | `Cannot use '...': ...` | The source of a `bind` or of a mount. The number is a negative `errno` value, for example -2 if it does not exist |
 | `Only a directory can be mounted on '/'` | |
 | `The path of a directory cannot have ':': ...` | Only for a directory with [`bind`](drivers/bind.md) |
 | `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
 | `Failed to initialize the virtual files: rc=12` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
+| `'...' needs the virtual files, which are not enabled` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` |
 
 If the file does not work later, for example because a server does not answer, the container starts, and its functions fail. The page of each driver has the errors.
 

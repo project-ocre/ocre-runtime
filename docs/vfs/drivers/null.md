@@ -9,6 +9,8 @@ A file that is always empty, and that discards what is written to it, like `/dev
 
 It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_NULL`, which is enabled by default with `CONFIG_OCRE_VFS`.
 
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 It has none:

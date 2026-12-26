@@ -9,6 +9,8 @@ A file that is a pin of the board. Use it for a LED, a button, a relay, or anyth
 
 It works on Zephyr and [NuttX](#names-on-nuttx), and an image does not have to know which one it is. It needs `CONFIG_OCRE_VFS_GPIO`, which is enabled by default if there are virtual files, and `CONFIG_GPIO` on Zephyr or `CONFIG_DEV_GPIO` on NuttX. The [firmware](../../samples/firmware.md) sample has it on all the boards.
 
+**Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```
@@ -66,7 +68,9 @@ Each file that waits for a change of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWA
 
 ### Ports
 
-To find the labels of the ports, look for `gpio-controller` in `build/zephyr/zephyr.dts`, after building the firmware.
+On Zephyr, to find the labels of the ports for the option `port`, look for `gpio-controller` in `build/zephyr/zephyr.dts`, after building the firmware.
+
+### When the pin is configured
 
 The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
 

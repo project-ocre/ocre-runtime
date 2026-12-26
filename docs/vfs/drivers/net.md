@@ -13,6 +13,8 @@ A directory with the whole network. The container chooses the servers that it co
 
 It works on Linux, Zephyr and NuttX, with the differences of the two other drivers. On the last two, it needs `CONFIG_OCRE_VFS_NET`, which is enabled by default if there are virtual files and TCP.
 
+**Experimental:** the names of the files in this directory can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). A connection itself works like a socket, and this does not change.
+
 ## Options
 
 ```
@@ -50,11 +52,16 @@ The errors are the ones of [`tcp_client`](tcp_client.md#errors) and [`tcp_server
 | `open()`, `stat()` | `ENOENT` | It is not one of the paths above, for example because there is no port, or it is not valid |
 | `open()` | `EISDIR` | It is a directory, and it was opened for writing |
 
+## Security
+
+- The container can connect to every server that the device can reach, and listen on the ports that it chooses. If it only needs one server or one port, use [`tcp_client`](tcp_client.md#security) or [`tcp_server`](tcp_server.md#security) instead.
+- The option `interface` limits it to one network interface. On Linux, the daemon can also have [its own network](#several-networks).
+- There is no encryption, and nobody checks who a client is.
+
 ## Limits
 
 - All the servers and connections of the directory together count for `CONFIG_OCRE_VFS_TCP_SOCKETS`, which is 5 on Zephyr and NuttX, and 256 on Linux. The [other limits](tcp_server.md#limits) are the same too.
 - The names of the servers are looked up one after the other. So if a DNS server does not answer, the other names of this container have to wait. An address does not need this.
-- There is no encryption.
 
 ## Several networks
 

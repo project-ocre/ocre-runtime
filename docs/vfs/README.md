@@ -120,24 +120,54 @@ tick 2
 
 ## The drivers
 
-| Driver                                | What the file is                                       | Linux | Zephyr | NuttX |
-|---------------------------------------|--------------------------------------------------------|-------|--------|-------|
-| [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    | Yes   |
-| [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
-| [`timerfd`](drivers/timerfd.md)       | A `timerfd` of Linux, for programs that use it         | Yes   | Yes    | Yes   |
-| [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
-| [`tcp_client`](drivers/tcp_client.md) | A connection to one server, or to any of them          | Yes   | Yes    | Yes   |
-| [`tcp_server`](drivers/tcp_server.md) | A server on one port. `accept()` gives a new file      | Yes   | Yes    | Yes   |
-| [`net`](drivers/net.md)               | A directory with all the servers and ports             | Yes   | Yes    | Yes   |
-| [`messages`](drivers/messages.md)     | A topic: messages from one container to others          | Yes   | Yes    | Yes   |
-| [`stream`](drivers/stream.md)         | A connection to a server in another container          | Yes   | Yes    | Yes   |
-| [`pipe`](drivers/pipe.md)             | A connection between exactly two containers            | Yes   | Yes    | Yes   |
-| [`gpio`](drivers/gpio.md)             | A pin of the board                                     | No    | Yes    | Yes   |
-| [`mmio`](drivers/mmio.md)             | The registers of a device                              | No    | Yes    | No    |
+The drivers are in groups, by how the container uses the file:
 
-On Linux, the ones with "Yes" are always there. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
+**Files.** They work like a file of a disk, with `read()`, `write()` and `lseek()`.
+
+| Driver | What the file is | Works on | Status |
+|--------|------------------|----------|--------|
+| [`null`](drivers/null.md) | Always empty. It discards what is written | Linux, Zephyr, NuttX | Stable |
+| [`bind`](drivers/bind.md) | A file or a directory of the host, also read-only | Linux, Zephyr, NuttX | Stable |
+
+**Connections.** They work like a socket: a stream of bytes in both directions, with `read()`, `write()`, `poll()` and `shutdown()`. A server gets a new file for each client, with `accept()`.
+
+| Driver | What the file is | Works on | Status |
+|--------|------------------|----------|--------|
+| [`pipe`](drivers/pipe.md) | A connection between exactly two containers | Linux, Zephyr, NuttX | Stable |
+| [`stream`](drivers/stream.md) | A connection to a server in another container | Linux, Zephyr, NuttX | Stable |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server, or to any of them | Linux, Zephyr, NuttX | Stable, except the directory |
+| [`tcp_server`](drivers/tcp_server.md) | A server on one port | Linux, Zephyr, NuttX | Stable |
+| [`net`](drivers/net.md) | A directory with all the servers and ports | Linux, Zephyr, NuttX | Experimental |
+
+**Timers and messages.** Each `read()` returns one record, and each `write()` is one command or one message. The format is on the page of the driver.
+
+| Driver | What the file is | Works on | Status |
+|--------|------------------|----------|--------|
+| [`timer`](drivers/timer.md) | A read waits until the timer expires. Text | Linux, Zephyr, NuttX | Experimental |
+| [`timerfd`](drivers/timerfd.md) | A `timerfd` of Linux, for programs that use it. Binary | Linux, Zephyr, NuttX | Experimental |
+| [`messages`](drivers/messages.md) | A topic: messages from one container to others | Linux, Zephyr, NuttX | Experimental |
+
+**Hardware.** Only in a firmware.
+
+| Driver | What the file is | Works on | Status |
+|--------|------------------|----------|--------|
+| [`gpio`](drivers/gpio.md) | A pin of the board. Text | Zephyr, NuttX | Experimental |
+| [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Zephyr | Experimental |
+
+On Linux, the drivers are always there, and each one has a manual page, such as `man ocre-vfs-timer`. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
 
 If there is no driver for what you need, [write one](WritingDrivers.md).
+
+### Stable and experimental
+
+Virtual files are new in this version of Ocre.
+
+- **Stable:** the file works like something that every program already knows: a file, a pipe or a socket. A later version of Ocre does not change what the container reads and writes there.
+- **Experimental:** what the container reads and writes is a format of Ocre, such as the commands of a timer, or the names of the files in a directory. It can still change in a later version, until it is declared stable. Then the images that use it have to change too. The [changelog](../../CHANGELOG.md) will say it.
+
+The interface for [your own drivers](WritingDrivers.md), `<ocre/vfs.h>`, is experimental too.
+
+The options `-v` and `-k` do not change, also where they are a short form of a driver. With `-k networking`, the functions for sockets stay as they are. Only the names of the files in its directory `/net` are experimental, as for the driver [`net`](drivers/net.md).
 
 ## Virtual file, mount or capability
 

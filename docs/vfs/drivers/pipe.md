@@ -13,6 +13,8 @@ It works in the same way on Linux, Zephyr and NuttX. On the last two, it needs `
 
 If one container has to talk to several others, use the driver [`stream`](stream.md). To send values to everybody who is interested, use [`messages`](messages.md).
 
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```
@@ -92,7 +94,7 @@ With the option `packet`, one `write()` is one packet, of 1 to 1024 bytes, and e
 ## Limits
 
 - On Linux, a pipe is two named pipes in the [working directory](../../StateInformation.md#buses), one for each direction. The data is only in memory: usually up to 64 KB for each direction. Each side uses up to five file descriptors of the host. The file system must support pipes, as most do, but not FAT.
-- On Zephyr and NuttX, a pipe needs two buffers of `CONFIG_OCRE_VFS_STREAM_SIZE` in the heap (1024 bytes for each direction), and about 100 bytes more. The driver `stream` has the same option.
+- On Zephyr and NuttX, a pipe needs two buffers of `CONFIG_OCRE_VFS_STREAM_SIZE` in the heap (1024 bytes for each direction), and about 100 bytes more. It is also the maximum size of a packet. The driver [`stream`](stream.md#limits) has the same option.
 - If a container waits with a full buffer, and the other side opens the pipe and leaves without reading anything, on Linux the container can notice this only after one second.
 
 ## Example

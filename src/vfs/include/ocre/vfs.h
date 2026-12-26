@@ -23,6 +23,8 @@
  * They are mounted when a container is created, with a text like "/dev/name=driver,option=value": the path, the name
  * of the driver and its options.
  *
+ * This interface is experimental: it can still change in a later version of Ocre.
+ *
  * Rules for all the functions of a driver:
  * - They must never block. If there is nothing to read or no room to write, return -EAGAIN. Ocre waits, and calls again
  *   after ocre_vfs_notify() or after the time given by poll(). In this way, the container can always be killed.

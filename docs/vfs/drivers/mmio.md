@@ -9,6 +9,8 @@ A file that is the registers of a device. The offset in the file is the offset o
 
 It is only for Zephyr, on processors without an MMU, such as an Arm Cortex-M. It is not enabled by default. Read about its [security](#security) before.
 
+**Experimental:** this driver can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
 ## Options
 
 ```

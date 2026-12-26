@@ -9,6 +9,8 @@ A driver serves [virtual files](README.md) with functions of your application. T
 
 The application needs the [Ocre Library](Library.md). To add a driver to the programs and the firmware of Ocre instead, check [how virtual files work](Internals.md#add-a-driver-to-ocre).
 
+**Experimental:** the interface for drivers, `<ocre/vfs.h>`, can still change in a later version of Ocre. Then your driver has to change too. Check [stable and experimental](README.md#stable-and-experimental).
+
 ## What we make
 
 The application measures a temperature, and the containers want to know it. So the driver is called `temperature`:
