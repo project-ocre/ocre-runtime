@@ -635,7 +635,7 @@ class Board(Zephyr):
 
 
 class Nuttx(Target):
-    """ocred and the ocre command in NuttX, where everything is in RAM"""
+    """ocred and the ocre command in NuttX, where the flash is a file of this computer"""
     examples = ("nuttx",)
 
     mode = "daemon"
@@ -656,14 +656,19 @@ class Nuttx(Target):
     has_long_urls = False
     log_size = 4096
     leave_command = r"printf \\x18 d \\n"
-    keeps_images = False
     keeps_containers = False
     keeps_results = False
 
     def __init__(self, board, build_dir):
-        nuttx = os.path.join(build_dir, "nuttx", "nuttx")
-        self.certificates = os.path.join(build_dir, "certificates")
+        self.build_dir = os.path.abspath(build_dir)
+        nuttx = os.path.join(self.build_dir, "nuttx", "nuttx")
+        self.certificates = os.path.join(self.build_dir, "certificates")
         self.is_qemu = board != "sim"
+        # The simulator looks for it in the current directory
+        self.flash_file = os.path.join(self.build_dir, "flash.bin")
+        with open(self.flash_file, "wb") as f:
+            # QEMU needs one with this size. An erased flash only has ones.
+            f.write(b"\xff" * (64 if self.is_qemu else 16) * 1024 * 1024)
         if not self.is_qemu:
             self.command = [nuttx]
         else:
@@ -676,7 +681,8 @@ class Nuttx(Target):
                 "qemu-system-arm", "-M", "virt,virtualization=off,gic-version=2", "-cpu", "cortex-a7", "-m", "128",
                 "-nographic", "-global", "virtio-mmio.force-legacy=false",
                 "-netdev", f"user,id=net{forwards}",
-                "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0", "-kernel", nuttx]
+                "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0",
+                "-drive", f"if=pflash,unit=1,format=raw,file={self.flash_file}", "-kernel", nuttx]
         self.scripts = 0
 
     def start(self):
@@ -685,7 +691,7 @@ class Nuttx(Target):
             if not s.connect_ex((self.address, self.port)):
                 raise AssertionError(
                     f"Something else already uses the port {self.port}, for example another NuttX")
-        self.console = NuttxConsoleTerminal(self.command)
+        self.console = NuttxConsoleTerminal(self.command, self.build_dir)
         self.console_used = False
 
     def start_daemon(self):
@@ -753,7 +759,6 @@ class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     port = 23
     can_crash = False
-    keeps_images = True
 
     # pylint: disable-next=super-init-not-called
     def __init__(self, serial, address, server, certificates):

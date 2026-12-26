@@ -183,6 +183,8 @@ tests/system/nuttx/build.sh sim cli build/sim-cli
 tests/system/cli/test_cli.py nuttx sim build/sim-cli
 ```
 
+The flash is the file `flash.bin` in the build directory. Each run begins with a new one. The tests end the simulator or QEMU at any moment, and start it again with the same file, as if the device had lost its power.
+
 For QEMU, the board is `qemu-armv7a`. The other tests use `mps2-an521`, but NuttX has no driver for its network.
 
 ### On a real board

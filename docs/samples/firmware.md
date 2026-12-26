@@ -250,3 +250,4 @@ With `-c`, the board can also be any other one of NuttX. The file needs what the
 | `CONFIG_OCRE_FIRMWARE_MOUNT_OPTIONS` | Its options, such as `autoformat` |
 | `CONFIG_OCRE_FIRMWARE_MOUNT_POINT` | By default, `/data` |
 | `CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE` | In bytes. Use a part of the RAM as if it were a flash, for a board without one |
+| `CONFIG_OCRE_FIRMWARE_FLASH_FILE` | Only for the simulator: the [file](../boards/nuttx/simulator.md#keep-the-flash) with the content of the flash |

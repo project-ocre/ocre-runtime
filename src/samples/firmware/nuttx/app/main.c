@@ -8,6 +8,7 @@
 /* The first program of the firmware. It prepares everything for the ocre command, and then it is the shell. */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -21,7 +22,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#if CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE
+/* The board has no flash, so there is a simulated one. Its content is in a file, or in RAM. */
+#if defined(CONFIG_OCRE_FIRMWARE_FLASH_FILE) || CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE
+#define SIMULATE_FLASH
 #include <nuttx/fs/fs.h>
 #include <nuttx/fs/ioctl.h>
 #include <nuttx/mtd/mtd.h>
@@ -31,6 +34,9 @@
 #include "preload.h"
 
 #define START_INTERVAL_US 20000
+
+/* Where the files of the computer are, for the simulator */
+#define HOST_DIRECTORY	  "/host"
 
 int nsh_main(int argc, char *argv[]);
 int ocred_main(int argc, char *argv[]);
@@ -45,15 +51,66 @@ static void mount_temporary(void)
 	}
 }
 
+#ifdef CONFIG_OCRE_FIRMWARE_FLASH_FILE
+
+/* Only for the simulator, where NuttX can use the files of the computer */
+static struct mtd_dev_s *open_flash_file(void)
+{
+	static const char path[] = HOST_DIRECTORY "/" CONFIG_OCRE_FIRMWARE_FLASH_FILE;
+	struct stat st;
+	char data[4096];
+
+	if (mount(NULL, HOST_DIRECTORY, "hostfs", 0, "fs=.")) {
+		return NULL;
+	}
+
+	/* If the simulator is ended before the file is complete, the file system is only smaller */
+
+	if (stat(path, &st)) {
+		const int fd = open(path, O_WRONLY | O_CREAT, 0644);
+
+		memset(data, 0xff, sizeof(data));
+
+		for (size_t size = 0; fd >= 0 && size < CONFIG_OCRE_FIRMWARE_FLASH_FILE_SIZE; size += sizeof(data)) {
+			if (write(fd, data, sizeof(data)) != sizeof(data)) {
+				break;
+			}
+		}
+
+		if (fd >= 0) {
+			close(fd);
+		}
+	}
+
+	return filemtd_initialize(path, 0, CONFIG_FILEMTD_BLOCKSIZE, CONFIG_FILEMTD_ERASESIZE);
+}
+
+#endif
+
 #if CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE
 
-/* So everything works in the same way as with a real flash, also what the file system cannot do */
-static int create_flash(const char *device)
+static struct mtd_dev_s *create_ram_flash(void)
 {
 	uint8_t *memory = malloc(CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE);
 	struct mtd_dev_s *mtd = memory ? rammtd_initialize(memory, CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE) : NULL;
 
-	if (!mtd || MTD_IOCTL(mtd, MTDIOC_BULKERASE, 0) < 0 || register_mtddriver(device, mtd, 0600, NULL) < 0) {
+	return mtd && MTD_IOCTL(mtd, MTDIOC_BULKERASE, 0) >= 0 ? mtd : NULL;
+}
+
+#endif
+
+#ifdef SIMULATE_FLASH
+
+/* So everything works in the same way as with a real flash, also what the file system cannot do */
+static int create_flash(const char *device)
+{
+#ifdef CONFIG_OCRE_FIRMWARE_FLASH_FILE
+	struct mtd_dev_s *mtd = open_flash_file();
+#else
+	struct mtd_dev_s *mtd = create_ram_flash();
+#endif
+
+	if (!mtd || register_mtddriver(device, mtd, 0600, NULL) < 0) {
 		printf("Failed to create '%s'\n", device);
 		return -1;
 	}
@@ -72,7 +129,7 @@ static int mount_storage(void)
 		return 0;
 	}
 
-#if CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE
+#ifdef SIMULATE_FLASH
 	if (create_flash(device)) {
 		return -1;
 	}

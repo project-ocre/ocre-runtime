@@ -322,8 +322,8 @@ class NuttxConsole(NuttxShell):
 class NuttxConsoleTerminal(NuttxConsole, ProcessTerminal):
     """The console of the simulator or of QEMU"""
 
-    def __init__(self, command):
-        super().__init__(command, raw=True)
+    def __init__(self, command, directory):
+        super().__init__(command, raw=True, cwd=directory)
         self.setup()
 
     @contextlib.contextmanager
