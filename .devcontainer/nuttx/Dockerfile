@@ -27,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gperf \
     kconfig-frontends-nox \
     libnewlib-arm-none-eabi \
+    openssl \
     python3 \
     python3-venv \
     qemu-system-arm \

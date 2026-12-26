@@ -643,8 +643,12 @@ class Nuttx(Target):
     has_attach_end = False
     has_users = False
     has_proxy = False
-    has_https = False
+    has_date = False
+    has_localhost = False
+    not_trusted = "is not trusted"
+    wrong_name = "The certificate of the server is not for"
     too_many_redirections = "Too many redirections. The maximum is 10"
+    not_encrypted = "The server redirects from https to http"
     has_long_urls = False
     log_size = 4096
     leave_command = r"printf \\x18 d \\n"
@@ -654,6 +658,7 @@ class Nuttx(Target):
 
     def __init__(self, board, build_dir):
         nuttx = os.path.join(build_dir, "nuttx", "nuttx")
+        self.certificates = os.path.join(build_dir, "certificates")
         self.is_qemu = board != "sim"
         if not self.is_qemu:
             self.command = [nuttx]
@@ -746,9 +751,10 @@ class NuttxBoard(Nuttx):
     can_crash = False
     keeps_images = True
 
-    has_localhost = False
-
-    def __init__(self, serial, address, server):  # pylint: disable=super-init-not-called
+    # pylint: disable-next=super-init-not-called
+    def __init__(self, serial, address, server, certificates):
+        self.has_https = certificates is not None
+        self.certificates = certificates
         self.serial = serial
         self.address = address
         self.has_network = address is not None
