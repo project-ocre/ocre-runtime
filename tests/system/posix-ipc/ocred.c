@@ -1998,6 +1998,27 @@ static int count_daemon_children(void)
 	return atoi(output);
 }
 
+/* A terminal that is full, except for a few bytes. Its other end is the first one. */
+static void open_full_terminal(int fds[2])
+{
+	char data[1024];
+	struct pollfd pfd = {.events = POLLOUT};
+
+	memset(data, 'x', sizeof(data));
+	TEST_ASSERT_EQUAL_INT(0, openpty(&fds[0], &fds[1], NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(fds[1], F_SETFL, O_RDWR | O_NONBLOCK));
+
+	while (write(fds[1], data, sizeof(data)) > 0) {
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, fcntl(fds[1], F_SETFL, O_RDWR));
+	pfd.fd = fds[1];
+
+	while (!poll(&pfd, 1, 20)) {
+		TEST_ASSERT_EQUAL_INT(1, read(fds[0], data, 1));
+	}
+}
+
 /* The daemon writes the logs. If the client is gone, it must not continue forever. */
 void test_logs_client_gone(void)
 {
@@ -2015,11 +2036,20 @@ void test_logs_client_gone(void)
 
 	TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
 
-	/* While there is nothing new, and while nobody reads what there is */
+	/* While there is nothing new, and while nobody reads what there is, from a pipe and from a terminal */
 
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 3; i++) {
 		int fds[2];
-		TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_CLOEXEC));
+
+		if (i == 2) {
+			open_full_terminal(fds);
+			TEST_ASSERT_EQUAL_INT(0,
+					      run("{ printf '\\1\\0\\0\\0\\0\\20\\0\\0'; printf %4096s; } >> " WORKDIR
+						  "/containers/id/log",
+						  output, sizeof(output)));
+		} else {
+			TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_CLOEXEC));
+		}
 
 		if (i == 1) {
 			TEST_ASSERT_EQUAL_INT(0, fcntl(fds[1], F_SETFL, O_NONBLOCK));
