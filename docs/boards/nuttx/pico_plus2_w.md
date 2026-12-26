@@ -27,6 +27,8 @@ src/samples/firmware/nuttx/build.sh -i hello-world pimoroni-pico-plus-2-w
 
 The result is in `build/firmware`. The firmware needs about 710 KB of flash, without the images.
 
+The [mini](../../samples/mini.md#nuttx) and [demo](../../samples/demo.md#nuttx) samples are built in the same way, each with its own script, such as `src/samples/mini/nuttx/build.sh pimoroni-pico-plus-2-w`. They were only built for this board, not run on it.
+
 It has the firmware of the Wi-Fi chip, a CYW43439 of Infineon. The build downloads it from [cyw43-driver](https://github.com/georgerobotics/cyw43-driver), in the same version as for Zephyr. This is binary code with [its own license](../../../src/samples/firmware/zephyr/cyw43439/LICENCE.cypress), which allows to distribute it for this chip. If you give your firmware to others, also give them [all its licenses](../../Sbom.md#the-licenses-for-the-users-of-a-firmware), or at least `build/firmware/LICENCE.cypress`.
 
 ## Flash

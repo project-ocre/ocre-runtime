@@ -1,0 +1,29 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig OCRE_DEMO
+	bool "demo sample of Ocre"
+	default n
+	depends on SYSTEM_OCRE
+	depends on OCRE_FILESYSTEM
+	---help---
+		The ocre_demo program, which runs a few containers one after the
+		other with the Ocre Library. Their images must be in the images
+		directory of OCRE_DEFAULT_WORKING_DIRECTORY.
+
+		Only one program can use the library at a time, so it cannot run
+		together with ocred.
+
+if OCRE_DEMO
+
+config OCRE_DEMO_STACKSIZE
+	int "Stack size"
+	default 8192 if DEFAULT_TASK_STACKSIZE < 8192
+	default DEFAULT_TASK_STACKSIZE
+	---help---
+		The containers do not use it: each of their threads has a stack of
+		OCRE_CONTAINER_STACK_SIZE.
+
+endif # OCRE_DEMO

@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # mini sample
 
-This is the smallest program that uses the Ocre Library: it runs a single container. It is for Linux and Zephyr. Read it, in `src/samples/mini/main.c`, to learn how to use the library.
+This is the smallest program that uses the Ocre Library: it runs a single container. It is for Linux, Zephyr and NuttX. Read it, in `src/samples/mini/main.c`, to learn how to use the library.
 
-This sample will create the image `sample.wasm` in the state information directory (`/lfs/ocre/images/sample.wasm` in Zephyr) if it does not exist. Then it will execute this container, which prints a nice ASCII art.
+This sample will create the image `sample.wasm` in the state information directory (`/lfs/ocre/images/sample.wasm` in Zephyr, `/data/ocre/images/sample.wasm` in NuttX) if it does not exist. Then it will execute this container, which prints a nice ASCII art.
 
 If the file already exists, it is not replaced. So, to run a different container, delete the old file first.
 
@@ -80,6 +80,31 @@ west flash
 
 If you monitor the UART or console from your Zephyr board, you should get the execution output.
 
+### NuttX
+
+Use the [tools for NuttX](../GetStartedNuttx.md#tools). Build it from the root of the repository. This is for the simulator:
+
+```sh
+src/samples/mini/nuttx/build.sh sim
+```
+
+The last argument is the board. The boards, the options of the script and the result in `build/firmware` are the ones of the [firmware](firmware.md#nuttx) sample, because this script calls that one. The [page of each board](../GetStartedNuttx.md#boards) explains how to flash it, and how to connect to it.
+
+On NuttX, the sample is a program of the shell, `ocre_mini`. Start the simulator, and run it:
+
+```
+$ build/firmware/nuttx
+nsh> ocre_mini
+```
+
+`poweroff` ends the simulator.
+
+The sample was run in the simulator and in QEMU. For the two real boards, it was only built.
+
+Only one program can use the Ocre Library at a time. So this firmware is the one of the firmware sample without `ocred` and the `ocre` command: at the start, it mounts the flash in `/data`, and then it is the shell.
+
+The program is a NuttX application, in `src/samples/mini/nuttx/apps/examples/ocre_mini`. To use it in [your own system](../GetStartedNuttx.md#add-it-to-your-own-system), copy this directory to `apps/examples`, and enable `CONFIG_OCRE_MINI`.
+
 ## Customization
 
 It is possible to customize the container executed by mini sample through the `OCRE_INPUT_FILE` variable.
@@ -96,6 +121,12 @@ For Linux:
 cmake .. -DOCRE_INPUT_FILE=/absolute/path/to/my_container.wasm
 ```
 
+For NuttX, it is a variable of the environment:
+
+```sh
+OCRE_INPUT_FILE=/absolute/path/to/my_container.wasm src/samples/mini/nuttx/build.sh <board>
+```
+
 Note that the path to the container file must be absolute.
 
 And this container will be executed by the sample application.
@@ -103,4 +134,4 @@ And this container will be executed by the sample application.
 Also, please note that if the container requires [capabilities](../WritingContainers.md#capabilities), they should be added
 to the source code of this sample.
 
-For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation.
+For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation, or to the [script for NuttX](firmware.md#nuttx).

@@ -38,6 +38,8 @@ src/samples/firmware/nuttx/build.sh -i hello-world esp32s3-devkit
 
 The result is `build/firmware/nuttx.bin`. It includes the libraries of Espressif for Wi-Fi, which are only available as binary files. They have the Apache-2.0 license. If you give the firmware to others, also give them [all its licenses](../../Sbom.md#the-licenses-for-the-users-of-a-firmware), or at least `build/firmware/LICENSE-espressif.txt`.
 
+The [mini](../../samples/mini.md#nuttx) and [demo](../../samples/demo.md#nuttx) samples are built in the same way, each with its own script, such as `src/samples/mini/nuttx/build.sh esp32s3-devkit`. They were only built for this board, not run on it.
+
 ## Flash
 
 Connect the USB connector of the board with the name `UART` to your computer, and use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/):

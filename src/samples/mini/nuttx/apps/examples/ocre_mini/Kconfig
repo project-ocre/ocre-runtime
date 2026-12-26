@@ -1,0 +1,27 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig OCRE_MINI
+	bool "mini sample of Ocre"
+	default n
+	depends on SYSTEM_OCRE
+	---help---
+		The ocre_mini program, which runs one container with the Ocre
+		Library. The image of the container is a part of the program.
+
+		Only one program can use the library at a time, so it cannot run
+		together with ocred.
+
+if OCRE_MINI
+
+config OCRE_MINI_STACKSIZE
+	int "Stack size"
+	default 8192 if DEFAULT_TASK_STACKSIZE < 8192
+	default DEFAULT_TASK_STACKSIZE
+	---help---
+		The container does not use it: each of its threads has a stack of
+		OCRE_CONTAINER_STACK_SIZE.
+
+endif # OCRE_MINI

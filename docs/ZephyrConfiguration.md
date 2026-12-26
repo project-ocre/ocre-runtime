@@ -209,7 +209,7 @@ These are the samples that use the external RAM on the boards that have it:
 | `pico_plus2/rp2350b/m33_0/w` | `mini`, `demo` and `firmware` | By Ocre, for every application |
 | `esp32s3_devkitc` | `mini`, `demo` and `firmware` | In the file of each sample for this board |
 
-On NuttX, the [firmware](samples/firmware.md#nuttx) for the Pico Plus 2 W and for the ESP32-S3 also uses it, as a part of the heap.
+On NuttX, the three samples for the Pico Plus 2 W and for the ESP32-S3 also use it, as a part of the heap.
 
 ### Stacks
 
