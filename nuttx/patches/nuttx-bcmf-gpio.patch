@@ -1,0 +1,430 @@
+wireless/bcm43xxx: Use the GPIOs of the chip without the network.
+
+Some boards have a LED on a GPIO of the Wi-Fi chip, such as the CYW43439. These
+pins only need the firmware of the chip. But the driver only started it in
+ifup, together with everything that Wi-Fi needs, and ifdown switched it off. So
+bcmf_set_gpio() failed with EIO before ifup, and the LED went off with ifdown.
+
+Now the driver knows if the chip runs, separately from the interface:
+
+- The first time that an output is set to 1, or that a pin is read, the chip gets
+  its firmware. It does not get the CLM and the settings, which are only for
+  the network. An output that is set to 0 before this is 0 already, so the
+  drivers of the LEDs do not start the chip when they are registered.
+- ifup does the rest, if this was not done yet.
+- ifdown does not switch the chip off if its pins are in use.
+
+If nobody uses the pins, which is always so for the chips with SDIO, the chip is
+started and switched off at the same moments as before.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/Documentation/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.rst b/Documentation/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.rst
+index b304a712..2e9c3ab4 100644
+--- a/Documentation/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.rst
++++ b/Documentation/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.rst
+@@ -54,8 +54,8 @@ a PIO state machine, implemented in ``arch/arm/src/rp23xx/rp23xx_cyw43439.c``.
+ It presents itself as the ``wlan0`` network device and supports 2.4GHz WiFi 4
+ (802.11n) in station mode.  Bluetooth is not supported.
+ 
+-The chip's firmware is not downloaded until ``wlan0`` is brought up, so nothing
+-on the wireless chip -- including the LED, see below -- responds before that.
++The chip gets its firmware when ``wlan0`` is brought up, or when one of its GPIOs
++is used, such as the LED, see below.
+ 
+ CYW43439 firmware
+ -----------------
+@@ -96,9 +96,9 @@ User LED
+ RP2350.** Setting it therefore means an iovar request over the gSPI bus, which
+ has two consequences:
+ 
+-* The LED does not respond until ``wlan0`` has been brought up, because that is
+-  when the wireless chip's firmware is downloaded.  Before that, every write
+-  fails with ``-EIO``.
++* If ``wlan0`` is down, the wireless chip gets its firmware when the LED is
++  switched on for the first time.  This takes some time.  After that, the chip
++  keeps running, also if ``wlan0`` is brought down.
+ * Driving the LED blocks, so it cannot be done from interrupt context.  That
+   rules out ``CONFIG_ARCH_LEDS``, whose ``board_autoled_on()`` is called from
+   interrupt handlers and from assertion handling.  This board therefore
+diff --git a/Documentation/platforms/arm/rp23xx/boards/raspberrypi-pico-2-w/index.rst b/Documentation/platforms/arm/rp23xx/boards/raspberrypi-pico-2-w/index.rst
+index 0f4ab648..fcb0e164 100644
+--- a/Documentation/platforms/arm/rp23xx/boards/raspberrypi-pico-2-w/index.rst
++++ b/Documentation/platforms/arm/rp23xx/boards/raspberrypi-pico-2-w/index.rst
+@@ -72,7 +72,8 @@ User LED
+ The board's LED is wired to GPIO 0 of the CYW43439, not to a pin of the
+ RP2350, so setting it means a request over the gSPI bus:
+ 
+-* The LED does not respond until ``wlan0`` has been brought up.
++* If ``wlan0`` is down, the wireless chip gets its firmware when the LED is
++  switched on for the first time.  After that, it keeps running.
+ * It cannot be driven from interrupt context, so ``CONFIG_ARCH_LEDS`` is not
+   supported; a build with it enabled is rejected with an explicit error.
+ 
+diff --git a/boards/arm/rp23xx/common/include/rp23xx_extra_gpio.h b/boards/arm/rp23xx/common/include/rp23xx_extra_gpio.h
+index 99139b98..36b267bf 100644
+--- a/boards/arm/rp23xx/common/include/rp23xx_extra_gpio.h
++++ b/boards/arm/rp23xx/common/include/rp23xx_extra_gpio.h
+@@ -85,8 +85,9 @@ extern gspi_dev_t *g_cyw43439;
+  *   Change the state of a GPIO pin on the CYW43439.
+  *
+  * Returned Value:
+- *   OK on success, or a negated errno.  -EIO means the wireless chip is not
+- *   running yet, which is the case until wlan0 has been brought up.
++ *   OK on success, or a negated errno.  -EIO means that there is no wireless
++ *   chip.  It does not matter if wlan0 is up, but the first use can take
++ *   some time, because the chip then gets its firmware.
+  *
+  ****************************************************************************/
+ 
+@@ -109,8 +110,9 @@ static inline int rp23xx_extra_gpio_put(uint32_t gpio, bool value)
+  *   Read the state of a GPIO pin on the CYW43439.
+  *
+  * Returned Value:
+- *   OK on success, or a negated errno.  -EIO means the wireless chip is not
+- *   running yet, which is the case until wlan0 has been brought up.
++ *   OK on success, or a negated errno.  -EIO means that there is no wireless
++ *   chip.  It does not matter if wlan0 is up, but the first use can take
++ *   some time, because the chip then gets its firmware.
+  *
+  ****************************************************************************/
+ 
+diff --git a/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_bringup.c b/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_bringup.c
+index f188884b..84d15a58 100644
+--- a/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_bringup.c
++++ b/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_bringup.c
+@@ -88,7 +88,8 @@ int rp23xx_bringup(void)
+ 
+ #ifdef CONFIG_RP23XX_INFINEON_CYW43439
+   /* Bring up the CYW43439 wireless chip.  This registers the wlan0 network
+-   * device; the chip's firmware is not downloaded until wlan0 is brought up.
++   * device; the chip's firmware is not downloaded until wlan0 is brought up,
++   * or one of the GPIOs of the chip is used.
+    *
+    * Do this before the LED driver, which drives a GPIO on this chip.
+    */
+diff --git a/boards/arm/rp23xx/raspberrypi-pico-2-w/src/rp23xx_bringup.c b/boards/arm/rp23xx/raspberrypi-pico-2-w/src/rp23xx_bringup.c
+index 4508f608..ac948ebb 100644
+--- a/boards/arm/rp23xx/raspberrypi-pico-2-w/src/rp23xx_bringup.c
++++ b/boards/arm/rp23xx/raspberrypi-pico-2-w/src/rp23xx_bringup.c
+@@ -84,7 +84,8 @@ int rp23xx_bringup(void)
+ 
+ #ifdef CONFIG_RP23XX_INFINEON_CYW43439
+   /* Bring up the CYW43439 wireless chip.  This registers the wlan0 network
+-   * device; the chip's firmware is not downloaded until wlan0 is brought up.
++   * device; the chip's firmware is not downloaded until wlan0 is brought up,
++   * or one of the GPIOs of the chip is used.
+    *
+    * Do this before the LED driver, which drives a GPIO on this chip.
+    */
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.c
+index 8f45aba5..804d5080 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.c
+@@ -423,26 +423,46 @@ int bcmf_driver_download_clm(FAR struct bcmf_dev_s *priv)
+ #endif /* CONFIG_IEEE80211_BROADCOM_HAVE_CLM */
+ 
+ /****************************************************************************
+- * Name: bcmf_wl_active
++ * Name: bcmf_chip_active
++ *
++ * Description:
++ *   Start the chip with its firmware, or switch it off.  This is enough for
++ *   the GPIOs of the chip.  The caller holds ioctl_mutex.
++ *
+  ****************************************************************************/
+ 
+-int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
++static int bcmf_chip_active(FAR struct bcmf_dev_s *priv, bool active)
+ {
+-  int interface = CHIP_STA_INTERFACE;
+-  uint8_t tmp_buf[64];
+-  uint32_t out_len;
+-  uint32_t value;
+   int ret;
+ 
+-  ninfo("Entered\n");
+-
+-  ret = bcmf_bus_interface_active(priv, active);
+-  if (ret != OK || !active)
++  if (priv->bc_running == active)
+     {
+-      return ret;
++      return OK;
+     }
+ 
+-  ninfo("Interface activated\n");
++  ret = bcmf_bus_interface_active(priv, active);
++
++  priv->bc_running    = active && ret == OK;
++  priv->bc_configured = false;
++
++  return ret;
++}
++
++/****************************************************************************
++ * Name: bcmf_wl_configure
++ *
++ * Description:
++ *   Send the CLM and the default settings.  Only the network needs them.
++ *
++ ****************************************************************************/
++
++static int bcmf_wl_configure(FAR struct bcmf_dev_s *priv)
++{
++  int interface = CHIP_STA_INTERFACE;
++  uint8_t tmp_buf[64];
++  uint32_t out_len;
++  uint32_t value;
++  int ret;
+ 
+ #ifdef CONFIG_IEEE80211_BROADCOM_HAVE_CLM
+   /* Download CLM blob if needed */
+@@ -450,7 +470,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+   ret = bcmf_driver_download_clm(priv);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ #endif
+ 
+@@ -463,7 +483,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                                &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   /* Set default power save mode */
+@@ -474,7 +494,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                            (FAR uint8_t *)&value, &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   /* Set the GMode to auto */
+@@ -485,7 +505,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                        (FAR uint8_t *)&value, &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   /* Start as a station of an infrastructure network.  The CYW43455
+@@ -500,7 +520,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                            (FAR uint8_t *)&value, &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   /* TODO configure roaming if needed. Disable for now */
+@@ -513,7 +533,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                                    &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   wlinfo("set roam_off as value %"PRIu32"\n", value);
+@@ -529,7 +549,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                                tmp_buf, &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   /* Query firmware version string */
+@@ -540,7 +560,7 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+                                    &out_len);
+   if (ret != OK)
+     {
+-      goto errout_in_sdio_active;
++      return ret;
+     }
+ 
+   tmp_buf[sizeof(tmp_buf)-1] = 0;
+@@ -555,14 +575,84 @@ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
+ 
+   wlinfo("fw version <%s>\n", tmp_buf);
+ 
+-  ret = bcmf_event_push_config(priv);
++  return bcmf_event_push_config(priv);
++}
++
++/****************************************************************************
++ * Name: bcmf_wl_active
++ *
++ * Description:
++ *   Prepare the chip for the network, or tell that the network does not need
++ *   it anymore.  It is then switched off, unless its GPIOs are in use.  The
++ *   caller holds ioctl_mutex.
++ *
++ ****************************************************************************/
++
++int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active)
++{
++  int ret;
++
++  ninfo("Entered\n");
++
++  if (!active)
++    {
++      return priv->bc_gpio ? OK : bcmf_chip_active(priv, false);
++    }
+ 
+-errout_in_sdio_active:
++  ret = bcmf_chip_active(priv, true);
++  if (ret != OK || priv->bc_configured)
++    {
++      return ret;
++    }
++
++  ninfo("Interface activated\n");
++
++  ret = bcmf_wl_configure(priv);
+   if (ret != OK)
+     {
+-      bcmf_bus_interface_active(priv, false);
++      bcmf_wl_active(priv, false);
++      return ret;
++    }
++
++  priv->bc_configured = true;
++  return OK;
++}
++
++/****************************************************************************
++ * Name: bcmf_wl_use_gpio
++ *
++ * Description:
++ *   Make sure that the chip runs, also if the network is down.  From now on,
++ *   it is not switched off anymore, because its outputs would change.
++ *
++ ****************************************************************************/
++
++int bcmf_wl_use_gpio(FAR struct bcmf_dev_s *priv)
++{
++  int ret;
++
++  /* This never changes back, so the usual case does not need the mutex.  It
++   * can be held for seconds, for example while joining a network.
++   */
++
++  if (priv->bc_gpio)
++    {
++      return OK;
++    }
++
++  ret = nxmutex_lock(&priv->ioctl_mutex);
++  if (ret < 0)
++    {
++      return ret;
++    }
++
++  ret = bcmf_chip_active(priv, true);
++  if (ret == OK)
++    {
++      priv->bc_gpio = true;
+     }
+ 
++  nxmutex_unlock(&priv->ioctl_mutex);
+   return ret;
+ }
+ 
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.h b/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.h
+index f1476e8d..63614bad 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.h
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_driver.h
+@@ -66,6 +66,9 @@ struct bcmf_dev_s
+   FAR struct bcmf_bus_dev_s *bus; /* Bus interface structure */
+ 
+   bool bc_bifup;             /* true:ifup false:ifdown */
++  bool bc_running;           /* The chip runs its firmware */
++  bool bc_configured;        /* It also has the CLM and the settings */
++  bool bc_gpio;              /* Its GPIOs are in use: it has to keep running */
+   struct work_s bc_rxwork;   /* For deferring rx work to the work queue */
+   struct work_s bc_pollwork; /* For deferring poll work to the work queue */
+ 
+@@ -163,6 +166,8 @@ int bcmf_wl_enable(FAR struct bcmf_dev_s *priv, bool enable);
+ 
+ int bcmf_wl_active(FAR struct bcmf_dev_s *priv, bool active);
+ 
++int bcmf_wl_use_gpio(FAR struct bcmf_dev_s *priv);
++
+ #ifdef CONFIG_IEEE80211_BROADCOM_LOWPOWER
+ int bcmf_wl_set_dtim(FAR struct bcmf_dev_s *priv, uint32_t interval_ms);
+ #endif
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gpio.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gpio.c
+index 1b56a207..73c51aff 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gpio.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gpio.c
+@@ -29,7 +29,7 @@
+ #include <nuttx/wireless/ieee80211/bcmf_gpio.h>
+ 
+ #include "bcmf_cdc.h"
+-#include "bcmf_interface.h"
++#include "bcmf_driver.h"
+ 
+ /****************************************************************************
+  * Public Functions
+@@ -37,6 +37,13 @@
+ 
+ /****************************************************************************
+  * Name: bcmf_set_gpio
++ *
++ * Description:
++ *   Set an output of the chip.  This does not need the network: the first
++ *   time that an output is set to 1, or that a pin is read, the chip gets
++ *   its firmware.  This takes some time.  After this, the chip keeps
++ *   running, also if the network is down.
++ *
+  ****************************************************************************/
+ 
+ int bcmf_set_gpio(FAR struct bcmf_dev_s *priv, int pin, bool value)
+@@ -48,10 +55,22 @@ int bcmf_set_gpio(FAR struct bcmf_dev_s *priv, int pin, bool value)
+     } buffer;
+ 
+   uint32_t buf_len = sizeof(buffer);
++  int ret;
++
++  /* All the outputs are 0 before the first use.  So do not start the chip
++   * only because the driver of the LEDs switches them off when it is
++   * registered.
++   */
++
++  if (!value && !priv->bc_gpio)
++    {
++      return OK;
++    }
+ 
+-  if (!(((FAR bcmf_interface_dev_t *)priv->bus)->ready))
++  ret = bcmf_wl_use_gpio(priv);
++  if (ret != OK)
+     {
+-      return -EIO;
++      return ret;
+     }
+ 
+   buffer.mask  = 1u << pin;
+@@ -75,9 +94,10 @@ int bcmf_get_gpio(FAR struct bcmf_dev_s *priv, int pin, bool *value)
+   uint32_t buf_len = sizeof(buffer);
+   int      ret;
+ 
+-  if (!(((FAR bcmf_interface_dev_t *)priv->bus)->ready))
++  ret = bcmf_wl_use_gpio(priv);
++  if (ret != OK)
+     {
+-      return -EIO;
++      return ret;
+     }
+ 
+   ret = bcmf_cdc_iovar_request(priv,

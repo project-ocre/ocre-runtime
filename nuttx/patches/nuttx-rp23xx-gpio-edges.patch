@@ -1,0 +1,83 @@
+arch/arm/rp23xx: Allow GPIO interrupts for both edges.
+
+An interrupt of a pin could only be for one edge, although the chip has one
+enable bit for each of them. So the button of the Pimoroni Pico Plus 2 W had an
+interrupt when it was pressed, but not when it was released, and who waited with
+/dev/buttons did not see this.
+
+Add the mode RP23XX_GPIO_INTR_EDGE_BOTH, and use it for this button.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/arm/src/rp23xx/rp23xx_gpio.c b/arch/arm/src/rp23xx/rp23xx_gpio.c
+index e4764124..13accc01 100644
+--- a/arch/arm/src/rp23xx/rp23xx_gpio.c
++++ b/arch/arm/src/rp23xx/rp23xx_gpio.c
+@@ -373,7 +373,7 @@ int rp23xx_gpio_irq_attach(uint32_t gpio, uint32_t intrmode,
+     }
+ 
+   DEBUGASSERT(gpio < RP23XX_GPIO_NUM);
+-  DEBUGASSERT(intrmode <= RP23XX_GPIO_INTR_EDGE_HIGH);
++  DEBUGASSERT(intrmode <= RP23XX_GPIO_INTR_EDGE_BOTH);
+ 
+   /* Save handler information */
+ 
+@@ -399,16 +399,27 @@ int rp23xx_gpio_irq_attach(uint32_t gpio, uint32_t intrmode,
+ void rp23xx_gpio_enable_irq(uint32_t gpio)
+ {
+   uint32_t reg;
++  uint32_t bits;
+ 
+   DEBUGASSERT(gpio < RP23XX_GPIO_NUM);
+ 
+   if (g_gpio_irq_handlers[gpio] != NULL)
+     {
+-      /* Set interrupt enable bit */
++      /* There is one interrupt enable bit for each level and each edge */
++
++      if (g_gpio_irq_modes[gpio] == RP23XX_GPIO_INTR_EDGE_BOTH)
++        {
++          bits = (1 << RP23XX_GPIO_INTR_EDGE_LOW) |
++                 (1 << RP23XX_GPIO_INTR_EDGE_HIGH);
++        }
++      else
++        {
++          bits = 1 << g_gpio_irq_modes[gpio];
++        }
+ 
+       reg = RP23XX_IO_BANK0_PROC_INTE(gpio, 0);
+       clrbits_reg32(0xf << ((gpio % 8) * 4), reg);
+-      setbits_reg32(0x1 << ((gpio % 8) * 4 + g_gpio_irq_modes[gpio]), reg);
++      setbits_reg32(bits << ((gpio % 8) * 4), reg);
+     }
+ }
+ 
+diff --git a/arch/arm/src/rp23xx/rp23xx_gpio.h b/arch/arm/src/rp23xx/rp23xx_gpio.h
+index 2184390d..03aaf175 100644
+--- a/arch/arm/src/rp23xx/rp23xx_gpio.h
++++ b/arch/arm/src/rp23xx/rp23xx_gpio.h
+@@ -83,6 +83,7 @@
+ #define RP23XX_GPIO_INTR_LEVEL_HIGH 1
+ #define RP23XX_GPIO_INTR_EDGE_LOW   2
+ #define RP23XX_GPIO_INTR_EDGE_HIGH  3
++#define RP23XX_GPIO_INTR_EDGE_BOTH  4
+ 
+ /****************************************************************************
+  * Public Types
+diff --git a/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_buttons.c b/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_buttons.c
+index 7be8caec..e1af8735 100644
+--- a/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_buttons.c
++++ b/boards/arm/rp23xx/pimoroni-pico-plus-2-w/src/rp23xx_buttons.c
+@@ -165,10 +165,10 @@ int board_button_irq(int id, xcpt_t irqhandler, void *arg)
+ 
+       rp23xx_gpio_disable_irq(g_buttons[id]);
+ 
+-      /* Attach the interrupt handler */
++      /* Attach the interrupt handler, for pressing and for releasing it */
+ 
+       ret = rp23xx_gpio_irq_attach(g_buttons[id],
+-                                   RP23XX_GPIO_INTR_EDGE_LOW,
++                                   RP23XX_GPIO_INTR_EDGE_BOTH,
+                                    irqhandler,
+                                    arg);
+       if (ret < 0)

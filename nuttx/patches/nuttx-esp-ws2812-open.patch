@@ -1,0 +1,32 @@
+arch/espressif: Count each open of the WS2812 driver.
+
+Only the first open() was counted, but each close() was. So if a program opened
+and closed the device while another one had it open, the buffer was freed, and
+the next write() of the other one used it.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/risc-v/src/common/espressif/esp_ws2812.c b/arch/risc-v/src/common/espressif/esp_ws2812.c
+index df1af76d..b098f727 100644
+--- a/arch/risc-v/src/common/espressif/esp_ws2812.c
++++ b/arch/risc-v/src/common/espressif/esp_ws2812.c
+@@ -309,6 +309,7 @@ static int esp_open(struct file *filep)
+ 
+       ledinfo("esp_ws2812 re-open dev: 0x%p\n", dev_data);
+ 
++      priv->open_count += 1;
+       ret = OK;
+       goto post_and_return;
+     }
+diff --git a/arch/xtensa/src/common/espressif/esp_ws2812.c b/arch/xtensa/src/common/espressif/esp_ws2812.c
+index 638ad1b6..d1f3ca43 100644
+--- a/arch/xtensa/src/common/espressif/esp_ws2812.c
++++ b/arch/xtensa/src/common/espressif/esp_ws2812.c
+@@ -313,6 +313,7 @@ static int esp_open(struct file *filep)
+ 
+       ledinfo("esp_ws2812 re-open dev: 0x%p\n", dev_data);
+ 
++      priv->open_count += 1;
+       ret = OK;
+       goto post_and_return;
+     }

@@ -1,0 +1,89 @@
+drivers/ioexpander: Fail GPIOC_SETPINTYPE if the type is fixed.
+
+Most boards register their pins with a fixed type, and have no go_setpintype.
+GPIOC_SETPINTYPE only had a DEBUGASSERT() for this. Without assertions, it
+called a NULL function: "gpio -t 0 /dev/gpio2" stopped a Raspberry Pi RP2350.
+GPIOC_SETDEBOUNCE and GPIOC_IRQ_SETMASK had the same problem.
+
+These three methods are optional now, and the commands fail with ENOSYS. This is
+checked before the interrupt of the pin is disabled.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/drivers/ioexpander/gpio.c b/drivers/ioexpander/gpio.c
+index 2a5c33dc..0ea5d95f 100644
+--- a/drivers/ioexpander/gpio.c
++++ b/drivers/ioexpander/gpio.c
+@@ -951,6 +951,16 @@ static int gpio_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+               break;
+             }
+ 
++          /* The type of many pins is fixed by the board.  Check this before
++           * the interrupt is disabled.
++           */
++
++          if (dev->gp_ops->go_setpintype == NULL)
++            {
++              ret = -ENOSYS;
++              break;
++            }
++
+           /* Disable interrupt if pin had an interrupt pintype previously */
+ 
+           if (dev->gp_pintype >= GPIO_INTERRUPT_PIN)
+@@ -965,7 +975,6 @@ static int gpio_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+ 
+           /* Change pintype */
+ 
+-          DEBUGASSERT(dev->gp_ops->go_setpintype != NULL);
+           ret = dev->gp_ops->go_setpintype(dev, pintype);
+           if (ret < 0)
+             {
+@@ -1000,7 +1009,12 @@ static int gpio_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+ 
+       case GPIOC_SETDEBOUNCE:
+         {
+-          DEBUGASSERT(dev->gp_ops->go_setdebounce != NULL);
++          if (dev->gp_ops->go_setdebounce == NULL)
++            {
++              ret = -ENOSYS;
++              break;
++            }
++
+           ret = dev->gp_ops->go_setdebounce(dev, arg);
+           break;
+         }
+@@ -1017,7 +1031,12 @@ static int gpio_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+         {
+           bool mask = (bool)arg;
+ 
+-          DEBUGASSERT(dev->gp_ops->go_setmask != NULL);
++          if (dev->gp_ops->go_setmask == NULL)
++            {
++              ret = -ENOSYS;
++              break;
++            }
++
+           ret = dev->gp_ops->go_setmask(dev, mask);
+           break;
+         }
+diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
+index c065e0ca..8661f47e 100644
+--- a/include/nuttx/ioexpander/gpio.h
++++ b/include/nuttx/ioexpander/gpio.h
+@@ -144,9 +144,12 @@ typedef CODE int (*pin_interrupt_t)(FAR struct gpio_dev_s *dev, uint8_t pin);
+  *     for other pin types, may be NULL.
+  *   - go_attach and go_enable.  Required only for the GPIO_INTERRUPT_PIN pin
+  *     type.  Unused for other pin types, may be NULL.
+- *   - go_setpintype.  Required for all pin types.
+- *   - go_setdebounce.  Required for all pin types.
+- *   - go_setmask.  Required only for the GPIO_INTERRUPT_PIN pin
++ *   - go_setpintype.  Optional.  When NULL, the type of the pin is fixed,
++ *     and GPIOC_SETPINTYPE fails with ENOSYS.
++ *   - go_setdebounce.  Optional.  When NULL, GPIOC_SETDEBOUNCE fails with
++ *     ENOSYS.
++ *   - go_setmask.  Optional for the GPIO_INTERRUPT_PIN pin type.  When NULL,
++ *     GPIOC_IRQ_SETMASK fails with ENOSYS.
+  *   - go_toggle.  Optional for GPIO_OUTPUT_PIN pin type.  When provided,
+  *     performs an atomic toggle and returns the new level.  When NULL,
+  *     GPIOC_TOGGLE falls back to go_read + go_write.
