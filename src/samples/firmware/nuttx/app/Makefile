@@ -14,6 +14,11 @@ MODULE = $(CONFIG_OCRE_FIRMWARE)
 
 MAINSRC = main.c
 CSRCS = preload.c images.c
+
+ifeq ($(CONFIG_DEV_GPIO),y)
+CSRCS += pins.c
+endif
+
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/programs/nuttx
 
 include $(APPDIR)/Application.mk

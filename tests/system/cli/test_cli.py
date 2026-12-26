@@ -2133,6 +2133,33 @@ class Devices(TestCase):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
 
+    @needs("has_connected_button")
+    def test_gpio_button(self):
+        led = "ocre run --rm -D /dev/led=gpio,name=led0,out cli.wasm write /dev/led"
+        button = "/dev/button=gpio,name=sw0"
+        self.assertEqual(
+            "0\n", self.ok(f"ocre run --rm -D {button} cli.wasm read /dev/button"))
+        for edge, pressed, released in (("rising", "1\n", "1\n"), ("falling", "", "0\n"), ("both", "1\n", "1\n0\n")):
+            # Several containers can wait for the same pin
+            for name in ("a", "b"):
+                self.ok(f"ocre run -d -n {name} -D {button},edge={edge} cli.wasm open /dev/button out ready "
+                        f"next /dev/button {released.count(chr(10))}")
+                self.wait_for_log(name, "ready\n")
+            self.ok(f"{led} 1")
+            for name in ("a", "b"):
+                self.wait_for_log(name, f"ready\n{pressed}")
+            self.ok(f"{led} 0")
+            for name in ("a", "b"):
+                self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
+                self.assertEqual(f"ready\n{released}",
+                                 self.ok(f"ocre logs {name}"))
+                self.ok(f"ocre rm {name}")
+        # An output cannot be an input, the console is not a pin, and there are no ports
+        for options in ("name=led0", "name=led0,edge=both", "name=console", "name=", "name=../dev/led0",
+                        "port=gpio0,pin=0"):
+            self.fails(f"ocre create -D /dev/x=gpio,{options} cli.wasm",
+                       "Failed to create container")
+
     @needs("has_mmio")
     def test_mmio(self):
         # The counters of the board. The first register is the LEDs.

@@ -142,6 +142,9 @@ class Target:
     #: The name that the board gives to a LED
     led = None
 
+    #: The button "sw0" is connected to this LED
+    has_connected_button = False
+
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
@@ -639,6 +642,8 @@ class Nuttx(Target):
     examples = ("nuttx",)
 
     mode = "daemon"
+    led = "led0"
+    has_connected_button = True
     port = 2323
     container_port = 2324
     has_start_at_boot = False
@@ -757,6 +762,7 @@ class Nuttx(Target):
 
 class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
+    has_connected_button = False
     port = 23
     can_crash = False
 

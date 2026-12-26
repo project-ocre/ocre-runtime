@@ -31,6 +31,7 @@
 #endif
 
 #include "command.h"
+#include "pins.h"
 #include "preload.h"
 
 #define START_INTERVAL_US 20000
@@ -194,6 +195,9 @@ static void start_daemon(void)
 int main(int argc, char *argv[])
 {
 	mount_temporary();
+#ifdef CONFIG_DEV_GPIO
+	ocre_firmware_register_pins();
+#endif
 
 	/* If something fails, the user can still find out more in the shell */
 

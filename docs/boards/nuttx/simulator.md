@@ -66,6 +66,17 @@ Then add this option to the command above:
 -drive if=pflash,unit=1,format=raw,file=flash.bin
 ```
 
+## LED and button
+
+There are none, but the containers can use the [pins](../../vfs/drivers/gpio.md) `led0` and `sw0`, as on a board. They are connected: the button is pressed while the LED is on. So one container can wait for what another one does:
+
+```
+nsh> ocre run -d -D /dev/button=gpio,name=sw0,edge=rising button.wasm
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+Both programs are in the [examples](../../vfs/drivers/gpio.md#examples) of the driver.
+
 ## Network
 
 Download an image from a web server in your computer. In the simulator, it is `127.0.0.1`:
