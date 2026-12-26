@@ -10,14 +10,6 @@
 
 #include <ocre/ocre.h>
 
-const struct ocre_container_args args = {
-	.capabilities =
-		(const char *[]){
-			"ocre:api",
-			NULL,
-		},
-};
-
 static void print_exit_status(const char *name, int status)
 {
 	if (OCRE_WIFSIGNALED(status)) {
@@ -27,13 +19,59 @@ static void print_exit_status(const char *name, int status)
 	}
 }
 
-int main(int argc, char *argv[])
+/* Create a container, run it until it ends, and remove it. If seconds is not zero, kill it after this time. */
+static int run(struct ocre_context *ocre, const char *image, const struct ocre_container_args *args,
+	       unsigned int seconds)
 {
-	int rc;
 	int status;
 
-	rc = ocre_initialize(NULL);
-	if (rc) {
+	/* A container that is not detached would block us until it ends */
+
+	struct ocre_container *container = ocre_context_create_container(
+		ocre, image, "wamr/wasip1", NULL, true, false, args, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	if (!container) {
+		fprintf(stderr, "Failed to create container\n");
+		return -1;
+	}
+
+	if (ocre_container_start(container)) {
+		fprintf(stderr, "Failed to start container\n");
+		return -1;
+	}
+
+	if (seconds) {
+		sleep(seconds);
+
+		if (ocre_container_kill(container)) {
+			fprintf(stderr, "Failed to kill container\n");
+			return -1;
+		}
+	}
+
+	if (ocre_container_wait(container, &status)) {
+		fprintf(stderr, "Failed to wait for container\n");
+		return -1;
+	}
+
+	print_exit_status(image, status);
+
+	if (ocre_context_remove_container(ocre, container)) {
+		fprintf(stderr, "Failed to remove container\n");
+		return -1;
+	}
+
+	return 0;
+}
+
+int main(int argc, char *argv[])
+{
+	const struct ocre_container_args filesystem = {.capabilities = (const char *[]){"filesystem", NULL}};
+
+	/* The same volume for both of them */
+
+	const struct ocre_container_args shared = {.mounts = (const char *[]){"demo:/shared", NULL}};
+
+	if (ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to initialize the runtime engines\n");
 		return 1;
 	}
@@ -44,133 +82,16 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	struct ocre_container *hello_world =
-		ocre_context_create_container(ocre, "hello-world.wasm", "wamr/wasip1", NULL, false, false, &args,
-					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	/* The last one would sleep for longer */
 
-	if (!hello_world) {
-		fprintf(stderr, "Failed to create container\n");
+	if (run(ocre, "hello-world.wasm", NULL, 0) || run(ocre, "filesystem.wasm", &filesystem, 0) ||
+	    run(ocre, "shared-filesystem-writer.wasm", &shared, 0) ||
+	    run(ocre, "shared-filesystem-reader.wasm", &shared, 0) || run(ocre, "sleep5_return0.wasm", NULL, 2)) {
 		return 1;
 	}
 
-	rc = ocre_container_start(hello_world);
-	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
-		return 1;
-	}
-
-	rc = ocre_context_remove_container(ocre, hello_world);
-	if (rc) {
-		fprintf(stderr, "Failed to remove container\n");
-		return 1;
-	}
-
-	struct ocre_container *blinky =
-		ocre_context_create_container(ocre, "blinky.wasm", "wamr/wasip1", NULL, true, false, &args,
-					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-
-	if (!blinky) {
-		fprintf(stderr, "Failed to create container\n");
-		return 1;
-	}
-
-	rc = ocre_container_start(blinky);
-	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
-		return 1;
-	}
-
-	sleep(2);
-
-	rc = ocre_container_kill(blinky);
-	if (rc) {
-		fprintf(stderr, "Failed to kill container\n");
-		return 1;
-	}
-
-	rc = ocre_container_wait(blinky, &status);
-	if (rc) {
-		fprintf(stderr, "Failed to wait for container\n");
-		return 1;
-	}
-
-	print_exit_status("Container", status);
-
-	rc = ocre_context_remove_container(ocre, blinky);
-	if (rc) {
-		fprintf(stderr, "Failed to remove container\n");
-		return 1;
-	}
-
-	struct ocre_container *subscriber =
-		ocre_context_create_container(ocre, "subscriber.wasm", "wamr/wasip1", NULL, true, false, &args,
-					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-
-	if (!subscriber) {
-		fprintf(stderr, "Failed to create container\n");
-		return 1;
-	}
-
-	struct ocre_container *publisher =
-		ocre_context_create_container(ocre, "publisher.wasm", "wamr/wasip1", NULL, true, false, &args,
-					      STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-
-	if (!publisher) {
-		fprintf(stderr, "Failed to create container\n");
-		return 1;
-	}
-
-	rc = ocre_container_start(subscriber);
-	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
-		return 1;
-	}
-
-	rc = ocre_container_start(publisher);
-	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
-		return 1;
-	}
-
-	sleep(4);
-
-	rc = ocre_container_kill(subscriber);
-	if (rc) {
-		fprintf(stderr, "Failed to kill subscriber container\n");
-		return 1;
-	}
-
-	rc = ocre_container_kill(publisher);
-	if (rc) {
-		fprintf(stderr, "Failed to kill publisher container\n");
-		return 1;
-	}
-
-	rc = ocre_container_wait(subscriber, &status);
-	if (rc) {
-		fprintf(stderr, "Failed to wait for subscriber container\n");
-		return 1;
-	}
-
-	print_exit_status("Subscriber", status);
-
-	rc = ocre_container_wait(publisher, &status);
-	if (rc) {
-		fprintf(stderr, "Failed to wait for publisher container\n");
-		return 1;
-	}
-
-	print_exit_status("Publisher", status);
-
-	rc = ocre_context_remove_container(ocre, subscriber);
-	if (rc) {
-		fprintf(stderr, "Failed to remove subscriber\n");
-		return 1;
-	}
-
-	rc = ocre_context_remove_container(ocre, publisher);
-	if (rc) {
-		fprintf(stderr, "Failed to remove publisher\n");
+	if (ocre_context_remove_volume(ocre, "demo")) {
+		fprintf(stderr, "Failed to remove volume\n");
 		return 1;
 	}
 

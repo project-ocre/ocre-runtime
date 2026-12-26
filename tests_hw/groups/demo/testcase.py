@@ -19,12 +19,11 @@ the strings from each section of a successful run appears in the output of that 
 
 lines_to_check = [
     "powered by Ocre",
-    "Generic blinking started.",
-    "Container exited with status 0",
-    "Subscriber initialized",
-    "Publisher initialized",
-    "Subscriber exited with status 0",
-    "Publisher exited with status 0",
+    "hello-world.wasm exited with code 0",
+    "filesystem.wasm exited with code 0",
+    "buffer read = Hello World",
+    "shared-filesystem-reader.wasm exited with code 0",
+    "sleep5_return0.wasm terminated by signal 9",
     "Demo completed successfully",
 ]
 
