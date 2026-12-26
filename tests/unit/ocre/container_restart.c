@@ -12,8 +12,11 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "ocre_fixture.h"
 
@@ -69,6 +72,29 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, 
 	return rc == ETIMEDOUT ? 0 : rc;
 }
 
+int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg);
+int __real_pthread_join(pthread_t thread, void **value);
+
+static atomic_int threads; /* That were created, and not joined yet */
+
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg)
+{
+	const int rc = __real_pthread_create(thread, attr, start, arg);
+
+	threads += !rc;
+
+	return rc;
+}
+
+int __wrap_pthread_join(pthread_t thread, void **value)
+{
+	const int rc = __real_pthread_join(thread, value);
+
+	threads -= !rc;
+
+	return rc;
+}
+
 static void sleep_ms(int ms)
 {
 	nanosleep(&(struct timespec){.tv_nsec = ms * 1000000L}, NULL);
@@ -103,6 +129,7 @@ void setUp(void)
 {
 	now_ms = 5000;
 	deadline_ms = 0;
+	threads = 0;
 	ocre_fixture_set_up();
 }
 
@@ -311,6 +338,49 @@ static void test_start_while_waiting(void)
 	ASSERT_STATUS(RUNNING, container);
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(100, exit_and_get_delay(f, 1));
+}
+
+/* Several callers find it waiting. The first one starts it again, and it can end and wait again before the others look.
+ * A container never has two threads: nobody would join the first one, and both would use the same runtime context.
+ */
+static void test_start_race(void)
+{
+	struct ocre_container *container = start("always");
+
+	fake_exit(fake_last(), 0);
+	get_delay();
+
+	pthread_mutex_lock(&fake.mutex);
+	fake.exit_at_once = true;
+	pthread_mutex_unlock(&fake.mutex);
+
+	for (int i = 0; i < 300; i++) {
+		struct worker workers[4];
+
+		for (size_t j = 0; j < sizeof(workers) / sizeof(workers[0]); j++) {
+			worker_start(&workers[j], start_worker, container);
+		}
+
+		/* It can also run at that moment, and then the result is an error */
+
+		for (size_t j = 0; j < sizeof(workers) / sizeof(workers[0]); j++) {
+			worker_join(&workers[j]);
+		}
+
+		if (threads != 1) {
+			/* The cleanup would wait forever */
+
+			printf("%s:%d:test_start_race:FAIL: The container has %d threads\n", __FILE__, __LINE__,
+			       threads);
+			fflush(stdout);
+			_exit(1);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	ASSERT_STATUS(STOPPED, container);
+	TEST_ASSERT_EQUAL_INT(0, threads);
 }
 
 static void test_remove_while_waiting(void)
@@ -612,6 +682,7 @@ int main(void)
 	RUN_TEST(test_kill_and_stop_while_waiting);
 	RUN_TEST(test_pause_while_waiting);
 	RUN_TEST(test_start_while_waiting);
+	RUN_TEST(test_start_race);
 	RUN_TEST(test_remove_while_waiting);
 	RUN_TEST(test_destroy_while_waiting);
 	RUN_TEST(test_kill_and_stop_while_running);
