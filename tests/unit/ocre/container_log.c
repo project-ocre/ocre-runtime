@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -555,6 +556,106 @@ static void test_foreground_is_closed(void)
 	expect(screen[0], "out\n");
 }
 
+/* What the container reads now. There is no more after this. */
+static void expect_input(const struct fake_container *f, const char *text)
+{
+	char data[16];
+
+	TEST_ASSERT_EQUAL_INT(strlen(text), read(f->fds[0], data, sizeof(data)));
+
+	if (*text) {
+		TEST_ASSERT_EQUAL_MEMORY(text, data, strlen(text));
+	}
+}
+
+static void test_set_input(void)
+{
+	int next[2];
+	struct stat own, first;
+	struct worker worker;
+	const int fds = count_open_fds();
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", false, false,
+									 NULL, -1, screen[1], errors[1]);
+	struct fake_container *f = fake_last();
+
+	/* At the beginning, it is the one of this program, but with another number */
+
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, f->fds[0]);
+	TEST_ASSERT_EQUAL_INT(0, fstat(STDIN_FILENO, &own));
+	TEST_ASSERT_EQUAL_INT(0, fstat(f->fds[0], &first));
+	TEST_ASSERT_EQUAL_INT(own.st_ino, first.st_ino);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
+	type("one\n");
+	expect_input(f, "one\n");
+
+	/* Another one while it runs. The caller can close its own file descriptor. */
+
+	open_pipe(next);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, next[0]));
+	close(next[0]);
+	type("lost\n");
+	TEST_ASSERT_EQUAL_INT(4, write(next[1], "two\n", 4));
+	expect_input(f, "two\n");
+
+	/* The end of the file, more than once */
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, -1));
+		expect_input(f, "");
+	}
+
+	/* Now nobody reads the last one anymore */
+
+	TEST_ASSERT_EQUAL_INT(-1, write(next[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+	close(next[1]);
+
+	/* If it fails, nothing changes */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, next[0]));
+	expect_input(f, "lost\n");
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+
+	/* It is closed together with the container */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+	ocre_container_release(container);
+}
+
+static void test_set_input_of_others(void)
+{
+	const struct ocre_container_args args = {.interactive = true};
+
+	/* A detached container, one where the user can attach, and one with a file descriptor of the caller */
+
+	struct ocre_container *containers[] = {
+		ocre_context_create_container(context, "image.wasm", NULL, "a", true, false, NULL, -1, -1, -1),
+		ocre_context_create_container(context, "image.wasm", NULL, "b", true, false, &args, -1, -1, -1),
+		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, keyboard[0], -1,
+					      -1),
+	};
+
+	for (int i = 0; i < 3; i++) {
+		TEST_ASSERT_NOT_NULL(containers[i]);
+		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(containers[i], screen[0]));
+		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(containers[i], -1));
+	}
+
+	TEST_ASSERT_EQUAL_INT(keyboard[0], fake_last()->fds[0]);
+	type("x");
+	expect_input(fake_last(), "x");
+}
+
 /* Attach */
 
 static struct ocre_container *start_interactive(void)
@@ -871,6 +972,7 @@ static void test_null_container(void)
 	TEST_ASSERT_EQUAL_INT(-1, logs(NULL));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(NULL, keyboard[0], screen[1], errors[1], NULL));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_set_foreground(NULL, screen[1], errors[1]));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_set_input(NULL, keyboard[0]));
 }
 
 int main(void)
@@ -893,6 +995,8 @@ int main(void)
 	RUN_TEST(test_input_cannot_be_opened);
 	RUN_TEST(test_foreground);
 	RUN_TEST(test_foreground_is_closed);
+	RUN_TEST(test_set_input);
+	RUN_TEST(test_set_input_of_others);
 	RUN_TEST(test_attach_output);
 	RUN_TEST(test_attach_input);
 	RUN_TEST(test_attach_container_does_not_read);

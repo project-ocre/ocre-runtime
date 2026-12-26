@@ -314,6 +314,13 @@ config OCRE_CONTAINER_LOG_IN_RAM
 	bool
 	default y if OCRE_CONTAINER_LOG_SIZE != 0
 
+config OCRE_CONTAINER_INPUT
+	bool
+	default y
+	---help---
+		ocre_container_set_input(). ocred uses it to give the terminal of the
+		user to a container.
+
 config OCRE_LOG_LEVEL
 	int "Messages included in the build"
 	default 4

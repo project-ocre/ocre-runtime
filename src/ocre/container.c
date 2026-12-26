@@ -95,6 +95,7 @@ struct ocre_container {
 	int foreground[2]; /* Where the output also goes to if it is not detached */
 	int input;	   /* Our end of the input for who is attached. -1 if it has none. */
 	int container_input;
+	int own_input; /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 };
 
 struct container_thread_params {
@@ -199,6 +200,63 @@ static void start_log(struct ocre_container *container)
 }
 
 #endif
+
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
+
+/* So it is possible to change it later, without changing the one of this program */
+static int open_own_input(struct ocre_container *container)
+{
+	container->own_input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+	if (container->own_input < 0) {
+		LOG_ERR("Failed to open the input of the container: errno=%d", errno);
+	}
+
+	return container->own_input;
+}
+
+static int change_own_input(const struct ocre_container *container, int fd)
+{
+	const int new_fd = fd < 0 ? open("/dev/null", O_RDONLY) : fd;
+	const int rc = dup2(new_fd, container->own_input) < 0 ? -1 : 0;
+
+	if (rc) {
+		LOG_ERR("Failed to set the input of container '%s': errno=%d", container->id, errno);
+	}
+
+	if (fd < 0 && new_fd >= 0) {
+		close(new_fd);
+	}
+
+	return rc;
+}
+
+#else
+
+static int open_own_input(struct ocre_container *container)
+{
+	(void)container;
+
+	return STDIN_FILENO;
+}
+
+/* Never called, because own_input is always -1. Zephyr has no dup2(). */
+static int change_own_input(const struct ocre_container *container, int fd)
+{
+	(void)container;
+	(void)fd;
+
+	return -1;
+}
+
+#endif
+
+static void close_input(struct ocre_container *container)
+{
+	if (container->own_input >= 0) {
+		close(container->own_input);
+		container->own_input = -1;
+	}
+}
 
 static void close_log(struct ocre_container *container)
 {
@@ -696,6 +754,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	container->input = -1;
+	container->own_input = -1;
 	container->references = 1;
 
 	const char *policy = arguments ? arguments->restart : NULL;
@@ -772,7 +831,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *w
 	}
 
 	if (stdin_fd < 0) {
-		stdin_fd = detached && arguments && arguments->interactive ? open_input(container) : STDIN_FILENO;
+		if (!detached) {
+			stdin_fd = open_own_input(container);
+		} else {
+			stdin_fd = arguments && arguments->interactive ? open_input(container) : STDIN_FILENO;
+		}
 	}
 	if (stdout_fd < 0) {
 		stdout_fd = open_logged_stream(&container->logged[0]);
@@ -829,6 +892,7 @@ error_mutex:
 	}
 
 error_free:
+	close_input(container);
 	close_log(container);
 	ocre_util_string_array_free(container->argv);
 	ocre_util_string_array_free(container->envp);
@@ -883,6 +947,7 @@ int ocre_container_destroy(struct ocre_container *container)
 		container->runtime->destroy(container->runtime_context);
 	}
 
+	close_input(container);
 	close_log(container);
 
 	ocre_util_string_array_free(container->argv);
@@ -1791,4 +1856,28 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 	container->foreground[1] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
 
 	return 0;
+}
+
+int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
+{
+	int ret = -1;
+
+	if (!container) {
+		LOG_ERR("Invalid container");
+		return -1;
+	}
+
+	pthread_mutex_lock(&container->mutex);
+
+	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN) {
+		LOG_DBG("Container '%s' was removed", container->id);
+	} else if (container->own_input < 0) {
+		LOG_ERR("The input of container '%s' cannot be changed", container->id);
+	} else {
+		ret = change_own_input(container, stdin_fd);
+	}
+
+	pthread_mutex_unlock(&container->mutex);
+
+	return ret;
 }
