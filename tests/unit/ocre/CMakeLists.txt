@@ -33,12 +33,14 @@ target_link_libraries(OcreTestLibrary PUBLIC
 ocre_add_unit_test(library
     SOURCES library.c
     LIBRARIES OcreTestLibrary OcrePlatform
+    WRAP ocre_platform_lock_directory
 )
 
 ocre_add_unit_test(context
     SOURCES context.c
     LIBRARIES OcreTestLibrary
-    WRAP ocre_platform_random pthread_mutex_init pthread_cond_init sem_init
+    WRAP ocre_platform_random pthread_mutex_init pthread_cond_init sem_init pthread_mutex_destroy pthread_cond_destroy
+    sem_destroy
 )
 
 target_include_directories(test_context PRIVATE
@@ -77,6 +79,7 @@ target_compile_definitions(test_keep_containers PRIVATE
 ocre_add_unit_test(container_log
     SOURCES container_log.c ../../../src/ocre/container.c
     LIBRARIES OcreTestLibrary OcrePlatform uthash
+    WRAP write pthread_create pthread_cond_wait
 )
 
 target_include_directories(test_container_log PRIVATE
@@ -103,7 +106,7 @@ ocre_add_unit_test(pull
 ocre_add_unit_test(util
     SOURCES util.c
     LIBRARIES OcreTestLibrary
-    WRAP rmdir
+    WRAP rmdir opendir closedir
 )
 
 target_include_directories(test_util PRIVATE

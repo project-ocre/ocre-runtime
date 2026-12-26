@@ -61,6 +61,10 @@ struct ocre_context *ocre_create_context(const char *workdir);
  * With CONFIG_OCRE_KEEP_CONTAINERS, they are only killed, and the next context with the same working directory has them
  * again. Only the ones that were created with auto_remove are removed.
  *
+ * If a container is still running 5 seconds after it was killed, this fails. Then the context can still be used. It has
+ * the same containers, except for the ones with auto_remove that have ended, but none of the others runs anymore. Check
+ * ocre_context_stop_containers().
+ *
  * @param context A pointer to the Ocre Context to destroy.
  *
  * @return 0 on success, non-zero on failure
@@ -72,7 +76,10 @@ int ocre_destroy_context(struct ocre_context *context);
  *
  * Deinitializes the Ocre Library, destroying all contexts and containers.
  *
- * Any errors will be ignored.
+ * Any errors will be ignored. But a context that cannot be destroyed, because one of its containers does not end, stays
+ * with its containers, and so do all the runtime engines. Call this again when the container has ended. Do not call
+ * ocre_initialize() before that: it would forget the context. To know if this can happen, call ocre_destroy_context()
+ * for each context first.
  */
 void ocre_deinitialize(void);
 

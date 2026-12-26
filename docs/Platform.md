@@ -63,6 +63,7 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On Zephyr, which has a single program and no locks for files, they keep a list in memory |
 | `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
 | `path.h` | `ocre_platform_absolute_path()` | The absolute path of a file or directory. On a system without a current directory, it only copies the path |
+| `empty_input.h` | `ocre_platform_open_empty_input()`, `ocre_platform_close_empty_input()` | The input of a detached container, which is always at its end. This is usually implemented as `open(2)` of `/dev/null`. On Zephyr, it is the standard input, because it never has anything to read |
 | `access.h` | `ocre_platform_may_read_directory()` | Tells if the user of this process can read the source of a mount. On a system without users, it is always true |
 | `download.h` | `ocre_platform_download_file()` | Downloads an image, for `ocre_context_pull_image()`. It is in its own library, because not all the programs need it |
 | `stream.h` | `ocre_platform_open_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on Zephyr and NuttX |

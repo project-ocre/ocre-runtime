@@ -12,6 +12,7 @@ target_sources(OcrePlatform
     ../posix/file_alloc_read.c
     lstat.c
     path.c
+    empty_input.c
     lock.c
     random.c
     stream.c

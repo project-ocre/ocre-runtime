@@ -39,8 +39,13 @@
 /* The root filesystem of a container, in its directory */
 #define ROOTFS_DIR	 "/rootfs"
 
-/* How often ocre_context_stop_containers() looks if they have ended */
+/* How often ocre_context_stop_containers() looks if they have ended, at the most. It begins with less. */
 #define STOP_INTERVAL_US 50000
+
+/* How long a container has to end after it was killed. One that does not end, such as an AOT image that only
+ * calculates, must not block the end of the application forever.
+ */
+#define KILL_TIMEOUT_MS	 5000
 
 /* Where a new container in the list comes from */
 enum origin {
@@ -60,7 +65,6 @@ struct ocre_context {
 	size_t shared_heap_size;
 	bool owns_shared_heap; /* it has to be freed with the context */
 	bool keep_containers;  /* check keeps_containers() */
-	bool destroying;       /* the containers do not remove themselves anymore */
 	bool has_ended_thread;
 	pthread_t ended_thread; /* of a container that has removed itself */
 };
@@ -185,6 +189,7 @@ struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap,
 
 	context->working_directory = strdup(workdir);
 	if (!context->working_directory) {
+		pthread_mutex_destroy(&context->mutex);
 		goto error;
 	}
 
@@ -203,9 +208,6 @@ struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap,
 	return context;
 
 error:
-	if (context) {
-		free(context->working_directory);
-	}
 	free(context);
 
 	return NULL;
@@ -247,36 +249,17 @@ int ocre_context_destroy(struct ocre_context *context)
 {
 	struct container_node *node, *tmp;
 
-	if (lock_context(context)) {
+	/* Kill all the containers. After this, none of them starts again. The ones that remove themselves need the
+	 * context for it, so it is not locked while they end.
+	 */
+
+	if (ocre_context_stop_containers(context, 0)) {
+		LOG_ERR("Cannot destroy the context, because some of its containers do not end");
 		return -1;
 	}
 
-	/* Send kill event to all containers. After this, none of them starts again. */
-
-	LL_FOREACH(context->containers, node)
-	{
-		/* This also fails if it is not running, which is fine. But we would wait forever for one that stays
-		 * paused.
-		 */
-
-		if (end_container(node, ocre_container_kill) &&
-		    ocre_container_get_status(node->container) == OCRE_CONTAINER_STATUS_PAUSED) {
-			pthread_mutex_unlock(&context->mutex);
-			return -1;
-		}
-	}
-
-	/* From now on, nobody else changes the list */
-
-	context->destroying = true;
-
-	pthread_mutex_unlock(&context->mutex);
-
-	/* Wait for all containers to exit */
-
-	LL_FOREACH(context->containers, node)
-	{
-		ocre_container_wait(node->container, NULL);
+	if (lock_context(context)) {
+		return -1;
 	}
 
 	/* Remove all containers. The next context loads the ones that are kept from their directories. */
@@ -290,6 +273,8 @@ int ocre_context_destroy(struct ocre_context *context)
 
 		ocre_context_remove_container_locked(context, node->container);
 	}
+
+	pthread_mutex_unlock(&context->mutex);
 
 	return ocre_context_close(context);
 }
@@ -805,7 +790,14 @@ int ocre_context_start_at_boot(struct ocre_context *context)
 	return ret;
 }
 
-/* Returns 1 if some of them are still running, 0 if not, or -1 on error */
+static bool is_active(ocre_container_status_t status)
+{
+	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
+}
+
+/* Returns 1 if some of them are still running, 0 if not, or -1 on error, also if one of them can never end. If end is
+ * NULL, this only looks.
+ */
 static int end_containers(struct ocre_context *context, int (*end)(struct ocre_container *container))
 {
 	int running = 0;
@@ -817,18 +809,27 @@ static int end_containers(struct ocre_context *context, int (*end)(struct ocre_c
 
 	LL_FOREACH(context->containers, node)
 	{
-		const ocre_container_status_t status = ocre_container_get_status(node->container);
-		const bool active = status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
+		ocre_container_status_t status = ocre_container_get_status(node->container);
 
 		/* One that is stopped can be about to start again, if it has a restart policy. Otherwise this fails,
 		 * which is fine.
 		 */
 
-		if (end && (active || status == OCRE_CONTAINER_STATUS_STOPPED)) {
-			end_container(node, end);
+		if (end && (is_active(status) || status == OCRE_CONTAINER_STATUS_STOPPED)) {
+			const int rc = end_container(node, end);
+
+			/* It can have started again just before this */
+
+			status = ocre_container_get_status(node->container);
+
+			if (rc && end == ocre_container_kill && status == OCRE_CONTAINER_STATUS_PAUSED) {
+				LOG_ERR("Container '%s' stays paused", ocre_container_get_id(node->container));
+				running = -1;
+				break;
+			}
 		}
 
-		running = active ? 1 : running;
+		running = is_active(status) ? 1 : running;
 	}
 
 	pthread_mutex_unlock(&context->mutex);
@@ -847,17 +848,26 @@ static int64_t get_time_ms(void)
 
 int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms)
 {
+	int interval_us = 1000;
+
 	if (!context) {
 		LOG_ERR("Invalid arguments");
 		return -1;
 	}
 
-	const int64_t deadline = get_time_ms() + timeout_ms;
+	const int64_t deadline = get_time_ms() + (timeout_ms > 0 ? timeout_ms : 0);
 	int running = end_containers(context, timeout_ms > 0 ? ocre_container_stop : ocre_container_kill);
 
-	while (running > 0) {
-		usleep(STOP_INTERVAL_US);
+	/* Most of the time they end at once, so do not wait for long at the beginning */
+
+	while (running > 0 && get_time_ms() < deadline + KILL_TIMEOUT_MS) {
+		usleep(interval_us);
+		interval_us = 2 * interval_us < STOP_INTERVAL_US ? 2 * interval_us : STOP_INTERVAL_US;
 		running = end_containers(context, get_time_ms() < deadline ? NULL : ocre_container_kill);
+	}
+
+	if (running > 0) {
+		LOG_ERR("Some containers are still running after they were killed");
 	}
 
 	return running;
@@ -883,7 +893,7 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 
 	int ret = pthread_mutex_unlock(&context->mutex);
 	if (ret) {
-		LOG_ERR("Failed to unlock context mutex: rc=%d", rc);
+		LOG_ERR("Failed to unlock context mutex: rc=%d", ret);
 		return -1;
 	}
 
@@ -896,15 +906,11 @@ void ocre_context_container_ended(struct ocre_context *context, struct ocre_cont
 		return;
 	}
 
-	/* Otherwise, who destroys the context waits for the container and removes it */
-
-	if (!context->destroying) {
-		if (ocre_context_remove_container_locked(context, container)) {
-			LOG_ERR("Failed to automatically remove container");
-		} else {
-			context->ended_thread = pthread_self();
-			context->has_ended_thread = true;
-		}
+	if (ocre_context_remove_container_locked(context, container)) {
+		LOG_ERR("Failed to automatically remove container");
+	} else {
+		context->ended_thread = pthread_self();
+		context->has_ended_thread = true;
 	}
 
 	pthread_mutex_unlock(&context->mutex);

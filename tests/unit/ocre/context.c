@@ -8,6 +8,7 @@
 /* Containers in a context, as defined in <ocre/context.h> and docs/StateInformation.md */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
@@ -28,6 +29,22 @@ int __real_ocre_platform_random(void *buffer, size_t size);
 int __real_pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr);
 int __real_pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr);
 int __real_sem_init(sem_t *sem, int pshared, unsigned int value);
+int __real_pthread_mutex_destroy(pthread_mutex_t *mutex);
+int __real_pthread_cond_destroy(pthread_cond_t *cond);
+int __real_sem_destroy(sem_t *sem);
+
+/* Mutexes, conditions and semaphores that were initialized and not destroyed. Some systems have a fixed number of them.
+ */
+static int objects = 0;
+
+static int count(int rc, int change)
+{
+	if (!rc) {
+		__atomic_add_fetch(&objects, change, __ATOMIC_SEQ_CST);
+	}
+
+	return rc;
+}
 
 /* Name of the function that fails, or NULL */
 static const char *failing_function = NULL;
@@ -46,12 +63,12 @@ static bool fails(const char *name)
 
 int __wrap_pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr)
 {
-	return fails("pthread_mutex_init") ? ENOMEM : __real_pthread_mutex_init(mutex, attr);
+	return fails("pthread_mutex_init") ? ENOMEM : count(__real_pthread_mutex_init(mutex, attr), 1);
 }
 
 int __wrap_pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr)
 {
-	return fails("pthread_cond_init") ? ENOMEM : __real_pthread_cond_init(cond, attr);
+	return fails("pthread_cond_init") ? ENOMEM : count(__real_pthread_cond_init(cond, attr), 1);
 }
 
 int __wrap_sem_init(sem_t *sem, int pshared, unsigned int value)
@@ -61,7 +78,22 @@ int __wrap_sem_init(sem_t *sem, int pshared, unsigned int value)
 		return -1;
 	}
 
-	return __real_sem_init(sem, pshared, value);
+	return count(__real_sem_init(sem, pshared, value), 1);
+}
+
+int __wrap_pthread_mutex_destroy(pthread_mutex_t *mutex)
+{
+	return count(__real_pthread_mutex_destroy(mutex), -1);
+}
+
+int __wrap_pthread_cond_destroy(pthread_cond_t *cond)
+{
+	return count(__real_pthread_cond_destroy(cond), -1);
+}
+
+int __wrap_sem_destroy(sem_t *sem)
+{
+	return count(__real_sem_destroy(sem), -1);
 }
 
 /* The first calls of ocre_platform_random() return the same numbers */
@@ -142,6 +174,46 @@ static void test_create_defaults(void)
 	TEST_ASSERT_EQUAL_STRING("image.wasm", ocre_container_get_image(container));
 	TEST_ASSERT_FALSE(ocre_container_is_detached(container));
 	TEST_ASSERT_FALSE(tmp_exists("containers/my-id"));
+}
+
+/* The input of the program is not for them. The next test is about a file descriptor of the caller. */
+static void test_input_of_detached_containers(void)
+{
+	char data[8];
+	int input[2];
+	const int fds = count_open_fds();
+	const int saved = dup(STDIN_FILENO);
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(input));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(input[0], F_SETFL, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(5, write(input[1], "input", 5));
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(input[0], STDIN_FILENO));
+
+	ssize_t len[2] = {-1, -1};
+
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_container_args args = {.interactive = i, .stdin_fd = -i};
+		struct ocre_container *container = create_with_args("c", &args);
+
+		if (container) {
+			len[i] = read(fake_last()->fds[0], data, sizeof(data));
+			ocre_context_remove_container(context, container);
+		}
+	}
+
+	const ssize_t left = read(STDIN_FILENO, data, sizeof(data));
+
+	dup2(saved, STDIN_FILENO);
+	close(saved);
+	close(input[0]);
+	close(input[1]);
+
+	/* They found the end, and everything is still there for the program */
+
+	TEST_ASSERT_EQUAL_INT(0, len[0]);
+	TEST_ASSERT_EQUAL_INT(0, len[1]);
+	TEST_ASSERT_EQUAL_INT(5, left);
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
 static void test_create_with_everything(void)
@@ -279,6 +351,7 @@ static void test_create_rejects_invalid_mounts(void)
 		"/tmp:tmp",  "/tmp:/",	 "vol",	       "vol:",	      "vol:tmp",       "vol:/",
 		"Vol:/v",    ".v:/v",	 "..:/v",      "a/b:/v",      "a/../b:/v",     "v ol:/v",
 		"/tmp:/:ro", "/tmp:/v:", "/tmp:/v:rw", "/tmp:/v:ro:", "/tmp:/v:ro:ro", "/tmp::ro",
+		"/tmp:/.",   "/tmp://",	 "/tmp:/v/..", "vol:/./",     "/tmp:/.:ro",
 	};
 
 	for (size_t i = 0; i < sizeof(mounts) / sizeof(mounts[0]); i++) {
@@ -685,6 +758,8 @@ static void test_create_without_system_resources(void)
 {
 	static const char *const functions[] = {"pthread_mutex_init", "pthread_cond_init", "sem_init"};
 
+	const int before = objects;
+
 	for (int i = 0; i < 3; i++) {
 		failures = 0;
 		failing_function = functions[i];
@@ -693,12 +768,37 @@ static void test_create_without_system_resources(void)
 
 		TEST_ASSERT_EQUAL_INT_MESSAGE(1, failures, functions[i]);
 		TEST_ASSERT_NULL_MESSAGE(container, functions[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(before, objects, functions[i]);
 		assert_count(0);
 		TEST_ASSERT_EQUAL_INT(0, fake.count);
 		TEST_ASSERT_FALSE(tmp_exists("containers/id"));
 	}
 
 	TEST_ASSERT_NOT_NULL(create_with_filesystem("id"));
+}
+
+/* A context that cannot be created leaves nothing behind */
+static void test_context_without_memory(void)
+{
+	const int before = objects;
+
+	for (bool failed = true; failed;) {
+		static int n = 0;
+
+		fail_alloc_start(++n);
+		struct ocre_context *other = ocre_create_context(tmp_path("other"));
+		failed = fail_alloc_stop();
+
+		/* Not every allocation is needed for a context */
+
+		TEST_ASSERT_TRUE(other || failed);
+
+		if (other) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+		}
+
+		TEST_ASSERT_EQUAL_INT(before, objects);
+	}
 }
 
 /* Random IDs */
@@ -1186,6 +1286,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_create_defaults);
+	RUN_TEST(test_input_of_detached_containers);
 	RUN_TEST(test_create_with_everything);
 	RUN_TEST(test_create_uses_the_runtime_by_name);
 	RUN_TEST(test_create_rejects_invalid_names);
@@ -1206,6 +1307,7 @@ int main(void)
 	RUN_TEST(test_create_failure_in_the_runtime);
 	RUN_TEST(test_create_without_memory);
 	RUN_TEST(test_create_without_system_resources);
+	RUN_TEST(test_context_without_memory);
 	RUN_TEST(test_random_ids);
 	RUN_TEST(test_random_id_already_in_use);
 	RUN_TEST(test_random_id_failure);

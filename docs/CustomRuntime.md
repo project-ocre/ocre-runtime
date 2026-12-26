@@ -109,7 +109,7 @@ Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpaus
 3. `ocre_container_start()` creates a thread, which calls `thread_execute()`. While it runs, the API can call `kill()`, `stop()`, `pause()` and `unpause()`.
 4. After `thread_execute()` returns, the container can be started again, by the application or because of its restart policy. Then `thread_execute()` is called again with the same pointer, in a new thread. Only a container that starts again because of its restart policy uses the same thread if there is no memory for a new one. There are never two at the same time for one container.
 5. `ocre_context_remove_container()` calls `destroy()`. It is only called if the container was never started, or after its thread has ended. A container that removes itself calls it too, from another thread, or from its own one if there is no memory for another one. The end of the context does the same for all its containers. If one is running, it is killed first.
-6. `ocre_deinitialize()` destroys the contexts, and then calls `deinit()`. After this, the application can call `ocre_initialize()` again.
+6. `ocre_deinitialize()` destroys the contexts, and then calls `deinit()`. After this, the application can call `ocre_initialize()` again. If a container is still running, its context is not destroyed, and `deinit()` is not called for any runtime engine.
 
 ## Threads
 
@@ -231,7 +231,7 @@ Do not return a plain number. For example, 3 or -1 would mean that the container
 
 ### Kill
 
-`kill()` only asks for the end, and returns. `thread_execute()` must notice it and return soon, whatever the container is doing: a loop, a sleep, or waiting for input. Ocre does not stop the thread by force. **If a container cannot be killed, `ocre_destroy_context()` and `ocre_deinitialize()` never return.**
+`kill()` only asks for the end, and returns. `thread_execute()` must notice it and return soon, whatever the container is doing: a loop, a sleep, or waiting for input. Ocre does not stop the thread by force. **If a container cannot be killed, its context cannot be destroyed:** `ocre_context_stop_containers()` and `ocre_destroy_context()` wait for 5 seconds and fail, and `ocre_deinitialize()` leaves the context and the runtime engines as they are.
 
 Ocre only calls `kill()` after the semaphore was posted, and while the container is running. But the container can also have just ended, and Ocre has not noticed it yet.
 

@@ -179,15 +179,16 @@ struct ocre_container_args {
 
 	/** @brief Keep the input of a detached container open, for ocre_container_attach()
 	 *
-	 * Otherwise, a detached container has no input. If it is not detached, this is ignored.
+	 * Otherwise, the input of a detached container is always at its end. If it is not detached, this is ignored.
 	 */
 	bool interactive;
 
 	/** @brief File descriptor that the container uses as its standard input
 	 *
-	 * With 0, or a negative number, it is the default one: the standard input of this process, or the one for
-	 * ocre_container_attach() if the container is detached and interactive. With the daemon, a detached container
-	 * has no input by default. To give it the standard input of this process, duplicate it with dup().
+	 * With 0, or a negative number, it is the default one: the standard input of this process, but only if the
+	 * container is not detached. A detached container never reads it. If it is interactive, it gets what is typed
+	 * in ocre_container_attach(). If not, its input is always at the end. To give it the standard input of this
+	 * process anyway, duplicate it with dup().
 	 *
 	 * The file descriptors must stay open for as long as the container can use them. Ocre does not close them.
 	 */
@@ -314,6 +315,9 @@ int ocre_context_start_at_boot(struct ocre_context *context);
  * It asks all the containers to stop, and waits for them. The ones that are still running after the timeout are killed.
  * No container starts again because of its restart policy.
  *
+ * A container can also ignore that it was killed, for example an AOT image that only calculates. So this only waits for
+ * 5 more seconds after the kill, and then fails. The containers that did not end are still running.
+ *
  * This is different from ocre_container_stop() for each container. That one means that the user does not want the
  * container to run anymore. This one means that the containers have to end now, but it does not change what the user
  * wants. So ocre_context_start_at_boot() starts the same ones again the next time.
@@ -326,7 +330,7 @@ int ocre_context_start_at_boot(struct ocre_context *context);
  * @param context A pointer to the context with the containers
  * @param timeout_ms How long they can take, in milliseconds. With 0, they are killed immediately.
  *
- * @return 0 if no container is running anymore, non-zero on failure
+ * @return 0 if no container is running anymore, non-zero on failure, also if a container did not end
  */
 int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms);
 

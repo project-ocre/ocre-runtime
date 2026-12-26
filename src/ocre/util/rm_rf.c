@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@ struct dir_stack_node {
 	char *path;
 	DIR *dir;
 	int is_removal_phase;
+	int skip; /* Entries at the beginning that stay, because they could not be removed */
 	struct dir_stack_node *next;
 };
 
@@ -40,24 +42,60 @@ static struct dir_stack_node *push_dir(struct dir_stack_node *stack, const char 
 
 	node->dir = NULL;
 	node->is_removal_phase = is_removal_phase;
+	node->skip = 0;
 	node->next = stack;
 
 	return node;
 }
 
-static struct dir_stack_node *pop_dir(struct dir_stack_node *stack)
+static bool is_dot(const char *name)
 {
-	if (!stack) {
-		return NULL;
+	return !strcmp(name, ".") || !strcmp(name, "..");
+}
+
+/* Only one directory is open at a time, because some systems have few of them for the whole device, and a tree can be
+ * deeper than that. So a directory is closed while its subdirectories are removed, and opened again after. What is left
+ * then are the entries that could not be removed, and after them the ones that were not read yet.
+ */
+static int open_dir(struct dir_stack_node *node)
+{
+	node->dir = opendir(node->path);
+	if (!node->dir) {
+		return -1;
 	}
 
+	for (int i = 0; i < node->skip;) {
+		const struct dirent *entry = readdir(node->dir);
+		if (!entry) {
+			break;
+		}
+
+		i += !is_dot(entry->d_name);
+	}
+
+	return 0;
+}
+
+static void close_dir(struct dir_stack_node *node)
+{
+	if (node->dir) {
+		closedir(node->dir);
+		node->dir = NULL;
+	}
+}
+
+/* Leave a directory. failed tells its parent that it is still there. */
+static struct dir_stack_node *leave_dir(struct dir_stack_node *stack, bool failed)
+{
 	struct dir_stack_node *next = stack->next;
 
-	if (stack->dir) {
-		closedir(stack->dir);
-	}
+	close_dir(stack);
 	free(stack->path);
 	free(stack);
+
+	if (next && failed) {
+		next->skip++;
+	}
 
 	return next;
 }
@@ -120,27 +158,24 @@ int ocre_util_rm_rf(const char *path)
 		if (current->is_removal_phase) {
 			/* This directory has been processed, now remove it. NuttX refuses this while it is open. */
 
-			closedir(current->dir);
-			current->dir = NULL;
+			close_dir(current);
 
-			if (rmdir(current->path) == -1) {
+			const bool failed = rmdir(current->path) == -1;
+			if (failed) {
 				result = -1;
 
 				/* Continue processing to clean up stack */
 			}
-			stack = pop_dir(stack);
+			stack = leave_dir(stack, failed);
 			continue;
 		}
 
-		/* First time processing this directory */
+		/* The first time, or after one of its subdirectories */
 
-		if (!current->dir) {
-			current->dir = opendir(current->path);
-			if (!current->dir) {
-				result = -1;
-				stack = pop_dir(stack);
-				continue;
-			}
+		if (!current->dir && open_dir(current)) {
+			result = -1;
+			stack = leave_dir(stack, true);
+			continue;
 		}
 
 		/* Read next directory entry */
@@ -154,7 +189,7 @@ int ocre_util_rm_rf(const char *path)
 
 		/* Skip . and .. entries */
 
-		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+		if (is_dot(entry->d_name)) {
 			continue;
 		}
 
@@ -171,6 +206,7 @@ int ocre_util_rm_rf(const char *path)
 
 		if (ocre_platform_lstat(entry_path, &st) == -1) {
 			result = -1;
+			current->skip++;
 			free(entry_path);
 			continue;
 		}
@@ -185,12 +221,15 @@ int ocre_util_rm_rf(const char *path)
 				free(entry_path);
 				break;
 			}
+
+			close_dir(current);
 			stack = new_node;
 		} else {
 			/* It's a file - remove it directly */
 
 			if (unlink(entry_path) == -1) {
 				result = -1;
+				current->skip++;
 
 				/* Continue processing other entries */
 			}
@@ -202,7 +241,7 @@ int ocre_util_rm_rf(const char *path)
 	/* Clean up remaining stack in case of error */
 
 	while (stack) {
-		stack = pop_dir(stack);
+		stack = leave_dir(stack, false);
 	}
 
 	return result;

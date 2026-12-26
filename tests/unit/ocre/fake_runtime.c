@@ -56,6 +56,7 @@ void fake_runtime_reset(void)
 	fake.exit_at_once = false;
 	fake.never_ready = false;
 	fake.few_threads = false;
+	fake.ignores_kill = false;
 	fake.exit_code = 0;
 	fake.init_result = 0;
 	fake.deinit_result = 0;
@@ -276,7 +277,7 @@ static int fake_kill(void *runtime_context)
 
 	container->killed++;
 
-	if (!fake.kill_result && container->executing) {
+	if (!fake.kill_result && !fake.ignores_kill && container->executing) {
 		container->exit_requested = true;
 		container->exit_code = fake.exit_code;
 	}

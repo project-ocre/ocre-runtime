@@ -270,9 +270,26 @@ static void test_start_without_threads_fails(void)
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
 	pthread_create_fails = false;
 
-	ASSERT_STATUS(ERROR, container);
+	/* There can be memory for it later, for example after another container has ended */
+
+	ASSERT_STATUS(CREATED, container);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	fake_exit(fake_last(), 5);
+	ASSERT_EXIT_CODE(5, container);
+
+	/* It also keeps what it had if this happens after it has run */
+
+	pthread_create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	pthread_create_fails = false;
+
+	ASSERT_STATUS(STOPPED, container);
+	ASSERT_EXIT_CODE(5, container);
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
@@ -285,9 +302,10 @@ static void test_start_without_memory_fails(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 
 	TEST_ASSERT_NOT_EQUAL(0, result);
-	ASSERT_STATUS(ERROR, container);
+	ASSERT_STATUS(CREATED, container);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	finish_container(container, fake_last());
 }
 
 /* Automatic removal */
@@ -546,6 +564,52 @@ static void test_auto_remove_detached_while_destroying(void)
 		}
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+		TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
+	}
+}
+
+/* A container that is held can be used after its context is gone */
+static void test_auto_remove_start_without_context(void)
+{
+	for (int detached = 0; detached < 2; detached++) {
+		const struct ocre_container_args args = {.auto_remove = true};
+		struct ocre_context *other = ocre_create_context(tmp_path("other"));
+		TEST_ASSERT_NOT_NULL(other);
+
+		struct ocre_container *container =
+			ocre_context_create_container(other, "image.wasm", "c", detached, &args);
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(other, container));
+
+		fake.exit_at_once = true;
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+
+		ASSERT_STATUS(UNKNOWN, container);
+		TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+		ocre_container_release(container);
+	}
+}
+
+/* Who waits for the container does not use the context after that, because it can already be gone */
+static void test_auto_remove_while_destroying(void)
+{
+	const struct ocre_container_args args = {.auto_remove = true};
+
+	for (int i = 0; i < 200; i++) {
+		struct worker start;
+		struct ocre_context *other = ocre_create_context(tmp_path("other"));
+		TEST_ASSERT_NOT_NULL(other);
+
+		struct ocre_container *container =
+			ocre_context_create_container(other, "image.wasm", "c", false, &args);
+		TEST_ASSERT_NOT_NULL(container);
+
+		worker_start(&start, start_worker, container);
+		fake_wait_executing(fake_last(), 1);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
 		TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
 	}
 }
@@ -1107,7 +1171,7 @@ static void test_logs_and_attach_are_not_supported(void)
 	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, fake_last()->fds[0]);
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[0]);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_logs(container, true, -1, STDOUT_FILENO, STDERR_FILENO));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, -1, STDOUT_FILENO, STDERR_FILENO, NULL));
@@ -1154,6 +1218,8 @@ int main(void)
 	RUN_TEST(test_restart_without_threads);
 	RUN_TEST(test_auto_remove_detached_twice);
 	RUN_TEST(test_auto_remove_detached_while_destroying);
+	RUN_TEST(test_auto_remove_start_without_context);
+	RUN_TEST(test_auto_remove_while_destroying);
 	RUN_TEST(test_hold);
 	RUN_TEST(test_hold_invalid);
 	RUN_TEST(test_stress);

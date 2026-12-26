@@ -30,6 +30,10 @@ static bool fail_fsync, fail_rename;
 /* Only what is on the disk can get the name of the settings */
 static bool written;
 
+/* On Linux, the new name is only on the disk when its directory is */
+static bool renamed;
+static int synced_directories;
+
 int __real_fsync(int fd);
 int __real_rename(const char *old, const char *new);
 
@@ -40,7 +44,13 @@ int __wrap_fsync(int fd)
 		return -1;
 	}
 
-	written = true;
+	struct stat st;
+
+	if (!fstat(fd, &st) && S_ISDIR(st.st_mode)) {
+		synced_directories += renamed;
+	} else {
+		written = true;
+	}
 
 	return __real_fsync(fd);
 }
@@ -54,6 +64,8 @@ int __wrap_rename(const char *old, const char *new)
 		return -1;
 	}
 
+	renamed = true;
+
 	return __real_rename(old, new);
 }
 
@@ -65,6 +77,8 @@ void setUp(void)
 	fail_fsync = false;
 	fail_rename = false;
 	written = false;
+	renamed = false;
+	synced_directories = 0;
 }
 
 void tearDown(void)
@@ -107,6 +121,7 @@ static void test_write(void)
 	tmp_mkdir("c");
 	TEST_ASSERT_EQUAL_INT(0, write_config("c", "a.wasm"));
 	TEST_ASSERT_FALSE(tmp_exists("c/.config"));
+	TEST_ASSERT_EQUAL_INT(1, synced_directories);
 
 	/* It can have secrets */
 

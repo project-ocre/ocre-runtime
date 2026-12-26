@@ -7,6 +7,7 @@
 
 /* Helpers of the Ocre Library, and ocre_is_valid_name() */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,8 +26,11 @@
 #include "fail_alloc.h"
 #include "files.h"
 
+static void reset_wrappers(void);
+
 void setUp(void)
 {
+	reset_wrappers();
 	tmp_dir_create();
 }
 
@@ -152,8 +156,31 @@ static void test_string_array_lookup(void)
 /* Recursive removal */
 
 static int removed_while_open;
+static const char *fail_rmdir; /* The name of a directory that cannot be removed, or NULL */
+static int open_directories;
+static int max_open_directories;
 
 int __real_rmdir(const char *path);
+DIR *__real_opendir(const char *path);
+int __real_closedir(DIR *dir);
+
+DIR *__wrap_opendir(const char *path)
+{
+	DIR *dir = __real_opendir(path);
+
+	if (dir && ++open_directories > max_open_directories) {
+		max_open_directories = open_directories;
+	}
+
+	return dir;
+}
+
+int __wrap_closedir(DIR *dir)
+{
+	open_directories--;
+
+	return __real_closedir(dir);
+}
 
 /* On Linux, this also works if the directory is open. Other systems refuse it. */
 int __wrap_rmdir(const char *path)
@@ -168,7 +195,22 @@ int __wrap_rmdir(const char *path)
 		}
 	}
 
+	const char *name = strrchr(path, '/');
+
+	if (fail_rmdir && name && !strcmp(name + 1, fail_rmdir)) {
+		errno = EACCES;
+		return -1;
+	}
+
 	return __real_rmdir(path);
+}
+
+static void reset_wrappers(void)
+{
+	removed_while_open = 0;
+	fail_rmdir = NULL;
+	open_directories = 0;
+	max_open_directories = 0;
 }
 
 static void create_tree(void)
@@ -197,6 +239,62 @@ static void test_rm_rf_tree(void)
 
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 	TEST_ASSERT_TRUE(tmp_exists("tree2"));
+}
+
+/* Some systems have few open directories for the whole device, and a container chooses how deep its tree is */
+static void test_rm_rf_deep_tree(void)
+{
+	char path[256] = "tree";
+
+	tmp_mkdir(path);
+
+	for (int i = 0; i < 40; i++) {
+		char file[300];
+
+		strcat(path, i % 2 ? "/a" : "/b");
+		tmp_mkdir(path);
+		snprintf(file, sizeof(file), "%s/file", path);
+		tmp_write(file, "x", 1);
+		snprintf(file, sizeof(file), "%s/z", path);
+		tmp_mkdir(file);
+	}
+
+	max_open_directories = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(1, max_open_directories);
+	TEST_ASSERT_EQUAL_INT(0, open_directories);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+/* Everything else is still removed */
+static void test_rm_rf_directory_that_stays(void)
+{
+	static const char *const stays[] = {"a", "b", "d", "c"};
+
+	for (size_t i = 0; i < sizeof(stays) / sizeof(stays[0]); i++) {
+		create_tree();
+		tmp_mkdir("tree/a/z");
+		tmp_write("tree/a/z/file", "x", 1);
+
+		fail_rmdir = stays[i];
+		const int rc = ocre_util_rm_rf(tmp_path("tree"));
+		fail_rmdir = NULL;
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, rc, stays[i]);
+		TEST_ASSERT_EQUAL_INT(0, open_directories);
+		TEST_ASSERT_TRUE(tmp_exists("tree"));
+		TEST_ASSERT_FALSE(tmp_exists("tree/file"));
+		TEST_ASSERT_FALSE(tmp_exists("tree/.hidden"));
+		TEST_ASSERT_FALSE(tmp_exists("tree/a/file"));
+		TEST_ASSERT_FALSE(tmp_exists("tree/a/z"));
+		TEST_ASSERT_FALSE(tmp_exists("tree/a/b/c/file"));
+		TEST_ASSERT_EQUAL(i == 2, tmp_exists("tree/d"));
+		TEST_ASSERT_EQUAL(i != 2, tmp_exists("tree/a"));
+		TEST_ASSERT_EQUAL(i == 1 || i == 3, tmp_exists("tree/a/b"));
+		TEST_ASSERT_EQUAL(i == 3, tmp_exists("tree/a/b/c"));
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	}
 }
 
 static void test_rm_rf_file(void)
@@ -319,6 +417,8 @@ int main(void)
 	RUN_TEST(test_string_array_dup_without_memory);
 	RUN_TEST(test_string_array_lookup);
 	RUN_TEST(test_rm_rf_tree);
+	RUN_TEST(test_rm_rf_deep_tree);
+	RUN_TEST(test_rm_rf_directory_that_stays);
 	RUN_TEST(test_rm_rf_file);
 	RUN_TEST(test_rm_rf_errors);
 	RUN_TEST(test_rm_rf_does_not_follow_links);

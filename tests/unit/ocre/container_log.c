@@ -11,7 +11,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -112,6 +115,65 @@ static void expect(int fd, const char *text)
 	TEST_ASSERT_EQUAL_STRING(text, data);
 }
 
+/* A container that writes each time that a part of its log is printed, so its log never ends */
+
+#define PRINT_LIMIT 1000
+
+static const struct fake_container *busy;
+static int printed;
+
+ssize_t __real_write(int fd, const void *data, size_t size);
+
+ssize_t __wrap_write(int fd, const void *data, size_t size)
+{
+	if (busy && fd == screen[1]) {
+		if (++printed > PRINT_LIMIT) {
+			errno = EPIPE;
+			return -1;
+		}
+
+		fake_write(busy, 1, "more\n");
+	}
+
+	return __real_write(fd, data, size);
+}
+
+static atomic_bool pthread_create_fails;
+
+int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg);
+
+int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg)
+{
+	return pthread_create_fails ? EAGAIN : __real_pthread_create(thread, attr, func, arg);
+}
+
+/* The thread that starts a container only gets the mutex back when this is posted */
+static sem_t wake_up;
+static __thread bool late;
+
+int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
+
+int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
+{
+	const int rc = __real_pthread_cond_wait(cond, mutex);
+
+	if (late) {
+		late = false;
+		pthread_mutex_unlock(mutex);
+		sem_wait(&wake_up);
+		pthread_mutex_lock(mutex);
+	}
+
+	return rc;
+}
+
+static int late_start_worker(void *container)
+{
+	late = true;
+
+	return ocre_container_start(container);
+}
+
 static void expect_nothing(int fd)
 {
 	char data[16];
@@ -122,8 +184,12 @@ static void expect_nothing(int fd)
 void setUp(void)
 {
 	signal(SIGPIPE, SIG_IGN);
+	busy = NULL;
+	printed = 0;
 	stream_count = 0;
 	open_stream_fails = false;
+	pthread_create_fails = false;
+	sem_init(&wake_up, 0, 0);
 	open_pipe(keyboard);
 	open_pipe(screen);
 	open_pipe(errors);
@@ -133,6 +199,8 @@ void setUp(void)
 void tearDown(void)
 {
 	open_stream_fails = false;
+	pthread_create_fails = false;
+	sem_post(&wake_up);
 	ocre_fixture_tear_down();
 	close_pipe(keyboard);
 	close_pipe(screen);
@@ -169,6 +237,25 @@ static void test_logs(void)
 	TEST_ASSERT_EQUAL_INT(0, logs(container));
 	expect(screen[0], "out\nmore\n");
 	expect(errors[0], "err\n");
+}
+
+/* Without follow, the logs are what the container has written until now */
+static void test_logs_of_a_busy_container(void)
+{
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	fake_write(f, 1, "out\n");
+
+	busy = f;
+	const int rc = logs(container);
+	busy = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(1, printed);
+	expect(screen[0], "out\n");
+
+	finish_container(container, f);
 }
 
 static void test_logs_of_the_last_start(void)
@@ -528,6 +615,99 @@ static void test_foreground(void)
 	expect(errors[0], "err\n");
 }
 
+/* Only who starts the container chooses where it writes */
+static void test_foreground_of_a_running_container(void)
+{
+	int other[2];
+	struct worker worker;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
+	struct fake_container *f = fake_last();
+
+	open_pipe(other);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
+
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_set_foreground(container, other[1], other[1]));
+	TEST_ASSERT_TRUE(fake_write(f, 1, "out\n"));
+	expect(screen[0], "out\n");
+	expect_nothing(other[0]);
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+
+	/* Then it is free for the next one */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, other[1], other[1]));
+
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 2);
+	TEST_ASSERT_TRUE(fake_write(f, 1, "again\n"));
+	expect(other[0], "again\n");
+	expect_nothing(screen[0]);
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	close_pipe(other);
+}
+
+/* Somebody else starts it again before who started it knows that it has ended */
+static void test_foreground_of_the_next_run(void)
+{
+	int other[2];
+	struct worker first, second;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
+	struct fake_container *f = fake_last();
+
+	open_pipe(other);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	worker_start(&first, late_start_worker, container);
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&first));
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, other[1], other[1]));
+	worker_start(&second, start_worker, container);
+	fake_wait_executing(f, 2);
+
+	sem_post(&wake_up);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&first));
+
+	TEST_ASSERT_TRUE(fake_write(f, 1, "again\n"));
+	expect(other[0], "again\n");
+	expect_nothing(screen[0]);
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&second));
+	close_pipe(other);
+}
+
+/* The output is only for the start that failed */
+static void test_foreground_after_a_failed_start(void)
+{
+	struct worker worker;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	pthread_create_fails = true;
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	pthread_create_fails = false;
+
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(fake_write(f, 1, "This line is for the standard output\n"));
+	expect_nothing(screen[0]);
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
 static void test_foreground_is_closed(void)
 {
 	int closed[2];
@@ -628,6 +808,30 @@ static void test_set_input(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 	ocre_container_release(container);
+}
+
+/* Only who attaches to a detached container can give it an input */
+static void test_input_of_detached_containers(void)
+{
+	struct stat input;
+	const int fds = count_open_fds();
+	struct ocre_container *container = create_container("c");
+
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[0]);
+	expect_input(fake_last(), "");
+	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
+	TEST_ASSERT_TRUE(S_ISCHR(input.st_mode));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+
+	container = ocre_context_create_container(context, "image.wasm", "c", true,
+						  &(const struct ocre_container_args){.interactive = true});
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
+	TEST_ASSERT_TRUE(S_ISSOCK(input.st_mode));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
 static void test_set_input_of_others(void)
@@ -975,6 +1179,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_logs);
+	RUN_TEST(test_logs_of_a_busy_container);
 	RUN_TEST(test_logs_of_the_last_start);
 	RUN_TEST(test_logs_full);
 	RUN_TEST(test_logs_follow_until_exit);
@@ -990,8 +1195,12 @@ int main(void)
 	RUN_TEST(test_output_cannot_be_opened);
 	RUN_TEST(test_input_cannot_be_opened);
 	RUN_TEST(test_foreground);
+	RUN_TEST(test_foreground_of_a_running_container);
+	RUN_TEST(test_foreground_of_the_next_run);
+	RUN_TEST(test_foreground_after_a_failed_start);
 	RUN_TEST(test_foreground_is_closed);
 	RUN_TEST(test_set_input);
+	RUN_TEST(test_input_of_detached_containers);
 	RUN_TEST(test_set_input_of_others);
 	RUN_TEST(test_attach_output);
 	RUN_TEST(test_attach_input);
