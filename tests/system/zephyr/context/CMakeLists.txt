@@ -15,7 +15,6 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "sleep5_return0.wasm"
     "hello-world.wasm"
     "filesystem.wasm"
-    "blinky.wasm"
 )
 
 include(../qemu.cmake)

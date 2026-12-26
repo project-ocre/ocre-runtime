@@ -151,8 +151,6 @@ These are the options of Ocre:
 
 With `CONFIG_NETUTILS_WEBCLIENT`, there is also `ocre_context_pull_image()`, to download images from your own application.
 
-The deprecated `ocre:api` capability is not available.
-
 ## Downloads with https
 
 By default, `ocre pull` only supports http. For https, NuttX needs these options, and a source of random numbers in the hardware (`CONFIG_DEV_URANDOM_ARCH`). They are in `src/samples/firmware/nuttx/https.conf`, which our firmware for real boards uses:

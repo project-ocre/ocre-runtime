@@ -196,47 +196,6 @@ config OCRE_KEEP_CONTAINERS
         The environment variables of the containers are also saved, and they are
         not encrypted.
 
-config OCRE_API
-    bool "Enable the ocre:api capability (deprecated)"
-    default y
-    help
-        Enable the functions of the Ocre API for the containers that have the
-        ocre:api capability. The timers, messaging, GPIO and sensors need it.
-
-config OCRE_TIMER
-    bool "Enable OCRE Timer Driver"
-    depends on OCRE_API
-    select OCRE_CONTAINER_MESSAGING
-    default n
-    help
-        Enable the OCRE Timer driver that provides a portable API layer
-        for Timer operations across different hardware platforms.
-
-if OCRE_TIMER
-config OCRE_MAX_TIMERS
-    int "Maximum number of timers"
-    default 8
-    help
-      Defines the maximum number of timers available in the system.
-endif # OCRE_TIMER
-
-config OCRE_CONTAINER_MESSAGING
-    bool "Enable OCRE Container Messaging support"
-    depends on OCRE_API
-    default n
-    help
-      Enable support for OCRE Container Messaging
-
-if OCRE_CONTAINER_MESSAGING
-
-config OCRE_MESSAGING_MAX_SUBSCRIPTIONS
-    int "Number of maximum subscriptions for Container Messaging"
-    default 16
-    help
-      Number of maximum subscriptions for Container Messaging
-
-endif # OCRE_CONTAINER_MESSAGING
-
 config OCRE_SHARED_HEAP
     bool "Enable container shared heap support"
     default n
@@ -577,72 +536,5 @@ config OCRE_WAMR_LOG_LEVEL
         2: Warning
         3: Debug
         4: Verbose
-
-comment "Container hardware drivers"
-
-config OCRE_GPIO
-    bool "Enable OCRE GPIO Driver"
-    depends on OCRE_API
-    default n
-    help
-      Enable the OCRE GPIO driver that provides a portable API layer
-      for GPIO operations across different hardware platforms.
-
-if OCRE_GPIO
-config OCRE_GPIO_MAX_PINS
-    int "Maximum number of GPIO pins"
-    default 32
-    help
-      Maximum number of GPIO pins that can be managed by the OCRE GPIO driver.
-
-config OCRE_GPIO_MAX_PORTS
-    int "Maximum number of GPIO ports"
-    default 4
-    help
-      Maximum number of GPIO port devices that can be used by the OCRE GPIO driver.
-
-config OCRE_GPIO_PINS_PER_PORT
-    int "Number of pins per GPIO port"
-    default 32
-    help
-      Number of pins available on each GPIO port. This is used to map the
-      logical pin numbers to physical port and pin numbers.
-
-endif # OCRE_GPIO
-
-config OCRE_SENSORS
-    bool "Enable OCRE Sensors support"
-    depends on OCRE_API
-    default n
-    depends on SENSOR
-    help
-      Enable support for OCRE sensors
-
-if OCRE_SENSORS
-config OCRE_MAX_SENSORS
-    int "Maximum number of sensors"
-    default 10
-    help
-    Defines the maximum number of sensors that can be handled.
-
-config OCRE_MAX_CHANNELS_PER_SENSOR
-    int "Maximum number of channels per sensor"
-    default 5
-    help
-    Defines the maximum number of channels that each sensor can have.
-
-config OCRE_RNG_SENSOR
-    bool "RNG Sensor"
-    default n
-    help
-      Enable support for the custom RNG sensor.
-
-config OCRE_IMU_SENSOR
-    bool "IMU Sensor"
-    default n
-    help
-      Enable support for the custom IMU sensor.
-
-endif # OCRE_SENSORS
 
 endif # OCRE

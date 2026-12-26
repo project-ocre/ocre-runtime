@@ -145,7 +145,7 @@ static void test_create_with_everything(void)
 	char env[] = "VAR=value";
 	const char *argv[] = {arg, "", "--arg3", NULL};
 	const char *envp[] = {env, "EMPTY=", NULL};
-	const char *capabilities[] = {"networking", "filesystem", "ocre:api", NULL};
+	const char *capabilities[] = {"networking", "filesystem", "my:capability", NULL};
 	const char *mounts[] = {"/dev:/dev", "/tmp:/a/b", NULL};
 	const char *devices[] = {"/dev/null=null", "/a=x,y=z", NULL};
 	const struct ocre_container_args args = {
@@ -175,7 +175,7 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_EQUAL_STRING(tmp_path("containers/id/rootfs"), f->workdir);
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
-	TEST_ASSERT_EQUAL_STRING("networking filesystem ocre:api", f->capabilities);
+	TEST_ASSERT_EQUAL_STRING("networking filesystem my:capability", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("/dev:/dev /tmp:/a/b", f->mounts);
 	TEST_ASSERT_EQUAL_STRING("/dev/null=null /a=x,y=z", f->devices);
 	TEST_ASSERT_EQUAL_STRING("arg 1", f->argv[0]);

@@ -16,7 +16,6 @@ list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "print_args.wasm"
     "cat.wasm"
     "hello-world.wasm"
-    "blinky.wasm"
     "filesystem.wasm"
 )
 
@@ -59,7 +58,7 @@ foreach(source ${OCRE_TESTS})
 
     # setup.c needs to remove the containers after each test
     set_source_files_properties(${source} PROPERTIES COMPILE_DEFINITIONS
-        "setUp=test_setUp;tearDown=test_tearDown;OCRE_TEST_NO_OCRE_API"
+        "setUp=test_setUp;tearDown=test_tearDown"
     )
 
     target_link_libraries(test_${test}

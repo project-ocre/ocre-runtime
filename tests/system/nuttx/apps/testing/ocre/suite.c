@@ -16,9 +16,4 @@
 
 #define OCRE_TEST_OTHER_CONTEXT_PATH "/tmp/othercontext"
 
-#ifndef CONFIG_OCRE_API
-#define OCRE_TEST_NO_OCRE_API
-#define OCRE_TEST_OCRE_API_NOT_BUILT
-#endif
-
 #include OCRE_TEST_SOURCE

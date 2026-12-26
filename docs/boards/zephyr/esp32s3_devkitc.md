@@ -50,7 +50,7 @@ They have the [Apache-2.0 license](https://github.com/zephyrproject-rtos/hal_esp
 Then build the [firmware](../../samples/firmware.md) sample, with the images that you need:
 
 ```sh
-west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
 ```
 
 To download images with [https](../../samples/firmware.md#downloads-with-https), also add the certificates that you trust, with `OCRE_HTTPS_CA_FILES`.

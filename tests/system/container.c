@@ -18,26 +18,17 @@
 #include <ocre/ocre.h>
 
 #include "apps/files_wasm.h"
+#include "apps/image.h"
 #include "apps/shared_heap_wasm.h"
+#include "apps/sleep_wasm.h"
 
 #ifndef __ZEPHYR__
-#include "apps/image.h"
 #include "apps/sockets_wasm.h"
-#endif
-
-/* A container that only exits when it is killed. Without ocre:api, there is only one that takes longer than the tests.
- */
-#ifdef OCRE_TEST_NO_OCRE_API
-#define LONG_RUNNING_IMAGE  "sleep5_return0.wasm"
-#define OCRE_API_CAPABILITY NULL
-#else
-#define LONG_RUNNING_IMAGE  "blinky.wasm"
-#define OCRE_API_CAPABILITY "ocre:api"
 #endif
 
 struct ocre_context *context;
 struct ocre_container *hello_world;
-struct ocre_container *blinky;
+struct ocre_container *forever; /* It only exits when it is killed */
 
 /* The images written by the test. They are removed at the end of it, because without a daemon the image is only loaded
  * when the container starts. */
@@ -45,28 +36,22 @@ static char created_images[2][256];
 
 void setUp(void)
 {
-	const struct ocre_container_args args = {
-		.capabilities =
-			(const char *[]){
-				OCRE_API_CAPABILITY,
-				NULL,
-			},
-	};
-
 	context = NULL;
 	hello_world = NULL;
-	blinky = NULL;
+	forever = NULL;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 	context = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
+	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
+
 	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, false,
 						    NULL, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-	blinky = ocre_context_create_container(context, LONG_RUNNING_IMAGE, "wamr/wasip1", NULL, true, false, &args,
-					       STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	forever = ocre_context_create_container(context, "sleep.wasm", "wamr/wasip1", NULL, true, false, NULL,
+						STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
 	TEST_ASSERT_NOT_NULL(hello_world);
-	TEST_ASSERT_NOT_NULL(blinky);
+	TEST_ASSERT_NOT_NULL(forever);
 }
 
 void tearDown(void)
@@ -74,14 +59,14 @@ void tearDown(void)
 	/* These fail if the container is not running, which is fine */
 
 	ocre_container_kill(hello_world);
-	ocre_container_kill(blinky);
+	ocre_container_kill(forever);
 	ocre_container_wait(hello_world, NULL);
-	ocre_container_wait(blinky, NULL);
+	ocre_container_wait(forever, NULL);
 
 	/* A test can remove a container by itself, and set it to NULL */
 
 	int rc_hello_world = hello_world ? ocre_context_remove_container(context, hello_world) : 0;
-	int rc_blinky = blinky ? ocre_context_remove_container(context, blinky) : 0;
+	int rc_forever = forever ? ocre_context_remove_container(context, forever) : 0;
 	int rc_context = ocre_destroy_context(context);
 	ocre_deinitialize();
 
@@ -93,7 +78,7 @@ void tearDown(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, rc_hello_world);
-	TEST_ASSERT_EQUAL_INT(0, rc_blinky);
+	TEST_ASSERT_EQUAL_INT(0, rc_forever);
 	TEST_ASSERT_EQUAL_INT(0, rc_context);
 }
 
@@ -104,20 +89,20 @@ void test_ocre_container_status_null(void)
 
 void test_ocre_container_status(void)
 {
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(forever));
 
-	/* Start blinky */
+	/* Start the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
-	/* Kill blinky */
+	/* Kill the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
 
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 }
 
 void test_ocre_container_restart(void)
@@ -143,19 +128,19 @@ void test_ocre_container_restart(void)
 
 void test_ocre_container_kill(void)
 {
-	/* Run blinky */
+	/* Run the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
-	/* Kill blinky */
+	/* Kill the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
 
-	/* Wait for blinky to stop */
+	/* Wait for the container to stop */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
 
 	/* The exit status should indicate that it was killed */
 
@@ -164,47 +149,47 @@ void test_ocre_container_kill(void)
 
 	/* Get status */
 
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 }
 
 void test_ocre_container_start_running(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
 
 	/* It is already running, so it cannot be started again */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(forever));
 
 	/* The running container should not be affected */
 
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, forever));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, NULL));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 }
 
 void test_ocre_container_destroy(void)
 {
-	/* Start blinky */
+	/* Start the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
 
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
 	/* It is not possible to remove it while it is running */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
 
 	/* But it is after it stops */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, blinky));
-	blinky = NULL;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, forever));
+	forever = NULL;
 
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 }
@@ -214,9 +199,9 @@ void test_ocre_container_get_image_null(void)
 	TEST_ASSERT_NULL(ocre_container_get_image(NULL));
 }
 
-void test_ocre_container_get_image_blinky(void)
+void test_ocre_container_get_image_forever(void)
 {
-	TEST_ASSERT_EQUAL_STRING(LONG_RUNNING_IMAGE, ocre_container_get_image(blinky));
+	TEST_ASSERT_EQUAL_STRING("sleep.wasm", ocre_container_get_image(forever));
 }
 
 void test_ocre_container_get_id_null(void)
@@ -237,34 +222,34 @@ void test_ocre_container_pause_unpause_null(void)
 
 void test_ocre_container_pause_unpause_wamr(void)
 {
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(blinky));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_unpause(forever));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_PAUSED, ocre_container_get_status(blinky));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_PAUSED, ocre_container_get_status(forever));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_pause(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 
 	/* It can also end while it is paused, and the next time it is not paused */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(blinky));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(forever));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
 }
 
@@ -277,19 +262,19 @@ void test_ocre_container_stop_wamr(void)
 {
 	/* A container that is not running cannot be stopped */
 
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop(blinky));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop(forever));
 
 	for (int i = 0; i < 2; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
-		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
 		/* It has no handler for the signal, so it ends */
 
 		int status = -1;
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(blinky));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(blinky, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(forever));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
 		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
-		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(blinky));
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 	}
 }
 
@@ -494,7 +479,7 @@ void test_ocre_container_recursion(void)
 
 	/* It is aborted, and the others, which can be in the same process, are not affected */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(blinky));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
 
 	for (int i = 0; i < 3; i++) {
 		int status = 0;
@@ -503,7 +488,7 @@ void test_ocre_container_recursion(void)
 		TEST_ASSERT_NOT_EQUAL_INT(0, status);
 	}
 
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(blinky));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
@@ -554,53 +539,6 @@ void test_ocre_container_resolve_name(void)
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
-}
-#endif
-
-#ifndef OCRE_TEST_NO_OCRE_API
-void test_ocre_container_publish_out_of_bounds(void)
-{
-	/* The payload starts 16 bytes before the end of the memory of the container, but it is larger:
-	 *
-	 * (module
-	 *   (import "env" "ocre_subscribe_message" (func (param i32) (result i32)))
-	 *   (import "env" "ocre_publish_message" (func (param i32 i32 i32 i32) (result i32)))
-	 *   (memory (export "memory") 1)
-	 *   (func (export "main") (result i32)
-	 *     (drop (call 0 (i32.const 16)))
-	 *     (call 1
-	 *       (i32.const 16)
-	 *       (i32.const 16)
-	 *       (i32.sub (i32.shl (memory.size) (i32.const 16)) (i32.const 16))
-	 *       (i32.const 4096)))
-	 *   (data (i32.const 16) "t\00"))
-	 */
-
-	static const uint8_t module[] = {
-		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x12, 0x03, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60,
-		0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f, 0x02, 0x39, 0x02, 0x03, 0x65, 0x6e,
-		0x76, 0x16, 0x6f, 0x63, 0x72, 0x65, 0x5f, 0x73, 0x75, 0x62, 0x73, 0x63, 0x72, 0x69, 0x62, 0x65, 0x5f,
-		0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x00, 0x00, 0x03, 0x65, 0x6e, 0x76, 0x14, 0x6f, 0x63, 0x72,
-		0x65, 0x5f, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x73, 0x68, 0x5f, 0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65,
-		0x00, 0x01, 0x03, 0x02, 0x01, 0x02, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x11, 0x02, 0x06, 0x6d, 0x65,
-		0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x02, 0x0a, 0x1a, 0x01, 0x18,
-		0x00, 0x41, 0x10, 0x10, 0x00, 0x1a, 0x41, 0x10, 0x41, 0x10, 0x3f, 0x00, 0x41, 0x10, 0x74, 0x41, 0x10,
-		0x6b, 0x41, 0x80, 0x20, 0x10, 0x01, 0x0b, 0x0b, 0x08, 0x01, 0x00, 0x41, 0x10, 0x0b, 0x02, 0x74, 0x00,
-	};
-
-	const struct ocre_container_args args = {.capabilities = (const char *[]){"ocre:api", NULL}};
-
-	struct ocre_container *container = create_from_bytes("publish.wasm", module, sizeof(module), &args);
-
-	/* It should be aborted, without blocking the messaging for itself or for the next containers */
-
-	for (int i = 0; i < 2; i++) {
-		int status = 0;
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-		TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
-		TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
-	}
 }
 #endif
 
@@ -940,7 +878,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_start_running);
 	RUN_TEST(test_ocre_container_destroy);
 	RUN_TEST(test_ocre_container_get_image_null);
-	RUN_TEST(test_ocre_container_get_image_blinky);
+	RUN_TEST(test_ocre_container_get_image_forever);
 	RUN_TEST(test_ocre_container_get_id_null);
 	RUN_TEST(test_ocre_container_get_id_hello);
 	RUN_TEST(test_ocre_container_pause_unpause_null);
@@ -956,9 +894,6 @@ int main(void)
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);
-#endif
-#ifndef OCRE_TEST_NO_OCRE_API
-	RUN_TEST(test_ocre_container_publish_out_of_bounds);
 #endif
 	RUN_TEST(test_ocre_container_trap);
 	RUN_TEST(test_open_files_at_the_same_time);

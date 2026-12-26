@@ -110,7 +110,7 @@ The firmware can download images with https, if you choose the [certificates to 
 The commands above do not preload any image. Add the ones you need, for example:
 
 ```bash
-west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;blinky.wasm"
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
 ```
 
 ### AoT

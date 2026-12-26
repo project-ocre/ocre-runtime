@@ -359,8 +359,6 @@ NuttX does not exit when the tests finish. So, `run.sh` stops it when they print
 
 All the programs of NuttX are linked together, so each build has only one test.
 
-The `ocre:api` capability is not available on NuttX. So its tests are not there, and the others use `sleep5_return0.wasm` as the container that runs until it is killed.
-
 If a commit changes the `wasm-micro-runtime` submodule, also set `SYSTEM_OCRE_WAMR_VERSION` in `nuttx/ocre/Kconfig`. `build.sh` checks this.
 
 With QEMU 9.2 or newer, remove the two lines for the interrupts of the serial port from `configs/mps2-an521.conf`. Ubuntu 24.04 has an older one.

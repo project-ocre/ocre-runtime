@@ -708,15 +708,6 @@ void test_directory_that_is_not_a_container(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(WORKDIR "/containers/id"));
 }
 
-void test_ocre_api_is_refused(void)
-{
-	const struct ocre_container_args args = {.capabilities = (const char *[]){"filesystem", "ocre:api", NULL}};
-
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "blinky.wasm", NULL, NULL, true, false, &args, -1, -1, -1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-}
-
 /* Signals */
 
 void test_interrupt_foreground(void)
@@ -1575,7 +1566,6 @@ int main(void)
 	RUN_TEST(test_invalid_configuration);
 	RUN_TEST(test_invalid_names);
 	RUN_TEST(test_directory_that_is_not_a_container);
-	RUN_TEST(test_ocre_api_is_refused);
 	RUN_TEST(test_interrupt_foreground);
 	RUN_TEST(test_kill_foreground_command);
 	RUN_TEST(test_foreground_ignores_hang_up);
