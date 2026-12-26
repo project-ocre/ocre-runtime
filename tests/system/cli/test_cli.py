@@ -2337,6 +2337,221 @@ class Messages(TestCase):
                 self.assertEqual(("", "104\n"), self.run_and_wait(arguments))
 
 
+class Stream(TestCase):
+    """The driver of the virtual files that connects two containers"""
+
+    SERVER = "-D /s=stream,name=a,server"
+    CLIENT = "-D /c=stream,name=a"
+    # A server can wait for this before it accepts a client, so that the order does not depend on the time
+    GO = "-D /go=messages,topic=go"
+    LINES = "".join(f"line {n:06}\n" for n in range(1, 501))
+
+    def start(self, name, arguments):
+        """Start a container in the background. It has to write "ready" when it has its files open."""
+        self.ok(f"ocre run -d -n {name} {arguments}")
+        self.wait_for_log(name, "ready\n")
+
+    def go(self):
+        self.ok("ocre run --rm -D /go=messages,topic=go cli.wasm write /go go")
+
+    def assertEnds(self, expected, name):
+        """The container ends without an error. It wrote "ready", and then this."""
+        self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
+        self.assertEqual("ready\n" + expected, self.ok(f"ocre logs {name}"))
+
+    def assertRefused(self, arguments):
+        self.assertEqual(("", "104\n"), self.run_and_wait(arguments))
+
+    def test_several_clients(self):
+        # The server has both connections at the same time, and answers the last one first
+        self.start(
+            "server", f"{self.SERVER} cli.wasm open /s out ready serve /s 2")
+        self.start(
+            "one", f"{self.CLIENT} cli.wasm connect /c put /c 1 out ready finish /c")
+        self.assertEqual("2\nend\n", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 2 finish /c"))
+        self.assertEnds("1\nend\n", "one")
+        self.assertEnds("", "server")
+
+    def test_nothing_is_lost(self):
+        # More than the buffers can hold, in both directions
+        self.start(
+            "one", f"{self.SERVER} cli.wasm open /s out ready accept /s x pump x 500")
+        self.assertEqual(self.LINES + "end\n", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c finish /c"))
+        self.assertEnds("", "one")
+        self.start(
+            "two", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c pump /c 300"))
+        self.assertEnds(self.LINES[:300 * 12] + "end\n", "two")
+
+    def test_pause(self):
+        self.start(
+            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x pump x 1000")
+        self.start(
+            "client", f"{self.CLIENT} cli.wasm connect /c out ready wait")
+        # The server waits, and nobody else notices it
+        self.ok("ocre pause client")
+        first.wait(0.5)
+        self.assertStatus("RUNNING", "server")
+        self.ok("ocre unpause client")
+        self.ok("ocre kill client")
+        # Now nobody will ever read the rest
+        self.assertEqual("100\n", self.ok("ocre wait server"))
+
+    def test_paused_server(self):
+        self.start(
+            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+        self.ok("ocre pause server")
+        # It still listens. This client does not have to wait for it.
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 1"))
+        self.ok("ocre unpause server")
+        self.assertEnds("1\nend\n", "server")
+
+    def test_not_read(self):
+        # This has to be the same everywhere, also with packets
+        for packet in ("", ",packet"):
+            with self.subTest(packet):
+                self.start("server", f"{self.SERVER}{packet} {self.GO} cli.wasm open /s await /go "
+                           "accept /s x put x rest")
+                self.start(
+                    "client", f"{self.CLIENT}{packet} cli.wasm connect /c put /c question out ready finish /c")
+                self.go()
+                self.assertEnds("rest\nerror 15\nend\n", "client")
+                self.assertEnds("", "server")
+                self.ok("ocre rm server")
+                self.ok("ocre rm client")
+
+    def test_not_accepted(self):
+        self.start(
+            "server", f"{self.SERVER} {self.GO} cli.wasm open /s await /go")
+        self.start(
+            "client", f"{self.CLIENT} cli.wasm connect /c out ready finish /c")
+        self.go()
+        self.assertEnds("error 15\nend\n", "client")
+
+    def test_packet(self):
+        # The server only reads one of them
+        self.start("server", f"{self.SERVER},packet {self.GO} cli.wasm open /s await /go "
+                   "accept /s x next x 1")
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.CLIENT},packet cli.wasm connect /c put /c 1 put /c 2"))
+        # Both sides need the option
+        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.go()
+        self.assertEnds("1\n", "server")
+
+    def test_who_can_connect(self):
+        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        # It is not enough that the container runs
+        self.start("server", f"{self.SERVER} {self.GO} cli.wasm await /go "
+                   "open /s out listening accept /s x")
+        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.go()
+        self.wait_for_log("server", "ready\nlistening\n")
+        self.assertRefused(f"{self.SERVER} cli.wasm open /s")
+        self.assertRefused("-D /c=stream,name=b cli.wasm connect /c")
+        self.assertRefused("-D /c=stream,name=a,bus=other cli.wasm connect /c")
+        for path in ("/c/../a", "/c/a", "/c/.."):
+            with self.subTest(path):
+                self.assertRefused(
+                    f"-D /c=stream,name=b cli.wasm connect {path}")
+        self.assertEqual("", self.ok(
+            "ocre run --rm -D /c=stream,name=a,bus=default cli.wasm connect /c"))
+        self.assertEnds("listening\n", "server")
+
+    @needs("has_other_context")
+    def test_other_context(self):
+        self.start(
+            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+        with target.other_context() as other:
+            self.assertEqual("", self.ok(
+                f"{other} run --rm {self.CLIENT} cli.wasm connect /c out connected"))
+        self.assertEqual("", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 1"))
+        self.assertEnds("1\nend\n", "server")
+
+    def check_killed_server(self, kill):
+        self.start(
+            "killed", f"{self.SERVER} cli.wasm open /s out ready accept /s x put x 1 wait")
+        self.ok(f"ocre run -d -n client {self.CLIENT} cli.wasm connect /c next /c 1 "
+                "out ready finish /c")
+        self.wait_for_log("client", "1\nready\n")
+        kill()
+        self.assertEqual("137\n", self.ok("ocre wait killed"))
+        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.assertEqual("0\n", self.ok("ocre wait client"))
+        self.assertEqual("1\nready\nend\n", self.ok("ocre logs client"))
+        # It can start again
+        self.ok("ocre start killed")
+        self.wait_for_log("killed", "ready\n")
+        self.assertEqual("1\n", self.ok(
+            f"ocre run --rm {self.CLIENT} cli.wasm connect /c next /c 1"))
+
+    def test_killed_server(self):
+        self.check_killed_server(lambda: self.ok("ocre kill killed"))
+
+    @needs("has_supervisor")
+    def test_crashed_server(self):
+        # Its process cannot do anything before it ends
+        processes = {}
+
+        def start(name, arguments, start=self.start):
+            before = set(target.container_processes())
+            start(name, arguments)
+            processes[name] = set(target.container_processes()) - before
+
+        self.start = start
+        self.check_killed_server(
+            lambda: target.send_signal(signal.SIGKILL, processes["killed"]))
+
+    def test_full_queue(self):
+        # Four clients wait for accept(). The next one waits in open(), and all that ends a container also ends this.
+        self.start(
+            "server", f"{self.SERVER} {self.GO} cli.wasm open /s await /go accept /s x wait")
+        self.start("full", f"{self.CLIENT} cli.wasm connect /c connect /c connect /c connect /c "
+                   "out ready wait")
+        waiting = self.CLIENT + \
+            " cli.wasm on-stop continue out ready connect /c out connected"
+        for command, status in (("stop", "104\n"), ("kill", "137\n")):
+            with self.subTest(command):
+                self.start("c", waiting)
+                self.ok("ocre pause c")
+                self.ok("ocre unpause c")
+                first.wait(0.5)
+                self.assertStatus("RUNNING", "c")
+                start = time.monotonic()
+                self.ok(f"ocre {command} c")
+                self.assertEqual(status, self.ok("ocre wait c"))
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertNotIn("connected", self.ok("ocre logs c"))
+                self.ok("ocre rm c")
+        self.start("c", waiting)
+        self.go()
+        self.assertEnds("connected\n", "c")
+
+    def test_stop(self):
+        for name, arguments in (
+                ("server",
+                 f"{self.SERVER} cli.wasm on-stop continue open /s out ready accept /s x accept /s y"),
+                ("client", f"{self.CLIENT} cli.wasm on-stop continue connect /c out ready next /c 1")):
+            self.start(name, arguments)
+        for name, status in (("client", "107\n"), ("server", "108\n")):
+            start = time.monotonic()
+            self.ok(f"ocre stop {name}")
+            self.assertEqual(status, self.ok(f"ocre wait {name}"))
+            self.assertLess(time.monotonic() - start, 5)
+
+    def test_invalid_options(self):
+        for options in ("", ",server", ",name=", ",name=A", ",name=.a", ",name=a/b", ",name=a,bus=..",
+                        ",name=a,bus=", ",name=a,server=1", ",name=a,packet=1", ",name=a,ro"):
+            with self.subTest(options):
+                self.fails(f"ocre create -D /x=stream{options} cli.wasm",
+                           "Failed to create container")
+
+
 class Restart(TestCase):
     """Policies to start a container again"""
 

@@ -92,27 +92,32 @@ A file has a counter of its users. A function that is using it keeps it alive, a
 
 ## Between containers
 
-Some drivers connect containers, such as [`messages`](drivers/messages.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on messages, so that other drivers can use it.
+Some drivers connect containers, such as [`messages`](drivers/messages.md) and [`stream`](drivers/stream.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on what they send.
 
 | Part | File | What it does |
 |------|------|--------------|
 | Bus | `src/vfs/drivers/bus.c` | The option `bus`, which names are valid, and the list of the names for `readdir()` |
 | Directory of a bus | `src/platform/posix/vfs/bus_directory.c` | Only on Linux: who is on the bus, in all the processes |
-| Driver | `src/vfs/drivers/messages.c` | The options, the paths and the errors |
+| Drivers | `src/vfs/drivers/messages.c`, `stream.c` | The options, the paths and the errors |
 | Messages, for Linux | `src/platform/posix/vfs/messages.c` | How a message gets to the others, and the queues |
 | Messages, for Zephyr and NuttX | `src/vfs/drivers/messages_memory.c` | The same functions as the one for Linux, which are in `messages.h` |
+| Connections, for Linux | `src/platform/posix/vfs/stream.c` | Unix sockets |
+| Connections, for Zephyr and NuttX | `src/vfs/drivers/stream_memory.c` | The same functions as the one for Linux, which are in `stream.h` |
 
 The driver gets the working directory of the context in `mount()`, [from the runtime engine](../CustomRuntime.md#the-context). Together with the option `bus`, it is the text `WORKDIR/buses/BUS`. Two mounts are on the same bus if this text is the same.
 
 ### In one process
 
-On Zephyr and NuttX, all the containers are in one process. The text is only a name. There is one list in memory with everybody who is on any bus, and one mutex for it. A message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
+On Zephyr and NuttX, all the containers are in one process. The text is only a name. Each driver has one list in memory with everybody who is on any bus, and one mutex for it.
 
-The unit tests also run this version on Linux.
+- **`messages`:** a message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
+- **`stream`:** the list has the servers, and the clients that wait because a queue is full. A connection is not in it. It is one block of memory with two ring buffers, and the last side that closes it frees it. Each side calls `ocre_vfs_notify()` for the other one when there is data or room, or when a direction ends.
+
+The unit tests also run these versions on Linux, with the same tests.
 
 ### In several processes
 
-On Linux, each container can be in its own process, and there is no process that knows all of them. The text is a directory. Each open file is a pipe with a name (FIFO) there:
+On Linux, each container can be in its own process, and there is no process that knows all of them. The text is a directory. Each member is a pipe with a name (FIFO) there:
 
 ```
 buses/default/temperature,r0123456789abcdef
@@ -120,13 +125,27 @@ buses/default/temperature,r0123456789abcdef
                           ROLE
 ```
 
-The role is a letter that says what it is for the driver. For `messages`, it is `r` for a reader of a topic, `w` for a file that is only open for writing, and `a` for a reader of `.all`, which has no name. To send a message, a container looks through the directory, and writes to the pipes of the readers. There is nothing in between.
+The role is a letter that says what it is for the driver. The file is locked for as long as it is open. If a process crashes, the kernel removes the lock. Who finds a file without a lock deletes it. No ID is used twice, so this can never delete the file of a new member.
 
-- **Leftovers.** The file is locked for as long as it is open. If a process crashes, the kernel removes the lock. Who finds a file without a lock deletes it.
+For `messages`, each open file is a member. The role is `r` for a reader of a topic, `w` for a file that is only open for writing, and `a` for a reader of `.all`, which has no name. To send a message, a container looks through the directory, and writes to the pipes of the readers. There is nothing in between.
+
 - **Several processes, one pipe.** All that is written to a pipe has the same size, less than `PIPE_BUF`. The kernel never mixes or splits this, so many can write to one pipe, and also read from it.
 - **Full queues.** So if a queue is full, who sends removes the oldest message by itself. It does not matter if the reader is slow, or even stopped. With a socket this would not work, because only its owner can read from it.
 - **Lost messages.** Who removes a message writes the number into its own record, together with the number of the removed one. Before a reader returns a message, it takes everything out of its pipe into a queue in its memory. So it knows all these numbers.
 - **Waiting.** A reader uses `ocre_vfs_watch()` for its pipe.
+
+For `stream`, only a server is a member, with the role `s`. Its pipe is not used for data. Next to it, there is a socket with the same ID, where it listens:
+
+```
+buses/default/database,sfedcba9876543210
+buses/default/.fedcba9876543210
+```
+
+- **Finding the server.** A client looks for a member with this role and name, and connects to its socket. After this, the kernel does everything, also if one of the two processes crashes. With `packet`, the type of the socket is `SOCK_SEQPACKET`.
+- **Only one server.** A server first becomes a member, and then looks for others with its name. So if two start at the same time, at least one of them finds the other one.
+- **Long paths.** The address of a socket can only have 107 characters. So the path begins with `/proc/self/fd/N`, where N is the open directory of the bus.
+- **Full queue.** The kernel does not tell a client when there is room again. So it tries again after 10 ms, and each time it waits twice as long, up to one second. The core wakes up that often in any case.
+- **`ECONNRESET`.** If the other side did not read everything, the kernel tells this once: after the data that is left, but with packets before it. The driver keeps it until the end, so that it is the same everywhere.
 
 ## Add a driver to Ocre
 
