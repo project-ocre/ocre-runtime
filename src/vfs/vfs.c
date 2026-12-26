@@ -843,7 +843,8 @@ static int stat_locked(const struct ocre_vfs_mount *mount, const char *path, str
 	return *path ? -ENOTDIR : 0;
 }
 
-int ocre_vfs_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, struct ocre_vfs_stat *st)
+int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path,
+		       struct ocre_vfs_stat *st)
 {
 	pthread_mutex_lock(&vfs->driver_lock);
 	int rc = stat_locked(mount, path, st);
@@ -858,7 +859,7 @@ int ocre_vfs_file_stat(struct ocre_vfs_file *public, struct ocre_vfs_stat *st)
 	const struct ocre_vfs_driver *driver = file->mount->driver;
 
 	if (!driver->file_stat) {
-		return ocre_vfs_stat(file->vfs, file->mount, file->path, st);
+		return ocre_vfs_path_stat(file->vfs, file->mount, file->path, st);
 	}
 
 	*st = (struct ocre_vfs_stat){.type = OCRE_VFS_CHARACTER_DEVICE};

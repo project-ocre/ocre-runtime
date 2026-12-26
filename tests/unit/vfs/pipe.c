@@ -221,7 +221,7 @@ static void test_open(void)
 	const char *relative;
 
 	ocre_vfs_find(vfs, "/a", &mount, &relative);
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_stat(vfs, mount, "", &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_path_stat(vfs, mount, "", &st));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_SOCKET_STREAM, st.type);
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, try_open(vfs, "/a/x", RW, false, &file));
 	TEST_ASSERT_EQUAL_INT(-EACCES, try_open(vfs, "/ro", RW, false, &file));

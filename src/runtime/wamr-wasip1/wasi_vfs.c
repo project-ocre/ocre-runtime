@@ -1565,7 +1565,7 @@ static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *loca
 	int rc = 0;
 
 	if (location->place == PLACE_VIRTUAL) {
-		rc = ocre_vfs_stat(wasi->vfs, location->mount, location->relative, &st);
+		rc = ocre_vfs_path_stat(wasi->vfs, location->mount, location->relative, &st);
 	}
 
 	if (rc == -ENOENT && (oflags & __WASI_O_CREAT)) {
@@ -1758,7 +1758,8 @@ WASI_FUNCTION(path_filestat_get, (wasm_exec_env_t exec_env, wasi_fd_t dirfd, uin
 				err = __WASI_ENOENT;
 				break;
 			case PLACE_VIRTUAL:
-				err = to_wasi_errno(ocre_vfs_stat(wasi->vfs, location.mount, location.relative, &st));
+				err = to_wasi_errno(
+					ocre_vfs_path_stat(wasi->vfs, location.mount, location.relative, &st));
 				if (!err) {
 					to_wasi_stat(&st, to_inode(location.full), stat);
 				}
@@ -2015,7 +2016,7 @@ static void put_virtual_name(struct wasi_vfs *wasi, const struct location *locat
 		const char *relative;
 
 		if (ocre_vfs_find(wasi->vfs, full, &mount, &relative) == OCRE_VFS_INSIDE) {
-			ocre_vfs_stat(wasi->vfs, mount, relative, &st);
+			ocre_vfs_path_stat(wasi->vfs, mount, relative, &st);
 		}
 
 		inode = to_inode(full);

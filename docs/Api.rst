@@ -81,47 +81,7 @@ Virtual files for a runtime engine
 A :doc:`custom runtime engine <CustomRuntime>` uses these functions to serve the virtual files of its container. They
 are in ``<ocre/vfs_container.h>``. This interface is experimental too.
 
-.. doxygenenum:: ocre_vfs_place
-
-.. doxygenstruct:: ocre_vfs_waker
-   :members:
-
-.. doxygendefine:: OCRE_VFS_FOREVER
-
-.. doxygenfunction:: ocre_vfs_create
-.. doxygenfunction:: ocre_vfs_destroy
-.. doxygenfunction:: ocre_vfs_directory
-.. doxygenfunction:: ocre_vfs_start
-.. doxygenfunction:: ocre_vfs_interrupt
-.. doxygenfunction:: ocre_vfs_wake
-.. doxygenfunction:: ocre_vfs_join
-.. doxygenfunction:: ocre_vfs_find
-.. doxygenfunction:: ocre_vfs_child
-.. doxygenfunction:: ocre_vfs_has_child
-
-.. The structure ocre_vfs_stat has the same name as this function, and the reference can only have one of them. So this
-   one is written here as text.
-
-``int ocre_vfs_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, struct ocre_vfs_stat *st)``
-   Get information about a path inside a mount, without opening it
-
-.. doxygenfunction:: ocre_vfs_readdir
-.. doxygenfunction:: ocre_vfs_open
-.. doxygenfunction:: ocre_vfs_accept
-.. doxygenfunction:: ocre_vfs_close
-.. doxygenfunction:: ocre_vfs_get
-.. doxygenfunction:: ocre_vfs_put
-.. doxygenfunction:: ocre_vfs_read
-.. doxygenfunction:: ocre_vfs_write
-.. doxygenfunction:: ocre_vfs_shutdown
-.. doxygenfunction:: ocre_vfs_truncate
-.. doxygenfunction:: ocre_vfs_file_stat
-.. doxygenfunction:: ocre_vfs_poll
-.. doxygenfunction:: ocre_vfs_generation
-.. doxygenfunction:: ocre_vfs_wait
-.. doxygenfunction:: ocre_vfs_set_waker
-.. doxygenfunction:: ocre_vfs_wait_begin
-.. doxygenfunction:: ocre_vfs_wait_end
+.. doxygenfile:: vfs_container.h
 
 Command line
 ------------
