@@ -7,9 +7,17 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This sample is a complete firmware for Zephyr or [NuttX](#nuttx), and a starting point for your own. The containers run in it, and are managed with the `ocre` command in the shell of the system, described in the [Ocre CLI](../OcreCli.md) documentation. Most of this page is about Zephyr.
 
+To try it without a build, use the [firmware of a release](#the-firmware-of-a-release).
+
 No image is preloaded by default. Choose them [when you build it](#building).
 
 On Linux, use the [daemon](../programs/daemon.md) or the [daemonless](../programs/daemonless.md) program instead.
+
+## The firmware of a release
+
+Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.
+
+It is the same firmware as the one that you build, without images.
 
 ## Building
 

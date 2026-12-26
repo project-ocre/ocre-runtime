@@ -34,7 +34,7 @@ The commands are the same in both. Check [daemonless](programs/daemonless.md) an
 
 ## Install
 
-[Build the packages](#build-the-packages) first, because there is no repository with them yet. Then go to the directory where they are.
+Download the package for your distribution and processor from the [last release](https://github.com/project-ocre/ocre-runtime/releases/latest), or [build it](#build-the-packages). There is no repository with them yet. Then go to the directory where it is.
 
 ### Without a daemon
 

@@ -1,0 +1,154 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Release procedure
+
+This is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image](OciImage.md).
+
+Workflows do most of the work, but a person decides when to release, and publishes it by signing the tag. The tag is the last step, so a release that fails leaves nothing behind.
+
+## 1. Choose the version
+
+The versions follow [Semantic Versioning](https://semver.org/). Look at the section `Unreleased` of the [changelog](../CHANGELOG.md):
+
+| What changed | While the version is 0.x | Later |
+|--------------|--------------------------|-------|
+| Something that breaks applications, scripts or the state directory | 0.9.0 → 0.10.0 | 1.2.3 → 2.0.0 |
+| New features | 0.9.0 → 0.10.0 | 1.2.3 → 1.3.0 |
+| Only fixes | 0.9.0 → 0.9.1 | 1.2.3 → 1.2.4 |
+
+## 2. Prepare it
+
+Open a pull request with these changes:
+
+1. In `src/common/version.h`, the new version.
+2. In `CHANGELOG.md`, rename the section `Unreleased` to the version and the date, and add a new empty one above it:
+
+   ```md
+   ## [Unreleased]
+
+   ## [0.9.0] - 2027-01-15
+   ```
+
+Check it before you push. This also shows the text of the release:
+
+```sh
+scripts/check_release.sh /dev/stdout
+```
+
+The links to files of the repository become complete ones, and at the end it adds where to get Ocre.
+
+CI cannot use real boards. So run the [end-to-end tests](tests/SystemTests.md#on-a-real-board) on at least one, and write in the pull request which one.
+
+## 3. Start the workflow
+
+After the pull request is merged, open the workflow **Release** in the **Actions** tab, and select **Run workflow** on the branch `main`. Or use the command line:
+
+```sh
+gh workflow run release.yml --ref main
+```
+
+It takes the version from `src/common/version.h`, and then:
+
+1. It checks that the version is new, and that the changelog is correct.
+2. It runs all the tests, as for a pull request. It also builds the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers) again, because it was started by hand.
+3. It creates the archive with the source code, and builds Ocre from it.
+4. It creates the archives with the firmware, from what the tests have built.
+5. It creates a **draft** of the release with all the [files](#the-files). Only the people who can write to the repository can see it.
+
+If something fails, there is no draft and no tag. Fix it in `main`, and start the workflow again.
+
+To try the workflow, start it from another branch. It does the same, but does not check the version and does not create a draft.
+
+## 4. Look at the draft
+
+Open the draft in the **Releases** page of the repository. Read the text, and check that the files are there. You can still change the text.
+
+Do not select **Publish release**. This would create a tag without a signature. If you do not want this draft anymore, delete it.
+
+Also try one of the archives with the firmware on a board. It is the same firmware that the tests have built, but nobody has flashed it yet.
+
+## 5. Sign the tag
+
+The summary of the workflow run shows the commands for this. They have the commit that was tested, because `main` can have new commits in the meantime:
+
+```sh
+git fetch origin
+git tag -s v0.9.0 -m "Ocre 0.9.0" COMMIT
+git push origin v0.9.0
+```
+
+This needs a key for Git, and GitHub must [know it](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+
+The tag starts the workflow **Publish release**. It publishes the draft if GitHub can verify the signature, and if the tag is on the commit of the draft. Otherwise it fails, and nothing is published. Then delete the tag, and create it again:
+
+```sh
+git push --delete origin v0.9.0
+git tag -d v0.9.0
+```
+
+Then the workflow builds the OCI image again from the tag, tests it, and writes it to the registry, with the version and `latest` as its tags. This takes about 10 minutes.
+
+After the release is published, never change the tag or the files. If there is an error, make a new release.
+
+### If the OCI image fails
+
+The release is already public then, and everything else in it is complete. Only the image is missing. It comes last because it is built from the tag, and the same tests have already passed before the draft.
+
+If the reason is temporary, such as a download that failed, repeat it. This checks the tag again, but does not change the release:
+
+```sh
+gh workflow run publish-release.yml --ref v0.9.0
+```
+
+The command works at any time, and as often as necessary. In the first 30 days, "Re-run failed jobs" in the page of the run does the same. `latest` only changes if this is still the newest release.
+
+If the reason is in the source code, correct it in `main` and make a new release, because the tag must not change. In the meantime, remove the line about the image from the text of the release.
+
+### Only after the first release
+
+The image is a new package on GitHub, which can be private. Open it in the **Packages** of the organization, and check in its settings that it is public. Then this has to work on a computer that is not logged in to the registry:
+
+```sh
+docker pull ghcr.io/project-ocre/ocre-runtime/ocre
+```
+
+## The files
+
+| File | Content |
+|------|---------|
+| `ocre-runtime-VERSION.tar.gz` | The source code, together with the submodules |
+| `ocre-firmware-VERSION-SYSTEM-BOARD.zip` | The [firmware](samples/firmware.md#the-firmware-of-a-release) sample without images, one for each system and board |
+| `ocre-daemon_VERSION-1_ARCH.deb`, `ocre-daemonless_VERSION-1_ARCH.deb` | The [packages](Packages.md) for Debian, Ubuntu and Raspberry Pi OS, for `amd64` and `arm64` |
+| `ocre-daemon-VERSION-1.DIST.ARCH.rpm`, `ocre-daemonless-VERSION-1.DIST.ARCH.rpm` | The packages for Fedora, for `x86_64` and `aarch64` |
+| `PACKAGE.spdx.json` | The [SBOM](Sbom.md) of each package |
+| `SHA256SUMS` | The checksums of the other files |
+
+Each archive with a firmware has:
+
+| File | Content |
+|------|---------|
+| `README.txt` | For which board it is, how to flash it, and a link to the page of the board |
+| `zephyr.uf2`, `merged.hex`, `merged.bin`, `zephyr.bin`, `nuttx.uf2` or `nuttx.bin` | What to flash. It depends on the board |
+| `LICENSES.txt` | [All the licenses](Sbom.md#the-licenses-for-the-users-of-a-firmware) of what is in the firmware |
+| `sbom.spdx.json` | The [SBOM](Sbom.md) |
+
+`scripts/firmware_archives.py` creates them. It has the list of the boards, so add a new one there, and in `scripts/check_release_files.sh`.
+
+GitHub also adds two archives with the name "Source code". They do not have the submodules, so it is not possible to build Ocre from them.
+
+To create the archive on your computer, from a checkout that has the submodules and no changes:
+
+```sh
+scripts/source_archive.sh /tmp/release
+```
+
+## Test the scripts
+
+This tests the scripts of the release without GitHub, in a few seconds. CI does it too:
+
+```sh
+python3 tests/release/test_release.py
+```

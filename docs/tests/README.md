@@ -31,6 +31,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
+| Release | `tests/release` | The scripts for a release, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../tests_hw/README.md) |
@@ -52,6 +53,7 @@ Start with the quickest one that covers your change:
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
 | `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages, and the OCI image |
+| `scripts/*release*`, `scripts/firmware_archives.py` | Release |
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |

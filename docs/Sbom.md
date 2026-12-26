@@ -76,7 +76,7 @@ scripts/sbom/notices.py --output LICENSES.txt sbom.spdx.json
 
 It has the text of each license, with the copyrights of each project that uses it, and the `NOTICE` files that the Apache License asks for. If a file has a choice of licenses, it uses the first one that is [accepted](#the-accepted-licenses). It fails if the text of a license is missing, so there is never an incomplete file.
 
-The packages for Linux and the OCI image have their licenses in `/usr/share/doc/ocre-*/copyright`, which [the build](#add-code-from-another-project) creates.
+The archives with the firmware of a [release](Release.md#the-files) already have it. The packages for Linux and the OCI image have their licenses in `/usr/share/doc/ocre-*/copyright`, which [the build](#add-code-from-another-project) creates.
 
 The images that you add to the firmware are not in the file.
 
