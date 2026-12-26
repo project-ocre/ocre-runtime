@@ -268,6 +268,20 @@ class SbomTest(unittest.TestCase):
         self.create()
         self.check("other/macro.h: 'GPL-2.0-only' is not accepted")
 
+    def test_wrong_license(self):
+        """The line in the file is wrong, and somebody has read its text"""
+        self.files["other/used.c"] = self.files["other/used.c"].replace(
+            "MIT", "MIT-Strange")
+        self.compile()
+        self.create()
+        self.check("other/used.c: 'MIT-Strange' is not accepted")
+        for wrong, accepted in (("MIT-Strange", True), ("MIT-Other", False)):
+            self.licenses.write_text(
+                LICENSES + f"[file other/used.c]\ninstead_of = {wrong}\nlicense = MIT\nreason = A test\n")
+            self.create()
+            self.check(
+                *([] if accepted else ["other/used.c: 'MIT-Strange' is not accepted"]))
+
     def test_license_that_spdx_does_not_know(self):
         """The document has to describe it"""
         self.files["other/used.c"] = self.files["other/used.c"].replace(
@@ -371,6 +385,111 @@ class SbomTest(unittest.TestCase):
                           "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
                                             "referenceLocator": "pkg:github/somebody/hal@1"}]},
                          west.packages["hal"])
+
+    def test_nuttx(self):
+        """A program with the directories, the archives and the Make.dep of NuttX"""
+        nuttx = self.build / "nuttx"
+        tool = self.build / "apps/tool"
+        linker = nuttx / "arch/cpu/src"
+        for path, text in {
+            self.source / "src/common/version.h": FILES["src/common/version.h"],
+            self.source / "src/main.c": APACHE + "int start(void);\nint main(void) { return start(); }\n",
+            nuttx / "sched/start.c": APACHE + '#include "start.h"\nint radio(void);\nint text(void);\nint tool(void);\n'
+            "int removed(void);\nint nobody_calls_this(void) { return removed(); }\n"
+            "int start(void) { return radio() + text() + tool() + ZERO; }\n",
+            nuttx / "include/start.h": APACHE + "#define ZERO 0\n",
+            nuttx / "text/text.c": MIT + "int text(void) { return 0; }\n",
+            nuttx / "text/removed.c": MIT + "int removed(void) { return 0; }\n",
+            nuttx / "text/unused.c": MIT + "int unused(void) { return 0; }\n",
+            nuttx / "vendor/radio.c": "int radio(void) { return 0; }\n",
+            tool / "tool.c": APACHE + "int fast(void);\nint tool(void) { return fast(); }\n",
+            tool / "fast.s": APACHE + ".text\n.globl fast\nfast: ret\n",
+            linker / "Make.dep": "# Comment: this\nmain.o: \\\n ../../../../../source/src/main.c\n",
+            nuttx / "sched/Make.dep": "start.o: start.c \\\n ../include/start.h\n\n",
+            nuttx / "text/bin/Make.dep": "bin/text.o: text.c\nbin/removed.o: removed.c\nbin/unused.o: unused.c\n",
+            tool / "Make.dep": "tool.c.apps.tool.o: tool.c\n",
+            nuttx / ".config": 'CONFIG_TEXT_VERSION="1.2"\n',
+        }.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        (nuttx / "staging").mkdir()
+        for source, compiled, archive in (
+                (self.source / "src/main.c", "main.o", None),
+                (nuttx / "sched/start.c", "start.o", nuttx / "sched/libsched.a"),
+                (nuttx / "text/text.c", "text.o", nuttx / "text/libtext.a"),
+                (nuttx / "text/removed.c", "removed.o", nuttx / "text/libtext.a"),
+                (nuttx / "text/unused.c", "unused.o", nuttx / "text/libtext.a"),
+                (tool / "tool.c", "tool.c.apps.tool_2.o",
+                 self.build / "apps/libapps.a"),
+                (tool / "fast.s", "fast.s.apps.tool.o",
+                 self.build / "apps/libapps.a"),
+                (nuttx / "vendor/radio.c", "radio.o", nuttx / "vendor/libradio.a"),
+                (nuttx / "text/unused.c", "unused.o", linker / "libarch.a"),
+        ):
+            result = run("cc", "-ffunction-sections", f"-I{nuttx}/include", "-c", source, "-o", compiled,
+                         directory=linker)
+            self.assertEqual(0, result.returncode, result.stdout)
+            if archive:
+                run("ar", "rcs", archive, compiled, directory=linker)
+        for archive in (nuttx / "sched/libsched.a", nuttx / "text/libtext.a", self.build / "apps/libapps.a"):
+            shutil.copy(archive, nuttx / "staging")
+        archives = [nuttx / name for name in ("staging/libsched.a", "staging/libtext.a", "staging/libapps.a",
+                                              "vendor/libradio.a")]
+        result = run("cc", "-Wl,-Map=../../../nuttx.map", "-Wl,--gc-sections", "-o", "../../../nuttx", "main.o",
+                     *archives, directory=linker)
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.licenses.write_text(LICENSES + """
+[component nuttx]
+nuttx = nuttx
+license = Apache-2.0
+supplier = Somebody
+url = https://example.com/nuttx
+
+[component apps]
+nuttx = apps
+license = Apache-2.0
+supplier = Somebody
+url = https://example.com/apps
+
+[component text]
+nuttx = nuttx/text
+version_option = TEXT_VERSION
+license = MIT
+supplier = Somebody
+url = https://github.com/somebody/text
+
+[component missing]
+nuttx = missing
+license = MIT
+supplier = Somebody
+url = https://example.com/missing
+
+[file nuttx/vendor/*.a]
+license = MIT
+reason = It is in the text of the license
+""")
+
+        def create(message=None):
+            result = run(sys.executable, SCRIPTS / "nuttx.py", "--source", self.source, "--build", self.build,
+                         "--licenses", self.licenses, "--name", "firmware", "--output", self.output)
+            self.assertEqual(
+                bool(message), result.returncode != 0, result.stdout)
+            self.assertIn(message or "", result.stdout)
+
+        create()
+        document = json.loads(self.output.read_text())
+        self.assertEqual({"./src/main.c": "Apache-2.0", "./nuttx/sched/start.c": "Apache-2.0",
+                          "./nuttx/include/start.h": "Apache-2.0", "./text/text.c": "MIT",
+                          "./apps/tool/tool.c": "Apache-2.0", "./apps/tool/fast.s": "Apache-2.0",
+                          "./nuttx/vendor/libradio.a": "MIT"},
+                         {file["fileName"]: file["licenseConcluded"] for file in document["files"]})
+        packages = {package["name"]: package for package in document["packages"]}
+        self.assertEqual("1.2", packages["text"]["versionInfo"])
+        self.assertNotIn("missing", packages)
+        self.check()
+
+        (nuttx / "text/bin/Make.dep").write_text("")
+        create("text.o is in the firmware, but no Make.dep has it")
 
     def test_firmware(self):
         """The complete script, with a west and a ninja that only write what they are told"""

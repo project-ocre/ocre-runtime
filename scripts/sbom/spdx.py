@@ -52,8 +52,8 @@ def read_cache(build):
     return dict(re.findall(r"^([\w-]+):\w+=(.*)$", text, re.MULTILINE))
 
 
-def find_static_libraries(path, build):
-    """What the linker took from outside of the build, according to its map: parts of the compiler and the C library"""
+def find_libraries(path):
+    """The objects and the archives with an absolute path that the linker took, according to its map"""
     if not path.exists():
         raise SbomError(
             f"There is no {path}. Use -DOCRE_SBOM=ON for the build.")
@@ -61,9 +61,12 @@ def find_static_libraries(path, build):
     objects = re.findall(r"^LOAD (\S.*\.o)$", text, re.MULTILINE)
     # An archive is in the list of the files also if nothing in it was necessary
     archives = re.findall(r"^(\S[^()\n]*\.a)\([^)\n]+\)", text, re.MULTILINE)
-    paths = {pathlib.Path(os.path.realpath(path.parent / name)) for name in objects + archives
-             if os.path.isabs(name)}
-    return sorted(path for path in paths if build not in path.parents)
+    return {pathlib.Path(os.path.realpath(name)) for name in objects + archives if os.path.isabs(name)}
+
+
+def find_static_libraries(path, build):
+    """What the linker took from outside of the build: parts of the compiler and the C library"""
+    return sorted(library for library in find_libraries(path) if build not in library.parents)
 
 
 def sha256(path):
@@ -74,7 +77,7 @@ class Sbom:
     def __init__(self, source, build, configuration=CONFIGURATION):
         self.source = source.resolve()
         self.build = build.resolve()
-        self.cache = read_cache(self.build)
+        self.cache = self._read_cache()
         self.licenses = Licenses(configuration, self.source)
         version = (self.source / "src/common/version.h").read_text()
         self.version = re.search(r'OCRE_VERSION_STRING "(.*)"', version)[1]
@@ -94,10 +97,15 @@ class Sbom:
         self.extracted = {}
         self.unique = hashlib.sha256()
 
+    def _read_cache(self):
+        return read_cache(self.build)
+
     def _find_components(self):
         """The ones of licenses.conf"""
         components = []
         for name, values in self.licenses.components.items():
+            if "nuttx" in values and "variable" not in values:
+                continue
             if "variable" in values:
                 # Only some builds have it
                 if values["variable"] not in self.cache:
@@ -114,15 +122,19 @@ class Sbom:
             else:
                 path = self.source / values["path"]
                 prefix = values["path"]
-            package = {
-                **self._find_version(name, path, values),
-                "supplier": f"Organization: {values['supplier']}",
-                "licenseDeclared": values["license"],
-            }
-            if "comment" in values:
-                package["comment"] = values["comment"]
-            components.append(Component(name, path, prefix, package))
+            components.append(
+                Component(name, path, prefix, self._describe(name, path, values)))
         return components
+
+    def _describe(self, name, path, values):
+        package = {
+            **self._find_version(name, path, values),
+            "supplier": f"Organization: {values['supplier']}",
+            "licenseDeclared": values["license"],
+        }
+        if "comment" in values:
+            package["comment"] = values["comment"]
+        return package
 
     def _find_version(self, name, path, values):
         """The commit that was used, for the components in a repository"""
@@ -189,6 +201,10 @@ class Sbom:
         copyrights = re.findall(r"(?:SPDX-FileCopyrightText:|Copyright (?=\(c\)|©|\d)).*?(?=\s*(?:\*/)?\s*$)",
                                 data.decode("utf-8", "replace"), re.IGNORECASE | re.MULTILINE)
         identifier = hashlib.sha256(name.encode()).hexdigest()[:16]
+        concluded = self.licenses.of_file(name, found) or "NOASSERTION"
+        if concluded != "NOASSERTION" and found and concluded != join(found):
+            # The lines are wrong, and often not valid for SPDX either
+            found = []
         file = {
             "SPDXID": f"SPDXRef-File-{identifier}",
             "fileName": f"./{name}",
@@ -197,7 +213,7 @@ class Sbom:
                  "checksumValue": hashlib.new(algorithm, data).hexdigest()}
                 for algorithm in ("sha1", "sha256")
             ],
-            "licenseConcluded": join(found) if found else self.licenses.of_file(name) or "NOASSERTION",
+            "licenseConcluded": concluded,
             "licenseInfoInFiles": sorted({part for expression in found for part in split(expression)}) or ["NONE"],
             "copyrightText": "\n".join(dict.fromkeys(copyrights)) or "NOASSERTION",
         }
