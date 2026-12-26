@@ -44,11 +44,11 @@ nsh> ocre run cat.wasm < input.txt > output.txt
 nsh> cat input.txt | ocre run cat.wasm | ocre run count.wasm
 ```
 
-Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these bugs in its shell. The first two are corrected in our builds, with a patch in `nuttx/patches`:
+Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these bugs in its shell. Our builds correct them, with [patches](../GetStartedNuttx.md#add-it-to-your-own-system). Without the patches:
 
 - `2> FILE` and `2>&1` have no effect for programs that are a part of the firmware, such as `ocre`.
 - In `a | b`, `a` is not told when `b` ends. For example, `yes | head -n 1` leaves `yes` there forever.
-- In `a < FILE | b`, `b` also reads `FILE`, and not the output of `a`. Use `cat FILE | a | b`.
+- In `a < FILE | b`, `b` also reads `FILE`, and not the output of `a`. It is the same with `>` and `2>`.
 
 ## Ctrl-C
 
