@@ -23,7 +23,7 @@ LOG_MODULE_REGISTER(vfs_watch, CONFIG_OCRE_LOG_LEVEL);
  * One thread waits for the files of the host that the drivers use. It only exists while there is something to watch.
  */
 
-/* Without the thread, try again after this time */
+/* Without the thread, or if it already waits for too many files, try again after this time */
 
 #define FALLBACK_WAIT 20000000
 
@@ -40,7 +40,8 @@ static pthread_cond_t round_finished = PTHREAD_COND_INITIALIZER;
 static struct watch *watches;
 static size_t watches_count;
 static bool running;
-static bool waiting; /* The thread is in poll(), and uses the watches without the lock */
+static bool waiting;	 /* The thread is in poll(), and uses the watches without the lock */
+static size_t max_files; /* The system cannot wait for more. Only known after it failed. */
 static unsigned int rounds;
 static int event;
 
@@ -84,11 +85,24 @@ static bool run_round_locked(struct pollfd **pfds, struct watch ***active)
 	rounds++;
 	pthread_cond_broadcast(&round_finished);
 
-	if (rc < 0) {
-		return errno == EINTR;
+	if (rc < 0 && errno == EINTR) {
+		return true;
 	}
 
-	if (new_pfds[0].revents) {
+	/* There can be more files than the system can wait for, such as CONFIG_ZVFS_POLL_MAX on Zephyr. Everybody tries
+	 * again, and then the last ones have to look by themselves. */
+
+	const bool too_many = rc < 0 && count > 2;
+
+	if (too_many) {
+		max_files = count - 2;
+		LOG_WRN("Failed to wait for %d files of the drivers: %d. Some of them are slower now", (int)count - 1,
+			errno);
+	} else if (rc < 0) {
+		return false;
+	}
+
+	if (!too_many && new_pfds[0].revents) {
 		ocre_platform_event_drain(event);
 	}
 
@@ -97,7 +111,7 @@ static bool run_round_locked(struct pollfd **pfds, struct watch ***active)
 
 		/* With the lock, because after ocre_vfs_unwatch() the file must not be used */
 
-		if (new_pfds[i].revents && !watch->removed) {
+		if ((too_many || new_pfds[i].revents) && !watch->removed) {
 			watch->events = 0;
 			ocre_vfs_notify(watch->file);
 		}
@@ -164,6 +178,7 @@ static bool start_thread_locked(void)
 
 	pthread_detach(thread);
 	running = true;
+	max_files = SIZE_MAX;
 
 	return true;
 }
@@ -177,6 +192,17 @@ static struct watch **find_locked(const struct ocre_vfs_file *file)
 	}
 
 	return watch;
+}
+
+static bool is_full_locked(void)
+{
+	size_t count = 0;
+
+	for (const struct watch *watch = watches; watch; watch = watch->next) {
+		count += watch->events != 0;
+	}
+
+	return count >= max_files;
 }
 
 void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *timeout)
@@ -197,7 +223,7 @@ void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *tim
 		}
 	}
 
-	if (!watch || !start_thread_locked()) {
+	if (!watch || !start_thread_locked() || (!watch->events && is_full_locked())) {
 		if (*timeout > FALLBACK_WAIT) {
 			*timeout = FALLBACK_WAIT;
 		}
