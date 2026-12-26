@@ -230,9 +230,9 @@ static void test_open(void)
 	const char *relative;
 
 	ocre_vfs_find(vfs, "/client", &mount, &relative);
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_stat(vfs, mount, "", &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_path_stat(vfs, mount, "", &st));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_SOCKET_STREAM, st.type);
-	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_stat(vfs, mount, "x", &st));
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_path_stat(vfs, mount, "x", &st));
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, try_open(vfs, "/client/x", RW, false, &file));
 
 	/* There is no server. Opening a client does not create anything. */

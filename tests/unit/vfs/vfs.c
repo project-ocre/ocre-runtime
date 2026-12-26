@@ -769,9 +769,9 @@ static void test_small_drivers(void)
 	ocre_vfs_find(vfs, "/empty", &mount, &relative);
 	TEST_ASSERT_EQUAL_INT(-EACCES, ocre_vfs_open(vfs, mount, "", OCRE_VFS_READ, false, NULL, &file));
 	TEST_ASSERT_EQUAL_INT(-EACCES, ocre_vfs_open(vfs, mount, "", OCRE_VFS_WRITE, false, NULL, &file));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_stat(vfs, mount, "", &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_path_stat(vfs, mount, "", &st));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_CHARACTER_DEVICE, st.type);
-	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_stat(vfs, mount, "x", &st));
+	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_path_stat(vfs, mount, "x", &st));
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_readdir(vfs, mount, "", 0, name, sizeof(name)));
 
 	/* Neither for reading, nor for writing */
@@ -792,7 +792,7 @@ static void test_small_drivers(void)
 	ocre_vfs_close(file);
 
 	ocre_vfs_find(vfs, "/f", &mount, &relative);
-	TEST_ASSERT_EQUAL_INT(-ENOENT, ocre_vfs_stat(vfs, mount, "missing", &st));
+	TEST_ASSERT_EQUAL_INT(-ENOENT, ocre_vfs_path_stat(vfs, mount, "missing", &st));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_readdir(vfs, mount, "", 0, name, sizeof(name)));
 	TEST_ASSERT_EQUAL_STRING("entry", name);
 	TEST_ASSERT_EQUAL_INT(-ENOENT, ocre_vfs_readdir(vfs, mount, "", 1, name, sizeof(name)));

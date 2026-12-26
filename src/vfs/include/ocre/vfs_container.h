@@ -103,7 +103,8 @@ int ocre_vfs_child(struct ocre_vfs *vfs, const char *path, unsigned int index, c
 bool ocre_vfs_has_child(struct ocre_vfs *vfs, const char *path, const char *name, size_t name_len);
 
 /** Get information about a path inside a mount, without opening it */
-int ocre_vfs_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, struct ocre_vfs_stat *st);
+int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path,
+		       struct ocre_vfs_stat *st);
 
 /** Get the name of an entry of a directory inside a mount. Returns -ENOENT after the last one. */
 int ocre_vfs_readdir(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path, unsigned int index,

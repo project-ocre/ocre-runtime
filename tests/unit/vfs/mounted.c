@@ -70,7 +70,7 @@ struct ocre_vfs_file *mounted_file(int flags, bool nonblock)
 
 int mounted_stat(const char *path, struct ocre_vfs_stat *st)
 {
-	return ocre_vfs_stat(mounted_vfs, find(), path, st);
+	return ocre_vfs_path_stat(mounted_vfs, find(), path, st);
 }
 
 void mounted_expect(struct ocre_vfs_file *file, const char *text)
