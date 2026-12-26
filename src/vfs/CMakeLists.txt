@@ -27,10 +27,16 @@ if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_BIND)
     )
 endif()
 
-if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_MESSAGES)
+if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_MESSAGES OR CONFIG_OCRE_VFS_STREAM)
     target_sources(OcreVfs
         PRIVATE
         drivers/bus.c
+    )
+endif()
+
+if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_MESSAGES)
+    target_sources(OcreVfs
+        PRIVATE
         drivers/messages.c
     )
 
@@ -44,6 +50,25 @@ if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_MESSAGES)
             PRIVATE
             ../platform/posix/vfs/bus_directory.c
             ../platform/posix/vfs/messages.c
+        )
+    endif()
+endif()
+
+if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_STREAM)
+    target_sources(OcreVfs
+        PRIVATE
+        drivers/stream.c
+    )
+
+    if(ZEPHYR_BASE)
+        target_sources(OcreVfs
+            PRIVATE
+            drivers/stream_memory.c
+        )
+    else()
+        target_sources(OcreVfs
+            PRIVATE
+            ../platform/posix/vfs/stream.c
         )
     endif()
 endif()

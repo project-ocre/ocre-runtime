@@ -280,6 +280,14 @@ config OCRE_VFS_MAX_FILES
     int "Maximum number of open virtual files for each container"
     default 16
     range 1 1024
+    help
+      Each open file needs memory of the host, which all the containers
+      share. Without a limit, a single container could use all of it. This
+      option does not use memory by itself: only a file that is open does.
+      How much this is depends on the driver.
+
+      If a container has this many files open, open() and accept() fail
+      with EMFILE. Each client of a server is also an open file.
 
 config OCRE_VFS_NULL
     bool "Driver 'null'"
@@ -335,6 +343,33 @@ config OCRE_VFS_MESSAGES_QUEUE
       default, this is the same as on Linux.
 
 endif # OCRE_VFS_MESSAGES
+
+config OCRE_VFS_STREAM
+    bool "Driver 'stream'"
+    default y
+    help
+      Files which are connections between two containers.
+
+if OCRE_VFS_STREAM
+
+config OCRE_VFS_STREAM_SIZE
+    int "Size of the buffers of a connection"
+    default 1024
+    range 1 65535
+    help
+      In bytes. Each connection has two of them in the heap, one for each
+      direction. This is also the maximum size of a packet, with the option
+      "packet". With the default, packets are the same as on Linux.
+
+config OCRE_VFS_STREAM_QUEUE
+    int "Number of clients that can wait for each server"
+    default 4
+    range 1 1024
+    help
+      Until the server calls accept(). If there are more, they wait in
+      open(). With the default, this is the same as on Linux.
+
+endif # OCRE_VFS_STREAM
 
 config OCRE_VFS_GPIO
     bool "Driver 'gpio'"
