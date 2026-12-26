@@ -253,12 +253,6 @@ int ocred_getopt_long(int argc, char *const argv[], const char *options, const s
 	const int option =
 		long_options ? getopt_long(argc, argv, options, long_options, index) : getopt(argc, argv, options);
 
-	if (option == '?' && shared->go_optind > 0 && !strncmp(argv[shared->go_optind - 1], "--", 2)) {
-		/* As in the other C libraries, there is no character for the long options */
-
-		shared->go_optopt = 0;
-	}
-
 	command->options = *shared;
 
 	pthread_mutex_unlock(&mutex);
