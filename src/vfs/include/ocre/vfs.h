@@ -141,10 +141,11 @@ struct ocre_vfs_driver {
 	 * Open a file. The path is relative to the mount point: it is "" for the mount point itself, and never has "."
 	 * or "..".
 	 *
-	 * If it takes time, like connecting to a server, return -EAGAIN. When poll() returns something, it is called
-	 * again with the same file, to get the result. If the container does not want to wait, it is not called again,
-	 * and read(), write() and poll() have to handle this. close() is called also if it fails after returning
-	 * -EAGAIN.
+	 * If it takes time, like connecting to a server, return -EAGAIN. It is called again with the same file after
+	 * ocre_vfs_notify(), after the time that poll() gave, and at least once each second, until it returns
+	 * something else. This can be before it is ready: then return -EAGAIN again. If the container does not want to
+	 * wait, it is not called again, and read(), write() and poll() have to handle this. close() is called also if
+	 * it fails after returning -EAGAIN.
 	 *
 	 * Can be NULL if there is nothing to do.
 	 */

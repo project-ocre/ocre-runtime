@@ -26,9 +26,7 @@
 
 #include <wasm_export.h>
 
-#if CONFIG_OCRE_VFS
 #include "wasi_vfs.h"
-#endif
 
 LOG_MODULE_REGISTER(wamr_runtime, CONFIG_OCRE_LOG_LEVEL);
 
@@ -59,11 +57,9 @@ struct wamr_context {
 #endif
 	char **dir_map_list;
 	size_t dir_map_list_len;
-#if CONFIG_OCRE_VFS
 	struct wasi_vfs *vfs; /* NULL if WAMR serves all the files */
-#endif
-	bool killed;  /* Protected by the semaphore */
-	bool stopped; /* It ended because of the signal. Protected by the semaphore */
+	bool killed;	      /* Protected by the semaphore */
+	bool stopped;	      /* It ended because of the signal. Protected by the semaphore */
 };
 
 /* Check if WAMR wrote the value returned by the main function at the address of argv. It only does this if the module
@@ -102,50 +98,6 @@ static void instance_unlock(struct wamr_context *context)
 	}
 }
 
-/* The files of the container that WAMR does not know about. This has to be called before the container can do anything.
- */
-static bool attach_devices(struct wamr_context *context, wasm_module_inst_t module_inst)
-{
-#if CONFIG_OCRE_VFS
-	return ocre_wasi_vfs_attach(context->vfs, module_inst);
-#else
-	(void)context;
-	(void)module_inst;
-
-	return true;
-#endif
-}
-
-/* Wake up the threads of the container that wait for a virtual file. WAMR only does it for its own files. */
-static void interrupt_devices(struct wamr_context *context)
-{
-#if CONFIG_OCRE_VFS
-	ocre_wasi_vfs_interrupt(context->vfs);
-#else
-	(void)context;
-#endif
-}
-
-/* The same, but they only stop waiting if they have to run the handler for a signal */
-static void wake_devices(struct wamr_context *context)
-{
-#if CONFIG_OCRE_VFS
-	ocre_wasi_vfs_wake(context->vfs);
-#else
-	(void)context;
-#endif
-}
-
-/* To be called after the instance is destroyed */
-static void detach_devices(struct wamr_context *context)
-{
-#if CONFIG_OCRE_VFS
-	ocre_wasi_vfs_detach(context->vfs);
-#else
-	(void)context;
-#endif
-}
-
 static int instance_execute(void *runtime_context, sem_t *sem)
 {
 	struct wamr_context *context = runtime_context;
@@ -155,7 +107,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	if (!module_inst) {
 		LOG_ERR("Failed to instantiate module: %s, for context %p", context->error_buf, context);
 
-		detach_devices(context);
+		ocre_wasi_vfs_detach(context->vfs);
 
 		/* Release the starting waiter, otherwise it would block forever */
 
@@ -183,11 +135,11 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	 * the container could run forever. So, create it now instead of when the main function is executed.
 	 */
 
-	if (!attach_devices(context, module_inst) || !wasm_runtime_get_exec_env_singleton(module_inst)) {
+	if (!ocre_wasi_vfs_attach(context->vfs, module_inst) || !wasm_runtime_get_exec_env_singleton(module_inst)) {
 		LOG_ERR("Failed to create the execution environment, or the files of the devices");
 
 		wasm_runtime_deinstantiate(module_inst);
-		detach_devices(context);
+		ocre_wasi_vfs_detach(context->vfs);
 
 		/* Release the starting waiter, otherwise it would block forever */
 
@@ -231,7 +183,7 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 
 	int exit_code = wasm_runtime_get_wasi_exit_code(module_inst);
 
-	LOG_INF("Context %p completed successfully", context);
+	LOG_INF("Context %p ended", context);
 
 	if (!failed && main_returns_value(module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
@@ -253,9 +205,13 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 			exception ? exception : "None");
 	}
 
-	interrupt_devices(context);
+	/* The threads of the container that wait for a virtual file have to end too. WAMR only wakes up the ones that
+	 * wait for its own files.
+	 */
+
+	ocre_wasi_vfs_interrupt(context->vfs);
 	wasm_runtime_deinstantiate(module_inst);
-	detach_devices(context);
+	ocre_wasi_vfs_detach(context->vfs);
 
 	/* There is no exit code if it was aborted by an exception. Being killed is also an exception, and so is what
 	 * the C library does if there is no handler for the signal.
@@ -405,11 +361,9 @@ static int runtime_init(void)
 
 	wasm_runtime_set_log_level(CONFIG_OCRE_WAMR_LOG_LEVEL);
 
-#if CONFIG_OCRE_VFS
 	if (!ocre_wasi_vfs_init()) {
 		goto error_runtime;
 	}
-#endif
 
 #ifdef CONFIG_OCRE_SHARED_HEAP
 	if (sem_init(&shared_heaps_sem, 0, 1)) {
@@ -420,19 +374,15 @@ static int runtime_init(void)
 
 	return 0;
 
-#if CONFIG_OCRE_VFS || defined(CONFIG_OCRE_SHARED_HEAP)
 error_runtime:
 	wasm_runtime_destroy();
 
 	return -1;
-#endif
 }
 
 static int runtime_deinit(void)
 {
-#if CONFIG_OCRE_VFS
 	ocre_wasi_vfs_deinit();
-#endif
 
 	ocre_platform_wait_container_threads();
 
@@ -679,18 +629,8 @@ static void *instance_create(const char *container_id, const char *img_path, con
 		goto error;
 	}
 
-	int i;
-	for (i = 0; i < argc; i++) {
+	for (int i = 0; i < argc; i++) {
 		context->argv[i + 1] = (char *)argv[i];
-		if (!context->argv[i + 1]) {
-			goto error;
-		}
-	}
-
-	context->argv[i + 1] = NULL;
-
-	if (context->buffer) {
-		LOG_WRN("Buffer already allocated. Possible memory leak!");
 	}
 
 	/* Memory-map file */
@@ -878,13 +818,13 @@ static int instance_stop(void *runtime_context)
 
 			wasm_runtime_interrupt(wasm_runtime_get_exec_env_singleton(context->module_inst), raise_signal,
 					       context);
-			wake_devices(context);
+			ocre_wasi_vfs_wake(context->vfs);
 		} else {
 			/* There cannot be a handler, and without it the signal ends a program */
 
 			context->stopped = true;
 			wasm_runtime_terminate(context->module_inst);
-			interrupt_devices(context);
+			ocre_wasi_vfs_interrupt(context->vfs);
 		}
 	}
 
@@ -909,7 +849,7 @@ static int instance_kill(void *runtime_context)
 
 	if (context->module_inst) {
 		wasm_runtime_terminate(context->module_inst);
-		interrupt_devices(context);
+		ocre_wasi_vfs_interrupt(context->vfs);
 		context->killed = true;
 		ret = 0;
 	} else {
@@ -972,10 +912,7 @@ static int instance_destroy(void *runtime_context)
 		return -1;
 	}
 
-#if CONFIG_OCRE_VFS
 	ocre_wasi_vfs_destroy(context->vfs);
-#endif
-
 	wasm_runtime_unload(context->module);
 
 	if (ocre_platform_unload_file(context->buffer, context->size)) {
@@ -999,7 +936,7 @@ static int instance_destroy(void *runtime_context)
 	return 0;
 }
 
-const struct ocre_runtime_vtable wamr_vtable = {
+const struct ocre_runtime_vtable ocre_wamr_vtable = {
 	.runtime_name = "wamr/wasip1",
 	.init = runtime_init,
 	.deinit = runtime_deinit,

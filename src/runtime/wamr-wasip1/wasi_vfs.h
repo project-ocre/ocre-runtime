@@ -10,6 +10,8 @@
 
 #include <stdbool.h>
 
+#include <ocre/platform/config.h>
+
 #include <wasm_export.h>
 
 /*
@@ -20,6 +22,8 @@
  */
 
 struct wasi_vfs;
+
+#if CONFIG_OCRE_VFS
 
 /* To be called after initializing WAMR, and before loading modules */
 
@@ -46,5 +50,48 @@ bool ocre_wasi_vfs_attach(struct wasi_vfs *wasi, wasm_module_inst_t module_inst)
 void ocre_wasi_vfs_interrupt(struct wasi_vfs *wasi);
 void ocre_wasi_vfs_wake(struct wasi_vfs *wasi);
 void ocre_wasi_vfs_detach(struct wasi_vfs *wasi);
+
+#else
+
+/* Without the virtual files, WAMR serves everything alone, and there is nothing to create. So wasi is always NULL. */
+
+static inline bool ocre_wasi_vfs_init(void)
+{
+	return true;
+}
+
+static inline void ocre_wasi_vfs_deinit(void)
+{
+}
+
+static inline void ocre_wasi_vfs_destroy(struct wasi_vfs *wasi)
+{
+	(void)wasi;
+}
+
+static inline bool ocre_wasi_vfs_attach(struct wasi_vfs *wasi, wasm_module_inst_t module_inst)
+{
+	(void)wasi;
+	(void)module_inst;
+
+	return true;
+}
+
+static inline void ocre_wasi_vfs_interrupt(struct wasi_vfs *wasi)
+{
+	(void)wasi;
+}
+
+static inline void ocre_wasi_vfs_wake(struct wasi_vfs *wasi)
+{
+	(void)wasi;
+}
+
+static inline void ocre_wasi_vfs_detach(struct wasi_vfs *wasi)
+{
+	(void)wasi;
+}
+
+#endif /* CONFIG_OCRE_VFS */
 
 #endif /* WASI_VFS_H */

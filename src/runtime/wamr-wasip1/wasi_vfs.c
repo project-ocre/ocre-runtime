@@ -108,11 +108,6 @@ struct fd_entry_vfs {
 	uint64_t offset;
 };
 
-struct preopen {
-	char *path;
-	bool read_only;
-};
-
 struct wasi_vfs {
 	struct ocre_vfs *vfs;
 	wasm_module_t module;
@@ -126,7 +121,9 @@ struct wasi_vfs {
 	size_t reserved_count; /* There is room for them in the table, but they are not there yet */
 	wasi_fd_t next_fd;
 
-	struct preopen *preopens;
+	/* The directories of the host, which the runtime engine opens before the container starts. ocre_vfs_directory()
+	 * has them, in the same order. */
+
 	size_t preopens_count;
 	bool has_root;
 
@@ -892,10 +889,10 @@ static wasi_errno_t end_transfer(wasm_exec_env_t exec_env, const struct iovec_ap
 
 /* offset is NULL to use the position of the file. Releases the entry. */
 
-static wasi_errno_t transfer_file(wasm_exec_env_t exec_env, struct fd_entry_vfs *entry, const struct iovec_app *iovecs,
-				  uint32_t count, bool writing, const uint64_t *offset, uint32_t *done)
+static wasi_errno_t transfer_file(struct wasi_vfs *wasi, wasm_exec_env_t exec_env, struct fd_entry_vfs *entry,
+				  const struct iovec_app *iovecs, uint32_t count, bool writing, const uint64_t *offset,
+				  uint32_t *done)
 {
-	struct wasi_vfs *wasi = get_wasi_vfs(exec_env);
 	bool nonblock = entry->flags & __WASI_FDFLAG_NONBLOCK;
 	uint64_t position = offset ? *offset : entry->offset;
 	struct transfer transfer;
@@ -966,11 +963,12 @@ finish:
 WASI_FUNCTION(fd_read,
 	      (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count, uint32_t *done))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(exec_env, &entry, iovecs, count, false, NULL, done);
+			return transfer_file(wasi, exec_env, &entry, iovecs, count, false, NULL, done);
 		case KIND_DIRECTORY:
 			return __WASI_EISDIR;
 		case KIND_CLOSED:
@@ -983,11 +981,12 @@ WASI_FUNCTION(fd_read,
 WASI_FUNCTION(fd_write,
 	      (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count, uint32_t *done))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(exec_env, &entry, iovecs, count, true, NULL, done);
+			return transfer_file(wasi, exec_env, &entry, iovecs, count, true, NULL, done);
 		case KIND_DIRECTORY:
 		case KIND_CLOSED:
 			return __WASI_EBADF;
@@ -999,11 +998,12 @@ WASI_FUNCTION(fd_write,
 WASI_FUNCTION(fd_pread, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count,
 			 wasi_filesize_t offset, uint32_t *done))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(exec_env, &entry, iovecs, count, false, &offset, done);
+			return transfer_file(wasi, exec_env, &entry, iovecs, count, false, &offset, done);
 		case KIND_DIRECTORY:
 			return __WASI_EISDIR;
 		case KIND_CLOSED:
@@ -1016,11 +1016,12 @@ WASI_FUNCTION(fd_pread, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct io
 WASI_FUNCTION(fd_pwrite, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count,
 			  wasi_filesize_t offset, uint32_t *done))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(exec_env, &entry, iovecs, count, true, &offset, done);
+			return transfer_file(wasi, exec_env, &entry, iovecs, count, true, &offset, done);
 		case KIND_DIRECTORY:
 		case KIND_CLOSED:
 			return __WASI_EBADF;
@@ -1032,9 +1033,10 @@ WASI_FUNCTION(fd_pwrite, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 WASI_FUNCTION(sock_recv, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count,
 			  uint32_t flags, uint32_t *done, wasi_roflags_t *out_flags))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
 			break;
 		case KIND_DIRECTORY:
@@ -1062,15 +1064,16 @@ WASI_FUNCTION(sock_recv, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 
 	*out_flags = 0;
 
-	return transfer_file(exec_env, &entry, iovecs, count, false, NULL, done);
+	return transfer_file(wasi, exec_env, &entry, iovecs, count, false, NULL, done);
 }
 
 WASI_FUNCTION(sock_send, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count,
 			  uint32_t flags, uint32_t *done))
 {
+	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
 
-	switch (get_fd(enter_wasi_vfs(exec_env), fd, &entry)) {
+	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
 			break;
 		case KIND_DIRECTORY:
@@ -1086,7 +1089,7 @@ WASI_FUNCTION(sock_send, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 		return __WASI_ENOTSOCK;
 	}
 
-	return transfer_file(exec_env, &entry, iovecs, count, true, NULL, done);
+	return transfer_file(wasi, exec_env, &entry, iovecs, count, true, NULL, done);
 }
 
 /* Only to reserve the numbers before the container gets its first descriptor */
@@ -1610,10 +1613,9 @@ WASI_FUNCTION(fd_renumber, (wasm_exec_env_t exec_env, wasi_fd_t from, wasi_fd_t 
 
 /* Paths */
 
-static wasi_errno_t open_virtual(wasm_exec_env_t exec_env, struct location *location, uint32_t oflags,
-				 wasi_rights_t rights, wasi_fdflags_t fdflags, wasi_fd_t *fd)
+static wasi_errno_t open_virtual(struct wasi_vfs *wasi, wasm_exec_env_t exec_env, struct location *location,
+				 uint32_t oflags, wasi_rights_t rights, wasi_fdflags_t fdflags, wasi_fd_t *fd)
 {
-	struct wasi_vfs *wasi = get_wasi_vfs(exec_env);
 	struct ocre_vfs_stat st = {.type = OCRE_VFS_DIRECTORY};
 	struct fd_entry_vfs entry = {.inode = to_inode(location->full)};
 	int rc = 0;
@@ -1709,7 +1711,8 @@ static wasi_errno_t open_host(wasm_exec_env_t exec_env, const struct location *l
 
 /* If a directory was opened, remember its path */
 
-static wasi_errno_t track_directory(wasm_exec_env_t exec_env, struct location *location, wasi_fd_t fd)
+static wasi_errno_t track_directory(struct wasi_vfs *wasi, wasm_exec_env_t exec_env, struct location *location,
+				    wasi_fd_t fd)
 {
 	wasi_fdstat_t stat;
 
@@ -1725,9 +1728,7 @@ static wasi_errno_t track_directory(wasm_exec_env_t exec_env, struct location *l
 		.path = take_full(location),
 	};
 
-	location->full = NULL;
-
-	int rc = add_directory_fd(get_wasi_vfs(exec_env), &entry);
+	int rc = add_directory_fd(wasi, &entry);
 	if (rc) {
 		host_fd_close(exec_env, fd);
 	}
@@ -1761,7 +1762,7 @@ WASI_FUNCTION(path_open,
 				err = oflags & __WASI_O_CREAT ? __WASI_EROFS : __WASI_ENOENT;
 				break;
 			case PLACE_VIRTUAL:
-				err = open_virtual(exec_env, &location, oflags, base, fdflags, &opened);
+				err = open_virtual(wasi, exec_env, &location, oflags, base, fdflags, &opened);
 				break;
 			case PLACE_ABOVE:
 				/* Use the directory of the host if it exists, to see also what it has */
@@ -1772,14 +1773,14 @@ WASI_FUNCTION(path_open,
 							base, inheriting, fdflags, &opened);
 				}
 
-				err = err ? open_virtual(exec_env, &location, oflags, base, fdflags, &opened)
-					  : track_directory(exec_env, &location, opened);
+				err = err ? open_virtual(wasi, exec_env, &location, oflags, base, fdflags, &opened)
+					  : track_directory(wasi, exec_env, &location, opened);
 				break;
 			default:
 				err = open_host(exec_env, &location, dirflags, oflags, base, inheriting, fdflags,
 						&opened);
 				if (!err) {
-					err = track_directory(exec_env, &location, opened);
+					err = track_directory(wasi, exec_env, &location, opened);
 				}
 				break;
 		}
@@ -2081,10 +2082,9 @@ static void put_virtual_name(struct wasi_vfs *wasi, const struct location *locat
 	put_dirent(buffer, next, inode, to_wasi_type(st.type), name, strlen(name));
 }
 
-static wasi_errno_t put_host_dirents(wasm_exec_env_t exec_env, wasi_fd_t fd, const struct location *location,
-				     uint64_t cookie, struct dir_buffer *buffer)
+static wasi_errno_t put_host_dirents(struct wasi_vfs *wasi, wasm_exec_env_t exec_env, wasi_fd_t fd,
+				     const struct location *location, uint64_t cookie, struct dir_buffer *buffer)
 {
-	struct wasi_vfs *wasi = get_wasi_vfs(exec_env);
 	wasi_errno_t err = __WASI_ESUCCESS;
 
 	/* As large as what is asked for, so that this is usually one call. On Zephyr, WAMR cannot continue to read a
@@ -2207,7 +2207,7 @@ WASI_FUNCTION(fd_readdir,
 	}
 
 	if (!err && !(cookie & VIRTUAL_COOKIE) && is_host) {
-		err = put_host_dirents(exec_env, fd, &location, cookie, &buffer);
+		err = put_host_dirents(wasi, exec_env, fd, &location, cookie, &buffer);
 	}
 
 	if (!err) {
@@ -2643,30 +2643,10 @@ void ocre_wasi_vfs_deinit(void)
 
 /* Instances */
 
-static bool add_preopen(struct wasi_vfs *wasi, const char *path, bool read_only)
-{
-	struct preopen *preopens = realloc(wasi->preopens, (wasi->preopens_count + 1) * sizeof(*preopens));
-	if (!preopens) {
-		return false;
-	}
-
-	wasi->preopens = preopens;
-
-	char *copy = strdup(path);
-	if (!copy) {
-		return false;
-	}
-
-	preopens[wasi->preopens_count++] = (struct preopen){.path = copy, .read_only = read_only};
-	wasi->has_root = wasi->has_root || !strcmp(path, "/");
-
-	return true;
-}
-
 /* Adds a directory of a device to the ones of WAMR */
 
-static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *host_path, bool read_only,
-			  char ***dir_map_list, size_t *dir_map_list_len)
+static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *host_path, char ***dir_map_list,
+			  size_t *dir_map_list_len)
 {
 	/* WAMR would not find the end */
 
@@ -2693,7 +2673,10 @@ static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *h
 	list[(*dir_map_list_len)++] = mapping;
 	list[*dir_map_list_len] = NULL;
 
-	return add_preopen(wasi, path, read_only);
+	wasi->preopens_count++;
+	wasi->has_root = wasi->has_root || !strcmp(path, "/");
+
+	return true;
 }
 
 struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
@@ -2724,7 +2707,7 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 	/* The order has to be the same as in WAMR */
 
 	for (unsigned int i = 0; (host_path = ocre_vfs_directory(wasi->vfs, i, &path, &read_only)); i++) {
-		if (!add_directory(wasi, path, host_path, read_only, dir_map_list, dir_map_list_len)) {
+		if (!add_directory(wasi, path, host_path, dir_map_list, dir_map_list_len)) {
 			goto error;
 		}
 	}
@@ -2762,12 +2745,6 @@ void ocre_wasi_vfs_destroy(struct wasi_vfs *wasi)
 	sem_post(&all_sem);
 
 	ocre_vfs_destroy(wasi->vfs);
-
-	for (size_t i = 0; i < wasi->preopens_count; i++) {
-		free(wasi->preopens[i].path);
-	}
-
-	free(wasi->preopens);
 	pthread_mutex_destroy(&wasi->lock);
 	free(wasi);
 }
@@ -2845,9 +2822,15 @@ static bool add_preopens(struct wasi_vfs *wasi)
 {
 	for (size_t i = 0; i <= wasi->preopens_count; i++) {
 		bool is_root = i == wasi->preopens_count;
+		const char *path = "/";
+		bool read_only = false;
 
 		if (is_root && wasi->has_root) {
 			break;
+		}
+
+		if (!is_root) {
+			ocre_vfs_directory(wasi->vfs, (unsigned int)i, &path, &read_only);
 		}
 
 		struct fd_entry_vfs entry = {
@@ -2855,8 +2838,8 @@ static bool add_preopens(struct wasi_vfs *wasi)
 			.type = is_root ? FD_DIRECTORY : FD_HOST_DIRECTORY,
 			.preopened = true,
 			.over_host_fd = is_root,
-			.read_only = !is_root && wasi->preopens[i].read_only,
-			.path = strdup(is_root ? "/" : wasi->preopens[i].path),
+			.read_only = read_only,
+			.path = strdup(path),
 		};
 
 		if (!entry.path || add_directory_fd(wasi, &entry)) {
@@ -2878,9 +2861,12 @@ static bool attach_locked(struct wasi_vfs *wasi, wasm_module_inst_t module_inst)
 
 	/* This has to be the first thing. If something else fails, the instance can still continue for a moment. */
 
-	for (size_t i = 0; i < wasi->preopens_count; i++) {
-		if (wasi->preopens[i].read_only && !make_read_only(fd_table, FIRST_PREOPEN_FD + (wasi_fd_t)i)) {
-			LOG_ERR("Failed to make the directory '%s' read-only", wasi->preopens[i].path);
+	const char *path;
+	bool read_only;
+
+	for (unsigned int i = 0; ocre_vfs_directory(wasi->vfs, i, &path, &read_only); i++) {
+		if (read_only && !make_read_only(fd_table, FIRST_PREOPEN_FD + (wasi_fd_t)i)) {
+			LOG_ERR("Failed to make the directory '%s' read-only", path);
 			wasi->failed = true;
 			return false;
 		}

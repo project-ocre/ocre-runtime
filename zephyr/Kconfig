@@ -379,8 +379,7 @@ config OCRE_VFS_BIND
     default y
     depends on OCRE_FILESYSTEM
     help
-      A file, a directory or a character device of the host, which can be
-      read-only.
+      A file or a directory of Zephyr, which can be read-only.
 
 config OCRE_VFS_MESSAGES
     bool "Driver 'messages'"

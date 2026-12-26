@@ -39,15 +39,20 @@
  * this moment, or if it gives up after MAX_TRIES. In the second case, its write fails.
  */
 
+/* What is sent to a member: the topic in the first line, if it reads all of them, and the message */
+
+#define LINE_MAX_SIZE (OCRE_VFS_BUS_NAME_MAX + 1)
+#define TOTAL_MAX     (LINE_MAX_SIZE + CONFIG_OCRE_VFS_MESSAGES_SIZE)
+
 struct record {
 	uint32_t lost; /* Messages that were removed from this pipe, and are not in the number of another record */
 	uint16_t size;
-	char data[OCRE_VFS_MESSAGES_TOTAL_MAX];
+	char data[TOTAL_MAX];
 };
 
 /* The preprocessor does not know sizeof. This is never less, because of what the compiler can add at the end. */
 
-#define RECORD_MAX (4 + 2 + OCRE_VFS_MESSAGES_TOTAL_MAX + 3)
+#define RECORD_MAX (4 + 2 + TOTAL_MAX + 3)
 
 /* This is PIPE_BUF on Linux */
 
