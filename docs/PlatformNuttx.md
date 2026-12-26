@@ -49,7 +49,7 @@ The output of a container is in RAM, as on Zephyr. `stream.c` makes the file des
 
 ## images
 
-`ocre_context_pull_image()` uses the web client of the NuttX applications, and is only there with `CONFIG_NETUTILS_WEBCLIENT`. It does not support `https`, and only follows a redirection if it has the complete URL. The name of the host and the path have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME` and `CONFIG_WEBCLIENT_MAXFILENAME`.
+`ocre_context_pull_image()` uses the web client of the NuttX applications, and is only there with `CONFIG_NETUTILS_WEBCLIENT`. It does not support `https`. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
 
 ## working directory
 

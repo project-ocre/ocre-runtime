@@ -102,8 +102,12 @@ void test_download(void)
 
 void test_download_redirect(void)
 {
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/redirect-absolute"), messages);
-	assert_downloaded();
+	static const char *const paths[] = {"/redirect-absolute", "/redirect"};
+
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(paths[i]), messages);
+		assert_downloaded();
+	}
 }
 
 /* The image already exists, and the system crashed during the last download */
@@ -118,9 +122,7 @@ void test_download_replaces_files(void)
 
 void test_download_errors(void)
 {
-	/* The web client of NuttX does not understand the last one, because the new URL is relative */
-
-	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local", "/redirect"};
+	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local"};
 
 	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
 		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download(paths[i]), paths[i]);
