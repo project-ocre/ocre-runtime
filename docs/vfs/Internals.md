@@ -96,7 +96,7 @@ Some drivers connect containers, such as [`messages`](drivers/messages.md) and [
 
 | Part | File | What it does |
 |------|------|--------------|
-| Bus | `src/vfs/drivers/bus.c` | The option `bus`, which names are valid, and the list of the names for `readdir()` |
+| Bus | `src/vfs/drivers/bus.c` | The option `bus`, and which names are valid |
 | Directory of a bus | `src/platform/posix/vfs/bus_directory.c` | Only on Linux: who is on the bus, in all the processes |
 | Drivers | `src/vfs/drivers/messages.c`, `stream.c` | The options, the paths and the errors |
 | Messages, for Linux | `src/platform/posix/vfs/messages.c` | How a message gets to the others, and the queues |

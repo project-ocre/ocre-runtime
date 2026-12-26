@@ -63,7 +63,8 @@ ssize_t ocre_vfs_messages_receive(struct ocre_vfs_member *member, void *buffer, 
 
 bool ocre_vfs_messages_poll(struct ocre_vfs_member *member, int64_t *timeout);
 
-/* The topics that somebody has open, for reading or for writing. This is an ocre_vfs_bus_list_t. */
+/* Calls add() with each topic that somebody has open, for reading or for writing, in any order. The same one can be
+ * there more than once. If add() fails, stops and returns its error. */
 
 int ocre_vfs_messages_list(const char *directory, int (*add)(void *arg, const char *name), void *arg);
 
