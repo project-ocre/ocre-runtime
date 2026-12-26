@@ -1948,6 +1948,16 @@ class Devices(TestCase):
         self.wait_for_log("c", "1\n")
         self.ok("ocre kill c")
 
+    def test_timerfd(self):
+        # The example of docs/vfs/drivers/timerfd.md starts one. This one does not run, so it is not at its end.
+        self.ok(
+            "ocre run -d -n c -D /dev/timerfd=timerfd cli.wasm out ready read /dev/timerfd")
+        self.wait_for_log("c", "ready\n")
+        first.wait(0.5)
+        self.assertStatus("RUNNING", "c")
+        self.ok("ocre stop c")
+        self.assertEqual("143\n", self.ok("ocre wait c"))
+
     def test_null(self):
         options = "-D /dev/null=null -D /empty=null"
         self.assertEqual("end\n", self.ok(f"ocre run --rm {options} cli.wasm "

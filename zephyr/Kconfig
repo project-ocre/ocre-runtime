@@ -267,6 +267,13 @@ config OCRE_VFS_TIMER
     help
       A file which can be read each time that a timer expires.
 
+config OCRE_VFS_TIMERFD
+    bool "Driver 'timerfd'"
+    default y
+    help
+      A file which works like a timerfd of Linux, for programs which were
+      written for it.
+
 config OCRE_VFS_TCP_CLIENT
     bool "Driver 'tcp_client'"
     default y if NET_TCP

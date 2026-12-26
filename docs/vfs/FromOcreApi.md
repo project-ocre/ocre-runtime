@@ -117,7 +117,7 @@ ocre run -D /dev/tick=timer my-image.wasm
 | `ocre_unregister_timer_callback()` | Do not read it anymore |
 | `ocre_timer_stop(id)` | Write `stop` |
 | `ocre_timer_delete(id)` | `close()` |
-| `ocre_timer_get_remaining(id)` | Not possible. Remember when it was started, with `clock_gettime()` |
+| `ocre_timer_get_remaining(id)` | Not possible. Remember when it was started, with `clock_gettime()`, or use the driver [`timerfd`](drivers/timerfd.md), which tells it |
 
 ## Pins
 

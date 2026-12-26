@@ -276,6 +276,86 @@ static int test_timer(void)
 	return 0;
 }
 
+/* What timerfd_settime() of the Ocre SDK writes. Check docs/vfs/drivers/timerfd.md */
+
+static int set_timerfd(int fd, bool absolute, int64_t first, int64_t period)
+{
+	struct timespec real, monotonic;
+
+	clock_gettime(CLOCK_REALTIME, &real);
+	clock_gettime(CLOCK_MONOTONIC, &monotonic);
+
+	const int64_t data[] = {absolute, first, period, real.tv_sec * 1000000000LL + real.tv_nsec,
+				monotonic.tv_sec * 1000000000LL + monotonic.tv_nsec};
+
+	return write(fd, data, sizeof(data)) == sizeof(data) ? 0 : -1;
+}
+
+/* /dev/timerfd=timerfd */
+
+static int test_timerfd(void)
+{
+	static const clockid_t clocks[] = {CLOCK_REALTIME, CLOCK_MONOTONIC};
+	uint64_t count = 0;
+	struct stat st;
+
+	int fd = open("/dev/timerfd", O_RDWR | O_NONBLOCK);
+	CHECK(fd >= 0);
+
+	/* Not running: there is nothing to read */
+
+	struct pollfd pfd = {.fd = fd, .events = POLLIN | POLLOUT};
+
+	CHECK(FAILS(read(fd, &count, sizeof(count)), EAGAIN));
+	CHECK(poll(&pfd, 1, 50) == 0);
+	CHECK(!fcntl(fd, F_SETFL, 0));
+
+	long long start = now_ms();
+	CHECK(!set_timerfd(fd, false, 100000000, 0));
+	CHECK(read(fd, &count, sizeof(count)) == 8 && count == 1);
+	CHECK(now_ms() - start >= 99);
+
+	/* The state. On Zephyr, the clock can still show the same time. */
+
+	CHECK(!set_timerfd(fd, false, 3600000000000, 5500000000));
+	CHECK(!fstat(fd, &st) && S_ISCHR(st.st_mode) && st.st_size == 5500000000);
+	CHECK(st.st_mtim.tv_sec > 3500 && st.st_mtim.tv_sec <= 3600);
+
+	/* It counts the times that nobody was reading */
+
+	CHECK(!set_timerfd(fd, false, 10000000, 20000000));
+	usleep(100000);
+	CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == POLLIN);
+	CHECK(read(fd, &count, sizeof(count)) == 8 && count >= 5);
+
+	/* With both clocks, also for a time in the past */
+
+	for (uint32_t i = 0; i < 2; i++) {
+		struct timespec now;
+
+		start = now_ms();
+		CHECK(write(fd, &i, sizeof(i)) == sizeof(i));
+		CHECK(!clock_gettime(clocks[i], &now));
+
+		const int64_t time = now.tv_sec * 1000000000LL + now.tv_nsec;
+
+		CHECK(!set_timerfd(fd, true, time + 200000000, 0));
+		CHECK(read(fd, &count, sizeof(count)) == 8 && count == 1);
+		CHECK(now_ms() - start >= 180 && now_ms() - start < 5000);
+		CHECK(!set_timerfd(fd, true, time, 60000000));
+		CHECK(read(fd, &count, sizeof(count)) == 8 && count >= 4);
+	}
+
+	CHECK(!set_timerfd(fd, false, 0, 0));
+	CHECK(poll(&pfd, 1, 50) == 0);
+	CHECK(FAILS(read(fd, &count, 7), EINVAL));
+	CHECK(FAILS(write(fd, "once 100", 8), EINVAL));
+	CHECK(FAILS(set_timerfd(fd, false, -1, 0), EINVAL));
+	CHECK(!close(fd));
+
+	return 0;
+}
+
 /* What the documentation says about every file that is not a regular one (docs/vfs/Mounting.md) */
 
 static int check_every_device(const char *path, mode_t type)
@@ -525,6 +605,9 @@ static int test_wait(const char *operation, bool stop)
 		{"receive", "/net/echo", O_RDWR},
 		{"send", "/net/full", O_RDWR},
 		{"read-button", "/dev/button", O_RDONLY},
+		{"read-idle", "/dev/timerfd", O_RDWR},
+		{"poll-idle", "/dev/timerfd", O_RDWR},
+		{"poll-mixed-idle", "/dev/timerfd", O_RDWR},
 		{"read-messages", "/bus/a", O_RDONLY},
 		{"poll-messages", "/bus/a", O_RDONLY},
 		{"poll-mixed-messages", "/bus/a", O_RDONLY},
@@ -2390,6 +2473,7 @@ int main(int argc, char **argv)
 		{"list", test_list},
 		{"null", test_null},
 		{"timer", test_timer},
+		{"timerfd", test_timerfd},
 		{"poll_mixed", test_poll_mixed},
 		{"poll_absolute", test_poll_absolute},
 		{"every_device", test_every_device},

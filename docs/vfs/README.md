@@ -124,6 +124,7 @@ tick 2
 |---------------------------------------|--------------------------------------------------------|-------|--------|-------|
 | [`null`](drivers/null.md)             | Always empty. It discards what is written              | Yes   | Yes    | Yes   |
 | [`timer`](drivers/timer.md)           | A read waits until the timer expires                   | Yes   | Yes    | Yes   |
+| [`timerfd`](drivers/timerfd.md)       | A `timerfd` of Linux, for programs that use it         | Yes   | Yes    | Yes   |
 | [`bind`](drivers/bind.md)             | A file or a directory of the host, also read-only      | Yes   | Yes    | Yes   |
 | [`tcp_client`](drivers/tcp_client.md) | A connection to one server                             | Yes   | Yes    | Yes   |
 | [`messages`](drivers/messages.md)     | A topic: messages from one container to others          | Yes   | Yes    | Yes   |
@@ -141,6 +142,7 @@ If there is no driver for what you need, [write one](WritingDrivers.md).
 | The container needs | Use |
 |---------------------|-----|
 | A timer, or to wait for a timer and something else together | The driver [`timer`](drivers/timer.md) |
+| `timerfd_create()`, because it was written for Linux | The driver [`timerfd`](drivers/timerfd.md) |
 | To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
 | To accept connections, UDP, or servers that it only knows later | The capability [`networking`](../WritingContainers.md#network) |
 | Its own files | The capability [`filesystem`](../WritingContainers.md#files) |
@@ -162,7 +164,7 @@ Virtual files need `CONFIG_OCRE_VFS`. The [firmware](../samples/firmware.md) sam
 |------------------------------|---------------------------------------------------|
 | `CONFIG_OCRE_VFS`            | No                                                |
 | `CONFIG_OCRE_VFS_NULL`       | Yes                                               |
-| `CONFIG_OCRE_VFS_TIMER`      | Yes                                               |
+| `CONFIG_OCRE_VFS_TIMER`, `CONFIG_OCRE_VFS_TIMERFD` | Yes                         |
 | `CONFIG_OCRE_VFS_BIND`       | With `CONFIG_OCRE_FILESYSTEM`                     |
 | `CONFIG_OCRE_VFS_TCP_CLIENT` | With `CONFIG_NET_TCP`                             |
 | `CONFIG_OCRE_VFS_MESSAGES`   | Yes                                               |
