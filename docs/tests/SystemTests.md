@@ -223,7 +223,7 @@ tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
 Flash `build/firmware`, and connect the Wi-Fi in the console. Type `telnetd &` there, and run the test:
 
 ```sh
-tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates
 ```
 
 It takes about 8 minutes, because writing to the flash is slow. Without the addresses, the tests that need a network are skipped, and also the ones with a second terminal.

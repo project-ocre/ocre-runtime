@@ -29,7 +29,8 @@ To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the 
 - **The containers are lost when `ocred` ends**, also when the device restarts. The images and the volumes stay in the working directory, if it is not in RAM.
 - Nothing starts at boot, also not with `--restart always`. While `ocred` runs, the [restart policies](../OcreCli.md#container-create) are the same.
 - The containers are threads of `ocred`. If a container has an error, it only ends this one. But an error in the runtime engine crashes the whole device.
-- The logs are in RAM, and `ocre pull` only supports `http`.
+- The logs are in RAM.
+- `ocre pull` only supports `https` if it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https).
 - `ocre` has no options to select another daemon, because there is only one.
 - `ocre attach` cannot send the end of the input. So Ctrl-D is a key like any other, and at the end of a file or a pipe, the container still waits for more.
 

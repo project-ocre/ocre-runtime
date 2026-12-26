@@ -45,7 +45,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **[Command line](docs/OcreCli.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files | In RAM | In RAM |
-| Download images | `http`, `https` | `http`, `https` | `http` |
+| Download images | `http`, `https` | `http`, `https` | `http`, `https` |
 | Pipes and files as input and output | ✅ | No | ✅ |
 | Several terminals at the same time | ✅ | ✅ | ✅ |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |

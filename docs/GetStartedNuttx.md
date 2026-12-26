@@ -147,4 +147,34 @@ With `CONFIG_NETUTILS_WEBCLIENT`, there is also `ocre_context_pull_image()`, to 
 
 The deprecated `ocre:api` capability is not available.
 
+## Downloads with https
+
+By default, `ocre pull` only supports http. For https, NuttX needs these options, and a source of random numbers in the hardware (`CONFIG_DEV_URANDOM_ARCH`). They are in `src/samples/firmware/nuttx/https.conf`, which our firmware for real boards uses:
+
+| Option | What it is |
+|--------|------------|
+| `CONFIG_CRYPTO_MBEDTLS` | Mbed TLS, from the NuttX applications |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre pull` |
+| `CONFIG_OCRE_HTTPS_CA_FILES` | The files with the certificates of the authorities that you trust: absolute paths, separated by spaces. Each one is in the PEM or DER format |
+| `CONFIG_MBEDTLS_HAVE_TIME_DATE` | Refuse a certificate that has expired. Only enable it if the device sets its clock before it downloads something |
+| `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` is enough for the requests, and saves memory |
+
+For our firmware, choose the certificates with `-t`. For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
+
+```sh
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem esp32s3-devkit
+```
+
+The certificate of the server and its name are always verified. Without any trusted certificate, every download with https fails. They are part of the firmware, so to change them, the firmware has to be updated. If a server redirects to another one, you need the authorities of both.
+
+**In our firmware, a certificate that has expired is accepted,** because the boards do not know the date after a reset. So if somebody steals the key of an old certificate of your server, it can be used forever.
+
+TLS is not secure if somebody can predict the random numbers. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator and in QEMU. For tests, there is `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
+
+This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB that the stack of a command has (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
+
+```
+# CONFIG_OCRE_DOWNLOAD_HTTPS is not set
+```
+
 The [NuttX platform](PlatformNuttx.md) page explains how it works, and what is different from the other systems.

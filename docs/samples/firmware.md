@@ -236,6 +236,7 @@ The last argument is the board. The [supported ones](../GetStartedNuttx.md#board
 | Option | What it does |
 |--------|--------------|
 | `-i IMAGE` | Puts an image in the firmware: the name of one from ocre-sdk, such as `hello-world`, or the path of a file. When the firmware starts, it copies the image to the flash, if there is none with the same name |
+| `-t FILE` | Trusts the certificates in a file, for [downloads with https](../GetStartedNuttx.md#downloads-with-https) |
 | `-c FILE` | Adds options of NuttX, one in each line, as in `CONFIG_OCRE_WAMR_AOT=y`. If one is there more than once, the last one is used |
 
 Both can be used several times. The build fails if NuttX does not accept one of the options.

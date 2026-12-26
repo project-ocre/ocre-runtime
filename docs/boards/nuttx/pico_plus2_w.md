@@ -87,7 +87,7 @@ nsh> renew wlan0
 
 `3 2` is WPA2 with CCMP. `wapi help` shows the other values, and `wapi scan wlan0` the networks. The last command gets an address with DHCP, and `ifconfig` shows it. If it fails, the board is not connected yet: repeat the last two commands. The password is visible in the console. It is not saved, so connect again after each reset.
 
-Then download an image, and run it. `ocre pull` only supports `http` on NuttX:
+Then download an image, and run it:
 
 ```
 nsh> ocre pull http://192.168.1.2:8000/hello-world.wasm

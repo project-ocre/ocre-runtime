@@ -335,14 +335,14 @@ Usage: `ocre image pull URL [NAME]`
 
 Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
 
-http and https URLs are supported, but only http on NuttX. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
+http and https URLs are supported. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
 | | Linux | Firmware on Zephyr | NuttX |
 |---|-------|--------------------|-------|
-| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) | Not supported |
-| Trusted certificates | The ones of the system | The ones that were chosen in the build | - |
-| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | - |
-| Redirections to another URL | At most 10. If the URL has https, never to http | The same | At most 10 |
+| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) | If it is [enabled in the build](GetStartedNuttx.md#downloads-with-https) |
+| Trusted certificates | The ones of the system | The ones that were chosen in the build | The same as on Zephyr |
+| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | [Accepted in our firmware](GetStartedNuttx.md#downloads-with-https), for the same reason |
+| Redirections to another URL | At most 10. If the URL has https, never to http | The same | The same |
 | Length of the URL of a redirection | No limit | 2048 characters | 2500 characters in our firmware. For your own, [choose it](PlatformNuttx.md#images) |
 | Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
 
