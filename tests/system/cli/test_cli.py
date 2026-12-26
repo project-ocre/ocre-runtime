@@ -645,7 +645,6 @@ class Redirections(TestCase):
                 self.assertPulled("old", ["/old", "/cli.wasm"])
 
     @needs("has_network")
-    @needs("has_relative_redirections")
     def test_relative(self):
         address = f"//{target.server}:{server.port}/cli.wasm"
         for location, path in {"/cli.wasm": "/cli.wasm", "../cli.wasm?a=/../b": "/cli.wasm?a=/../b",
@@ -659,7 +658,6 @@ class Redirections(TestCase):
         self.assertPulled("a/old", ["/a/old", "/a/new", "/cli.wasm"])
 
     @needs("has_network")
-    @needs("has_relative_redirections")
     def test_several(self):
         # As many as possible
         for i in range(1, 10):
@@ -672,13 +670,11 @@ class Redirections(TestCase):
         self.assertRefused("r0", target.too_many_redirections, 11)
 
     @needs("has_network")
-    @needs("has_relative_redirections")
     def test_loop(self):
         server.redirections["loop"] = (301, "loop")
         self.assertRefused("loop", target.too_many_redirections, 11)
 
     @needs("has_network")
-    @needs("has_relative_redirections")
     def test_long(self):
         # The storage services have a signature there
         path = "/cli.wasm?signature=" + "x" * 2000
@@ -699,7 +695,6 @@ class Redirections(TestCase):
                 self.assertRefused("old", "Failed to download image")
 
     @needs("has_network")
-    @needs("has_relative_redirections")
     def test_ends_badly(self):
         server.redirections["old"] = (302, "missing.wasm")
         self.assertRefused("old", "404", 2)

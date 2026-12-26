@@ -78,9 +78,6 @@ class Target:
     #: There is the WASI SDK, to compile programs. In CI, it must not be missing.
     has_wasi_sdk = "CI" in os.environ or os.path.exists("/opt/wasi-sdk")
 
-    #: "ocre pull" also follows a redirection that does not have the complete URL
-    has_relative_redirections = True
-
     #: It can download images with https. "certificates" is then the directory of the authorities that it trusts.
     has_https = True
     certificates = None
@@ -647,7 +644,8 @@ class Nuttx(Target):
     has_users = False
     has_proxy = False
     has_https = False
-    has_relative_redirections = False
+    too_many_redirections = "Too many redirections. The maximum is 10"
+    has_long_urls = False
     log_size = 4096
     leave_command = r"printf \\x18 d \\n"
     keeps_images = False

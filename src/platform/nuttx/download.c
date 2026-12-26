@@ -8,17 +8,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include <netutils/webclient.h>
 
 #include <ocre/platform/download.h>
 
-/* The headers of the response have to fit */
-#define BUFFER_SIZE    1024
+/* The complete request has to fit, with the longest URL that the web client accepts */
+#define BUFFER_SIZE    (CONFIG_WEBCLIENT_MAXFILENAME + CONFIG_WEBCLIENT_MAXHOSTNAME + 1024)
 
 /* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
  * The name of an image cannot begin with a dot.
@@ -27,14 +29,22 @@
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
+struct download {
+	char buffer[BUFFER_SIZE];
+	int fd;
+	int messages;
+	int redirections;
+	bool explained; /* The user already knows what failed */
+};
+
 static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 {
-	const int *fd = arg;
+	const struct download *download = arg;
 
 	(void)size;
 
 	while (offset < end) {
-		ssize_t written = write(*fd, *buffer + offset, end - offset);
+		ssize_t written = write(download->fd, *buffer + offset, end - offset);
 		if (written < 0 && errno == EINTR) {
 			continue;
 		}
@@ -48,34 +58,70 @@ static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 	return 0;
 }
 
+/* The web client calls this for each line of the header, and follows the redirections itself */
+
+static int check_header(const char *line, bool truncated, void *arg)
+{
+	struct download *download = arg;
+	const char location[] = "Location: ";
+
+	(void)truncated;
+
+	if (strncasecmp(line, location, strlen(location))) {
+		return 0;
+	}
+
+	if (++download->redirections > OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
+		dprintf(download->messages, "Too many redirections. The maximum is %d\n",
+			OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
+		download->explained = true;
+		return -ELOOP;
+	}
+
+	return 0;
+}
+
 static int download_to_fd(const char *url, int fd, int messages)
 {
 	struct webclient_context context;
 	char reason[40] = "";
 
-	char *buffer = malloc(BUFFER_SIZE);
-	if (!buffer) {
+	struct download *download = calloc(1, sizeof(*download));
+	if (!download) {
 		dprintf(messages, "Failed to allocate memory for the download\n");
 		return -1;
 	}
+
+	download->fd = fd;
+	download->messages = messages;
 
 	webclient_set_defaults(&context);
 	context.protocol_version = WEBCLIENT_PROTOCOL_VERSION_HTTP_1_1;
 	context.method = "GET";
 	context.url = url;
-	context.buffer = buffer;
-	context.buflen = BUFFER_SIZE;
+	context.buffer = download->buffer;
+	context.buflen = sizeof(download->buffer);
 	context.sink_callback = write_all;
-	context.sink_callback_arg = &fd;
+	context.sink_callback_arg = download;
+	context.header_callback = check_header;
+	context.header_callback_arg = download;
 	context.http_reason = reason;
 	context.http_reason_len = sizeof(reason);
 
 	int rc = webclient_perform(&context);
 
-	free(buffer);
+	const bool explained = download->explained;
+
+	free(download);
 
 	if (rc < 0) {
-		dprintf(messages, "Failed to download '%s': %s\n", url, strerror(-rc));
+		if (rc == -E2BIG) {
+			dprintf(messages, "Failed to download '%.64s': the URL, or a line of the answer, is too long\n",
+				url);
+		} else if (!explained) {
+			dprintf(messages, "Failed to download '%s': %s\n", url, strerror(-rc));
+		}
+
 		return -1;
 	}
 
