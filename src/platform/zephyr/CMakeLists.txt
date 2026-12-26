@@ -65,9 +65,9 @@ if(CONFIG_OCRE_DOWNLOAD)
         endforeach()
 
         add_custom_command(OUTPUT ca_certificates.inc
-            COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/ca_certificates.py
+            COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/../common/ca_certificates.py
                 ${CMAKE_CURRENT_BINARY_DIR}/ca_certificates.inc ${OCRE_HTTPS_CA_FILES}
-            DEPENDS ca_certificates.py ${OCRE_HTTPS_CA_FILES}
+            DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../common/ca_certificates.py ${OCRE_HTTPS_CA_FILES}
             COMMENT "Generating the certificates that are trusted"
             VERBATIM
         )
