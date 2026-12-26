@@ -1,0 +1,182 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Prepares a release: tests everything, and creates a draft with all the files. Check docs/Release.md. There is no tag
+# until a person has looked at the draft. Then publish-release.yml does the rest.
+#
+# Started from another branch than main, it does the same but creates no draft, to try the workflow.
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.repository }}-release-${{ github.ref }}
+
+jobs:
+  check:
+    name: Check the version
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Check the version and the changelog
+        run: scripts/check_release.sh notes.md
+
+      - name: Upload the notes
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-notes
+          path: notes.md
+
+  tests:
+    name: Tests
+    needs:
+      - check
+    # Also if the check is skipped, because it is not the main branch
+    if: ${{ !cancelled() && needs.check.result != 'failure' }}
+    uses: ./.github/workflows/main.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+
+  source:
+    name: Source code
+    timeout-minutes: 30
+    needs:
+      - check
+    if: ${{ !cancelled() && needs.check.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: recursive
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory '*'
+
+      - name: Create the archive
+        run: scripts/source_archive.sh "$RUNNER_TEMP/release"
+
+      - name: Build from the archive
+        run: |
+          mkdir "$RUNNER_TEMP/source"
+          tar -x -f "$RUNNER_TEMP"/release/ocre-runtime-*.tar.gz -C "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP"/source/ocre-runtime-*
+          cmake -B build
+          make -C build -j "$(nproc)"
+          cd build
+          ./src/programs/daemonless/ocre version | tee version.txt
+          grep -q "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" version.txt
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/release/*
+
+  files:
+    name: Collect the files
+    timeout-minutes: 15
+    needs:
+      - tests
+      - source
+    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.source.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Download the source code
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: release-source
+          path: files
+
+      # The archive of ocre-sdk will also be created in a job above, and downloaded here
+
+      - name: Download the firmware
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          pattern: ocre-*-firmware
+          path: firmware
+
+      - name: Create the archives of the firmware
+        run: scripts/firmware_archives.py firmware files
+
+      # With their SBOMs
+      - name: Download the packages for Linux
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          pattern: ocre-packages-*
+          path: files
+          merge-multiple: true
+
+      # An error in a pattern above would only leave a file out
+      - name: Check that nothing is missing
+        run: scripts/check_release_files.sh files
+
+      - name: Calculate the checksums
+        working-directory: files
+        run: |
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+
+      - name: Upload the files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-files
+          path: files
+
+  draft:
+    name: Create the draft
+    timeout-minutes: 10
+    needs:
+      - check
+      - files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the notes
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: release-notes
+
+      - name: Download the files
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: release-files
+          path: files
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(basename files/ocre-runtime-*.tar.gz .tar.gz)
+          VERSION=${VERSION#ocre-runtime-}
+          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Ocre $VERSION" --notes-file notes.md
+          {
+            echo "The draft of Ocre $VERSION is ready. Look at it in the Releases page. To publish it, sign the tag:"
+            echo
+            echo '```sh'
+            echo "git fetch origin"
+            echo "git tag -s v$VERSION -m \"Ocre $VERSION\" $GITHUB_SHA"
+            echo "git push origin v$VERSION"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

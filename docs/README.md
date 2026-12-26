@@ -85,7 +85,7 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 - [Platform](Platform.md): what Ocre needs from the operating system, and how it is done in [POSIX](PlatformPosix.md), [Zephyr](PlatformZephyr.md) and [NuttX](PlatformNuttx.md)
 - [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients
 - [How virtual files work](vfs/Internals.md): from the program in a container to the driver
-- [Versioning](Versioning.md)
+- [Versioning](Versioning.md), [release procedure](Release.md) and [changelog](../CHANGELOG.md)
 - [SBOM and licenses](Sbom.md): what is in the programs and in the firmware, and which licenses are accepted
 - [GitHub Workflows](GithubWorkflows.md): what CI does with a pull request
 - [Render the documentation](RenderDocs.md) as a website, with an API reference

@@ -111,9 +111,15 @@ jobs:
       # One name for both processors. The page of the package only shows the description of this one.
       - name: Create the tags of the version
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.image.outputs.version }}
         run: |
-          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+          # Not if this is repeated for an older version
+          set --
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION" ]; then
+            set -- -t "$IMAGE:latest"
+          fi
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$@" \
             --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --annotation "index:org.opencontainers.image.description=WebAssembly containers for small devices" \
             --annotation "index:org.opencontainers.image.version=$VERSION" \

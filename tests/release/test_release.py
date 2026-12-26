@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Test the scripts for a release, without GitHub. Check docs/Release.md."""
+
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from firmware_archives import FIRMWARES  # noqa: E402
+
+VERSION = "1.2.3"
+
+CHANGELOG = """# Changelog
+
+## [Unreleased]
+
+## [1.2.3] - 2027-01-15
+
+### Added
+
+- **Something:** [here](docs/New.md#it), and [there](https://example.com/a) or [below](#below).
+
+## [1.2.2] - 2026-12-01
+
+- Something old
+"""
+
+# It only knows what publish_release.sh asks for. The files are the answers of GitHub.
+GH = """#!/bin/sh
+echo "$@" >> "$FAKE/calls"
+PATCH=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        api | --paginate) ;;
+        --method) PATCH=$2; shift ;;
+        -F) [ "$2" = draft=false ] || exit 9; shift ;;
+        --jq) JQ=$2; shift ;;
+        *) FILE="$FAKE/$1" ;;
+    esac
+    shift
+done
+[ -f "$FILE.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+[ -z "$PATCH" ] || { jq '.draft = false' "$FILE.json" > "$FILE.new" && mv "$FILE.new" "$FILE.json"; }
+exec jq -r "$JQ" "$FILE.json"
+"""
+
+
+class Test(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ocre release ")
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name).resolve()
+        self.source = self.root / "source"
+        self.write(self.source / "src/common/version.h",
+                   f'#define OCRE_VERSION_STRING "{VERSION}"\n')
+        shutil.copytree(ROOT / "scripts", self.source / "scripts",
+                        ignore=shutil.ignore_patterns("sbom", "__pycache__"))
+        self.environment = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null",
+                            "GITHUB_REPOSITORY": "somebody/ocre"}
+
+    @staticmethod
+    def write(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+
+    def run_script(self, name, *arguments, message=None, fails=True):
+        """The output of a script of this repository, which has to have the message"""
+        result = subprocess.run([self.source / "scripts" / name, *arguments], env=self.environment, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(bool(message) and fails,
+                         result.returncode != 0, result.stdout)
+        self.assertIn(message or "", result.stdout)
+        return result.stdout
+
+    def git(self, *arguments):
+        subprocess.run(["git", "-C", self.source, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *arguments],
+                       env=self.environment, check=True, stdout=subprocess.DEVNULL)
+
+
+class CheckReleaseTest(Test):
+    def setUp(self):
+        super().setUp()
+        self.changelog = self.source / "CHANGELOG.md"
+        self.write(self.changelog, CHANGELOG)
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "First")
+        # It is also its own remote repository
+        self.git("remote", "add", "origin", self.source)
+
+    def test_notes(self):
+        notes = self.root / "notes.md"
+        self.assertEqual(f"Ready to release {VERSION}\n", self.run_script(
+            "check_release.sh", notes))
+        text = notes.read_text()
+        url = f"https://github.com/somebody/ocre/blob/v{VERSION}"
+        self.assertTrue(text.startswith(
+            "### Added\n\n- **Something:** "), text)
+        self.assertIn(f"[here]({url}/docs/New.md#it)", text)
+        self.assertIn(
+            "[there](https://example.com/a) or [below](#below)", text)
+        self.assertNotIn("Something old", text)
+        self.assertIn(
+            f"]({url}/docs/OciImage.md) `ghcr.io/somebody/ocre/ocre:{VERSION}`", text)
+
+    def test_tag_exists(self):
+        self.git("tag", f"v{VERSION}0")
+        self.run_script("check_release.sh")
+        self.git("tag", f"v{VERSION}")
+        self.run_script("check_release.sh",
+                        message=f"There is already a tag 'v{VERSION}'")
+
+    def test_no_repository(self):
+        self.git("remote", "set-url", "origin", self.root / "nothing")
+        self.run_script("check_release.sh", message="Failed to get the tags")
+
+    def test_version(self):
+        for version in ("1.2", "1.2.3-rc1", "01.2.3", ""):
+            with self.subTest(version):
+                self.write(self.source / "src/common/version.h",
+                           f'#define OCRE_VERSION_STRING "{version}"\n')
+                self.run_script("check_release.sh",
+                                message="is not MAJOR.MINOR.PATCH")
+
+    def test_changelog(self):
+        for old, new, message in (
+                ("[1.2.3] - 2027-01-15", "[1.2.4] - 2027-01-15",
+                 "has no section '## [1.2.3]"),
+                ("[1.2.3] - 2027-01-15", "[1.2.3]", "has no section '## [1.2.3]"),
+                ("[1.2.3] - 2027", "[1x2.3] - 2027",
+                 "has no section '## [1.2.3]"),
+                ("## [Unreleased]\n", "## [Unreleased]\n\n- More\n",
+                 "still has changes in the section 'Unreleased'"),
+                (CHANGELOG[CHANGELOG.index("### Added"):CHANGELOG.index("## [1.2.2]")], "",
+                 "The section of 1.2.3 in CHANGELOG.md is empty"),
+        ):
+            with self.subTest(message=message, new=new):
+                self.changelog.write_text(CHANGELOG.replace(old, new))
+                self.run_script("check_release.sh", message=message)
+
+
+@unittest.skipUnless(shutil.which("jq"), "This needs jq")
+class PublishReleaseTest(Test):
+    TAG = f"v{VERSION}"
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.root / "bin/gh", GH)
+        (self.root / "bin/gh").chmod(0o755)
+        self.github = self.root / "github"
+        self.environment.update(
+            PATH=f"{self.root}/bin:{os.environ['PATH']}", FAKE=str(self.github))
+        self.answer(f"git/ref/tags/{self.TAG}",
+                    {"object": {"type": "tag", "sha": "aaa"}})
+        self.answer("git/tags/aaa", {"object": {"sha": "ccc"},
+                                     "verification": {"verified": True, "reason": "valid"}})
+        self.releases(self.release(1))
+
+    def answer(self, path, data):
+        self.write(self.github /
+                   f"repos/somebody/ocre/{path}.json", json.dumps(data))
+
+    def release(self, identifier, **values):
+        return {"id": identifier, "draft": True, "tag_name": self.TAG, "target_commitish": "ccc",
+                "html_url": f"https://example.com/{identifier}", **values}
+
+    def releases(self, *releases):
+        self.answer("releases", releases)
+        for release in releases:
+            self.answer(f"releases/{release['id']}", release)
+
+    def publish(self, message, tag=TAG, fails=True, published=False):
+        output = self.run_script(
+            "publish_release.sh", "somebody/ocre", tag, message=message, fails=fails)
+        calls = (self.github / "calls")
+        self.assertEqual(
+            published, calls.exists() and "PATCH" in calls.read_text(), output)
+
+    def test_publish(self):
+        self.releases(self.release(7, tag_name="v1.2.2", draft=False), self.release(8, tag_name="v1.2.30"),
+                      self.release(1))
+        self.publish("https://example.com/1", fails=False, published=True)
+
+    def test_repeat(self):
+        """For the OCI image, if the release is already public"""
+        self.releases(self.release(1, draft=False))
+        self.publish("already public", fails=False)
+
+        # Somebody has moved the tag
+        self.releases(self.release(
+            1, draft=False, target_commitish="ddd"))
+        self.publish("the release was made from ddd")
+
+    def test_not_a_version(self):
+        self.publish("'main' is not the tag of a version", tag="main")
+
+    def test_no_tag(self):
+        self.publish("Not Found", tag="v9.9.9")
+
+    def test_tag_without_message(self):
+        self.answer(f"git/ref/tags/{self.TAG}",
+                    {"object": {"type": "commit", "sha": "ccc"}})
+        self.publish("is not signed")
+
+    def test_signature(self):
+        for reason in ("unsigned", "unknown_key"):
+            with self.subTest(reason):
+                self.answer("git/tags/aaa", {"object": {"sha": "ccc"},
+                                             "verification": {"verified": False, "reason": reason}})
+                self.publish(f"cannot verify the signature of the tag '{
+                             self.TAG}': {reason}")
+
+    def test_other_commit(self):
+        self.releases(self.release(1, target_commitish="ddd"))
+        self.publish(
+            f"The tag '{self.TAG}' is on the commit ccc, but the release was made from ddd")
+
+    def test_number_of_drafts(self):
+        self.releases()
+        self.publish("There is no draft")
+        self.releases(self.release(1), self.release(2))
+        self.publish("There is more than one release or draft")
+
+
+class FilesTest(Test):
+    def setUp(self):
+        super().setUp()
+        self.artifacts = self.root / "artifacts"
+        self.files = self.root / "files"
+        for firmware in FIRMWARES:
+            directory = self.directory(firmware)
+            for name in (*firmware.files, "LICENSES.txt", "zephyr/zephyr.elf"):
+                self.write(directory / name, f"{name} for {firmware.board}")
+            self.write_sbom(firmware)
+
+    def directory(self, firmware):
+        return self.artifacts / f"ocre-{firmware.system}-{firmware.board}-firmware"
+
+    def write_sbom(self, firmware, version=VERSION):
+        path = self.directory(firmware) / firmware.files[0]
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write(self.directory(firmware) / "sbom.spdx.json", json.dumps({
+            "creationInfo": {"created": "2027-01-15T10:20:30Z"},
+            "packages": [{"versionInfo": version, "packageFileName": path.name,
+                          "checksums": [{"algorithm": "SHA256", "checksumValue": checksum}]}]}))
+
+    def create(self, message=None):
+        self.run_script("firmware_archives.py", self.artifacts,
+                        self.files, message=message)
+
+    def test_firmware(self):
+        self.create()
+        for firmware in FIRMWARES:
+            name = f"ocre-firmware-{VERSION}-{firmware.system}-{firmware.board}"
+            with self.subTest(name), zipfile.ZipFile(self.files / f"{name}.zip") as archive:
+                files = [pathlib.Path(file).name for file in firmware.files]
+                self.assertEqual({f"{name}/{file}" for file in (*files, "README.txt", "LICENSES.txt", "sbom.spdx.json")},
+                                 set(archive.namelist()))
+                readme = archive.read(f"{name}/README.txt").decode()
+                for file in files:
+                    self.assertIn(file, readme)
+                    self.assertEqual((self.directory(firmware) / firmware.files[files.index(file)]).read_bytes(),
+                                     archive.read(f"{name}/{file}"))
+                self.assertNotRegex(readme, "[{}]")
+                self.assertLessEqual(max(map(len, readme.splitlines())), 110)
+                # What it refers to exists
+                pages = [text.split()[0]
+                         for text in readme.split(f"/blob/v{VERSION}/")[1:]]
+                self.assertEqual(1, len(pages))
+                for page in pages:
+                    self.assertTrue((ROOT / page).is_file(), page)
+
+        # The same files give the same archives
+        before = {path: path.read_bytes() for path in self.files.iterdir()}
+        self.create()
+        self.assertEqual(before, {path: path.read_bytes()
+                         for path in self.files.iterdir()})
+
+    def test_firmware_is_wrong(self):
+        firmware = FIRMWARES[-1]
+        directory = self.directory(firmware)
+        for name in (firmware.files[0], "LICENSES.txt", "sbom.spdx.json"):
+            with self.subTest(name):
+                data = (directory / name).read_text()
+                (directory / name).write_text("")
+                self.create("is missing or empty")
+                (directory / name).unlink()
+                self.create("is missing or empty")
+                (directory / name).write_text(data)
+        self.write_sbom(firmware, "1.2.2")
+        self.create("has the version 1.2.2, and not 1.2.3")
+        self.write_sbom(firmware)
+        (directory / firmware.files[0]).write_text("from another build")
+        self.create(f"is not for {firmware.files[0]}")
+
+    def test_all_the_files(self):
+        self.create()
+        packages = [f"ocre-{program}_{VERSION}-1_{architecture}.deb" for program in ("daemon", "daemonless")
+                    for architecture in ("amd64", "arm64")]
+        packages += [f"ocre-{program}-{VERSION}-1.fc44.{architecture}.rpm" for program in ("daemon", "daemonless")
+                     for architecture in ("x86_64", "aarch64")]
+        for name in (f"ocre-runtime-{VERSION}.tar.gz", *packages, *(f"{name}.spdx.json" for name in packages)):
+            self.write(self.files / name, "x")
+        self.run_script("check_release_files.sh", self.files,
+                        message="All the 22 files are there", fails=False)
+
+        for path in sorted(self.files.iterdir()):
+            with self.subTest(path.name):
+                data = path.read_bytes()
+                path.unlink()
+                self.run_script("check_release_files.sh",
+                                self.files, message="ERROR: missing, empty")
+                path.write_bytes(b"")
+                self.run_script("check_release_files.sh",
+                                self.files, message="ERROR: missing, empty")
+                path.write_bytes(data)
+
+        self.write(self.files / "other", "x")
+        self.run_script("check_release_files.sh", self.files,
+                        message="there are 23 files, and not 22")
+
+
+if __name__ == "__main__":
+    unittest.main()

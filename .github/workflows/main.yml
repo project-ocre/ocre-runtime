@@ -16,6 +16,7 @@ on:
     branches:
       - main
   workflow_dispatch:
+  workflow_call: # From release.yml
 
 concurrency:
   group: ${{ github.repository }}-${{ github.workflow }}@main-${{ github.ref }}

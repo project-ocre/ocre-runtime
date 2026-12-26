@@ -1,0 +1,48 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Publishes the draft that release.yml created, when somebody pushes its signed tag, and then the OCI image. Check
+# docs/Release.md.
+#
+# If the image fails, the release is already public. Then start this again from the tag. It does not change the release.
+
+name: Publish release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: # To repeat it
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Check the tag and publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: scripts/publish_release.sh "$GITHUB_REPOSITORY" "$TAG"
+
+  oci-image:
+    name: OCI image
+    needs:
+      - publish
+    uses: ./.github/workflows/oci-image.yml
+    with:
+      publish: true
+    permissions:
+      contents: read
+      packages: write
