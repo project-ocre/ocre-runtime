@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-struct ocre_container;
+#include <ocre/container.h>
 
 /**
  * @class ocre_context
@@ -219,6 +219,17 @@ struct ocre_image {
 };
 
 /**
+ * @brief What ocre_context_get_containers() tells about a container
+ * @headerfile ocre.h <ocre/ocre.h>
+ */
+struct ocre_container_info {
+	const char *id;			/**< @brief ID of the container */
+	const char *image;		/**< @brief Name of its image */
+	ocre_container_status_t status; /**< @brief Its status */
+	bool detached;			/**< @brief Whether it is detached */
+};
+
+/**
  * @brief Creates a new container within the given context
  * @memberof ocre_context
  *
@@ -418,18 +429,22 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 int ocre_context_get_container_count(struct ocre_context *context);
 
 /**
- * @brief List containers in the context
+ * @brief List the containers
  * @memberof ocre_context
  *
- * This function will populate the provided array with pointers to the containers, up to the maximum size.
+ * The callback can use the context, for example to get the pointer to a container with
+ * ocre_context_get_container_by_id(). But a container can be removed or change its status at any moment, also while
+ * this function runs.
  *
- * @param context A pointer to the context in which to list containers
- * @param[out] containers A pointer to an array of pointers to containers
- * @param[in] max_size The maximum size of the array
+ * @param context A pointer to the context with the containers
+ * @param id Only this container. Can be NULL for all of them.
+ * @param callback Called for each container. The oldest one is first. The information is only valid until it returns.
+ * @param arg Passed to the callback
  *
- * @return The number of containers listed, negative on failure
+ * @return 0 on success, negative on failure, also if there is no container with this ID
  */
-int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size);
+int ocre_context_get_containers(struct ocre_context *context, const char *id,
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg);
 
 /**
  * @brief Get the working directory of the context

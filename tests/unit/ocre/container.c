@@ -608,6 +608,15 @@ static struct ocre_container *find_and_hold(const char *id)
 	return container && !ocre_context_hold_container(context, container) ? container : NULL;
 }
 
+static void check_info(void *arg, const struct ocre_container_info *info)
+{
+	bool *valid = arg;
+
+	if (strlen(info->id) != 1 || strcmp(info->image, "image.wasm") || !info->detached) {
+		*valid = false;
+	}
+}
+
 static int stress_worker(void *arg)
 {
 	unsigned int seed = (uintptr_t)arg;
@@ -619,8 +628,6 @@ static int stress_worker(void *arg)
 			.restart = kind == 1 ? "always" : "no",
 			.auto_remove = kind == 0,
 		};
-		struct ocre_container *list[8];
-
 		struct ocre_container *container =
 			ocre_context_create_container(context, "image.wasm", id, true, &args);
 		if (container && !ocre_context_hold_container(context, container)) {
@@ -654,18 +661,10 @@ static int stress_worker(void *arg)
 			ocre_container_release(container);
 		}
 
-		int count = ocre_context_get_containers(context, list, 8);
+		bool valid = true;
 
-		for (int j = 0; j < count; j++) {
-			if (!ocre_context_hold_container(context, list[j])) {
-				if (strlen(ocre_container_get_id(list[j])) != 1 ||
-				    strcmp(ocre_container_get_image(list[j]), "image.wasm")) {
-					return -1;
-				}
-
-				ocre_container_get_status(list[j]);
-				ocre_container_release(list[j]);
-			}
+		if (ocre_context_get_containers(context, NULL, check_info, &valid) || !valid) {
+			return -1;
 		}
 	}
 

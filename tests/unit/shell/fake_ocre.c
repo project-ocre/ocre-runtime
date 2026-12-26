@@ -224,19 +224,29 @@ int ocre_context_get_container_count(struct ocre_context *context)
 	return fake.list_fails ? -1 : count;
 }
 
-int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size)
+int ocre_context_get_containers(struct ocre_context *context, const char *id,
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
 {
 	int count = 0;
 
 	check_context(context);
 
-	for (int i = 0; i < FAKE_OCRE_CONTAINERS && count < max_size; i++) {
-		if (fake.containers[i].id) {
-			containers[count++] = &fake.containers[i];
+	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
+		const struct ocre_container *container = &fake.containers[i];
+		const struct ocre_container_info info = {
+			.id = container->id,
+			.image = container->image,
+			.status = container->status,
+			.detached = container->detached,
+		};
+
+		if (container->id && !container->removed && !container->gone && (!id || !strcmp(container->id, id))) {
+			callback(arg, &info);
+			count++;
 		}
 	}
 
-	return fake.list_fails ? -1 : count;
+	return fake.list_fails || (id && !count) ? -1 : 0;
 }
 
 /* Container */

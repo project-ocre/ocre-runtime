@@ -37,6 +37,7 @@
 
 #include "../apps/image.h"
 #include "../apps/sleep_wasm.h"
+#include "../list_containers.h"
 #include "../memory.h"
 
 /* Tests for the daemon and the client command line, that do not make sense for the Ocre Library */
@@ -528,8 +529,7 @@ void test_many_containers(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(100, ocre_context_get_container_count(context));
-	TEST_ASSERT_EQUAL_INT(10, ocre_context_get_containers(context, list, 10));
-	TEST_ASSERT_EQUAL_INT(100, ocre_context_get_containers(context, list, 101));
+	TEST_ASSERT_EQUAL_INT(100, list_containers(context, list, 101));
 
 	for (int i = 0; i < 100; i++) {
 		TEST_ASSERT_EQUAL_PTR(containers[i], list[i]);

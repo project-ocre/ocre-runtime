@@ -859,12 +859,13 @@ static void test_ps_statuses(void)
 
 static void test_ps_failures(void)
 {
-	/* There is something wrong with this one. The others should still be there. */
-
 	add_container("first", OCRE_CONTAINER_STATUS_UNKNOWN);
 	add_container("second", OCRE_CONTAINER_STATUS_RUNNING);
-	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
-	TEST_ASSERT_FALSE(has_line("first", "", ""));
+
+	/* For example, if the daemon is newer and has another status */
+
+	ASSERT_ACCEPTED("ps", "");
+	TEST_ASSERT_TRUE(has_line("first", "UNKNOWN", "image.wasm"));
 	TEST_ASSERT_TRUE(has_line("second", "RUNNING", "image.wasm"));
 
 	/* This one was removed in the meantime, which is not a failure */
@@ -876,12 +877,7 @@ static void test_ps_failures(void)
 
 	fake.list_fails = true;
 	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
-	fake.list_fails = false;
-
-	fail_alloc_start(1);
-	int result = run("ps");
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-	TEST_ASSERT_NOT_EQUAL(0, result);
+	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
 }
 
 /* Images */
