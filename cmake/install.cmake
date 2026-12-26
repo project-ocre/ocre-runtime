@@ -8,6 +8,29 @@
 
 include(GNUInstallDirs)
 
+# "make install" is for the Ocre Library: everything that an application needs to include <ocre/ocre.h> and to link
+# with it. The runtime engine installs itself. tests/system/posix builds a program with the result.
+install(
+    TARGETS OcreCore OcreRuntimeWamr OcreVfs OcrePlatform OcreCommon OcrePull OcrePlatformDownload
+    DESTINATION lib
+)
+
+install(
+    FILES
+    ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/ocre.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/library.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/context.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/container.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/common.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/vfs/include/ocre/vfs.h
+    DESTINATION include/ocre
+)
+
+install(
+    FILES ${CMAKE_CURRENT_LIST_DIR}/../src/runtime/include/ocre/runtime/vtable.h
+    DESTINATION include/ocre/runtime
+)
+
 install(TARGETS ocred ocre_cli DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT daemon EXCLUDE_FROM_ALL)
 install(TARGETS ocre DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT daemonless EXCLUDE_FROM_ALL)
 

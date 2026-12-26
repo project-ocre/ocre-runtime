@@ -100,5 +100,3 @@ target_include_directories(OcreVfs
     PUBLIC
     include
 )
-
-install(FILES include/ocre/vfs.h DESTINATION include/ocre)

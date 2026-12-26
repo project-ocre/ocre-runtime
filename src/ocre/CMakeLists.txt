@@ -39,8 +39,6 @@ target_link_libraries(OcreCore
 )
 
 target_include_directories(OcreCore
-    PRIVATE
-    ${CMAKE_CURRENT_BINARY_DIR}/include
     PUBLIC
     include
 )
@@ -69,9 +67,3 @@ if(OCRE_IMAGES)
     # Also for the programs, which do not use this library
     set(OCRE_IMAGES ${OCRE_IMAGES} PARENT_SCOPE)
 endif()
-
-install(TARGETS OcreCore DESTINATION lib)
-install(FILES include/ocre/container.h DESTINATION include/ocre)
-install(FILES include/ocre/library.h DESTINATION include/ocre)
-install(FILES include/ocre/context.h DESTINATION include/ocre)
-install(FILES include/ocre/ocre.h DESTINATION include/ocre)
