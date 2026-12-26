@@ -29,17 +29,3 @@ target_include_directories(OcreShell
     PUBLIC
     include
 )
-
-# The command for the Zephyr shell
-if(CONFIG_OCRE_SHELL)
-    target_sources(OcreShell
-        PRIVATE
-        zephyr.c
-    )
-
-    target_link_libraries(OcreShell
-        PRIVATE
-        OcrePlatform
-        OcrePull
-    )
-endif()

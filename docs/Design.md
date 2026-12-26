@@ -18,7 +18,7 @@ This page is for developers who use the Ocre Library, or change it. It describes
 | **Ocre Common** | `src/common` | The [version](Versioning.md), and what all the others use |
 | **Ocre Shell** | `src/shell` | The [`ocre` command line](cli/commands.md), for all the programs |
 
-The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), `src/ipc` for the [messages](DaemonProtocol.md) between the processes on Linux, and the examples in `src/samples`.
+The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), and for the command in the [shell of Zephyr](cli/firmware.md), `src/ipc` for the [messages](DaemonProtocol.md) between the processes on Linux, and the examples in `src/samples`.
 
 ```mermaid
 flowchart TB
