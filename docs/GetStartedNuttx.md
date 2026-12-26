@@ -50,6 +50,8 @@ There is a firmware for these boards. Each page explains how to build and flash 
 
 For another board of NuttX, give your own configuration to the [same script](samples/firmware.md#nuttx).
 
+The [mini](samples/mini.md#nuttx) and [demo](samples/demo.md#nuttx) samples are built for the same boards. They are programs that use the Ocre Library, in a firmware without `ocred`.
+
 ## Add it to your own system
 
 You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/install.html), with the `nuttx` and `apps` directories.
@@ -105,6 +107,8 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 4. To use the command, start `ocred &` in the shell, or in the startup script of NuttX, `/etc/init.d/rcS`.
 
    To use the library, include `ocre/ocre.h` in your application. The functions are the same on all the systems: check the example in [Linux application](EmbeddingOcre.md), and the [API reference](RenderDocs.md). Only one program can use the library at a time, so do not start `ocred` then.
+
+The [mini](samples/mini.md#nuttx) sample is such an application for NuttX, with its `Kconfig`, `Makefile` and `Make.defs`.
 
 The images have to be in the `images` directory of the [working directory](StateInformation.md). [Writing containers](WritingContainers.md) explains how to build them. The same image runs on Linux, Zephyr and NuttX.
 

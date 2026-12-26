@@ -25,6 +25,8 @@ Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the 
 src/samples/firmware/nuttx/build.sh -i hello-world sim
 ```
 
+The [mini](../../samples/mini.md#nuttx) and [demo](../../samples/demo.md#nuttx) samples are built and started in the same way, each with its own script. They have the same flash and the same network, but not `ocred`.
+
 ## Start
 
 ```sh

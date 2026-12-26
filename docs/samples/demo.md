@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # demo sample
 
-The demo sample will run a few scenarios in a sequential demonstration. It is for Linux and Zephyr. Read it, in `src/samples/demo/main.c`, to learn how to give capabilities and volumes to containers, and how to kill them and wait for them.
+The demo sample will run a few scenarios in a sequential demonstration. It is for Linux, Zephyr and NuttX. Read it, in `src/samples/demo/main.c`, to learn how to give capabilities and volumes to containers, and how to kill them and wait for them.
 
 Currently it will run the following scenarios in order:
 
@@ -92,9 +92,30 @@ west flash --hex-file build/zephyr/merged.hex
 
 After this, `west flash` is enough. The output of the demo is in the console of the board.
 
+### NuttX
+
+Use the [tools for NuttX](../GetStartedNuttx.md#tools), which also build the images. Build it from the root of the repository. This is for the simulator:
+
+```sh
+src/samples/demo/nuttx/build.sh sim
+```
+
+The script works as the one of the [mini sample](mini.md#nuttx), with the same boards and options. Here too, the sample is a program of the shell, `ocre_demo`, in a firmware without `ocred`. Start the simulator, and run it:
+
+```
+$ build/firmware/nuttx
+nsh> ocre_demo
+```
+
+The images are a part of the firmware. When it starts, it copies them to the flash, in `/data/ocre/images`, if they are not there yet. So there is nothing else to flash.
+
+The sample was run in the simulator and in QEMU. For the two real boards, it was only built.
+
+The program is a NuttX application, in `src/samples/demo/nuttx/apps/examples/ocre_demo`. To use it in [your own system](../GetStartedNuttx.md#add-it-to-your-own-system), copy this directory to `apps/examples`, enable `CONFIG_OCRE_DEMO`, and put the images in the `images` directory of the working directory.
+
 ## Customization
 
-It is possible to customize the preloaded containers in the demo sample [state information](../StateInformation.md) directory through the following variables.
+On Linux and Zephyr, it is possible to customize the preloaded containers in the demo sample [state information](../StateInformation.md) directory through the following variables.
 
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
@@ -109,7 +130,13 @@ Note the `"` are required because we have `;` in the lists.
 
 And these containers will be added to the state information directory.
 
+On NuttX, the option `-i` of the script adds an image: the name of one from ocre-sdk, or the path of a file. It can be used several times:
+
+```sh
+src/samples/demo/nuttx/build.sh -i webserver -i /absolute/path/to/image1.wasm <board>
+```
+
 Also, please note that this will not automatically include the execution of these images in the demo,
 so you will probably want to modify the demo application to run the images you have passed.
 
-For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation.
+For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation, or to the [script for NuttX](firmware.md#nuttx).
