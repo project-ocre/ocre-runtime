@@ -19,6 +19,7 @@ on:
 jobs:
   library:
     name: Library
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
@@ -124,6 +125,7 @@ jobs:
 
   programs:
     name: ${{ matrix.name }}
+    timeout-minutes: 35
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -168,6 +170,7 @@ jobs:
 
   static-analysis:
     name: Static analysis
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
@@ -191,6 +194,7 @@ jobs:
 
   coverage:
     name: Coverage
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}

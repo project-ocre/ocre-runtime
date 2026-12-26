@@ -25,6 +25,7 @@ jobs:
             runner: ubuntu-24.04
           - architecture: arm64
             runner: ubuntu-24.04-arm
+    timeout-minutes: 25
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout

@@ -17,6 +17,7 @@ on:
 jobs:
   nuttx-systests:
     name: Build and Run System Tests
+    timeout-minutes: 35
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}

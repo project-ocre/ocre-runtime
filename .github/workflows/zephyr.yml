@@ -17,6 +17,7 @@ on:
 jobs:
   build-zephyr:
     name: Build
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
@@ -137,6 +138,7 @@ jobs:
   run-zephyr:
     name: Run
     needs: build-zephyr
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}

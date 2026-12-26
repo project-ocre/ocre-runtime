@@ -17,6 +17,7 @@ on:
 jobs:
   zephyr-systests:
     name: Build and Run System Tests
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
@@ -63,6 +64,7 @@ jobs:
 
   cli:
     name: Command Line
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
