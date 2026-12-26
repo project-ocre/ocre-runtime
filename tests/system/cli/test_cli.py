@@ -1358,6 +1358,17 @@ class NuttxDaemon(TestCase):
         self.ok("rm /tmp/ps.txt")
         self.ok("rm /tmp/out.txt")
 
+    def test_redirection_and_pipe(self):
+        # The files are only for the first command
+        self.ok("ocre run --rm cli.wasm out one > /tmp/in.txt")
+        self.assertEqual("two\none\n", self.ok(
+            "ocre run --rm cli.wasm out two cat < /tmp/in.txt | ocre run --rm cli.wasm cat"))
+        self.assertEqual("three\n", self.ok(
+            "ocre run --rm cli.wasm out two > /tmp/out.txt | ocre run --rm cli.wasm out three"))
+        self.assertEqual("two\n", self.ok("cat /tmp/out.txt"))
+        self.ok("rm /tmp/in.txt")
+        self.ok("rm /tmp/out.txt")
+
     def test_too_many_commands(self):
         self.ok("ocre run -d -n c cli.wasm wait")
         for _ in range(8):

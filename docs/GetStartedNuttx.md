@@ -71,7 +71,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
 | `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
 | `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | Only our tests need this one |
-| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
+| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
