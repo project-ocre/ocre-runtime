@@ -565,6 +565,10 @@ void test_invalid_devices(void)
 		"/dev/x=messages,ro,wo",
 		"/dev/x=messages,wo,lost",
 		"/dev/x=messages,lost=1",
+		"/dev/x=stream",
+		"/dev/x=stream,name=Upper",
+		"/dev/x=stream,name=a,server=1",
+		"/dev/x=stream,name=a,topic=a",
 		"/=messages",
 #ifdef __ZEPHYR__
 		"/dev/x=gpio",
@@ -756,13 +760,14 @@ void test_documentation_driver(void)
 	TEST_ASSERT_NULL(create("room.wasm", &wrong));
 }
 
-/* Kills and stops a container that waits in a function. Check test_wait() in apps/vfs.c for the operations. */
-static void end_waiting(const char *operation, const char *device)
+/* Kills and stops a container that waits in a function. Check test_wait() in apps/vfs.c for the operations. The second
+ * device can be NULL. */
+static void end_waiting_with(const char *operation, const char *device, const char *second)
 {
 	for (int stop = 0; stop < 2; stop++) {
 		const struct ocre_container_args args = {
 			.argv = LIST("wait", operation, stop ? "stop" : NULL),
-			.devices = LIST(device),
+			.devices = LIST(device, second),
 		};
 		struct ocre_container *container = create("vfs.wasm", &args);
 
@@ -800,6 +805,11 @@ static void end_waiting(const char *operation, const char *device)
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	}
+}
+
+static void end_waiting(const char *operation, const char *device)
+{
+	end_waiting_with(operation, device, NULL);
 }
 
 void test_end_waiting(void)
@@ -858,6 +868,53 @@ void test_end_waiting_for_messages(void)
 	end_waiting("read-messages", "/bus=messages");
 	end_waiting("poll-messages", "/bus=messages");
 	end_waiting("poll-mixed-messages", "/bus=messages");
+}
+
+/* Connections between containers */
+
+void test_stream(void)
+{
+	run(LIST("stream"), NULL, NULL, LIST("/server=stream,name=a,server", "/client=stream,name=a"));
+}
+
+void test_stream_packets(void)
+{
+	run(LIST("stream_packets"), NULL, NULL,
+	    LIST("/packet-server=stream,name=p,server,packet", "/packet-client=stream,name=p,packet",
+		 "/server=stream,name=a,server", "/packet=stream,name=a,packet", "/no-packet=stream,name=p"));
+}
+
+void test_stream_between_containers(void)
+{
+	static const char *const tests[] = {"stream_server", "stream_client", "stream_client"};
+	struct ocre_container *containers[3];
+
+	for (int i = 0; i < 3; i++) {
+		const struct ocre_container_args args = {
+			.argv = LIST(tests[i]),
+			.devices = LIST(i ? "/client=stream,name=a" : "/server=stream,name=a,server"),
+		};
+
+		containers[i] = create("vfs.wasm", &args);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		wait_until_ready();
+	}
+
+	for (int i = 0; i < 3; i++) {
+		expect_success(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+	}
+}
+
+void test_end_waiting_for_stream(void)
+{
+	static const char *const operations[] = {"open-stream",	 "accept-stream", "read-stream",
+						 "write-stream", "poll-stream",	  "poll-mixed-stream"};
+
+	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
+		end_waiting_with(operations[i], "/server=stream,name=a,server", "/client=stream,name=a");
+	}
 }
 
 /* Servers for tcp_client */
@@ -2083,6 +2140,10 @@ int main(void)
 	RUN_TEST(test_messages_lost);
 	RUN_TEST(test_messages_between_containers);
 	RUN_TEST(test_end_waiting_for_messages);
+	RUN_TEST(test_stream);
+	RUN_TEST(test_stream_packets);
+	RUN_TEST(test_stream_between_containers);
+	RUN_TEST(test_end_waiting_for_stream);
 	RUN_TEST(test_tcp_client);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_end_waiting_to_receive);

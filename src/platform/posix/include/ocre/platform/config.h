@@ -39,6 +39,9 @@
 #define CONFIG_OCRE_VFS_MESSAGES		1
 #define CONFIG_OCRE_VFS_MESSAGES_SIZE		1024
 #define CONFIG_OCRE_VFS_MESSAGES_QUEUE		16
+#define CONFIG_OCRE_VFS_STREAM			1
+#define CONFIG_OCRE_VFS_STREAM_SIZE		1024
+#define CONFIG_OCRE_VFS_STREAM_QUEUE		4
 
 /* How much of the output of each container is kept. It can be set in the build. Without logs, it is 0. */
 #ifndef CONFIG_OCRE_CONTAINER_LOG_SIZE

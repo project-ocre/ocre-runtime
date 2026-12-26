@@ -528,6 +528,12 @@ static int test_wait(const char *operation, bool stop)
 		{"read-messages", "/bus/a", O_RDONLY},
 		{"poll-messages", "/bus/a", O_RDONLY},
 		{"poll-mixed-messages", "/bus/a", O_RDONLY},
+		{"accept-stream", "/server", O_RDWR},
+		{"poll-stream", "/server", O_RDWR},
+		{"open-stream", "/server", O_RDWR},
+		{"read-stream", "/server", O_RDWR},
+		{"write-stream", "/server", O_RDWR},
+		{"poll-mixed-stream", "/server", O_RDWR},
 		/* clang-format on */
 	};
 	char buffer[16];
@@ -549,6 +555,18 @@ static int test_wait(const char *operation, bool stop)
 		CHECK(write(fd, "once 3600000", 12) == 12);
 	}
 
+	if (!strcmp(operation, "open-stream")) {
+		/* The queue of the server is full */
+
+		do {
+			rc = open("/client", O_RDWR | O_NONBLOCK);
+			CHECK(rc >= 0);
+		} while (write((int)rc, "x", 1) == 1);
+	} else if (!strcmp(operation, "read-stream") || !strcmp(operation, "write-stream")) {
+		fd = open("/client", O_RDWR);
+		CHECK(fd >= 0);
+	}
+
 	struct pollfd pfds[] = {{.fd = fd, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
 
 	CHECK(write(1, "ready", 5) == 5);
@@ -558,11 +576,13 @@ static int test_wait(const char *operation, bool stop)
 		rc = open("/test/never-open", O_RDWR);
 	} else if (!strcmp(operation, "open-connection")) {
 		rc = open("/net/full", O_RDWR);
-	} else if (!strcmp(operation, "accept")) {
+	} else if (!strcmp(operation, "open-stream")) {
+		rc = open("/client", O_RDWR);
+	} else if (!strncmp(operation, "accept", 6)) {
 		rc = accept(fd, NULL, NULL);
 	} else if (!strcmp(operation, "write")) {
 		rc = write(fd, "x", 1);
-	} else if (!strcmp(operation, "send")) {
+	} else if (!strcmp(operation, "send") || !strcmp(operation, "write-stream")) {
 		/* Until the buffers of both sides are full */
 
 		while ((rc = write(fd, large[0], sizeof(large[0]))) > 0) {
@@ -1860,6 +1880,258 @@ static int test_messages_second(void)
 	return exchange("/bus/a", "/bus/b", false);
 }
 
+/* /server=stream,name=a,server, /client=stream,name=a, /packet-server=stream,name=p,server,packet and
+ * /packet-client=stream,name=p,packet */
+
+static int test_stream(void)
+{
+	char buffer[64] = "";
+	struct stat st;
+
+	/* Only a server that is open can be reached, and there can only be one */
+
+	CHECK(!stat("/client", &st) && S_ISSOCK(st.st_mode));
+	CHECK(FAILS(open("/client", O_RDWR), ECONNREFUSED));
+	CHECK(FAILS(open("/client", O_RDWR | O_NONBLOCK), ECONNREFUSED));
+	CHECK(FAILS(open("/client/a", O_RDWR), ENOTDIR));
+
+	int server = open("/server", O_RDWR | O_NONBLOCK);
+	CHECK(server >= 0);
+	CHECK(FAILS(open("/server", O_RDWR), EADDRINUSE));
+	CHECK(FAILS(accept(server, NULL, NULL), EAGAIN));
+	CHECK(FAILS(read(server, buffer, 1), ENOTCONN));
+	CHECK(FAILS(write(server, "x", 1), ENOTCONN));
+	CHECK(FAILS(shutdown(server, SHUT_RDWR), ENOTCONN));
+
+	/* Two clients at the same time. The server can wait for new ones and for data together. */
+
+	int clients[2], accepted[2];
+
+	for (int i = 0; i < 2; i++) {
+		struct pollfd pfds[] = {{.fd = server, .events = POLLIN},
+					{.fd = i ? accepted[0] : -1, .events = POLLIN}};
+
+		CHECK(poll(pfds, 1, 0) == 0);
+		clients[i] = open("/client", O_RDWR);
+		CHECK(clients[i] >= 0);
+		CHECK(write(clients[i], i ? "two" : "one", 3) == 3);
+		CHECK(poll(pfds, 1 + i, 5000) == 1 + i && pfds[0].revents == POLLIN);
+		accepted[i] = accept(server, NULL, NULL);
+		CHECK(accepted[i] >= 0);
+		CHECK(!fstat(accepted[i], &st) && S_ISSOCK(st.st_mode));
+	}
+
+	CHECK(FAILS(accept(server, NULL, NULL), EAGAIN));
+	CHECK(FAILS(accept(accepted[0], NULL, NULL), EINVAL));
+	CHECK(recv(accepted[1], buffer, sizeof(buffer), 0) == 3 && !memcmp(buffer, "two", 3));
+	CHECK(read(accepted[0], buffer, sizeof(buffer)) == 3 && !memcmp(buffer, "one", 3));
+	CHECK(send(accepted[0], "a", 1, 0) == 1);
+	CHECK(write(accepted[1], "b", 1) == 1);
+	CHECK(read(clients[0], buffer, sizeof(buffer)) == 1 && buffer[0] == 'a');
+	CHECK(read(clients[1], buffer, sizeof(buffer)) == 1 && buffer[0] == 'b');
+
+	/* The new file does not have the flag of the server, but fcntl() works */
+
+	CHECK(!(fcntl(accepted[0], F_GETFL) & O_NONBLOCK));
+	CHECK(!fcntl(accepted[0], F_SETFL, O_NONBLOCK));
+	CHECK(FAILS(read(accepted[0], buffer, sizeof(buffer)), EAGAIN));
+
+	/* Nothing is lost if it is full. What was written is what arrives. */
+
+	size_t written = 0, received = 0;
+	ssize_t size;
+
+	for (size_t i = 0; i < sizeof(large[0]); i++) {
+		large[0][i] = (char)(i * 7 + i / 256);
+	}
+
+	while ((size = write(accepted[0], large[0] + written % 1000, 1000 - written % 1000)) > 0) {
+		written += size;
+	}
+
+	CHECK(errno == EAGAIN && written >= 1000);
+
+	while (received < written && (size = read(clients[0], large[1], 777)) > 0) {
+		for (ssize_t i = 0; i < size; i++) {
+			CHECK(large[1][i] == large[0][(received + i) % 1000]);
+		}
+
+		received += size;
+	}
+
+	CHECK(received == written);
+
+	/* Only one direction ends */
+
+	CHECK(!shutdown(clients[0], SHUT_WR));
+	CHECK(FAILS(write(clients[0], "x", 1), EPIPE));
+	CHECK(read(accepted[0], buffer, sizeof(buffer)) == 0);
+	CHECK(write(accepted[0], "answer", 6) == 6);
+	CHECK(!close(accepted[0]));
+	CHECK(read(clients[0], buffer, sizeof(buffer)) == 6);
+	CHECK(read(clients[0], buffer, sizeof(buffer)) == 0);
+	CHECK(!close(clients[0]));
+
+	/* The other side did not read everything. This is told once, after the data that is left. */
+
+	CHECK(write(accepted[1], "not read", 8) == 8);
+	CHECK(write(clients[1], "rest", 4) == 4);
+	CHECK(!close(clients[1]));
+
+	struct pollfd pfd = {.fd = accepted[1], .events = POLLIN | POLLOUT};
+
+	CHECK(poll(&pfd, 1, 5000) == 1 && (pfd.revents & POLLIN));
+	CHECK(FAILS(write(accepted[1], "x", 1), EPIPE));
+	CHECK(read(accepted[1], buffer, sizeof(buffer)) == 4 && !memcmp(buffer, "rest", 4));
+	CHECK(FAILS(read(accepted[1], buffer, sizeof(buffer)), ECONNRESET));
+	CHECK(read(accepted[1], buffer, sizeof(buffer)) == 0);
+	CHECK(!close(accepted[1]));
+
+	/* The server ends, with a client that it did not accept */
+
+	clients[0] = open("/client", O_RDWR);
+	CHECK(clients[0] >= 0);
+	CHECK(!close(server));
+	CHECK(FAILS(read(clients[0], buffer, sizeof(buffer)), ECONNRESET));
+	CHECK(FAILS(open("/client", O_RDWR), ECONNREFUSED));
+
+	/* Files left open are closed by Ocre */
+
+	CHECK(open("/server", O_RDWR) >= 0);
+	CHECK(open("/client", O_RDWR) >= 0);
+
+	return 0;
+}
+
+static int test_stream_packets(void)
+{
+	char buffer[1024];
+	struct iovec pieces[] = {{"one ", 4}, {"packet", 6}};
+	int server = open("/packet-server", O_RDWR);
+	int client = open("/packet-client", O_RDWR | O_NONBLOCK);
+	int accepted = accept(server, NULL, NULL);
+
+	CHECK(server >= 0 && client >= 0 && accepted >= 0);
+	CHECK(writev(client, pieces, 2) == 10);
+	CHECK(write(client, "a", 1) == 1);
+	CHECK(FAILS(read(accepted, buffer, 9), EMSGSIZE));
+	CHECK(read(accepted, buffer, sizeof(buffer)) == 10 && !memcmp(buffer, "one packet", 10));
+	CHECK(read(accepted, buffer, sizeof(buffer)) == 1 && buffer[0] == 'a');
+	CHECK(FAILS(write(client, large[0], 1025), EMSGSIZE));
+
+	memset(large[0], 'x', 1024);
+	CHECK(write(client, large[0], 1024) == 1024);
+	CHECK(!shutdown(client, SHUT_WR));
+	CHECK(read(accepted, buffer, sizeof(buffer)) == 1024 && !memcmp(buffer, large[0], 1024));
+	CHECK(read(accepted, buffer, sizeof(buffer)) == 0);
+
+	/* Both sides need the option */
+
+	CHECK(open("/server", O_RDWR) >= 0);
+	CHECK(FAILS(open("/no-packet", O_RDWR), EPROTOTYPE));
+	CHECK(FAILS(open("/packet", O_RDWR), EPROTOTYPE));
+
+	return 0;
+}
+
+#define STREAM_CLIENTS 2
+#define STREAM_SIZE    20000
+
+/* Sends back what each client sends, until its end */
+
+static int test_stream_server(void)
+{
+	int server = open("/server", O_RDWR);
+	struct pollfd pfds[1 + STREAM_CLIENTS] = {{.fd = server, .events = POLLIN}};
+	int count = 0, ended = 0;
+
+	CHECK(server >= 0);
+	CHECK(write(1, "ready", 5) == 5);
+
+	while (ended < STREAM_CLIENTS) {
+		CHECK(poll(pfds, 1 + count, 20000) > 0);
+
+		if (pfds[0].revents) {
+			CHECK(count < STREAM_CLIENTS);
+			pfds[1 + count].fd = accept(server, NULL, NULL);
+			CHECK(pfds[1 + count].fd >= 0);
+			pfds[1 + count].events = POLLIN;
+			pfds[1 + count].revents = 0;
+			count++;
+		}
+
+		for (int i = 1; i <= count; i++) {
+			if (!pfds[i].revents) {
+				continue;
+			}
+
+			ssize_t size = read(pfds[i].fd, large[0], 700);
+			CHECK(size >= 0);
+
+			for (ssize_t done = 0; done < size;) {
+				ssize_t rc = write(pfds[i].fd, large[0] + done, size - done);
+				CHECK(rc > 0);
+				done += rc;
+			}
+
+			if (!size) {
+				CHECK(!close(pfds[i].fd));
+				pfds[i].fd = pfds[count].fd;
+				pfds[i].revents = pfds[count].revents;
+				pfds[count].revents = 0;
+				count--;
+				i--;
+				ended++;
+			}
+		}
+	}
+
+	return 0;
+}
+
+static int test_stream_client(void)
+{
+	int fd = open("/client", O_RDWR | O_NONBLOCK);
+	size_t sent = 0, received = 0;
+
+	CHECK(fd >= 0);
+	CHECK(write(1, "ready", 5) == 5);
+
+	for (size_t i = 0; i < STREAM_SIZE; i++) {
+		large[0][i] = (char)(i * 7 + i / 256);
+	}
+
+	while (received < STREAM_SIZE) {
+		struct pollfd pfd = {.fd = fd, .events = sent < STREAM_SIZE ? POLLIN | POLLOUT : POLLIN};
+
+		CHECK(poll(&pfd, 1, 20000) == 1);
+
+		if (pfd.revents & POLLOUT) {
+			ssize_t size = write(fd, large[0] + sent, STREAM_SIZE - sent);
+
+			CHECK(size > 0 || errno == EAGAIN);
+			sent += size > 0 ? size : 0;
+
+			if (sent == STREAM_SIZE) {
+				CHECK(!shutdown(fd, SHUT_WR));
+			}
+		}
+
+		if (pfd.revents & POLLIN) {
+			ssize_t size = read(fd, large[1] + received, sizeof(large[1]) - received);
+
+			CHECK(size > 0);
+			received += size;
+		}
+	}
+
+	CHECK(!fcntl(fd, F_SETFL, 0));
+	CHECK(read(fd, large[1] + received, 1) == 0);
+	CHECK(received == STREAM_SIZE && !memcmp(large[0], large[1], STREAM_SIZE));
+
+	return 0;
+}
+
 /* /dev/led: an output that is active when it is low. /dev/button: an input that is active when it is low, with
  * edge=both. After "ready", the test presses the button. */
 
@@ -1991,6 +2263,10 @@ int main(int argc, char **argv)
 		{"messages_lost", test_messages_lost},
 		{"messages_first", test_messages_first},
 		{"messages_second", test_messages_second},
+		{"stream", test_stream},
+		{"stream_packets", test_stream_packets},
+		{"stream_server", test_stream_server},
+		{"stream_client", test_stream_client},
 	};
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {

@@ -84,9 +84,13 @@ CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
 CSRCS-$(CONFIG_OCRE_VFS_TIMER) += $(SRC)/vfs/drivers/timer.c
 CSRCS-$(CONFIG_OCRE_VFS_TCP_CLIENT) += $(SRC)/vfs/drivers/tcp_client.c
 CSRCS-$(CONFIG_OCRE_VFS_BIND) += $(SRC)/vfs/drivers/bind.c
-CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/bus.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c
+CSRCS-$(CONFIG_OCRE_VFS_STREAM) += $(SRC)/vfs/drivers/stream.c
+CSRCS-$(CONFIG_OCRE_VFS_STREAM) += $(SRC)/vfs/drivers/stream_memory.c
+ifneq ($(CONFIG_OCRE_VFS_MESSAGES)$(CONFIG_OCRE_VFS_STREAM),)
+CSRCS += $(SRC)/vfs/drivers/bus.c
+endif
 CSRCS += $(CSRCS-y)
 CSRCS += $(SRC)/runtime/wamr-wasip1/wasi_vfs.c
 CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/iwasm/libraries/libc-wasi
