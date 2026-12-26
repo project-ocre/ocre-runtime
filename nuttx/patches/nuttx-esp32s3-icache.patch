@@ -1,0 +1,40 @@
+arch/xtensa/esp32s3: Invalidate the instruction cache at the start.
+
+xtensa_earlyserialinit() runs from the flash, and directly after it, NuttX
+changes the timing of the flash and starts the PSRAM. The cache can load the
+instructions that follow this function at the same time. They were then wrong,
+and stayed in the cache until they were used: NuttX crashed in
+xtensa_serialinit(), before the first message.
+
+It depends on where the linker puts these functions, so any change of the
+configuration can cause it or hide it. It was seen on an ESP32-S3-WROOM-2-N32R8V,
+which has an octal flash.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/xtensa/src/esp32s3/esp32s3_start.c b/arch/xtensa/src/esp32s3/esp32s3_start.c
+index 029083e7..7a1e0883 100644
+--- a/arch/xtensa/src/esp32s3/esp32s3_start.c
++++ b/arch/xtensa/src/esp32s3/esp32s3_start.c
+@@ -143,6 +143,7 @@ extern void rom_config_data_cache_mode(uint32_t cfg_cache_size,
+                                        uint8_t cfg_cache_ways,
+                                        uint8_t cfg_cache_line_size);
+ extern void cache_invalidate_dcache_all(void);
++extern void cache_invalidate_icache_all(void);
+ extern uint32_t cache_suspend_dcache(void);
+ extern void cache_resume_dcache(uint32_t val);
+ extern uint32_t cache_set_idrom_mmu_size(uint32_t irom_size,
+@@ -420,6 +421,13 @@ noinstrument_function void noreturn_function IRAM_ATTR __esp32s3_start(void)
+     }
+ #endif
+ 
++  /* The code before this runs from the flash.  So the cache could load the
++   * instructions that follow it, while the timing of the flash was changed.
++   * They can be wrong, and would stay in the cache until they are used.
++   */
++
++  cache_invalidate_icache_all();
++
+ #ifdef CONFIG_XTENSA_EXTMEM_BSS
+   memset(&_ext_ram_bss_start, 0,
+          (&_ext_ram_bss_end - &_ext_ram_bss_start) * sizeof(uintptr_t));
