@@ -22,6 +22,7 @@
 #include "capture.h"
 #include "container_config.h"
 #include "context.h"
+#include "fail_alloc.h"
 
 #include "ocre_fixture.h"
 
@@ -935,70 +936,102 @@ static void test_get_by_id(void)
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(NULL, "a"));
 }
 
-static bool contains(struct ocre_container **list, int count, const struct ocre_container *container)
+/* Each one is written as "id image status detached " */
+static void write_container(void *arg, const struct ocre_container_info *info)
 {
-	for (int i = 0; i < count; i++) {
-		if (list[i] == container) {
-			return true;
-		}
-	}
+	char *text = arg;
 
-	return false;
+	/* The context is not locked, so the callback can use it */
+
+	TEST_ASSERT_NOT_NULL(ocre_context_get_container_by_id(context, info->id));
+
+	sprintf(text + strlen(text), "%s %s %d %d ", info->id, info->image, info->status, info->detached);
+}
+
+static void assert_containers(const char *id, const char *expected)
+{
+	char text[256] = "";
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, id, write_container, text));
+	TEST_ASSERT_EQUAL_STRING(expected, text);
 }
 
 static void test_get_containers(void)
 {
-	struct ocre_container *list[4] = {NULL};
-
 	assert_count(0);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, list, 4));
-	TEST_ASSERT_NULL(list[0]);
+	assert_containers(NULL, "");
 
-	struct ocre_container *a = create_container("a");
+	create_container("a");
+
 	struct ocre_container *b = create_container("b");
-	struct ocre_container *c = create_container("c");
+
+	create_container("c");
+
+	/* From the oldest to the newest */
 
 	assert_count(3);
-	TEST_ASSERT_EQUAL_INT(3, ocre_context_get_containers(context, list, 4));
-	TEST_ASSERT_TRUE(contains(list, 3, a));
-	TEST_ASSERT_TRUE(contains(list, 3, b));
-	TEST_ASSERT_TRUE(contains(list, 3, c));
-	TEST_ASSERT_NULL(list[3]);
+	assert_containers(NULL, "a image.wasm 1 1 b image.wasm 1 1 c image.wasm 1 1 ");
+	assert_containers("b", "b image.wasm 1 1 ");
 
 	/* Remove the one in the middle */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, b));
 	assert_count(2);
-	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_containers(context, list, 4));
-	TEST_ASSERT_TRUE(contains(list, 2, a));
-	TEST_ASSERT_TRUE(contains(list, 2, c));
+	assert_containers(NULL, "a image.wasm 1 1 c image.wasm 1 1 ");
+
+	char text[256] = "";
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_containers(context, "b", write_container, text));
+	TEST_ASSERT_EQUAL_STRING("", text);
 }
 
-static void test_get_containers_up_to_max_size(void)
+static void remove_next(void *arg, const struct ocre_container_info *info)
 {
-	struct ocre_container *list[3] = {NULL};
+	int *count = arg;
+
+	(*count)++;
+
+	/* The last one is removed while the first one is shown */
+
+	if (!strcmp(info->id, "a")) {
+		TEST_ASSERT_EQUAL_INT(
+			0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "b")));
+	}
+}
+
+static void test_get_containers_while_removed(void)
+{
+	int count = 0;
 
 	create_container("a");
 	create_container("b");
-	create_container("c");
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, list, 0));
-	TEST_ASSERT_NULL(list[0]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, NULL, remove_next, &count));
+	TEST_ASSERT_EQUAL_INT(1, count);
+	assert_count(1);
+}
 
-	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_containers(context, list, 2));
-	TEST_ASSERT_NOT_NULL(list[0]);
-	TEST_ASSERT_NOT_NULL(list[1]);
-	TEST_ASSERT_NOT_EQUAL(list[0], list[1]);
-	TEST_ASSERT_NULL(list[2]);
+static void test_get_containers_without_memory(void)
+{
+	char text[256] = "";
+
+	create_container("a");
+
+	fail_alloc_start(1);
+	int rc = ocre_context_get_containers(context, NULL, write_container, text);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	TEST_ASSERT_LESS_THAN_INT(0, rc);
+	TEST_ASSERT_EQUAL_STRING("", text);
 }
 
 static void test_null_arguments(void)
 {
-	struct ocre_container *list[1];
+	char text[256] = "";
 	struct ocre_container *container = create_container("a");
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_containers(NULL, list, 1));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_containers(context, NULL, 1));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_containers(NULL, NULL, write_container, text));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_containers(context, NULL, NULL, NULL));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(NULL, container));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(context, NULL));
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_container_count(NULL));
@@ -1408,7 +1441,8 @@ int main(void)
 	RUN_TEST(test_random_id_failure);
 	RUN_TEST(test_get_by_id);
 	RUN_TEST(test_get_containers);
-	RUN_TEST(test_get_containers_up_to_max_size);
+	RUN_TEST(test_get_containers_while_removed);
+	RUN_TEST(test_get_containers_without_memory);
 	RUN_TEST(test_null_arguments);
 	RUN_TEST(test_remove_created_and_stopped);
 	RUN_TEST(test_remove_exited);

@@ -12,6 +12,8 @@
 
 #include <ocre/ocre.h>
 
+#include "list_containers.h"
+
 /* On Linux, the containers of the programs stay in the working directory, so remove what is left. Returns 0 on success.
  */
 static inline int remove_all_containers(void)
@@ -24,7 +26,7 @@ static inline int remove_all_containers(void)
 		return -1;
 	}
 
-	int count = ocre_context_get_containers(context, containers, sizeof(containers) / sizeof(containers[0]));
+	int count = list_containers(context, containers, sizeof(containers) / sizeof(containers[0]));
 
 	for (int i = 0; i < count; i++) {
 		if (ocre_container_get_status(containers[i]) == OCRE_CONTAINER_STATUS_RUNNING) {

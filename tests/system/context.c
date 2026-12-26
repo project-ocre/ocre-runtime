@@ -16,6 +16,7 @@
 
 #include "apps/image.h"
 #include "apps/sleep_wasm.h"
+#include "list_containers.h"
 
 struct ocre_context *context;
 
@@ -44,7 +45,7 @@ void tearDown(void)
 	struct ocre_container *container;
 
 	context = ocre_create_context(NULL);
-	while (context && ocre_context_get_containers(context, &container, 1) == 1 &&
+	while (context && list_containers(context, &container, 1) == 1 &&
 	       !ocre_context_remove_container(context, container)) {
 	}
 
@@ -522,27 +523,37 @@ void test_ocre_context_get_container_by_id_ok(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+static void count_container(void *arg, const struct ocre_container_info *info)
+{
+	int *count = arg;
+
+	(void)info;
+
+	(*count)++;
+}
+
 void test_ocre_context_get_containers_err(void)
 {
-	struct ocre_container *containers[1];
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, NULL, 0));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, NULL, 1));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, 0));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, 1));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, containers, 0));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, containers, 1));
+	int count = 0;
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, count_container, &count));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "bad_id", count_container, &count));
+	TEST_ASSERT_EQUAL_INT(0, count);
 }
 
 void test_ocre_context_get_containers_zero(void)
 {
-	struct ocre_container *containers[1];
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, containers, 0));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, containers, 1));
+	int count = 0;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, NULL, count_container, &count));
+	TEST_ASSERT_EQUAL_INT(0, count);
 }
 
 void test_ocre_context_get_containers_ok(void)
 {
-	struct ocre_container *containers[2];
+	struct ocre_container *containers[3];
 
 	/* Create a valid container */
 
@@ -552,7 +563,7 @@ void test_ocre_context_get_containers_ok(void)
 
 	/* There must be one container */
 
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_EQUAL_INT(1, list_containers(context, containers, 3));
 	TEST_ASSERT_EQUAL_PTR(container1, containers[0]);
 
 	/* Create another valid container */
@@ -561,22 +572,11 @@ void test_ocre_context_get_containers_ok(void)
 		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
 	TEST_ASSERT_NOT_NULL(container2);
 
-	/* There must be two containers */
+	/* There must be two containers, and the oldest one is first */
 
-	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_containers(context, containers, 2));
-	TEST_ASSERT_TRUE((containers[0] == container1 && containers[1] == container2) ||
-			 (containers[0] == container2 && containers[1] == container1));
-
-	/* We request only one. It must not write more than that. */
-
-	containers[1] = NULL;
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 1));
-	TEST_ASSERT_TRUE(containers[0] == container1 || containers[0] == container2);
-	TEST_ASSERT_NULL(containers[1]);
-
-	/* We request zero */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, containers, 0));
+	TEST_ASSERT_EQUAL_INT(2, list_containers(context, containers, 3));
+	TEST_ASSERT_EQUAL_PTR(container1, containers[0]);
+	TEST_ASSERT_EQUAL_PTR(container2, containers[1]);
 
 	/* Remove the container */
 
@@ -584,7 +584,7 @@ void test_ocre_context_get_containers_ok(void)
 
 	/* There must be one container */
 
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_EQUAL_INT(1, list_containers(context, containers, 3));
 	TEST_ASSERT_EQUAL_PTR(container2, containers[0]);
 
 	/* Remove the container */
@@ -593,7 +593,59 @@ void test_ocre_context_get_containers_ok(void)
 
 	/* There must be zero containers */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, containers, 2));
+	TEST_ASSERT_EQUAL_INT(0, list_containers(context, containers, 3));
+}
+
+struct expected_container {
+	struct ocre_container_info info;
+	int count;
+};
+
+static void check_container(void *arg, const struct ocre_container_info *info)
+{
+	struct expected_container *expected = arg;
+
+	expected->count++;
+
+	TEST_ASSERT_EQUAL_STRING(expected->info.id, info->id);
+	TEST_ASSERT_EQUAL_STRING(expected->info.image, info->image);
+	TEST_ASSERT_EQUAL(expected->info.status, info->status);
+	TEST_ASSERT_EQUAL(expected->info.detached, info->detached);
+}
+
+void test_ocre_context_get_containers_info(void)
+{
+	struct expected_container a = {{"a", "hello-world.wasm", OCRE_CONTAINER_STATUS_CREATED, false}, 0};
+	struct expected_container b = {{"b", "sleep.wasm", OCRE_CONTAINER_STATUS_CREATED, true}, 0};
+
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, a.info.image, "a", false, NULL));
+
+	struct ocre_container *container = ocre_context_create_container(context, b.info.image, "b", true, NULL);
+	TEST_ASSERT_NOT_NULL(container);
+
+	/* Only the one that we ask for */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "a", check_container, &a));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+
+	/* The status is the one of this moment */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	b.info.status = OCRE_CONTAINER_STATUS_RUNNING;
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	b.info.status = OCRE_CONTAINER_STATUS_STOPPED;
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+
+	TEST_ASSERT_EQUAL_INT(1, a.count);
+	TEST_ASSERT_EQUAL_INT(3, b.count);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "b", check_container, &b));
+	TEST_ASSERT_EQUAL_INT(0,
+			      ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "a")));
 }
 
 void test_ocre_context_create_container_detached_mode(void)
@@ -775,7 +827,7 @@ static void *stress_thread(void *arg)
 			ocre_container_release(container);
 		}
 
-		int count = ocre_context_get_containers(context, list, 4);
+		int count = list_containers(context, list, 4);
 
 		for (int j = 0; j < count; j++) {
 			if (!ocre_context_hold_container(context, list[j])) {
@@ -904,6 +956,7 @@ int main(void)
 	RUN_TEST(test_ocre_context_get_containers_err);
 	RUN_TEST(test_ocre_context_get_containers_zero);
 	RUN_TEST(test_ocre_context_get_containers_ok);
+	RUN_TEST(test_ocre_context_get_containers_info);
 	RUN_TEST(test_ocre_context_auto_remove);
 	RUN_TEST(test_ocre_context_auto_remove_not_started);
 	RUN_TEST(test_ocre_context_auto_remove_detached);

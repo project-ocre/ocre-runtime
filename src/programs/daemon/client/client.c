@@ -136,7 +136,7 @@ static bool is_expected(const struct ocre_ipc_request *request, const struct ocr
 {
 	return response->error == OCRE_IPC_ERROR_NOT_FOUND &&
 	       (request->command == OCRE_IPC_GET_CONTAINER || request->command == OCRE_IPC_CONTAINER_GET_STATUS ||
-		request->command == OCRE_IPC_CONTAINER_GET_IMAGE);
+		request->command == OCRE_IPC_CONTAINER_GET_IMAGE || request->command == OCRE_IPC_CONTAINER_IS_DETACHED);
 }
 
 /* Tell the user why something has failed. This comes from the daemon, so nothing strange goes to the terminal. */
@@ -550,39 +550,69 @@ int ocre_context_get_container_count(struct ocre_context *context)
 	return call_simple(context, OCRE_IPC_GET_CONTAINER_COUNT, NULL, -1);
 }
 
-int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size)
+/* Returns 1 if there is no such container, or not anymore */
+static int get_info(struct ocre_context *context, const char *id,
+		    void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
 {
-	struct ocre_ipc_response response;
+	pthread_mutex_lock(&context->mutex);
 
-	if (!context || !containers) {
+	struct ocre_container *container = get_handle_locked(context, id);
+	if (container) {
+		container->references++;
+	}
+
+	pthread_mutex_unlock(&context->mutex);
+
+	if (!container) {
 		return -1;
 	}
 
-	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = max_size};
+	const struct ocre_container_info info = {
+		.id = id,
+		.image = ocre_container_get_image(container),
+		.status = ocre_container_get_status(container),
+		.detached = ocre_container_is_detached(container),
+	};
+
+	const bool exists = info.image && info.status != OCRE_CONTAINER_STATUS_UNKNOWN;
+
+	if (exists) {
+		callback(arg, &info);
+	}
+
+	ocre_container_release(container);
+
+	return exists ? 0 : 1;
+}
+
+int ocre_context_get_containers(struct ocre_context *context, const char *id,
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
+{
+	int ret = 0;
+	struct ocre_ipc_response response;
+	const struct ocre_ipc_request request = {.command = OCRE_IPC_GET_CONTAINERS, .max_size = INT32_MAX};
+
+	if (!context || !callback) {
+		return -1;
+	}
+
+	if (id) {
+		return get_info(context, id, callback, arg) ? -1 : 0;
+	}
 
 	if (call_with_fds(context, &request, NULL, 0, &response)) {
 		return -1;
 	}
 
-	int count = 0;
+	/* One that was removed in the meantime is not a failure */
 
-	pthread_mutex_lock(&context->mutex);
-
-	for (char **id = response.strings; id && *id && count < max_size; id++) {
-		containers[count] = get_handle_locked(context, *id);
-		if (!containers[count]) {
-			count = -1;
-			break;
-		}
-
-		count++;
+	for (char **name = response.strings; !ret && name && *name; name++) {
+		ret = get_info(context, *name, callback, arg) < 0 ? -1 : 0;
 	}
-
-	pthread_mutex_unlock(&context->mutex);
 
 	ocre_ipc_response_clear(&response);
 
-	return count;
+	return ret;
 }
 
 const char *ocre_context_get_working_directory(const struct ocre_context *context)

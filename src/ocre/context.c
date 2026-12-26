@@ -998,30 +998,63 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 	return context->working_directory;
 }
 
-int ocre_context_get_containers(struct ocre_context *context, struct ocre_container **containers, int max_size)
+int ocre_context_get_containers(struct ocre_context *context, const char *id,
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
 {
+	int size;
 	int count = 0;
+	bool found = false;
 	struct container_node *node = NULL;
 
-	if (!context || !containers) {
+	if (!context || !callback) {
 		LOG_ERR("Invalid arguments");
 		return -1;
 	}
 
+	/* The callback can use the context, so it must not be locked then */
+
 	lock_context(context);
 
-	LL_FOREACH(context->containers, node)
-	{
-		if (count >= max_size) {
-			break;
-		}
+	LL_COUNT(context->containers, node, size);
 
-		containers[count++] = node->container;
+	struct ocre_container **containers = calloc(size + 1, sizeof(struct ocre_container *));
+
+	LL_FOREACH(containers ? context->containers : NULL, node)
+	{
+		if (!id || !strcmp(ocre_container_get_id(node->container), id)) {
+			ocre_container_hold(node->container);
+			containers[count++] = node->container;
+		}
 	}
 
 	unlock_context(context);
 
-	return count;
+	if (!containers) {
+		LOG_ERR("Failed to allocate memory for the list of containers");
+		return -1;
+	}
+
+	for (int i = 0; i < count; i++) {
+		const struct ocre_container_info info = {
+			.id = ocre_container_get_id(containers[i]),
+			.image = ocre_container_get_image(containers[i]),
+			.status = ocre_container_get_status(containers[i]),
+			.detached = ocre_container_is_detached(containers[i]),
+		};
+
+		/* It could have been removed in the meantime */
+
+		if (info.status != OCRE_CONTAINER_STATUS_UNKNOWN) {
+			callback(arg, &info);
+			found = true;
+		}
+
+		ocre_container_release(containers[i]);
+	}
+
+	free(containers);
+
+	return id && !found ? -1 : 0;
 }
 
 struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
