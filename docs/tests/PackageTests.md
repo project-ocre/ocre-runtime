@@ -23,6 +23,7 @@ tests/packages/test_packages.py deb --image debian:12 Daemonless
 Each container has systemd, so the services are really used, and several users:
 
 - The package installs with the libraries of the distribution, and the service starts.
+- The package has all the [manual pages](../RenderDocs.md#manual-pages), `man` shows each one without a warning, and they refer to each other by name.
 - The commands to install it are the ones of the [documentation](../Packages.md#install).
 - The daemon and its containers run as the user `ocre`. The permissions of its files and of the control socket are right.
 - A member of the group can use all the commands. Another user cannot, and gets a message that tells how to join the group.

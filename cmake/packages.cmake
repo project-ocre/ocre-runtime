@@ -39,6 +39,7 @@ set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     /usr/share/doc
     /usr/share/man
     /usr/share/man/man1
+    /usr/share/man/man7
     /usr/share/man/man8
 )
 

@@ -51,21 +51,32 @@ if(simde_POPULATED)
     ocre_add_license("simde" ${simde_SOURCE_DIR}/COPYING)
 endif()
 
-# This part of the manual is the same for the daemon and daemonless
-file(READ ${OCRE_PACKAGES_DIR}/man/commands.in OCRE_MAN_COMMANDS)
+# The manual pages are made from the documentation, with docs/build_man.sh. This needs Sphinx, which is not needed to
+# build Ocre. So they are only installed if OCRE_MAN_DIR is the directory with the result.
+if(OCRE_MAN_DIR AND NOT IS_DIRECTORY ${OCRE_MAN_DIR}/daemon)
+    message(FATAL_ERROR "OCRE_MAN_DIR has no manual pages: '${OCRE_MAN_DIR}'. Create them with docs/build_man.sh")
+elseif(NOT OCRE_MAN_DIR)
+    message(STATUS "No manual pages are installed, because OCRE_MAN_DIR is not set")
+endif()
 
-function(ocre_install_service component service manuals)
+function(ocre_install_service component service)
+    if(OCRE_MAN_DIR)
+        file(GLOB manuals ${OCRE_MAN_DIR}/${component}/*.[1-9])
+    endif()
+
+    file(MAKE_DIRECTORY ${OCRE_INSTALL_DIR}/${component})
+
     # The section is the last character of the name
     foreach(manual ${manuals})
-        string(REGEX REPLACE ".*\\." "" section ${manual})
-        configure_file(${OCRE_PACKAGES_DIR}/man/${component}/${manual}.in ${OCRE_INSTALL_DIR}/${component}/${manual} @ONLY)
+        get_filename_component(name ${manual} NAME)
+        string(REGEX REPLACE ".*\\." "" section ${name})
         file(ARCHIVE_CREATE
-            OUTPUT ${OCRE_INSTALL_DIR}/${component}/${manual}.gz
-            PATHS ${OCRE_INSTALL_DIR}/${component}/${manual}
+            OUTPUT ${OCRE_INSTALL_DIR}/${component}/${name}.gz
+            PATHS ${manual}
             FORMAT raw
             COMPRESSION GZip
         )
-        install(FILES ${OCRE_INSTALL_DIR}/${component}/${manual}.gz
+        install(FILES ${OCRE_INSTALL_DIR}/${component}/${name}.gz
             DESTINATION ${CMAKE_INSTALL_MANDIR}/man${section} COMPONENT ${component} EXCLUDE_FROM_ALL
         )
     endforeach()
@@ -82,8 +93,8 @@ function(ocre_install_service component service manuals)
     )
 endfunction()
 
-ocre_install_service(daemon ocred.service "ocre.1;ocred.8")
-ocre_install_service(daemonless ocre@.service "ocre.1")
+ocre_install_service(daemon ocred.service)
+ocre_install_service(daemonless ocre@.service)
 
 # The user and the group of the daemon. Its service creates /var/lib/ocre.
 install(FILES ${OCRE_PACKAGES_DIR}/sysusers/ocre.conf

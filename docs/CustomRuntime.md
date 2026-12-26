@@ -63,7 +63,7 @@ struct ocre_container *container = ocre_context_create_container(context, "hello
 - If the name of the runtime engine is `NULL`, Ocre always uses `wamr/wasip1`. It does not look at the image.
 - The array can be temporary, but each `struct ocre_runtime_vtable` must be valid until `ocre_deinitialize()` returns. Ocre keeps a pointer to it.
 
-If your Zephyr application has the `ocre` [command line](OcreCli.md), its `-r` option selects the runtime engine.
+If your Zephyr application has the `ocre` [command line](cli/commands.md), its `-r` option selects the runtime engine.
 
 ### Names
 

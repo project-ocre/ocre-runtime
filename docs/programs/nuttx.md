@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon for NuttX
 
-On NuttX, `ocred` runs the containers, and `ocre` is the [command line](../OcreCli.md). [Get started with NuttX](../GetStartedNuttx.md) explains how to build them. They have the same names as the ones for [Linux](daemon.md), but they are other programs: on NuttX there are no processes, so everything is in the memory of `ocred`, as in the [firmware](../samples/firmware.md) for Zephyr.
+On NuttX, `ocred` runs the containers, and `ocre` is the [command line](../cli/commands.md). [Get started with NuttX](../GetStartedNuttx.md) explains how to build them. They have the same names as the ones for [Linux](daemon.md), but they are other programs: on NuttX there are no processes, so everything is in the memory of `ocred`, as in the [firmware](../samples/firmware.md) for Zephyr.
 
 ## ocred
 
@@ -22,11 +22,11 @@ nsh> ocred &
 
 It writes its messages, such as why a container could not be created, to the terminal where it was started.
 
-To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../OcreCli.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished. This is not the same as `ocre stop` for each container: the next time, the containers with a restart policy start again.
+To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../cli/commands.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished. This is not the same as `ocre stop` for each container: the next time, the containers with a restart policy start again.
 
 ## After a restart
 
-When `ocred` starts, the containers are still there, except for the ones that were created with `--rm`. It does not matter if only `ocred` was stopped, or if the device was reset or lost its power. The ones with the [restart policy](../OcreCli.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The logs and the exit codes are lost.
+When `ocred` starts, the containers are still there, except for the ones that were created with `--rm`. It does not matter if only `ocred` was stopped, or if the device was reset or lost its power. The ones with the [restart policy](../cli/commands.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The logs and the exit codes are lost.
 
 They start 5 seconds after `ocred`. If a container resets the device each time that it runs, you have this time to remove it with `ocre rm`. Change the time with `CONFIG_OCRE_START_DELAY`. With 0, they start immediately. With `CONFIG_OCRE_KEEP_CONTAINERS=n`, there are no containers after a restart.
 

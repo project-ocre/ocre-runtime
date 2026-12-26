@@ -98,11 +98,21 @@ ocre logs hello
 
 Do not use `sudo` for this. With `ocre-daemonless`, `sudo ocre` shows the containers of root, and not yours.
 
-Check `man ocre`, or the [Ocre CLI](OcreCli.md) documentation, for all the commands.
+Check `man ocre`, or the [Ocre CLI](cli/commands.md) documentation, for all the commands.
+
+The packages have these manual pages. They are made from this documentation, so they say the same:
+
+| Page | What it is |
+|------|------------|
+| `man ocre` | The command line, with all the commands: [with the daemon](cli/daemon.md) or [without a daemon](cli/daemonless.md) |
+| `man ocred` | [The daemon](cli/ocred.md). Only in `ocre-daemon` |
+| `man ocre-vfs` | [Virtual files](vfs/README.md), for the option `-D` |
+| `man ocre-vfs-mounting` | [How to write the option `-D`](vfs/Mounting.md) |
+| `man ocre-vfs-timer`, and so on | One page for each [driver](vfs/README.md#the-drivers) that works on Linux |
 
 ## Start with the system
 
-With `--restart always` or `--restart unless-stopped`, a container also [starts when the system starts](OcreCli.md#start-at-boot).
+With `--restart always` or `--restart unless-stopped`, a container also [starts when the system starts](cli/commands.md#start-at-boot).
 
 With `ocre-daemon`, there is nothing else to do. With `ocre-daemonless`, the administrator chooses for which users this is, for example for Alice and for root:
 
@@ -165,7 +175,7 @@ The daemon cannot use the ports below 1024 or the devices of the computer. The a
 
 Then run `sudo systemctl restart ocred.service`. This is for all the containers of the daemon.
 
-`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](OcreCli.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
+`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/commands.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
 
 ## Files
 
@@ -219,6 +229,8 @@ packages/build.sh rpm
 
 The packages are in `build/packages`, each one with its [SBOM](Sbom.md), which lists what is in it. They are for the processor of your computer. For another one, add for example `linux/arm64`.
 
+The script first makes the manual pages from the documentation, in `build/man`. [Render the documentation](RenderDocs.md#manual-pages) explains how.
+
 The build is in the oldest distribution that is supported, so the packages also work in the newer ones. To test them, check [Package tests](tests/PackageTests.md).
 
 ### Without a package
@@ -234,5 +246,7 @@ sudo systemctl enable --now ocred.service
 ```
 
 `systemd-sysusers` creates the user and the group `ocre`. Then [add yourself to the group](#with-the-daemon). The component `daemonless` does not need this, and has the service [`ocre@.service`](#start-with-the-system).
+
+This does not install the manual pages, because the build of Ocre does not need the tools that make them. To have them, [make them first](RenderDocs.md#manual-pages), and add `-DOCRE_MAN_DIR=$PWD/build/man` to the first command.
 
 The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library.

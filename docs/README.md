@@ -7,9 +7,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 Ocre runs containers on devices that are too small for Docker. It works on microcontrollers with [Zephyr](https://zephyrproject.org) or [NuttX](https://nuttx.apache.org), and on Linux.
 
-A container is a program compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on both:
+A container is a program compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on all of them:
 
-![The same container image runs with Ocre on Zephyr and on Linux](images/portable.svg)
+![The same container image runs with Ocre on Zephyr, on NuttX and on Linux](images/portable.svg)
 
 ## Why Ocre
 
@@ -56,9 +56,13 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 - [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
 - [Virtual files](vfs/README.md): how to give timers, connections, files, devices and messages to a container
   - [Mounting](vfs/Mounting.md): paths, options, quotes, errors and security
-  - The drivers: [null](vfs/drivers/null.md), [timer](vfs/drivers/timer.md), [timerfd](vfs/drivers/timerfd.md), [tcp_client](vfs/drivers/tcp_client.md), [tcp_server](vfs/drivers/tcp_server.md), [net](vfs/drivers/net.md), [bind](vfs/drivers/bind.md), [messages](vfs/drivers/messages.md), [stream](vfs/drivers/stream.md), [pipe](vfs/drivers/pipe.md), [gpio](vfs/drivers/gpio.md) and [mmio](vfs/drivers/mmio.md)
+  - Drivers for files: [null](vfs/drivers/null.md) and [bind](vfs/drivers/bind.md)
+  - Drivers for connections: [pipe](vfs/drivers/pipe.md), [stream](vfs/drivers/stream.md), [tcp_client](vfs/drivers/tcp_client.md), [tcp_server](vfs/drivers/tcp_server.md) and [net](vfs/drivers/net.md)
+  - Drivers for timers and messages: [timer](vfs/drivers/timer.md), [timerfd](vfs/drivers/timerfd.md) and [messages](vfs/drivers/messages.md)
+  - Drivers for hardware: [gpio](vfs/drivers/gpio.md) and [mmio](vfs/drivers/mmio.md)
   - [From ocre:api to virtual files](vfs/FromOcreApi.md), for containers that were written for older versions
-- [Ocre CLI](OcreCli.md): all the commands and options
+- [Ocre CLI](cli/commands.md): all the commands and options
+  - What is only true in one place: [ocre with the daemon](cli/daemon.md), [ocred](cli/ocred.md), [ocre without a daemon](cli/daemonless.md) and [ocre in a firmware](cli/firmware.md)
 
 ## I want to use Ocre in my application
 
@@ -75,7 +79,7 @@ The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
 
 - [Add a Zephyr board](AddZephyrBoard.md)
 - Boards with their own page, for Zephyr: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
-- For NuttX: [Pico Plus 2 W](boards/nuttx/pico_plus2_w.md), [ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md), and the [simulator and QEMU](boards/nuttx/simulator.md)
+- For NuttX: [Pico Plus 2 W](boards/nuttx/pico_plus2_w.md), [ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md), and the [simulator and QEMU](boards/nuttx/simulator_and_qemu.md)
 
 ## I want to change Ocre
 

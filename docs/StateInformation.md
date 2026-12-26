@@ -34,7 +34,7 @@ The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) progra
 
 This directory holds the images available for local execution.
 
-In the [firmware](samples/firmware.md) sample, in [`ocred` on NuttX](programs/nuttx.md), and in the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, this is managed by [Ocre CLI](OcreCli.md). The user can add or remove files in this directory but they must be careful to avoid race conditions.
+In the [firmware](samples/firmware.md) sample, in [`ocred` on NuttX](programs/nuttx.md), and in the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, this is managed by [Ocre CLI](cli/commands.md). The user can add or remove files in this directory but they must be careful to avoid race conditions.
 
 ### `containers`
 
@@ -63,8 +63,8 @@ In the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) pro
 - `config`: The settings of the container. Check their [format](#settings-of-a-container). The supervisor of the container locks this file for as long as it exists.
 - `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. It is -1 while the container runs, so this is also what is left if its supervisor is killed, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
 - `ctl`: Control socket, only while the container runs.
-- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](OcreCli.md#container-logs) to read them.
-- `restart`: Only if the container has a [restart policy](OcreCli.md#container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](OcreCli.md#start-at-boot).
+- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](cli/commands.md#container-logs) to read them.
+- `restart`: Only if the container has a [restart policy](cli/commands.md#container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](cli/commands.md#start-at-boot).
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.

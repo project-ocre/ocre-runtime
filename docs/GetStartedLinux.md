@@ -111,4 +111,4 @@ To run a container from the command line, download its image first with `ocre pu
 ./src/programs/daemonless/ocre run hello-world.wasm
 ```
 
-For more information about the `ocre` command, refer to the [Ocre CLI](OcreCli.md) documentation.
+For more information about the `ocre` command, refer to the [Ocre CLI](cli/commands.md) documentation.

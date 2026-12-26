@@ -5,13 +5,21 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Ocre CLI
 
-The ocre command line interface (CLI) is a powerful tool for interacting with the Ocre runtime. It provides a simple and intuitive way to manage and execute images within the Ocre environment.
+`ocre` is the command line of Ocre. It creates, starts and stops containers, and manages their images and volumes.
 
-It is designed to be familiar with docker command line, however there are some different options and behavior. And all the underlying mechanisms are simpler and different.
+The commands look like the ones of Docker, but there are fewer options, and everything behind them is simpler. The images are not the same: Ocre cannot run the ones made for Docker.
 
-On Zephyr, it is a command of the shell in the [firmware](samples/firmware.md) sample. On Linux, there are two programs: [daemonless](programs/daemonless.md), and [daemon](programs/daemon.md), where `ocre` needs the `ocred` daemon to be running. On NuttX, it also needs [its own `ocred`](programs/nuttx.md).
+The commands are the same everywhere, and this page describes them. Each place where `ocre` runs has one more page, with what is only true there:
 
-Below is a description of the available commands and options.
+| Where | Page |
+|-------|------|
+| Linux, with the `ocred` daemon | [ocre with the daemon](daemon.md), and [ocred](ocred.md) |
+| Linux, without a daemon | [ocre without a daemon](daemonless.md) |
+| Zephyr and NuttX | [ocre in a firmware](firmware.md) |
+
+On Linux, the packages install these pages as the manual: `man ocre`.
+
+Most commands have a short form, and the documentation normally uses it: `ocre run` is the same as `ocre container run`. [Shortcuts](#shortcuts) has the list.
 
 ## General Commands
 
@@ -41,7 +49,7 @@ Displays:
 
 Usage: `ocre [GLOBAL OPTIONS] COMMAND [COMMAND ARGS...]`
 
-The current global options are defined:
+This one is everywhere:
 
 ```
   -v        Verbose mode
@@ -56,12 +64,7 @@ The verbose mode writes more to the standard error:
 | Firmware | Only the address of the context. The other messages depend on the [configuration of the logs](https://docs.zephyrproject.org/latest/services/logging/index.html) of Zephyr |
 | NuttX | Only the address of the context. The other messages are written by `ocred`, where it was started |
 
-In Linux, there is one more option, which must come before all the others:
-
-- `ocre -H SOCKET_PATH`, in the [daemon](programs/daemon.md), specifies the control socket of the daemon. The `OCRE_SOCKET` environment variable has the same effect.
-- `ocre -w WORKDIR`, or the environment variable `OCRE_WORKDIR`, in the [daemonless](programs/daemonless.md#working-directory) program, specifies the working directory.
-
-The daemonless program also has the commands `ocre boot` and `ocre shutdown`, for the [start of the system](programs/daemonless.md#start-at-boot).
+On Linux, each program has one more option, which must come before all the others: `-H SOCKET_PATH` [with the daemon](daemon.md#options), and `-w WORKDIR` [without a daemon](daemonless.md#options).
 
 ## Container Management
 
@@ -92,9 +95,17 @@ Options:
                            Needs '-d', and cannot be used with '--rm'
 ```
 
-Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Files](WritingContainers.md#files) has the rules for '-v'. With `:ro`, the container can only read what is mounted. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
+Options '-v', '-D', '-e', and '-k' can be supplied multiple times.
 
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
+| Option | More about it |
+|--------|---------------|
+| `-v` | If the source is an absolute path, it is a directory or a file of the host. Anything else is the name of a [volume](#volume-management), which is created if it does not exist. The mount point is an absolute path in the container, and cannot be `/`. With `:ro`, the container can only read what is mounted. [Files](../WritingContainers.md#files) has all the rules |
+| `-D` | [Virtual files](../vfs/README.md) describes the drivers, and [Mounting](../vfs/Mounting.md) how to write this option. Some drivers are [experimental](../vfs/README.md#stable-and-experimental) |
+| `-k` | `filesystem`, `networking` or `ocre:shared_heap`. [Capabilities](../WritingContainers.md#capabilities) explains them. One that does not exist is ignored without an error |
+| `-r` | The default is `wamr/wasip1`, which runs WebAssembly. There are only others if the program has a [custom runtime engine](../CustomRuntime.md) |
+| `--rm` | The container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited |
+
+On Linux, the user that runs the container must be allowed to read the source of `-v`, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. With the daemon of the package, this user is [`ocre`](../Packages.md#mount-a-directory). On Zephyr and NuttX, there are no users.
 
 With `--restart`, the container starts again by itself after it exits. It needs `-d`.
 
@@ -112,13 +123,9 @@ The first time, it starts again after 100 ms. Each time, this is twice as long, 
 
 A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used.
 
-Note: Mount destinations must be absolute paths and cannot be '/'. Source paths must also be absolute. Anything else is the name of a [volume](#volume-management), which is created if it does not exist.
-
-On Linux, the user that runs the container must be allowed to read the source, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. With the daemon of the package, this user is [`ocre`](Packages.md#mount-a-directory). On Zephyr, there are no users.
-
 #### Start at boot
 
-This works in the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux, in the [firmware](samples/firmware.md#after-a-restart-of-the-device) for Zephyr, and with [`ocred` on NuttX](programs/nuttx.md#after-a-restart).
+This works in the [daemon](../programs/daemon.md) and [daemonless](../programs/daemonless.md) programs on Linux, in the [firmware](../samples/firmware.md#after-a-restart-of-the-device) for Zephyr, and with [`ocred` on NuttX](../programs/nuttx.md#after-a-restart).
 
 The policy also decides which containers start when the system starts, in the same way as in Docker. It does not matter if it was shut down, or if it lost its power:
 
@@ -137,7 +144,7 @@ What is left of the last time depends on the program:
 | Linux | `STOPPED`, with its last exit code. It is 137 if it was running | They stay, and the new output is added |
 | Zephyr and NuttX | `CREATED`, as if it had never been started | They are lost, because they are only in RAM |
 
-In the daemon, this is each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. In daemonless, a service of the system has to run [`ocre boot`](programs/daemonless.md#start-at-boot).
+In the daemon, this is each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. In daemonless, a service of the system has to run [`ocre boot`](../programs/daemonless.md#start-at-boot).
 
 ### `container run`
 
@@ -145,32 +152,7 @@ Creates and starts a container in the Ocre context.
 
 Usage: `ocre container run [options] IMAGE [ARG...]`
 
-Options:
-
-```
-  -d                       Creates a detached container
-  -i                       Keeps the input of a detached container open, for 'attach'
-  -n CONTAINER_ID          Specifies a container ID
-  -r RUNTIME               Specifies the runtime engine to use
-  -v VOLUME:MOUNTPOINT[:ro]
-                           Adds a volume to be mounted into the container
-  -v /ABSPATH:MOUNTPOINT[:ro]
-                           Adds a directory or a file to be mounted into the container
-  -D PATH=DRIVER[,OPTION[=VALUE]]...
-                           Adds a virtual file, served by a driver, to the container
-  -k CAPABILITY            Adds a capability to the container
-  -e VAR=VALUE             Sets an environment variable in the container
-  --rm                     Removes the container when it exits
-  --restart POLICY         Starts the container again when it exits: no (default),
-                           on-failure[:MAX_RETRIES], always or unless-stopped.
-                           Needs '-d', and cannot be used with '--rm'
-```
-
-Options '-v', '-D', '-e', and '-k' can be supplied multiple times. [Files](WritingContainers.md#files) has the rules for '-v'. With `:ro`, the container can only read what is mounted. [Virtual files](vfs/README.md) describes the drivers for '-D', and [Mounting](vfs/Mounting.md) how to write this option.
-
-With `--rm`, the container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited.
-
-Check [`container create`](#container-create) for the policies of `--restart`.
+The options are the same as for [`container create`](#container-create), which also explains the policies of `--restart`.
 
 ### `container start`
 
@@ -192,7 +174,7 @@ Options:
 
 - `-t SECONDS`: How long to wait before the container is killed. The default is 10 seconds.
 
-The container gets `SIGTERM`, which is emulated, so this works on all the platforms. A program can have a [handler](WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
+The container gets `SIGTERM`, which is emulated, so this works on all the platforms. A program can have a [handler](../WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
 
 This returns when the container has ended. As with `container kill`, it does not start again because of its `--restart` policy.
 
@@ -204,7 +186,7 @@ Usage: `ocre container kill CONTAINER`
 
 The container must be in RUNNING or PAUSED status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
 
-This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible. On Zephyr, this can happen with [AOT images](WritingContainers.md#aot-images).
+This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible. On Zephyr, this can happen with [AOT images](../WritingContainers.md#aot-images).
 
 ### `container pause`
 
@@ -216,7 +198,7 @@ It keeps its memory and its open files, but does not use the processor. Nobody a
 
 The program does not notice this. For example, a `read()` that waits does not fail, and also gets what arrived in the meantime. A `sleep()` that is over ends as soon as the container continues. `container stop` also works while it is paused: then the container continues, and gets `SIGTERM`.
 
-On Zephyr and NuttX, there is a limit for [AOT images](WritingContainers.md#aot-images).
+On Zephyr and NuttX, there is a limit for [AOT images](../WritingContainers.md#aot-images).
 
 ### `container unpause`
 
@@ -255,13 +237,13 @@ These are the last lines that the container wrote since the user last started it
 
 | Program | Where the logs are | Size for each container |
 |---------|--------------------|-------------------------|
-| Daemon and daemonless | In the [directory of the container](StateInformation.md#containers) | 1 MB. Set it when you [build Ocre](BuildSystemLinux.md#build-time-variables) |
-| Firmware on Zephyr | In RAM, so they are lost when the device restarts | 4 KB. Set it in the [configuration](ZephyrConfiguration.md#logs-of-the-containers) |
-| NuttX | In RAM, so they are lost when `ocred` ends | 4 KB. Set it in the [configuration](GetStartedNuttx.md#options) |
+| Daemon and daemonless | In the [directory of the container](../StateInformation.md#containers) | 1 MB. Set it when you [build Ocre](../BuildSystemLinux.md#build-time-variables) |
+| Firmware on Zephyr | In RAM, so they are lost when the device restarts | 4 KB. Set it in the [configuration](../ZephyrConfiguration.md#logs-of-the-containers) |
+| NuttX | In RAM, so they are lost when `ocred` ends | 4 KB. Set it in the [configuration](../GetStartedNuttx.md#options) |
 
 On Linux, the logs of a detached container also have the errors of the runtime engine, for example why it was aborted. For the other containers, these go to the standard error of `ocre` in daemonless, and to the log of the daemon. If the output of the container was redirected by an application that uses the API, there are no logs.
 
-On Zephyr, press Ctrl-C to stop `-f`. It is not possible with MCUmgr, because there is no keyboard.
+Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running. It is not possible with MCUmgr on Zephyr, because there is no keyboard.
 
 ### `container attach`
 
@@ -341,17 +323,15 @@ Downloads an image from the specified URL. If no name is provided, the image nam
 
 http and https URLs are supported. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
-| | Linux | Firmware on Zephyr | NuttX |
-|---|-------|--------------------|-------|
-| https | Always | If it is [enabled in the build](ZephyrConfiguration.md#downloads-with-https) | If it is [enabled in the build](GetStartedNuttx.md#downloads-with-https) |
-| Trusted certificates | The ones of the system | The ones that were chosen in the build | The same as on Zephyr |
-| Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | [Accepted in our firmware](GetStartedNuttx.md#downloads-with-https), for the same reason |
-| Redirections to another URL | At most 10. If the URL has https, never to http | The same | The same |
-| Images from a server with https that does not tell the length, which is rare | Refused with HTTP/1, because somebody in the network could have cut them | Refused, for the same reason | Refused, except if the server ends the encryption before it closes the connection |
-| Length of the URL of a redirection | No limit | 2048 characters | 2500 characters in our firmware. For your own, [choose it](PlatformNuttx.md#images) |
-| Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
+- A redirection to another URL is followed, at most 10 times. If the URL has https, it never goes to http.
+- An image is refused if the server uses https and does not tell the length of the image, which is rare. Otherwise somebody in the network could cut the image. On Linux, this is only a problem with HTTP/1.
 
-There is one difference for a URL with http that redirects to https: if this server then redirects back to http, Linux follows it, and the firmware refuses it.
+On Linux:
+
+- https is always available, and the trusted certificates are the ones of the system. A certificate that has expired is refused.
+- The proxy comes from the usual environment variables, such as `https_proxy`.
+
+In a firmware, https and the certificates are chosen in the build, and there are some limits: check [downloads in a firmware](firmware.md#downloads).
 
 On Linux, set the `SSL_CERT_FILE` environment variable to trust other certificates, for example if your company has its own certificate authority. It is the path of a file in the PEM format, as for the `curl` program:
 
@@ -359,7 +339,7 @@ On Linux, set the `SSL_CERT_FILE` environment variable to trust other certificat
 SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull https://images.example.com/hello-world.wasm
 ```
 
-With the [daemon](programs/daemon.md), it is the daemon that downloads the image. So set this variable and the ones of the proxy [for the service](Packages.md#security-of-the-daemon), and not for the `ocre` command.
+With the [daemon](../programs/daemon.md), it is the daemon that downloads the image. So set this variable and the ones of the proxy [for the service](../Packages.md#security-of-the-daemon), and not for the `ocre` command.
 
 ### `image rm`
 

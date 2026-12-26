@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Get Started with NuttX
 
-Ocre runs on [Apache NuttX](https://nuttx.apache.org) in two ways: with the same [`ocre` command](OcreCli.md) as on the other systems, or as a library in your own application.
+Ocre runs on [Apache NuttX](https://nuttx.apache.org) in two ways: with the same [`ocre` command](cli/commands.md) as on the other systems, or as a library in your own application.
 
 It is tested in the simulator of NuttX, on an emulated Arm Cortex-M33 and Cortex-A7 in QEMU, and on [real boards](#boards).
 
@@ -34,7 +34,7 @@ nsh> ocre run hello-world.wasm
 nsh> ocre ps
 ```
 
-`poweroff` ends the simulator. [Its page](boards/nuttx/simulator.md) explains how to use the network of your computer, for example to download images. [The page of the programs](programs/nuttx.md) explains what is different from Linux.
+`poweroff` ends the simulator. [Its page](boards/nuttx/simulator_and_qemu.md) explains how to use the network of your computer, for example to download images. [The page of the programs](programs/nuttx.md) explains what is different from Linux.
 
 ## Boards
 
@@ -42,7 +42,7 @@ There is a firmware for these boards. Each page explains how to build and flash 
 
 | Board | Name in NuttX |
 |-------|---------------|
-| [Simulator and QEMU](boards/nuttx/simulator.md) | `sim`, `qemu-armv7a` |
+| [Simulator and QEMU](boards/nuttx/simulator_and_qemu.md) | `sim`, `qemu-armv7a` |
 | [Pimoroni Pico Plus 2 W](boards/nuttx/pico_plus2_w.md) | `pimoroni-pico-plus-2-w` |
 | [Espressif ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md) | `esp32s3-devkit` |
 

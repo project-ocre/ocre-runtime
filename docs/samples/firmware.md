@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Firmware
 
-This sample is a complete firmware for Zephyr or [NuttX](#nuttx), and a starting point for your own. The containers run in it, and are managed with the `ocre` command in the shell of the system, described in the [Ocre CLI](../OcreCli.md) documentation. Most of this page is about Zephyr.
+This sample is a complete firmware for Zephyr or [NuttX](#nuttx), and a starting point for your own. The containers run in it, and are managed with the `ocre` command in the shell of the system, described in the [Ocre CLI](../cli/commands.md) documentation. Most of this page is about Zephyr.
 
 To try it without a build, use the [firmware of a release](#the-firmware-of-a-release).
 
@@ -118,7 +118,7 @@ directory, and then flash just this demo with the command above.
 
 ## Using the ocre command
 
-Quick usage of the `ocre` command is described below. Detailed usage information can be found on the [Ocre CLI](../OcreCli.md) documentation.
+Quick usage of the `ocre` command is described below. Detailed usage information can be found on the [Ocre CLI](../cli/commands.md) documentation.
 
 It works in all the shells of Zephyr, for example in the console and with telnet at the same time, and also with the shell commands of MCUmgr. Each command answers in the shell where it was typed, and so does a container that is not detached. While one runs, that shell cannot be used for anything else. If it does not end, use `ocre kill` in another shell.
 
@@ -143,7 +143,7 @@ SHA-256									                                          SIZE	NAME
 ```
 
 If there are no images, before you proceed, you can use `ocre pull` to populate the images.
-Check the Ocre SDK and [Ocre CLI](../OcreCli.md) documentation for details.
+Check the Ocre SDK and [Ocre CLI](../cli/commands.md) documentation for details.
 
 Start a container with the the `hello-world.wasm` image:
 
@@ -196,11 +196,11 @@ Remove the `my_cat` container:
 ocre rm my_cat
 ```
 
-Please, refer to [Ocre CLI](../OcreCli.md) documentation and help messages for details
+Please, refer to [Ocre CLI](../cli/commands.md) documentation and help messages for details
 
 ## After a restart of the device
 
-The containers are still there, except for the ones that were created with `--rm`. The ones with the [restart policy](../OcreCli.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The [logs and the exit codes](../OcreCli.md#start-at-boot) are lost.
+The containers are still there, except for the ones that were created with `--rm`. The ones with the [restart policy](../cli/commands.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The [logs and the exit codes](../cli/commands.md#start-at-boot) are lost.
 
 The containers start 5 seconds after the shell. If a container resets the device each time that it runs, you have this time to remove it:
 
@@ -287,4 +287,4 @@ With `-c`, the board can also be any other one of NuttX. The file needs what the
 | `CONFIG_OCRE_FIRMWARE_MOUNT_OPTIONS` | Its options, such as `autoformat` |
 | `CONFIG_OCRE_FIRMWARE_MOUNT_POINT` | By default, `/data` |
 | `CONFIG_OCRE_FIRMWARE_RAM_FLASH_SIZE` | In bytes. Use a part of the RAM as if it were a flash, for a board without one |
-| `CONFIG_OCRE_FIRMWARE_FLASH_FILE` | Only for the simulator: the [file](../boards/nuttx/simulator.md#keep-the-flash) with the content of the flash |
+| `CONFIG_OCRE_FIRMWARE_FLASH_FILE` | Only for the simulator: the [file](../boards/nuttx/simulator_and_qemu.md#keep-the-flash) with the content of the flash |

@@ -58,7 +58,7 @@ A LED that gets its color as data, such as a WS2812, is a strip of LEDs for Zeph
 |-------|-----|--------|
 | [Pico Plus 2 W](../../boards/nuttx/pico_plus2_w.md#led-and-button) | `led0` | `sw0` |
 | [ESP32-S3-DevKitC-1](../../boards/nuttx/esp32s3_devkitc.md#led-and-button) | `led0` | `sw0` |
-| [Simulator and QEMU](../../boards/nuttx/simulator.md#led-and-button) | `led0`, which nobody can see | `sw0`, which is connected to `led0` |
+| [Simulator and QEMU](../../boards/nuttx/simulator_and_qemu.md#led-and-button) | `led0`, which nobody can see | `sw0`, which is connected to `led0` |
 
 NuttX itself registers other pins of the boards as `gpio0`, `gpio1` and so on, only as examples. It sets the ones that are outputs to low when it starts. Which ones they are, is in its documentation of the board. To have your own names, use `gpio_pin_register_byname()` of NuttX, as in [pins.c](../../../src/samples/firmware/nuttx/app/pins.c). The level of the device is what the container sees, so if a pin is active when it is low, the functions that you register have to invert it.
 
@@ -154,7 +154,7 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o blink.wasm blink.c
 ```
 
-The [name](#names) of the LED is the same on all the boards. This also works in the [simulator of NuttX](../../boards/nuttx/simulator.md):
+The [name](#names) of the LED is the same on all the boards. This also works in the [simulator of NuttX](../../boards/nuttx/simulator_and_qemu.md):
 
 <!-- run: nuttx -->
 

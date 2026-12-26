@@ -45,7 +45,7 @@ tar -C /ocre --exclude=./build -cf - . | tar -C /source -xf -
 git config --global --add safe.directory '*'
 
 cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON \
-    -DOCRE_SBOM=ON
+    -DOCRE_SBOM=ON -DOCRE_MAN_DIR=/man
 CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" cmake --build /build --target ocred ocre_cli ocre
 
 cd /build

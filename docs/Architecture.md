@@ -34,7 +34,7 @@ The library does not run by itself. There is always a program around it:
 | [Daemonless](programs/daemonless.md) on Linux | One process for each container | `ocre` itself |
 | [Your application](EmbeddingOcre.md), on all of them | One thread for each container, all in your process | Your code |
 
-All but the last one have the same command line, [`ocre`](OcreCli.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
+All but the last one have the same command line, [`ocre`](cli/commands.md). It uses the same code, and the same [end-to-end tests](tests/SystemTests.md#end-to-end-tests) check all of them.
 
 ## What is behind a file
 
@@ -72,8 +72,8 @@ flowchart LR
 
 - The images, the volumes and the files of the containers are in a file system in the flash. They are still there after a restart.
 - The settings of the containers are there too, so the [firmware](samples/firmware.md#after-a-restart-of-the-device) has the same containers after a restart. They are only written when somebody creates, removes, starts or stops a container, and never when a container exits or starts again by itself, because this would wear out the flash. For your own application, this is an [option](CustomZephyrApplication.md#containers-after-a-restart).
-- If a container has a [restart policy](OcreCli.md#container-create), it starts again by itself. There is no other thread that watches the containers.
-- The [logs](OcreCli.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
+- If a container has a [restart policy](cli/commands.md#container-create), it starts again by itself. There is no other thread that watches the containers.
+- The [logs](cli/commands.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context. So a container that was started in the console can be stopped with telnet.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](WritingContainers.md#aot-images) for which they do not work.
 
