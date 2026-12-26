@@ -1,0 +1,103 @@
+arch/espressif: Return the errors of RMT transfers.
+
+esp_rmt_write() ignored the results of rmt_transmit() and of
+rmt_tx_wait_all_done(), and always said that everything was sent. So who writes
+to a WS2812 did not know if the transfer failed. The WS2812 driver would also
+have taken a negative result for a large number of bytes.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/risc-v/src/common/espressif/esp_rmt.c b/arch/risc-v/src/common/espressif/esp_rmt.c
+index 22684ad0..59fcc94e 100644
+--- a/arch/risc-v/src/common/espressif/esp_rmt.c
++++ b/arch/risc-v/src/common/espressif/esp_rmt.c
+@@ -220,10 +220,22 @@ static ssize_t esp_rmt_write(struct rmt_dev_s *dev, const char *buffer,
+       .loop_count = 0,
+     };
+ 
++  esp_err_t ret;
++
+   DEBUGASSERT((buflen % 4) == 0);
+ 
+-  rmt_transmit(priv->handle, priv->encoder, buffer, buflen, &tx_config);
+-  rmt_tx_wait_all_done(priv->handle, -1);
++  ret = rmt_transmit(priv->handle, priv->encoder, buffer, buflen,
++                     &tx_config);
++  if (ret == ESP_OK)
++    {
++      ret = rmt_tx_wait_all_done(priv->handle, -1);
++    }
++
++  if (ret != ESP_OK)
++    {
++      rmterr("ERROR: Failed to transmit: %d\n", ret);
++      return -EIO;
++    }
+ 
+   return (ssize_t)buflen;
+ }
+diff --git a/arch/risc-v/src/common/espressif/esp_ws2812.c b/arch/risc-v/src/common/espressif/esp_ws2812.c
+index df1af76d..b098f727 100644
+--- a/arch/risc-v/src/common/espressif/esp_ws2812.c
++++ b/arch/risc-v/src/common/espressif/esp_ws2812.c
+@@ -526,6 +527,13 @@ static ssize_t esp_write(struct file *filep, const char *data, size_t len)
+                                     (const char *)priv->buf,
+                                     priv->buflen);
+ 
++  if (rmt_bytes < 0)
++    {
++      lederr("esp_ws2812 write failed: %d\n", rmt_bytes);
++      nxmutex_unlock(&dev->lock);
++      return rmt_bytes;
++    }
++
+   /* n_leds_written is the number of LEDs that had their values changed:
+    * Each LED color is represented by 8 RMT items. We also added a last
+    * RMT item to the buffer, so we need to subtract 1 from the total number.
+diff --git a/arch/xtensa/src/common/espressif/esp_rmt.c b/arch/xtensa/src/common/espressif/esp_rmt.c
+index 2c2efd0e..8cb19122 100644
+--- a/arch/xtensa/src/common/espressif/esp_rmt.c
++++ b/arch/xtensa/src/common/espressif/esp_rmt.c
+@@ -219,10 +219,22 @@ static ssize_t esp_rmt_write(struct rmt_dev_s *dev, const char *buffer,
+       .loop_count = 0,
+     };
+ 
++  esp_err_t ret;
++
+   DEBUGASSERT((buflen % 4) == 0);
+ 
+-  rmt_transmit(priv->handle, priv->encoder, buffer, buflen, &tx_config);
+-  rmt_tx_wait_all_done(priv->handle, -1);
++  ret = rmt_transmit(priv->handle, priv->encoder, buffer, buflen,
++                     &tx_config);
++  if (ret == ESP_OK)
++    {
++      ret = rmt_tx_wait_all_done(priv->handle, -1);
++    }
++
++  if (ret != ESP_OK)
++    {
++      rmterr("ERROR: Failed to transmit: %d\n", ret);
++      return -EIO;
++    }
+ 
+   return (ssize_t)buflen;
+ }
+diff --git a/arch/xtensa/src/common/espressif/esp_ws2812.c b/arch/xtensa/src/common/espressif/esp_ws2812.c
+index 638ad1b6..d1f3ca43 100644
+--- a/arch/xtensa/src/common/espressif/esp_ws2812.c
++++ b/arch/xtensa/src/common/espressif/esp_ws2812.c
+@@ -530,6 +531,13 @@ static ssize_t esp_write(struct file *filep, const char *data, size_t len)
+                                     (const char *)priv->buf,
+                                     priv->buflen);
+ 
++  if (rmt_bytes < 0)
++    {
++      lederr("esp_ws2812 write failed: %d\n", rmt_bytes);
++      nxmutex_unlock(&dev->lock);
++      return rmt_bytes;
++    }
++
+   /* n_leds_written is the number of LEDs that had their values changed:
+    * Each LED color is represented by 8 RMT items. We also added a last
+    * RMT item to the buffer, so we need to subtract 1 from the total number.

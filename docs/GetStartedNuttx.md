@@ -70,7 +70,13 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 |-------|------------|
 | `nuttx-readlink.patch` ([24192](https://github.com/apache/nuttx/pull/24192)) | **Containers cannot open files in a file system without symbolic links,** such as littlefs or FAT. This is what most boards have |
 | `nuttx-esp-wlan.patch` ([24195](https://github.com/apache/nuttx/pull/24195)) | NuttX crashes when an ESP32 with Wi-Fi receives data |
+| `nuttx-gpio-pintype.patch` | A container that wants a [pin](vfs/drivers/gpio.md#names-on-nuttx) in a way that the board does not allow can crash NuttX |
+| `nuttx-rp23xx-gpio-edges.patch` | On the RP2350, `edge` does not work for the button |
+| `nuttx-bcmf-gpio.patch` | On the Pico Plus 2 W, the [LED](boards/nuttx/pico_plus2_w.md#led-and-button) only works while `wlan0` is up |
 | `nuttx-esp32s3-icache.patch` | NuttX can crash at the start on the ESP32-S3. This depends on the configuration |
+| `nuttx-esp-rmt-result.patch` | The ESP32-S3 shows two errors at each start, although everything works |
+| `nuttx-esp-rmt-errors.patch` | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
+| `nuttx-esp-ws2812-open.patch` | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
 | `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
 | `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
 | `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | Only our tests need this one |

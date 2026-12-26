@@ -1,0 +1,187 @@
+boards/espressif: Correct the errors of the RMT at the start.
+
+board_rmt_txinitialize() and board_rmt_rxinitialize() returned a variable that
+was never set, unless there is a driver for remote controls. So with only the
+WS2812 driver, the board could write an error although everything worked.
+
+The esp32s3-devkit also started the receiver when no driver could use it. This
+failed, because there was no free channel, and it used GPIO2 for nothing.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/boards/risc-v/esp32c3/common/src/esp_board_rmt.c b/boards/risc-v/esp32c3/common/src/esp_board_rmt.c
+index 47ce9f8c..19f2067b 100644
+--- a/boards/risc-v/esp32c3/common/src/esp_board_rmt.c
++++ b/boards/risc-v/esp32c3/common/src/esp_board_rmt.c
+@@ -88,7 +88,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -126,7 +126,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/risc-v/esp32c6/common/src/esp_board_rmt.c b/boards/risc-v/esp32c6/common/src/esp_board_rmt.c
+index 663b30b8..521db038 100644
+--- a/boards/risc-v/esp32c6/common/src/esp_board_rmt.c
++++ b/boards/risc-v/esp32c6/common/src/esp_board_rmt.c
+@@ -88,7 +88,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -126,7 +126,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/risc-v/esp32h2/common/src/esp_board_rmt.c b/boards/risc-v/esp32h2/common/src/esp_board_rmt.c
+index 5ab9f8b9..f46f7601 100644
+--- a/boards/risc-v/esp32h2/common/src/esp_board_rmt.c
++++ b/boards/risc-v/esp32h2/common/src/esp_board_rmt.c
+@@ -88,7 +88,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -126,7 +126,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/risc-v/esp32p4/common/src/esp_board_rmt.c b/boards/risc-v/esp32p4/common/src/esp_board_rmt.c
+index e16e5a6e..29530542 100644
+--- a/boards/risc-v/esp32p4/common/src/esp_board_rmt.c
++++ b/boards/risc-v/esp32p4/common/src/esp_board_rmt.c
+@@ -88,7 +88,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -126,7 +126,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/xtensa/esp32/common/src/esp32_board_rmt.c b/boards/xtensa/esp32/common/src/esp32_board_rmt.c
+index 6ebbe93c..a6e365bf 100644
+--- a/boards/xtensa/esp32/common/src/esp32_board_rmt.c
++++ b/boards/xtensa/esp32/common/src/esp32_board_rmt.c
+@@ -90,7 +90,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -128,7 +128,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/xtensa/esp32s2/common/src/esp32s2_board_rmt.c b/boards/xtensa/esp32s2/common/src/esp32s2_board_rmt.c
+index 874cae58..f7e29c41 100644
+--- a/boards/xtensa/esp32s2/common/src/esp32s2_board_rmt.c
++++ b/boards/xtensa/esp32s2/common/src/esp32s2_board_rmt.c
+@@ -90,7 +90,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -128,7 +128,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/xtensa/esp32s3/common/src/esp32s3_board_rmt.c b/boards/xtensa/esp32s3/common/src/esp32s3_board_rmt.c
+index 67284dee..143a03b6 100644
+--- a/boards/xtensa/esp32s3/common/src/esp32s3_board_rmt.c
++++ b/boards/xtensa/esp32s3/common/src/esp32s3_board_rmt.c
+@@ -90,7 +90,7 @@
+ 
+ int board_rmt_rxinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ 
+   rmt = esp_rmt_rx_init(pin);
+@@ -128,7 +128,7 @@ int board_rmt_rxinitialize(int pin)
+ 
+ int board_rmt_txinitialize(int pin)
+ {
+-  int ret;
++  int ret = OK;
+   struct rmt_dev_s *rmt;
+ #ifdef CONFIG_WS2812_NON_SPI_DRIVER
+   struct ws2812_dev_s *led;
+diff --git a/boards/xtensa/esp32s3/esp32s3-devkit/src/esp32s3_bringup.c b/boards/xtensa/esp32s3/esp32s3-devkit/src/esp32s3_bringup.c
+index ecc09e56..c3948ecb 100644
+--- a/boards/xtensa/esp32s3/esp32s3-devkit/src/esp32s3_bringup.c
++++ b/boards/xtensa/esp32s3/esp32s3-devkit/src/esp32s3_bringup.c
+@@ -384,12 +384,16 @@ int esp32s3_bringup(void)
+       syslog(LOG_ERR, "ERROR: board_rmt_txinitialize() failed: %d\n", ret);
+     }
+ 
++#ifdef CONFIG_DRIVERS_RC
++  /* Nothing else can use the receiver */
++
+   ret = board_rmt_rxinitialize(RMT_INPUT_PIN);
+   if (ret < 0)
+     {
+-      syslog(LOG_ERR, "ERROR: board_rmt_txinitialize() failed: %d\n", ret);
++      syslog(LOG_ERR, "ERROR: board_rmt_rxinitialize() failed: %d\n", ret);
+     }
+ #endif
++#endif
+ 
+ #ifdef CONFIG_ESPRESSIF_TEMP
+   struct esp_temp_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG(10, 50);
