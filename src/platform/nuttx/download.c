@@ -7,7 +7,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,20 +28,16 @@
 
 #include <ocre/platform/download.h>
 
+#include "../common/download.h"
+
 /* The complete request has to fit, with the longest URL that the web client accepts */
-#define BUFFER_SIZE    (CONFIG_WEBCLIENT_MAXFILENAME + CONFIG_WEBCLIENT_MAXHOSTNAME + 1024)
-
-/* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
- * The name of an image cannot begin with a dot.
- */
-#define TEMPORARY_NAME ".download"
-
-static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+#define BUFFER_SIZE (CONFIG_WEBCLIENT_MAXFILENAME + CONFIG_WEBCLIENT_MAXHOSTNAME + 1024)
 
 struct download {
 	char buffer[BUFFER_SIZE];
 	int fd;
 	int messages;
+	struct speed speed;
 	int redirections;
 	bool https;	 /* The current server */
 	bool has_length; /* Its answer tells it, so the web client finds out if something is missing */
@@ -57,11 +52,23 @@ struct download {
 #endif
 };
 
+static int refuse_slow(struct download *download)
+{
+	dprintf(download->messages, "The server is too slow\n");
+	download->explained = true;
+
+	return -ETIMEDOUT;
+}
+
 static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 {
-	const struct download *download = arg;
+	struct download *download = arg;
 
 	(void)size;
+
+	if (too_slow(&download->speed, end - offset)) {
+		return refuse_slow(download);
+	}
 
 	while (offset < end) {
 		ssize_t written = write(download->fd, *buffer + offset, end - offset);
@@ -89,6 +96,10 @@ static int check_header(const char *line, bool truncated, void *arg)
 	const char encoding[] = "Transfer-Encoding: ";
 
 	(void)truncated;
+
+	if (too_slow(&download->speed, strlen(line))) {
+		return refuse_slow(download);
+	}
 
 	/* The web client compares them in the same way. It refuses all the encodings that have no length. */
 
@@ -148,19 +159,10 @@ static void explain_tls_failure(struct download *download, const mbedtls_ssl_con
 				int error)
 {
 	const uint32_t problems = error == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ? mbedtls_ssl_get_verify_result(ssl) : 0;
-	const int messages = download->messages;
 
-	if (problems & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
-		dprintf(messages, "The certificate of '%.64s' is not trusted\n", hostname);
-	} else if (problems & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
-		dprintf(messages, "The certificate of the server is not for '%.64s'\n", hostname);
-	} else if (problems & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
-		dprintf(messages, "The certificate of '%.64s' has expired, or is not valid yet\n", hostname);
-	} else if (problems) {
-		dprintf(messages, "The certificate of '%.64s' is not accepted: 0x%x\n", hostname,
-			(unsigned int)problems);
-	} else {
-		dprintf(messages, "The TLS handshake with '%.64s' failed: -0x%x\n", hostname, (unsigned int)-error);
+	if (!explain_certificate(problems, hostname, download->messages)) {
+		dprintf(download->messages, "The TLS handshake with '%.64s' failed: -0x%x\n", hostname,
+			(unsigned int)-error);
 	}
 
 	download->explained = true;
@@ -344,7 +346,6 @@ static void free_tls(struct download *download)
 static int download_to_fd(const char *url, int fd, int messages)
 {
 	struct webclient_context context;
-	char reason[40] = "";
 
 	struct download *download = calloc(1, sizeof(*download));
 	if (!download) {
@@ -356,6 +357,10 @@ static int download_to_fd(const char *url, int fd, int messages)
 	download->messages = messages;
 
 	webclient_set_defaults(&context);
+
+	/* To connect, and for each time that it waits for the server. The complete download has no limit. */
+
+	context.timeout_sec = OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS;
 	context.protocol_version = WEBCLIENT_PROTOCOL_VERSION_HTTP_1_1;
 	context.method = "GET";
 	context.url = url;
@@ -365,8 +370,6 @@ static int download_to_fd(const char *url, int fd, int messages)
 	context.sink_callback_arg = download;
 	context.header_callback = check_header;
 	context.header_callback_arg = download;
-	context.http_reason = reason;
-	context.http_reason_len = sizeof(reason);
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	init_tls(download);
@@ -397,8 +400,8 @@ static int download_to_fd(const char *url, int fd, int messages)
 	}
 
 	if (context.http_status != 200) {
-		dprintf(messages, "Failed to download '%s': the server answered %u %s\n", url, context.http_status,
-			reason);
+		dprintf(messages, "Failed to download '%s': the server answered with the status %u\n", url,
+			context.http_status);
 		return -1;
 	}
 
@@ -436,37 +439,5 @@ static int download_file(const char *url, const char *path, int messages)
 
 int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
-	int rc = -1;
-
-	if (pthread_mutex_trylock(&mutex)) {
-		dprintf(messages, "Another download is still running\n");
-		return -1;
-	}
-
-	const char *name = strrchr(filepath, '/');
-	const int directory_len = name ? name + 1 - filepath : 0;
-
-	char *temporary = malloc(directory_len + sizeof(TEMPORARY_NAME));
-	if (!temporary) {
-		dprintf(messages, "Failed to allocate memory for the path of the file\n");
-		goto finish;
-	}
-
-	sprintf(temporary, "%.*s" TEMPORARY_NAME, directory_len, filepath);
-
-	/* The final name only exists after the download is complete */
-
-	rc = download_file(url, temporary, messages);
-	if (!rc && rename(temporary, filepath)) {
-		dprintf(messages, "Failed to create file '%s': %s\n", filepath, strerror(errno));
-		unlink(temporary);
-		rc = -1;
-	}
-
-	free(temporary);
-
-finish:
-	pthread_mutex_unlock(&mutex);
-
-	return rc;
+	return download_one(url, filepath, messages, download_file);
 }

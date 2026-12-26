@@ -9,6 +9,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -19,6 +20,7 @@
 #include <unity.h>
 
 #include <ocre/platform/download.h>
+#include <zephyr/net/http/client.h>
 
 #include "capture.h"
 #include "fail_alloc.h"
@@ -51,6 +53,9 @@ void setUp(void)
 	port = ntohs(address.sin_port);
 
 	fake_answer = (struct fake_answer){.status = 200};
+	fake_waits = 0;
+	fake_silent_after = 0;
+	fake_delay = 0;
 }
 
 void tearDown(void)
@@ -148,7 +153,7 @@ static void test_not_found(void)
 	/* The answer usually has a page that explains the error. It fits in one part, or it does not. */
 
 	fake_answer.parts = (const char *const[]){"", NULL};
-	assert_failed(download(), "404");
+	assert_failed(download(), "/dir/file.wasm': the server answered with the status 404\n");
 	fake_answer.parts = (const char *const[]){"Not found", NULL};
 	assert_failed(download(), "404");
 	fake_answer.parts = (const char *const[]){"Not", " found", NULL};
@@ -213,8 +218,183 @@ static void test_no_space(void)
 static void test_no_server(void)
 {
 	close(listener);
-	assert_failed(download(), "connect()");
+	assert_failed(download(), "Failed to connect to '127.0.0.1'");
 	listener = -1;
+}
+
+/* A slow download has all the time that it needs. Only a server that sends nothing ends it. */
+static void test_no_limit_for_the_whole_download(void)
+{
+	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
+
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_INT(SYS_FOREVER_MS, fake_timeout);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* So the download waits by itself, before the HTTP client does it: for the answer, and for each part */
+
+	TEST_ASSERT_EQUAL_INT(3, fake_waits);
+
+	for (int i = 1; i <= 3; i++) {
+		fake_waits = 0;
+		fake_silent_after = i;
+		assert_failed(download(), "The server sent nothing for 60 seconds");
+		TEST_ASSERT_EQUAL_INT(i, fake_waits);
+	}
+}
+
+/* But a server that only sends a byte from time to time must not keep the thread forever */
+static void test_too_slow(void)
+{
+	char part[101];
+
+	/* The fake server sends 20 more bytes with each part */
+
+	fake_answer.parts = (const char *const[]){"a", "b", "c", "d", NULL};
+	fake_delay = 30;
+	assert_failed(download(), "The server is too slow");
+	TEST_ASSERT_EQUAL_INT(2, fake_waits);
+
+	/* This one is also slow, but it sends more than one byte per second */
+
+	memset(part, 'a', sizeof(part) - 1);
+	part[sizeof(part) - 1] = '\0';
+	fake_answer.parts = (const char *const[]){part, part, part, part, NULL};
+	fake_waits = 0;
+	fake_delay = 59;
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_INT(4, fake_waits);
+}
+
+/* The HTTP client gives each chunk alone, also if several are in its buffer. If the download waits although the next
+ * one is already there, and the server keeps the connection open, it waits for something that never comes.
+ */
+static void test_chunks(void)
+{
+	static const char body[] = "3\r\nabc\r\n02;x=1\r\nde\r\n1\r\nf\r\nA\r\n0123456789\r\n0\r\n\r\n";
+	char first[sizeof(body)], second[sizeof(body)];
+
+	/* Everything at once: it only waits for the answer. After that, this server sends nothing. */
+
+	fake_answer.chunked = true;
+	fake_answer.parts = (const char *const[]){body, NULL};
+	fake_silent_after = 2;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(1, fake_waits);
+	assert_content("abcdef0123456789");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* In two parts, which can be cut anywhere: it waits once more, and also finds out if the second one never
+	 * comes. Without this, the HTTP client would wait for it, without a limit.
+	 */
+
+	fake_answer.parts = (const char *const[]){first, second, NULL};
+
+	for (size_t len = 1; len < strlen(body); len++) {
+		snprintf(first, len + 1, "%s", body);
+		snprintf(second, sizeof(second), "%s", body + len);
+
+		fake_waits = 0;
+		fake_silent_after = 3;
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), first);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(2, fake_waits, first);
+		assert_content("abcdef0123456789");
+		TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+		fake_waits = 0;
+		fake_silent_after = 2;
+		assert_failed(download(), "The server sent nothing for 60 seconds");
+	}
+}
+
+/* A server with several sites needs the port to know which one it is */
+static void test_host_header(void)
+{
+	char expected[32];
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	snprintf(expected, sizeof(expected), "127.0.0.1:%d", port);
+
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_STRING(expected, fake_host);
+}
+
+static void test_url_parts(void)
+{
+	static const struct {
+		const char *end;
+		const char *request;
+	} cases[] = {
+		{"", "127.0.0.1 /"},
+		{"?a=1", "127.0.0.1 /?a=1"},
+		{"/a?b=1#part", "127.0.0.1 /a?b=1"},
+		{"#part", "127.0.0.1 /"},
+	};
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+
+	/* What is after # is only for the browser, and without a path it is the first page, as on Linux */
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char url[64];
+
+		snprintf(url, sizeof(url), "http://127.0.0.1:%d%s", port, cases[i].end);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url(url), captured_stderr);
+		TEST_ASSERT_EQUAL_STRING(cases[i].request, fake_request);
+		TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+	}
+}
+
+/* A name can have several addresses, of both families. The first one that answers is used, and the others tell why not.
+ */
+static void test_addresses(void)
+{
+	struct sockaddr_in6 address = {.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
+	socklen_t len = sizeof(address);
+	char url[64];
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+
+	/* The server of this test only has 127.0.0.1 */
+
+	snprintf(url, sizeof(url), "http://localhost:%d/a", port);
+	TEST_ASSERT_EQUAL_INT(0, download_url(url));
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* And this one only ::1 */
+
+	const struct addrinfo hints = {.ai_family = AF_INET6, .ai_socktype = SOCK_STREAM};
+	struct addrinfo *found = NULL;
+
+	int other = socket(AF_INET6, SOCK_STREAM, 0);
+	if (other < 0 || bind(other, (struct sockaddr *)&address, len) ||
+	    getaddrinfo("localhost", NULL, &hints, &found)) {
+		if (other >= 0) {
+			close(other);
+		}
+
+		TEST_IGNORE_MESSAGE("This computer has no IPv6, or localhost has no such address");
+	}
+
+	freeaddrinfo(found);
+
+	TEST_ASSERT_EQUAL_INT(0, listen(other, SOMAXCONN));
+	TEST_ASSERT_EQUAL_INT(0, getsockname(other, (struct sockaddr *)&address, &len));
+
+	snprintf(url, sizeof(url), "http://localhost:%d/a", ntohs(address.sin6_port));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url(url), captured_stderr);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Failed to connect to 'localhost'"), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* The address itself needs brackets in the URL, and also in the Host header */
+
+	snprintf(url, sizeof(url), "http://[::1]:%d/a", ntohs(address.sin6_port));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url(url), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+	TEST_ASSERT_EQUAL_STRING_LEN(url + strlen("http://"), fake_host, strlen(fake_host));
+	TEST_ASSERT_EQUAL_STRING("[::1] /a", fake_request);
+	close(other);
 }
 
 static void test_invalid_urls(void)
@@ -224,7 +404,6 @@ static void test_invalid_urls(void)
 		const char *message;
 	} cases[] = {
 		{"127.0.0.1/a", "Missing URL schema"},
-		{"http://127.0.0.1", "Missing URL path"},
 		{"ftp://127.0.0.1/a", "Unsupported"},
 		{"http:///a", "Missing URL host"},
 		{"http://127.0.0.1:123456/a", "Invalid port"},
@@ -437,7 +616,6 @@ static void test_redirection_refused(void)
 	} cases[] = {
 		{"ftp://127.0.0.1/a", "Unsupported URL schema: 'ftp'"},
 		{"file:///etc/passwd", "Unsupported URL schema: 'file'"},
-		{"http://127.0.0.1", "Missing URL path"},
 		{"/with a space", "Invalid URL"},
 #ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
 		{"https://127.0.0.1/a", "https is not enabled in this firmware"},
@@ -598,7 +776,7 @@ static void test_https_connection_lost(void)
 		TEST_ASSERT_EQUAL_INT(i, fake_tls.waits);
 	}
 
-	fake_tls = (struct fake_tls){.receive_error = EAGAIN};
+	fake_tls = (struct fake_tls){.receive_error = ECONNRESET};
 	assert_failed(download_https(), "Failed to receive");
 }
 
@@ -620,7 +798,17 @@ static void test_https_unknown_length(void)
 
 	fake_answer.no_length = false;
 	fake_answer.chunked = true;
+	fake_answer.parts = (const char *const[]){"3\r\nabc\r\n", "3\r\ndef\r\n0\r\n\r\n", NULL};
 	TEST_ASSERT_EQUAL_INT(0, download_https());
+	assert_content("abcdef");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* As without TLS, it does not wait for a chunk that is already there */
+
+	fake_tls = (struct fake_tls){0};
+	fake_answer.parts = (const char *const[]){"3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n", NULL};
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.waits);
 	assert_content("abcdef");
 }
 
@@ -672,28 +860,21 @@ static void test_https_redirection(void)
 	TEST_ASSERT_EQUAL_INT(2, fake_requests);
 }
 
-static void test_https_too_slow(void)
+/* As without TLS: no limit for the whole download, and one for each time that it waits for the server */
+static void test_https_no_limit_for_the_whole_download(void)
 {
-	/* The limit is for all the requests together */
-
-	struct fake_answer again;
-
-	redirect_to("/again");
-	again = fake_answer;
-	again.next = &again;
-	fake_answer = again;
-	fake_tls = (struct fake_tls){.delay = 15};
-	assert_failed(download_https(), "takes too long");
-	fake_answer = (struct fake_answer){.status = 200};
-
 	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
 
-	fake_tls = (struct fake_tls){.delay = 15};
+	fake_tls = (struct fake_tls){0};
 	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_INT(SYS_FOREVER_MS, fake_timeout);
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 
-	fake_tls = (struct fake_tls){.delay = 25};
-	assert_failed(download_https(), "takes too long");
+	/* recv() has the limit, and fails when it is over */
+
+	fake_tls = (struct fake_tls){.receive_error = EAGAIN};
+	assert_failed(download_https(), "The server sent nothing for 60 seconds");
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.waits);
 }
 
 static void test_https_connection_fails(void)
@@ -717,6 +898,12 @@ int main(void)
 	RUN_TEST(test_connection_lost);
 	RUN_TEST(test_no_space);
 	RUN_TEST(test_no_server);
+	RUN_TEST(test_no_limit_for_the_whole_download);
+	RUN_TEST(test_too_slow);
+	RUN_TEST(test_chunks);
+	RUN_TEST(test_host_header);
+	RUN_TEST(test_url_parts);
+	RUN_TEST(test_addresses);
 	RUN_TEST(test_invalid_urls);
 	RUN_TEST(test_no_directory);
 	RUN_TEST(test_schema_in_capital_letters);
@@ -734,7 +921,7 @@ int main(void)
 	RUN_TEST(test_https_connection_lost);
 	RUN_TEST(test_https_unknown_length);
 	RUN_TEST(test_https_redirection);
-	RUN_TEST(test_https_too_slow);
+	RUN_TEST(test_https_no_limit_for_the_whole_download);
 	RUN_TEST(test_https_connection_fails);
 #endif
 	return UNITY_END();

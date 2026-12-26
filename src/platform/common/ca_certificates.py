@@ -24,14 +24,22 @@ PEM = re.compile(
 
 def read_certificates(path):
     data = pathlib.Path(path).read_bytes()
-    if b"-----BEGIN " in data:
-        # PEM_cert_to_DER_cert() fails if something is wrong
-        found = [ssl.PEM_cert_to_DER_cert(text)
-                 for text in PEM.findall(data.decode("latin-1").replace("\r", ""))]
-    else:
-        # A sequence, with a length of two bytes
-        found = [data] if data[:2] == b"\x30\x82" and len(
-            data) == int.from_bytes(data[2:4], "big") + 4 else []
+    try:
+        if b"-----BEGIN " in data:
+            found = [ssl.PEM_cert_to_DER_cert(text)
+                     for text in PEM.findall(data.decode("latin-1").replace("\r", ""))]
+        else:
+            # A sequence, with a length of two bytes
+            found = [data] if data[:2] == b"\x30\x82" and len(
+                data) == int.from_bytes(data[2:4], "big") + 4 else []
+
+        # The conversion accepts a certificate with a part missing. The device
+        # would only find it at the first download, so parse each one now.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        for certificate in found:
+            context.load_verify_locations(cadata=certificate)
+    except (ssl.SSLError, ValueError) as error:
+        sys.exit(f"{path}: a certificate is damaged: {error}")
     if not found:
         sys.exit(f"{path}: this is not a certificate in the PEM or DER format")
     return found

@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# All the implementations of ocre_platform_load_file() have to behave in the same way. The Zephyr platform uses file_alloc_read.c.
+# All the implementations of ocre_platform_load_file() have to behave in the same way. The Zephyr and NuttX platforms use
+# file_alloc_read.c, and file_alloc_fread.c is an alternative that no platform uses.
 foreach(implementation file_mmap file_alloc_read file_alloc_fread)
     ocre_add_unit_test(${implementation}
         SOURCES
@@ -13,6 +14,8 @@ foreach(implementation file_mmap file_alloc_read file_alloc_fread)
             ../../../src/platform/posix/lstat.c
             ../../../src/platform/posix/random.c
             ../../../src/platform/posix/log.c
+        WRAP
+            read
     )
 
     target_include_directories(test_${implementation} PRIVATE
@@ -26,6 +29,8 @@ ocre_add_unit_test(download
         download.c
     LIBRARIES
         OcrePlatformDownload
+    WRAP
+        fsync
 )
 
 ocre_add_unit_test(download_zephyr
@@ -33,6 +38,9 @@ ocre_add_unit_test(download_zephyr
         download_zephyr.c
         zephyr/fake_http.c
         ../../../src/platform/zephyr/download.c
+    WRAP
+        clock_gettime
+        poll
 )
 
 # The same, and also https
@@ -52,7 +60,14 @@ target_compile_definitions(test_download_zephyr_https PRIVATE
     CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG=3151
 )
 
-foreach(test download_zephyr download_zephyr_https)
+# The lock of the working directory on Zephyr, which is a list in memory
+ocre_add_unit_test(lock_zephyr
+    SOURCES
+        lock_zephyr.c
+        ../../../src/platform/zephyr/lock.c
+)
+
+foreach(test download_zephyr download_zephyr_https lock_zephyr)
     target_include_directories(test_${test} PRIVATE
         zephyr
         ../../../src/platform/include

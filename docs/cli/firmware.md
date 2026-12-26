@@ -56,6 +56,9 @@ Only on NuttX:
 | A server with https that does not tell the length of the image | Refused | Refused, except if the server ends the encryption before it closes the connection |
 | Length of the URL of a redirection | 2048 characters | 2500 characters in our firmware. For your own, [choose it](../Platform.md#nuttx) |
 | Proxy | Not supported | Not supported |
+| Time to connect to the server | `CONFIG_NET_SOCKETS_CONNECT_TIMEOUT` of Zephyr, 3 seconds by default, and `CONFIG_NET_SOCKETS_TLS_CONNECT_TIMEOUT` for https | 60 seconds with http, as on Linux. With https, the network of NuttX decides |
+| Two downloads at the same time | The second one fails | The same |
+| Progress, and Ctrl-C | No progress. A download cannot be interrupted | No progress. Ctrl-C gives the shell back, and the download goes on |
 
 There is one more difference for a URL with http that redirects to https: if this server then redirects back to http, Linux follows it, and the firmware refuses it.
 

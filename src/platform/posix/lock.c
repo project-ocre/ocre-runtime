@@ -29,6 +29,8 @@ int ocre_platform_lock_directory(const char *path, bool shared)
 
 	sprintf(lock_path, "%s" LOCK_FILE, path);
 
+	/* Also for writing, which Linux does not need: flock() of NuttX refuses an exclusive lock without it (EBADF) */
+
 	fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	saved_errno = errno;
 	free(lock_path);

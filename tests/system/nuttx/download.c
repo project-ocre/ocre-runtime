@@ -141,11 +141,20 @@ void test_download_invalid_urls(void)
 	}
 }
 
-/* An image that is already there is still there after a download that fails */
+/* An image that is already there is the same after a download that fails */
 void test_download_error_keeps_file(void)
 {
+	char content[8] = "";
+
 	create_file(FILE_PATH);
 	TEST_ASSERT_NOT_EQUAL_INT(0, download("/incomplete"));
+
+	int fd = open(FILE_PATH, O_RDONLY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(3, read(fd, content, sizeof(content) - 1));
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+	TEST_ASSERT_EQUAL_STRING("old", content);
+
 	TEST_ASSERT_EQUAL_INT(0, unlink(FILE_PATH));
 }
 

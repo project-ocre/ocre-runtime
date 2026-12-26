@@ -147,6 +147,24 @@ class ImageServer:
                             len(data[i:i + 100]), data[i:i + 100]))
                     self.wfile.write(b"0\r\n\r\n")
                     return
+                if name == "kept-open.wasm":
+                    # The last chunks arrive together. Then the server waits for another request, as most do, if the
+                    # client does not ask it to close the connection. So nothing more comes, not even its end.
+                    self.protocol_version = "HTTP/1.1"
+                    self.send_response(200)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    data = images["cli.wasm"]
+                    self.wfile.write(b"%x\r\n%s\r\n" % (
+                        len(data) - 20, data[:-20]))
+                    self.wfile.flush()
+                    time.sleep(1)
+                    self.wfile.write(b"a\r\n%s\r\na\r\n%s\r\n0\r\n\r\n" % (
+                        data[-20:-10], data[-10:]))
+                    self.wfile.flush()
+                    if self.headers.get("Connection", "").lower() != "close":
+                        stop.wait(120)
+                    return
                 if name == "incomplete.wasm":
                     self.send_response(200)
                     self.send_header("Content-Length",
@@ -576,6 +594,9 @@ class Images(TestCase):
         self.ok(f"ocre pull {server.url('chunked.wasm')}")
         self.assertImage("chunked.wasm", images["cli.wasm"])
         self.ok("ocre image rm chunked.wasm")
+        self.ok(f"ocre pull {server.url('kept-open.wasm')}", timeout=60)
+        self.assertImage("kept-open.wasm", images["cli.wasm"])
+        self.ok("ocre image rm kept-open.wasm")
 
     @needs("has_network")
     def test_pull_slowly(self):
@@ -775,6 +796,7 @@ class Https(TestCase):
                 https = self.serve(self.trusted(key), key)
                 self.assertPulled(https.url("cli.wasm"))
                 self.assertPulled(https.url("chunked.wasm"))
+                self.assertPulled(https.url("kept-open.wasm"))
                 self.fails(
                     f"ocre pull {https.url('missing.wasm')}", "404")
 

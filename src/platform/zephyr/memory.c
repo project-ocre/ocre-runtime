@@ -7,6 +7,8 @@
 
 #include <stdlib.h>
 
+#include <ocre/platform/memory.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/multi_heap/shared_multi_heap.h>
 
@@ -23,8 +25,7 @@ void ocre_platform_free(void *ptr)
 
 void *ocre_platform_realloc(void *ptr, size_t size)
 {
-	// TODO
-	return NULL;
+	return shared_multi_heap_realloc(SMH_REG_ATTR_EXTERNAL, ptr, size);
 }
 
 #else

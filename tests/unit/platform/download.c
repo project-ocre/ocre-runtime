@@ -7,12 +7,18 @@
 
 /* ocre_platform_download_file() for Linux */
 
+#include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -33,10 +39,30 @@ static int port;
 static int https_port;
 static pid_t https_server;
 
+/* How many times a file was written to the disk while the image did not exist yet */
+static atomic_int synced;
+
+int __real_fsync(int fd);
+
+int __wrap_fsync(int fd)
+{
+	synced += !tmp_exists("images/a");
+
+	return __real_fsync(fd);
+}
+
+/* The thread sanitizer does not support a new process in a program with threads */
+#if __has_feature(thread_sanitizer)
+#define NEEDS_PROCESSES() TEST_IGNORE_MESSAGE("The thread sanitizer does not support new processes here")
+#else
+#define NEEDS_PROCESSES()
+#endif
+
 void setUp(void)
 {
 	tmp_dir_create();
 	tmp_mkdir("images");
+	synced = 0;
 
 	for (size_t i = 0; i < sizeof(data); i++) {
 		data[i] = (char)(i * 31 + i / 251);
@@ -117,6 +143,10 @@ static void test_download(void)
 
 	TEST_ASSERT_EQUAL_INT(0, download("/file"));
 	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+	/* After a power failure, a file with the name of the image must have its content */
+
+	TEST_ASSERT_EQUAL_INT(1, synced);
 	assert_downloaded();
 	assert_open_fds(fds);
 }
@@ -204,6 +234,15 @@ static void test_download_errors(void)
 	}
 
 	assert_open_fds(fds);
+
+	/* The same text on all the systems, for an error and for a redirection to nowhere */
+
+	TEST_ASSERT_NOT_EQUAL(0, download("/missing"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "': the server answered with the status 404\n"),
+				     captured_stderr);
+	TEST_ASSERT_NOT_EQUAL(0, download("/redirect-nowhere"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "': the server answered with the status 30"),
+				     captured_stderr);
 }
 
 static void test_download_invalid_urls(void)
@@ -238,39 +277,195 @@ static void test_download_without_memory(void)
 	assert_nothing_left();
 }
 
-/* Ctrl-C goes to the whole process group */
-static void test_download_interrupted(void)
+static char temporary[512];
+static atomic_int delivered;
+
+/* The handler of the process that downloads. It is called when the download has cleaned up. */
+static void remember_signal(int signal)
+{
+	const int error = errno;
+
+	delivered = access(temporary, F_OK) ? signal : -1;
+	errno = error;
+}
+
+/* Download in another process, and interrupt it. Ctrl-C goes to the whole process group. Returns how it ended. */
+static int interrupt_download(bool has_handler)
 {
 	char url[256];
 	char path[512];
 	int status;
+	struct stat st = {0};
 
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d/stall", port);
 	snprintf(path, sizeof(path), "%s", tmp_path("images/a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
 
 	pid_t pid = fork();
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
 
 	if (!pid) {
 		setpgid(0, 0);
+
+		if (has_handler) {
+			signal(SIGINT, remember_signal);
+		}
+
+		int failed = ocre_platform_download_file(url, path, STDERR_FILENO);
+
 		/* With _exit(), this process would not be in the coverage report */
 
-		exit(ocre_platform_download_file(url, path, STDERR_FILENO) ? 42 : 0);
+		exit(failed && delivered == SIGINT ? 42 : 1);
 	}
 
-	for (int i = 0; i < 3000 && !strstr(http_server_last_request(), "/stall"); i++) {
+	/* The first half of the data arrives, and then nothing more */
+
+	for (int i = 0; i < 3000 && (stat(temporary, &st) || !st.st_size); i++) {
 		usleep(10000);
 	}
 
-	TEST_ASSERT_NOT_NULL(strstr(http_server_last_request(), "/stall"));
+	TEST_ASSERT_GREATER_THAN(0, st.st_size);
 	TEST_ASSERT_EQUAL_INT(0, kill(-pid, SIGINT));
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	assert_nothing_left();
+
+	return status;
+}
+
+static void test_download_interrupted(void)
+{
+	NEEDS_PROCESSES();
+
+	/* The signal is for the whole process: its handler is called too, after the download has failed */
+
+	int status = interrupt_download(true);
 	TEST_ASSERT_TRUE(WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(42, WEXITSTATUS(status));
+
+	/* And without a handler, it ends the process, but only when nothing is left */
+
+	status = interrupt_download(false);
+	TEST_ASSERT_TRUE(WIFSIGNALED(status));
+	TEST_ASSERT_EQUAL_INT(SIGINT, WTERMSIG(status));
+}
+
+struct job {
+	pthread_t thread;
+	char url[64];
+	char path[512];
+	int result;
+};
+
+static void *run_job(void *arg)
+{
+	struct job *job = arg;
+
+	int messages = open("/dev/null", O_WRONLY | O_CLOEXEC);
+	job->result = ocre_platform_download_file(job->url, job->path, messages);
+	close(messages);
+
+	return NULL;
+}
+
+/* The first download ends while the second one is running. The second one can still be interrupted, and only after it
+ * does the process get its handler back.
+ */
+static void test_download_interrupted_in_threads(void)
+{
+	struct job first = {0}, second = {0};
+	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	socklen_t len = sizeof(address);
+	struct sigaction action;
+	struct stat st = {0};
+
+	int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, listener);
+	TEST_ASSERT_EQUAL_INT(0, bind(listener, (struct sockaddr *)&address, len));
+	TEST_ASSERT_EQUAL_INT(0, listen(listener, 1));
+	TEST_ASSERT_EQUAL_INT(0, getsockname(listener, (struct sockaddr *)&address, &len));
+
+	snprintf(first.url, sizeof(first.url), "http://127.0.0.1:%d/", ntohs(address.sin_port));
+	snprintf(first.path, sizeof(first.path), "%s", tmp_path("images/b"));
+	snprintf(second.url, sizeof(second.url), "http://127.0.0.1:%d/stall", port);
+	snprintf(second.path, sizeof(second.path), "%s", tmp_path("images/a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
+
+	delivered = 0;
+	signal(SIGINT, remember_signal);
+
+	/* The first one is running when it has connected, and the second one when it has some data */
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&first.thread, NULL, run_job, &first));
+	int connection = accept(listener, NULL, NULL);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, connection);
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&second.thread, NULL, run_job, &second));
+
+	for (int i = 0; i < 3000 && (stat(temporary, &st) || !st.st_size); i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_GREATER_THAN(0, st.st_size);
+
+	close(connection);
+	close(listener);
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(first.thread, NULL));
+
+	TEST_ASSERT_EQUAL_INT(0, kill(getpid(), SIGINT));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(second.thread, NULL));
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, first.result);
+	TEST_ASSERT_NOT_EQUAL_INT(0, second.result);
+	TEST_ASSERT_EQUAL_INT(SIGINT, delivered);
+	assert_nothing_left();
+
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGINT, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == remember_signal);
+	signal(SIGINT, SIG_DFL);
+}
+
+/* The signal is for the process, so its handler is called also if the thread that downloads has it blocked */
+static void test_download_interrupted_in_thread_without_signals(void)
+{
+	struct job job = {0};
+	struct stat st = {0};
+	sigset_t blocked, old;
+
+	snprintf(job.url, sizeof(job.url), "http://127.0.0.1:%d/stall", port);
+	snprintf(job.path, sizeof(job.path), "%s", tmp_path("images/a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
+
+	delivered = 0;
+	signal(SIGTERM, remember_signal);
+
+	/* The new thread starts with the ones of this thread */
+
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, pthread_sigmask(SIG_BLOCK, &blocked, &old));
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&job.thread, NULL, run_job, &job));
+	TEST_ASSERT_EQUAL_INT(0, pthread_sigmask(SIG_SETMASK, &old, NULL));
+
+	for (int i = 0; i < 3000 && (stat(temporary, &st) || !st.st_size); i++) {
+		usleep(10000);
+	}
+
+	TEST_ASSERT_GREATER_THAN(0, st.st_size);
+	TEST_ASSERT_EQUAL_INT(0, kill(getpid(), SIGTERM));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(job.thread, NULL));
+
+	/* Any other thread can get it, so this could be a moment later */
+
+	for (int i = 0; i < 500 && !delivered; i++) {
+		usleep(10000);
+	}
+
+	signal(SIGTERM, SIG_DFL);
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, job.result);
+	TEST_ASSERT_EQUAL_INT(SIGTERM, delivered);
 	assert_nothing_left();
 }
 
-#if !__has_feature(thread_sanitizer)
 static void run(const char *command)
 {
 	char text[1024];
@@ -338,6 +533,8 @@ static void test_download_https(void)
 {
 	static char response[sizeof(data) + 256];
 
+	NEEDS_PROCESSES();
+
 	int len = sprintf(response, "HTTP/1.0 200 OK\r\nContent-Length: %zu\r\n\r\n", sizeof(data));
 	memcpy(response + len, data, sizeof(data));
 	tmp_write("file", response, len + sizeof(data));
@@ -374,6 +571,8 @@ static void test_download_https_redirect(void)
 	const char without_length[] = "HTTP/1.0 200 OK\r\n\r\nabc";
 	const char chunked[] = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
 
+	NEEDS_PROCESSES();
+
 	https_server_start();
 	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
 
@@ -403,7 +602,6 @@ static void test_download_https_redirect(void)
 	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
 	assert_nothing_left();
 }
-#endif
 
 int main(void)
 {
@@ -418,12 +616,10 @@ int main(void)
 	RUN_TEST(test_download_invalid_urls);
 	RUN_TEST(test_download_without_directory);
 	RUN_TEST(test_download_without_memory);
-#if !__has_feature(thread_sanitizer)
-	/* The thread sanitizer does not support a new process in a program with threads */
-
 	RUN_TEST(test_download_interrupted);
+	RUN_TEST(test_download_interrupted_in_threads);
+	RUN_TEST(test_download_interrupted_in_thread_without_signals);
 	RUN_TEST(test_download_https);
 	RUN_TEST(test_download_https_redirect);
-#endif
 	return UNITY_END();
 }

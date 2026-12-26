@@ -17,8 +17,9 @@
  * The processes that keep the state of the containers in the working directory itself can use it at the same time, with
  * a shared lock.
  *
- * The lock is released by ocre_platform_unlock_directory(), or when the process exits. On systems with a single
- * process, such as Zephyr, this does nothing.
+ * The lock is released by ocre_platform_unlock_directory(), or when the process exits. Zephyr has a single program
+ * and no locks for files, so there it is a list in memory: a directory is still refused when it is locked under
+ * another name, such as "/lfs/ocre/.".
  *
  * @param path Path of the directory
  * @param shared Allow other processes to lock the directory too, if their locks are also shared
