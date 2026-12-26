@@ -16,4 +16,4 @@ config OCRE_TEST_COMMANDS
 	default n
 	---help---
 		Small versions of yes, seq, head and tail, which the shell of NuttX does
-		not have.
+		not have, and silent, which connects to ocred and sends nothing.

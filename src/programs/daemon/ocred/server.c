@@ -421,11 +421,13 @@ int ocred_server_add_client(struct server *server, int socket)
 		return -1;
 	}
 
+	/* As the ones that are accepted: a client that does not read must not block the others */
+
+	fcntl(socket, F_SETFL, fcntl(socket, F_GETFL) | O_NONBLOCK);
+
 	client->socket = socket;
 	client->state = CLIENT_RECEIVING;
 	client->deadline = ocred_server_now() + CLIENT_TIMEOUT_MS;
-
-	/* At the end, because this can be called while iterating */
 
 	LL_APPEND(server->clients, client);
 

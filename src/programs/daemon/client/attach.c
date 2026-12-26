@@ -41,23 +41,34 @@ static void close_end(int *fd)
 	}
 }
 
+/* The signals are blocked, except while waiting. This is the mask to wait with. */
+static const sigset_t *wait_mask;
+
 static int write_all(int fd, const char *data, size_t len)
 {
-	while (len) {
-		ssize_t written = write(fd, data, len);
-		if (written < 0) {
-			if (errno == EINTR && !interrupted) {
-				continue;
-			}
+	int ret = 0;
+	sigset_t blocked;
 
-			return -1;
+	/* Who reads this can have stopped, for example a container that never reads its input. The user must still be
+	 * able to leave, so the signals also end the write.
+	 */
+
+	pthread_sigmask(SIG_SETMASK, wait_mask, &blocked);
+
+	while (len && !ret) {
+		ssize_t written = interrupted ? -1 : write(fd, data, len);
+		if (written < 0) {
+			ret = interrupted || errno != EINTR ? -1 : 0;
+			continue;
 		}
 
 		data += written;
 		len -= written;
 	}
 
-	return 0;
+	pthread_sigmask(SIG_SETMASK, &blocked, NULL);
+
+	return ret;
 }
 
 /* Get every key immediately. Only the input changes, not how the output is shown. */
@@ -150,7 +161,7 @@ static int copy_input(struct ocre_attach *attach, bool terminal, bool *open)
 	return left ? 1 : CONTINUE;
 }
 
-static int copy(struct ocre_attach *attach, bool terminal, const sigset_t *wait_mask)
+static int copy(struct ocre_attach *attach, bool terminal)
 {
 	bool input_open = terminal || attach->has_input;
 
@@ -216,7 +227,9 @@ int ocre_attach_run(struct ocre_attach *attach)
 
 	const bool terminal = isatty(attach->user[0]) && !set_raw(attach->user[0], &old_terminal);
 
-	int ret = copy(attach, terminal, &old_mask);
+	wait_mask = &old_mask;
+
+	int ret = copy(attach, terminal);
 
 	if (terminal) {
 		tcsetattr(attach->user[0], TCSANOW, &old_terminal);

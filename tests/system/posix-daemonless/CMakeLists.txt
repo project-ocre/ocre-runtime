@@ -68,10 +68,11 @@ foreach(source ${OCRE_TESTS})
     )
 
     # The processes of the containers are forks, so the PID (%p) would not make the name of the profile unique.
-    # With %m, all the processes of a program merge their profiles into one file.
+    # With %m, all the processes of a program merge their profiles into one file. The path is absolute, because a
+    # test also runs the command from another directory.
     add_custom_command(
         OUTPUT test_${test}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=../test_${test}.%m.profraw
+        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${test}.%m.profraw
             sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}

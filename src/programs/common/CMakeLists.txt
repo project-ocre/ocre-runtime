@@ -20,6 +20,16 @@ target_include_directories(OcreOutput PRIVATE
 
 target_link_libraries(OcreOutput PRIVATE OcreCommon OcrePlatform)
 
+# The process of a container has the Ocre Library. It is built again here, from the same files, with other names for its
+# functions (below).
+get_target_property(core_sources OcreCore SOURCES)
+get_target_property(core_directory OcreCore SOURCE_DIR)
+
+foreach(source ${core_sources})
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY ${core_directory})
+    list(APPEND OCRE_CORE_SOURCES ${source})
+endforeach()
+
 # What serves the requests for the containers, for the daemon and for the program without one. The process of a container
 # has the library, and its supervisor has the server of the control socket.
 add_library(OcreContainerProcess STATIC
@@ -29,26 +39,8 @@ add_library(OcreContainerProcess STATIC
     store.c
     supervisor.c
     ../daemon/ocred/server.c
-    ../../ocre/container.c
-    ../../ocre/container_config.c
-    ../../ocre/container_directory.c
-    ../../ocre/container_store.c
-    ../../ocre/context.c
-    ../../ocre/image.c
+    ${OCRE_CORE_SOURCES}
     ../../ocre/image_pull.c
-    ../../ocre/log_buffer.c
-    ../../ocre/ocre.c
-    ../../ocre/restart.c
-    ../../ocre/sha256/sha256.c
-    ../../ocre/util/detach_keys.c
-    ../../ocre/util/directory.c
-    ../../ocre/util/line.c
-    ../../ocre/util/names.c
-    ../../ocre/util/rm_rf.c
-    ../../ocre/util/sha256_file.c
-    ../../ocre/util/string_array.c
-    ../../ocre/util/unique_random_id.c
-    ../../ocre/volume.c
 )
 
 # The client implements the same API, and it is the one that the shell uses. So here, all the functions in the headers of
