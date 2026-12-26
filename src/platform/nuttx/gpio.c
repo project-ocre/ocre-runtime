@@ -1,0 +1,179 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include <nuttx/ioexpander/gpio.h>
+
+#include <ocre/platform/config.h>
+#include <ocre/platform/gpio.h>
+#include <ocre/platform/log.h>
+
+LOG_MODULE_REGISTER(platform_gpio, CONFIG_OCRE_LOG_LEVEL);
+
+/*
+ * The board gives each pin a name, and registers it as a device in /dev, with its type. Some boards allow to change the
+ * type. The device has the logical level, so there is nothing that says if a pin is active when it is low.
+ */
+
+struct ocre_platform_gpio {
+	int fd;
+	bool edge;
+	unsigned int changes;
+};
+
+static int open_device(const char *name)
+{
+	char path[32];
+	enum gpio_pintype_e type;
+
+	if (!*name || strchr(name, '/') || snprintf(path, sizeof(path), "/dev/%s", name) >= (int)sizeof(path)) {
+		LOG_ERR("The name of a pin cannot be '%s'", name);
+		return -ENODEV;
+	}
+
+	int fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		LOG_ERR("This board does not have a pin with the name '%s'", name);
+		return -ENODEV;
+	}
+
+	if (ioctl(fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
+		LOG_ERR("'%s' is not a pin", path);
+		close(fd);
+		return -ENODEV;
+	}
+
+	return fd;
+}
+
+static bool is_suitable(enum gpio_pintype_e type, const struct ocre_platform_gpio_options *options)
+{
+	if (options->output) {
+		return type == GPIO_OUTPUT_PIN || type == GPIO_OUTPUT_PIN_OPENDRAIN;
+	}
+
+	switch (options->edge) {
+		case OCRE_PLATFORM_GPIO_EDGE_RISING:
+			return type == GPIO_INTERRUPT_RISING_PIN;
+		case OCRE_PLATFORM_GPIO_EDGE_FALLING:
+			return type == GPIO_INTERRUPT_FALLING_PIN;
+		case OCRE_PLATFORM_GPIO_EDGE_BOTH:
+			return type == GPIO_INTERRUPT_BOTH_PIN;
+		default:
+			/* The level can be read from all the ones that are not an output */
+			return type != GPIO_OUTPUT_PIN && type != GPIO_OUTPUT_PIN_OPENDRAIN;
+	}
+}
+
+static int set_type(int fd, const struct ocre_platform_gpio_options *options)
+{
+	static const enum gpio_pintype_e inputs[] = {GPIO_INPUT_PIN, GPIO_INTERRUPT_RISING_PIN,
+						     GPIO_INTERRUPT_FALLING_PIN, GPIO_INTERRUPT_BOTH_PIN};
+	enum gpio_pintype_e type;
+
+	if (ioctl(fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
+		return -errno;
+	}
+
+	if (is_suitable(type, options)) {
+		return 0;
+	}
+
+	type = options->output ? GPIO_OUTPUT_PIN : inputs[options->edge];
+
+	return ioctl(fd, GPIOC_SETPINTYPE, (unsigned long)type) < 0 ? -errno : 0;
+}
+
+int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
+{
+	if (!options->name) {
+		LOG_ERR("On NuttX, a pin only has a name. Use name=NAME for the device /dev/NAME");
+		return -ENOTSUP;
+	}
+
+	struct ocre_platform_gpio *gpio = calloc(1, sizeof(*gpio));
+	if (!gpio) {
+		return -ENOMEM;
+	}
+
+	int rc = open_device(options->name);
+	if (rc < 0) {
+		free(gpio);
+		return rc;
+	}
+
+	gpio->fd = rc;
+	gpio->edge = options->edge != OCRE_PLATFORM_GPIO_EDGE_NONE;
+
+	rc = set_type(gpio->fd, options);
+	if (!rc && options->output) {
+		rc = ocre_platform_gpio_set(gpio, false);
+	}
+
+	/* Without a signal, because poll() also tells when there was an interrupt */
+
+	if (!rc && gpio->edge && ioctl(gpio->fd, GPIOC_REGISTER, 0UL) < 0) {
+		rc = -errno;
+	}
+
+	if (rc) {
+		LOG_ERR("The pin '%s' cannot be used in this way: rc=%d", options->name, rc);
+		close(gpio->fd);
+		free(gpio);
+		return rc;
+	}
+
+	*pin = gpio;
+
+	return 0;
+}
+
+void ocre_platform_gpio_close(struct ocre_platform_gpio *pin)
+{
+	if (pin->edge) {
+		ioctl(pin->fd, GPIOC_UNREGISTER, 0UL);
+	}
+
+	close(pin->fd);
+	free(pin);
+}
+
+int ocre_platform_gpio_get(struct ocre_platform_gpio *pin)
+{
+	bool level;
+
+	return ioctl(pin->fd, GPIOC_READ, (unsigned long)(uintptr_t)&level) < 0 ? -errno : level;
+}
+
+int ocre_platform_gpio_set(struct ocre_platform_gpio *pin, bool active)
+{
+	return ioctl(pin->fd, GPIOC_WRITE, (unsigned long)active) < 0 ? -errno : 0;
+}
+
+unsigned int ocre_platform_gpio_changes(struct ocre_platform_gpio *pin, int *fd)
+{
+	struct pollfd pfd = {.fd = pin->fd, .events = POLLIN};
+
+	/* There was an interrupt since the last time that somebody has read the level */
+
+	if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+		ocre_platform_gpio_get(pin);
+		pin->changes++;
+	}
+
+	*fd = pin->fd;
+
+	return pin->changes;
+}

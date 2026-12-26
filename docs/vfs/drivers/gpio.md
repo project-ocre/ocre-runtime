@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a pin of the board. Use it for a LED, a button, a relay, or anything else that is only on or off. The level is text, `0` or `1`.
 
-It is only for Zephyr, and works with every board whose GPIO driver Zephyr has. It needs `CONFIG_OCRE_VFS_GPIO`, which is enabled by default if there are virtual files and `CONFIG_GPIO`.
+It works on Zephyr and [NuttX](#names-on-nuttx), and an image does not have to know which one it is. It needs `CONFIG_OCRE_VFS_GPIO`, which is enabled by default if there are virtual files, and `CONFIG_GPIO` on Zephyr or `CONFIG_DEV_GPIO` on NuttX. The [firmware](../../samples/firmware.md) sample has it on all the boards.
 
 ## Options
 
@@ -19,7 +19,7 @@ It is only for Zephyr, and works with every board whose GPIO driver Zephyr has. 
 | Option         | What it does |
 |----------------|--------------|
 | `name=NAME`    | The [name that the board gives to the pin](#names), such as `led0` or `sw0` |
-| `port=LABEL`   | Without `name`: the port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
+| `port=LABEL`   | Only on Zephyr, without `name`: the port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
 | `pin=N`        | Without `name`: the number of the pin in this port, from 0. Needed |
 | `low`          | Without `name`: the pin is active when it is low. Then `1` means low, and `0` means high |
 | `pull=up`, `pull=down` | Without `name`: enables the resistor of the pin |
@@ -28,9 +28,11 @@ It is only for Zephyr, and works with every board whose GPIO driver Zephyr has. 
 | `edge=falling` | The same, from `1` to `0` |
 | `edge=both`    | The same, for both |
 
+On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exist there.
+
 ### Names
 
-`name` is one of the usual aliases of the devicetree: `led0` to `led15`, and `sw0` to `sw15`, which are the buttons. Which ones exist depends on the board. Look for `aliases` in `build/zephyr/zephyr.dts`.
+On Zephyr, `name` is one of the usual aliases of the devicetree: `led0` to `led15`, and `sw0` to `sw15`, which are the buttons. Which ones exist depends on the board. Look for `aliases` in `build/zephyr/zephyr.dts`.
 
 These are the ones of the boards that Ocre supports. They work with the [firmware](../../samples/firmware.md) sample, without more options:
 
@@ -45,6 +47,22 @@ On the last two, the LED is not connected to a pin of the microcontroller. Anoth
 The devicetree also says if the pin is active when it is low, and if it needs a resistor. So `1` means that the LED is on, or that the button is pressed, and the same command works on every board. The options `low` and `pull` are then not possible.
 
 A LED that gets its color as data, such as a WS2812, is a strip of LEDs for Zephyr, and not a pin. Ocre has a GPIO port for this, so that it can have a name: `ocre,led-strip-gpio`. To use it on another board, copy the nodes from the [overlay of the ESP32-S3](../../../src/samples/firmware/zephyr/boards/esp32s3_devkitc_esp32s3_procpu.overlay). Its [binding](../../../zephyr/dts/bindings/gpio/ocre,led-strip-gpio.yaml) explains the properties, such as the brightness.
+
+### Names on NuttX
+
+`name=NAME` is the device `/dev/NAME`, which the board or the application has registered as a pin. `ls /dev` shows the ones that exist. The [firmware](../../samples/firmware.md#nuttx) sample adds the same names as on Zephyr:
+
+| Board | LED | Button |
+|-------|-----|--------|
+| [Pico Plus 2 W](../../boards/nuttx/pico_plus2_w.md#led-and-button) | `led0` | `sw0` |
+| [ESP32-S3-DevKitC-1](../../boards/nuttx/esp32s3_devkitc.md#led-and-button) | `led0` | `sw0` |
+| [Simulator and QEMU](../../boards/nuttx/simulator.md#led-and-button) | `led0`, which nobody can see | `sw0`, which is connected to `led0` |
+
+NuttX itself registers other pins of the boards as `gpio0`, `gpio1` and so on, only as examples. It sets the ones that are outputs to low when it starts. Which ones they are, is in its documentation of the board. To have your own names, use `gpio_pin_register_byname()` of NuttX, as in [pins.c](../../../src/samples/firmware/nuttx/app/pins.c). The level of the device is what the container sees, so if a pin is active when it is low, the functions that you register have to invert it.
+
+The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge.
+
+Each file that waits for a change of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If two containers wait for different edges of the same pin, the last one that was created decides.
 
 ### Ports
 
@@ -85,7 +103,7 @@ If an output is open more than once, all of them are the same pin, and `toggle` 
 | `write()` | `EINVAL`   | It is not `0`, `1` or `toggle` |
 | `read()`  | `EMSGSIZE` | Only with `edge`: the buffer has less than 2 bytes |
 | `read()`  | `EAGAIN`   | Only with `edge` and `O_NONBLOCK` |
-| `read()`, `write()` | Others, such as `EIO` | The driver of Zephyr failed |
+| `read()`, `write()` | Others, such as `EIO` | The driver of the system failed |
 
 The container is not created if there is no such name, port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
 
@@ -132,7 +150,22 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o blink.wasm blink.c
 ```
 
-In the simulator, there is no LED, but there is a port `gpio0` with pins. Build the firmware of the [first example](../README.md#the-first-example) with `-DCONFIG_GPIO=y`:
+The [name](#names) of the LED is the same on all the boards. This also works in the [simulator of NuttX](../../boards/nuttx/simulator.md):
+
+<!-- run: nuttx -->
+
+```sh
+ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+```
+The LED is 1
+The LED is 0
+The LED is 1
+The LED is 0
+```
+
+In the simulator of Zephyr, there is no LED, but there is a port `gpio0` with pins. Build the firmware of the [first example](../README.md#the-first-example) with `-DCONFIG_GPIO=y`:
 
 <!-- run: firmware -->
 
@@ -145,14 +178,6 @@ The LED is 1
 The LED is 0
 The LED is 1
 The LED is 0
-```
-
-On a real board, use the [name](#names) of a LED:
-
-<!-- not run: it is the same example. On a real board, the test runs the one above in this way. -->
-
-```sh
-ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
 ```
 
 ### A button

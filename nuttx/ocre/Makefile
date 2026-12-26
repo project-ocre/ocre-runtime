@@ -97,6 +97,7 @@ CSRCS += $(SRC)/vfs/vfs.c $(SRC)/vfs/watch.c
 CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
 CSRCS-$(CONFIG_OCRE_VFS_TIMER) += $(SRC)/vfs/drivers/timer.c
 CSRCS-$(CONFIG_OCRE_VFS_TCP_CLIENT) += $(SRC)/vfs/drivers/tcp_client.c
+CSRCS-$(CONFIG_OCRE_VFS_GPIO) += $(SRC)/vfs/drivers/gpio.c $(SRC)/platform/nuttx/gpio.c
 CSRCS-$(CONFIG_OCRE_VFS_BIND) += $(SRC)/vfs/drivers/bind.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c
