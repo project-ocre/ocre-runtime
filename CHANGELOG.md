@@ -21,7 +21,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **[NuttX](docs/GetStartedNuttx.md):** the same `ocre` command and the same library as on the other systems, and a firmware for two boards.
 - **New boards:** the [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) and the [ESP32-S3-DevKitC-1](docs/boards/zephyr/esp32s3_devkitc.md), both with Wi-Fi, and with Zephyr or NuttX. The containers use their external memory.
 - **Firmware ready to flash**, for Zephyr and NuttX. It trusts [some certificate authorities](docs/samples/firmware.md#the-firmware-of-a-release), so `ocre pull` can download from GitHub and other large services.
-- **[Virtual files](docs/vfs/README.md)** (experimental): with `-D PATH=DRIVER`, a container gets a timer, a pin, a connection to one server, a file of the host, the registers of a device, or messages and connections to other containers. It uses them like any other file, without a special library. The drivers and their options can still change.
+- **[Virtual files](docs/vfs/README.md)** (experimental): with `-D PATH=DRIVER`, a container gets a timer, a pin, a connection to one server, a server on one port, a file of the host, the registers of a device, or messages and connections to other containers. It uses them like any other file, without a special library. The drivers and their options can still change.
 - **Restart policies:** `--restart` with `no`, `on-failure[:MAX_RETRIES]`, `always` and `unless-stopped`.
 - **Containers after a restart of the system:** they are still there, also on devices, and the ones with the policies `always` and `unless-stopped` start again. In your own application, enable `CONFIG_OCRE_KEEP_CONTAINERS`.
 - **`ocre pull` with https**, also on devices.
@@ -31,6 +31,8 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it.
 - **`--rm`**, to remove a container when it exits, also in the background.
 - **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`.
+- **`-v` with a single file**, and with `:ro`, so that the container cannot change it.
+- **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, or a server on any port, as a file. The driver [`net`](docs/vfs/drivers/net.md) explains it. The functions for sockets still work.
 - **[AOT images](docs/WritingContainers.md#aot-images)**, which are compiled to native code.
 - `ocre wait` tells how a container ended: exit code, error, or killed.
 - The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed.
@@ -42,13 +44,14 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 ### Changed
 
 - **The exit status of `ocre_container_wait()`** has the same format as in `waitpid()`. Read it with `OCRE_WIFEXITED()` and the other macros in `ocre/container.h`.
-- **`ocre_context_create_container()`** has new parameters: `auto_remove`, and the file descriptors of the standard streams. `struct ocre_container_args` has new members, so initialize it with zeros or with the names of the members.
+- **`ocre_context_create_container()`** has only five parameters: the context, the image, the ID, if it is detached, and `struct ocre_container_args` with everything else. The runtime engine and the file descriptors of the standard streams are there now, and so is the new `auto_remove`. Initialize the structure with zeros or with the names of the members. Zero always means the default.
 - **A pointer to a container** is valid until the container is removed. If this can happen at any time, use the new functions `ocre_context_hold_container()` and `ocre_container_release()`.
 - **The files of a container** are in the subdirectory `rootfs` of its directory.
-- **The interface of the runtime engines** (`ocre/runtime/vtable.h`): the shared heap is a parameter of `create`. Each context has its own one. There are new functions, for example to pause a container.
+- **The interface of the runtime engines** (`ocre/runtime/vtable.h`): the shared heap is a parameter of `create`. Each context has its own one. The working directory and the mounts are not parameters anymore: they are in the list of devices. There are new functions, for example to pause a container.
 - **The samples `supervisor` and `static_checks` do not exist anymore.** The programs for Linux are in `src/programs`, and the one with the shell for Zephyr is `src/samples/firmware`.
 - The default build for Linux has no container images. Download them, or choose them with `OCRE_SDK_PRELOADED_IMAGES`.
 - `CONFIG_OCRE_NETWORKING` needs `CONFIG_NET_IPV4` or `CONFIG_NET_IPV6`, instead of enabling both.
+- `-v` refuses a source that does not exist, and two mounts with the same path.
 - `ocre image rm` refuses to remove an image that a container uses.
 - `ocre kill` waits until the container has ended.
 - Zephyr 4.5.1, with [two changes](docs/BuildSystemZephyr.md#changes-in-zephyr) that are not there yet, and a newer version of the runtime engine.
@@ -56,7 +59,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 
 ### Removed
 
-- **The capability `ocre:api`**, with its timers, GPIO, sensors and messages. Images that use `ocre_api.h`, such as `blinky`, `publisher` and `subscriber`, do not work anymore. Change them to [use virtual files](docs/vfs/FromOcreApi.md). There is no replacement for the sensors yet. The options `CONFIG_OCRE_API`, `CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_SENSORS` and `CONFIG_OCRE_CONTAINER_MESSAGING` do not exist anymore.
+- **The capability `ocre:api`**, with its timers, GPIO, sensors and messages. Images that use `ocre_api.h`, such as `blinky`, `publisher` and `subscriber`, do not work anymore. Compile them again with the library `ocre_api` of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk), or change them to [use virtual files](docs/vfs/FromOcreApi.md). There is no replacement for the sensors yet. The options `CONFIG_OCRE_API`, `CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_SENSORS` and `CONFIG_OCRE_CONTAINER_MESSAGING` do not exist anymore.
 - **The shared heap at a fixed address**, for the registers of a device: `CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL`, `CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL` and `CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS`. Use the driver [`mmio`](docs/vfs/drivers/mmio.md) instead.
 
 ### Fixed
