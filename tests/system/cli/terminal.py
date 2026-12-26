@@ -45,6 +45,7 @@ class Terminal:
         self.start = 0
         # With a new connection, it is possible that this is not known
         self.command = ""
+        self.status = None
 
     def read(self, timeout):
         """Returns the next bytes, or nothing if there are none in this time"""
@@ -99,7 +100,10 @@ class Terminal:
         output = self.expect(self.prompt, timeout)
         command = self.command
         self.start_command(self.status_command)
-        success = self.expect(self.prompt).strip() == "0"
+        status = self.expect(self.prompt).strip()
+        #: The exit status of the last command, or None if the shell did not tell a number
+        self.status = int(status) if re.fullmatch(r"-?\d+", status) else None
+        success = status == "0"
         self.finished.append((command, success))
         return output.removeprefix("\n"), success
 
