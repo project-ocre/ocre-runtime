@@ -142,6 +142,17 @@ class ImageServer:
                     self.end_headers()
                     self.wfile.write(images["data.wasm"][:1000])
                     return
+                if name in ("no-length.wasm", "clean-end.wasm"):
+                    # Only the end of the connection tells that it is complete
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(images["cli.wasm"])
+                    if context and name == "clean-end.wasm":
+                        # TLS can tell that nothing is missing. Python does not do it when it closes the connection.
+                        self.connection.settimeout(5)
+                        with contextlib.suppress(OSError):
+                            self.connection.unwrap()
+                    return
                 data = images.get(name)
                 self.send_response(404 if data is None else 200)
                 self.send_header("Content-Length", str(len(data or b"")))
@@ -759,6 +770,29 @@ class Https(TestCase):
             self.fails(f"ocre pull {https.url(name)}",
                        "Failed to download image")
         self.assertEqual(before, self.images())
+
+    @needs("has_https")
+    def test_unknown_length(self):
+        # Then only the end of the connection tells that the image is complete, but anybody in the network can close it
+        https = self.serve(self.trusted("ec"))
+        for redirecting in (server, https):
+            # The length of this answer is not the one of the image
+            self.addCleanup(redirecting.redirections.clear)
+            redirecting.redirections["old"] = (
+                302, https.url("no-length.wasm"))
+        before = self.images()
+        for url in (https.url("no-length.wasm"), https.url("old"), server.url("old")):
+            # Newer versions of curl notice by themselves that TLS did not end, and have another message
+            self.fails(f"ocre pull {url} https.wasm",
+                       "Failed to download image")
+        self.assertEqual(before, self.images())
+        if target.has_clean_end:
+            self.assertPulled(https.url("clean-end.wasm"))
+        else:
+            self.fails(f"ocre pull {https.url('clean-end.wasm')} https.wasm",
+                       "does not tell the length")
+        # With http, somebody could change the image anyway
+        self.assertPulled(server.url("no-length.wasm"))
 
     @needs("has_https")
     @needs("has_localhost")

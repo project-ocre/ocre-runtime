@@ -24,7 +24,13 @@ enum http_final_call {
 	HTTP_DATA_FINAL = 1,
 };
 
+enum flags {
+	F_CHUNKED = 1 << 0,
+	F_CONTENTLENGTH = 1 << 7,
+};
+
 struct http_parser {
+	unsigned int flags;
 	unsigned int status_code;
 };
 

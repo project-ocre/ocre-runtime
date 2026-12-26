@@ -602,6 +602,28 @@ static void test_https_connection_lost(void)
 	assert_failed(download_https(), "Failed to receive");
 }
 
+/* Then only the end of the connection tells that the file is complete, but anybody in the network can close it */
+static void test_https_unknown_length(void)
+{
+	fake_tls = (struct fake_tls){0};
+	fake_answer.parts = (const char *const[]){"abc", "def", NULL};
+	fake_answer.no_length = true;
+	assert_failed(download_https(), "does not tell the length");
+
+	/* With http, everything could be changed anyway */
+
+	TEST_ASSERT_EQUAL_INT(0, download());
+	assert_content("abcdef");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* Each part of the file has its length */
+
+	fake_answer.no_length = false;
+	fake_answer.chunked = true;
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	assert_content("abcdef");
+}
+
 /* The certificate and the name are verified again for each server */
 static void test_https_redirection(void)
 {
@@ -710,6 +732,7 @@ int main(void)
 	RUN_TEST(test_https_certificates_of_the_application);
 	RUN_TEST(test_https_certificate_not_accepted);
 	RUN_TEST(test_https_connection_lost);
+	RUN_TEST(test_https_unknown_length);
 	RUN_TEST(test_https_redirection);
 	RUN_TEST(test_https_too_slow);
 	RUN_TEST(test_https_connection_fails);

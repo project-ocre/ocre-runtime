@@ -44,8 +44,10 @@ struct download {
 	int fd;
 	int messages;
 	int redirections;
-	bool https;	/* The current server */
-	bool explained; /* The user already knows what failed */
+	bool https;	 /* The current server */
+	bool has_length; /* Its answer tells it, so the web client finds out if something is missing */
+	bool lost;	 /* The connection ended, and it was maybe not the server */
+	bool explained;	 /* The user already knows what failed */
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	bool prepared;
 	mbedtls_entropy_context entropy;
@@ -83,8 +85,16 @@ static int check_header(const char *line, bool truncated, void *arg)
 	struct download *download = arg;
 	const char location[] = "Location: ";
 	const char http[] = "http:";
+	const char length[] = "Content-Length: ";
+	const char encoding[] = "Transfer-Encoding: ";
 
 	(void)truncated;
+
+	/* The web client compares them in the same way. It refuses all the encodings that have no length. */
+
+	if (!strncasecmp(line, length, strlen(length)) || !strncasecmp(line, encoding, strlen(encoding))) {
+		download->has_length = true;
+	}
 
 	if (strncasecmp(line, location, strlen(location))) {
 		return 0;
@@ -204,6 +214,11 @@ static int tls_connect(void *arg, const char *hostname, const char *port, unsign
 {
 	struct download *download = arg;
 
+	/* The server before a redirection does not matter anymore */
+
+	download->has_length = false;
+	download->lost = false;
+
 	/* Only now, because http does not need it, but can redirect to https */
 
 	if (!download->prepared && prepare_tls(download)) {
@@ -267,19 +282,24 @@ static ssize_t tls_send(void *arg, struct webclient_tls_connection *connection, 
 
 static ssize_t tls_recv(void *arg, struct webclient_tls_connection *connection, void *buffer, size_t size)
 {
+	struct download *download = arg;
 	int rc;
-
-	(void)arg;
 
 	do {
 		rc = mbedtls_ssl_read(&connection->ssl, buffer, size);
 	} while (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE ||
 		 rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET);
 
-	/* If the connection ends without this message, somebody else in the network could have closed it */
-
 	if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
 		return 0;
+	}
+
+	/* Without this message, somebody else in the network could have closed the connection. Many servers do not send
+	 * it, so this is only a problem if we do not know the length.
+	 */
+
+	if (!rc) {
+		download->lost = true;
 	}
 
 	return rc < 0 ? to_errno(rc) : rc;
@@ -361,6 +381,7 @@ static int download_to_fd(const char *url, int fd, int messages)
 #endif
 
 	const bool explained = download->explained;
+	const bool incomplete = download->lost && !download->has_length;
 
 	free(download);
 
@@ -378,6 +399,11 @@ static int download_to_fd(const char *url, int fd, int messages)
 	if (context.http_status != 200) {
 		dprintf(messages, "Failed to download '%s': the server answered %u %s\n", url, context.http_status,
 			reason);
+		return -1;
+	}
+
+	if (incomplete) {
+		dprintf(messages, "The server does not tell the length, so the file could be incomplete\n");
 		return -1;
 	}
 
