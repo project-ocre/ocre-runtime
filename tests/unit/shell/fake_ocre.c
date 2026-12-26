@@ -61,28 +61,28 @@ static void record_strings(const char *name, const char **strings)
 /* Context */
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
-						     const char *const runtime, const char *container_id, bool detached,
-						     bool auto_remove, const struct ocre_container_args *arguments,
-						     int stdin_fd, int stdout_fd, int stderr_fd)
+						     const char *container_id, bool detached,
+						     const struct ocre_container_args *arguments)
 {
 	check_context(context);
 
-	record("create(%s runtime=%s id=%s detached=%d%s fds=%d,%d,%d", image, runtime ? runtime : "-",
-	       container_id ? container_id : "-", detached, auto_remove ? " rm" : "", stdin_fd, stdout_fd, stderr_fd);
-	record_strings("argv", arguments ? arguments->argv : NULL);
-	record_strings("envp", arguments ? arguments->envp : NULL);
-	record_strings("capabilities", arguments ? arguments->capabilities : NULL);
-	record_strings("mounts", arguments ? arguments->mounts : NULL);
+	record("create(%s runtime=%s id=%s detached=%d%s fds=%d,%d,%d", image,
+	       arguments->runtime ? arguments->runtime : "-", container_id ? container_id : "-", detached,
+	       arguments->auto_remove ? " rm" : "", arguments->stdin_fd, arguments->stdout_fd, arguments->stderr_fd);
+	record_strings("argv", arguments->argv);
+	record_strings("envp", arguments->envp);
+	record_strings("capabilities", arguments->capabilities);
+	record_strings("mounts", arguments->mounts);
 
-	if (arguments && arguments->devices && arguments->devices[0]) {
+	if (arguments->devices && arguments->devices[0]) {
 		record_strings("devices", arguments->devices);
 	}
 
-	if (arguments && arguments->restart) {
+	if (arguments->restart) {
 		record(" restart=%s", arguments->restart);
 	}
 
-	if (arguments && arguments->interactive) {
+	if (arguments->interactive) {
 		record(" interactive");
 	}
 

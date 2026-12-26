@@ -113,9 +113,8 @@ void tearDown(void)
 
 static struct ocre_container *start_with_runtime(const char *policy, const char *runtime)
 {
-	const struct ocre_container_args args = {.restart = policy};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", runtime, "c", true, false, &args, -1, -1, -1);
+	const struct ocre_container_args args = {.runtime = runtime, .restart = policy};
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -329,8 +328,7 @@ static void test_destroy_while_waiting(void)
 {
 	struct ocre_context *other = ocre_create_context(tmp_path("other"));
 	const struct ocre_container_args args = {.restart = "always"};
-	struct ocre_container *container =
-		ocre_context_create_container(other, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(other, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	exit_and_get_delay(fake_last(), 0);
@@ -508,18 +506,19 @@ static void test_invalid(void)
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const struct ocre_container_args args = {.restart = cases[i].policy};
+		const struct ocre_container_args args = {
+			.restart = cases[i].policy,
+			.auto_remove = cases[i].auto_remove,
+		};
 
-		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", NULL, "c", cases[i].detached,
-							       cases[i].auto_remove, &args, -1, -1, -1));
+		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", cases[i].detached, &args));
 	}
 
 	/* This is the same as nothing */
 
-	const struct ocre_container_args args = {.restart = "no"};
+	const struct ocre_container_args args = {.restart = "no", .auto_remove = true};
 
-	TEST_ASSERT_NOT_NULL(
-		ocre_context_create_container(context, "image.wasm", NULL, "c", false, true, &args, -1, -1, -1));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", false, &args));
 }
 
 int main(void)

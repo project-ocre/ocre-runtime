@@ -114,8 +114,7 @@ int main() {
 		return 1;
 	}
 
-	struct ocre_container *hello =
-		ocre_context_create_container(ocre, "hello.wasm", "wamr/wasip1", NULL, false, false, NULL, -1, -1, -1);
+	struct ocre_container *hello = ocre_context_create_container(ocre, "hello.wasm", NULL, false, NULL);
 
 	if (!hello) {
 		fprintf(stderr, "Failed to create container\n");
@@ -133,6 +132,22 @@ int main() {
 ```
 
 This code will create a new Ocre context with `/tmp/ocre` as the working directory, and then will start a container with the image `hello.wasm`, which we will copy from the mini sample.
+
+The arguments of `ocre_context_create_container()` after the image are:
+
+- The name of the container. With `NULL`, it gets a random one.
+- If it is detached. Here it is not, so `ocre_container_start()` only returns after the container has ended.
+- A `struct ocre_container_args` with everything else, or `NULL`. Only set what you need, because zero is always the default:
+
+  ```c
+  const struct ocre_container_args arguments = {
+  	.argv = (const char *[]){"--verbose", NULL},
+  	.mounts = (const char *[]){"my-data:/data", "/etc/app.conf:/etc/app.conf:ro", NULL},
+  	.auto_remove = true,
+  };
+  ```
+
+The header `ocre/context.h` describes all the members.
 
 To use your own container image, please refer to the [Create and Run custom containers](CreateAndRunCustomContainer.md) documentation.
 

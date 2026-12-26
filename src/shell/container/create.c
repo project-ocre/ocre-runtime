@@ -293,17 +293,19 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	}
 
 	const struct ocre_container_args arguments = {
+		.runtime = runtime,
 		.argv = (const char **)&argv[optind + 1],
 		.capabilities = capabilities,
 		.envp = environment,
 		.mounts = mounts,
 		.devices = devices,
 		.restart = restart,
+		.auto_remove = auto_remove,
 		.interactive = interactive,
 	};
 
-	struct ocre_container *container = ocre_context_create_container(
-		session->context, argv[optind], runtime, container_id, detached, auto_remove, &arguments, -1, -1, -1);
+	struct ocre_container *container =
+		ocre_context_create_container(session->context, argv[optind], container_id, detached, &arguments);
 
 	if (!container || ocre_context_hold_container(session->context, container)) {
 		ocre_shell_message(session, "Failed to create container\n");

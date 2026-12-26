@@ -237,8 +237,7 @@ static void test_follow_until_the_last_restart(void)
 {
 	struct worker worker;
 	const struct ocre_container_args args = {.restart = "on-failure:2"};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -290,7 +289,8 @@ static size_t follow_until_blocked(struct worker *worker, struct ocre_context *i
 	char data[1024];
 	size_t size = 0;
 
-	*container = ocre_context_create_container(in, "image.wasm", NULL, "c", true, true, NULL, -1, -1, -1);
+	*container = ocre_context_create_container(in, "image.wasm", "c", true,
+						   &(const struct ocre_container_args){.auto_remove = true});
 	TEST_ASSERT_NOT_NULL(*container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(in, *container));
 
@@ -456,8 +456,9 @@ static void test_logs_without_memory(void)
 
 static void test_explicit_output_has_no_logs(void)
 {
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", true, false,
-									 NULL, -1, screen[1], errors[1]);
+	struct ocre_container *container = ocre_context_create_container(
+		context, "image.wasm", "c", true,
+		&(const struct ocre_container_args){.stdout_fd = screen[1], .stderr_fd = errors[1]});
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, stream_count);
 	TEST_ASSERT_EQUAL_INT(-1, logs(container));
@@ -467,14 +468,13 @@ static void test_explicit_output_has_no_logs(void)
 static void test_output_cannot_be_opened(void)
 {
 	open_stream_fails = true;
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
 static void test_input_cannot_be_opened(void)
 {
-	const struct ocre_container_args args = {.interactive = true};
+	const struct ocre_container_args args = {.interactive = true, .stdout_fd = screen[1], .stderr_fd = errors[1]};
 	int fds[64];
 	int count = 0;
 	struct rlimit old, limit;
@@ -490,8 +490,7 @@ static void test_input_cannot_be_opened(void)
 		count++;
 	}
 
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", true, false,
-									 &args, -1, screen[1], errors[1]);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	while (count > 0) {
 		close(fds[--count]);
@@ -506,8 +505,7 @@ static void test_input_cannot_be_opened(void)
 static void test_foreground(void)
 {
 	struct worker worker;
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
 	struct fake_container *f = fake_last();
 
 	TEST_ASSERT_NOT_NULL(container);
@@ -534,8 +532,7 @@ static void test_foreground_is_closed(void)
 {
 	int closed[2];
 	struct worker worker;
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
 	struct fake_container *f = fake_last();
 
 	open_pipe(closed);
@@ -574,8 +571,9 @@ static void test_set_input(void)
 	struct stat own, first;
 	struct worker worker;
 	const int fds = count_open_fds();
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", NULL, "c", false, false,
-									 NULL, -1, screen[1], errors[1]);
+	struct ocre_container *container = ocre_context_create_container(
+		context, "image.wasm", "c", false,
+		&(const struct ocre_container_args){.stdout_fd = screen[1], .stderr_fd = errors[1]});
 	struct fake_container *f = fake_last();
 
 	/* At the beginning, it is the one of this program, but with another number */
@@ -639,10 +637,10 @@ static void test_set_input_of_others(void)
 	/* A detached container, one where the user can attach, and one with a file descriptor of the caller */
 
 	struct ocre_container *containers[] = {
-		ocre_context_create_container(context, "image.wasm", NULL, "a", true, false, NULL, -1, -1, -1),
-		ocre_context_create_container(context, "image.wasm", NULL, "b", true, false, &args, -1, -1, -1),
-		ocre_context_create_container(context, "image.wasm", NULL, "c", false, false, NULL, keyboard[0], -1,
-					      -1),
+		ocre_context_create_container(context, "image.wasm", "a", true, NULL),
+		ocre_context_create_container(context, "image.wasm", "b", true, &args),
+		ocre_context_create_container(context, "image.wasm", "c", false,
+					      &(const struct ocre_container_args){.stdin_fd = keyboard[0]}),
 	};
 
 	for (int i = 0; i < 3; i++) {
@@ -661,8 +659,7 @@ static void test_set_input_of_others(void)
 static struct ocre_container *start_interactive(void)
 {
 	const struct ocre_container_args args = {.interactive = true};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -888,8 +885,7 @@ static void test_attach_until_the_last_restart(void)
 {
 	struct worker worker;
 	const struct ocre_container_args args = {.restart = "always"};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));

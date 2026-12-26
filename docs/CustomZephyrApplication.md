@@ -63,7 +63,7 @@ And you can continue building your application normally, which should be able to
 These two options are for detached containers, so that your application does not have to wait for them:
 
 - With `restart` in `struct ocre_container_args`, the container starts again after it exits. The policies are the ones of [`ocre run --restart`](OcreCli.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
-- With `auto_remove` in `ocre_context_create_container()`, the container is removed when it exits.
+- With `auto_remove` in the same structure, the container is removed when it exits.
 
 Only use one of them. With both, `ocre_context_create_container()` fails and returns `NULL`.
 
@@ -111,8 +111,7 @@ struct ocre_context *context = ocre_create_context(NULL);
 
 if (!ocre_context_get_container_by_id(context, "sensor")) {
     const struct ocre_container_args args = {.restart = "always"};
-    struct ocre_container *container = ocre_context_create_container(context, "sensor.wasm", NULL, "sensor", true,
-                                                                     false, &args, -1, -1, -1);
+    struct ocre_container *container = ocre_context_create_container(context, "sensor.wasm", "sensor", true, &args);
 
     if (container) {
         ocre_container_start(container);
@@ -126,7 +125,7 @@ if (ocre_context_start_at_boot(context)) {
 }
 ```
 
-File descriptors cannot be saved. After a restart, the containers use the default ones, as if they had been created with `-1`.
+File descriptors cannot be saved. After a restart, the containers use the default ones, as if they had been created without them.
 
 ### A container that resets the device
 

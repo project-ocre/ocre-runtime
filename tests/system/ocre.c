@@ -168,7 +168,7 @@ static int use_shared_heap(struct ocre_context *context)
 	write_image(context, "shared_heap.wasm", shared_heap_wasm, sizeof(shared_heap_wasm));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "shared_heap.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
+		ocre_context_create_container(context, "shared_heap.wasm", NULL, true, &args);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));

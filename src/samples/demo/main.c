@@ -27,8 +27,7 @@ static int run(struct ocre_context *ocre, const char *image, const struct ocre_c
 
 	/* A container that is not detached would block us until it ends */
 
-	struct ocre_container *container = ocre_context_create_container(
-		ocre, image, "wamr/wasip1", NULL, true, false, args, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	struct ocre_container *container = ocre_context_create_container(ocre, image, NULL, true, args);
 	if (!container) {
 		fprintf(stderr, "Failed to create container\n");
 		return -1;

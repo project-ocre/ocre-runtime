@@ -199,7 +199,7 @@ static void test_set_verbose(void)
 
 /* Create and run */
 
-#define DEFAULTS "detached=0 fds=-1,-1,-1 argv=[] envp=[] capabilities=[] mounts=[]"
+#define DEFAULTS "detached=0 fds=0,0,0 argv=[] envp=[] capabilities=[] mounts=[]"
 
 static void test_create_defaults(void)
 {
@@ -209,12 +209,12 @@ static void test_create_defaults(void)
 
 static void test_create_all_options(void)
 {
-	ASSERT_ACCEPTED(
-		"container create -d -n my-id -r some/runtime -v /a:/b:ro -v vol_1.x:/e/f -k networking -k my:capability "
-		"-e A=1 -e B= -D /dev/null=null -D /a\\=b=driver,option=5 --rm image.wasm one two",
-		"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=-1,-1,-1 argv=[one|two] "
-		"envp=[A=1|B=] capabilities=[networking|my:capability] mounts=[/a:/b:ro|vol_1.x:/e/f] "
-		"devices=[/dev/null=null|/a\\=b=driver,option=5]) ");
+	ASSERT_ACCEPTED("container create -d -n my-id -r some/runtime -v /a:/b:ro -v vol_1.x:/e/f -k networking -k "
+			"my:capability "
+			"-e A=1 -e B= -D /dev/null=null -D /a\\=b=driver,option=5 --rm image.wasm one two",
+			"create(image.wasm runtime=some/runtime id=my-id detached=1 rm fds=0,0,0 argv=[one|two] "
+			"envp=[A=1|B=] capabilities=[networking|my:capability] mounts=[/a:/b:ro|vol_1.x:/e/f] "
+			"devices=[/dev/null=null|/a\\=b=driver,option=5]) ");
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
 
@@ -224,7 +224,7 @@ static void test_create_arguments_of_the_container(void)
 	const char *const args[] = {"create", "image", "-d", "-n", "x", "--", "", "with space", "-e", "--rm", NULL};
 
 	TEST_ASSERT_EQUAL_INT(0, run_args(args));
-	TEST_ASSERT_EQUAL_STRING("create(image runtime=- id=- detached=0 fds=-1,-1,-1 "
+	TEST_ASSERT_EQUAL_STRING("create(image runtime=- id=- detached=0 fds=0,0,0 "
 				 "argv=[-d|-n|x|--||with space|-e|--rm] envp=[] capabilities=[] mounts=[]) ",
 				 fake.calls);
 }
@@ -338,17 +338,16 @@ static void test_run(void)
 	ASSERT_ACCEPTED("run image", "create(image runtime=- id=- " DEFAULTS ") start(random) ");
 
 	fake_ocre_reset();
-	ASSERT_ACCEPTED(
-		"container run -d -n c image a",
-		"create(image runtime=- id=c detached=1 fds=-1,-1,-1 argv=[a] envp=[] capabilities=[] mounts=[]) "
-		"start(c) ");
+	ASSERT_ACCEPTED("container run -d -n c image a",
+			"create(image runtime=- id=c detached=1 fds=0,0,0 argv=[a] envp=[] capabilities=[] mounts=[]) "
+			"start(c) ");
 	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
 
 	fake_ocre_reset();
 	ASSERT_ACCEPTED("create -d --restart on-failure:3 image",
-			"create(image runtime=- id=- detached=1 fds=-1,-1,-1 argv=[] envp=[] "
+			"create(image runtime=- id=- detached=1 fds=0,0,0 argv=[] envp=[] "
 			"capabilities=[] mounts=[] restart=on-failure:3) ");
-	ASSERT_ACCEPTED("run --rm image", "create(image runtime=- id=- detached=0 rm fds=-1,-1,-1 argv=[] envp=[] "
+	ASSERT_ACCEPTED("run --rm image", "create(image runtime=- id=- detached=0 rm fds=0,0,0 argv=[] envp=[] "
 					  "capabilities=[] mounts=[]) start(random) ");
 }
 

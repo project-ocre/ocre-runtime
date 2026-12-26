@@ -412,8 +412,12 @@ void tearDown(void)
 
 static struct ocre_container *create(const char *image, const struct ocre_container_args *args)
 {
-	return ocre_context_create_container(context, image, "wamr/wasip1", NULL, true, false, args, input[1],
-					     output[1], STDERR_FILENO);
+	struct ocre_container_args with_streams = *args;
+
+	with_streams.stdin_fd = input[1];
+	with_streams.stdout_fd = output[1];
+
+	return ocre_context_create_container(context, image, NULL, true, &with_streams);
 }
 
 static void expect_success(struct ocre_container *container)

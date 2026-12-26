@@ -292,9 +292,7 @@ int main(void)
 
 	struct ocre_context *context = ocre_create_context(NULL);
 	struct ocre_container *container =
-		context ? ocre_context_create_container(context, "room.wasm", NULL, NULL, true, false, &arguments, -1,
-							-1, -1)
-			: NULL;
+		context ? ocre_context_create_container(context, "room.wasm", NULL, true, &arguments) : NULL;
 
 	if (!container || ocre_container_start(container)) {
 		return EXIT_FAILURE;

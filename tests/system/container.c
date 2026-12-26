@@ -46,10 +46,8 @@ void setUp(void)
 
 	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
 
-	hello_world = ocre_context_create_container(context, "hello-world.wasm", "wamr/wasip1", "hello", false, false,
-						    NULL, STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
-	forever = ocre_context_create_container(context, "sleep.wasm", "wamr/wasip1", NULL, true, false, NULL,
-						STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO);
+	hello_world = ocre_context_create_container(context, "hello-world.wasm", "hello", false, NULL);
+	forever = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL);
 	TEST_ASSERT_NOT_NULL(hello_world);
 	TEST_ASSERT_NOT_NULL(forever);
 }
@@ -293,8 +291,7 @@ static struct ocre_container *create_from_bytes(const char *image, const uint8_t
 	TEST_ASSERT_EQUAL(size, write(fd, data, size));
 	TEST_ASSERT_EQUAL_INT(0, close(fd));
 
-	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, NULL, true, false, args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, image, NULL, true, args);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -355,7 +352,7 @@ void test_ocre_container_filesystem_twice(void)
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, false, false, &args, -1, -1, -1);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, &args);
 	TEST_ASSERT_NOT_NULL(container);
 
 	int status = -1;
@@ -725,8 +722,7 @@ void test_ocre_container_not_executed(void)
 {
 	const struct ocre_container_args missing = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &missing,
-						       -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, true, &missing));
 
 	/* The runtime engine opens the directories after the container is started, so the start succeeds */
 
@@ -738,7 +734,7 @@ void test_ocre_container_not_executed(void)
 	snprintf(mount, sizeof(mount), "%s:/mnt", directory);
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, NULL, true, false, &args, -1, -1, -1);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, true, &args);
 	TEST_ASSERT_NOT_NULL(container);
 	remove_mount_source(directory);
 

@@ -351,14 +351,11 @@ static void *get_shared_heap(struct ocre_context *context)
 #endif
 
 /* From now on, the container is there again after a reset */
-static int save_container(const char *dir, const char *image, const char *runtime, bool detached,
-			  const struct ocre_container_args *arguments)
+static int save_container(const char *dir, const char *image, bool detached, const struct ocre_container_args *args)
 {
-	static const struct ocre_container_args none = {0};
-	const struct ocre_container_args *args = arguments ? arguments : &none;
 	const struct ocre_container_config config = {
 		.image = (char *)image,
-		.runtime = (char *)runtime,
+		.runtime = (char *)args->runtime,
 		.detached = detached,
 		.interactive = args->interactive,
 		.restart = (char *)args->restart,
@@ -380,10 +377,9 @@ static int save_container(const char *dir, const char *image, const char *runtim
 /* If the container was not just created, its directory already exists. Otherwise it is created, but only if the
  * container has files or if it is kept.
  */
-static struct ocre_container *add_container(struct ocre_context *context, const char *image, const char *runtime,
-					    const char *container_id, bool detached, bool auto_remove,
-					    const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
-					    int stderr_fd, enum origin origin)
+static struct ocre_container *add_container(struct ocre_context *context, const char *image, const char *container_id,
+					    bool detached, const struct ocre_container_args *arguments,
+					    enum origin origin)
 {
 	const char *computed_container_id = NULL;
 	struct ocre_container *container = NULL;
@@ -402,21 +398,20 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	}
 
 	const bool load = origin != CREATED;
-	const bool kept = keeps_containers(context) && !auto_remove;
+	const bool kept = keeps_containers(context) && !arguments->auto_remove;
 
 	if (ocre_util_check_names(image, container_id)) {
 		return NULL;
 	}
 
 	struct restart restart;
-	const char *policy = arguments ? arguments->restart : NULL;
 
-	if (ocre_restart_parse(policy, &restart)) {
-		LOG_ERR("Invalid restart policy '%s'", policy);
+	if (ocre_restart_parse(arguments->restart, &restart)) {
+		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
 		return NULL;
 	}
 
-	if (restart.policy != RESTART_NO && (!detached || auto_remove)) {
+	if (restart.policy != RESTART_NO && (!detached || arguments->auto_remove)) {
 		LOG_ERR("Only a detached container that is not automatically removed can have a restart policy");
 		return NULL;
 	}
@@ -453,7 +448,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	memset(node, 0, sizeof(struct container_node));
 
-	if (arguments && arguments->mounts) {
+	if (arguments->mounts) {
 		node->mounts = ocre_util_string_array_deep_dup(arguments->mounts);
 		if (!node->mounts) {
 			LOG_ERR("Failed to allocate memory for mounts");
@@ -486,7 +481,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
-	const bool has_filesystem = arguments && ocre_util_string_array_lookup(arguments->capabilities, "filesystem");
+	const bool has_filesystem = ocre_util_string_array_lookup(arguments->capabilities, "filesystem");
 
 	if (has_filesystem || load || kept) {
 		container_workdir = malloc(strlen(context->working_directory) + strlen("/containers/") +
@@ -533,8 +528,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 #endif
 
 #ifdef CONFIG_OCRE_SHARED_HEAP
-	if (origin != UNUSABLE && arguments &&
-	    ocre_util_string_array_lookup(arguments->capabilities, "ocre:shared_heap")) {
+	if (origin != UNUSABLE && ocre_util_string_array_lookup(arguments->capabilities, "ocre:shared_heap")) {
 		shared_heap = get_shared_heap(context);
 		if (!shared_heap) {
 			goto error;
@@ -544,22 +538,22 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, context->working_directory, volumes_dir,
-					  shared_heap, shared_heap ? context->shared_heap_size : 0, runtime,
-					  computed_container_id, detached, arguments, stdin_fd, stdout_fd, stderr_fd,
-					  origin == LOADED, origin != UNUSABLE);
+	container =
+		ocre_container_create(image_path, container_rootfs, context->working_directory, volumes_dir,
+				      shared_heap, shared_heap ? context->shared_heap_size : 0, computed_container_id,
+				      detached, arguments, origin == LOADED, origin != UNUSABLE);
 	if (!container) {
 		LOG_ERR("Failed to create container %s: errno=%d", computed_container_id, errno);
 		goto error;
 	}
 
-	if (kept && !load && save_container(container_workdir, image, runtime, detached, arguments)) {
+	if (kept && !load && save_container(container_workdir, image, detached, arguments)) {
 		ocre_container_destroy(container);
 		container = NULL;
 		goto error;
 	}
 
-	if (auto_remove) {
+	if (arguments->auto_remove) {
 		ocre_container_set_auto_remove(container, context);
 	}
 
@@ -610,12 +604,12 @@ success:
 }
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
-						     const char *const runtime, const char *container_id, bool detached,
-						     bool auto_remove, const struct ocre_container_args *arguments,
-						     int stdin_fd, int stdout_fd, int stderr_fd)
+						     const char *container_id, bool detached,
+						     const struct ocre_container_args *arguments)
 {
-	return add_container(context, image, runtime, container_id, detached, auto_remove, arguments, stdin_fd,
-			     stdout_fd, stderr_fd, CREATED);
+	static const struct ocre_container_args none = {0};
+
+	return add_container(context, image, container_id, detached, arguments ? arguments : &none, CREATED);
 }
 
 /* Read the settings of a container that was saved */
@@ -668,6 +662,7 @@ static void load_containers(struct ocre_context *context)
 		}
 
 		const struct ocre_container_args arguments = {
+			.runtime = config.runtime,
 			.argv = (const char **)config.argv,
 			.envp = (const char **)config.envp,
 			.capabilities = (const char **)config.capabilities,
@@ -678,8 +673,7 @@ static void load_containers(struct ocre_context *context)
 		};
 
 		if (!rc) {
-			container = add_container(context, config.image, config.runtime, ids[i], config.detached, false,
-						  &arguments, -1, -1, -1, LOADED);
+			container = add_container(context, config.image, ids[i], config.detached, &arguments, LOADED);
 		}
 
 		if (!container) {
@@ -691,8 +685,7 @@ static void load_containers(struct ocre_context *context)
 			const char *image = config.image && ocre_is_valid_name(config.image) ? config.image : "unknown";
 
 			LOG_ERR("Container '%s' cannot be used. It can only be removed.", ids[i]);
-			add_container(context, image, NULL, ids[i], config.detached, false, &mounts, -1, -1, -1,
-				      UNUSABLE);
+			add_container(context, image, ids[i], config.detached, &mounts, UNUSABLE);
 		}
 
 		ocre_container_config_clear(&config);
@@ -706,11 +699,15 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   int stdout_fd, int stderr_fd)
 {
 	const struct ocre_container_args arguments = {
+		.runtime = config->runtime,
 		.argv = (const char **)config->argv,
 		.envp = (const char **)config->envp,
 		.capabilities = (const char **)config->capabilities,
 		.mounts = (const char **)config->mounts,
 		.devices = (const char **)config->devices,
+		.stdin_fd = stdin_fd,
+		.stdout_fd = stdout_fd,
+		.stderr_fd = stderr_fd,
 	};
 
 	if (!container_id) {
@@ -718,8 +715,8 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 		return NULL;
 	}
 
-	return add_container(context, config->image, config->runtime, container_id, config->detached, false, &arguments,
-			     stdin_fd, stdout_fd, stderr_fd, saved ? LOADED : PREPARED);
+	return add_container(context, config->image, container_id, config->detached, &arguments,
+			     saved ? LOADED : PREPARED);
 }
 
 /* Get the containers that have to start, and hold them. Returns 0 on success. With an error, there can still be some of
