@@ -35,12 +35,20 @@ static void print_image(void *arg, const struct ocre_image *image)
 	ocre_shell_print(listing->session, "%s\t%ju\t%s\n", image->sha256, (uintmax_t)image->size, image->name);
 }
 
+static void print_for_program(void *arg, const struct ocre_image *image)
+{
+	ocre_shell_print(arg, "%s\t%ju\t%s\n", image->name, (uintmax_t)image->size, image->sha256);
+}
+
 static int cmd_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
+
 	if (argc > 2) {
 		ocre_shell_message(session, "'%s image ls' requires at most one argument\n\n", session->name);
-		ocre_shell_message(session, "Usage: %s image ls [IMAGE]\n", session->name);
+		ocre_shell_message(session, "Usage: %s image ls [--porcelain] [IMAGE]\n", session->name);
 		ocre_shell_message(session, "\nList images in local storage.\n");
+		ocre_shell_message(session, "With '--porcelain', the output is for a program.\n");
 		return -1;
 	}
 
@@ -52,7 +60,8 @@ static int cmd_ls(const struct ocre_shell_session *session, int argc, char **arg
 
 	struct listing listing = {.session = session};
 
-	if (ocre_context_get_images(session->context, name, print_image, &listing)) {
+	if (ocre_context_get_images(session->context, name, porcelain ? print_for_program : print_image,
+				    porcelain ? (void *)session : &listing)) {
 		if (name) {
 			ocre_shell_message(session, "Failed to stat image '%s'\n", name);
 		} else {
@@ -62,7 +71,9 @@ static int cmd_ls(const struct ocre_shell_session *session, int argc, char **arg
 		return -1;
 	}
 
-	print_header(&listing);
+	if (!porcelain) {
+		print_header(&listing);
+	}
 
 	return 0;
 }

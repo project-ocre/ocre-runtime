@@ -14,8 +14,9 @@ static const char *const container_statuses[] = {"UNKNOWN", "CREATED", "RUNNING"
 
 static int usage(const struct ocre_shell_session *session)
 {
-	ocre_shell_message(session, "Usage: %s container ps [CONTAINER]\n", session->name);
+	ocre_shell_message(session, "Usage: %s container ps [--porcelain] [CONTAINER]\n", session->name);
 	ocre_shell_message(session, "\nList containers in Ocre context.\n");
+	ocre_shell_message(session, "With '--porcelain', the output is for a program.\n");
 	return -1;
 }
 
@@ -37,17 +38,27 @@ static void print_only_container(void *arg, const struct ocre_container_info *in
 	print_container(arg, info);
 }
 
+static void print_for_program(void *arg, const struct ocre_container_info *info)
+{
+	ocre_shell_print(arg, "%s\t%s\t%s\t%d\n", info->id, container_statuses[info->status], info->image,
+			 info->detached);
+}
+
 int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	/* The session is only const because the commands do not change it */
 
 	void *arg = (void *)session;
+	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
 
 	switch (argc) {
 		case 1: {
-			header(session);
+			if (!porcelain) {
+				header(session);
+			}
 
-			if (ocre_context_get_containers(session->context, NULL, print_container, arg)) {
+			if (ocre_context_get_containers(session->context, NULL,
+							porcelain ? print_for_program : print_container, arg)) {
 				ocre_shell_message(session, "Failed to list containers\n");
 				return -1;
 			}
@@ -55,7 +66,8 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 			return 0;
 		}
 		case 2: {
-			if (ocre_context_get_containers(session->context, argv[1], print_only_container, arg)) {
+			if (ocre_context_get_containers(session->context, argv[1],
+							porcelain ? print_for_program : print_only_container, arg)) {
 				ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 				return -1;
 			}

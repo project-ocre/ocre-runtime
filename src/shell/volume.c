@@ -33,23 +33,34 @@ static void print_volume(void *arg, const char *name)
 	ocre_shell_print(listing->session, "%s\n", name);
 }
 
+static void print_for_program(void *arg, const char *name)
+{
+	ocre_shell_print(arg, "%s\n", name);
+}
+
 static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
+
 	if (argc != 1) {
 		ocre_shell_message(session, "'%s volume ls' does not take arguments\n\n", session->name);
-		ocre_shell_message(session, "Usage: %s volume ls\n", session->name);
+		ocre_shell_message(session, "Usage: %s volume ls [--porcelain]\n", session->name);
 		ocre_shell_message(session, "\nLists the volumes.\n");
+		ocre_shell_message(session, "With '--porcelain', the output is for a program.\n");
 		return -1;
 	}
 
 	struct listing listing = {.session = session};
 
-	if (ocre_context_get_volumes(session->context, print_volume, &listing)) {
+	if (ocre_context_get_volumes(session->context, porcelain ? print_for_program : print_volume,
+				     porcelain ? (void *)session : &listing)) {
 		ocre_shell_message(session, "Failed to list volumes\n");
 		return -1;
 	}
 
-	print_header(&listing);
+	if (!porcelain) {
+		print_header(&listing);
+	}
 
 	return 0;
 }
