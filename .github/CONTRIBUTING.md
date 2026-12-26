@@ -90,6 +90,8 @@ If your pull request is not accepted on the first try, don't get discouraged!
 
 To choose which tests to run before a pull request, check [Tests](../docs/tests/README.md).
 
+If you change something that a user can notice, add a line to the [changelog](../CHANGELOG.md).
+
 ### Commit Messages
 
 Each commit message includes a subject and a body, separated by an empty line.

@@ -1,0 +1,70 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Changelog
+
+What changes for the users of Ocre in each release. The format is the one of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). While the first number is 0, a new minor version can break the compatibility.
+
+If you change something that a user can notice, add a line to the section `Unreleased` in the same pull request.
+
+## [Unreleased]
+
+This is compared to the code that already had the version 0.7.0 in December 2025, which was never released.
+
+### Added
+
+- **Linux programs:** the `ocred` daemon with its `ocre` command line, and an `ocre` command line that needs no daemon. Each container has its own process, so a crash does not affect the others.
+- **[Packages](docs/Packages.md)** for Debian, Ubuntu, Raspberry Pi OS and Fedora, with services for systemd. The daemon runs as its own user, and without the daemon, each user has their own containers.
+- **[OCI image](docs/OciImage.md)** with the daemon, for Docker and Podman.
+- **[NuttX](docs/GetStartedNuttx.md):** the same `ocre` command and the same library as on the other systems, and a firmware for two boards.
+- **New boards:** the [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) and the [ESP32-S3-DevKitC-1](docs/boards/zephyr/esp32s3_devkitc.md), both with Wi-Fi, and with Zephyr or NuttX. The containers use their external memory.
+- **Firmware ready to flash**, for Zephyr and NuttX.
+- **[Virtual files](docs/vfs/README.md)** (experimental): with `-D PATH=DRIVER`, a container gets a timer, a pin, a connection to one server, a file of the host, the registers of a device, or messages and connections to other containers. It uses them like any other file, without a special library. The drivers and their options can still change.
+- **Restart policies:** `--restart` with `no`, `on-failure[:MAX_RETRIES]`, `always` and `unless-stopped`.
+- **Containers after a restart of the system:** they are still there, also on devices, and the ones with the policies `always` and `unless-stopped` start again. In your own application, enable `CONFIG_OCRE_KEEP_CONTAINERS`.
+- **`ocre pull` with https**, also on devices.
+- **`ocre stop`**, which asks a container to end. A program can have a handler for `SIGTERM` to save its data. This also happens when the system shuts down.
+- **`ocre pause`** and `ocre unpause` work, on all the systems.
+- **`ocre logs`**, to see the output of a container.
+- **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it.
+- **`--rm`**, to remove a container when it exits, also in the background.
+- **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`.
+- **[AOT images](docs/WritingContainers.md#aot-images)**, which are compiled to native code.
+- `ocre wait` tells how a container ended: exit code, error, or killed.
+- The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed.
+- `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
+- [Custom runtime engines](docs/CustomRuntime.md), with a sample.
+- An [SBOM](docs/Sbom.md) for each package and each firmware: the list of everything that is in it, with the licenses.
+- The documentation as a website, with an API reference.
+
+### Changed
+
+- **The exit status of `ocre_container_wait()`** has the same format as in `waitpid()`. Read it with `OCRE_WIFEXITED()` and the other macros in `ocre/container.h`.
+- **`ocre_context_create_container()`** has new parameters: `auto_remove`, and the file descriptors of the standard streams. `struct ocre_container_args` has new members, so initialize it with zeros or with the names of the members.
+- **A pointer to a container** is valid until the container is removed. If this can happen at any time, use the new functions `ocre_context_hold_container()` and `ocre_container_release()`.
+- **The files of a container** are in the subdirectory `rootfs` of its directory.
+- **The interface of the runtime engines** (`ocre/runtime/vtable.h`): the shared heap is a parameter of `create`. Each context has its own one. There are new functions, for example to pause a container.
+- **The samples `supervisor` and `static_checks` do not exist anymore.** The programs for Linux are in `src/programs`, and the one with the shell for Zephyr is `src/samples/firmware`.
+- The default build for Linux has no container images. Download them, or choose them with `OCRE_SDK_PRELOADED_IMAGES`.
+- `CONFIG_OCRE_NETWORKING` needs `CONFIG_NET_IPV4` or `CONFIG_NET_IPV6`, instead of enabling both.
+- `ocre image rm` refuses to remove an image that a container uses.
+- `ocre kill` waits until the container has ended.
+- Zephyr 4.5.1, with [two changes](docs/BuildSystemZephyr.md#changes-in-zephyr) that are not there yet, and a newer version of the runtime engine.
+- Much less memory on Linux: the threads of the containers have smaller stacks.
+
+### Removed
+
+- **The capability `ocre:api`**, with its timers, GPIO, sensors and messages. Images that use `ocre_api.h`, such as `blinky`, `publisher` and `subscriber`, do not work anymore. Change them to [use virtual files](docs/vfs/FromOcreApi.md). There is no replacement for the sensors yet. The options `CONFIG_OCRE_API`, `CONFIG_OCRE_TIMER`, `CONFIG_OCRE_GPIO`, `CONFIG_OCRE_SENSORS` and `CONFIG_OCRE_CONTAINER_MESSAGING` do not exist anymore.
+- **The shared heap at a fixed address**, for the registers of a device: `CONFIG_OCRE_SHARED_HEAP_BUF_PHYSICAL`, `CONFIG_OCRE_SHARED_HEAP_BUF_VIRTUAL` and `CONFIG_OCRE_SHARED_HEAP_BUF_ADDRESS`. Use the driver [`mmio`](docs/vfs/drivers/mmio.md) instead.
+
+### Fixed
+
+- On Zephyr, a container can use several directories, and several containers can use files at the same time.
+- On Zephyr, writing to an existing file replaces its content.
+- `ocre pull` never leaves an incomplete image, also if the system crashes. In the firmware, it reports the errors of the server, and follows redirections.
+- A container that is blocked on its input, its output or the network can be killed.
+- An image that is not valid cannot crash the daemon.
+- Two crashes of the firmware when containers use sockets.
+- On Linux, `ocre pull` does not follow a redirection from https to http.
