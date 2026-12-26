@@ -81,10 +81,15 @@ class Licenses:
                 return values
         return None
 
-    def of_file(self, name):
-        """The license that somebody found out by reading the file, or None"""
+    def of_file(self, name, found):
+        """The license of a file, or None. Usually, it is the one that the lines for SPDX in the file have"""
         rule = self._find(self.files, name)
-        return rule and rule["license"]
+        expression = join(found) if found else None
+        # Somebody has read the file. If its lines are wrong, the rule has to say which ones, so that it ends when they
+        # are corrected.
+        if rule and rule.get("instead_of") == expression:
+            return rule["license"]
+        return expression
 
     def describe(self, name):
         """The text of the license of a file with an exception, or at least what we know about it"""
