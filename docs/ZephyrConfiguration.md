@@ -201,6 +201,16 @@ On the boards with an RP2350 and external RAM, such as the [Pico Plus 2 W](board
 
 On the ESP32 boards, `CONFIG_ESP_SPIRAM` enables both. Zephyr then gives 1 MB to this heap, and Ocre changes the default of `CONFIG_ESP_SPIRAM_HEAP_SIZE` to most of the external RAM. Check the [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md#modules) board.
 
+These are the samples that use the external RAM on the boards that have it:
+
+| Board | Samples | How it is enabled |
+|-------|---------|-------------------|
+| `b_u585i_iot02a` | Only `firmware` | In the file of the sample for this board, `boards/b_u585i_iot02a.conf` |
+| `pico_plus2/rp2350b/m33_0/w` | `mini`, `demo` and `firmware` | By Ocre, for every application |
+| `esp32s3_devkitc` | `mini`, `demo` and `firmware` | In the file of each sample for this board |
+
+On NuttX, the [firmware](samples/firmware.md#nuttx) for the Pico Plus 2 W and for the ESP32-S3 also uses it, as a part of the heap.
+
 ### Stacks
 
 `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](WritingContainers.md#limits), but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.
