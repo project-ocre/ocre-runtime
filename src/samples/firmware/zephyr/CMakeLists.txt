@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# This file is to be used to build a zephyr firmware including the ocre demo
+# This file is to be used to build a zephyr firmware with the ocre command in its shell
 # automatically uses the ocre module in the parent directory
 
 cmake_minimum_required(VERSION 3.20.0)

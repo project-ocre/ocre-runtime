@@ -147,12 +147,6 @@ endif
 
 comment "WAMR options"
 
-config OCRE_WAMR_INTERPRETER
-    bool "Enable WASM interpreter"
-    default y
-    help
-        Enable interpreting WASM code.
-
 config OCRE_WAMR_AOT
     bool "Enable AOT execution"
     default n

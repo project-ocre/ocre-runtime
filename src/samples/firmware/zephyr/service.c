@@ -15,7 +15,7 @@
 
 struct ocre_context *ocre_global_context = NULL;
 
-static int ocre_service_init()
+static int ocre_service_init(void)
 {
 	/* Initialize Ocre Library */
 
@@ -25,9 +25,9 @@ static int ocre_service_init()
 
 	fprintf(stderr, "Initialized Ocre\n");
 
-	/* Create a context */
+	/* Create a context, in the directory of CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY */
 
-	ocre_global_context = ocre_create_context("/lfs/ocre");
+	ocre_global_context = ocre_create_context(NULL);
 	if (!ocre_global_context) {
 		fprintf(stderr, "Failed to create Ocre context\n");
 		ocre_deinitialize();
