@@ -24,3 +24,18 @@
 &rng {
 	status = "okay";
 };
+
+/* The LED is on a pin of the Wi-Fi chip. Its driver only works if Wi-Fi is in the firmware, so the board has no alias. */
+/ {
+	aliases {
+		led0 = &wifi_led;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		wifi_led: wifi_led {
+			gpios = <&cyw43_gpio 0 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
