@@ -16,6 +16,13 @@ target_sources(OcrePlatform
     stream.c
 )
 
+if(CONFIG_OCRE_VFS_GPIO)
+    target_sources(OcrePlatform
+        PRIVATE
+        gpio.c
+    )
+endif()
+
 add_subdirectory(.. OcrePlatformBase)
 
 target_include_directories(OcrePlatform

@@ -46,7 +46,7 @@ Start with the quickest one that covers your change:
 | `src/platform/nuttx`, or a file of `src/platform/posix` that NuttX uses | System on NuttX, for both `sim` and QEMU |
 | `src/programs/nuttx` | System on NuttX, for both `sim` and QEMU |
 | `src/shell`, `docs/OcreCli.md` | Unit, end-to-end for all the targets |
-| `src/vfs`, `src/platform/zephyr/vfs` | Unit, system on Linux and Zephyr |
+| `src/vfs`, `src/platform/zephyr/vfs`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr |
 | `docs/vfs` | System on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) |
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |

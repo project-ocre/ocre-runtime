@@ -110,12 +110,21 @@ ocre_add_unit_test(vfs_gpio
     SOURCES
         gpio.c
         zephyr/fake_gpio.c
-        ../../../src/platform/zephyr/vfs/gpio.c
+        ../../../src/vfs/drivers/gpio.c
+        ../../../src/platform/zephyr/gpio.c
     LIBRARIES OcreTestVfs OcrePlatform
 )
 
 target_include_directories(test_vfs_gpio PRIVATE
     zephyr
+)
+
+# The same driver, as on the systems with a file descriptor for each pin
+ocre_add_unit_test(vfs_gpio_descriptor
+    SOURCES
+        gpio_descriptor.c
+        ../../../src/vfs/drivers/gpio.c
+    LIBRARIES OcreTestVfs OcrePlatform
 )
 
 ocre_add_unit_test(vfs_mmio

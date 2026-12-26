@@ -77,7 +77,7 @@ endif()
 if(CONFIG_OCRE_VFS_GPIO)
     target_sources(OcreVfs
         PRIVATE
-        ../platform/zephyr/vfs/gpio.c
+        drivers/gpio.c
     )
 endif()
 
