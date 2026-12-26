@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 #include <ocre/vfs.h>
-#include <ocre/vfs_container.h>
+#include "../../../src/vfs/vfs_container.h"
 
 /* One virtual file in a container that runs, to test a driver through the core as a container would */
 

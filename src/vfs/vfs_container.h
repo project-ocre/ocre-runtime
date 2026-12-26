@@ -10,12 +10,12 @@
 
 #include <ocre/vfs.h>
 
-/**
- * @file vfs_container.h
- * @brief The virtual files of one container
+/*
+ * The virtual files of one container.
  *
- * This is the interface for the runtime engines, not for the drivers. A runtime engine uses it to serve the files that
- * its container opens.
+ * This is the interface between the core and the code that serves the files of a container for the runtime engine,
+ * src/runtime/wamr-wasip1/wasi_vfs.c. It is not for the drivers, and it is not public: it follows what that code needs,
+ * and changes with it.
  *
  * All the functions that return int or ssize_t return a negative errno value on failure.
  */

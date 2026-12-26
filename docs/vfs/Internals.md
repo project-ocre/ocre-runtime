@@ -29,7 +29,7 @@ The solid arrows are calls that do the work. The dotted ones only tell the core 
 | Watch | `src/vfs/watch.c` | One thread for all the containers, which waits for the sockets and devices that the drivers use. It only exists while there is something to wait for |
 | Drivers | `src/vfs/drivers`, and what depends on the system in `src/platform` | [The interface](WritingDrivers.md#the-interface) is in `<ocre/vfs.h>` |
 
-The interface between the core and a runtime engine is `<ocre/vfs_container.h>`. Another [runtime engine](../CustomRuntime.md) can use it too.
+The interface between the core and the WASI functions is `src/vfs/vfs_container.h`. It is not public: another [runtime engine](../CustomRuntime.md) cannot use the drivers yet.
 
 ## The WASI functions
 
