@@ -215,6 +215,27 @@ finish:
 	return ret;
 }
 
+/* Not in all the builds: these are from the coverage, and from the address sanitizer */
+extern int __llvm_profile_write_file(void) __attribute__((weak));
+extern void __lsan_do_leak_check(void) __attribute__((weak));
+
+void ocre_process_end(int status)
+{
+	fflush(NULL);
+
+	/* exit() would do this */
+
+	if (__llvm_profile_write_file) {
+		__llvm_profile_write_file();
+	}
+
+	if (__lsan_do_leak_check) {
+		__lsan_do_leak_check();
+	}
+
+	_exit(status);
+}
+
 static pid_t flush_and_fork(void)
 {
 	/* What is still in the buffers would be written by both processes */
@@ -264,7 +285,7 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
 
-		exit(getppid() == supervisor ? run(params, ends[1]) : 1);
+		ocre_process_end(getppid() == supervisor ? run(params, ends[1]) : 1);
 	}
 
 	close(ends[1]);
@@ -296,7 +317,7 @@ int ocre_process_check(const char *workdir, const char *id, const struct ocre_co
 		int rc = load(&params) ? 0 : 1;
 
 		close_context();
-		exit(rc);
+		ocre_process_end(rc);
 	}
 
 	while (pid > 0 && waitpid(pid, &status, 0) < 0) {
