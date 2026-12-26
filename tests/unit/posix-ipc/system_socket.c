@@ -55,11 +55,12 @@ void tearDown(void)
 	rmdir(DIRECTORY);
 }
 
+/* The system and the other processes only see the user, but the process can be root again at its end */
 static void become(uid_t user, bool in_group)
 {
 	const gid_t group = SYSTEM;
 
-	if (setgroups(in_group ? 1 : 0, &group) || setresgid(user, user, user) || setresuid(user, user, user)) {
+	if (setgroups(in_group ? 1 : 0, &group) || setresgid(user, user, ROOT) || setresuid(user, user, ROOT)) {
 		_exit(UNEXPECTED);
 	}
 
@@ -108,9 +109,26 @@ static pid_t start_daemon(const char *path, uid_t user)
 	return pid;
 }
 
+/* Only exists in the build for the coverage report */
+extern int __llvm_profile_write_file(void) __attribute__((weak));
+
+/* Not exit(), because the leak check cannot look into a process of another user. So the coverage is written here, and
+ * only root can create the file.
+ */
+static void end_client(int result)
+{
+	if (__llvm_profile_write_file && (seteuid(ROOT) || __llvm_profile_write_file())) {
+		result = UNEXPECTED;
+	}
+
+	_exit(result);
+}
+
 static int run_client(const char *path, uid_t user, bool in_group)
 {
 	int status;
+
+	fflush(stdout);
 
 	pid_t pid = fork();
 	if (!pid) {
@@ -123,18 +141,18 @@ static int run_client(const char *path, uid_t user, bool in_group)
 		capture_stop();
 
 		if (!rc) {
-			_exit(response.result == 7 ? SERVED : UNEXPECTED);
+			end_client(response.result == 7 ? SERVED : UNEXPECTED);
 		}
 
 		if (strstr(captured_stderr, "belongs to another user")) {
-			_exit(REFUSED);
+			end_client(REFUSED);
 		}
 
 		if (strstr(captured_stderr, "sudo usermod -aG daemon \"$USER\"\n")) {
-			_exit(NOT_IN_GROUP);
+			end_client(NOT_IN_GROUP);
 		}
 
-		_exit(strstr(captured_stderr, "Only the user 'root' can use it\n") ? ONLY_FOR_ROOT : UNEXPECTED);
+		end_client(strstr(captured_stderr, "Only the user 'root' can use it\n") ? ONLY_FOR_ROOT : UNEXPECTED);
 	}
 
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
