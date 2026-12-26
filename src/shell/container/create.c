@@ -63,11 +63,15 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 
 int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	int ret = -1;
+	/* The user must be able to tell the exit code of a container from a failure of this command */
+
+	const bool run = !strcmp(argv[0], "run");
+	int ret = run ? OCRE_SHELL_NOT_STARTED : -1;
 
 	if (argc < 2) {
 		ocre_shell_message(session, "'%s container %s' requires arguments\n\n", session->name, argv[0]);
-		return usage(session, argv[0]);
+		usage(session, argv[0]);
+		return ret;
 	}
 
 	bool detached = false;
@@ -76,10 +80,20 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	const char *restart = NULL;
 	const char *runtime = NULL;
 	const char *container_id = NULL;
-	const char **capabilities = NULL;
-	const char **environment = NULL;
-	const char **mounts = NULL;
-	const char **devices = NULL;
+
+	/* None of the lists can have more entries than there are arguments, and each one ends with NULL */
+
+	const size_t size = argc + 1;
+	const char **lists = calloc(4 * size, sizeof(char *));
+	if (!lists) {
+		ocre_shell_message(session, "Not enough memory for the options\n");
+		return ret;
+	}
+
+	const char **capabilities = lists;
+	const char **environment = lists + size;
+	const char **mounts = lists + 2 * size;
+	const char **devices = lists + 3 * size;
 
 	size_t capabilities_count = 0;
 	size_t environment_count = 0;
@@ -87,7 +101,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	size_t devices_count = 0;
 
 	int opt;
-	while ((opt = getopt_long(argc, argv, "+dD:e:ik:n:r:v:", long_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+:dD:e:ik:n:r:v:", long_options, NULL)) != -1) {
 		switch (opt) {
 			case 'd': {
 				if (detached) {
@@ -100,6 +114,12 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			case 'i': {
+				if (interactive) {
+					ocre_shell_message(session, "The open input can be set only once\n\n");
+					usage(session, argv[0]);
+					goto cleanup;
+				}
+
 				interactive = true;
 				continue;
 			}
@@ -130,14 +150,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				/* Check if the provided container ID is valid */
-
-				if (optarg && !ocre_is_valid_name(optarg)) {
-					ocre_shell_message(
-						session,
-						"Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] "
-						"(lowercase alphanumeric) and cannot start with '.'\n",
-						optarg);
+				if (!ocre_shell_check_name(session, "container ID", optarg)) {
 					goto cleanup;
 				}
 
@@ -161,13 +174,6 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				const char **new_mounts = realloc(mounts, sizeof(char *) * (mounts_count + 1));
-				if (!new_mounts) {
-					goto cleanup;
-				}
-
-				mounts = new_mounts;
-
 				mounts[mounts_count++] = optarg;
 				continue;
 			}
@@ -177,13 +183,6 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					ocre_shell_message(session, "Invalid device format: '%s': %s\n", optarg, error);
 					goto cleanup;
 				}
-
-				const char **new_devices = realloc(devices, sizeof(char *) * (devices_count + 1));
-				if (!new_devices) {
-					goto cleanup;
-				}
-
-				devices = new_devices;
 
 				devices[devices_count++] = optarg;
 				continue;
@@ -198,73 +197,26 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				const char **new_capabilities =
-					realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
-				if (!new_capabilities) {
-					goto cleanup;
-				}
-
-				capabilities = new_capabilities;
-
 				capabilities[capabilities_count++] = optarg;
 				continue;
 			}
 			case 'e': {
-				const char **new_environment =
-					realloc(environment, sizeof(char *) * (environment_count + 1));
-				if (!new_environment) {
-					goto cleanup;
-				}
-
-				environment = new_environment;
-
 				environment[environment_count++] = optarg;
 				continue;
 			}
 			default: {
 				/* There is no character for the long options */
 
-				if (optopt > 0 && optopt < OPTION_RM) {
-					ocre_shell_message(session, "Invalid option '-%c'\n", optopt);
-				} else {
-					ocre_shell_message(session, "Invalid option '%s'\n", argv[optind - 1]);
-				}
+				const char short_form[] = {'-', (char)optopt, '\0'};
+				const char *name = optopt > 0 && optopt < OPTION_RM ? short_form : argv[optind - 1];
+
+				ocre_shell_message(session,
+						   opt == ':' ? "Option '%s' needs a value\n" : "Invalid option '%s'\n",
+						   name);
 				goto cleanup;
 			}
 		}
 	}
-
-	const char **terminated_environment = realloc(environment, sizeof(char *) * (environment_count + 1));
-	if (!terminated_environment) {
-		goto cleanup;
-	}
-
-	environment = terminated_environment;
-	environment[environment_count++] = NULL;
-
-	const char **terminated_capabilities = realloc(capabilities, sizeof(char *) * (capabilities_count + 1));
-	if (!terminated_capabilities) {
-		goto cleanup;
-	}
-
-	capabilities = terminated_capabilities;
-	capabilities[capabilities_count++] = NULL;
-
-	const char **terminated_mounts = realloc(mounts, sizeof(char *) * (mounts_count + 1));
-	if (!terminated_mounts) {
-		goto cleanup;
-	}
-
-	mounts = terminated_mounts;
-	mounts[mounts_count++] = NULL;
-
-	const char **terminated_devices = realloc(devices, sizeof(char *) * (devices_count + 1));
-	if (!terminated_devices) {
-		goto cleanup;
-	}
-
-	devices = terminated_devices;
-	devices[devices_count++] = NULL;
 
 	if (optind >= argc) {
 		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
@@ -281,14 +233,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		goto cleanup;
 	}
 
-	/* Check if the provided image ID is valid */
-
-	if (argv[optind] && !ocre_is_valid_name(argv[optind])) {
-		ocre_shell_message(
-			session,
-			"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'\n",
-			argv[optind]);
+	if (!ocre_shell_check_name(session, "image ID", argv[optind])) {
 		goto cleanup;
 	}
 
@@ -314,28 +259,25 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 
 	*session->held = container;
 
-	if (!strcmp(argv[0], "run")) {
+	int exit_status = 0;
+
+	if (run) {
 		ocre_container_set_foreground(container, session->io->out, session->io->err);
 
-		if (ocre_container_start(container)) {
+		if (ocre_container_start_and_wait(container, &exit_status)) {
 			ocre_shell_message(session, "Failed to start container\n");
 			goto cleanup;
 		}
 	}
 
-	if (detached || !strcmp(argv[0], "create")) {
-		const char *cid = ocre_container_get_id(container);
-
-		ocre_shell_print(session, "%s\n", cid);
+	if (detached || !run) {
+		ocre_shell_print(session, "%s\n", ocre_container_get_id(container));
 	}
 
-	ret = 0;
+	ret = ocre_shell_exit_code(exit_status);
 
 cleanup:
-	free(mounts);
-	free(devices);
-	free(capabilities);
-	free(environment);
+	free(lists);
 
 	return ret;
 }

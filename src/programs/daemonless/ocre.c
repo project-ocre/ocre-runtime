@@ -166,5 +166,5 @@ int main(int argc, char *argv[])
 	ocre_destroy_context(context);
 	ocre_deinitialize();
 
-	return rc ? 1 : 0;
+	return rc;
 }

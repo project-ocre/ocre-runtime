@@ -23,7 +23,7 @@
  * @param argc Number of arguments, including the name of the command
  * @param argv The arguments
  *
- * @return Zero on success
+ * @return The exit status of the command, as in ocre_shell()
  */
 int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t argc, char **argv);
 

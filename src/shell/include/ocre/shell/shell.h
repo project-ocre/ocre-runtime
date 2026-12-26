@@ -15,7 +15,7 @@
 /**
  * @brief What the commands read from and write to, as file descriptors, and the program they are in
  *
- * On Zephyr, there can be more than one shell at the same time, such as the console and telnet.
+ * There can be more than one at the same time, if the program runs the commands of several terminals.
  */
 struct ocre_shell_io {
 	int in;	       /**< What the user types. -1 if this is not possible. */
@@ -39,7 +39,9 @@ struct ocre_shell_io {
  * @param argc Number of arguments, including the name of the program
  * @param argv The arguments
  *
- * @return Zero on success
+ * @return The exit status of the command, for who typed it: 0 on success, 1 on failure, and 125 if "run" or "start" did
+ * not start the container. For "run" and "start" of a container that is not detached, it is the exit code of the
+ * container, or 128 plus the reason if it was terminated. The list is in docs/cli/commands.md.
  */
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[]);
 

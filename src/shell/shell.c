@@ -14,22 +14,6 @@
 #include <ocre/ocre.h>
 
 #include "command.h"
-#include "image.h"
-#include "image/ls.h"
-#include "image/pull.h"
-#include "volume.h"
-#include "container.h"
-#include "container/attach.h"
-#include "container/kill.h"
-#include "container/logs.h"
-#include "container/pause.h"
-#include "container/ps.h"
-#include "container/rm.h"
-#include "container/start.h"
-#include "container/unpause.h"
-#include "container/stop.h"
-#include "container/wait.h"
-#include "container/create.h"
 
 static int print_version(const struct ocre_shell_session *session, int argc, char **argv)
 {
@@ -46,7 +30,7 @@ static int print_version(const struct ocre_shell_session *session, int argc, cha
 	return 0;
 }
 
-static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)
+static int print_usage(const struct ocre_shell_session *session)
 {
 	ocre_shell_message(session, "Usage: %s [-v] <COMMAND>\n", session->name);
 
@@ -80,34 +64,39 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 
 static int help(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	print_usage(session, argc, argv);
+	print_usage(session);
 
 	return 0;
 }
 
 static const struct ocre_command commands[] = {
-	/* general commands */
 	{"help", help},
 	{"version", print_version},
 	{"image", ocre_shell_cmd_image},
 	{"volume", ocre_shell_cmd_volume},
 	{"container", ocre_shell_cmd_container},
-	/* container shortcuts */
-	{"logs", ocre_shell_cmd_container_logs},
-	{"ps", ocre_shell_cmd_container_ps},
-	{"create", ocre_shell_cmd_container_create_run},
-	{"run", ocre_shell_cmd_container_create_run},
-	{"start", ocre_shell_cmd_container_start},
-	{"stop", ocre_shell_cmd_container_stop},
-	{"attach", ocre_shell_cmd_container_attach},
-	{"kill", ocre_shell_cmd_container_kill},
-	{"wait", ocre_shell_cmd_container_wait},
-	{"pause", ocre_shell_cmd_container_pause},
-	{"unpause", ocre_shell_cmd_container_unpause},
-	{"rm", ocre_shell_cmd_container_rm},
-	/* image shortcuts */
-	{"images", ocre_shell_cmd_image_ls},
-	{"pull", ocre_shell_cmd_image_pull},
+};
+
+/* Short forms. Each one is a command of a group. */
+static const struct {
+	const char *name;
+	const char *command;
+	int (*group)(const struct ocre_shell_session *session, int argc, char **argv);
+} shortcuts[] = {
+	{"logs", "logs", ocre_shell_cmd_container},	  //
+	{"ps", "ps", ocre_shell_cmd_container},		  //
+	{"create", "create", ocre_shell_cmd_container},	  //
+	{"run", "run", ocre_shell_cmd_container},	  //
+	{"start", "start", ocre_shell_cmd_container},	  //
+	{"stop", "stop", ocre_shell_cmd_container},	  //
+	{"attach", "attach", ocre_shell_cmd_container},	  //
+	{"kill", "kill", ocre_shell_cmd_container},	  //
+	{"wait", "wait", ocre_shell_cmd_container},	  //
+	{"pause", "pause", ocre_shell_cmd_container},	  //
+	{"unpause", "unpause", ocre_shell_cmd_container}, //
+	{"rm", "rm", ocre_shell_cmd_container},		  //
+	{"images", "ls", ocre_shell_cmd_image},		  //
+	{"pull", "pull", ocre_shell_cmd_image},		  //
 };
 
 struct ocre_container *ocre_shell_get_container(const struct ocre_shell_session *session, const char *id)
@@ -127,6 +116,49 @@ struct ocre_container *ocre_shell_get_container(const struct ocre_shell_session 
 	return strcmp(ocre_container_get_id(container), id) ? NULL : container;
 }
 
+struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id)
+{
+	struct ocre_container *container = ocre_shell_get_container(session, id);
+
+	if (!container) {
+		ocre_shell_message(session, "Failed to get container '%s'\n", id);
+	}
+
+	return container;
+}
+
+bool ocre_shell_check_name(const struct ocre_shell_session *session, const char *kind, const char *name)
+{
+	if (ocre_is_valid_name(name)) {
+		return true;
+	}
+
+	ocre_shell_message(session,
+			   "Invalid characters in %s '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and cannot "
+			   "start with '.' or '-'\n",
+			   kind, name);
+
+	return false;
+}
+
+/* Run a command, or a command of a group. Returns what the user gets as the exit status. */
+static int run(const struct ocre_shell_session *session, int (*func)(const struct ocre_shell_session *, int, char **),
+	       int argc, char **argv)
+{
+	/* Forget the previous command, if there was one in this program. With 1, some libraries would continue in the
+	 * middle of its options. The commands tell the user what is wrong with an option, and not the C library.
+	 */
+
+	optind = 0;
+	opterr = 0;
+
+	int rc = func(session, argc, argv);
+
+	ocre_container_release(*session->held);
+
+	return rc < 0 ? OCRE_SHELL_FAILED : rc;
+}
+
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[])
 {
 	struct ocre_container *held = NULL;
@@ -143,47 +175,45 @@ int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int arg
 	for (; first < argc && argv[first][0] == '-'; first++) {
 		if (strcmp(argv[first], "-v")) {
 			ocre_shell_message(session, "Invalid option: '%s'\n", argv[first]);
-			return -1;
+			return OCRE_SHELL_FAILED;
 		}
 
 		if (verbose) {
 			ocre_shell_message(session, "'-v' can be set only once\n\n");
-			print_usage(session, argc, argv);
-			return -1;
+			print_usage(session);
+			return OCRE_SHELL_FAILED;
 		}
 
 		verbose = true;
 	}
 
 	if (argc <= first) {
-		return print_usage(session, argc, argv);
+		print_usage(session);
+		return OCRE_SHELL_FAILED;
 	}
 
-	if (verbose) {
-		ocre_shell_message(session, "Using context: %p\n", ctx);
-
-		if (io->set_verbose) {
-			io->set_verbose();
-		}
+	if (verbose && io->set_verbose) {
+		io->set_verbose();
 	}
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		if (!strcmp(argv[first], commands[i].name)) {
-			/* Forget the previous command, if there was one in this program. With 1, some libraries
-			 * would continue in the middle of its options.
-			 */
+			return run(session, commands[i].func, argc - first, &argv[first]);
+		}
+	}
 
-			optind = 0;
+	for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++) {
+		if (!strcmp(argv[first], shortcuts[i].name)) {
+			/* As if the user had typed the name of the group before it, which the group does not read */
 
-			int rc = commands[i].func(session, argc - first, &argv[first]);
+			argv[first] = (char *)shortcuts[i].command;
 
-			ocre_container_release(held);
-
-			return rc;
+			return run(session, shortcuts[i].group, argc - first + 1, &argv[first - 1]);
 		}
 	}
 
 	ocre_shell_message(session, "Invalid command: '%s %s'\n\n", argv[0], argv[first]);
+	print_usage(session);
 
-	return print_usage(session, argc, argv);
+	return OCRE_SHELL_FAILED;
 }

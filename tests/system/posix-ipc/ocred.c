@@ -1133,14 +1133,17 @@ void test_cli_without_daemon(void)
 		snprintf(command, sizeof(command), OCRE_CLI_PATH " -H /does/not/exist %s; echo $?", commands[i]);
 		run(command, output, sizeof(output));
 
-		/* The status can come after some output. A negative return value from main() becomes 255. */
+		/* The status can come after some output. It is the one of any other failure of the command. */
 
 		const char *status = strrchr(output, '\n');
 		TEST_ASSERT_NOT_NULL(status);
 		while (status > output && status[-1] != '\n') {
 			status--;
 		}
-		TEST_ASSERT_TRUE_MESSAGE(atoi(status) == 1 || atoi(status) == 255, commands[i]);
+
+		const bool starts = !strncmp(commands[i], "run", 3) || !strncmp(commands[i], "start", 5);
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(starts ? 125 : 1, atoi(status), commands[i]);
 	}
 }
 
@@ -1857,7 +1860,7 @@ void test_cli_auto_remove(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " create --rm -n id return1.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("id\n", output);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(1, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d --rm -n id  sleep5_return0.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("id\n", output);

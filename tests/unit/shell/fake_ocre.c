@@ -7,6 +7,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -98,12 +99,15 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		if (!fake.containers[i].id) {
 			fake.containers[i].id = container_id ? container_id : "random";
 			fake.containers[i].image = image;
+			fake.containers[i].detached = detached;
 			fake.containers[i].status = OCRE_CONTAINER_STATUS_CREATED;
 			return &fake.containers[i];
 		}
 	}
 
-	return NULL;
+	/* The test needs a larger table. To fail here would look like a failure that the test asked for. */
+
+	abort();
 }
 
 struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
@@ -244,9 +248,18 @@ static int change(const char *name, const struct ocre_container *container)
 	return fake.result;
 }
 
-int ocre_container_start(struct ocre_container *container)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status)
 {
+	if (status) {
+		*status = container->detached ? 0 : container->exit_code;
+	}
+
 	return change("start", container);
+}
+
+bool ocre_container_is_detached(struct ocre_container *container)
+{
+	return container->detached;
 }
 
 int ocre_container_stop(struct ocre_container *container)

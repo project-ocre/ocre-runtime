@@ -327,7 +327,9 @@ void test_exit_code_is_kept(void)
 {
 	char output[1024];
 
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -n id return1.wasm", output, sizeof(output)));
+	/* The command returns the exit code of the container */
+
+	TEST_ASSERT_EQUAL_INT(1, run(OCRE_PATH " run -n id return1.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("1\n", output);
 }
@@ -1065,7 +1067,7 @@ void test_working_directory_option(void)
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, run("cp " WORKDIR "/images/return1.wasm ./other/images && " OCRE_PATH
-				     " -w ./other run -n new return1.wasm && " OCRE_PATH " -w ./other wait new",
+				     " -w ./other run -n new return1.wasm; " OCRE_PATH " -w ./other wait new",
 				     output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("1\n", output);
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "new"));
@@ -1078,7 +1080,7 @@ static int use_shared_heap(const char *workdir)
 	char output[1024];
 
 	snprintf(command, sizeof(command),
-		 OCRE_PATH " -w %s run -n heap -k ocre:shared_heap shared_heap.wasm && " OCRE_PATH
+		 OCRE_PATH " -w %s run -n heap -k ocre:shared_heap shared_heap.wasm; " OCRE_PATH
 			   " -w %s wait heap && " OCRE_PATH " -w %s rm heap",
 		 workdir, workdir, workdir);
 	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
@@ -1332,7 +1334,7 @@ void test_cli_auto_remove(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " create --rm -n id return1.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("id\n", output);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " start id", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(1, run(OCRE_PATH " start id", output, sizeof(output)));
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -d --rm -n id " SLEEP_IMAGE, output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("id\n", output);

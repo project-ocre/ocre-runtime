@@ -35,9 +35,24 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 	int opt;
 	const char *keys = NULL;
 
-	while ((opt = getopt_long(argc, argv, "+", long_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+:", long_options, NULL)) != -1) {
+		if (opt == ':') {
+			ocre_shell_message(session, "Option '--detach-keys' needs a value\n\n");
+			return usage(session);
+		}
+
 		if (opt != OPTION_DETACH_KEYS) {
-			ocre_shell_message(session, "Invalid option '%s'\n", argv[optind - 1]);
+			/* There is no character for a long option */
+
+			const char short_form[] = {'-', (char)optopt, '\0'};
+
+			ocre_shell_message(session, "Invalid option '%s'\n\n",
+					   optopt > 0 && optopt < OPTION_DETACH_KEYS ? short_form : argv[optind - 1]);
+			return usage(session);
+		}
+
+		if (keys) {
+			ocre_shell_message(session, "The keys to leave can be set only once\n\n");
 			return usage(session);
 		}
 
@@ -63,9 +78,8 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 		return -1;
 	}
 
-	struct ocre_container *container = ocre_shell_get_container(session, id);
+	struct ocre_container *container = ocre_shell_find_container(session, id);
 	if (!container) {
-		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;
 	}
 

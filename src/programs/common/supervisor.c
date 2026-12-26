@@ -354,7 +354,9 @@ static void container_ended(void)
 		finish();
 	}
 
-	respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, started ? 0 : -1);
+	/* Who still waits has started a container that is not detached, or one that did not start */
+
+	respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, !started ? -1 : config.detached ? 0 : exit_status);
 	respond_waiting(OCRE_IPC_CONTAINER_WAIT, started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED, exit_status);
 }
 

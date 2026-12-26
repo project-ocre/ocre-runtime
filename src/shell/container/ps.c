@@ -12,13 +12,8 @@
 
 #include "../command.h"
 
-static const char *container_statuses[] = {"UNKNOWN", //
-					   "CREATED", //
-					   "RUNNING", //
-					   "PAUSED ", //
-					   "EXITED ", //
-					   "STOPPED", //
-					   "ERROR  "};
+static const char *const container_statuses[] = {"UNKNOWN", "CREATED", "RUNNING", "PAUSED",
+						 "EXITED",  "STOPPED", "ERROR"};
 
 static int usage(const struct ocre_shell_session *session)
 {
@@ -112,9 +107,8 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 			return list_containers(session);
 		}
 		case 2: {
-			struct ocre_container *container = ocre_shell_get_container(session, argv[1]);
+			struct ocre_container *container = ocre_shell_find_container(session, argv[1]);
 			if (!container) {
-				ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
 				return -1;
 			}
 

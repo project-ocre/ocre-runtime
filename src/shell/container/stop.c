@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <getopt.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,13 @@
 
 /* For who cannot press Ctrl-C, for example with MCUmgr */
 #define GIVE_UP_AFTER_MS   10000
+
+/* There are none. But only this function reads the options in the same way in all the C libraries: it stops at the
+ * first argument that is not an option, and it tells if a value is missing.
+ */
+static const struct option long_options[] = {
+	{NULL, 0, NULL, 0},
+};
 
 static int usage(const struct ocre_shell_session *session)
 {
@@ -91,10 +99,15 @@ static bool is_interrupted(const struct ocre_shell_session *session)
 	return len > 0 && memchr(keys, CTRL_C, len);
 }
 
-int ocre_shell_wait_until_killed(const struct ocre_shell_session *session, struct ocre_container *container)
+/* Wait until a container that was killed has ended. Returns non-zero, with a message for the user, if it does not end
+ * and the user does not want to wait anymore, or cannot tell it.
+ */
+static int wait_until_killed(const struct ocre_shell_session *session, struct ocre_container *container)
 {
 	for (int elapsed = 0; is_running(container); elapsed += POLL_INTERVAL_MS) {
-		/* This can take forever, for example with an AOT image on Zephyr that never calls the system */
+		/* This can take forever, for example with an AOT image that never calls the system, if the containers
+		 * are threads of this program
+		 */
 
 		if ((elapsed >= INTERRUPT_AFTER_MS && is_interrupted(session)) ||
 		    (elapsed >= GIVE_UP_AFTER_MS && session->io->in < 0)) {
@@ -109,35 +122,51 @@ int ocre_shell_wait_until_killed(const struct ocre_shell_session *session, struc
 	return 0;
 }
 
+/* A stopped container can be about to start again, if it has a restart policy */
+static bool can_end(struct ocre_container *container)
+{
+	ocre_container_status_t status = ocre_container_get_status(container);
+
+	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED ||
+	       status == OCRE_CONTAINER_STATUS_STOPPED;
+}
+
 int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	int opt;
 	int seconds = DEFAULT_TIMEOUT_S;
 
-	if (argc == 4 && !strcmp(argv[1], "-t")) {
-		if (parse_timeout(argv[2], &seconds)) {
-			ocre_shell_message(session, "Invalid number of seconds: '%s'\n\n", argv[2]);
+	while ((opt = getopt_long(argc, argv, "+:t:", long_options, NULL)) != -1) {
+		if (opt != 't') {
+			/* There is no character for something that looks like a long option */
+
+			const char short_form[] = {'-', (char)optopt, '\0'};
+
+			ocre_shell_message(session,
+					   opt == ':' ? "Option '%s' needs a value\n\n" : "Invalid option '%s'\n\n",
+					   optopt > 0 ? short_form : argv[optind - 1]);
 			return usage(session);
 		}
-	} else if (argc != 2 || argv[1][0] == '-') {
+
+		if (parse_timeout(optarg, &seconds)) {
+			ocre_shell_message(session, "Invalid number of seconds: '%s'\n\n", optarg);
+			return usage(session);
+		}
+	}
+
+	if (argc - optind != 1) {
 		ocre_shell_message(session, "'%s container stop' requires exactly one argument\n\n", session->name);
 		return usage(session);
 	}
 
-	const char *id = argv[argc - 1];
+	const char *id = argv[optind];
 
-	struct ocre_container *container = ocre_shell_get_container(session, id);
+	struct ocre_container *container = ocre_shell_find_container(session, id);
 	if (!container) {
-		ocre_shell_message(session, "Failed to get container '%s'\n", id);
 		return -1;
 	}
 
-	/* A stopped container can be about to start again, if it has a restart policy */
-
-	ocre_container_status_t status = ocre_container_get_status(container);
-
-	if ((status != OCRE_CONTAINER_STATUS_RUNNING && status != OCRE_CONTAINER_STATUS_PAUSED &&
-	     status != OCRE_CONTAINER_STATUS_STOPPED) ||
-	    ocre_container_stop(container)) {
+	if (!can_end(container) || ocre_container_stop(container)) {
 		ocre_shell_message(session, "Container '%s' is not running\n", id);
 		return -1;
 	}
@@ -147,12 +176,40 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 
 		ocre_container_kill(container);
 
-		if (ocre_shell_wait_until_killed(session, container)) {
+		if (wait_until_killed(session, container)) {
 			return -1;
 		}
 	}
 
 	ocre_shell_print(session, "%s\n", id);
+
+	return 0;
+}
+
+int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int argc, char **argv)
+{
+	if (argc != 2) {
+		ocre_shell_message(session, "'%s container kill' requires exactly one argument\n\n", session->name);
+		ocre_shell_message(session, "Usage: %s container kill CONTAINER\n", session->name);
+		ocre_shell_message(session, "\nKills a container in the Ocre context, and waits until it has ended.\n");
+		return -1;
+	}
+
+	struct ocre_container *container = ocre_shell_find_container(session, argv[1]);
+	if (!container) {
+		return -1;
+	}
+
+	if (!can_end(container) || ocre_container_kill(container)) {
+		ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
+		return -1;
+	}
+
+	if (wait_until_killed(session, container)) {
+		return -1;
+	}
+
+	ocre_shell_print(session, "%s\n", argv[1]);
 
 	return 0;
 }

@@ -61,8 +61,8 @@ The verbose mode writes more to the standard error:
 |---|---|
 | Daemon | The requests to the daemon and its responses. The messages of the runtime engine are in the log of the daemon |
 | Daemonless | The messages of Ocre and of the runtime engine, until the container starts |
-| Firmware | Only the address of the context. The other messages depend on the [configuration of the logs](https://docs.zephyrproject.org/latest/services/logging/index.html) of Zephyr |
-| NuttX | Only the address of the context. The other messages are written by `ocred`, where it was started |
+| Firmware | Nothing more. The messages depend on the [configuration of the logs](https://docs.zephyrproject.org/latest/services/logging/index.html) of Zephyr |
+| NuttX | Nothing more. The messages are written by `ocred`, where it was started |
 
 On Linux, each program has one more option, which must come before all the others: `-H SOCKET_PATH` [with the daemon](daemon.md#options), and `-w WORKDIR` [without a daemon](daemonless.md#options).
 
@@ -154,6 +154,8 @@ Usage: `ocre container run [options] IMAGE [ARG...]`
 
 The options are the same as for [`container create`](#container-create), which also explains the policies of `--restart`.
 
+With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
+
 ### `container start`
 
 Starts a container in the Ocre context.
@@ -162,7 +164,9 @@ Usage: `ocre container start CONTAINER`
 
 The container must be in CREATED or STOPPED status to be started.
 
-This succeeds as soon as the container is started. If the container cannot be executed after this, for example because the host directory of a mount does not exist, it exits with code 127. Use `container wait` to get it.
+If the container was created with `-d`, this prints its ID, and succeeds as soon as the container is started. Otherwise it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
+
+If the container cannot be executed after it is started, for example because the host directory of a mount does not exist, it exits with code 127. For a container with `-d`, use `container wait` to get it.
 
 ### `container stop`
 
@@ -372,6 +376,48 @@ Usage: `ocre volume rm VOLUME`
 
 This is refused if a container uses the volume, even if the container is not running. Remove the container first.
 
+## Exit status
+
+What a command returns to the shell, for example in `$?`, or in `retval` in the shell of Zephyr. It is the same in all the programs: with the daemon, without it, on NuttX and in a firmware for Zephyr. There is only [one difference](#if-ocre-cannot-work). The numbers are the ones of other container engines.
+
+| Value | Meaning |
+|-------|---------|
+| 0 | The command succeeded. |
+| 1 | The command failed. |
+| 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
+| 130 | The user ended the command with Ctrl-C, on Linux and NuttX. |
+
+`run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#container-wait) prints:
+
+| Value | Meaning |
+|-------|---------|
+| 0 to 255 | The exit code of the container. |
+| 127 | The container could not be executed. |
+| 134 | The container was aborted by an error. |
+| 137 | The container was killed. |
+| 143 | The container was stopped, and it has no handler for `SIGTERM`. |
+| Another one above 128 | On Linux, the system ended the process of the container with a signal: 128 + the number of the signal. |
+
+A container can return any number, also 1, 125 or 130. If a script must be sure, it can create the container with `-d` and use `container wait`.
+
+For a detached container, `run` and `start` return 0 when the container has started. `container wait` returns 0 when it could print how the container ended.
+
+```sh
+ocre run --rm image.wasm && echo "the program succeeded"
+```
+
+### If `ocre` cannot work
+
+If `ocre` cannot connect to its daemon, or cannot use its working directory, all the commands fail. For `run` and `start`, the number depends on the program:
+
+| Program | `run` and `start` | The other commands |
+|---------|-------------------|--------------------|
+| With the daemon, on Linux | 125 | 1 |
+| Without a daemon | 1 | 1 |
+| On NuttX, also if there are [too many commands](../programs/nuttx.md) at the same time | 1 | 1 |
+
+The same happens if the daemon crashes or is killed while `run` or `start` waits for the container. Then the container had already started.
+
 ## Shortcuts
 
 The following shortcut commands are available for convenience:
@@ -401,7 +447,7 @@ The following shortcut commands are available for convenience:
 Container and image IDs, and the names of volumes, must follow specific naming conventions:
 
 - Valid characters are lowercase alphanumeric [a-z0-9] plus underscore (\_), hyphen (-), and dot (.)
-- Cannot start with a dot (.) or a hyphen (-)
+- Cannot start with a dot (.) or with a hyphen (-), which would look like an option
 
 ## Examples
 

@@ -146,6 +146,7 @@ static void test_invalid_commands(void)
 	ASSERT_REFUSED("-x ps");
 	ASSERT_REFUSED("-v");
 	ASSERT_REFUSED("-v -v ps");
+	ASSERT_REFUSED("container");
 	ASSERT_REFUSED("image");
 	ASSERT_REFUSED("image nothing");
 	ASSERT_REFUSED("volume");
@@ -164,12 +165,12 @@ static void test_verbose(void)
 }
 
 static int verbose_calls;
+static bool verbose_was_first;
 
+/* The output is captured now, so a failed assertion would not be seen */
 static void count_verbose(void)
 {
-	/* It must be before the command */
-
-	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	verbose_was_first = fake.calls[0] == '\0';
 	verbose_calls++;
 }
 
@@ -194,6 +195,10 @@ static void test_set_verbose(void)
 		TEST_ASSERT_EQUAL_INT(0, rc);
 		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
 		TEST_ASSERT_EQUAL_INT(verbose, verbose_calls);
+
+		/* It must be before the command */
+
+		TEST_ASSERT_TRUE(!verbose || verbose_was_first);
 	}
 }
 
@@ -333,6 +338,48 @@ static void test_create_failure(void)
 	TEST_ASSERT_NULL(strstr(fake.calls, "start"));
 }
 
+/* Without memory, nothing is created, and the user is told */
+static void test_create_without_memory(void)
+{
+	fail_alloc_start(1);
+	int rc = run("create -v a:/b -D /x=null -k c -e A=1 image");
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	TEST_ASSERT_EQUAL_INT(1, rc);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Not enough memory"));
+
+	fail_alloc_start(1);
+	rc = run("run image");
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	TEST_ASSERT_EQUAL_INT(125, rc);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+}
+
+/* A message that does not fit in the small buffer needs memory. Without it, the beginning is still there. */
+static void test_long_message_without_memory(void)
+{
+	char command[512];
+	char name[201];
+
+	memset(name, 'A', sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	snprintf(command, sizeof(command), "volume rm %s", name);
+
+	TEST_ASSERT_NOT_EQUAL(0, run(command));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, name));
+	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "cannot start with '.' or '-'\n"));
+
+	fail_alloc_start(1);
+	int rc = run(command);
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	TEST_ASSERT_NOT_EQUAL(0, rc);
+	TEST_ASSERT_EQUAL_INT(127, strlen(captured_stderr));
+	TEST_ASSERT_EQUAL_INT(0, strncmp(captured_stderr, "Invalid characters in volume name 'AAAA", 39));
+}
+
 static void test_run(void)
 {
 	ASSERT_ACCEPTED("run image", "create(image runtime=- id=- " DEFAULTS ") start(random) ");
@@ -358,6 +405,119 @@ static void test_run_failure(void)
 	TEST_ASSERT_NOT_NULL(strstr(fake.calls, "start(random)"));
 }
 
+/* The user has to tell these from each other in a script. The numbers are the ones of docs/cli/commands.md. */
+static void test_exit_status(void)
+{
+	static const struct {
+		int exit_status;
+		int expected;
+	} cases[] = {
+		{OCRE_W_EXITCODE(0, 0), 0},
+		{OCRE_W_EXITCODE(3, 0), 3},
+		{OCRE_W_EXITCODE(255, 0), 255},
+		{OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), 137},
+		{OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), 143},
+		{OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT), 134},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		/* The one that "run" creates is the first one too */
+
+		fake_ocre_reset();
+		fake.containers[0].exit_code = cases[i].exit_status;
+		TEST_ASSERT_EQUAL_INT(cases[i].expected, run("run image"));
+		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+		/* It still runs, so this is only about the start */
+
+		fake_ocre_reset();
+		fake.containers[0].exit_code = cases[i].exit_status;
+		TEST_ASSERT_EQUAL_INT(0, run("run -d image"));
+
+		fake_ocre_reset();
+		add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+		fake.containers[0].exit_code = cases[i].exit_status;
+		TEST_ASSERT_EQUAL_INT(cases[i].expected, run("start c"));
+		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+		fake.containers[0].detached = true;
+		TEST_ASSERT_EQUAL_INT(0, run("start c"));
+		TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
+
+		/* The command has worked. The result is what it prints. */
+
+		TEST_ASSERT_EQUAL_INT(0, run("wait c"));
+	}
+}
+
+/* Not a number that a container usually returns */
+static void test_exit_status_of_failures(void)
+{
+	static const char *const not_started[] = {"run",       "run -x image",	"run -n",
+						  "run Image", "start",		"start missing",
+						  "start c c", "container run", "container start"};
+	static const char *const failed[] = {"",	  "nothing",	  "-x ps",   "create",	   "create -x image",
+					     "container", "wait missing", "pause c", "rm missing", "ps missing",
+					     "image",	  "volume rm"};
+
+	add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+
+	for (size_t i = 0; i < sizeof(not_started) / sizeof(not_started[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(125, run(not_started[i]), not_started[i]);
+	}
+
+	for (size_t i = 0; i < sizeof(failed) / sizeof(failed[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(1, run(failed[i]), failed[i]);
+	}
+
+	/* It is created, but it does not start */
+
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(125, run("run image"));
+	TEST_ASSERT_EQUAL_INT(125, run("start c"));
+	TEST_ASSERT_EQUAL_INT(1, run("pause c"));
+
+	fake_ocre_reset();
+	fake.create_fails = true;
+	TEST_ASSERT_EQUAL_INT(125, run("run image"));
+	TEST_ASSERT_EQUAL_INT(1, run("create image"));
+
+	/* A container in the wrong status */
+
+	fake_ocre_reset();
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(125, run("start c"));
+	TEST_ASSERT_EQUAL_INT(1, run("rm c"));
+}
+
+static void test_missing_value(void)
+{
+	static const struct {
+		const char *command;
+		const char *message;
+	} cases[] = {
+		{"create -n", "Option '-n' needs a value\n"},
+		{"run -d -e", "Option '-e' needs a value\n"},
+		{"create --restart", "Option '--restart' needs a value\n"},
+		{"create -x image", "Invalid option '-x'\n"},
+		{"create --unknown image", "Invalid option '--unknown'\n"},
+		{"stop -t", "Option '-t' needs a value\n"},
+		{"stop -x c", "Invalid option '-x'\n"},
+		{"stop --nothing c", "Invalid option '--nothing'\n"},
+		{"attach --detach-keys", "Option '--detach-keys' needs a value\n"},
+		{"attach -xy c", "Invalid option '-x'\n"},
+		{"attach --unknown c", "Invalid option '--unknown'\n"},
+		{"logs -x c", "Invalid option '-x'\n"},
+	};
+
+	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		ASSERT_REFUSED(cases[i].command);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, cases[i].message), cases[i].command);
+	}
+}
+
 /* Commands with one container */
 
 static const struct {
@@ -379,6 +539,10 @@ static const struct {
 static void test_container_commands_in_each_status(void)
 {
 	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
+
+	/* Otherwise "start" waits for it, and does not print its ID */
+
+	fake.containers[0].detached = true;
 
 	for (size_t i = 0; i < CONTAINER_COMMANDS; i++) {
 		for (int status = 0; status < 7; status++) {
@@ -415,6 +579,15 @@ static void test_stop(void)
 	fake.ignores_stop = true;
 	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
 	ASSERT_ACCEPTED("stop -t 0 c", "stop(c) kill(c) ");
+
+	/* The other ways to write an option */
+
+	fake.ignores_stop = false;
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t60 c", "stop(c) ");
+
+	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t 1 -- c", "stop(c) ");
 }
 
 static void test_kill_waits(void)
@@ -570,6 +743,9 @@ static void test_shortcuts(void)
 		{"start c", "container start c", OCRE_CONTAINER_STATUS_CREATED},
 		{"wait c", "container wait c", OCRE_CONTAINER_STATUS_STOPPED},
 		{"kill c", "container kill c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"stop c", "container stop c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"pause c", "container pause c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"unpause c", "container unpause c", OCRE_CONTAINER_STATUS_PAUSED},
 		{"rm c", "container rm c", OCRE_CONTAINER_STATUS_STOPPED},
 		{"images", "image ls", OCRE_CONTAINER_STATUS_STOPPED},
 	};
@@ -582,6 +758,10 @@ static void test_shortcuts(void)
 			fake_ocre_reset();
 			fake.images[0] = (struct ocre_image){.name = "image.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
 			add_container("c", shortcuts[i].status);
+
+			/* So that "start" prints its ID, as the others */
+
+			fake.containers[0].detached = true;
 
 			TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(j ? shortcuts[i].command : shortcuts[i].shortcut),
 						      shortcuts[i].shortcut);
@@ -778,6 +958,7 @@ static void test_image_pull_errors(void)
 	ASSERT_REFUSED("pull http://host/");
 	ASSERT_REFUSED("pull http://host/A");
 	ASSERT_REFUSED("pull http://host/a ../a");
+	ASSERT_REFUSED("pull http://host/a b c");
 
 	fake.result = 1;
 	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/a"));
@@ -865,7 +1046,7 @@ static void test_attach(void)
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 }
 
-/* On Zephyr there can be several shells, and each command has to answer in its own one */
+/* On Zephyr there can be several shells, and on NuttX several terminals. Each command has to answer in its own one. */
 static void test_separate_shells(void)
 {
 	static const struct {
@@ -1006,6 +1187,11 @@ int main(void)
 	RUN_TEST(test_create_failure);
 	RUN_TEST(test_run);
 	RUN_TEST(test_run_failure);
+	RUN_TEST(test_create_without_memory);
+	RUN_TEST(test_long_message_without_memory);
+	RUN_TEST(test_exit_status);
+	RUN_TEST(test_exit_status_of_failures);
+	RUN_TEST(test_missing_value);
 	RUN_TEST(test_container_commands_in_each_status);
 	RUN_TEST(test_stop);
 	RUN_TEST(test_kill_waits);

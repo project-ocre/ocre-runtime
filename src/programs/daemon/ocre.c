@@ -40,7 +40,7 @@ int main(int argc, char *argv[])
 	/* Initialize Ocre */
 
 	if (ocre_initialize(NULL)) {
-		return -1;
+		return 1;
 	}
 
 	/* Create a context */
@@ -49,7 +49,7 @@ int main(int argc, char *argv[])
 	if (!context) {
 		fprintf(stderr, "Failed to create Ocre context\n");
 		ocre_deinitialize();
-		return -1;
+		return 1;
 	}
 
 	const struct ocre_shell_io io = {.in = STDIN_FILENO,

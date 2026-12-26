@@ -126,6 +126,22 @@ struct ocre_container;
 int ocre_container_start(struct ocre_container *container);
 
 /**
+ * @brief Start a container, and get how it ended if it is not detached
+ * @memberof ocre_container
+ *
+ * The same as ocre_container_start(). A container that is not detached has ended when this returns, and with
+ * auto_remove it is already removed. So this is the only way to always get its exit status.
+ *
+ * @param container A pointer to the container to start
+ * @param[out] status A pointer to store the exit status of a container that is not detached, as in
+ * ocre_container_wait(). It is 0 for a detached container, which still runs. It means nothing if this fails. Can be
+ * NULL
+ *
+ * @return Zero on success, non-zero on failure
+ */
+int ocre_container_start_and_wait(struct ocre_container *container, int *status);
+
+/**
  * @brief Release a container that was held with ocre_context_hold_container()
  * @memberof ocre_container
  *

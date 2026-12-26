@@ -11,7 +11,6 @@
 #include <ocre/ocre.h>
 
 #include "command.h"
-#include "volume.h"
 
 struct listing {
 	const struct ocre_shell_session *session;
@@ -76,12 +75,7 @@ static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, cha
 		return -1;
 	}
 
-	if (!ocre_is_valid_name(argv[1])) {
-		ocre_shell_message(
-			session,
-			"Invalid characters in volume name '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.'\n",
-			argv[1]);
+	if (!ocre_shell_check_name(session, "volume name", argv[1])) {
 		return -1;
 	}
 
@@ -108,7 +102,7 @@ static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, cha
 	return rc ? -1 : 0;
 }
 
-static int print_usage(const struct ocre_shell_session *session, int argc, char **argv)
+static int print_usage(const struct ocre_shell_session *session)
 {
 	ocre_shell_message(session, "Usage: %s volume <COMMAND>\n", session->name);
 
@@ -120,7 +114,7 @@ static int print_usage(const struct ocre_shell_session *session, int argc, char 
 
 static int help(const struct ocre_shell_session *session, int argc, char **argv)
 {
-	print_usage(session, argc, argv);
+	print_usage(session);
 
 	return 0;
 }
@@ -134,7 +128,7 @@ static const struct ocre_command commands[] = {
 int ocre_shell_cmd_volume(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	if (argc < 2) {
-		return print_usage(session, argc, argv);
+		return print_usage(session);
 	}
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
@@ -145,5 +139,5 @@ int ocre_shell_cmd_volume(const struct ocre_shell_session *session, int argc, ch
 
 	ocre_shell_message(session, "Invalid command: '%s volume %s'\n\n", session->name, argv[1]);
 
-	return print_usage(session, argc, argv);
+	return print_usage(session);
 }
