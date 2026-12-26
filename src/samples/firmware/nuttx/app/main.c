@@ -145,6 +145,8 @@ static int mount_storage(void)
 	return 0;
 }
 
+#ifdef CONFIG_SYSTEM_OCRE_DAEMON
+
 /* Returns false if ocred does not listen yet */
 static bool wait_for_daemon(void)
 {
@@ -191,6 +193,15 @@ static void start_daemon(void)
 		usleep(START_INTERVAL_US);
 	}
 }
+
+#else
+
+/* Without ocred, a program of the shell uses the Ocre Library, such as the mini and demo samples */
+static void start_daemon(void)
+{
+}
+
+#endif
 
 int main(int argc, char *argv[])
 {

@@ -248,6 +248,8 @@ The last argument is the board. The [supported ones](../GetStartedNuttx.md#board
 
 All of them can be used several times. The build fails if NuttX does not accept one of the options.
 
+The [mini](mini.md#nuttx) and [demo](demo.md#nuttx) samples are built with this script too. Their firmware has no `ocred`, because their program uses the Ocre Library itself: with `# CONFIG_SYSTEM_OCRE_DAEMON is not set`, the firmware only mounts the flash, writes the images, and starts the shell.
+
 With `-c`, the board can also be any other one of NuttX. The file needs what the ones in `boards` have: a line with the configuration of NuttX to start from, such as `# NuttX configuration: wifi`, the network, and where to store the images:
 
 | Option | What it is |
