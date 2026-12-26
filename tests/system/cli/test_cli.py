@@ -1527,8 +1527,10 @@ class Stop(TestCase):
         for name in ("clean", "paused", "slow", "default"):
             self.wait_until_ready(name)
         self.ok("ocre pause paused")
+        # On a busy computer, it can take some seconds to find them
+        processes = get_processes()
         start = time.monotonic()
-        target.send_signal(signal.SIGTERM, get_processes())
+        target.send_signal(signal.SIGTERM, processes)
         for name, status in (("clean", "3\n"), ("paused", "4\n"), ("default", "143\n")):
             self.assertEqual(status, self.ok(f"ocre wait {name}"))
         self.assertLess(time.monotonic() - start, 5)
