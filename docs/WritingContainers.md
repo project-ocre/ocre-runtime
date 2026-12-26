@@ -266,7 +266,7 @@ On Linux, the container also gets `SIGTERM` when the system shuts down, or when 
 | Limit | Value |
 |-------|-------|
 | Depth of the function calls | The stack of the interpreter has 8 KB, and this cannot be configured. In a test on 64-bit Linux, a small recursive function failed after about 90 nested calls. Avoid recursion |
-| Threads | 4 for each container, plus the main one. On Zephyr, 4 for all the containers together, with a stack of 4 KB each. On NuttX, each one has a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
+| Threads | 4 for each container, plus the main one. On Zephyr, all the containers together also cannot have more than `CONFIG_OCRE_CONTAINER_THREADS`, which is 4 by default, each with a stack of `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE`. Check the [threads on Zephyr](ZephyrConfiguration.md#threads). On NuttX, each one has a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
 | Open files and directories | On Zephyr, a few for all the containers together. Check [the limits](ZephyrConfiguration.md#limits). On Linux, the limit of the process |
 | Open [virtual files](vfs/README.md) | For each container: 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr and NuttX, which is 16 by default. Then `open()` and `accept()` fail with `EMFILE` |
 | CPU time, memory of the host, storage | No limit |
@@ -279,7 +279,7 @@ To use threads, build for the target that supports them, and always set the maxi
 /opt/wasi-sdk/bin/clang --target=wasm32-wasip1-threads -pthread -Wl,--max-memory=4194304 -o threads.wasm threads.c
 ```
 
-On Zephyr, the maximum memory of a container with threads is allocated when it starts, so keep it small.
+On Zephyr, the maximum memory of a container with threads is allocated when it starts, so keep it small. When there is no thread left, `pthread_create()` fails with `EAGAIN`.
 
 ## Differences on Zephyr
 
@@ -292,6 +292,7 @@ The same image runs on Linux, Zephyr and NuttX, but Zephyr does not have everyth
 | Time of a file, `utimensat()`, `futimens()` | Not supported |
 | `posix_fallocate()`, `posix_fadvise()` | Not supported |
 | Standard input | Always at the end, except for a detached container that was created with `-i` |
+| Threads | A fixed number for all the containers together. They do not have the priority of the main thread of their container: one of the two only runs while the other one waits. Check the [threads on Zephyr](ZephyrConfiguration.md#threads) |
 | `SO_LINGER`, `TCP_QUICKACK`, `TCP_FASTOPEN_CONNECT` | Not supported |
 
 What is not supported fails, usually with `ENOSYS`.

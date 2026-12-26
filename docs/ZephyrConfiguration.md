@@ -134,6 +134,26 @@ On Arm boards, AOT images also need changes in the memory protection unit and th
 
 It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](vfs/drivers/mmio.md).
 
+### Threads
+
+A container can create threads, if its image was [built for them](WritingContainers.md#limits). The runtime engine does not allocate a thread when a container asks for one, so the threads are a part of the firmware:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_CONTAINER_THREADS` | 4 | How many threads all the containers together can create, from 0 to 64. The thread that each container always has does not count |
+| `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` | 4096 | The stack of each one, in bytes. At least 4096 |
+
+**Memory.** These threads use static RAM also when no container has threads: for each one, its stack and 184 bytes more on an Arm Cortex-M33. With the defaults, this is 17 KB. With `CONFIG_OCRE_CONTAINER_THREADS=0`, nothing is reserved, and `pthread_create()` fails in the containers. While a thread runs, it also needs memory in the same area as its container, at least the 8 KB of its own [stack of the interpreter](WritingContainers.md#limits).
+
+**Limits.** One container cannot create more than 4. When all of them are used, `pthread_create()` fails with `EAGAIN`, and the console shows `WAMR Zephyr thread create failed: worker pool exhausted`. A thread can be used again after it has ended, or after its container has ended.
+
+**Stack.** It is used like the [stack of the thread of a container](#stacks). In the same measurement, a thread that only waits for a timer used 2.1 KB, and the runtime engine always keeps 1 KB free, to detect an overflow. So 4096 leaves little room. How much a thread needs when it uses files or the network was not measured: use a larger stack for it, and check it in the same way.
+
+**Priority.** A thread that a container creates always has the priority 7 of Zephyr. The thread of a container has the priority of the thread that started the container. With the default configuration of Zephyr, this is 0 for `main()` and 14 for the Zephyr shell, and a lower number runs first. So the two never share the processor:
+
+- In a container that was started by `main()`, the threads that it creates only run while its main thread waits, for example in `pthread_join()`, `read()` or `sleep()`.
+- In a container that was started from the shell, the main thread only runs while all these threads wait. While one of them computes, the other containers and the shell do not run either, so the container cannot be stopped from there.
+
 ### Logs
 
 | Option | Default | Values |
@@ -174,6 +194,7 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | Each container that is running, in addition | The memory of the container, plus about 18 KB | C library heap |
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
+| The [threads](#threads) that the containers can create | `CONFIG_OCRE_CONTAINER_THREADS` times `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` and 184 bytes | Static RAM of the firmware |
 
 A container that waits to start again because of its [restart policy](cli/commands.md#container-create) keeps a stack, but not the rest of what a running container needs. When a container with a restart policy or with `--rm` and `-d` exits, it uses one more thread and one more stack for a moment, but only if there is memory for them. The stack of the last detached container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
 
@@ -185,11 +206,11 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 
 | Sample | Flash | RAM |
 |--------|-------|-----|
-| `mini` | 281516 | 68604 |
-| `demo` | 317028 | 72868 |
-| `firmware`, with https | 786532 | 136676 |
+| `mini` | 283936 | 86440 |
+| `demo` | 319176 | 90696 |
+| `firmware`, with https | 806804 | 154968 |
 
-The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
+The RAM includes the system heap, the [threads](#threads) that the containers can create, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
 ### External RAM
 
@@ -226,6 +247,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, and 1 for each path of `tcp_client` and `net` while the address of a name is looked up |
 | `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, and 1 for all the ones of `gpio` with `edge` |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
+| `CONFIG_OCRE_CONTAINER_THREADS` | 4 | The [threads](#threads) that the containers create with `pthread_create()` |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses one |
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
@@ -285,11 +307,13 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `Failed to initialize stop conditional variable: rc=12` | Increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `Failed to create thread: rc=11` | Increase `CONFIG_POSIX_THREAD_THREADS_MAX` |
 | `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
+| `WAMR Zephyr thread create failed: worker pool exhausted` | The containers use all their [threads](#threads). Increase `CONFIG_OCRE_CONTAINER_THREADS` |
+| `WAMR Zephyr thread create failed: pool is not prepared` | `CONFIG_OCRE_CONTAINER_THREADS` is 0 |
 | `Failed to initialize the virtual files: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `'...' needs the virtual files, which are not enabled` | Enable [`CONFIG_OCRE_VFS`](vfs/README.md#zephyr). It is also needed for a mount of a file, or with `:ro` |
 | `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist anymore |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
-| Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small. Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
+| Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small, or `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` for a container with [threads](#threads). Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |
 | `https is not enabled in this firmware` | Enable [`CONFIG_OCRE_DOWNLOAD_HTTPS`](#downloads-with-https) |
 | `This firmware has no trusted certificates for https` | Choose them with [`OCRE_HTTPS_CA_FILES`](#trusted-certificates) |

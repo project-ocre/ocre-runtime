@@ -57,6 +57,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - `ocre kill` waits until the container has ended.
 - Zephyr 4.5.1, with [two changes](docs/BuildSystemZephyr.md#changes-in-zephyr) that are not there yet, and a newer version of the runtime engine.
 - Much less memory on Linux: the threads of the containers have smaller stacks.
+- On Zephyr, the [threads that the containers create](docs/ZephyrConfiguration.md#threads) are options of the build: `CONFIG_OCRE_CONTAINER_THREADS`, which is 4 by default, and `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE`. With 0, they use no RAM.
 
 ### Removed
 

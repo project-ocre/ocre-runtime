@@ -67,6 +67,7 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `download.h` | `ocre_platform_download_file()` | Downloads an image, for `ocre_context_pull_image()`. It is in its own library, because not all the programs need it |
 | `stream.h` | `ocre_platform_open_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on Zephyr and NuttX |
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [virtual files](vfs/Internals.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
+| `threads.h` | `ocre_platform_wait_container_threads()` | Waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Each platform has its own header, as for `event.h`. Only Zephyr needs it |
 | `socket.h` | `ocre_platform_bind_to_interface()`, `ocre_platform_keep_alive()` | For the drivers of the virtual files for the network |
 | `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](vfs/drivers/gpio.md). Not on Linux |
 
@@ -111,6 +112,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Random numbers | `getrandom(2)` | `sys_rand_get()` | `getrandom(2)`. Check [below](#nuttx) |
 | Lock of the working directory | `flock(2)`, on the file `.lock` in it | None | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` |
 | Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](ZephyrConfiguration.md#stacks) | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator |
+| Threads that the containers create | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](ZephyrConfiguration.md#threads) | Allocated by the system |
 | Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
 | Download of the images | libcurl | The HTTP client of Zephyr, with `CONFIG_OCRE_DOWNLOAD` | The web client of the NuttX applications, with `CONFIG_NETUTILS_WEBCLIENT` |
 | Messages of Ocre | `fprintf(3)` to `stderr` | The logging system of Zephyr | `fprintf(3)` to `stderr` |
@@ -139,6 +141,8 @@ For the options of an application, check [Configuration for Zephyr](ZephyrConfig
 **Container loading.** Zephyr does not support `mmap(2)`, and file streams were broken in Zephyr 4.3.0. This was not checked again in newer versions.
 
 **User memory.** If `CONFIG_SHARED_MULTI_HEAP` is enabled, the functions are `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL`, and `shared_multi_heap_free()`. In this case, `ocre_platform_realloc()` is not implemented: it always returns `NULL`. Check the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation of Zephyr, or [Adding a Zephyr board](AddZephyrBoard.md).
+
+**Threads that the containers create.** The runtime engine does not allocate them on Zephyr. `container_threads.c` gives it the memory for them when Zephyr starts, and waits until they have ended before the runtime engine is destroyed.
 
 **Logs of the containers.** `stream.c` makes the file descriptor that the container writes to. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log. With 0, there are no logs, and the containers write directly to the console.
 

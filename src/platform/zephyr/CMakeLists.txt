@@ -24,6 +24,19 @@ if(CONFIG_OCRE_VFS_GPIO)
     )
 endif()
 
+# The threads that the containers create. The runtime engine uses them, and has the functions and the header for this.
+if(CONFIG_OCRE_CONTAINER_THREADS)
+    target_sources(OcrePlatform
+        PRIVATE
+        container_threads.c
+    )
+
+    target_link_libraries(OcrePlatform
+        PRIVATE
+        vmlib
+    )
+endif()
+
 # Only the drivers of the virtual files for the network use them
 if(CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET)
     target_sources(OcrePlatform
