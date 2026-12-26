@@ -5,7 +5,13 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Tests
 
-This document helps you to choose which tests to run for a change, and explains what CI runs.
+This page is for everybody who changes Ocre. It helps you to choose which tests to run for a change, shows how to run them, and explains what CI runs.
+
+In short, before a pull request:
+
+1. Find your change in the second table of [Which test for which change](#which-test-for-which-change).
+2. Run the commands of [Before a pull request](#before-a-pull-request), and the other tests that the table names.
+3. Run the checks of [Formatting and licenses](#formatting-and-licenses).
 
 ## Three levels
 
@@ -41,14 +47,14 @@ Start with the quickest one that covers your change:
 | Changed files | Run at least |
 |---------------|--------------|
 | `src/ocre`, `src/common` | Unit, system on Linux, leaks |
-| `src/runtime`, `wasm-micro-runtime` | System on Linux and Zephyr, leaks |
+| `src/runtime`, `wasm-micro-runtime` | System on Linux, Zephyr and NuttX, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/zephyr`, `zephyr` | System on Zephyr, for both `native_sim` and QEMU |
 | `src/platform/nuttx`, or a file of `src/platform/posix` that NuttX uses | System on NuttX, for both `sim` and QEMU |
 | `src/programs/nuttx` | System on NuttX, for both `sim` and QEMU |
-| `src/shell`, `docs/cli/commands.md` | Unit, end-to-end for all the targets |
-| `src/vfs`, `src/platform/zephyr/vfs`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr |
-| `docs/vfs` | System on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) |
+| `src/shell`, `docs/cli` | Unit, end-to-end for all the targets, and the [manual pages](../RenderDocs.md#manual-pages) |
+| `src/vfs`, `src/platform/zephyr/vfs`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr, end-to-end on NuttX |
+| `docs/vfs` | System and end-to-end on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) and the options of the drivers, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/ipc`, `src/programs/daemon` | Unit, system of the daemon and daemonless |
 | `src/programs/common` | System of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
@@ -56,6 +62,7 @@ Start with the quickest one that covers your change:
 | `scripts/*release*`, `scripts/firmware_archives.py` | Release |
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
+| `docs/conf.py`, `docs/build_man.sh` | [Render the documentation](../RenderDocs.md) and the [manual pages](../RenderDocs.md#manual-pages), and Packages |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |
 
 ## Tools
@@ -110,7 +117,9 @@ make -C build/posix run-systests
 sh scripts/check_static_analysis.sh
 ```
 
-For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. Add a [sanitizer](#sanitizers) to find more errors.
+For the daemon, do the same with `tests/system/posix-ipc`, and for daemonless with `tests/system/posix-daemonless`. Use another build directory for each one. Add a [sanitizer](#sanitizers) to find more errors.
+
+Then run the other tests that [the table](#which-test-for-which-change) names for your change, and the checks of [Formatting and licenses](#formatting-and-licenses).
 
 If a test fails, its output is printed. Check the [system tests](SystemTests.md#build-and-run) for the files with the logs.
 
@@ -163,7 +172,7 @@ CI runs all of this for each pull request, except for the tests on real hardware
 ## Add a test
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
-- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, Zephyr and NuttX, and the last three also with the daemon and daemonless.
+- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, Zephyr and NuttX, and the last three also with the daemon and daemonless. For the virtual files, the file is `vfs.c`, on Linux and Zephyr.
 - For a command, or for what the user sees, add a case to the [end-to-end tests](SystemTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless, for the firmware and for NuttX. Every documented command and option needs one, or this test fails.
 - For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 

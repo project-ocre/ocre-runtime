@@ -5,15 +5,15 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Configuration for Zephyr
 
-This document explains how to choose the configuration of an application that uses Ocre on Zephyr: which options to enable, how much memory is needed, and what to do if something fails.
+This page is for developers of an application that uses Ocre on Zephyr. It explains how to choose its configuration: which options to enable, how much memory is needed, and what to do if something fails.
 
-To add Ocre to an application, check [Custom Zephyr Application](CustomZephyrApplication.md). To support a new board, check [Adding support for Zephyr boards](AddZephyrBoard.md).
+To add Ocre to an application, check [Custom Zephyr Application](CustomZephyrApplication.md). To support a new board, check [Adding support for Zephyr boards](AddZephyrBoard.md). On NuttX, most of the options of Ocre have the same names, but other defaults: check the [options for NuttX](GetStartedNuttx.md#options).
 
 ## Start from this
 
 These are the options of the `mini` sample, in `prj.conf`. They are enough to run one simple container:
 
-```
+```text
 CONFIG_OCRE=y
 
 # Ocre and the containers need more stack than the default of Zephyr
@@ -46,10 +46,10 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
 | `CONFIG_OCRE_VFS_NET` | The network as [virtual files](vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP` | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
-| `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md#zephyr). Without it, a container that needs them is not created | None. Use the option `-D` |
+| `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
-| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images over HTTP. Link the application to `OcrePull` | None |
+| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images with http. Link the application to `OcrePull` | None |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |
 
 [Writing containers](WritingContainers.md#capabilities) explains what each capability gives.
@@ -60,7 +60,7 @@ By default, containers can only compute and write to the console. Everything els
 
 `CONFIG_OCRE_NETWORKING` needs `CONFIG_NETWORKING`, and at least one of `CONFIG_NET_IPV4` and `CONFIG_NET_IPV6`:
 
-```
+```text
 CONFIG_NETWORKING=y
 CONFIG_NET_IPV4=y
 CONFIG_NET_IPV6=y
@@ -115,7 +115,7 @@ TLS is not secure if the random numbers can be predicted. So the build fails if 
 
 The server needs TLS 1.3, and a certificate with an RSA key, or with an elliptic curve key of the type P-256 or P-384. For servers that only have TLS 1.2, also enable the algorithms that they use:
 
-```
+```text
 CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256=y
 CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256=y
 ```
@@ -209,7 +209,7 @@ In the measurement above, a simple container used 2 KB of the 8 KB. To check you
 
 ## Limits
 
-Zephyr allocates many things at build time, so there is a maximum for each of them. These are for all the containers together:
+Zephyr allocates many things at build time, so there is a maximum for each of them. These are for all the containers together, if the table does not say something else:
 
 | Option | Default | Needed |
 |--------|---------|--------|
@@ -218,6 +218,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses one |
+| `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
 | `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one. Also all the connections and servers of `tcp_client`, `tcp_server` and `net` that wait at the same time, plus one. If it is too small for them, some of them only look for data every 20 ms |
 | `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | 6, and 4 or 8 | One for each socket of the containers: a connection, a server, or a client that waits for `accept()`. Connections that have ended still need one for a moment. The rest of the firmware shares them, for example telnet and downloads |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
@@ -225,7 +226,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 
 For example, this was enough to run 8 containers at the same time, in the same test:
 
-```
+```text
 CONFIG_POSIX_THREAD_THREADS_MAX=10
 CONFIG_MAX_PTHREAD_MUTEX_COUNT=12
 CONFIG_MAX_PTHREAD_COND_COUNT=10
@@ -286,7 +287,7 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `The certificate of ... is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
 | `The certificate of the server is not for ...` | The URL must have one of the names in the certificate. An IP address only works if it is there |
 | `The certificate of ... has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
-| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](cli/commands.md#image-pull) are fixed |
+| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](cli/firmware.md#downloads) are fixed |
 | `The server redirects from https to http` | This is never allowed. Use the http URL directly, if you trust the network |
 | `The TLS handshake failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |

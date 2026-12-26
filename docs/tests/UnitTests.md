@@ -5,9 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Unit tests
 
+This page is for everybody who changes Ocre. It shows how to build and run the unit tests, and how to add one.
+
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-Currently, these only run on Linux. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread`.
+Currently, these only run on Linux. Some of them test code for Zephyr, with fakes of its functions. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System Tests](SystemTests.md).
 
@@ -27,7 +29,7 @@ cmake ..
 make -j run-unittests
 ```
 
-If a test fails, its output is printed and the command fails. The logs are in the build directory, in the same way as in the system tests.
+If a test fails, its output is printed and the command fails. The logs have the same names as [in the system tests](SystemTests.md#build-and-run). They are in the build directory, in the subdirectory of each component, such as `shell/test_shell.log`.
 
 ## Details
 
@@ -35,8 +37,9 @@ If a test fails, its output is printed and the command fails. The logs are in th
 | --------- | --------- | ------------------ |
 | `tests/unit/ocre` | Ocre Library: life cycle of the library, contexts and containers | The runtime engine |
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
-| `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. | |
+| `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr | The HTTP client and TLS of Zephyr |
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, and the PID file | |
+| `tests/unit/programs` | Parts of the programs for Linux: what is kept on the disk for each container, and the default working directory of daemonless | |
 | `tests/unit/vfs` | [Virtual files](../vfs/Internals.md): the core and each driver, also the ones for Zephyr | The container, and the functions of Zephyr |
 | `tests/unit/common` | Helpers for the tests | |
 

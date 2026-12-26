@@ -5,7 +5,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon
 
-The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process, with another one that supervises it. It is only available on Linux.
+The `ocred` daemon manages the containers, and the `ocre` command line controls it through a UNIX domain socket. Each container runs in its own process, with another one that supervises it. It is only available on Linux. NuttX has [another program](nuttx.md) with the same name.
+
+This page is for who builds the daemon from the source, or wants to know how it works. The short reference of the two programs, which is also their manual page, is in [`ocred`](../cli/ocred.md) and [`ocre` with the daemon](../cli/daemon.md).
 
 The [daemonless](daemonless.md) program is another way to use Ocre, with the same commands but without a daemon. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one.
 
@@ -90,6 +92,7 @@ The memory of `ocre:shared_heap` is common to all the containers in the same wor
 - `-G GROUP`: The members of this group can also connect to the control socket. Without this option, only the user that runs the daemon and root can do it.
 - `-P PID_FILE`: Write the process ID of the daemon to this file, and remove it at the end. Without this option, there is no such file. It is for systems without systemd, where a script starts and stops the daemon.
 - `-l LOG_FILE`: Append the messages of the daemon to this file. By default, they go to the standard error. If the daemon does not start, the reason is still in the standard error.
+- `-h`: Show the options.
 
 To rotate the log file, rename it and send a `SIGHUP` to the daemon, which then creates a new one. This does not disturb the containers. Without the `-l` option, `SIGHUP` terminates the daemon.
 

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Architecture
 
-This page explains how the parts of Ocre work together while containers run, on a microcontroller and on Linux. What is inside of the Ocre Library, and the life of a container in it, is in its [design](Design.md).
+This page is for who wants to understand Ocre before using or changing it. It explains how the parts work together while containers run, on a microcontroller with Zephyr or NuttX, and on Linux. What is inside of the Ocre Library, and the life of a container in it, is in its [design](Design.md).
 
 ## The idea
 
@@ -16,9 +16,10 @@ flowchart TB
     subgraph containers [Containers]
         a[Container] ~~~ b[Container] ~~~ c[Container]
     end
-    containers -- WASI --> engine[Runtime engine]
-    engine --- library[Ocre Library]
-    library --> platform[Ocre Platform]
+    subgraph library [Ocre Library]
+        engine[Runtime engine] --> platform[Ocre Platform]
+    end
+    containers -- WASI --> engine
     platform --> zephyr[Zephyr] & nuttx[NuttX] & linux[Linux]
 ```
 
@@ -44,19 +45,21 @@ A program in a container opens files with its C library, as any other program. O
 flowchart LR
     program[Program in the container] -- WASI --> ocre{Which path?}
     ocre --> own[Its own directory]
-    ocre --> mount[A directory or a volume of the host]
-    ocre --> driver[A driver of Ocre]
+    ocre --> mount[A directory, a file or a volume of the host]
+    ocre --> driver[A virtual file, served by a driver]
 ```
 
 - **Its own directory**, with the `filesystem` [capability](WritingContainers.md#capabilities).
-- **A mount:** a [directory or volume](WritingContainers.md#files), which other containers can use too. The driver [`bind`](vfs/drivers/bind.md) also does this for a single file or a device, and can make it read-only.
+- **A mount:** a [directory, a file or a volume](WritingContainers.md#files) of the host, which other containers can use too. It can be read-only.
 - **A [virtual file](vfs/README.md):** there is no file in a file system. A *driver*, which is a part of Ocre or of your application, answers each `open()`, `read()`, `write()` and `poll()`.
 
-So virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
+The first two are short forms of a driver too, [`bind`](vfs/drivers/bind.md).
+
+Virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
 
 ## On a microcontroller
 
-There is one program, the firmware. It has the drivers, Zephyr, the Ocre Library, and usually the shell:
+There is one program, the firmware. It has the drivers, the operating system, the Ocre Library, and usually the shell. This is the firmware for Zephyr:
 
 ```mermaid
 flowchart LR
@@ -77,9 +80,9 @@ flowchart LR
 - All the shells share the same context. So a container that was started in the console can be stopped with telnet.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](WritingContainers.md#aot-images) for which they do not work.
 
-With NuttX, it is almost the same. The difference is that [`ocred`](programs/nuttx.md) is a program that has to be started, and all the containers end with it. When it starts again, it has the same containers, as after a restart of the device.
+With NuttX, it is almost the same. The difference is that the context is in [`ocred`](programs/nuttx.md), a program that has to be started, and all the containers end with it. The `ocre` command of each shell sends its arguments to it. When `ocred` starts again, it has the same containers, as after a restart of the device.
 
-If your product does not need a shell, leave it out, and call the library from your own code. Check [Custom Zephyr application](CustomZephyrApplication.md).
+If your product does not need a shell, leave it out, and call the library from your own code. Check [Custom Zephyr application](CustomZephyrApplication.md), or the same for [NuttX](GetStartedNuttx.md#add-it-to-your-own-system).
 
 ## On Linux
 
@@ -92,16 +95,16 @@ Each container has two processes:
 flowchart LR
     ocre1[ocre] -- socket --> ocred
     ocred -- one for each request --> helper[Helper]
-    helper --> dir
-    helper -- socket --> s1
-    subgraph dir [Working directory]
-        images[(Images)]
-        volumes[(Volumes)]
-        files[(Settings, status and log of each container)]
+    helper -- socket --> s1 & s2
+    subgraph c1 [A container]
+        s1[Supervisor] --> p1[Process of the container]
     end
-    s1[Supervisor] --> p1[Process of the container]
-    s2[Supervisor] --> p2[Process of the container]
-    s1 & s2 --- files
+    subgraph c2 [Another container]
+        s2[Supervisor] --> p2[Process of the container]
+    end
+    dir[("Working directory:<br>images, volumes, and the settings,<br>status and log of each container")]
+    helper --- dir
+    s1 & s2 --- dir
 ```
 
 There is no other process that knows everything. What Ocre knows about a container is in the files of its directory, and in its supervisor while it runs. So if the daemon crashes, the containers keep running, and the next daemon controls them.
@@ -145,7 +148,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](WritingContainers.md#capabilities), mount and [virtual file](vfs/README.md) is given when it is created.
+- It starts with nothing: no files, no network. Each [capability](WritingContainers.md#capabilities), mount and [virtual file](vfs/README.md) is given when it is created, by who creates it.
 
 What this does not do:
 

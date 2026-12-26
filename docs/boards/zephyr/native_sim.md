@@ -65,13 +65,15 @@ sudo apt install gcc-multilib
 
 ### Building with TAP Networking (Default)
 
-To build native_sim with TAP networking:
+To build native_sim with TAP networking, from the root of the repository:
 
 ```bash
 west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/
 ```
 
 Alternatively, the `native_sim` board could be used for supported 32-bit platforms.
+
+These commands do not preload any image. To add some, use `OCRE_SDK_PRELOADED_IMAGES`, as described in the [firmware sample](../../samples/firmware.md#building). The build writes them to `build/flash.bin`, which is the flash of the simulation.
 
 ### Building with NSOS Networking
 
@@ -107,13 +109,13 @@ To interact with the Ocre shell, type commands directly in the same terminal.
 
 Once running, check network configuration with:
 
-```bash
+```
 ocre:~$ net iface
 ```
 
 **Example TAP mode output:**
 
-```bash
+```
 Interface eth0 (0x4ba390) (Ethernet) [1]
 ===================================
 Link addr : 02:00:5E:00:53:31
@@ -125,7 +127,7 @@ Status    : oper=UP, admin=UP, carrier=ON
 
 **Example NSOS mode output:**
 
-```bash
+```
 Interface net0 (0x4c1988) (<unknown type>) [1]
 =========================================
 MTU       : 1500
@@ -138,7 +140,7 @@ IPv4 unicast addresses (max 1):
 
 ## Memory Configuration
 
-Both `native_sim/native/64` and `native_sim` variant includes enhanced memory configuration:
+Both the `native_sim/native/64` and the `native_sim` variant have more memory than the default of Zephyr:
 
 ```
 CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=10485760  # 10 MB malloc arena

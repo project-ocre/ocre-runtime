@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Writing containers
 
-This document explains what a program must know to run as an Ocre container: how to build it, what it can access, and which limits it has.
+This page is for who writes a program that runs as an Ocre container. It explains how to build it, what it can access, and which limits it has. The same image runs on Linux, Zephyr and NuttX.
 
 To build and run one of the samples step by step, check [Create and run custom container](CreateAndRunCustomContainer.md).
 
@@ -53,7 +53,7 @@ ocre run -e NAME=Ocre hello.wasm one two
 
 It prints:
 
-```
+```text
 Hello, Ocre!
 Argument 1: one
 Argument 2: two
@@ -63,9 +63,9 @@ With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://gi
 
 ### AOT images
 
-An image can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Zephyr, this needs `CONFIG_OCRE_WAMR_AOT=y`. On Linux, it is always enabled.
+An image can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Zephyr and NuttX, this needs `CONFIG_OCRE_WAMR_AOT=y`. On Linux, it is always enabled. On NuttX, it was not tested.
 
-The compiler is `wamrc`, and it must come from the same version of WAMR as Ocre. There is an example for a board in [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md#aot).
+The compiler is `wamrc`. It is a part of WAMR, the runtime engine of Ocre, and it must come from the same version: the one in the `wasm-micro-runtime` directory of the repository. There is an example for a board in [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md#aot).
 
 On Zephyr and NuttX, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. An image that is not compiled does not have these limits, and on Linux there are none, because each container has its own process.
 
@@ -73,7 +73,17 @@ On Zephyr and NuttX, an AOT image must not calculate forever without calling the
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
 - The container only gets the environment variables that were given to it. It does not see the ones of the host.
-- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr and NuttX, the output goes to the shell where the command was typed, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input comes from [`ocre attach`](cli/commands.md#container-attach). On NuttX, it is the one of the `ocre` command if the container is not detached.
+- The standard input, output and error work as in any other program.
+
+Where the input and the output go depends on how the container is started:
+
+| | Output and error | Input |
+|---|---|---|
+| Not detached, on Linux and NuttX | The ones of the `ocre` command, and the log | The one of the `ocre` command |
+| Not detached, on Zephyr | The shell where the command was typed, and the log | None: it is always at the end |
+| Detached (`-d`) | Only the log. [`ocre logs`](cli/commands.md#container-logs) and [`ocre attach`](cli/commands.md#container-attach) show it | None. With `-i`, what is typed in `ocre attach` |
+
+On Zephyr and NuttX, the log is [an option](ZephyrConfiguration.md#logs-of-the-containers). Without it, a detached container also writes to the console. For Linux, the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs have the details.
 
 ## Capabilities
 
@@ -122,13 +132,13 @@ To keep files longer, or to share them, use a mount: a directory of the host wit
 
 A container cannot leave these directories, not even with `..` or a symbolic link.
 
-### Files on Zephyr
+### Files on Zephyr and NuttX
 
-Mounts use the paths of the Zephyr file system, such as `/lfs/data:/data`.
+Mounts use the paths of the file system of the device, such as `/lfs/data:/data` on Zephyr.
 
-A container that only has directories that it can write does not need anything else. Files, and everything with `:ro`, need [virtual files](vfs/README.md#zephyr), with the option `CONFIG_OCRE_VFS_BIND`. This is the same on NuttX, where they are enabled by default.
+The `filesystem` capability needs `CONFIG_OCRE_FILESYSTEM`. Mounts of directories that the container can write always work. Single files, and everything with `:ro`, need [virtual files](vfs/README.md#zephyr), with the option `CONFIG_OCRE_VFS_BIND`. On NuttX, all of these are enabled by default.
 
-The [differences on Zephyr](#differences-on-zephyr) have the limits for files.
+On Zephyr, some functions for files do not exist: check the [differences on Zephyr](#differences-on-zephyr).
 
 ### Virtual files
 
@@ -178,7 +188,7 @@ Only IPv4 addresses are allowed here. With an IPv6 address, `bind()` and `connec
 
 ## Shared heap
 
-With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. For the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, these are the ones in the same working directory. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr (64 KB by default) and 128 KB on Linux. So it starts at the address `4 GB - size`.
+With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. For the [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, these are the ones in the same working directory. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on Zephyr and NuttX (64 KB by default), and 128 KB on Linux. So it starts at the address `4 GB - size`.
 
 There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize. Atomic operations work, but do not use `memory.atomic.wait`: in the daemon and daemonless programs, another container cannot wake it up.
 
@@ -242,9 +252,9 @@ This is not a signal of the operating system. WASI has no signals, so the C libr
 2. This thread calls `raise(SIGTERM)`, a function of the C library. Ocre can only do this because of the option `--export=raise`.
 3. The C library calls the handler. The two other options add this part of it.
 
-So it is the same on Linux and on Zephyr, which does not need to have signals. These are the rules:
+So it is the same on Linux, Zephyr and NuttX: the operating system does not need to have signals. These are the rules:
 
-- The handler runs at the end of a call to the system, such as `read()`, `write()` or `sleep()`. A program that only calculates never gets the signal, and is killed after 10 seconds.
+- The handler runs at the end of a call to the system, such as `read()`, `write()` or `sleep()`. A program that only calculates never gets the signal. `ocre stop` then kills it after 10 seconds, or after the time of its option `-t`.
 - If the program is waiting in `read()`, `poll()` or `accept()`, the call fails with `EINTR`. `sleep()` returns after at most one second.
 - Only the main thread gets the signal. If it waits for another thread, for example in `pthread_join()`, it does not get it until this ends.
 - Without a handler, or without these options, the container ends immediately. With the options, the C library also writes `Program received termination signal: Terminated`.
@@ -256,8 +266,9 @@ On Linux, the container also gets `SIGTERM` when the system shuts down, or when 
 | Limit | Value |
 |-------|-------|
 | Depth of the function calls | The stack of the interpreter has 8 KB, and this cannot be configured. In a test on 64-bit Linux, a small recursive function failed after about 90 nested calls. Avoid recursion |
-| Threads | 4 for each container, plus the main one. On Zephyr, 4 for all the containers together, with a stack of 4 KB each |
+| Threads | 4 for each container, plus the main one. On Zephyr, 4 for all the containers together, with a stack of 4 KB each. On NuttX, each one has a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
 | Open files and directories | On Zephyr, a few for all the containers together. Check [the limits](ZephyrConfiguration.md#limits). On Linux, the limit of the process |
+| Open [virtual files](vfs/README.md) | For each container: 256 on Linux, and `CONFIG_OCRE_VFS_MAX_FILES` on Zephyr and NuttX, which is 16 by default. Then `open()` and `accept()` fail with `EMFILE` |
 | CPU time, memory of the host, storage | No limit |
 
 A container that exceeds the depth is aborted with the message `wasm operand stack overflow`.
@@ -272,7 +283,7 @@ On Zephyr, the maximum memory of a container with threads is allocated when it s
 
 ## Differences on Zephyr
 
-The same image runs on Linux and on Zephyr, but Zephyr does not have everything:
+The same image runs on Linux, Zephyr and NuttX, but Zephyr does not have everything:
 
 | Feature | On Zephyr |
 |---------|-----------|
@@ -280,7 +291,7 @@ The same image runs on Linux and on Zephyr, but Zephyr does not have everything:
 | Links and symbolic links | Not supported |
 | Time of a file, `utimensat()`, `futimens()` | Not supported |
 | `posix_fallocate()`, `posix_fadvise()` | Not supported |
-| Standard input | Always at the end |
+| Standard input | Always at the end, except for a detached container that was created with `-i` |
 | `SO_LINGER`, `TCP_QUICKACK`, `TCP_FASTOPEN_CONNECT` | Not supported |
 
 What is not supported fails, usually with `ENOSYS`.
@@ -295,8 +306,9 @@ What is not supported fails, usually with `ENOSYS`.
 | The container could not be executed, for example because a mounted directory does not exist | 127 |
 | Error, such as an invalid memory access or `abort()` | 134 |
 | `ocre kill` | 137 |
+| `ocre stop`, if the program has no [handler](#stop) for `SIGTERM` | 143 |
 
-A program that returns one of the last three values cannot be distinguished from these cases. The messages of Ocre say what happened.
+A program that returns one of the last four values cannot be distinguished from these cases. The messages of Ocre say what happened.
 
 A container that is killed, and not [stopped](#stop), cannot clean up. Write important data with `fsync()` as soon as possible.
 

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # demo sample
 
-The demo sample will run a few scenarios in a sequential demonstration.
+The demo sample will run a few scenarios in a sequential demonstration. It is for Linux and Zephyr. Read it, in `src/samples/demo/main.c`, to learn how to give capabilities and volumes to containers, and how to kill them and wait for them.
 
 Currently it will run the following scenarios in order:
 
@@ -33,7 +33,7 @@ Instructions for building on the different platforms are provided below:
 Make sure you are using the [Devcontainer](../Devcontainers.md) or have the necessary
 tools for Linux described in the [Get Started with Linux](../GetStartedLinux.md) guide.
 
-In Linux, the demo sample is in the same build as the library, but it is only built on request, together with its images. This needs the `ocre-sdk` submodule and the WASI SDK.
+In Linux, the demo sample is in the same build as the library, but it is only built on request, together with its images. This needs the `ocre-sdk` submodule and the [WASI SDK](../NativeBuild.md#wasi-sdk).
 
 From the root of the repository, or from anywhere else, create build directory:
 
@@ -72,18 +72,18 @@ tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 
-Build the firmware image with:
+Build the firmware image, from the root of the repository, with:
 
 ```sh
 west build -p always -b b_u585i_iot02a src/samples/demo/zephyr/
 ```
 
-You can also replace `b_u585i_iot02a` with another board.
+You can also replace `b_u585i_iot02a` with another board. For `native_sim/native/64`, there is nothing to flash: run it with `west build -t run`.
 
 #### Flashing
 
 This sample will load the container images from the state information directory,
-which in Zephyr is `/lfs/ocre` by default. This directory should have a `images`
+which in Zephyr is `/lfs/ocre` by default. This directory should have an `images`
 subdirectory preloaded with the required images.
 
 If we just use `west flash` here, it will flash the main app partition, but if the
@@ -123,13 +123,13 @@ If you monitor the UART or console from your Zephyr board, you should get the ex
 
 If it is not possible to flash the storage_partition with west, as a workaround,
 it is possible to use the [firmware](firmware.md) sample with `ocre pull` to populate the images
-directory, and then flash just this demo with the command above.
+directory, and then flash just this demo with `west flash`.
 
 ## Customization
 
-It is possible to customize the preloaded container in the demo sample [state information](../StateInformation.md) directory through the following variables.
+It is possible to customize the preloaded containers in the demo sample [state information](../StateInformation.md) directory through the following variables.
 
-- `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
 Note that for `OCRE_PRELOADED_IMAGES` the path to the container files must be absolute. And `OCRE_SDK_PRELOADED_IMAGES` list targets for the ocre-sdk build that should be added to the state information directory. Both variables can be included. For example, in Linux, we could have done:

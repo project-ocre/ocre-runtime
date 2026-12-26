@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Release procedure
 
-This is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image](OciImage.md).
+This page is for the maintainers. It is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image](OciImage.md).
 
 Workflows do most of the work, but a person decides when to release, and publishes it by signing the tag. The tag is the last step, so a release that fails leaves nothing behind.
 
@@ -40,7 +40,7 @@ Check it before you push. This also shows the text of the release:
 scripts/check_release.sh /dev/stdout
 ```
 
-The links to files of the repository become complete ones, and at the end it adds where to get Ocre.
+The script looks for the tag of the version in the remote `origin`, so this must be the repository of Ocre, and not your fork. In the text, the links to files of the repository become complete ones, and at the end it adds where to get Ocre.
 
 CI cannot use real boards. So run the [end-to-end tests](tests/SystemTests.md#on-a-real-board) on at least one, and write in the pull request which one.
 
@@ -125,7 +125,7 @@ docker pull ghcr.io/project-ocre/ocre-runtime/ocre
 | `ocre-firmware-VERSION-SYSTEM-BOARD.zip` | The [firmware](samples/firmware.md#the-firmware-of-a-release) sample without images, one for each system and board |
 | `ocre-daemon_VERSION-1_ARCH.deb`, `ocre-daemonless_VERSION-1_ARCH.deb` | The [packages](Packages.md) for Debian, Ubuntu and Raspberry Pi OS, for `amd64` and `arm64` |
 | `ocre-daemon-VERSION-1.DIST.ARCH.rpm`, `ocre-daemonless-VERSION-1.DIST.ARCH.rpm` | The packages for Fedora, for `x86_64` and `aarch64` |
-| `PACKAGE.spdx.json` | The [SBOM](Sbom.md) of each package |
+| `PACKAGE.spdx.json` | The [SBOM](Sbom.md) of each package. `PACKAGE` is the complete name of its file, such as `ocre-daemon_VERSION-1_ARCH.deb` |
 | `SHA256SUMS` | The checksums of the other files |
 
 Each archive with a firmware has:
@@ -141,7 +141,7 @@ Each archive with a firmware has:
 
 GitHub also adds two archives with the name "Source code". They do not have the submodules, so it is not possible to build Ocre from them.
 
-To create the archive on your computer, from a checkout that has the submodules and no changes:
+To create the archive on your computer, from a checkout that has the submodules and no changes. This needs GNU tar, so do it on Linux:
 
 ```sh
 scripts/source_archive.sh /tmp/release

@@ -11,9 +11,44 @@ SPDX-License-Identifier: Apache-2.0 -->
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/9691/badge)](https://www.bestpractices.dev/projects/9691)
 [![slack](https://img.shields.io/badge/slack-ocre-brightgreen.svg?logo=slack)](https://lfedge.slack.com/archives/C07F190CC3X)
 
-Powered by WebAssembly, the Ocre runtime is available for Linux, Zephyr and NuttX, and supports OCI-like application containers. It is much lighter than traditional container runtimes like Docker.
+**Containers for devices that are too small for Docker.**
 
-With Ocre, developers can run the exact same application container binaries written in choice of programming language on all of them, from CPU to MCU-based devices.
+Ocre runs your applications as containers on microcontrollers with [Zephyr](https://zephyrproject.org) or [NuttX](https://nuttx.apache.org), and on Linux. A container is a [WebAssembly](https://webassembly.org) program: one small file that runs on every processor and on every operating system, and that can only use what you give to it.
+
+![The same container image runs with Ocre on Zephyr, on NuttX and on Linux](docs/images/portable.svg)
+
+If you know Docker, you already know the commands. They are the same on a server, on a Raspberry Pi, and in the shell of a microcontroller:
+
+```sh
+ocre pull https://example.com/app.wasm
+ocre run -d -n app --restart always -v data:/data app.wasm
+ocre logs -f app
+```
+
+## Why Ocre
+
+- **Update one application, not the firmware.** Download a new image and start it. Nothing is flashed, and the other applications keep running.
+- **An error stays in its container.** A container only has its own memory. It has no files, no network and no devices, unless you allow them.
+- **Develop on your computer.** The container that you tested on Linux is the same file that runs on the device.
+- **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
+- **It is small.** The image of a "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 800 KB of flash. [How much memory](docs/ZephyrConfiguration.md#how-much-is-needed) each container needs is measured.
+- **The hardware is a file.** A timer, a pin of the board or a connection to another container is a path that the program opens. It does not need a library of Ocre:
+
+  ```c
+  int tick = open("/dev/tick", O_RDONLY);
+  int led = open("/dev/led", O_WRONLY);
+  char line[32];
+
+  while (read(tick, line, sizeof(line)) > 0) {
+      write(led, "toggle", 6);
+  }
+  ```
+
+  ```sh
+  ocre run -D /dev/tick=timer,every=500 -D /dev/led=gpio,name=led0,out blink.wasm
+  ```
+
+  Which pin is behind `/dev/led` is decided when the container is created, and not in the image. These [virtual files](docs/vfs/README.md) are new, and a part of them is still experimental.
 
 Our mission is to make it as easy to develop and securely deploy apps for the billions of embedded devices in the physical world as it is in the cloud.
 
@@ -25,7 +60,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Daemon: `ocred` runs the containers, and `ocre` controls it | ✅ [docs](docs/programs/daemon.md) | No | ✅ [docs](docs/programs/nuttx.md) |
 | Daemonless: only `ocre` | ✅ [docs](docs/programs/daemonless.md) | No | Not yet |
 | Firmware: everything in one program, with `ocre` in its shell | No | ✅ [docs](docs/samples/firmware.md) | With the daemon |
-| Library in your own application | ✅ [docs](docs/EmbeddingOcre.md) | ✅ [docs](docs/CustomZephyrApplication.md) | ✅ |
+| Library in your own application | ✅ [docs](docs/EmbeddingOcre.md) | ✅ [docs](docs/CustomZephyrApplication.md) | ✅ [docs](docs/GetStartedNuttx.md) |
 | Packages and OCI image | ✅ [docs](docs/Packages.md) | No | No |
 | **Containers** | | | |
 | Several at the same time | ✅ | ✅ | ✅ |
@@ -38,21 +73,26 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **What a container can use** | | | |
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
 | Network | ✅ | ✅ | ✅ |
-| [Virtual files](docs/vfs/README.md#the-drivers), with the drivers `null`, `timer`, [`timerfd`](docs/vfs/drivers/timerfd.md), `bind`, `tcp_client`, [`messages`](docs/vfs/drivers/messages.md), [`stream`](docs/vfs/drivers/stream.md) and [`pipe`](docs/vfs/drivers/pipe.md) | ✅ | ✅ | ✅ |
-| The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | ✅ |
-| The driver [`mmio`](docs/vfs/drivers/mmio.md): the registers of a device as a virtual file | No | ✅ | No |
 | [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
+| **[Virtual files](docs/vfs/README.md#the-drivers)**, some of them experimental | | | |
+| Files: [`null`](docs/vfs/drivers/null.md), and [`bind`](docs/vfs/drivers/bind.md) for a file, a directory or a device of the host | ✅ | ✅ | ✅ |
+| Connections between containers: [`pipe`](docs/vfs/drivers/pipe.md) and [`stream`](docs/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
+| Connections to the network: [`tcp_client`](docs/vfs/drivers/tcp_client.md), [`tcp_server`](docs/vfs/drivers/tcp_server.md) and [`net`](docs/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
+| Timers and messages: [`timer`](docs/vfs/drivers/timer.md), [`timerfd`](docs/vfs/drivers/timerfd.md) and [`messages`](docs/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
+| A pin of the board: [`gpio`](docs/vfs/drivers/gpio.md) | No | ✅ | ✅ |
+| The registers of a device: [`mmio`](docs/vfs/drivers/mmio.md) | No | ✅ | No |
 | **[Command line](docs/cli/commands.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files | In RAM | In RAM |
 | Download images | `http`, `https` | `http`, `https` | `http`, `https` |
 | Pipes and files as input and output | ✅ | No | ✅ |
 | Several terminals at the same time | ✅ | ✅ | ✅ |
+| Manual pages (`man ocre`) | ✅ | No | No |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
 
 [^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/WritingContainers.md#aot-images).
 
-The containers are WebAssembly programs with WASI. They can be written in any language that compiles to it, such as C, C++ or Rust. Ocre cannot run the images made for Docker.
+Ocre cannot run the images made for Docker: a container of Ocre is a WebAssembly program with WASI.
 
 ## Try it on Linux
 

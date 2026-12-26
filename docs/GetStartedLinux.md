@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Get Started with Linux
 
-This is about how to build Ocre. To only use it, [install a package](Packages.md), or use the [OCI image](OciImage.md) with Docker or Podman.
+This page is for those who want to build Ocre for Linux from its source code. It explains which tools you need, and how to build and run the library, the samples and the programs. To only use Ocre, [install a package](Packages.md), or use the [OCI image](OciImage.md) with Docker or Podman.
 
 The samples we currently provide for Linux are the following. Check their specific instruction for
 detailed explanation for each sample:
@@ -36,7 +36,7 @@ We can also generate source code coverage reports:
 
 ### Devcontainer
 
-The devcontainer can be build and started in VS Code (using the devcontainer extension) or using the devcontainer-cli and requires a working docker environment. Please refer to the [devcontainer section](Devcontainers.md) for information on how to set up the devcontainer.
+The devcontainer can be built and started in VS Code (using the devcontainer extension) or using the devcontainer-cli and requires a working docker environment. Please refer to the [devcontainer section](Devcontainers.md) for information on how to set up the devcontainer.
 
 ### Native host development setup
 
@@ -47,13 +47,15 @@ If you prefer to use native builds, you need:
 - CMake 3.20.0 or higher
 - A C99 compatible compiler (GCC or Clang recommended)
 
-To run the leak checks, `clang-18` is required, and for the automatic formatting, `clang-format`.
+To run the leak checks, `clang` is required, with its sanitizers (`libclang-rt-dev`), and for the automatic formatting, `clang-format`.
 
 Install everything in Ubuntu 24.04 with:
 
 ```sh
-sudo apt install git cmake build-essential clang-18 clang-format libcurl4-openssl-dev
+sudo apt install git cmake build-essential clang libclang-rt-dev clang-format libcurl4-openssl-dev
 ```
+
+The images of `ocre-sdk`, such as the ones of the `demo` sample, are built with the [WASI SDK](NativeBuild.md#wasi-sdk). If it is not in `/opt/wasi-sdk`, their build downloads it.
 
 ## General instructions
 
@@ -73,7 +75,13 @@ The building of Ocre with the main entry point `/` is described below. The build
 
 This will build the main ocre library, the programs for Linux, and the `mini` and `custom-runtime` samples. There are no container images in this build.
 
-Go to the root of this repository and do:
+Go to the root of this repository. If you did not clone it with `--recurse-submodules`, get the submodules first:
+
+```sh
+git submodule update --init --recursive
+```
+
+Then build:
 
 ```sh
 mkdir build
@@ -105,7 +113,7 @@ The working directory should be the `build` directory. `ocre_demo` requires the 
 
 For more information about the `demo` sample, refer to the [demo sample documentation](samples/demo.md).
 
-To run a container from the command line, download its image first with `ocre pull`, or use one of the images of the demo. From the `build` directory, execute:
+To run a container from the command line, download its image first with `ocre pull`, or use one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
 
 ```sh
 ./src/programs/daemonless/ocre run hello-world.wasm

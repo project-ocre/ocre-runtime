@@ -5,9 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Devcontainers
 
-Devcontainers are tools that allows you to create and manage isolated development environments in containers. It provides a consistent and reproducible development environment across different machines and operating systems.
+This page is for those who want to build Ocre without installing the tools on their computer. It needs Docker.
 
-It is the fastest and easiest way to develop Ocre in Linux, macOS, and Windows. As it already comes preinstalled with all the necessary tools for building Ocre and the samples, including wasi-sdk.
+A devcontainer is an isolated development environment in a container. It is the same on different machines and operating systems.
+
+It is the fastest and easiest way to develop Ocre in Linux, macOS, and Windows, because it already comes with all the necessary tools for building Ocre and the samples, including wasi-sdk. There are three of them: `linux`, `zephyr` and `nuttx`. Their files are in the `.devcontainer` directory.
 
 More information can be found at [the official Devcontainers documentation](https://containers.dev/).
 
@@ -19,7 +21,7 @@ It is recommended to use VS Code devcontainers extension, however if your IDE do
 
 Install the devcontainer extension for VS Code. Open the root of this repository.
 
-Select "Reopen in Container" in the pop-up notification or select "Reopen in container" in the command pallete.
+Select "Reopen in Container" in the pop-up notification or select "Reopen in container" in the command palette.
 
 Then select `linux`, `zephyr` or `nuttx` from the command palette. The container will be built and started.
 
@@ -57,16 +59,16 @@ Execute a shell inside the devcontainer.
 devcontainer exec --workspace-folder . --config .devcontainer/linux/devcontainer.json bash -i
 ```
 
-For Linux, you get a shell like:
+For Linux and NuttX, you get a shell like this one, with your own user name and the name of your directory:
 
 ```
-ubuntu@a5011ec9afd5:/workspaces/ocre$
+ubuntu@a5011ec9afd5:/workspaces/ocre-runtime$
 ```
 
 For Zephyr, you get a shell like:
 
 ```
-(zephyr-venv) ubuntu@a5011ec9afd5:/workspaces/ocre$
+(zephyr-venv) ubuntu@a5011ec9afd5:/workspaces/ocre-runtime$
 ```
 
 Note the Python venv is already activated.

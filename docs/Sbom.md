@@ -7,7 +7,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 An SBOM (software bill of materials) is the list of everything that is in a program: which files, from which projects and versions, and with which licenses. Use it to find out if a security problem of another project affects you, and what you have to do to distribute Ocre with your product.
 
-There is one for each package for Linux, and for the [firmware](samples/firmware.md) sample on each real board. They are JSON files in the format [SPDX](https://spdx.dev) 2.3, which many tools can read. CI creates them for each change, next to the [packages and the firmware](GithubWorkflows.md#results), and fails if there is a license that is not accepted.
+This page is for those who distribute Ocre with a product, and for those who add code or a library to Ocre.
+
+There is one for each package for Linux, and for the [firmware](samples/firmware.md) sample on each real board, with Zephyr and with NuttX. They are JSON files in the format [SPDX](https://spdx.dev) 2.3, which many tools can read. CI creates them for each change, next to the [packages and the firmware](GithubWorkflows.md#results), and fails if there is a license that is not accepted.
+
+Run the commands of this page from the root of the repository.
 
 ## What is in it
 
@@ -42,7 +46,7 @@ For other programs in the same build, such as your own application, use `scripts
 
 ## Create it for a firmware with Zephyr
 
-This uses [`west spdx`](https://docs.zephyrproject.org/latest/develop/west/zephyr-cmds.html#software-bill-of-materials-west-spdx) of Zephyr, so it does not work for `native_sim`. The build needs an option of Zephyr:
+This uses [`west spdx`](https://docs.zephyrproject.org/latest/develop/west/zephyr-cmds.html#software-bill-of-materials-west-spdx) of Zephyr, so it does not work for `native_sim`. It needs the west workspace of [Get Started with Zephyr](GetStartedZephyr.md). The build needs an option of Zephyr:
 
 ```sh
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr -- -DCONFIG_BUILD_OUTPUT_META=y

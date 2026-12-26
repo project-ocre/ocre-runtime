@@ -42,7 +42,9 @@ Runtime engine
 Drivers of virtual files
 ------------------------
 
-These are not in ``<ocre/ocre.h>``: include ``<ocre/vfs.h>``.
+These are not in ``<ocre/ocre.h>``: include ``<ocre/vfs.h>``. :doc:`vfs/WritingDrivers` explains how to write a driver with them.
+
+**This interface is experimental:** it can still change in a later version of Ocre.
 
 .. doxygenstruct:: ocre_vfs_driver
    :members:
@@ -72,3 +74,18 @@ What can be done with a file. These are used to open and to poll it:
 .. doxygenfunction:: ocre_vfs_watch
 .. doxygenfunction:: ocre_vfs_unwatch
 .. doxygenfunction:: ocre_vfs_now
+
+Command line
+------------
+
+These are not in ``<ocre/ocre.h>`` either. They run the commands of ``ocre`` in your own application: include
+``<ocre/shell/shell.h>``, and link the ``OcreShell`` library.
+
+.. doxygenstruct:: ocre_shell_io
+   :members:
+
+.. doxygenfunction:: ocre_shell
+
+A Zephyr application can use this one instead, from ``<ocre/shell/zephyr.h>``:
+
+.. doxygenfunction:: ocre_shell_zephyr

@@ -47,7 +47,7 @@ west blobs fetch hal_espressif
 
 They have the [Apache-2.0 license](https://github.com/zephyrproject-rtos/hal_espressif/blob/cc81db00233af6020f2fea9fbb0d0098fb3d0d86/zephyr/blobs/license.txt). The build puts their license, and the one of the Wi-Fi part with source code, in `build/LICENSE-*.txt`. If you give the firmware to others, also give them [all its licenses](../../Sbom.md#the-licenses-for-the-users-of-a-firmware), or at least these files.
 
-Then build the [firmware](../../samples/firmware.md) sample, with the images that you need:
+Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with the images that you need:
 
 ```sh
 west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"

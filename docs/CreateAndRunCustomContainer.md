@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Create and Run Custom Container
 
-This guide will walk you through the process of creating and running a custom Ocre container on your board.
+This guide is for those who have built Ocre, and now want to run a container of their own. It will walk you through the process of building a container image, and running it on your board, or on Linux.
 
 We will build the container using ocre-sdk and then use ocre-runtime to deploy it to the board and run it.
 
@@ -13,7 +13,7 @@ We will build the container using ocre-sdk and then use ocre-runtime to deploy i
 
 The [Devcontainer](Devcontainers.md) provides the easiest and most convenient way to set up your development environment.
 
-It is also possible to configure the build environment as described in [Get started with Linux](GetStartedLinux.md) and [Get started with Zephyr](GetStartedZephyr.md).
+It is also possible to configure the build environment as described in [Get started with Linux](GetStartedLinux.md), [Get started with Zephyr](GetStartedZephyr.md) and [Get started with NuttX](GetStartedNuttx.md).
 
 Make sure you have a working build environment both for WASM (based on Ocre SDK) and for Ocre Runtime.
 
@@ -33,7 +33,7 @@ git submodule update --init --recursive
 
 Using `ocre-sdk`, we can build a custom container. Please refer to the Ocre SDK documentation for more details.
 
-For this guide, we will just use the `filesystem` sample from ocre-sdk:
+For this guide, we will just use the `filesystem` sample from ocre-sdk. From the root of the `ocre-runtime` repository:
 
 ```sh
 cd ocre-sdk/generic/filesystem
@@ -69,6 +69,12 @@ Make sure to flash the `merged.hex` to the board, which includes the storage par
 west flash --hex-file=build/zephyr/merged.hex
 ```
 
+For NuttX, give the file to the script that builds the [firmware](samples/firmware.md#nuttx), with `-i`, from the root of the repository. The firmware copies the image to the flash when it starts:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i ocre-sdk/generic/filesystem/build/filesystem.wasm sim
+```
+
 For Linux build we can add custom images also, from `ocre-runtime` repository root:
 
 ```sh
@@ -78,7 +84,7 @@ cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/generic/filesystem/build/fil
 make
 ```
 
-And this will build the firmware sample with the custom filesystem container preloaded.
+And this will build the library, the samples and the programs, and copy the image to the state information directory inside the build directory. There, the `ocre` program finds it, if you start it from the `build` directory, for example as `./src/programs/daemonless/ocre`.
 
 ### ocre image pull
 
@@ -104,13 +110,13 @@ ocre image pull http://<host-ip>:8000/filesystem.wasm
 
 We can check that the image is available on the board by running:
 
-```
+```sh
 ocre image ls
 ```
 
 And we can start the container. Note that the `filesystem.wasm` sample container from Ocre SDK requires the `filesystem` runtime capability. Make sure you enable any other capabilities your container might require:
 
-```
+```sh
 ocre run -k filesystem filesystem.wasm
 ```
 

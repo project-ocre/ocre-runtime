@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Ocre Build System for Zephyr
 
-Ocre build system is tightly integrated with Zephyr's build system, allowing developers to leverage the power of Zephyr's build system while also providing a more streamlined and user-friendly experience for developing Ocre itself.
+This page is for those who change Ocre, or who add it to their own Zephyr project. It describes how Ocre is built with the build system of Zephyr, and the options of this build. For the first steps, check [Get Started with Zephyr](GetStartedZephyr.md). For NuttX, the build is described in [Get Started with NuttX](GetStartedNuttx.md).
 
 Since Zephyr does not support multiple applications, we need to build each sample separately. For this reason, we recommend the usage of multiple `build` directories with west.
 
@@ -82,11 +82,11 @@ When there is a release with both, `west.yml` goes back to it.
 
 Ocre is provided as a Zephyr module. This makes it easy to integrate with existing Zephyr projects.
 
-The modules is defined by the `zephyr` directory in the root of the project. This adds some configuration variables
+The module is defined by the `zephyr` directory in the root of the project. This adds some configuration variables
 and kconfig options to Zephyr. Ocre is also built as a library, as it does not implement the function `main()`.
 The user is free to implement it on their own projects.
 
-The module is usually included in a Zephyr project through the use of `ZEPHYR_EXTRA_MODULES` CMake variable of the `EXTRA_ZEPHYR_MODULES` environment variable.
+The module is usually included in a Zephyr project through the use of the `ZEPHYR_EXTRA_MODULES` CMake variable or the `EXTRA_ZEPHYR_MODULES` environment variable.
 
 The samples described below already do this, so no extra configuration is required.
 
@@ -99,7 +99,7 @@ These applications already include the Zephyr module on their `CMakeLists.txt` f
 
 ### Configuration
 
-This sections describes the build-time configuration required for Ocre to work.
+This section describes the build-time configuration required for Ocre to work.
 
 #### Version
 
@@ -110,7 +110,7 @@ While the file `commit_id.h` includes the commit ID of the Ocre Library.
 If this file is not present in the source tree, the file is generated during the build process and is stored in the build directory.
 If the file does not exist, and the source tree is not a valid git repository, the build will fail.
 
-Note that these are unrelated to the Zephyr version and the Zephyr application version mechanism (i.e. throught he use of the VERSION file in the Zephyr application directory).
+Note that these are unrelated to the Zephyr version and the Zephyr application version mechanism (i.e. through the use of the VERSION file in the Zephyr application directory).
 
 Check [Versioning](Versioning.md) documentation for more information.
 
@@ -125,7 +125,7 @@ The easiest way to configure them is to first build one of the Ocre sample appli
 west build -t menuconfig
 ```
 
-Then navigate to Zephyr -> Modules -> Ocre and look for their help pages.
+Then navigate to Modules -> ocre and look for their help pages. [Configuration for Zephyr](ZephyrConfiguration.md) describes the most important ones.
 
 The Kconfig system is also used to extract the variables `CONFIG_OCRE_STORAGE_PARTITION_ADDR`, `CONFIG_OCRE_STORAGE_PARTITION_SIZE` and `CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE`. These parameters are used to generate the littlefs storage partition `merged.hex` file described below.
 
@@ -134,7 +134,7 @@ The Kconfig system is also used to extract the variables `CONFIG_OCRE_STORAGE_PA
 Some relevant build-time variables are described below:
 
 - `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
-- `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 - `OCRE_HTTPS_CA_FILES`: List of absolute paths of the [certificates to trust](ZephyrConfiguration.md#trusted-certificates) for downloads with https.
 
@@ -142,7 +142,7 @@ Some relevant build-time variables are described below:
 
 In Zephyr, the [state information](StateInformation.md) is usually stored in a separate littlefs flash partition,
 defined in the device tree. We use the widely used `storage_partition` device-tree labelled partition mounted at
-`/lfs`. This is usually done with a `fstab.overlay` file (already included in our demos for the supported boards).
+`/lfs`. This is usually done with a `fstab.overlay` file (already included in our samples).
 
 Ocre will use a directory `ocre` inside this filesystem. For more information, see [StateInformation.md](StateInformation.md).
 
