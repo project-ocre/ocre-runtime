@@ -128,10 +128,10 @@ To use the shell with the network, and not only with the serial port, build the 
 
 ### Download from GitHub
 
-GitHub only has [https](../../samples/firmware.md#downloads-with-https). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+GitHub only has [https](../../samples/firmware.md#downloads-with-https). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
 
 ```sh
-west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem"
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem"
 ```
 
 After you flash it and connect to the network:

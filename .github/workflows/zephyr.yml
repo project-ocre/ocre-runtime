@@ -103,8 +103,9 @@ jobs:
       - name: Build firmware
         run: |
           . /opt/zephyr-venv/bin/activate
+          CERTIFICATES=$(grep '^/' ocre-runtime/src/samples/firmware/certificates.conf | paste -s -d ';' -)
           west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr \
-            -- -DCONFIG_BUILD_OUTPUT_META=y
+            -- -DCONFIG_BUILD_OUTPUT_META=y "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
 
       - name: Create the SBOM and the licenses of the firmware
         # Zephyr cannot do it for the simulator

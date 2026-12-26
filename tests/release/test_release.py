@@ -283,7 +283,7 @@ class FilesTest(Test):
                 # What it refers to exists
                 pages = [text.split()[0]
                          for text in readme.split(f"/blob/v{VERSION}/")[1:]]
-                self.assertEqual(1, len(pages))
+                self.assertEqual(2, len(pages))
                 for page in pages:
                     self.assertTrue((ROOT / page).is_file(), page)
 

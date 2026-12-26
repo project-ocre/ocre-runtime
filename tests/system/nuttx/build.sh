@@ -34,10 +34,12 @@ if [ "$SUITE" = cli ]; then
     CONFIG=cli
     IMAGES=
 
-    # The firmware only trusts these authorities, which are new for each build directory
+    # The firmware trusts these authorities, which are new for each build directory. Each download reads all the
+    # certificates, so the others test that Mbed TLS accepts the ones of a release.
     CERTIFICATES="$BUILD_DIR/certificates"
     [ -d "$CERTIFICATES" ] || "$HERE/../cli/test_cli.py" certificates "$CERTIFICATES"
-    HTTPS="-t $CERTIFICATES/ec/ca.pem -t $CERTIFICATES/rsa/ca.der"
+    HTTPS="-t $CERTIFICATES/ec/ca.pem -t $CERTIFICATES/rsa/ca.der
+        $(sed -n 's|^/|-t /|p' "$HERE/../../../src/samples/firmware/certificates.conf")"
 
     # The others download it. A real board could have no network.
     case "$BOARD" in

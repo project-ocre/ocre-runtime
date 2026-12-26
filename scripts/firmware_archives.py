@@ -74,6 +74,11 @@ so get them with "ocre pull". The page of the board explains the connection, Wi-
 
 {url}/docs/boards/{page}
 
+For downloads with https, the firmware trusts the certificate authorities of GitHub and of other large
+services. For another one, build your own firmware. This is the list:
+
+{url}/src/samples/firmware/certificates.conf
+
 Other files
 -----------
 

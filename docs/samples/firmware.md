@@ -17,7 +17,42 @@ On Linux, use the [daemon](../programs/daemon.md) or the [daemonless](../program
 
 Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.
 
-It is the same firmware as the one that you build, without images.
+It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with [https](#downloads-with-https):
+
+| Authority | Certificates | For example, who uses it |
+|-----------|--------------|--------------------------|
+| Let's Encrypt | ISRG Root X1 and X2 | GitHub releases, Cloudflare, and many small servers |
+| Sectigo | Public Server Authentication Root E46 and R46 | `github.com`, GitLab |
+| DigiCert | Global Root G2 and G3 | Microsoft Azure, and many companies |
+| Google | GTS Root R1 and R4 | Google Cloud, Cloudflare |
+| Amazon | Root CA 1 and 3 | S3, CloudFront |
+| GlobalSign | Root R46 | Many companies |
+| Microsoft | RSA and ECC Root Certificate Authority 2017 | Azure |
+
+The list is in `src/samples/firmware/certificates.conf`. It is not the complete one of a browser, which has about 150 authorities, because each download reads all of them into the RAM:
+
+| Trusted | Flash | Heap during a download |
+|---------|-------|------------------------|
+| Two, as for [GitHub](../boards/zephyr/pico_plus2.md#download-from-github) | 3 KB | 4 to 6 KB |
+| The list of the release | 17 KB | 26 to 29 KB |
+| The complete list of Mozilla | 222 KB | 326 KB or more |
+
+This is only for the certificates, and was measured with the two versions of Mbed TLS that Zephyr and NuttX use, on a 32-bit Arm processor. [Zephyr](../ZephyrConfiguration.md#downloads-with-https) and [NuttX](../GetStartedNuttx.md#downloads-with-https) have what https needs apart from this.
+
+If your server has a certificate from another authority, or if you want to trust fewer, build the firmware with [your own list](#downloads-with-https). To build it with the list of the release, use this with Zephyr, from the root of the repository:
+
+```sh
+CERTIFICATES=$(grep '^/' src/samples/firmware/certificates.conf | paste -s -d ';' -)
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
+```
+
+And this with NuttX:
+
+```sh
+src/samples/firmware/nuttx/build.sh $(sed -n 's|^/|-t /|p' src/samples/firmware/certificates.conf) esp32s3-devkit
+```
+
+The files are in the Devcontainers. The build fails if one of them is missing.
 
 ## Building
 
