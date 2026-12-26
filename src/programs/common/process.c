@@ -59,7 +59,15 @@ static struct ocre_container *load(const struct process_params *params)
 		return NULL;
 	}
 
-	return ocre_context_load_container(context, params->id, params->config, !params->is_new, params->stdio[0],
+	/* The supervisor keeps who waits for a container that is not detached. Here it is always detached, because the
+	 * start has to return: only then can the container be stopped and paused.
+	 */
+
+	struct ocre_container_config config = *params->config;
+
+	config.detached = true;
+
+	return ocre_context_load_container(context, params->id, &config, !params->is_new, params->stdio[0],
 					   params->stdio[1], params->stdio[2]);
 }
 
@@ -163,8 +171,7 @@ static int run(const struct process_params *params, int messages)
 	struct ocre_container *container = load(params);
 
 	/* Only the errors are interesting in the log. This is before the start, because a container can fail at once.
-	 * If it is not detached, the start only returns when it has ended, and until then the messages are for who has
-	 * started it.
+	 * If it is not detached, the messages are for who has started it, until it has ended.
 	 */
 
 	__ocre_log_level = 1;
@@ -176,8 +183,6 @@ static int run(const struct process_params *params, int messages)
 	if (!container || ocre_container_start(container)) {
 		goto finish;
 	}
-
-	redirect_messages(params);
 
 	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
 		perror("write");
@@ -191,8 +196,11 @@ static int run(const struct process_params *params, int messages)
 		fprintf(stderr, "It is not possible to stop this container, only to kill it\n");
 	}
 
-	if (!ocre_container_wait(container, &message.exit_status) &&
-	    write(messages, &message, sizeof(message)) == sizeof(message)) {
+	const int rc = ocre_container_wait(container, &message.exit_status);
+
+	redirect_messages(params);
+
+	if (!rc && write(messages, &message, sizeof(message)) == sizeof(message)) {
 		ret = 0;
 	}
 

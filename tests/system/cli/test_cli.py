@@ -1153,8 +1153,8 @@ class Containers(TestCase):
                 output, success = first.run(f"ocre {command} -n c old.wasm")
                 self.assertFalse(success, output)
                 self.assertIn("Failed to create container", output)
-                # The others have it in their log
-                if target.mode == "daemonless":
+                # A firmware has it in its log
+                if isinstance(target, targets.Linux):
                     self.assertIn("The image needs 'ocre_sleep' of 'ocre:api', which does not exist anymore. "
                                   "Use virtual files instead", output)
         self.assertEqual({"other": ("RUNNING", "cli.wasm")}, self.containers())
@@ -1781,6 +1781,19 @@ class Stop(TestCase):
         self.assertEqual("c\n", self.ok("ocre stop c"))
         self.assertEqual({}, self.containers())
 
+    @needs("has_two_terminals")
+    def test_not_detached(self):
+        # Somebody still waits for it in another terminal
+        second.start_command(
+            "ocre run -n c cli.wasm on-stop continue out ready wait out goodbye exit 3")
+        second.expect("ready\n")
+        start = time.monotonic()
+        self.assertEqual("c\n", self.ok("ocre stop c"))
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual("stopping\ngoodbye\n", second.finish_command()[0])
+        self.assertEqual("3\n", self.ok("ocre wait c"))
+        self.assertEqual("ready\nstopping\ngoodbye\n", self.ok("ocre logs c"))
+
     def test_wrong_arguments(self):
         for options in ("-t c", "-t x c", "-t -1 c", "-x c"):
             with self.subTest(options):
@@ -1858,6 +1871,24 @@ class Pause(TestCase):
         self.fails("ocre unpause c", "is not paused")
         self.ok("ocre start c")
         self.fails("ocre pause c", "is not running")
+
+    @needs("has_two_terminals")
+    def test_not_detached(self):
+        # Somebody still waits for it in another terminal
+        second.start_command("ocre run -n c cli.wasm tick")
+        second.expect("tick 002\n")
+        self.assertEqual("c\n", self.ok("ocre pause c"))
+        self.assertStatus("PAUSED", "c")
+        second.wait(0.3)
+        before = second.screen
+        second.wait(1)
+        self.assertEqual(before, second.screen)
+        self.assertEqual("c\n", self.ok("ocre unpause c"))
+        second.expect("tick ")
+        second.expect("tick ")
+        self.ok("ocre kill c")
+        second.finish_command()
+        self.assertEqual("137\n", self.ok("ocre wait c"))
 
 
 class Volumes(TestCase):
@@ -2261,8 +2292,8 @@ class Devices(TestCase):
                 output, success = first.run(f"ocre create {options} cli.wasm")
                 self.assertFalse(success, output)
                 self.assertIn("Failed to create container", output)
-                # The others have them in their log
-                if target.mode == "daemonless":
+                # A firmware has them in its log
+                if isinstance(target, targets.Linux):
                     self.assertIn(message, output)
 
     def test_saved(self):
@@ -3180,6 +3211,16 @@ class Restart(TestCase):
                     self.assertStatus("RUNNING", "c")
                     self.ok("ocre kill c")
                 self.ok("ocre rm c")
+
+    @needs("has_supervisor")
+    def test_crash_when_not_detached(self):
+        # It has run, so this is how it ended, and not a failure to start
+        second.start_command("ocre run -n c cli.wasm out again wait")
+        second.expect("again\n")
+        target.send_signal(signal.SIGALRM, target.container_processes())
+        self.assertEqual("", second.finish_command()[0])
+        self.assertStatus("STOPPED", "c")
+        self.assertEqual("142\n", self.ok("ocre wait c"))
 
     def test_always(self):
         for policy in ("always", "unless-stopped"):

@@ -301,7 +301,9 @@ class Linux(Target):
                 if parent in parents and process not in parents.values()} - self.daemons()
 
     def container_processes(self):
-        return self.processes().keys() - self.daemons() - self.supervisors()
+        """The children of the supervisors. A command that waits for its container is not one of them."""
+        supervisors = self.supervisors()
+        return {process for process, parent in self.processes().items() if parent in supervisors}
 
     def send_signal(self, number, processes):
         for process in processes:
