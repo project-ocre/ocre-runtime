@@ -76,6 +76,20 @@ CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_pull.c
 CSRCS += $(SRC)/platform/nuttx/download.c
 endif
 
+ifeq ($(CONFIG_OCRE_DOWNLOAD_HTTPS),y)
+CA_FILES = $(subst ",,$(CONFIG_OCRE_HTTPS_CA_FILES))
+
+# Always do this, because the list can change.  Only touch the result if it is new.
+
+generated/ca_certificates.inc: ocre FORCE
+	$(Q) mkdir -p generated
+	$(Q) python3 $(SRC)/platform/common/ca_certificates.py $@.new $(CA_FILES)
+	$(Q) if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+.PHONY: FORCE
+context:: generated/ca_certificates.inc
+endif
+
 # Virtual files. They use internal parts of WAMR. Each driver has its own option.
 
 ifeq ($(CONFIG_OCRE_VFS),y)

@@ -16,7 +16,7 @@
  *
  * If it fails, there is no file. Redirections are followed, but if the URL has https, never to http.
  *
- * @param url http or https. On Zephyr, https needs CONFIG_OCRE_DOWNLOAD_HTTPS. NuttX only supports http.
+ * @param url http or https. On Zephyr and NuttX, https needs CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param filepath Path of the file to create
  * @param messages File descriptor for the reason of a failure, and for the progress if it is a terminal
  *
