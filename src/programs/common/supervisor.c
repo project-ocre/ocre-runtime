@@ -249,13 +249,13 @@ static void redirect_messages(void)
 	dup2(ocre_output_get_messages_fd(output), STDERR_FILENO);
 }
 
+/* Who has started a container that is not detached waits until it has ended, and gets the messages until then */
 static void container_started(void)
 {
 	started = true;
 
-	redirect_messages();
-
 	if (config.detached) {
+		redirect_messages();
 		respond_waiting(OCRE_IPC_CONTAINER_START, OCRE_IPC_OK, 0);
 	}
 }
@@ -326,6 +326,10 @@ static void container_ended(void)
 
 	running = false;
 	paused = false;
+
+	if (started) {
+		redirect_messages();
+	}
 
 	/* It was killed while it was starting. This is not a failure to start. */
 
