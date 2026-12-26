@@ -17,6 +17,7 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "apps/cli_wasm.h"
 #include "apps/environ_wasm.h"
 #include "apps/image.h"
 
@@ -51,6 +52,24 @@ static void read_exactly(int fd, char *buf, size_t len)
 		TEST_ASSERT_GREATER_THAN_INT(0, n);
 		received += n;
 	}
+}
+
+/* Read until there is nothing new for some time. Returns how many bytes arrived. */
+static size_t read_for(int fd, char *buf, size_t size, int timeout_ms)
+{
+	size_t received = 0;
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	while (received < size && poll(&pfd, 1, timeout_ms) > 0) {
+		ssize_t n = read(fd, buf + received, size - received);
+		if (n <= 0) {
+			break;
+		}
+
+		received += n;
+	}
+
+	return received;
 }
 
 static void close_pair(int pair[2])
@@ -366,10 +385,122 @@ void test_ocre_container_invalid_image(void)
 
 	/* The next one is not affected */
 
+	int status = -1;
 	struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", "id", true, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* What the user types is for the program that starts the container. Only who attaches to it can give it an input. */
+void test_ocre_container_detached_input(void)
+{
+	char buf[32];
+	int stdout_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+#ifndef __ZEPHYR__
+	/* The standard input of Zephyr is always at its end, and it is not possible to replace it */
+
+	int stdin_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdin_pair));
+
+	const int own_input = dup(STDIN_FILENO);
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(stdin_pair[1], STDIN_FILENO));
+	TEST_ASSERT_EQUAL_INT(6, write(stdin_pair[0], "typed\n", 6));
+#endif
+
+	const struct ocre_container_args args = {.stdout_fd = stdout_pair[1]};
+	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, true, &args);
+	const int rc = ocre_container_start(container);
+
+	/* It ends by itself, because its input is at the end */
+
+	for (int i = 0; i < 100 && ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING; i++) {
+		usleep(100000);
+	}
+
+	const bool ended = ocre_container_kill(container) != 0;
+
+#ifndef __ZEPHYR__
+	/* Without our own input, it is closed as before */
+
+	if (own_input < 0) {
+		close(STDIN_FILENO);
+	} else {
+		dup2(own_input, STDIN_FILENO);
+		close(own_input);
+	}
+#endif
+
+	int status = -1;
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_TRUE(ended);
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_EQUAL_size_t(0, read_for(stdout_pair[0], buf, sizeof(buf), 100));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+#ifndef __ZEPHYR__
+	/* Nobody has taken it */
+
+	read_exactly(stdin_pair[1], buf, 6);
+	TEST_ASSERT_EQUAL_MEMORY("typed\n", buf, 6);
+	close_pair(stdin_pair);
+#endif
+
+	close_pair(stdout_pair);
+}
+
+/* The policies are tested with the command line. This is about the runtime engine: it runs the same instance again. */
+void test_ocre_container_restart_policy(void)
+{
+	static const char expected[] = "run\nrun\nrun\n";
+	char buf[32] = {0};
+	int status = -1;
+	int stdout_pair[2];
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+
+	write_image(context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+
+	/* Each run writes a line and fails */
+
+	const struct ocre_container_args args = {
+		.argv = (const char *[]){"out", "run", "exit", "1", NULL},
+		.restart = "on-failure:2",
+		.stdout_fd = stdout_pair[1],
+	};
+	struct ocre_container *container = ocre_context_create_container(context, "cli.wasm", "restart", true, &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* The first run, and two more after 100 and 200 ms. A slow device needs more time. Nothing comes after them:
+	 * a fourth run would be 400 ms later.
+	 */
+
+	size_t len = read_for(stdout_pair[0], buf, strlen(expected), 10000);
+	len += read_for(stdout_pair[0], buf + len, sizeof(buf) - 1 - len, 2000);
+
+	/* With the daemon and daemonless programs, only the first run has our file descriptor, and the next ones write
+	 * to the log. The library has no log for a container with its own output, so this fails there.
+	 */
+
+	if (!ocre_container_logs(container, false, -1, stdout_pair[1], stdout_pair[1])) {
+		read_for(stdout_pair[0], buf + len, sizeof(buf) - 1 - len, 2000);
+	}
+
+	TEST_ASSERT_EQUAL_STRING(expected, buf);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+
+	remove_image(context, "cli.wasm");
+	close_pair(stdout_pair);
 }
 
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
@@ -578,6 +709,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_kill_writing);
 	RUN_TEST(test_ocre_container_environment);
 	RUN_TEST(test_ocre_container_invalid_image);
+	RUN_TEST(test_ocre_container_detached_input);
+	RUN_TEST(test_ocre_container_restart_policy);
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 	RUN_TEST(test_ocre_container_logs);
 	RUN_TEST(test_ocre_container_logs_full);

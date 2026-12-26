@@ -22,6 +22,11 @@ void setUp(void)
 
 void tearDown(void)
 {
+	/* A test that failed in between leaves the library initialized, and all the next ones would fail too. After the
+	 * other ones, this does nothing.
+	 */
+
+	ocre_deinitialize();
 }
 
 void test_ocre_build_config(void)
@@ -239,11 +244,16 @@ static struct ocre_container *fake_setup(void)
 
 static void fake_teardown(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(fake_context));
+	const int rc = ocre_destroy_context(fake_context);
+
 	ocre_deinitialize();
 	sem_destroy(&fake_stop);
+	fake_context = NULL;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
+/* Zephyr does not send signals to threads, so nothing can interrupt the wait there */
 #ifndef __ZEPHYR__
 
 static void fake_signal_handler(int sig)
@@ -307,8 +317,10 @@ void test_ocre_container_wait_paused(void)
 	fake_teardown();
 }
 
+/* It needs five threads at the same time. This suite does not have them on Zephyr: pthread_create() fails with EINVAL
+ * there, and CONFIG_POSIX_THREAD_THREADS_MAX is not set for it.
+ */
 #ifndef __ZEPHYR__
-
 void test_ocre_container_wait_restarted(void)
 {
 	pthread_t waiters[4];
@@ -326,7 +338,10 @@ void test_ocre_container_wait_restarted(void)
 		usleep(1000);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 
+		/* Where the threads do not run at the same time, the container needs this to end */
+
 		while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
@@ -345,8 +360,7 @@ void test_ocre_container_wait_restarted(void)
 
 	fake_teardown();
 }
-
-#endif /* __ZEPHYR__ */
+#endif
 
 void test_ocre_context_destroy_paused(void)
 {

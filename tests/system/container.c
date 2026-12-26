@@ -66,6 +66,9 @@ void tearDown(void)
 
 	int rc_hello_world = hello_world ? ocre_context_remove_container(context, hello_world) : 0;
 	int rc_forever = forever ? ocre_context_remove_container(context, forever) : 0;
+
+	remove_image(context, "sleep.wasm");
+
 	int rc_context = ocre_destroy_context(context);
 	ocre_deinitialize();
 
@@ -364,12 +367,11 @@ void test_ocre_container_filesystem_twice(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* This is about SIGPIPE, which Zephyr does not have. The suite also has no network there. */
 #ifndef __ZEPHYR__
 void test_ocre_container_closed_connection(void)
 {
-	/* It writes to sockets that are not connected. This only fails there: a signal must not end this process, or
-	 * the daemon.
-	 */
+	/* It writes to sockets that are not connected. A signal must not end this process, or the daemon. */
 
 	const struct ocre_container_args args = {
 		.capabilities = (const char *[]){"filesystem", "networking", NULL},
@@ -383,6 +385,23 @@ void test_ocre_container_closed_connection(void)
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+#endif
+
+/* A path in the working directory of the context. Mounts need an absolute one. */
+static void working_path(char *out, size_t size, const char *path)
+{
+	const char *working_directory = ocre_context_get_working_directory(context);
+	char cwd[192] = "";
+
+#ifndef __ZEPHYR__
+	if (working_directory[0] != '/') {
+		TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd) - 1));
+		strcat(cwd, "/");
+	}
+#endif
+
+	TEST_ASSERT_LESS_THAN_INT((int)size, snprintf(out, size, "%s%s/%s", cwd, working_directory, path));
 }
 
 void test_ocre_container_mount(void)
@@ -410,9 +429,14 @@ void test_ocre_container_mount(void)
 		0x00, 0x41, 0x03, 0x41, 0x00, 0x10, 0x00, 0x1a, 0x41, 0x04, 0x28, 0x02, 0x00, 0x10, 0x01, 0x0b,
 	};
 
-	/* The source always exists on the host, but the destination does not */
+	/* The source always exists on the host, but the destination does not. Zephyr has no directory "/". */
 
-	const struct ocre_container_args args = {.mounts = (const char *[]){"/:/ocre-test-mount", NULL}};
+	char mount[300];
+
+	working_path(mount, sizeof(mount) - strlen(":/ocre-test-mount"), "images");
+	strcat(mount, ":/ocre-test-mount");
+
+	const struct ocre_container_args args = {.mounts = (const char *[]){mount, NULL}};
 
 	struct ocre_container *container = create_from_bytes("mount.wasm", module, sizeof(module), &args);
 
@@ -425,6 +449,8 @@ void test_ocre_container_mount(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* In the simulator of Zephyr, no time passes while a container runs that never waits. So nothing can end it there. */
+#if !defined(__ZEPHYR__) || !defined(CONFIG_ARCH_POSIX)
 void test_ocre_container_kill_right_after_start(void)
 {
 	/* (module (memory (export "memory") 1) (func (export "_start") (loop br 0))) */
@@ -453,6 +479,7 @@ void test_ocre_container_kill_right_after_start(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
+#endif
 
 void test_ocre_container_recursion(void)
 {
@@ -496,6 +523,10 @@ void test_ocre_container_recursion(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
+/* It needs the name "localhost". This suite has no network on Zephyr, and Zephyr only knows the names of a DNS server.
+ * The purpose is the stack that the C library of Linux needs for this.
+ */
+#ifndef __ZEPHYR__
 void test_ocre_container_resolve_name(void)
 {
 	/* This is what needs the largest stack in the host. The exit code is zero if there is at least one address:
@@ -577,22 +608,6 @@ void test_open_files_at_the_same_time(void)
 		TEST_ASSERT_EQUAL_INT(0, close(fd[i]));
 		TEST_ASSERT_EQUAL_INT(0, unlink(path[i]));
 	}
-}
-
-/* A path in the working directory of the context. Mounts need an absolute one. */
-static void working_path(char *out, size_t size, const char *path)
-{
-	const char *working_directory = ocre_context_get_working_directory(context);
-	char cwd[192] = "";
-
-#ifndef __ZEPHYR__
-	if (working_directory[0] != '/') {
-		TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd) - 1));
-		strcat(cwd, "/");
-	}
-#endif
-
-	TEST_ASSERT_LESS_THAN_INT((int)size, snprintf(out, size, "%s%s/%s", cwd, working_directory, path));
 }
 
 static void container_directory(char *out, size_t size, struct ocre_container *container)
@@ -939,10 +954,12 @@ int main(void)
 	RUN_TEST(test_ocre_container_main_without_start);
 	RUN_TEST(test_ocre_container_main_without_result);
 	RUN_TEST(test_ocre_container_filesystem_twice);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_mount);
+#if !defined(__ZEPHYR__) || !defined(CONFIG_ARCH_POSIX)
 	RUN_TEST(test_ocre_container_kill_right_after_start);
+#endif
 	RUN_TEST(test_ocre_container_recursion);
+#ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);
 #endif
@@ -950,6 +967,7 @@ int main(void)
 	RUN_TEST(test_open_files_at_the_same_time);
 	RUN_TEST(test_ocre_container_files_in_mount);
 	RUN_TEST(test_ocre_container_files_in_mount_and_filesystem);
+	RUN_TEST(test_ocre_container_not_executed);
 	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
 	RUN_TEST(test_ocre_container_shared_heap);

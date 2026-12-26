@@ -139,7 +139,9 @@ void test_ocre_create_context_inside_file(void)
 
 void test_ocre_create_context_locked(void)
 {
-	/* The working directory is locked, so the same directory with another name is refused too */
+	/* The same directory with another name is refused too: where there are no locks for files, such as on Zephyr,
+	 * the names are compared.
+	 */
 
 	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
 	TEST_ASSERT_NOT_NULL(other_ctx);
