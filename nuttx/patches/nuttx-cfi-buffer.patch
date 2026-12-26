@@ -1,0 +1,48 @@
+The driver for CFI flash sent the command to write a buffer, and the number of
+words, to the start of the erase block. The device then only accepts data for the
+first buffer of the block, and everything after it fails with EAGAIN. With QEMU,
+these are the first 4 KB of each 256 KB. Without this, no image fits in the flash
+of qemu-armv7a.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/drivers/mtd/cfi.c b/drivers/mtd/cfi.c
+--- a/drivers/mtd/cfi.c
++++ b/drivers/mtd/cfi.c
+@@ -500,11 +500,23 @@
+ {
+   int ret;
+   blkcnt_t block;
++  uintptr_t cmdaddr;
++  cfiword_t cmd;
+   off_t offset = addr - cfi->base_addr;
++
++  /* The command and the count go to the write buffer that contains addr and
++   * not to the start of the erase block: the device only accepts data for
++   * the buffer that they select.
++   */
+ 
++  cmdaddr = cfi->base_addr +
++            ALIGN_DOWN(offset, cfi->dev_num *
++                               ((off_t)1 << cfi->info.max_write_bytes_num));
++
+   block = cfi_find_block(cfi, offset);
+   cfi_write_address_cmd(cfi, 0, CFI_INTEL_CMD_CLEAR_STATUS);
+-  cfi_write_block_cmd(cfi, block, CFI_INTEL_CMD_WRITE_BUFFER);
++  cmd = cfi_make_cmd(cfi, CFI_INTEL_CMD_WRITE_BUFFER);
++  cfi_write_data(cfi, cmdaddr, &cmd);
+   ret = cfi_intel_status_check(cfi, block,
+                                (1 << cfi->info.buffer_write_timeout_typ) *
+                                (1 << cfi->info.buffer_write_timeout_max));
+@@ -516,7 +528,8 @@
+   addr = cfi->base_addr + offset;
+   nbytes = nbytes / cfi->bankwidth;
+ 
+-  cfi_write_block_cmd(cfi, block, nbytes - 1);
++  cmd = cfi_make_cmd(cfi, nbytes - 1);
++  cfi_write_data(cfi, cmdaddr, &cmd);
+   while (nbytes-- > 0)
+     {
+       cfi_write_data(cfi, addr, buffer);
