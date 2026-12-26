@@ -12,7 +12,7 @@
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
-#include "../../../vfs/drivers.h"
+#include "../drivers.h"
 
 LOG_MODULE_REGISTER(vfs_mmio, CONFIG_OCRE_LOG_LEVEL);
 

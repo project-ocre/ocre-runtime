@@ -152,7 +152,7 @@ The drivers are in groups, by how the container uses the file:
 | Driver | What the file is | Works on | Status |
 |--------|------------------|----------|--------|
 | [`gpio`](drivers/gpio.md) | A pin of the board. Text | Zephyr, NuttX | Experimental |
-| [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Zephyr | Experimental |
+| [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Zephyr, NuttX | Experimental |
 
 On Linux, the drivers are always there, and each one has a manual page, such as `man ocre-vfs-timer`. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.
 
@@ -213,7 +213,7 @@ The [limits](../ZephyrConfiguration.md#limits) say what else each container with
 
 ## NuttX
 
-The options have the same names, but `CONFIG_OCRE_VFS` is enabled by default. `CONFIG_OCRE_VFS_GPIO` depends on `CONFIG_DEV_GPIO`. It enables `CONFIG_EVENT_FD`, because each container with virtual files needs one event. If more than two threads of a container wait at the same time, increase `CONFIG_EVENT_FD_NPOLLWAITERS`.
+The options have the same names, but `CONFIG_OCRE_VFS` is enabled by default. `CONFIG_OCRE_VFS_GPIO` depends on `CONFIG_DEV_GPIO`, and `CONFIG_OCRE_VFS_MMIO` on `CONFIG_BUILD_FLAT`. It enables `CONFIG_EVENT_FD`, because each container with virtual files needs one event. If more than two threads of a container wait at the same time, increase `CONFIG_EVENT_FD_NPOLLWAITERS`.
 
 ## More
 

@@ -85,7 +85,7 @@ endif()
 if(CONFIG_OCRE_VFS_MMIO)
     target_sources(OcreVfs
         PRIVATE
-        ../platform/zephyr/vfs/mmio.c
+        drivers/mmio.c
     )
 endif()
 

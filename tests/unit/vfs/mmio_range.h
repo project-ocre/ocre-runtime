@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-/* In Zephyr, these are constants. Here, the test sets them. */
+/* In a firmware, these are constants. Here, the test sets them. */
 
 extern uintptr_t mmio_start, mmio_end;
 

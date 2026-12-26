@@ -109,8 +109,8 @@ target_compile_definitions(test_vfs_pipe_memory PRIVATE
     PIPE_IN_MEMORY
 )
 
-# The drivers for Zephyr, with the functions of Zephyr that they need. The core of the test is the one of Linux, so the
-# tests register them.
+# The drivers that Linux does not have. The core of the test is the one of Linux, so the tests register them. The first
+# one is with the platform code for Zephyr, and the functions of Zephyr that it needs.
 
 ocre_add_unit_test(vfs_gpio
     SOURCES
@@ -136,11 +136,11 @@ ocre_add_unit_test(vfs_gpio_descriptor
 ocre_add_unit_test(vfs_mmio
     SOURCES
         mmio.c
-        ../../../src/platform/zephyr/vfs/mmio.c
+        ../../../src/vfs/drivers/mmio.c
     LIBRARIES OcreTestVfs OcrePlatform
 )
 
 # Variables, because the addresses of the test are only known when it runs
 target_compile_options(test_vfs_mmio PRIVATE
-    "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/zephyr/mmio_range.h"
+    "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/mmio_range.h"
 )
