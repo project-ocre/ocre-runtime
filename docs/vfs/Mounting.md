@@ -110,7 +110,7 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 | `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices and connections, they fail with `ESPIPE` |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND` |
-| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind` |
+| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind`. With [`timerfd`](drivers/timerfd.md#get-the-time-that-is-left), `fstat()` gives the state of the timer instead |
 | `isatty()` | Always 0 |
 | `ftruncate()` | Fails with `EINVAL`, except for `bind` |
 | `fsync()`, `fdatasync()` | Do nothing, and succeed |

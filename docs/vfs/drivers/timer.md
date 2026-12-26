@@ -70,16 +70,7 @@ Each `write()` is one command. With the functions of `stdio.h`, call `fflush()` 
 
 ## For who knows timerfd
 
-It works like a `timerfd` of Linux: each `open()` gives another timer, as `timerfd_create()` does, and it can be used with `read()` and `poll()`. This is different:
-
-| | `timerfd` | This driver |
-|---|---|---|
-| Start and stop it | `timerfd_settime()` | `write()` with a [command](#commands), or an option |
-| Ask how much time is left | `timerfd_gettime()` | Not possible |
-| What a read returns | A number of 8 bytes | The number as text, with the end of the line |
-| A read while it is not running | Waits | Returns the end of the file. `poll()` also returns |
-| The buffer is too small | `EINVAL` | `EMSGSIZE` |
-| Clocks | Several | Always the monotonic one, and times from now on |
+It works like a `timerfd` of Linux, but with text instead of numbers, and without `timerfd_settime()`. While it is not running, a read returns the end of the file instead of waiting. A program that already uses `timerfd` does not have to change: give it the driver [`timerfd`](timerfd.md).
 
 ## Example
 

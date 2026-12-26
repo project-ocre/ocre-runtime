@@ -532,6 +532,7 @@ void test_invalid_devices(void)
 		"/../x=null",
 		"/dev/x=null,",
 		"/dev/x=null,option",
+		"/dev/x=timerfd,every=1",
 		"/dev/x=timer,every=0",
 		"/dev/x=timer,every=",
 		"/dev/x=timer,every",
@@ -673,6 +674,11 @@ void test_timer(void)
 {
 	run(LIST("timer"), NULL, NULL,
 	    LIST("/dev/tick=timer", "/dev/every=timer,every=30", "/dev/after=timer,every=30s,after=20ms"));
+}
+
+void test_timerfd(void)
+{
+	run(LIST("timerfd"), NULL, NULL, LIST("/dev/timerfd=timerfd"));
 }
 
 void test_driver(void)
@@ -838,6 +844,15 @@ void test_end_waiting_for_timer(void)
 	end_waiting("read-timer", "/dev/tick=timer");
 	end_waiting("poll-timer", "/dev/tick=timer");
 	end_waiting("poll-mixed-timer", "/dev/tick=timer");
+}
+
+/* A timer that nobody has started */
+
+void test_end_waiting_for_timerfd(void)
+{
+	end_waiting("read-idle", "/dev/timerfd=timerfd");
+	end_waiting("poll-idle", "/dev/timerfd=timerfd");
+	end_waiting("poll-mixed-idle", "/dev/timerfd=timerfd");
 }
 
 /* Messages between containers */
@@ -2270,6 +2285,7 @@ int main(void)
 	RUN_TEST(test_filesystem);
 	RUN_TEST(test_null);
 	RUN_TEST(test_timer);
+	RUN_TEST(test_timerfd);
 	RUN_TEST(test_limit);
 	RUN_TEST(test_driver);
 	RUN_TEST(test_driver_poll_mixed);
@@ -2279,6 +2295,7 @@ int main(void)
 	RUN_TEST(test_poll_absolute);
 	RUN_TEST(test_end_waiting);
 	RUN_TEST(test_end_waiting_for_timer);
+	RUN_TEST(test_end_waiting_for_timerfd);
 	RUN_TEST(test_messages);
 	RUN_TEST(test_messages_lost);
 	RUN_TEST(test_messages_between_containers);
