@@ -313,7 +313,11 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
  * @memberof ocre_container
  *
  * Use this if ocre_container_start() is not always called from the same terminal. For example, on Zephyr there can be
- * several shells. This is only for the next time that the container starts.
+ * several shells. This is only for the next time that the container starts. While the container runs, it fails, because
+ * the output belongs to who started it.
+ *
+ * It only changes something where the output of the containers is logged: check ocre_container_logs(). Otherwise, the
+ * containers always write to the output of this program.
  *
  * @param container A pointer to the container
  * @param stdout_fd The file descriptor for the standard output. Negative for the one of this program.

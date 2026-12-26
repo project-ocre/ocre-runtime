@@ -141,7 +141,7 @@ int ocre_delete_container_workdirs(const char *working_directory)
 
 	d = opendir(containers_path);
 	if (!d) {
-		fprintf(stderr, "Failed to open directory '%s'\n", containers_path);
+		LOG_ERR("Failed to open directory '%s': errno=%d", containers_path, errno);
 		goto finish;
 	}
 
@@ -152,7 +152,7 @@ int ocre_delete_container_workdirs(const char *working_directory)
 
 		char *container_workdir_path = malloc(strlen(containers_path) + strlen(dir->d_name) + 2);
 		if (!container_workdir_path) {
-			fprintf(stderr, "Failed to allocate memory for container workdir path\n");
+			LOG_ERR("Failed to allocate memory for container workdir path");
 			goto finish;
 		}
 
@@ -166,7 +166,7 @@ int ocre_delete_container_workdirs(const char *working_directory)
 		}
 
 		if (ocre_util_rm_rf(container_workdir_path)) {
-			fprintf(stderr, "Failed to remove container workdir '%s'\n", container_workdir_path);
+			LOG_ERR("Failed to remove container workdir '%s': errno=%d", container_workdir_path, errno);
 			free(container_workdir_path);
 			goto finish;
 		}
@@ -186,6 +186,48 @@ finish:
 	return ret;
 }
 #endif
+
+/* Go to the next name of a path, which is not "." */
+static const char *next_name(const char *path)
+{
+	for (;;) {
+		path += strspn(path, "/");
+
+		if (path[0] != '.' || (path[1] != '/' && path[1] != '\0')) {
+			return path;
+		}
+
+		path++;
+	}
+}
+
+/* Compare two paths. A repeated '/' is the same as one, and the one at the end and the name "." do not count. Where
+ * there are no file locks, such as on Zephyr, only this stops two contexts from using the same directory.
+ */
+static bool is_same_directory(const char *a, const char *b)
+{
+	if ((a[0] == '/') != (b[0] == '/')) {
+		return false;
+	}
+
+	for (;;) {
+		a = next_name(a);
+		b = next_name(b);
+
+		const size_t len = strcspn(a, "/");
+
+		if (len != strcspn(b, "/") || strncmp(a, b, len)) {
+			return false;
+		}
+
+		if (!len) {
+			return true;
+		}
+
+		a += len;
+		b += len;
+	}
+}
 
 static int ocre_destroy_context_locked(struct ocre_context *context)
 {
@@ -235,7 +277,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	LL_FOREACH(contexts, elt)
 	{
-		if (!strcmp(elt->working_directory, workdir)) {
+		if (is_same_directory(elt->working_directory, workdir)) {
 			LOG_INF("Context already exists for working directory: %s", workdir);
 			goto error;
 		}
@@ -402,7 +444,7 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 	LL_FOREACH(runtimes, elt)
 	{
 		if (elt->runtime->init && elt->runtime->init()) {
-			LOG_INF("Failed to initialize '%s'", elt->runtime->runtime_name);
+			LOG_ERR("Failed to initialize '%s'", elt->runtime->runtime_name);
 			ocre_deinitialize();
 			return -1;
 		}
@@ -456,6 +498,13 @@ void ocre_deinitialize(void)
 		}
 	}
 
+	/* A container that does not end is still inside its runtime engine */
+
+	if (contexts) {
+		LOG_ERR("The runtime engines stay, because they still have containers");
+		return;
+	}
+
 	/* Deinitialize all runtime engines */
 
 	while (runtimes) {
@@ -464,7 +513,7 @@ void ocre_deinitialize(void)
 		LL_DELETE(runtimes, node);
 
 		if (node->initialized && node->runtime->deinit && node->runtime->deinit()) {
-			LOG_INF("Failed to deinitialize '%s'", node->runtime->runtime_name);
+			LOG_ERR("Failed to deinitialize '%s'", node->runtime->runtime_name);
 		}
 
 		free(node);

@@ -43,7 +43,7 @@ struct fake_container {
 	/* Number of calls */
 	atomic_int executed;
 	atomic_int stopped;
-	int killed;
+	atomic_int killed;
 	int paused;
 	int unpaused;
 	int unpaused_before_request; /**< Calls of unpause() before stop() or kill() */
@@ -64,6 +64,7 @@ struct fake_runtime {
 	bool exit_at_once; /**< The containers exit with exit_code, without waiting for fake_exit() */
 	bool never_ready;  /**< The containers start, but do not post to the semaphore until this is false */
 	bool few_threads;  /**< It is not possible to create a new thread each time, so the same one can be used */
+	bool ignores_kill; /**< kill() succeeds, but the containers continue, as code that only calculates can do */
 	int exit_code;	   /**< Used by exit_at_once and by kill() */
 	int init_result;   /**< Returned by init(). There is one more below for each of the others. */
 	int deinit_result;

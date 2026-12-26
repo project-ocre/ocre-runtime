@@ -64,6 +64,22 @@ static int write_file(const char *path, const void *data, size_t len)
 	return ret;
 }
 
+/* On Linux, a new or a removed file is only on the disk after this. It is not an error if the system does not need it.
+ */
+static void sync_directory(const char *dir)
+{
+#ifdef O_DIRECTORY
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	if (fd >= 0) {
+		(void)fsync(fd);
+		close(fd);
+	}
+#else
+	(void)dir;
+#endif
+}
+
 int ocre_container_store_write_config(const char *dir, const struct ocre_container_config *config)
 {
 	int ret = -1;
@@ -83,7 +99,9 @@ int ocre_container_store_write_config(const char *dir, const struct ocre_contain
 
 	const int error = errno;
 
-	if (ret && new_path) {
+	if (!ret) {
+		sync_directory(dir);
+	} else if (new_path) {
 		/* The disk can be full */
 
 		unlink(new_path);
@@ -164,22 +182,6 @@ int ocre_container_store_read_config(const char *dir, struct ocre_container_conf
 	errno = error;
 
 	return ret;
-}
-
-/* On Linux, a new or a removed file is only on the disk after this. It is not an error if the system does not need it.
- */
-static void sync_directory(const char *dir)
-{
-#ifdef O_DIRECTORY
-	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-
-	if (fd >= 0) {
-		(void)fsync(fd);
-		close(fd);
-	}
-#else
-	(void)dir;
-#endif
 }
 
 int ocre_container_store_set_restart(const char *dir, bool restart)

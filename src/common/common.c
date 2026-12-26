@@ -6,7 +6,6 @@
  */
 
 #include <stddef.h>
-#include <ctype.h>
 #include <string.h>
 
 #include <ocre/common.h>
@@ -32,11 +31,14 @@ static int is_valid_name(const char *id, size_t len)
 		return 0;
 	}
 
-	/* Can only contain alphanumeric characters, dots, underscores, and hyphens */
+	/* Can only contain lowercase letters, digits, dots, underscores, and hyphens. The functions of <ctype.h> depend
+	 * on the locale, and are not defined for a char above 127.
+	 */
 
 	for (size_t i = 0; i < len; i++) {
-		if ((isalpha((int)id[i]) && islower((int)id[i])) || isdigit((int)id[i]) || id[i] == '.' ||
-		    id[i] == '_' || id[i] == '-') {
+		const char c = id[i];
+
+		if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
 			continue;
 		}
 

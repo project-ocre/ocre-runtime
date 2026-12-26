@@ -7,13 +7,25 @@
 
 /* Initialization, runtime engines and contexts, as defined in <ocre/library.h> and <ocre/runtime/vtable.h> */
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 
 #include <ocre/platform/config.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
+#include "capture.h"
 #include "ocre_fixture.h"
+
+/* Some systems, such as Zephyr, have no locks for files. There, the lock always succeeds. */
+static bool without_file_locks;
+
+int __real_ocre_platform_lock_directory(const char *path, bool shared);
+
+int __wrap_ocre_platform_lock_directory(const char *path, bool shared)
+{
+	return without_file_locks ? open("/dev/null", O_RDONLY) : __real_ocre_platform_lock_directory(path, shared);
+}
 
 /* An additional runtime engine that counts the calls. The containers are not used. */
 
@@ -54,6 +66,7 @@ void setUp(void)
 {
 	extra_init_count = 0;
 	extra_deinit_count = 0;
+	without_file_locks = false;
 	ocre_fixture_set_up();
 }
 
@@ -145,8 +158,14 @@ static void test_initialize_failure_in_a_runtime(void)
 	deinitialize();
 
 	fake.init_result = -1;
-	TEST_ASSERT_NOT_EQUAL(0, ocre_initialize(NULL));
+	capture_start();
+	const int rc = ocre_initialize(NULL);
+	capture_stop();
 	fake.init_result = 0;
+
+	TEST_ASSERT_NOT_EQUAL(0, rc);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "<err> ocre: Failed to initialize 'wamr/wasip1'"),
+				     captured_stderr);
 
 	/* It can be fixed later */
 
@@ -184,8 +203,13 @@ static void test_deinitialize_ignores_errors(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
 	fake.deinit_result = -1;
+	capture_start();
 	ocre_deinitialize();
+	capture_stop();
 	fake.deinit_result = 0;
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "<err> ocre: Failed to deinitialize 'wamr/wasip1'"),
+				     captured_stderr);
 
 	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
 	TEST_ASSERT_EQUAL_INT(1, extra_deinit_count);
@@ -286,6 +310,40 @@ static void test_context_same_directory_fails(void)
 	context = ocre_create_context(tmp_dir);
 	TEST_ASSERT_NOT_NULL(context);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+/* The same directory can be written in other ways */
+static void test_context_same_directory_without_file_locks(void)
+{
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s/a", tmp_dir);
+	struct ocre_context *first = ocre_create_context(path);
+	TEST_ASSERT_NOT_NULL(first);
+
+	without_file_locks = true;
+
+	snprintf(path, sizeof(path), "%s/a/", tmp_dir);
+	const struct ocre_context *slash = ocre_create_context(path);
+	snprintf(path, sizeof(path), "/%s//a//", tmp_dir);
+	const struct ocre_context *slashes = ocre_create_context(path);
+	snprintf(path, sizeof(path), "/.%s/./a/.", tmp_dir);
+	const struct ocre_context *dots = ocre_create_context(path);
+
+	/* These only begin in the same way */
+
+	snprintf(path, sizeof(path), "%s/a/b", tmp_dir);
+	struct ocre_context *inside = ocre_create_context(path);
+	snprintf(path, sizeof(path), "%s/a.", tmp_dir);
+	struct ocre_context *longer = ocre_create_context(path);
+
+	without_file_locks = false;
+
+	TEST_ASSERT_NULL(slash);
+	TEST_ASSERT_NULL(slashes);
+	TEST_ASSERT_NULL(dots);
+	TEST_ASSERT_NOT_NULL(inside);
+	TEST_ASSERT_NOT_NULL(longer);
 }
 
 static void test_context_invalid_directory_fails(void)
@@ -417,6 +475,7 @@ int main(void)
 	RUN_TEST(test_context_default_directory);
 	RUN_TEST(test_context_removes_old_containers);
 	RUN_TEST(test_context_same_directory_fails);
+	RUN_TEST(test_context_same_directory_without_file_locks);
 	RUN_TEST(test_context_invalid_directory_fails);
 	RUN_TEST(test_contexts_are_independent);
 	RUN_TEST(test_destroy_context_with_containers);

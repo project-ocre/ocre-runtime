@@ -494,6 +494,86 @@ static void test_kill_race(void)
 	}
 }
 
+static int stop_all_worker(void *timeout_ms)
+{
+	return ocre_context_stop_containers(context, *(int *)timeout_ms);
+}
+
+static int destroy_worker(void *arg)
+{
+	(void)arg;
+
+	return ocre_destroy_context(context);
+}
+
+static int deinitialize_worker(void *arg)
+{
+	(void)arg;
+	ocre_deinitialize();
+
+	return 0;
+}
+
+/* Wait until the worker has done what it can, let the time pass, and get its result */
+static int join_after(struct worker *worker, int ms)
+{
+	TEST_ASSERT_TRUE(worker_wait_blocked(worker));
+	advance(ms);
+
+	return worker_join(worker);
+}
+
+/* For example an AOT image that only calculates. The application still has to be able to end, or reset the device. */
+static void test_container_that_does_not_end(void)
+{
+	int timeout_ms = 1000;
+	struct worker worker;
+	struct ocre_container *container = start("no");
+	struct fake_container *f = fake_last();
+
+	fake.ignores_kill = true;
+
+	worker_start(&worker, stop_all_worker, &timeout_ms);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	TEST_ASSERT_EQUAL_INT(1, f->stopped);
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+
+	/* It is killed when its time is over, and after some more time this gives up */
+
+	advance(1000);
+	while (!f->killed) {
+		sleep_ms(1);
+	}
+
+	TEST_ASSERT_NOT_EQUAL(0, join_after(&worker, 60000));
+	ASSERT_STATUS(RUNNING, container);
+
+	/* The same without a time to stop */
+
+	timeout_ms = 0;
+	worker_start(&worker, stop_all_worker, &timeout_ms);
+	TEST_ASSERT_NOT_EQUAL(0, join_after(&worker, 60000));
+
+	/* A context cannot go while one of its containers runs, and the runtime engine cannot go either */
+
+	worker_start(&worker, destroy_worker, NULL);
+	TEST_ASSERT_NOT_EQUAL(0, join_after(&worker, 60000));
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c"));
+	ASSERT_STATUS(RUNNING, container);
+
+	worker_start(&worker, deinitialize_worker, NULL);
+	join_after(&worker, 60000);
+	TEST_ASSERT_EQUAL_INT(0, fake.deinit_count);
+	TEST_ASSERT_EQUAL_INT(0, f->destroyed);
+
+	/* Everything works again when it has ended */
+
+	fake_exit(f, 3);
+	ASSERT_EXIT_CODE(3, container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	TEST_ASSERT_EQUAL_INT(1, f->destroyed);
+}
+
 static void test_invalid(void)
 {
 	static const struct {
@@ -541,6 +621,7 @@ int main(void)
 	RUN_TEST(test_start_after_many_runs);
 	RUN_TEST(test_wait_for_each_run);
 	RUN_TEST(test_kill_race);
+	RUN_TEST(test_container_that_does_not_end);
 	RUN_TEST(test_invalid);
 	return UNITY_END();
 }

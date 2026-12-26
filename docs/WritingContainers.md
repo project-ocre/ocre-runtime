@@ -83,6 +83,8 @@ Where the input and the output go depends on how the container is started:
 | Not detached, on Zephyr | The shell where the command was typed, and the log | None: it is always at the end |
 | Detached (`-d`) | Only the log. [`ocre logs`](cli/commands.md#container-logs) and [`ocre attach`](cli/commands.md#container-attach) show it | None. With `-i`, what is typed in `ocre attach` |
 
+An application that uses the [Ocre Library](EmbeddingOcre.md) takes the place of the command. It can also give its own file descriptors to a container. Without them, a detached container never reads the standard input of the application.
+
 On Zephyr and NuttX, the log is [an option](ZephyrConfiguration.md#logs-of-the-containers). Without it, a detached container also writes to the console. For Linux, the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs have the details.
 
 ## Capabilities

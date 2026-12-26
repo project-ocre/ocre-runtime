@@ -121,6 +121,7 @@ These options of NuttX are needed:
 | `CONFIG_BUILD_FLAT` | It is the only build that is supported |
 | `CONFIG_NET`, `CONFIG_NET_LOCAL`, and `CONFIG_NET_IPv4` or `CONFIG_NET_IPv6` | Input of the containers, and sockets. A network device is not necessary |
 | `CONFIG_DEV_URANDOM` or `CONFIG_DEV_RANDOM` | Random numbers |
+| `CONFIG_DEV_NULL` | Input of the detached containers. It is enabled if `CONFIG_DEFAULT_SMALL` is not |
 | `CONFIG_INTERPRETERS_WAMR` | **It must be disabled**, because Ocre brings its own version of this runtime engine |
 | `CONFIG_FS_LOCK_BUCKET_SIZE` | Lock of the working directory. For example, `8` |
 | `CONFIG_RR_INTERVAL` | Milliseconds. If it is 0, a container that only computes never lets anything else run. For example, `10` |

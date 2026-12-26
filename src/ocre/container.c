@@ -24,6 +24,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/access.h>
 #include <ocre/platform/config.h>
+#include <ocre/platform/empty_input.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/path.h>
 #include <ocre/platform/stream.h>
@@ -98,7 +99,8 @@ struct ocre_container {
 	int foreground[2]; /* Where the output also goes to if it is not detached */
 	int input;	   /* Our end of the input for who is attached. -1 if it has none. */
 	int container_input;
-	int own_input; /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
+	int empty_input; /* What it reads if it is detached and has no input. -1 if it is not. */
+	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 };
 
 struct container_thread_params {
@@ -108,6 +110,19 @@ struct container_thread_params {
 	pthread_t previous; /* The thread of the last run */
 	bool has_previous;
 };
+
+/* A detached container only reads what the user types in ocre_container_attach(). Without it, the input is always at
+ * the end. The standard input is for the program, and for the containers that are not detached.
+ */
+static int open_empty_input(struct ocre_container *container)
+{
+	container->empty_input = ocre_platform_open_empty_input();
+	if (container->empty_input < 0) {
+		LOG_ERR("Failed to open the input of the container: errno=%d", errno);
+	}
+
+	return container->empty_input;
+}
 
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 
@@ -190,11 +205,10 @@ static int open_logged_stream(struct logged_stream *stream)
 	return stream->number;
 }
 
+/* Nobody can attach to it */
 static int open_input(struct ocre_container *container)
 {
-	(void)container;
-
-	return STDIN_FILENO;
+	return open_empty_input(container);
 }
 
 static void start_log(struct ocre_container *container)
@@ -219,7 +233,7 @@ static int open_own_input(struct ocre_container *container)
 
 static int change_own_input(const struct ocre_container *container, int fd)
 {
-	const int new_fd = fd < 0 ? open("/dev/null", O_RDONLY) : fd;
+	const int new_fd = fd < 0 ? ocre_platform_open_empty_input() : fd;
 	const int rc = dup2(new_fd, container->own_input) < 0 ? -1 : 0;
 
 	if (rc) {
@@ -227,7 +241,7 @@ static int change_own_input(const struct ocre_container *container, int fd)
 	}
 
 	if (fd < 0 && new_fd >= 0) {
-		close(new_fd);
+		ocre_platform_close_empty_input(new_fd);
 	}
 
 	return rc;
@@ -263,6 +277,10 @@ static void close_log(struct ocre_container *container)
 	if (container->input >= 0) {
 		close(container->input);
 		close(container->container_input);
+	}
+
+	if (container->empty_input >= 0) {
+		ocre_platform_close_empty_input(container->empty_input);
 	}
 
 	ocre_log_buffer_destroy(container->log);
@@ -452,7 +470,10 @@ static void set_running_locked(struct ocre_container *container)
 	container->starting = true;
 }
 
-/* Nobody waits for a detached container, so it has to remove itself. Until then, the others see it as running. */
+/* The thread that waits for the container must not use the context after it has waited: somebody else could destroy the
+ * context as soon as the container has ended. And nobody waits for a detached container. So the container removes
+ * itself. Until then, the others see it as running.
+ */
 static void remove_itself_locked(struct ocre_container *container)
 {
 	/* Who still reads the log must not block the whole context */
@@ -465,6 +486,13 @@ static void remove_itself_locked(struct ocre_container *container)
 	pthread_mutex_lock(&container->mutex);
 
 	container->removing = false;
+}
+
+/* Where the output goes to if the container is not detached. Negative for the one of this program. */
+static void set_foreground_locked(struct ocre_container *container, int stdout_fd, int stderr_fd)
+{
+	container->foreground[0] = stdout_fd < 0 ? STDOUT_FILENO : stdout_fd;
+	container->foreground[1] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
 }
 
 /* Decide what comes after a run */
@@ -481,9 +509,13 @@ static void container_exited(struct ocre_container *container, int result)
 
 	container->exit_code = result;
 
+	/* This was only for one run. Who waited for it can be late, and then this would already be for the next one. */
+
+	set_foreground_locked(container, -1, -1);
+
 	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
 
-	if (container->detached && container->auto_remove) {
+	if (container->auto_remove) {
 		container->status = OCRE_CONTAINER_STATUS_RUNNING;
 		container->removing = true;
 	} else if (!container->stopped && ocre_restart_next(&container->restart, result, now - container->start_time)) {
@@ -658,46 +690,6 @@ static const char *ocre_find_best_matching_runtime(const char *image)
 	return default_runtime;
 }
 
-static int check_mount(const char *mount)
-{
-	char user[64];
-	struct stat st;
-
-	const char *error = ocre_check_mount(mount);
-	if (error) {
-		LOG_ERR("Invalid mount format: '%s': %s", mount, error);
-		return -1;
-	}
-
-	if (mount[0] != '/') {
-		/* A volume, which is in the working directory */
-
-		return 0;
-	}
-
-	char *source = strdup(mount);
-	if (!source) {
-		LOG_ERR("Failed to allocate memory for mount");
-		return -1;
-	}
-
-	*strchr(source, ':') = '\0';
-
-	/* The runtime engine would fail later, but it does not tell why. The permissions can change, so this is also
-	 * checked each time that a process loads the container to start it.
-	 */
-
-	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
-			     ocre_platform_may_read_directory(source, user, sizeof(user));
-	if (!allowed) {
-		LOG_ERR("The user '%s' cannot read '%s'", user, source);
-	}
-
-	free(source);
-
-	return allowed ? 0 : -1;
-}
-
 /* Copy a path or a value to a device. Returns the end. */
 static char *put_escaped(char *out, const char *text, size_t len)
 {
@@ -760,6 +752,58 @@ static int normalize(char *path)
 	*out = '\0';
 
 	return 0;
+}
+
+static int check_mount(const char *mount)
+{
+	char user[64];
+	struct stat st;
+
+	const char *error = ocre_check_mount(mount);
+	if (error) {
+		LOG_ERR("Invalid mount format: '%s': %s", mount, error);
+		return -1;
+	}
+
+	char *source = strdup(mount);
+	if (!source) {
+		LOG_ERR("Failed to allocate memory for mount");
+		return -1;
+	}
+
+	/* The check above only knows the text "/", but there are other ways to write it */
+
+	char *path = strchr(source, ':');
+
+	*path++ = '\0';
+	path[strcspn(path, ":")] = '\0';
+
+	if (!normalize(path) && !strcmp(path, "/")) {
+		LOG_ERR("Invalid mount format: '%s': destination must not be '/'", mount);
+		free(source);
+		return -1;
+	}
+
+	if (mount[0] != '/') {
+		/* A volume, which is in the working directory */
+
+		free(source);
+		return 0;
+	}
+
+	/* The runtime engine would fail later, but it does not tell why. The permissions can change, so this is also
+	 * checked each time that a process loads the container to start it.
+	 */
+
+	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
+			     ocre_platform_may_read_directory(source, user, sizeof(user));
+	if (!allowed) {
+		LOG_ERR("The user '%s' cannot read '%s'", user, source);
+	}
+
+	free(source);
+
+	return allowed ? 0 : -1;
 }
 
 /* Get a device with its path in the shortest form. Then the length is the one of the path with the '=', so that it can
@@ -1002,6 +1046,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	container->input = -1;
+	container->empty_input = -1;
 	container->own_input = -1;
 	container->references = 1;
 
@@ -1061,7 +1106,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	rc = sem_init(&container->sem_start, 0, 0);
 	if (rc) {
 		LOG_ERR("Failed to initialize start semaphore: rc=%d, errno=%d", rc, errno);
-		goto error_mutex;
+		goto error_cond;
 	}
 
 	container->detached = detached;
@@ -1075,7 +1120,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		if (!detached) {
 			stdin_fd = open_own_input(container);
 		} else {
-			stdin_fd = arguments->interactive ? open_input(container) : STDIN_FILENO;
+			stdin_fd = arguments->interactive ? open_input(container) : open_empty_input(container);
 		}
 	}
 	if (stdout_fd <= 0) {
@@ -1085,7 +1130,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		stderr_fd = open_logged_stream(&container->logged[1]);
 	}
 	if (stdin_fd < 0 || stdout_fd < 0 || stderr_fd < 0) {
-		goto error_cond;
+		goto error_sem;
 	}
 
 	/* The last thing that can fail before the runtime engine, because the volumes are not removed on failure */
@@ -1093,7 +1138,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	if (arguments->mounts) {
 		mounts = ocre_volume_resolve_mounts(volumes_dir, arguments->mounts);
 		if (!mounts) {
-			goto error_cond;
+			goto error_sem;
 		}
 	}
 
@@ -1101,7 +1146,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	ocre_util_string_array_free(mounts);
 
 	if (!devices) {
-		goto error_cond;
+		goto error_sem;
 	}
 
 	container->runtime_context = container->runtime->create(
@@ -1113,7 +1158,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	if (!container->runtime_context) {
 		LOG_ERR("Failed to create container");
-		goto error_cond;
+		goto error_sem;
 	}
 
 	container->status = OCRE_CONTAINER_STATUS_CREATED;
@@ -1122,12 +1167,13 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	return container;
 
-error_cond:
+error_sem:
 	rc = sem_destroy(&container->sem_start);
 	if (rc) {
 		LOG_ERR("Failed to deinitialize start semaphore: rc=%d", rc);
 	}
 
+error_cond:
 	rc = pthread_cond_destroy(&container->cond_stop);
 	if (rc) {
 		LOG_ERR("Failed to deinitialize stop conditional variable: rc=%d", rc);
@@ -1323,7 +1369,8 @@ static int wait_locked(struct ocre_container *container, int *status)
 	return 0;
 }
 
-static int start_container(struct ocre_container *container, bool *in_use)
+/* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
+static int start_container(struct ocre_container *container, bool *not_started)
 {
 	int rc;
 	rc = pthread_mutex_lock(&container->mutex);
@@ -1337,9 +1384,10 @@ static int start_container(struct ocre_container *container, bool *in_use)
 	ocre_container_status_t status = ocre_container_status_locked(container);
 	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_STOPPED) {
 		LOG_ERR("Container '%s' is not ready to run", container->id);
-		*in_use = true;
 		goto unlock_mutex;
 	}
+
+	*not_started = true;
 
 	/* Before it runs, because it could reset the device */
 
@@ -1379,6 +1427,7 @@ static int start_container(struct ocre_container *container, bool *in_use)
 	/* The thread also uses the container */
 
 	container->references++;
+	*not_started = false;
 
 	LOG_INF("Waiting for container '%s' to start", container->id);
 
@@ -1402,12 +1451,6 @@ static int start_container(struct ocre_container *container, bool *in_use)
 		return -1;
 	}
 
-	if (!container->detached) {
-		/* These were only for this time */
-
-		ocre_container_set_foreground(container, -1, -1);
-	}
-
 	return ret;
 
 error_params:
@@ -1415,10 +1458,10 @@ error_params:
 	free(params);
 
 error_status:
-	/* Only for a container that is not running, otherwise it could be removed while in use */
+	/* It can work the next time, for example when another container has ended and there is memory again */
 
-	LOG_INF("Setting container '%s' status to ERROR", container->id);
-	container->status = OCRE_CONTAINER_STATUS_ERROR;
+	container->status = status;
+	set_foreground_locked(container, -1, -1);
 
 	if (!started_at_boot) {
 		set_start_at_boot_locked(container, false);
@@ -1435,7 +1478,7 @@ unlock_mutex:
 
 int ocre_container_start(struct ocre_container *container)
 {
-	bool in_use = false;
+	bool not_started = false;
 
 	if (!container) {
 		LOG_ERR("Invalid arguments");
@@ -1448,13 +1491,13 @@ int ocre_container_start(struct ocre_container *container)
 
 	struct ocre_context *context = container->auto_remove;
 
-	int rc = start_container(container, &in_use);
+	int rc = start_container(container, &not_started);
 
-	/* If it was already running, it will be removed by who started it. If it is detached, it removes itself, but
-	 * only if it could be started.
+	/* If it runs, it removes itself when it ends. Nobody else does it for one that could not be started. After it
+	 * was removed, do not use the context: it can be gone too.
 	 */
 
-	if (context && !in_use && (!container->detached || rc) && ocre_context_remove_container(context, container)) {
+	if (context && not_started && ocre_context_remove_container(context, container)) {
 		LOG_ERR("Failed to automatically remove container");
 		rc = -1;
 	}
@@ -1826,16 +1869,25 @@ static int write_all(int fd, const char *data, size_t len)
 	return 0;
 }
 
+static bool has_reached(const struct ocre_log_position *position, const struct ocre_log_position *end)
+{
+	return position->record > end->record || (position->record == end->record && position->done >= end->done);
+}
+
 /* Returns negative on failure, and 1 if there is more. A container can write all the time, but there are also other
- * things to do. So if it is running, only print a part.
+ * things to do. So if it is running, only print a part. With an end, this stops there, or a little later.
  */
-static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *position, bool running, int stdout_fd,
-		     int stderr_fd)
+static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *position,
+		     const struct ocre_log_position *end, bool running, int stdout_fd, int stderr_fd)
 {
 	char data[128];
 
 	for (int i = 0; !running || i < 16; i++) {
 		int stream;
+
+		if (end && has_reached(position, end)) {
+			return 0;
+		}
 
 		size_t len = ocre_log_buffer_read(log, position, &stream, data, sizeof(data));
 		if (!len) {
@@ -1925,7 +1977,14 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 		char keys[16];
 
 		running = get_log(container, &log) && follow;
-		ret = log ? print_log(log, &position, running, stdout_fd, stderr_fd) : 0;
+
+		/* Without follow, this is about what is in the log now. A container that writes faster than its log is
+		 * printed would keep us here forever.
+		 */
+
+		const struct ocre_log_position end = !follow && log ? ocre_log_buffer_get_end(log) : position;
+
+		ret = log ? print_log(log, &position, follow ? NULL : &end, running, stdout_fd, stderr_fd) : 0;
 
 		if (running) {
 			ssize_t len = stdin_fd >= 0 ? read(stdin_fd, keys, sizeof(keys)) : 0;
@@ -2075,7 +2134,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 	do {
 		running = get_log(container, &log);
 
-		int more = print_log(log, &position, running, stdout_fd, stderr_fd);
+		int more = print_log(log, &position, NULL, running, stdout_fd, stderr_fd);
 
 		if (more < 0) {
 			ret = more == READER_IS_GONE ? 1 : -1;
@@ -2104,10 +2163,19 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 		return -1;
 	}
 
-	container->foreground[0] = stdout_fd < 0 ? STDOUT_FILENO : stdout_fd;
-	container->foreground[1] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
+	pthread_mutex_lock(&container->mutex);
 
-	return 0;
+	/* While it runs, they belong to who started it */
+
+	const bool free = container->status != OCRE_CONTAINER_STATUS_UNKNOWN && !is_running_or_paused(container);
+
+	if (free) {
+		set_foreground_locked(container, stdout_fd, stderr_fd);
+	}
+
+	pthread_mutex_unlock(&container->mutex);
+
+	return free ? 0 : -1;
 }
 
 int ocre_container_set_input(struct ocre_container *container, int stdin_fd)

@@ -26,7 +26,9 @@ struct ocre_container_config;
 struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size,
 					 bool keep_containers);
 
-/* Kills all the containers, removes the ones that are not kept, and closes the context */
+/* Kills all the containers, removes the ones that are not kept, and closes the context. If a container does not end,
+ * this fails after some time, and the context can still be used.
+ */
 int ocre_context_destroy(struct ocre_context *context);
 
 /* Frees the structure, and the ones of the containers. Everything stays in the working directory, so the containers can
@@ -46,8 +48,7 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 
 struct ocre_container *ocre_context_get_container_by_id_locked(const struct ocre_context *context, const char *id);
 
-/* Called by the thread of a detached container with automatic removal, after the container has ended. It removes the
- * container, except if the context is being destroyed. The thread must end soon after this, and must not lock the
- * context again.
+/* Called by the thread of a container with automatic removal, after the container has ended. It removes the container.
+ * The thread must end soon after this, and must not lock the context again.
  */
 void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container);
