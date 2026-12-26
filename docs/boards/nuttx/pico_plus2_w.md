@@ -11,7 +11,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 |---------|---------|
 | Two Arm Cortex-M33 cores | One is used |
 | Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
-| 16 MB of flash | 4 MB for the firmware, and 12 MB for the images and volumes, with littlefs in `/data` |
+| 16 MB of flash | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 520 KB of internal RAM and 8 MB of external RAM (PSRAM) | One heap together, for NuttX and for the containers |
 | Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not supported by NuttX |
@@ -44,7 +44,7 @@ probe-rs download --chip RP235x --binary-format hex build/firmware/nuttx.hex
 probe-rs reset --chip RP235x
 ```
 
-Both ways only write the firmware, which takes less than a minute. The images and volumes in `/data` stay. The first time, NuttX formats this part of the flash.
+Both ways only write the firmware, which takes less than a minute. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
 
 To remove everything from it, type this in the [console](#serial-console), and reset the board:
 

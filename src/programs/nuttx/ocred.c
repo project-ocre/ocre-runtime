@@ -48,6 +48,18 @@
 /* How long the containers can take to end when ocred stops. Then they are killed. */
 #define STOP_TIMEOUT_MS	  10000
 
+/* Then, how often to look for new containers if there are still commands */
+#define STOP_INTERVAL_MS  1000
+
+/* The containers do not start by themselves without CONFIG_OCRE_KEEP_CONTAINERS */
+#ifdef CONFIG_OCRE_START_DELAY
+#define START_DELAY_MS (CONFIG_OCRE_START_DELAY * 1000)
+#else
+#define START_DELAY_MS 0
+#endif
+
+#define NEVER INT64_MAX
+
 struct command {
 	bool used;
 	pthread_t thread;
@@ -707,59 +719,40 @@ static bool has_commands(void)
 	return false;
 }
 
-/* Returns true if one of them is still running */
-static bool end_containers(int (*end)(struct ocre_container *container))
-{
-	bool running = false;
-	const int size = ocre_context_get_container_count(context);
-
-	struct ocre_container **containers = calloc(size + 1, sizeof(struct ocre_container *));
-	if (!containers) {
-		return true;
-	}
-
-	const int count = ocre_context_get_containers(context, containers, size);
-
-	for (int i = 0; i < count; i++) {
-		if (ocre_context_hold_container(context, containers[i])) {
-			/* It has removed itself in the meantime */
-
-			continue;
-		}
-
-		const ocre_container_status_t status = ocre_container_get_status(containers[i]);
-		const bool active = status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
-
-		running = running || active;
-
-		/* One that is stopped can be about to start again, if it has a restart policy. Otherwise, this fails,
-		 * which is fine.
-		 */
-
-		if (end && (active || status == OCRE_CONTAINER_STATUS_STOPPED)) {
-			end(containers[i]);
-		}
-
-		ocre_container_release(containers[i]);
-	}
-
-	free(containers);
-
-	return running;
-}
-
-/* The containers can finish their work. The users of the commands get the results. */
+/* The containers can finish their work, and start again the next time. The users of the commands get the results. */
 static void stop(void)
 {
-	const int64_t deadline = get_time_ms() + STOP_TIMEOUT_MS;
-	bool running = end_containers(ocre_container_stop);
+	ocre_context_stop_containers(context, STOP_TIMEOUT_MS);
 
-	/* The commands that take long are waiting for a container, or for a download */
+	/* These commands have waited for a container, or they still wait for a download. If one of them has started
+	 * another container in the meantime, nobody waits for this one.
+	 */
 
-	while (running || has_commands()) {
-		process(-1, RETRY_INTERVAL_MS);
-		running = end_containers(get_time_ms() < deadline ? NULL : ocre_container_kill);
+	while (has_commands()) {
+		process(-1, STOP_INTERVAL_MS);
+		ocre_context_stop_containers(context, 0);
 	}
+}
+
+/* Start the containers that were running before, when it is time. Returns how long to wait for this, or -1. */
+static int start_containers(int64_t *start_time)
+{
+	if (*start_time == NEVER) {
+		return -1;
+	}
+
+	const int64_t now = get_time_ms();
+	if (now < *start_time) {
+		return *start_time - now;
+	}
+
+	*start_time = NEVER;
+
+	if (ocre_context_start_at_boot(context)) {
+		fprintf(stderr, "Failed to start some of the containers\n");
+	}
+
+	return -1;
 }
 
 static int listen_commands(void)
@@ -812,15 +805,19 @@ static int run(int listener, const char *workdir)
 
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", CONFIG_OCRE_SOCKET_PATH);
 
+	/* If a container resets the device each time, the user can remove it now */
+
+	int64_t start_time = get_time_ms() + START_DELAY_MS;
+
 	while (!stopping) {
-		process(listener, -1);
+		process(listener, start_containers(&start_time));
 	}
 
 	fprintf(stderr, "Ocre daemon stopping\n");
 
 	stop();
 
-	/* The containers are only in the memory, so this also removes their files */
+	/* The containers that are kept are there again the next time */
 
 	ret = ocre_destroy_context(context);
 

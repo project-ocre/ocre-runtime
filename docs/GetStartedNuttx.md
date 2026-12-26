@@ -135,6 +135,7 @@ These are the options of Ocre:
 | `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` | Used by `ocred`, and by `ocre_create_context(NULL)`. The parent directory must exist | `/data/ocre` |
 | `CONFIG_OCRE_CONTAINER_STACK_SIZE` | Stack of each thread of a container, in bytes | 8192, or 65536 in the simulator |
 | `CONFIG_OCRE_FILESYSTEM` | The `filesystem` [capability](WritingContainers.md#capabilities) | Yes |
+| `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](programs/nuttx.md#after-a-restart). In your own application, also use [these functions](CustomZephyrApplication.md#containers-after-a-restart), which are the same on Zephyr | Yes, if there is `ocred` |
 | `CONFIG_OCRE_NETWORKING` | The `networking` capability | Yes, if there is IPv4 and TCP |
 | `CONFIG_OCRE_SHARED_HEAP` | The `ocre:shared_heap` capability | No |
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | Size of that memory, in bytes | 65536 |
@@ -144,6 +145,7 @@ These are the options of Ocre:
 | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | Log of each container, in bytes. With 0, there are no logs | 4096 |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | The `ocred` and `ocre` programs | Yes |
 | `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | Stack of `ocred`, in bytes. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more |
+| `CONFIG_OCRE_START_DELAY` | How many seconds after the start of `ocred` the containers [start again](programs/nuttx.md#after-a-restart) | 5 |
 | `CONFIG_OCRE_MAX_COMMANDS` | How many `ocre` commands can run at the same time | 8 |
 | `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of each one of them in `ocred`, in bytes | 8192, or 65536 in the simulator |
 
