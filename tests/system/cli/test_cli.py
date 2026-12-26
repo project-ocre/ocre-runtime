@@ -2009,9 +2009,13 @@ class Devices(TestCase):
                                            "write /dev/led toggle read /dev/led"))
         self.fails(f"ocre create -D {led},edge=sharp cli.wasm",
                    "Failed to create container")
-        # With the name that the board gives it
-        self.assertEqual("1\n", self.ok("ocre run --rm -D /dev/led=gpio,name=led0,out cli.wasm "
-                                        "write /dev/led 1 read /dev/led"))
+
+    @needs("led")
+    def test_gpio_name(self):
+        led = f"/dev/led=gpio,name={target.led}"
+        # At the end, it is off
+        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli.wasm write /dev/led toggle read /dev/led "
+                                           "write /dev/led toggle read /dev/led"))
         self.fails("ocre create -D /dev/led=gpio,name=missing,out cli.wasm",
                    "Failed to create container")
 
@@ -2062,6 +2066,9 @@ class Documentation(TestCase):
         if target.gpio_port:
             command = command.replace(
                 "port=gpio0", f"port={target.gpio_port}")
+        elif target.led:
+            command = command.replace(
+                "port=gpio0,pin=0", f"name={target.led}")
         if target.examples == ("linux",):
             command = command.replace("/tmp/", f"{target.directory}/")
         return command
@@ -2949,7 +2956,8 @@ NOT_EVERYWHERE = {
     "has_service_commands": ["ocre boot", "ocre shutdown"],
     "has_network": ["ocre pull", "ocre image pull",
                     "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT"],
-    "gpio_port": ["-D gpio", "-D gpio,name=NAME", "-D gpio,port=LABEL", "-D gpio,pin=N", "-D gpio,out"],
+    "led": ["-D gpio", "-D gpio,name=NAME", "-D gpio,out"],
+    "gpio_port": ["-D gpio,port=LABEL", "-D gpio,pin=N"],
     "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",
                         "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
     "has_mmio": ["-D mmio", "-D mmio,addr=ADDRESS", "-D mmio,size=BYTES", "-D mmio,width=N", "-D mmio,ro"],

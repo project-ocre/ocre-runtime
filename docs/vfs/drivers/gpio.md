@@ -38,9 +38,13 @@ These are the ones of the boards that Ocre supports. They work with the [firmwar
 |-------|------|--------|
 | [B-U585I-IOT02A](../../boards/zephyr/b_u585i_iot02a.md) | `led0`, `led1` | `sw0` |
 | [Pico Plus 2 W](../../boards/zephyr/pico_plus2.md#led) | `led0`, which is on the Wi-Fi chip | `sw0` |
-| [ESP32-S3-DevKitC-1](../../boards/zephyr/esp32s3_devkitc.md) | None, because the color of its LED is sent as data, and this driver cannot do this | `sw0` |
+| [ESP32-S3-DevKitC-1](../../boards/zephyr/esp32s3_devkitc.md#led) | `led0`, which can have any color. Here, it is white | `sw0` |
+
+On the last two, the LED is not connected to a pin of the microcontroller. Another driver of Zephyr makes it look like one, so it can only be an output.
 
 The devicetree also says if the pin is active when it is low, and if it needs a resistor. So `1` means that the LED is on, or that the button is pressed, and the same command works on every board. The options `low` and `pull` are then not possible.
+
+A LED that gets its color as data, such as a WS2812, is a strip of LEDs for Zephyr, and not a pin. Ocre has a GPIO port for this, so that it can have a name: `ocre,led-strip-gpio`. To use it on another board, copy the nodes from the [overlay of the ESP32-S3](../../../src/samples/firmware/zephyr/boards/esp32s3_devkitc_esp32s3_procpu.overlay). Its [binding](../../../zephyr/dts/bindings/gpio/ocre,led-strip-gpio.yaml) explains the properties, such as the brightness.
 
 ### Ports
 
@@ -145,7 +149,7 @@ The LED is 0
 
 On a real board, use the [name](#names) of a LED:
 
-<!-- not run: the simulator has no LED, and the test of the command line does this -->
+<!-- not run: it is the same example. On a real board, the test runs the one above in this way. -->
 
 ```sh
 ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm

@@ -1,0 +1,14 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* For the version 1.0 of the esp32s3_devkitc. Its LED is on another pin than the one of 1.1. */
+
+&rmt_led {
+	group1 {
+		pinmux = <RMT_OUT0_GPIO48>;
+	};
+};

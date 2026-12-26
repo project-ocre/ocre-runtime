@@ -130,6 +130,9 @@ class Target:
     #: A GPIO port where pin 0 can be used as an output
     gpio_port = None
 
+    #: The name that the board gives to a LED
+    led = None
+
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
@@ -558,6 +561,7 @@ class Firmware(Zephyr):
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
+        self.led = "led0"
         self.has_gpio_inputs = not qemu
         self.has_mmio = qemu
         self.examples = ("firmware", "qemu") if qemu else ("firmware",)
@@ -590,6 +594,8 @@ class Firmware(Zephyr):
 
 class Board(Zephyr):
     examples = ("firmware",)
+    # Not gpio_port, because pin 0 can be the serial port
+    led = "led0"
     port = 23
     can_crash = False
 
