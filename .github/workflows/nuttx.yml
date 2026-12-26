@@ -17,14 +17,14 @@ on:
 jobs:
   build-nuttx:
     name: Build
-    timeout-minutes: 10
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}
     strategy:
       fail-fast: false
       matrix:
-        # The simulator and QEMU are in nuttx-systests.yml
+        # The firmware for the simulator and QEMU is in nuttx-systests.yml
         board:
           - pimoroni-pico-plus-2-w
           - esp32s3-devkit
@@ -62,3 +62,76 @@ jobs:
           name: ocre-nuttx-${{ matrix.board }}-firmware
           include-hidden-files: true
           path: build/firmware
+
+      # In the same directory, so NuttX is not downloaded again. The firmware is the first one, in a clean directory.
+      - name: Build mini
+        run: src/samples/mini/nuttx/build.sh ${{ matrix.board }}
+
+      - name: Upload mini
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-nuttx-${{ matrix.board }}-mini
+          include-hidden-files: true
+          path: build/firmware
+
+      - name: Build demo
+        run: src/samples/demo/nuttx/build.sh ${{ matrix.board }}
+
+      - name: Upload demo
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ocre-nuttx-${{ matrix.board }}-demo
+          include-hidden-files: true
+          path: build/firmware
+
+  run-nuttx:
+    name: Run (sim, ${{ matrix.app }})
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: mini
+            expected: powered by Ocre
+          - app: demo
+            expected: Demo completed successfully
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build ${{ matrix.app }} for the simulator
+        run: src/samples/${{ matrix.app }}/nuttx/build.sh sim
+
+      # The sample is a program of the shell of NuttX, which also tells how it ended
+      - name: Run ${{ matrix.app }} in the simulator
+        shell: bash # with pipefail, so this fails if the simulator does
+        run: |
+          EXPECTED_LOG="${{ matrix.expected }}"
+          echo "Running application..."
+          printf '%s\n' ocre_${{ matrix.app }} 'echo "Exit status: $?"' poweroff |
+            stdbuf -oL -eL timeout 60s build/firmware/nuttx | tee nuttx_run.log
+          echo "===== Checking for expected log ====="
+          if grep -q "$EXPECTED_LOG" nuttx_run.log; then
+            echo "[OK] Found expected log: $EXPECTED_LOG"
+          else
+            echo "[ERROR] Expected log not found: $EXPECTED_LOG"
+            exit 1
+          fi
+          if ! grep -q "Exit status: 0" nuttx_run.log; then
+            echo "[ERROR] The sample failed"
+            exit 1
+          fi
