@@ -36,7 +36,7 @@ Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the 
 src/samples/firmware/nuttx/build.sh -i hello-world esp32s3-devkit
 ```
 
-The result is `build/firmware/nuttx.bin`. It includes the libraries of Espressif for Wi-Fi, which are only available as binary files. They have the Apache-2.0 license. If you give the firmware to others, also give them `build/firmware/LICENSE-espressif.txt`.
+The result is `build/firmware/nuttx.bin`. It includes the libraries of Espressif for Wi-Fi, which are only available as binary files. They have the Apache-2.0 license. If you give the firmware to others, also give them [all its licenses](../../Sbom.md#the-licenses-for-the-users-of-a-firmware), or at least `build/firmware/LICENSE-espressif.txt`.
 
 ## Flash
 

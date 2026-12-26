@@ -106,13 +106,14 @@ jobs:
           west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr \
             -- -DCONFIG_BUILD_OUTPUT_META=y
 
-      - name: Create the SBOM of the firmware, and check the licenses
+      - name: Create the SBOM and the licenses of the firmware
         # Zephyr cannot do it for the simulator
         if: ${{ !startsWith(matrix.board, 'native_sim') }}
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/scripts/sbom/zephyr.py --build build/firmware --output build/firmware/sbom.spdx.json
           ocre-runtime/scripts/sbom/check.py build/firmware/sbom.spdx.json
+          ocre-runtime/scripts/sbom/notices.py --output build/firmware/LICENSES.txt build/firmware/sbom.spdx.json
 
       - name: Upload firmware
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -130,8 +131,7 @@ jobs:
             build/firmware/zephyr/.config
             build/firmware/flash.bin
             build/firmware/sbom.spdx.json
-            build/firmware/LICENCE.cypress
-            build/firmware/LICENSE-*.txt
+            build/firmware/LICENSES.txt
 
   run-zephyr:
     name: Run
