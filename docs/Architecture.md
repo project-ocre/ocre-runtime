@@ -77,7 +77,7 @@ flowchart LR
 - All the shells share the same context. So a container that was started in the console can be stopped with telnet.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](WritingContainers.md#aot-images) for which they do not work.
 
-With NuttX, it is almost the same. The difference is that [`ocred`](programs/nuttx.md) is a program that has to be started, and all the containers end with it.
+With NuttX, it is almost the same. The difference is that [`ocred`](programs/nuttx.md) is a program that has to be started, and all the containers end with it. When it starts again, it has the same containers, as after a restart of the device.
 
 If your product does not need a shell, leave it out, and call the library from your own code. Check [Custom Zephyr application](CustomZephyrApplication.md).
 

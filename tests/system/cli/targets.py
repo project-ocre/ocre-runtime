@@ -656,8 +656,8 @@ class Nuttx(Target):
     has_long_urls = False
     log_size = 4096
     leave_command = r"printf \\x18 d \\n"
-    keeps_containers = False
     keeps_results = False
+    start_delay = 5
 
     def __init__(self, board, build_dir):
         self.build_dir = os.path.abspath(build_dir)

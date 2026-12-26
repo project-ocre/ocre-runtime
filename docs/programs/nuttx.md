@@ -22,12 +22,25 @@ nsh> ocred &
 
 It writes its messages, such as why a container could not be created, to the terminal where it was started.
 
-To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../OcreCli.md#container-stop), and kills the ones that still run after 10 seconds. The ones that wait to start again because of their restart policy do not start anymore. If somebody is downloading an image, it waits until this is finished.
+To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../OcreCli.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished. This is not the same as `ocre stop` for each container: the next time, the containers with a restart policy start again.
+
+## After a restart
+
+When `ocred` starts, the containers are still there, except for the ones that were created with `--rm`. It does not matter if only `ocred` was stopped, or if the device was reset or lost its power. The ones with the [restart policy](../OcreCli.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The logs and the exit codes are lost.
+
+They start 5 seconds after `ocred`. If a container resets the device each time that it runs, you have this time to remove it with `ocre rm`. Change the time with `CONFIG_OCRE_START_DELAY`. With 0, they start immediately. With `CONFIG_OCRE_KEEP_CONTAINERS=n`, there are no containers after a restart.
+
+This needs a working directory in the flash, and not in RAM. **We test it with littlefs, and recommend it.** Its files are complete also if the power is lost at any moment. Other file systems of NuttX can work, but FAT, for example, can be damaged by a loss of power.
+
+The flash is only written when you create, remove, start or stop a container, and never when a container exits or starts again by itself. [What is written to the flash](../CustomZephyrApplication.md#what-is-written-to-the-flash) has the details, which are the same as on Zephyr.
+
+If a container cannot be used anymore, for example because the new firmware does not have an option that it needs, it is shown as `ERROR`, and `ocred` writes the reason to its terminal. You can only remove it, or go back to the old firmware.
+
+**The settings of the containers are not encrypted.** This includes the environment variables. Who has the device can read them, so be careful with passwords and keys.
 
 ## What is different from Linux
 
-- **The containers are lost when `ocred` ends**, also when the device restarts. The images and the volumes stay in the working directory, if it is not in RAM.
-- Nothing starts at boot, also not with `--restart always`. While `ocred` runs, the [restart policies](../OcreCli.md#container-create) are the same.
+- The containers end together with `ocred`, also if it crashes. [After a restart](#after-a-restart), they are there again, but without their logs and exit codes.
 - The containers are threads of `ocred`. If a container has an error, it only ends this one. But an error in the runtime engine crashes the whole device.
 - The logs are in RAM.
 - `ocre pull` only supports `https` if it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https).

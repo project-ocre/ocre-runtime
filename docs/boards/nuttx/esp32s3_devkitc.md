@@ -10,7 +10,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | Feature | In Ocre |
 |---------|---------|
 | Two Xtensa LX7 cores | One is used |
-| Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images and volumes, with littlefs in `/data` |
+| Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 512 KB of internal RAM | Used by NuttX |
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the containers |
 | Wi-Fi | For `ocre pull` and for the containers |
@@ -46,7 +46,7 @@ pip install esptool
 esptool --chip esp32s3 --baud 921600 write-flash 0x0 build/firmware/nuttx.bin
 ```
 
-This only writes the firmware. The images and volumes in `/data` stay. The first time, NuttX formats this part of the flash.
+This only writes the firmware. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
 
 ## Serial console
 

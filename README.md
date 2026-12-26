@@ -31,7 +31,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
 | Start again after a failure | ✅ | ✅ | ✅ |
-| Start when the system starts | ✅ | Not yet | Not yet |
+| Start when the system starts | ✅ [docs](docs/OcreCli.md#start-at-boot) | ✅ [docs](docs/samples/firmware.md#after-a-restart-of-the-device) | ✅ [docs](docs/programs/nuttx.md#after-a-restart) |
 | Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
 | Images compiled ahead of time ([AOT](docs/WritingContainers.md#aot-images)) | ✅ | ✅ | Not tested |
 | Each one is a | Process | Thread | Thread |
@@ -114,7 +114,8 @@ Build the firmware, together with an image for a first container, and start it:
 
 ```sh
 src/samples/firmware/nuttx/build.sh -i hello-world sim /tmp/ocre
-/tmp/ocre/firmware/nuttx
+cd /tmp/ocre
+firmware/nuttx
 ```
 
 In the shell that appears:
@@ -123,6 +124,8 @@ In the shell that appears:
 nsh> ocre run hello-world.wasm
 nsh> poweroff
 ```
+
+The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
 
 ## Supported boards
 

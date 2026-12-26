@@ -48,7 +48,7 @@ What is left here by a process that did not exit cleanly is removed when the Ocr
 
 #### Ocre Library
 
-If the option to keep the containers is set, which is `CONFIG_OCRE_KEEP_CONTAINERS` on Zephyr and `OCRE_KEEP_CONTAINERS` on [Linux](EmbeddingOcre.md#containers-after-a-restart-of-your-application), there is a subdirectory for every container, except for the ones that were created with `auto_remove`. It has these files:
+If the option to keep the containers is set, which is `CONFIG_OCRE_KEEP_CONTAINERS` on Zephyr and NuttX, and `OCRE_KEEP_CONTAINERS` on [Linux](EmbeddingOcre.md#containers-after-a-restart-of-your-application), there is a subdirectory for every container, except for the ones that were created with `auto_remove`. It has these files:
 
 - `config`: The settings of the container, in the same [format](#settings-of-a-container) as on Linux.
 - `restart`: Only if the container has the restart policy `always` or `unless-stopped`, and has to start after a restart of the device. It is empty. For `always`, it is written the first time that the container is started, and it stays. For `unless-stopped`, it is removed if the user stops the container.

@@ -1269,18 +1269,27 @@ class NuttxDaemon(TestCase):
 
     def test_start_again(self):
         before = self.images()
+        self.ok("ocre run -d -n always --restart always cli.wasm wait")
+        self.ok("ocre run -d -n paused cli.wasm wait")
+        self.ok("ocre pause paused")
+        self.ok("ocre create -n created cli.wasm")
+        self.ok("ocre run -d --rm -n gone cli.wasm wait")
         for _ in range(3):
-            self.ok("ocre run -d -n c cli.wasm wait")
-            self.ok("ocre run -d -n paused cli.wasm wait")
-            self.ok("ocre pause paused")
-            self.ok("ocre create -n created cli.wasm")
             self.stop_daemon()
             target.start_daemon()
             # As after a restart of the device
-            self.assertEqual({}, self.containers())
+            self.assertEqual({name: ("CREATED", "cli.wasm")
+                             for name in ("always", "created", "paused")}, self.containers())
             self.assertEqual(before, self.images())
             self.assertEqual("hello\n", self.ok(
                 "ocre run --rm cli.wasm out hello"))
+            # The end of ocred is not the same as "ocre stop"
+            for _ in range(100):
+                if self.containers()["always"][0] == "RUNNING":
+                    break
+                first.wait(0.2)
+            self.assertStatus("RUNNING", "always")
+            self.assertStatus("CREATED", "paused")
 
     def test_only_one(self):
         self.fails("ocred", "ocred is already running")
@@ -1305,6 +1314,27 @@ class NuttxDaemon(TestCase):
             f"ocre run --rm -v {directory}:/dir cli.wasm read /dir/a.txt"))
 
     @needs("has_two_terminals")
+    def test_input_after_a_restart(self):
+        # Each container reads from the terminal that starts it, although ocred did not create them
+        for name in ("a", "b"):
+            self.ok(f"ocre create -n {name} cli.wasm out ready cat")
+        self.stop_daemon()
+        target.start_daemon()
+        for terminal, name in ((first, "a"), (second, "b")):
+            terminal.start_command(f"ocre start {name}")
+            terminal.expect("ready\n")
+        for text in ("one", "two"):
+            first.type(text + "\r")
+            second.type(text + "\r")
+            # The console also shows what is typed. With telnet, the client does this.
+            first.expect(f"{text}\n{text}\n")
+            second.expect(f"{text}\n")
+        # With telnet, this only works because the container reads
+        for terminal in (first, second):
+            terminal.type(CTRL_C)
+            self.assertFalse(terminal.finish_command()[1])
+
+    @needs("has_two_terminals")
     def test_waiting_containers_when_it_stops(self):
         directory = target.make_directory(first, "restart")
         first.run(f"rm {directory}/go.txt")
@@ -1323,7 +1353,7 @@ class NuttxDaemon(TestCase):
         self.assertLess(time.monotonic() - start, 5)
         second.finish_command()
         target.start_daemon()
-        self.assertEqual({}, self.containers())
+        self.assertEqual({"c"}, set(self.containers()))
 
     @needs("has_two_terminals")
     def test_ctrl_c_while_the_context_is_in_use(self):
@@ -1380,7 +1410,7 @@ class NuttxDaemon(TestCase):
         self.stop_daemon()
         second.finish_command()
         target.start_daemon()
-        self.assertEqual({}, self.containers(second))
+        self.assertStatus("CREATED", "c", second)
 
     def test_redirection(self):
         self.ok("ocre run -d -n c cli.wasm out one wait")
