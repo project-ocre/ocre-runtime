@@ -1,0 +1,25 @@
+getopt_long(): for an unknown long option, optopt was its first letter, so
+"--wrong" looked like "-w". The other C libraries set it to 0.
+
+https://github.com/apache/nuttx/pull/24204
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/libs/libc/unistd/lib_getopt_long.c b/libs/libc/unistd/lib_getopt_long.c
+index 38dc7abe..ac30ac2e 100644
+--- a/libs/libc/unistd/lib_getopt_long.c
++++ b/libs/libc/unistd/lib_getopt_long.c
+@@ -262,9 +262,11 @@ int getopt_long_option(FAR struct getopt_s *go,
+         }
+     }
+ 
+-  /* This option is not in the list of valid options */
++  /* This option is not in the list of valid options.  There is no option
++   * character to report, so optopt is zero, as in the other C libraries.
++   */
+ 
+-  go->go_optopt = *go->go_optptr;
++  go->go_optopt = 0;
+   return '?';
+ 
+ errout:
