@@ -32,6 +32,7 @@ add_subdirectory(../src/platform/zephyr "ocre-zephyr")
 if(CONFIG_OCRE_SHELL)
     message(STATUS "Shell is enabled")
     add_subdirectory(../src/shell "ocre-shell")
+    add_subdirectory(../src/programs/zephyr "ocre-programs-zephyr")
 endif()
 
 if(CONFIG_OCRE_STORAGE_PARTITION)

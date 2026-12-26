@@ -29,7 +29,7 @@ There is only one set of containers. So there are no options to choose a daemon 
 | [After a restart](commands.md#start-at-boot) | The containers are still there. The ones that do not start again are shown as `CREATED`, without their exit code |
 | `ocre pull` | `https` only if it is enabled in the build. There is no proxy. Check [downloads](#downloads) |
 | [`ocre attach`](commands.md#container-attach) | A line has at most 127 characters, and Ctrl-D does not end the input |
-| `ocre -v` | It only shows the address of the context. The other messages are in the log of Zephyr, or in the terminal of `ocred` |
+| `ocre -v` | It shows nothing more. The messages are in the log of Zephyr, or in the terminal of `ocred`. |
 | Users | There are none, so nothing checks who can read the source of `-v` |
 | [AOT images](../WritingContainers.md#aot-images) | A container that only calculates cannot always be stopped, killed or paused |
 | [Virtual files](../vfs/README.md) | There are also drivers for the pins and the registers of the board |
