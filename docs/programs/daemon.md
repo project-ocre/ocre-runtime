@@ -128,7 +128,7 @@ The client is built with the `OcreClient` library, which implements the same API
 
 - `ocre_initialize()` ignores the custom runtime engines, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
 - `ocre_destroy_context()` does not remove the containers. They are kept until they are removed.
-- `ocre_context_create_container()` accepts file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
+- `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
 
 ## Protocol
 

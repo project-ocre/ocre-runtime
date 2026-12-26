@@ -230,8 +230,8 @@ static struct ocre_container *fake_setup(void)
 	fake_context = ocre_create_context(NULL);
 	TEST_ASSERT_NOT_NULL(fake_context);
 
-	struct ocre_container *container =
-		ocre_context_create_container(fake_context, "image", "fake", "id", true, false, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(
+		fake_context, "image", "id", true, &(const struct ocre_container_args){.runtime = "fake"});
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;

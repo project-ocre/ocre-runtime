@@ -250,15 +250,17 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 /* Context functions, from context.h */
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
-						     const char *const runtime, const char *container_id, bool detached,
-						     bool auto_remove, const struct ocre_container_args *arguments,
-						     int stdin_fd, int stdout_fd, int stderr_fd)
+						     const char *container_id, bool detached,
+						     const struct ocre_container_args *arguments)
 {
+	static const struct ocre_container_args none = {0};
 	struct ocre_ipc_response response;
 
 	if (!context) {
 		return NULL;
 	}
+
+	arguments = arguments ? arguments : &none;
 
 	/* The request is not modified, so it is safe to remove the const */
 
@@ -266,16 +268,16 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.command = OCRE_IPC_CREATE_CONTAINER,
 		.id = (char *)container_id,
 		.image = (char *)image,
-		.runtime = (char *)runtime,
+		.runtime = (char *)arguments->runtime,
 		.detached = detached,
-		.auto_remove = auto_remove,
-		.interactive = arguments && arguments->interactive,
-		.restart = arguments ? (char *)arguments->restart : NULL,
-		.argv = arguments ? (char **)arguments->argv : NULL,
-		.envp = arguments ? (char **)arguments->envp : NULL,
-		.capabilities = arguments ? (char **)arguments->capabilities : NULL,
-		.mounts = arguments ? (char **)arguments->mounts : NULL,
-		.devices = arguments ? (char **)arguments->devices : NULL,
+		.auto_remove = arguments->auto_remove,
+		.interactive = arguments->interactive,
+		.restart = (char *)arguments->restart,
+		.argv = (char **)arguments->argv,
+		.envp = (char **)arguments->envp,
+		.capabilities = (char **)arguments->capabilities,
+		.mounts = (char **)arguments->mounts,
+		.devices = (char **)arguments->devices,
 	};
 
 	if (call_with_fds(context, &request, NULL, 0, &response)) {
@@ -293,13 +295,14 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	container = get_handle_locked(context, response.string);
 	if (container) {
-		const int stdio[OCRE_IPC_STDIO_COUNT] = {stdin_fd, stdout_fd, stderr_fd};
+		const int stdio[OCRE_IPC_STDIO_COUNT] = {arguments->stdin_fd, arguments->stdout_fd,
+							 arguments->stderr_fd};
 
 		/* These are only sent when the container starts */
 
 		for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-			container->stdio[i] = stdio[i] < 0 ? i : stdio[i];
-			container->explicit_stdio[i] = stdio[i] >= 0;
+			container->stdio[i] = stdio[i] <= 0 ? i : stdio[i];
+			container->explicit_stdio[i] = stdio[i] > 0;
 		}
 	}
 

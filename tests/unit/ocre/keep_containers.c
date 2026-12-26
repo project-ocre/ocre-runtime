@@ -91,8 +91,7 @@ static void take_snapshot(char *snapshot, size_t size)
 static struct ocre_container *create_with_policy(const char *id, const char *policy)
 {
 	const struct ocre_container_args args = {.restart = policy};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, id, true, false, &args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", id, true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -111,6 +110,7 @@ static struct ocre_container *get(struct ocre_context *from, const char *id)
 static void test_settings(void)
 {
 	const struct ocre_container_args args = {
+		.runtime = "fake/minimal",
 		.argv = LIST("a", "", "two\nlines"),
 		.envp = LIST("A=B"),
 		.capabilities = LIST("filesystem", "networking"),
@@ -118,10 +118,8 @@ static void test_settings(void)
 		.devices = LIST("/dev/null=null"),
 	};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "other.wasm", "fake/minimal", "c", false, false,
-							   &args, -1, -1, -1));
-	TEST_ASSERT_NOT_NULL(
-		ocre_context_create_container(context, "image.wasm", NULL, NULL, true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "other.wasm", "c", false, &args));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, true, NULL));
 	tmp_write("containers/c/rootfs/file", "", 0);
 
 	/* The input is only different in the firmware, so look at what is saved */
@@ -130,8 +128,7 @@ static void test_settings(void)
 		struct ocre_container_config config;
 		const struct ocre_container_args interactive = {.interactive = i};
 
-		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, "i", true, false,
-								   &interactive, -1, -1, -1));
+		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "i", true, &interactive));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_store_read_config(tmp_path("containers/i"), &config));
 		TEST_ASSERT_EQUAL(i, config.interactive);
 		ocre_container_config_clear(&config);
@@ -169,8 +166,7 @@ static void test_settings(void)
 
 		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data"));
 		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "other.wasm"));
-		TEST_ASSERT_NULL(
-			ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, NULL, -1, -1, -1));
+		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL));
 	}
 
 	/* Until the user removes it */
@@ -183,11 +179,13 @@ static void test_settings(void)
 
 static void test_automatic_removal_is_not_saved(void)
 {
-	const struct ocre_container_args args = {.capabilities = LIST("filesystem")};
-
 	for (int i = 0; i < 2; i++) {
-		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, "c", true, true,
-								   i ? &args : NULL, -1, -1, -1));
+		const struct ocre_container_args args = {
+			.capabilities = i ? LIST("filesystem") : NULL,
+			.auto_remove = true,
+		};
+
+		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args));
 		TEST_ASSERT_EQUAL(i == 1, tmp_exists("containers/c"));
 		TEST_ASSERT_FALSE(tmp_exists("containers/c/config"));
 
@@ -356,8 +354,8 @@ static void test_writes(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, 0));
 
-	struct ocre_container *container =
-		ocre_context_create_container(context, "image.wasm", NULL, "rm", false, true, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(
+		context, "image.wasm", "rm", false, &(const struct ocre_container_args){.auto_remove = true});
 	fake.exit_at_once = true;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -481,8 +479,7 @@ static void test_failed_writes(void)
 	/* There is no space for a new container */
 
 	fail_fsync = true;
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL));
 	fail_fsync = false;
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
@@ -564,8 +561,7 @@ static void test_unusable(void)
 	};
 	const struct ocre_container_args args = {.mounts = LIST("data:/data"), .restart = "always"};
 
-	TEST_ASSERT_NOT_NULL(
-		ocre_context_create_container(context, "image.wasm", NULL, "c", true, false, &args, -1, -1, -1));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
 
 	fake.create_fails = true;

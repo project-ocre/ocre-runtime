@@ -946,18 +946,24 @@ error:
 
 struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
 					     const char *volumes_dir, void *shared_heap, size_t shared_heap_size,
-					     const char *runtime, const char *container_id, bool detached,
-					     const struct ocre_container_args *arguments, int stdin_fd, int stdout_fd,
-					     int stderr_fd, bool saved, bool usable)
+					     const char *container_id, bool detached,
+					     const struct ocre_container_args *arguments, bool saved, bool usable)
 {
+	static const struct ocre_container_args none = {0};
 	int rc;
-	const char **capabilities = NULL;
 	char **devices = NULL;
 	char **mounts = NULL;
 
 	if (!usable) {
-		arguments = NULL;
-	} else if (!runtime) {
+		arguments = &none;
+	}
+
+	const char *runtime = arguments->runtime;
+	int stdin_fd = arguments->stdin_fd;
+	int stdout_fd = arguments->stdout_fd;
+	int stderr_fd = arguments->stderr_fd;
+
+	if (usable && !runtime) {
 		runtime = ocre_find_best_matching_runtime(img_path);
 		if (!runtime) {
 			LOG_ERR("Failed to find best matching runtime engine. Please specify a valid runtime engine.");
@@ -967,13 +973,13 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		LOG_INF("Selected runtime engine: %s", runtime);
 	}
 
-	for (const char **mount = arguments ? arguments->mounts : NULL; mount && *mount; mount++) {
+	for (const char **mount = arguments->mounts; mount && *mount; mount++) {
 		if (check_mount(*mount)) {
 			return NULL;
 		}
 	}
 
-	for (const char **device = arguments ? arguments->devices : NULL; device && *device; device++) {
+	for (const char **device = arguments->devices; device && *device; device++) {
 		const char *error = ocre_check_device(*device);
 		if (error) {
 			LOG_ERR("Invalid device format: '%s': %s", *device, error);
@@ -999,10 +1005,8 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	container->own_input = -1;
 	container->references = 1;
 
-	const char *policy = arguments ? arguments->restart : NULL;
-
-	if (ocre_restart_parse(policy, &container->restart)) {
-		LOG_ERR("Invalid restart policy '%s'", policy);
+	if (ocre_restart_parse(arguments->restart, &container->restart)) {
+		LOG_ERR("Invalid restart policy '%s'", arguments->restart);
 		goto error_free;
 	}
 
@@ -1029,15 +1033,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	/* Duplicate the arguments */
 
-	if (arguments) {
-		capabilities = arguments->capabilities;
+	container->argv = ocre_util_string_array_deep_dup(arguments->argv);
+	container->envp = ocre_util_string_array_deep_dup(arguments->envp);
 
-		container->argv = ocre_util_string_array_deep_dup(arguments->argv);
-		container->envp = ocre_util_string_array_deep_dup(arguments->envp);
-
-		if ((!container->argv && arguments->argv) || (!container->envp && arguments->envp)) {
-			goto error_free;
-		}
+	if ((!container->argv && arguments->argv) || (!container->envp && arguments->envp)) {
+		goto error_free;
 	}
 
 	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
@@ -1071,17 +1071,17 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		return container;
 	}
 
-	if (stdin_fd < 0) {
+	if (stdin_fd <= 0) {
 		if (!detached) {
 			stdin_fd = open_own_input(container);
 		} else {
-			stdin_fd = arguments && arguments->interactive ? open_input(container) : STDIN_FILENO;
+			stdin_fd = arguments->interactive ? open_input(container) : STDIN_FILENO;
 		}
 	}
-	if (stdout_fd < 0) {
+	if (stdout_fd <= 0) {
 		stdout_fd = open_logged_stream(&container->logged[0]);
 	}
-	if (stderr_fd < 0) {
+	if (stderr_fd <= 0) {
 		stderr_fd = open_logged_stream(&container->logged[1]);
 	}
 	if (stdin_fd < 0 || stdout_fd < 0 || stderr_fd < 0) {
@@ -1090,14 +1090,14 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	/* The last thing that can fail before the runtime engine, because the volumes are not removed on failure */
 
-	if (arguments && arguments->mounts) {
+	if (arguments->mounts) {
 		mounts = ocre_volume_resolve_mounts(volumes_dir, arguments->mounts);
 		if (!mounts) {
 			goto error_cond;
 		}
 	}
 
-	devices = make_devices(rootfs, (const char **)mounts, arguments ? arguments->devices : NULL, saved);
+	devices = make_devices(rootfs, (const char **)mounts, arguments->devices, saved);
 	ocre_util_string_array_free(mounts);
 
 	if (!devices) {
@@ -1105,7 +1105,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	container->runtime_context = container->runtime->create(
-		container_id, img_path, context_workdir, capabilities, (const char **)container->argv,
+		container_id, img_path, context_workdir, arguments->capabilities, (const char **)container->argv,
 		(const char **)container->envp, (const char **)devices, shared_heap, shared_heap_size, stdin_fd,
 		stdout_fd, stderr_fd);
 

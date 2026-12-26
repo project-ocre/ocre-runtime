@@ -54,8 +54,9 @@ ocre_initialize(runtimes);
 
 struct ocre_context *context = ocre_create_context(NULL);
 
-struct ocre_container *container = ocre_context_create_container(
-	context, "hello.script", "sample/script", NULL, true, false, NULL, -1, -1, -1);
+const struct ocre_container_args arguments = {.runtime = "sample/script"};
+
+struct ocre_container *container = ocre_context_create_container(context, "hello.script", NULL, true, &arguments);
 ```
 
 - `wamr/wasip1` is always registered too, and it is the first one.

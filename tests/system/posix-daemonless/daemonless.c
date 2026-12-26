@@ -225,8 +225,7 @@ static pid_t get_process(const char *id)
 static struct ocre_container *create(const char *image, const char *id, bool detached,
 				     const struct ocre_container_args *args)
 {
-	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, id, detached, false, args, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, image, id, detached, args);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -234,8 +233,8 @@ static struct ocre_container *create(const char *image, const char *id, bool det
 
 static struct ocre_container *create_auto_remove(const char *image)
 {
-	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, "id", true, true, NULL, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(
+		context, image, "id", true, &(const struct ocre_container_args){.auto_remove = true});
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -456,7 +455,7 @@ void test_long_names(void)
 	id[255] = 'a';
 	id[256] = '\0';
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, SLEEP_IMAGE, NULL, id, true, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, SLEEP_IMAGE, id, true, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
@@ -667,12 +666,10 @@ void test_invalid_configuration(void)
 
 	/* None of these leaves anything behind */
 
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "return0.wasm", "none", "id", false, false, NULL, -1, -1, -1));
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, &args, -1, -1, -1));
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "missing.wasm", NULL, "id", false, false, NULL, -1, -1, -1));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "return0.wasm", "id", false,
+						       &(const struct ocre_container_args){.runtime = "none"}));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "return0.wasm", "id", false, &args));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "missing.wasm", "id", false, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
@@ -892,14 +889,12 @@ void test_silent_and_invalid_clients(void)
 
 static int create_same_id(void)
 {
-	return ocre_context_create_container(context, "return0.wasm", NULL, "id", false, false, NULL, -1, -1, -1) ? 0
-														  : -1;
+	return ocre_context_create_container(context, "return0.wasm", "id", false, NULL) ? 0 : -1;
 }
 
 static int create_random_id(void)
 {
-	return ocre_context_create_container(context, "return0.wasm", NULL, NULL, false, false, NULL, -1, -1, -1) ? 0
-														  : -1;
+	return ocre_context_create_container(context, "return0.wasm", NULL, false, NULL) ? 0 : -1;
 }
 
 static int start_same_id(void)
@@ -1368,8 +1363,9 @@ void test_auto_remove_exit_code(void)
 	TEST_ASSERT_EQUAL_INT(0, pipe2(out, O_CLOEXEC));
 	close(out[0]);
 
-	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, "id", true, true,
-									 NULL, in[0], out[1], STDERR_FILENO);
+	struct ocre_container *container = ocre_context_create_container(
+		context, "cat.wasm", "id", true,
+		&(const struct ocre_container_args){.auto_remove = true, .stdin_fd = in[0], .stdout_fd = out[1]});
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
@@ -1394,8 +1390,8 @@ void test_auto_remove_short_containers(void)
 	/* These can exit before anybody notices that they have started */
 
 	for (int i = 0; i < 50; i++) {
-		struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", NULL, "id",
-										 i % 2, true, NULL, -1, -1, -1);
+		struct ocre_container *container = ocre_context_create_container(
+			context, "return0.wasm", "id", i % 2, &(const struct ocre_container_args){.auto_remove = true});
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 

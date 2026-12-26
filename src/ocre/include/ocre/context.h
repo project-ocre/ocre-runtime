@@ -29,12 +29,22 @@ struct ocre_context;
  * @brief Container arguments
  * @headerfile ocre.h <ocre/ocre.h>
  *
- * A structure representing container arguments. These are passed to the runtime engine to define
- * the container's behavior.
+ * The settings of a container that are optional. For all of them, zero is the default, which is NULL for a pointer. So
+ * only set the ones that you need, in a structure where everything else is zero:
  *
- * The parameters are pointers to a NULL-terminated arrays of pointers standard (zero-terminated) character C strings.
+ * @code
+ * const struct ocre_container_args arguments = {.argv = argv, .auto_remove = true};
+ * @endcode
+ *
+ * Ocre copies what it needs, so all of this can be freed after ocre_context_create_container() returns.
  */
 struct ocre_container_args {
+	/** @brief name of the runtime engine
+	 *
+	 * With NULL, Ocre selects the best one for the image.
+	 */
+	const char *runtime;
+
 	/** @brief arguments to the container
 	 *
 	 * It is passed as parameters to the container's entry point. This is a NULL-terminated array of pointers to
@@ -159,11 +169,42 @@ struct ocre_container_args {
 	 */
 	const char *restart;
 
+	/** @brief Remove the container when it exits, or if it fails to start
+	 *
+	 * It cannot be used together with a restart policy: then the container is not created. With this, the pointer
+	 * to the container is not valid anymore after ocre_container_start() returns. To use it after that, call
+	 * ocre_context_hold_container() before starting the container.
+	 */
+	bool auto_remove;
+
 	/** @brief Keep the input of a detached container open, for ocre_container_attach()
 	 *
 	 * Otherwise, a detached container has no input. If it is not detached, this is ignored.
 	 */
 	bool interactive;
+
+	/** @brief File descriptor that the container uses as its standard input
+	 *
+	 * With 0, or a negative number, it is the default one: the standard input of this process, or the one for
+	 * ocre_container_attach() if the container is detached and interactive. With the daemon, a detached container
+	 * has no input by default. To give it the standard input of this process, duplicate it with dup().
+	 *
+	 * The file descriptors must stay open for as long as the container can use them. Ocre does not close them.
+	 */
+	int stdin_fd;
+
+	/** @brief File descriptor that the container uses as its standard output
+	 *
+	 * With 0, or a negative number, it is the default one: the standard output of this process, and the log if
+	 * there is one. If the container is detached and there is a log, it is only the log.
+	 */
+	int stdout_fd;
+
+	/** @brief File descriptor that the container uses as its standard error
+	 *
+	 * The same as stdout_fd, but the default is the standard error.
+	 */
+	int stderr_fd;
 };
 
 /**
@@ -180,30 +221,20 @@ struct ocre_image {
  * @brief Creates a new container within the given context
  * @memberof ocre_context
  *
- * Creates a new container within the given context. The container will be created using the specified image, runtime
- * engine, container ID, and arguments. If the container is detached, it will be run in the background.
+ * Creates a new container within the given context. The container will be created using the specified image, container
+ * ID, and arguments. If the container is detached, it will be run in the background.
  *
  * @param context A pointer to the context in which to create the container
  * @param image The name of the image to use for the container
- * @param runtime The name of the runtime engine to use for the container. Can be NULL, in which case Ocre will attempt
- * to automatically determine the best runtime engine for the image.
  * @param container_id The ID to assign to the container. Can be NULL, in which case a random ID will be generated
  * @param detached Whether the container should be detached (run in the background) or not
- * @param auto_remove Whether the container should be removed when it exits, or if it fails to start. It cannot be used
- * together with a restart policy: then the container is not created. With this, the returned pointer is not valid
- * anymore after ocre_container_start() returns. To use it after that, call ocre_context_hold_container() before
- * starting the container.
- * @param arguments The container arguments to pass to the container. Can be NULL
- * @param stdin_fd The file descriptor to use for stdin. Can be -1 to use the default (STDIN_FILENO)
- * @param stdout_fd The file descriptor to use for stdout. Can be -1 to use the default (STDOUT_FILENO)
- * @param stderr_fd The file descriptor to use for stderr. Can be -1 to use the default (STDERR_FILENO)
+ * @param arguments Everything else. Can be NULL, and then all of it has the default value
  *
  * @return A pointer to the newly created container, or NULL on failure
  */
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
-						     const char *const runtime, const char *container_id, bool detached,
-						     bool auto_remove, const struct ocre_container_args *arguments,
-						     int stdin_fd, int stdout_fd, int stderr_fd);
+						     const char *container_id, bool detached,
+						     const struct ocre_container_args *arguments);
 
 /**
  * @brief Get a container by its ID

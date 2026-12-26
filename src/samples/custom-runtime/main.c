@@ -33,10 +33,11 @@ static bool create_image(struct ocre_context *context, const char *name, const c
 
 static struct ocre_container *start(struct ocre_context *context, const char *image)
 {
-	/* The third argument selects the runtime engine. Without it, Ocre uses the one for WebAssembly. */
+	/* Without the name of the runtime engine, Ocre uses the one for WebAssembly */
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, image, ocre_sample_script_vtable.runtime_name, NULL, true, false, NULL, -1, -1, -1);
+	const struct ocre_container_args arguments = {.runtime = ocre_sample_script_vtable.runtime_name};
+
+	struct ocre_container *container = ocre_context_create_container(context, image, NULL, true, &arguments);
 
 	return container && !ocre_container_start(container) ? container : NULL;
 }

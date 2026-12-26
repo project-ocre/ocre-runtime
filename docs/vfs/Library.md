@@ -34,8 +34,7 @@ int main(void)
 		return EXIT_FAILURE;
 	}
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "verbose.wasm", NULL, NULL, true, false, &arguments, -1, -1, -1);
+	struct ocre_container *container = ocre_context_create_container(context, "verbose.wasm", NULL, true, &arguments);
 	if (!container) {
 		fprintf(stderr, "The messages before this one say what is wrong\n");
 		return EXIT_FAILURE;
