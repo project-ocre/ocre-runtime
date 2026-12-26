@@ -27,15 +27,20 @@
  * shut NAME           End writing to a connection that is open. It can still be read.
  * close NAME          Close a file that is open
  * serve FILE COUNT    Accept this many clients of a file that is open. Then, beginning with the last one, send back
- * what each one sends first await FILE          Open a file, write "ready" to the output, and read once from the file
+ *                     what each one sends first
+ * await FILE          Open a file, write "ready" to the output, and read once from the file
  * tick                Write "tick N" every 200 ms, forever
  * wait                Wait forever
  * busy                Use the processor forever
  * exit CODE           Exit with this code
  * on-stop ACTION      What the handler for SIGTERM does. "continue": write "stopping" and end tick, wait and cat, so
- * the next commands run. "ignore": nothing. Before this, there is no handler, and the signal ends the program. trap
- * Execute an instruction that is not allowed memory              Write outside of the memory divide              Divide
- * by zero recurse             Call a function without end call                Call a function that does not exist
+ *                     the next commands run. "ignore": nothing. Before this, there is no handler, and the signal
+ *                     ends the program.
+ * trap                Execute an instruction that is not allowed
+ * memory              Write outside of the memory
+ * divide              Divide by zero
+ * recurse             Call a function without end
+ * call                Call a function that does not exist
  */
 
 #include <stdint.h>

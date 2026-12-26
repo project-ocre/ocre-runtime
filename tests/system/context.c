@@ -6,6 +6,7 @@
  */
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -33,6 +34,8 @@ void setUp(void)
 
 void tearDown(void)
 {
+	remove_image(context, "sleep.wasm");
+
 	int rc = ocre_destroy_context(context);
 
 #ifdef CONFIG_OCRE_KEEP_CONTAINERS
@@ -223,10 +226,11 @@ void test_ocre_context_remove_bad_context(void)
 
 void test_ocre_context_create_container_ok(void)
 {
-	/* Create a valid container */
+	/* Create a valid container, with the name of the built-in runtime engine */
 
+	const struct ocre_container_args args = {.runtime = "wamr/wasip1"};
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, &args);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -445,7 +449,7 @@ void test_ocre_context_create_kill_wait_remove(void)
 
 void test_ocre_context_get_container_count_null(void)
 {
-	/* There must be zero containers */
+	/* Without a context, there is no number */
 
 	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_container_count(NULL));
 }
@@ -618,6 +622,16 @@ void test_ocre_context_create_container_detached_mode(void)
 
 	TEST_ASSERT_FALSE(ocre_container_is_detached(NULL));
 
+	/* It is the same while the container runs */
+
+	struct ocre_container *running = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL);
+	TEST_ASSERT_NOT_NULL(running);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running));
+	TEST_ASSERT_TRUE(ocre_container_is_detached(running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, running));
+
 	/* Remove the containers */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, detached_container));
@@ -680,27 +694,31 @@ void test_ocre_context_auto_remove_detached(void)
 	ocre_container_release(container);
 }
 
-/* The policies are tested with the command line. This is about the runtime engine: it runs the same instance again. */
-void test_ocre_context_restart(void)
+/* That the runtime engine runs the same instance again is in input_output.c, which can count the runs */
+void test_ocre_context_restart_policy_refused(void)
 {
-	int status;
-	const struct ocre_container_args args = {.restart = "on-failure:2"};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "return1.wasm", "restart", true, &args);
+	static const struct {
+		const char *restart;
+		bool detached;
+		bool auto_remove;
+	} refused[] = {
+		{"always", false, false},
+		{"on-failure", true, true},
+		{"sometimes", true, false},
+	};
 
-	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+		const struct ocre_container_args args = {
+			.restart = refused[i].restart,
+			.auto_remove = refused[i].auto_remove,
+		};
 
-	/* After 100 and 200 ms. A slow device needs more time. Zephyr cannot do this in one call. */
-
-	for (int i = 0; i < 15; i++) {
-		usleep(100000);
+		TEST_ASSERT_NULL_MESSAGE(
+			ocre_context_create_container(context, "return1.wasm", "restart", refused[i].detached, &args),
+			refused[i].restart);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
-	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
 /* As several shells do. They all use the same few containers, and look for them each time. */
@@ -888,7 +906,7 @@ int main(void)
 	RUN_TEST(test_ocre_context_auto_remove_not_started);
 	RUN_TEST(test_ocre_context_auto_remove_detached);
 	RUN_TEST(test_ocre_context_auto_remove_while_waiting);
-	RUN_TEST(test_ocre_context_restart);
+	RUN_TEST(test_ocre_context_restart_policy_refused);
 	RUN_TEST(test_ocre_context_stress);
 #ifdef CONFIG_OCRE_KEEP_CONTAINERS
 	RUN_TEST(test_ocre_context_keep_containers);
