@@ -446,7 +446,7 @@ The comments in `src/vfs/include/ocre/vfs.h` describe all the functions and type
 
 - **Directories**, with `stat()` and `readdir()`. The path in `open()` then says which file it is.
 - **Files that take time to open**, such as connections. `open()` returns `-EAGAIN`, and is called again.
-- **Servers**, with `accept()`.
+- **Servers**, with `accept()`, such as [`tcp_server`](drivers/tcp_server.md).
 - **A directory of the host**, with `directory()`. The runtime engine serves it.
 
 The drivers of Ocre in `src/vfs/drivers` are more examples.

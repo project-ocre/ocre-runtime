@@ -44,6 +44,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
 | `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](CustomZephyrApplication.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None |
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
+| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP` | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md#zephyr). Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
@@ -184,9 +185,9 @@ To these numbers, add the static memory of the firmware. After the build, `west 
 
 | Sample | Flash | RAM |
 |--------|-------|-----|
-| `mini` | 281476 | 68604 |
-| `demo` | 316980 | 72868 |
-| `firmware`, with https | 780300 | 136292 |
+| `mini` | 281516 | 68604 |
+| `demo` | 317028 | 72868 |
+| `firmware`, with https | 786532 | 136676 |
 
 The RAM includes the system heap, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
@@ -212,12 +213,13 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 
 | Option | Default | Needed |
 |--------|---------|--------|
-| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for all the connections of `tcp_client` together, and 1 for each of its paths while the address of a name is looked up |
-| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, and 1 for all the ones of `gpio` with `edge` |
-| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client` together |
+| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, and 1 for each path of `tcp_client` and `net` while the address of a name is looked up |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, and 1 for all the ones of `gpio` with `edge` |
+| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses one |
-| `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one |
+| `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one. Also all the connections and servers of `tcp_client`, `tcp_server` and `net` that wait at the same time, plus one. If it is too small for them, some of them only look for data every 20 ms |
+| `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | 6, and 4 or 8 | One for each socket of the containers: a connection, a server, or a client that waits for `accept()`. Connections that have ended still need one for a moment. The rest of the firmware shares them, for example telnet and downloads |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
 
@@ -229,6 +231,8 @@ CONFIG_MAX_PTHREAD_MUTEX_COUNT=12
 CONFIG_MAX_PTHREAD_COND_COUNT=10
 CONFIG_HEAP_MEM_POOL_SIZE=73728
 ```
+
+**The capability `networking` needs virtual files:** with `CONFIG_OCRE_VFS_NET`, each container with this capability also has the virtual file `/net`. So it needs what the table says for a container with virtual files, also if it only uses the functions for sockets.
 
 `CONFIG_ZVFS_OPEN_MAX` is both the limit of the containers and a request to Zephyr. If it is less than what all the modules need, the build prints a warning, and Zephyr uses the larger number. This also happens with the samples of Ocre. But the limit for the files of the containers does not change.
 

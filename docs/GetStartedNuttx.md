@@ -83,6 +83,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-cfi-buffer.patch` | Files with more than a few KB cannot be written to a CFI flash of Intel type, which is what QEMU has |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
+| `nuttx-sim-family.patch` | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 
@@ -130,7 +131,7 @@ And these ones for the `ocre` command:
 | `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
 | `CONFIG_UART0_RXBUFSIZE`, or the one of your console | If a long command arrives at once, for example because you paste it, what does not fit here is lost. For example, `1024` |
 
-For the [network of the containers](WritingContainers.md#capabilities), `CONFIG_OCRE_NETWORKING` enables what they need, also to be a server: `CONFIG_NET_SOCKOPTS`, `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. NuttX has a limit for the connections of all the programs together: `CONFIG_NET_TCP_PREALLOC_CONNS`, which is 8 by default.
+For the [network of the containers](WritingContainers.md#capabilities), `CONFIG_OCRE_NETWORKING` enables what they need, also to be a server: `CONFIG_NET_SOCKOPTS`, `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. NuttX has a limit for the connections of all the programs together: `CONFIG_NET_TCP_PREALLOC_CONNS`, which is 8 by default. The virtual files for the network use `CONFIG_NET_TCPBACKLOG` and `CONFIG_NET_TCP_KEEPALIVE`, which they enable.
 
 `src/samples/firmware/nuttx` has complete configurations: `prj.conf` is for all the boards, and the directory `boards` has a file for each one.
 
@@ -147,6 +148,8 @@ These are the options of Ocre:
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | Size of that memory, in bytes | 65536 |
 | `CONFIG_OCRE_VFS` | [Virtual files](vfs/README.md). It enables `CONFIG_EVENT_FD` | Yes |
 | `CONFIG_OCRE_VFS_MAX_FILES` | How many of them each container can open at the same time | 16 |
+| `CONFIG_OCRE_VFS_TCP_CLIENT`, `CONFIG_OCRE_VFS_TCP_SERVER`, `CONFIG_OCRE_VFS_NET` | [Virtual files](vfs/README.md#the-drivers) for the network. The last one is also a part of the `networking` capability | Yes, if there is IPv4 and TCP |
+| `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | How many [connections](vfs/drivers/tcp_server.md#limits) each of these files can have at the same time, and how many clients can wait for each server | 5 and 2 |
 | `CONFIG_OCRE_WAMR_AOT` | Images that are compiled ahead of time. This was not tested | No |
 | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | Log of each container, in bytes. With 0, there are no logs | 4096 |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | The `ocred` and `ocre` programs | Yes |

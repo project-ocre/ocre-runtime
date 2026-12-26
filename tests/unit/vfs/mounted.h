@@ -9,6 +9,7 @@
 #define OCRE_TEST_MOUNTED_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <ocre/vfs.h>
@@ -30,7 +31,13 @@ void mounted_destroy(void);
 /** @brief Open it. Returns 0, or a negative errno value. */
 int mounted_open(int flags, bool nonblock, struct ocre_vfs_file **file);
 
-/** @brief The same, but it has to work */
+/** @brief Open "/f/PATH" */
+int mounted_open_path(const char *path, int flags, bool nonblock, struct ocre_vfs_file **file);
+
+/** @brief Get the name of an entry of the directory "/f/PATH" */
+int mounted_readdir(const char *path, unsigned int index, char *name, size_t size);
+
+/** @brief The same as mounted_open(), but it has to work */
 struct ocre_vfs_file *mounted_file(int flags, bool nonblock);
 
 /** @brief Get information about "/f/PATH", or about "/f" if it is "" */

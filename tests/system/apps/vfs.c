@@ -1060,6 +1060,102 @@ static int test_tcp(void)
 	return 0;
 }
 
+/* Two clients of the same server, in the same container. The server can be opened again at once. */
+
+static int check_server(const char *server_path, const char *client_path)
+{
+	char buffer[16];
+	struct stat st;
+
+	CHECK(!stat(server_path, &st) && S_ISSOCK(st.st_mode));
+	CHECK(!stat(client_path, &st) && S_ISSOCK(st.st_mode));
+
+	for (int round = 0; round < 2; round++) {
+		CHECK(FAILS(open(client_path, O_RDWR), ECONNREFUSED));
+
+		int server = open(server_path, O_RDWR | O_NONBLOCK);
+		CHECK(server >= 0);
+		CHECK(FAILS(open(server_path, O_RDWR), EADDRINUSE));
+		CHECK(FAILS(accept(server, NULL, NULL), EAGAIN));
+		CHECK(FAILS(read(server, buffer, 1), ENOTCONN));
+		CHECK(FAILS(write(server, "x", 1), ENOTCONN));
+		CHECK(FAILS(shutdown(server, SHUT_RDWR), ENOTCONN));
+
+		int clients[2], accepted[2];
+
+		for (int i = 0; i < 2; i++) {
+			struct pollfd pfd = {.fd = server, .events = POLLIN};
+
+			CHECK(poll(&pfd, 1, 0) == 0);
+			clients[i] = open(client_path, O_RDWR);
+			CHECK(clients[i] >= 0);
+			CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == POLLIN);
+			accepted[i] = accept(server, NULL, NULL);
+			CHECK(accepted[i] >= 0);
+			CHECK(!fstat(accepted[i], &st) && S_ISSOCK(st.st_mode));
+			CHECK(FAILS(accept(accepted[i], NULL, NULL), EINVAL));
+		}
+
+		/* A client only gets what is for it */
+
+		CHECK(write(clients[0], "one", 3) == 3);
+		CHECK(write(clients[1], "second", 6) == 6);
+		CHECK(read(accepted[1], buffer, sizeof(buffer)) == 6 && !memcmp(buffer, "second", 6));
+		CHECK(read(accepted[0], buffer, sizeof(buffer)) == 3 && !memcmp(buffer, "one", 3));
+		CHECK(send(accepted[1], "b", 1, 0) == 1);
+		CHECK(recv(clients[1], buffer, sizeof(buffer), 0) == 1 && buffer[0] == 'b');
+
+		/* The connections continue without the server */
+
+		CHECK(!close(server));
+		CHECK(write(accepted[0], "a", 1) == 1);
+		CHECK(read(clients[0], buffer, sizeof(buffer)) == 1 && buffer[0] == 'a');
+
+		/* The server ends them, so the system could keep the port */
+
+		for (int i = 0; i < 2; i++) {
+			CHECK(!close(accepted[i]));
+			CHECK(read(clients[i], buffer, sizeof(buffer)) == 0);
+			CHECK(!close(clients[i]));
+		}
+	}
+
+	return 0;
+}
+
+/* The capability "networking", and with this port of the device itself: /server=tcp_server, /client=tcp_client and
+ * /any=tcp_client without a server */
+
+static int test_network(const char *port)
+{
+	char server[32], client[48];
+	int type;
+
+	CHECK(count_entries("/", "net", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/net", "tcp", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/net", "listen", &type) == 1 && type == DT_DIR);
+	CHECK(count_entries("/net/tcp", "x", &type) == 0);
+	CHECK(FAILS(open("/net/tcp", O_RDWR), EISDIR));
+	CHECK(FAILS(open("/net/udp", O_RDWR), ENOENT));
+	CHECK(FAILS(open("/net/tcp/127.0.0.1", O_RDWR), ENOENT));
+	CHECK(FAILS(open("/net/listen/0", O_RDWR | O_CREAT, 0666), ENOENT));
+	CHECK(FAILS(unlink("/net/tcp"), EBUSY) || errno == EROFS);
+
+	CHECK(!check_server("/server", "/client"));
+	snprintf(server, sizeof(server), "/net/listen/%s", port);
+	snprintf(client, sizeof(client), "/net/tcp/127.0.0.1:%s", port);
+	CHECK(!check_server(server, client));
+	snprintf(client, sizeof(client), "/any/127.0.0.1:%s", port);
+	CHECK(!check_server("/server", client));
+
+	/* Files left open are closed by Ocre */
+
+	CHECK(open("/server", O_RDWR) >= 0);
+	CHECK(open("/client", O_RDWR) >= 0);
+
+	return 0;
+}
+
 /* /net/echo: the end of one side is not the end of the other one */
 
 static int test_tcp_half_close(void)
@@ -2512,6 +2608,10 @@ int main(int argc, char **argv)
 
 	if (argc == 3 && !strcmp(argv[1], "priority")) {
 		return test_priority(argv[2]);
+	}
+
+	if (argc == 3 && !strcmp(argv[1], "network")) {
+		return test_network(argv[2]);
 	}
 
 	if (argc == 4 && !strcmp(argv[1], "no_memory")) {

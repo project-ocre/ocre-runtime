@@ -157,6 +157,10 @@ static bool start_thread_locked(void)
 {
 	pthread_t thread;
 
+#ifdef CONFIG_OCRE_VFS_NO_WATCH_THREAD
+	return false;
+#endif
+
 	if (running) {
 		return true;
 	}

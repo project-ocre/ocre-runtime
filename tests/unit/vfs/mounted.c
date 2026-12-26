@@ -44,9 +44,19 @@ static const struct ocre_vfs_mount *find(void)
 	return mount;
 }
 
+int mounted_open_path(const char *path, int flags, bool nonblock, struct ocre_vfs_file **file)
+{
+	return ocre_vfs_open(mounted_vfs, find(), path, flags, nonblock, NULL, file);
+}
+
 int mounted_open(int flags, bool nonblock, struct ocre_vfs_file **file)
 {
-	return ocre_vfs_open(mounted_vfs, find(), "", flags, nonblock, NULL, file);
+	return mounted_open_path("", flags, nonblock, file);
+}
+
+int mounted_readdir(const char *path, unsigned int index, char *name, size_t size)
+{
+	return ocre_vfs_readdir(mounted_vfs, find(), path, index, name, size);
 }
 
 struct ocre_vfs_file *mounted_file(int flags, bool nonblock)

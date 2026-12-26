@@ -163,6 +163,17 @@ buses/default/.0011223344556677.back
 - **Packets.** The size and the packet are written together, and are smaller than `PIPE_BUF`. So the kernel never splits them.
 - **Waiting.** `ocre_vfs_watch()` can only watch one descriptor for each file. If a pipe waits for both FIFOs, this is an `epoll` descriptor with both of them.
 
+## The network
+
+`src/vfs/drivers/tcp.c` has the drivers [`tcp_client`](drivers/tcp_client.md), [`tcp_server`](drivers/tcp_server.md) and [`net`](drivers/net.md). They only have different options and paths. What an open file is, a connection or a server, follows from its path.
+
+- **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So a thread calls it. There is one for each mount, and it only exists while there are names to look up. If it is slow and the container closes the files, it goes on alone, and frees the mount at the end if the container is removed. All the files that wait for the same name get its answer.
+- **Addresses.** If a name has several, the driver tries one after the other, without waiting for any of them.
+- **Servers.** The driver first tries a socket for IPv6 that also accepts IPv4. If the system does not have this, it uses one for IPv4, or at last one only for IPv6. With `SO_REUSEADDR`, connections that have ended do not keep the port. Two servers are still not possible.
+- **One interface.** `ocre_platform_bind_to_interface()` is different on each system. The driver tries it in `mount()`, so that the container is not created if the system cannot do it.
+- **Waiting.** This is `ocre_vfs_watch()`. The simulator of Zephyr with the sockets of the computer (`CONFIG_NET_NATIVE_OFFLOADED_SOCKETS`) has no thread for it, because it ends if two threads wait for the same socket. There, a container looks for data every 20 ms.
+- **The capability `networking`** adds the device `/net=net` in `instance_create()` of `src/runtime/wamr-wasip1/wamr.c`.
+
 ## Add a driver to Ocre
 
 1. Write it in `src/vfs/drivers` if it is for all the systems, or in `src/platform/zephyr/vfs` if it is only for Zephyr. Follow the [rules](WritingDrivers.md#the-rules).

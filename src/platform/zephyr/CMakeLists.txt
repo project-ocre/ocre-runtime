@@ -24,6 +24,15 @@ if(CONFIG_OCRE_VFS_GPIO)
     )
 endif()
 
+# Only the drivers of the virtual files for the network use them
+if(CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET)
+    target_sources(OcrePlatform
+        PRIVATE
+        bind_to_interface.c
+        ../posix/keep_alive.c
+    )
+endif()
+
 add_subdirectory(.. OcrePlatformBase)
 
 target_include_directories(OcrePlatform

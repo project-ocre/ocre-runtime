@@ -136,6 +136,12 @@ class Target:
     #: Where the test finds the servers in the containers
     address = "127.0.0.1"
 
+    #: The virtual files for the network have the option "interface"
+    has_interfaces = True
+
+    #: The network interface between the test and the containers, if the test knows its name
+    interface = None
+
     #: A GPIO port where pin 0 can be used as an output
     gpio_port = None
 
@@ -198,6 +204,7 @@ class Target:
 
 class Linux(Target):
     examples = ("linux",)
+    interface = "lo"
     has_other_context = True
 
     def __init__(self, ocre):
@@ -428,6 +435,8 @@ class OciImage(Daemon):
     has_other_context = False
     # The daemon does not see the files in /tmp and the devices of this computer
     examples = ()
+    # Its name depends on Docker and Podman
+    interface = None
     # The computers of CI that build the image do not have it
     has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
     # There, this is the OCI container, and not this computer
@@ -571,6 +580,9 @@ class Firmware(Zephyr):
             build_dir, "..", "build.certificates")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
+        # The simulator uses the sockets of the computer, which do not support this
+        self.has_interfaces = qemu
+        self.interface = "eth0" if qemu else None
         # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
@@ -642,6 +654,7 @@ class Nuttx(Target):
     examples = ("nuttx",)
 
     mode = "daemon"
+    has_interfaces = False
     led = "led0"
     has_connected_button = True
     port = 2323

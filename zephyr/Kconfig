@@ -231,8 +231,8 @@ config OCRE_VFS
 
 if OCRE_VFS
 
-# Each container with virtual files that is running needs one eventfd, and all the connections of tcp_client together
-# another one. Each of these also has at least one thread.
+# Each container with virtual files that is running needs one eventfd, and all the network connections of the virtual files
+# together another one. Each of these also has at least one thread.
 
 config ZVFS_EVENTFD_ADD_SIZE_OCRE_VFS
     int "Number of eventfds used by the virtual files"
@@ -254,6 +254,13 @@ config OCRE_VFS_MAX_FILES
 
       If a container has this many files open, open() and accept() fail
       with EMFILE. Each client of a server is also an open file.
+
+# The sockets of the computer, in the simulator, end the program if a thread waits for one that another thread is already
+# waiting for. So there is no thread for them, and the containers look for data every 20 ms.
+
+config OCRE_VFS_NO_WATCH_THREAD
+    def_bool y
+    depends on NET_NATIVE_OFFLOADED_SOCKETS
 
 config OCRE_VFS_NULL
     bool "Driver 'null'"
@@ -281,7 +288,58 @@ config OCRE_VFS_TCP_CLIENT
     select NET_SOCKETS
     imply DNS_RESOLVER
     help
-      A file which is a connection to a server.
+      A file which is a connection to a server, or a directory where the
+      container chooses the server.
+
+config OCRE_VFS_TCP_SERVER
+    bool "Driver 'tcp_server'"
+    default y if NET_TCP
+    depends on NET_TCP
+    select NET_SOCKETS
+    imply NET_TCP_KEEPALIVE
+    imply NET_IPV4_MAPPING_TO_IPV6 if NET_IPV4
+    help
+      A file which is a server: accept() gives a new file for each client.
+
+      It enables NET_TCP_KEEPALIVE, to notice when a client has disappeared,
+      and NET_IPV4_MAPPING_TO_IPV6, so that one server can be reached with
+      IPv4 and IPv6. Both can be disabled.
+
+config OCRE_VFS_NET
+    bool "Driver 'net'"
+    default y if NET_TCP
+    depends on NET_TCP
+    select NET_SOCKETS
+    imply DNS_RESOLVER
+    imply NET_TCP_KEEPALIVE
+    imply NET_IPV4_MAPPING_TO_IPV6 if NET_IPV4
+    help
+      A directory for the whole network: connections to every server, and
+      servers on every port. The containers with the networking capability
+      get it in /net.
+
+if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
+
+config OCRE_VFS_TCP_SOCKETS
+    int "Maximum number of sockets for each virtual file for the network"
+    default 5
+    range 1 1024
+    help
+      How many connections and servers of the same option -D can be open at
+      the same time. If there are more, open() and accept() fail with EMFILE.
+      Each one needs a socket of NET_MAX_CONTEXTS and NET_MAX_CONN, which all
+      the containers and the rest of the firmware share.
+
+config OCRE_VFS_TCP_QUEUE
+    int "Number of clients that can wait for each server"
+    default 2
+    range 1 128
+    help
+      Clients that are connected before the container calls accept(). Each one
+      already needs a socket, which does not count for OCRE_VFS_TCP_SOCKETS.
+      If there are more, the system of the client tries again.
+
+endif # OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
 config OCRE_VFS_BIND
     bool "Driver 'bind'"

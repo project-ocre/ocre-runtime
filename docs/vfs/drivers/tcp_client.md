@@ -7,20 +7,32 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a connection to a server. The container can talk to this server, and to nothing else. It does not need the capability `networking`, the library for sockets, or the address of the server.
 
-It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_CLIENT`, which is enabled by default if there are virtual files and `CONFIG_NET_TCP`.
+Without `dst` and `port`, it is a directory, and [the container chooses the servers](#the-container-chooses-the-server). Then it can reach everything that the device can reach.
+
+It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_CLIENT`, which is enabled by default if there are virtual files and TCP.
 
 ## Options
 
 ```
--D PATH=tcp_client,dst=HOST,port=PORT
+-D PATH=tcp_client,dst=HOST,port=PORT[,interface=NAME]
+-D PATH=tcp_client[,interface=NAME]
 ```
 
 | Option      | What it is                                     |
 |-------------|------------------------------------------------|
-| `dst=HOST`  | The server: a name, or an address. Needed      |
-| `port=PORT` | The port, from 1 to 65535. Needed              |
+| `dst=HOST`  | The server: a name, or an address              |
+| `port=PORT` | The port, from 1 to 65535. It needs `dst`, and `dst` needs it |
+| `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). It does not work on NuttX. The name of the server is looked up by the system, which can use another interface for this |
 
 Ocre does not look for the server when the container is created. It does this each time that the file is opened. If a name has several addresses, it tries one after the other.
+
+### The container chooses the server
+
+With `-D /tcp=tcp_client`, there is a file in `/tcp` for every server, such as `/tcp/example.com:80` and `/tcp/127.0.0.1:80`. An IPv6 address needs brackets: `/tcp/[::1]:80`. The directory is always empty when it is listed. If the name is not `HOST:PORT` with a valid port, `open()` fails with `ENOENT`.
+
+The names are looked up one after the other. So if a DNS server does not answer, the other names of this directory have to wait. An address does not need this.
+
+To also accept connections, use the driver [`net`](net.md).
 
 ## Functions
 
@@ -63,7 +75,8 @@ With `O_NONBLOCK`, `open()` returns before the connection is established:
 | `ECONNREFUSED` | Nobody listens on this port |
 | `ETIMEDOUT`    | The server does not answer. The system decides how long this takes: on Linux, about 2 minutes |
 | `ENETUNREACH`  | There is no network |
-| `EMFILE`       | Too many files are open, or the system has no more threads |
+| `EMFILE`       | Too many files or [connections](tcp_server.md#limits) are open, or the system has no more threads |
+| `ENODEV`       | There is no such [network interface](tcp_server.md#one-network-interface) now |
 
 On a connection that worked before:
 
@@ -77,7 +90,8 @@ On a connection that worked before:
 
 - There is no encryption. Everybody on the way can read and change the data.
 - There is no time limit for `read()`. If the server disappears without closing the connection, for example because it lost its power, a read waits forever. Use `poll()` with a time limit.
-- It is only for connections to a server. To accept connections, use the capability [`networking`](../../WritingContainers.md#network).
+- It is only for connections to a server. To accept connections, use the driver [`tcp_server`](tcp_server.md).
+- On Zephyr and NuttX, each option `-D` can have up to `CONFIG_OCRE_VFS_TCP_SOCKETS` connections at the same time, which is 5.
 
 ## Example
 
@@ -193,7 +207,7 @@ ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get.wasm
 - To use names, also configure DNS, with `CONFIG_DNS_RESOLVER`. The driver enables it by default.
 - With the default number of network buffers (`CONFIG_NET_PKT_TX_COUNT`, `CONFIG_NET_BUF_TX_COUNT` and the ones for RX), it can be very slow. A write can then wait up to `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT` (100 ms by default), also with `O_NONBLOCK`.
 - `shutdown()` cannot close only the direction that writes, because the sockets of Zephyr do not support it.
-- For each path, there can be one more thread while the address of a name is looked up. For all the connections together, there is another one. Check the [limits](../../ZephyrConfiguration.md#limits).
+- For each path, there can be one more thread while the address of a name is looked up. For all the connections together, also the ones of `tcp_server` and `net`, there is another one. Check the [limits](../../ZephyrConfiguration.md#limits).
 
 ## NuttX
 
