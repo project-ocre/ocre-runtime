@@ -85,6 +85,9 @@ class Target:
     #: It knows the date, so it notices that a certificate has expired
     has_date = True
 
+    #: It knows if the server has closed a connection with TLS, and not somebody else
+    has_clean_end = False
+
     #: It can find the address of "localhost"
     has_localhost = True
 
@@ -644,6 +647,7 @@ class Nuttx(Target):
     has_users = False
     has_proxy = False
     has_date = False
+    has_clean_end = True
     has_localhost = False
     not_trusted = "is not trusted"
     wrong_name = "The certificate of the server is not for"

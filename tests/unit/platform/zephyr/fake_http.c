@@ -109,6 +109,9 @@ static int answer(struct http_request *req, void *user_data)
 		struct http_response response = {.recv_buf = req->recv_buf, .recv_buf_len = req->recv_buf_len};
 
 		req->internal.parser.status_code = fake_answer.status;
+		req->internal.parser.flags = fake_answer.no_length ? 0
+					     : fake_answer.chunked ? F_CHUNKED
+								   : F_CONTENTLENGTH;
 		response.http_status_code = fake_answer.status;
 
 		int rc = send_headers(req, &response, user_data);

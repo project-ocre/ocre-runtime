@@ -370,13 +370,29 @@ static void test_download_https(void)
 static void test_download_https_redirect(void)
 {
 	char response[256];
+	const char with_length[] = "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+	const char without_length[] = "HTTP/1.0 200 OK\r\n\r\nabc";
+	const char chunked[] = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
 
 	https_server_start();
 	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
 
 	int len = sprintf(response, "HTTP/1.0 302 Found\r\nLocation: https://127.0.0.1:%d/file\r\n\r\n", https_port);
 	tmp_write("redirect", response, len);
-	tmp_write("file", "HTTP/1.0 200 OK\r\n\r\nabc", strlen("HTTP/1.0 200 OK\r\n\r\nabc"));
+	tmp_write("file", with_length, strlen(with_length));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/redirect"), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("images/a")));
+
+	/* Without a length, anybody in the network could have closed the connection before the end */
+
+	tmp_write("file", without_length, strlen(without_length));
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/redirect"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "does not tell the length"), captured_stderr);
+	assert_nothing_left();
+
+	/* Each part has its length, and the last one is empty */
+
+	tmp_write("file", chunked, strlen(chunked));
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/redirect"), captured_stderr);
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("images/a")));
 

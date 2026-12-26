@@ -8,6 +8,7 @@
 #ifndef FAKE_HTTP_H
 #define FAKE_HTTP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /** What the server answers */
@@ -17,6 +18,8 @@ struct fake_answer {
 	int result;		  /**< Negative if the connection fails after all the parts */
 	const char *headers;	  /**< Complete lines, each one with \\n. NULL if there is none. */
 	size_t headers_part;	  /**< How much of them arrives at once. 0 for everything. */
+	bool no_length;		  /**< The server does not tell the length of the body */
+	bool chunked;		  /**< It tells the length of each part instead */
 	const struct fake_answer *next; /**< The answer to the next request. NULL if it is the same. */
 };
 

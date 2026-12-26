@@ -239,7 +239,7 @@ The last argument is the board. The [supported ones](../GetStartedNuttx.md#board
 | `-t FILE` | Trusts the certificates in a file, for [downloads with https](../GetStartedNuttx.md#downloads-with-https) |
 | `-c FILE` | Adds options of NuttX, one in each line, as in `CONFIG_OCRE_WAMR_AOT=y`. If one is there more than once, the last one is used |
 
-Both can be used several times. The build fails if NuttX does not accept one of the options.
+All of them can be used several times. The build fails if NuttX does not accept one of the options.
 
 With `-c`, the board can also be any other one of NuttX. The file needs what the ones in `boards` have: a line with the configuration of NuttX to start from, such as `# NuttX configuration: wifi`, the network, and where to store the images:
 

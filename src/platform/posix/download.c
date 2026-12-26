@@ -52,8 +52,52 @@ static int progress(void *arg, curl_off_t total, curl_off_t received, curl_off_t
 	return interrupted;
 }
 
+/* libcurl calls this for each line of the headers, also of the answers that redirect */
+static size_t check_header(char *line, size_t size, size_t count, void *arg)
+{
+	const char status[] = "HTTP/";
+	const char encoding[] = "Transfer-Encoding:";
+	const char chunked[] = "chunked";
+	size_t len = size * count;
+	bool *has_chunks = arg;
+
+	if (len >= strlen(status) && !strncasecmp(line, status, strlen(status))) {
+		*has_chunks = false;
+	} else if (len > strlen(encoding) && !strncasecmp(line, encoding, strlen(encoding))) {
+		while (len && strchr(" \t\r\n", line[len - 1])) {
+			len--;
+		}
+
+		*has_chunks = len >= strlen(encoding) + strlen(chunked) &&
+			      !strncasecmp(line + len - strlen(chunked), chunked, strlen(chunked));
+	}
+
+	return size * count;
+}
+
+/* Without a length, only the end of the connection tells that the file is complete. But anybody in the network can
+ * close it, and libcurl does not tell if it was the server. This is only important for https: with http, everything can
+ * be changed.
+ */
+static bool can_be_incomplete(CURL *curl, bool has_chunks)
+{
+	const char *url = NULL;
+	curl_off_t length = -1;
+	long version = 0;
+
+	curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &url);
+	curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length);
+	curl_easy_getinfo(curl, CURLINFO_HTTP_VERSION, &version);
+
+	/* Since HTTP/2, the server always tells the end */
+
+	return !has_chunks && length < 0 && version < CURL_HTTP_VERSION_2_0 &&
+	       !(url && !strncasecmp(url, "http:", strlen("http:")));
+}
+
 static int download(const char *url, FILE *file, int messages)
 {
+	bool has_chunks = false;
 	char message[CURL_ERROR_SIZE] = "";
 	int progress_fd = isatty(messages) ? messages : -1;
 
@@ -66,6 +110,8 @@ static int download(const char *url, FILE *file, int messages)
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");
 	curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
+	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, check_header);
+	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &has_chunks);
 	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, message);
 	curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
 	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -116,6 +162,12 @@ static int download(const char *url, FILE *file, int messages)
 	if (rc == CURLE_OK && !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
 		snprintf(message, sizeof(message), "The server answered with the status %ld", status);
 		rc = CURLE_HTTP_RETURNED_ERROR;
+	}
+
+	if (rc == CURLE_OK && can_be_incomplete(curl, has_chunks)) {
+		snprintf(message, sizeof(message),
+			 "The server does not tell the length, so the file could be incomplete");
+		rc = CURLE_PARTIAL_FILE;
 	}
 
 	if (rc != CURLE_OK) {

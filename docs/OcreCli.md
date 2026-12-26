@@ -343,6 +343,7 @@ http and https URLs are supported. With https, the certificate of the server and
 | Trusted certificates | The ones of the system | The ones that were chosen in the build | The same as on Zephyr |
 | Expired certificates | Refused | [Accepted by default](ZephyrConfiguration.md#expired-certificates), because most devices do not know the date | [Accepted in our firmware](GetStartedNuttx.md#downloads-with-https), for the same reason |
 | Redirections to another URL | At most 10. If the URL has https, never to http | The same | The same |
+| Images from a server with https that does not tell the length, which is rare | Refused with HTTP/1, because somebody in the network could have cut them | Refused, for the same reason | Refused, except if the server ends the encryption before it closes the connection |
 | Length of the URL of a redirection | No limit | 2048 characters | 2500 characters in our firmware. For your own, [choose it](PlatformNuttx.md#images) |
 | Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
 

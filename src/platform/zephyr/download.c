@@ -66,6 +66,7 @@ struct download {
 	int sock;
 	bool https;
 	bool headers_complete;
+	bool has_length;
 	bool redirected;
 	bool complete; /* We got everything, and it is in the file */
 	bool failed;
@@ -234,7 +235,10 @@ static int header_value_cb(struct http_parser *parser, const char *at, size_t le
 
 static int headers_complete_cb(struct http_parser *parser)
 {
-	get_download(parser)->headers_complete = true;
+	struct download *download = get_download(parser);
+
+	download->headers_complete = true;
+	download->has_length = parser->flags & (F_CONTENTLENGTH | F_CHUNKED);
 
 	return 0;
 }
@@ -263,6 +267,16 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 
 	if (rsp->http_status_code != HTTP_200_OK) {
 		message(download->messages, "Got invalid HTTP status code %d\n", rsp->http_status_code);
+		download->failed = true;
+		return -1;
+	}
+
+	/* Then only the end of the connection tells that the file is complete. But anybody in the network can close it,
+	 * and the socket does not tell if it was the server.
+	 */
+
+	if (download->https && !download->has_length) {
+		message(download->messages, "The server does not tell the length, so the file could be incomplete\n");
 		download->failed = true;
 		return -1;
 	}
