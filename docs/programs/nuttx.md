@@ -5,13 +5,13 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon for NuttX
 
-On NuttX, `ocred` runs the containers, and `ocre` is the [command line](../cli/commands.md). [Get started with NuttX](../GetStartedNuttx.md) explains how to build them. They have the same names as the ones for [Linux](daemon.md), but they are other programs: on NuttX there are no processes, so everything is in the memory of `ocred`, as in the [firmware](../samples/firmware.md) for Zephyr.
+This page is for who uses Ocre on a device with NuttX. On NuttX, `ocred` runs the containers, and `ocre` is the [command line](../cli/commands.md). [Get started with NuttX](../GetStartedNuttx.md) explains how to build them. They have the same names as the ones for [Linux](daemon.md), but they are other programs: on NuttX there are no processes, so everything is in the memory of `ocred`, as in the [firmware](../samples/firmware.md) for Zephyr.
 
 ## ocred
 
 Start it once, before the first `ocre` command:
 
-```
+```text
 nsh> ocred &
 ```
 
@@ -53,7 +53,7 @@ If a command is not supported, it fails with a message.
 
 The input and the output of a command can be files or other programs, as on Linux. A container that is not detached reads the input of the command that starts it, and if nobody reads its output anymore, writing fails:
 
-```
+```text
 nsh> ocre run cat.wasm < input.txt > output.txt
 nsh> cat input.txt | ocre run cat.wasm | ocre run count.wasm
 ```

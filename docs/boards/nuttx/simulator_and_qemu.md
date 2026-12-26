@@ -15,6 +15,8 @@ You do not need a board to try the [firmware](../../samples/firmware.md#nuttx) f
 | Images, volumes and containers | A flash of 16 MB with littlefs, in the file `flash.bin` | A flash of 64 MB with littlefs. **Without a [file](#keep-the-flash), everything is lost at the end** |
 | Network | The one of your computer | An own one, inside of QEMU. There, your computer is `10.0.2.2` |
 
+A second board in QEMU, `mps2-an521` with an Arm Cortex-M33, is only used for the [tests of the library](../../tests/SystemTests.md#nuttx), because NuttX has no driver for its network.
+
 ## Build
 
 Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the repository, with an image to try it:

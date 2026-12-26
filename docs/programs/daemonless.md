@@ -7,7 +7,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../cli/commands.md) documentation. Each container runs in its own process, with another one that supervises it.
 
-It is only available on Linux. The [daemon](daemon.md) is another way to use Ocre, with a program that is always running. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one. On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
+It is only available on Linux. The [daemon](daemon.md) is another way to use Ocre, with a program that is always running. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one. On Zephyr and NuttX, the same commands are in the [firmware](../samples/firmware.md) sample.
+
+This page is for who builds the program from the source, or wants to know how it works. The short reference, which is also its manual page, is in [`ocre` without a daemon](../cli/daemonless.md).
 
 The build does not include any images. Download them with [`ocre pull`](../cli/commands.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
@@ -50,7 +52,7 @@ The first of these that is there decides which working directory all the command
 
 1. The option `-w WORKDIR`, which must come first: `ocre -w ./other ps`
 2. The environment variable `OCRE_WORKDIR`, if it is not empty
-3. The default: `./src/ocre/var/lib/ocre` in a build from the source, and `~/.local/share/ocre` in the package
+3. The default: `./src/ocre/var/lib/ocre` in a build from the source. In the package, it is `~/.local/share/ocre`, or `$XDG_DATA_HOME/ocre` if this variable is set
 
 It is created if it does not exist, but not its parent directory. Only the parents of the default one in the package are also created.
 

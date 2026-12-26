@@ -73,9 +73,7 @@ Each shield type uses a different interrupt GPIO pin:
 
 #### Interrupt Connection
 
-For **ENC28J60 shields**: 7. Connect shield **INT** pin to board **PC1**
-
-For **W5500 shields**: 7. Connect shield **INT** pin to board **PD15**
+7. Connect shield **INT** pin: to board **PC1** for **ENC28J60 shields**, or to board **PD15** for **W5500 shields**
 
 More detailed information can be found in [User Manual](https://www.st.com/resource/en/user_manual/um2839-discovery-kit-for-iot-node-with-stm32u5-series-stmicroelectronics.pdf).
 
@@ -87,7 +85,7 @@ Start with [Getting Started with Zephyr](../../GetStartedZephyr.md) to get a wor
 
 ### Building Without Shield (No Networking)
 
-For development or testing without networking:
+For development or testing without networking, from the root of the repository:
 
 ```bash
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/
@@ -131,6 +129,8 @@ CONFIG_FPU=y
 CONFIG_OCRE_WAMR_AOT=y
 ```
 
+The `firmware` sample already has all three for this board.
+
 ## Flashing
 
 ### First Flash (with Preloaded Images)
@@ -169,7 +169,7 @@ This works both on native Linux and WSL, with a small setup.
 
 The board usually appears as:
 
-```bash
+```
 /dev/ttyACM0
 ```
 
@@ -188,25 +188,25 @@ You must attach the ST-Link device using `usbipd`.
 
 From PowerShell (Admin):
 
-```bash
+```powershell
 winget install usbipd
 ```
 
 #### 2. List USB devices
 
-```bash
+```powershell
 usbipd list
 ```
 
 #### 3. Attach device to WSL (look for ST-Link / STMicroelectronics)
 
-```bash
+```powershell
 usbipd attach --busid <BUS_ID> --wsl
 ```
 
 Example:
 
-```bash
+```powershell
 usbipd attach --busid 1-4 --wsl
 ```
 
@@ -218,42 +218,37 @@ ls /dev/ttyACM*
 
 You should now see:
 
-```bash
+```
 /dev/ttyACM0
 ```
 
 ### Connect to the serial console
 
-Open the serial console
-Run picocom with 115200 baud (default Zephyr):
+Open the serial console. Run picocom with 115200 baud (default Zephyr):
 
 ```bash
 picocom -b 115200 /dev/ttyACM0
 ```
 
-Exit with:
-
-```bash
-Ctrl + A, then Ctrl + X
-```
+Exit with Ctrl-A, and then Ctrl-X.
 
 ## Test Network Connectivity
 
 If the steps above were followed, you should see in the console:
 
-```bash
+```
 ethernet@0: Link up
 ```
 
 The board automatically gets an IPv4 address, to see it type in the console:
 
-```bash
+```
 ocre:~$ net iface
 ```
 
 **Output:**
 
-```bash
+```
 Interface eth0 (index 1)
 ===========================
 Device    : ethernet@0

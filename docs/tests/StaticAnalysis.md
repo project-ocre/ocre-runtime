@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Static analysis
 
+This page is for everybody who changes the C code of Ocre. It shows how to run the static analysis, and what to do with its messages.
+
 The static analysis looks for bugs in the C code without running it. It finds errors in paths that the tests do not execute, for example when there is no more memory. It uses two tools, because each one finds bugs that the other does not:
 
 - [cppcheck](https://cppcheck.sourceforge.io/)
@@ -20,7 +22,7 @@ sh scripts/check_static_analysis.sh
 
 CI runs the same script. It fails if there is any message, or if a tool is missing.
 
-The script configures the build in `build/static-analysis`, but only compiles one small library, which has the generated headers. The tools use the same options as the compiler. If the script fails, everything that clang-tidy has printed is also in `clang-tidy.log` there.
+The script configures the build in `build/static-analysis`, but only compiles one small library, which has the generated headers. The tools use the same options as the compiler. If the script fails, everything that clang-tidy has printed is also in `clang-tidy.log` and `clang-tidy.err` there.
 
 The results depend on the version of the tools. The ones of Ubuntu 24.04, in the [Devcontainer for Linux](../Devcontainers.md), are the reference.
 

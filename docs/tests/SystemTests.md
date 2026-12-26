@@ -5,19 +5,19 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # System tests
 
-System Tests are tests designed to test the entire system as a black box,
-including all components and dependencies.
-We usually build it in release mode, so we test exactly what we are delivering.
+This page is for everybody who changes Ocre. It shows how to build and run the system tests, and how to add one. To choose which tests to run for a change, check [Tests](README.md).
 
-Currently, these are available for POSIX, Zephyr and NuttX platforms.
+The system tests test Ocre as a whole, with the runtime engine and real containers.
+By default, they build Ocre without instrumentation.
 
-However, these are also sometimes reused for memory [leak checks](LeakChecks.md) and [source code coverage generation](CoverageReports.md).
-In these cases, Ocre needs to be built with instrumentation so it is not testing the release build.
-For more information on those, refer to their specific documentation.
+They run on Linux, Zephyr and NuttX.
+
+The same tests are also used for the memory [leak checks](LeakChecks.md) and for the [coverage reports](CoverageReports.md).
+There, Ocre is built with instrumentation, so it is not the same build.
 
 This page has two of the [three levels](README.md#three-levels): the system tests of the library, for [Linux](#linux), [Zephyr](#zephyr) and [NuttX](#nuttx), which call its API, and the [end-to-end tests](#end-to-end-tests), which use the finished programs. The first level is the [unit tests](UnitTests.md), for one component without the others.
 
-These tests are configured in the CI workflows as a quality gate. All PRs must pass all of them.
+CI runs these tests for each pull request, and all of them must pass.
 
 ## Linux
 
@@ -43,13 +43,13 @@ To run all the tests, execute:
 make run-systests
 ```
 
-The last lines of the output will be something like:
+The last lines of the output are the summary of all the test programs, with the number of tests in the place of `N`:
 
-```
+```text
 --------------------------
 OVERALL UNITY TEST SUMMARY
 --------------------------
-51 TOTAL TESTS 0 TOTAL FAILURES 0 IGNORED
+N TOTAL TESTS 0 TOTAL FAILURES 0 IGNORED
 ```
 
 If a test fails, its output is printed and the command fails. For each test program, there are also these files in the build directory:
@@ -62,7 +62,7 @@ A test program that does not finish in 300 seconds fails. Set the `OCRE_TEST_TIM
 
 The test programs share the same Ocre working directory, so `make` never runs two of them at the same time.
 
-You can also run the individual test executable binaries `test_*`. Run them from the `ocre` subdirectory of the build directory, because they look for the images in `./src/ocre/var/lib/ocre/images/`:
+You can also run one test program `test_*` alone. Run it from the `ocre` subdirectory of the build directory, because it looks for the images in `./src/ocre/var/lib/ocre/images/`:
 
 ```sh
 cd ocre
@@ -71,25 +71,20 @@ cd ocre
 
 ### Details
 
-The individual test binaries:
+These are the test programs. Each one is built from the file with the same name in `tests/system`, such as `lib.c`:
 
-- `test_lib`
-- `test_ocre`
-- `test_context`
-- `test_container`
-- `test_input_output`
-- `test_vfs`
-- `test_docs`
+| Program | What it tests |
+|---------|---------------|
+| `test_lib` | The functions that initialize the library |
+| `test_ocre` | The contexts: how they are created and destroyed |
+| `test_context` | One context: it creates the containers, and manages their lifetime |
+| `test_container` | The functions of one container |
+| `test_input_output` | The redirection of the standard streams of the containers |
+| `test_vfs` | The [virtual files](../vfs/README.md), also with a container that tries to get out of what it was given, and with [random calls](#random-calls) |
 
-Follow a similar pattern. `test_lib` is testing the general library initialization functions.
-`test_ocre` initializes the Ocre library, and tests the functionality of management of contexts.
-`test_context` instantiates a context and tests its functionality, creating and managing the lifetime of the containers.
-`test_container` tests the specific functionality of a specific container.
-`test_input_output` tests the redirection of the standard streams of the containers.
-`test_vfs` tests the [virtual files](../vfs/README.md), also with a container that tries to get out of what it was given, and with [random calls](#random-calls).
-`test_docs` runs the [examples of the documentation](#examples-of-the-documentation).
+`make run-systests` also runs `test_docs`, which is not a program: it is `tests/system/docs/examples.py`, with the [examples of the documentation](#examples-of-the-documentation). Its results are in `test_docs.log`, as for the others.
 
-Please, refer to their source code for more details.
+Check the source code of the tests for more details.
 
 ### Random calls
 
@@ -131,6 +126,7 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
 | [`ocred` on NuttX](../programs/nuttx.md), in its simulator | The console, and telnet |
 | `ocred` on NuttX, on an emulated Arm Cortex-A7 in QEMU | The console, and telnet |
+| `ocred` on NuttX, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
 
 It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
@@ -142,11 +138,15 @@ The packages for Linux and the OCI image have their own end-to-end tests. They i
 
 ### On Linux
 
-It is one of the system tests of the [daemon](#daemon-and-client) and of [daemonless](#daemonless), so `make run-systests` also runs it. To only run some tests:
+It is one of the system tests of the [daemon](#daemon-and-client) and of [daemonless](#daemonless), so `make run-systests` also runs it. Its name there is `test_cli`.
+
+To only run some tests, give the path of the program, and the names of the classes or of the cases. Here, Ocre was built in the directory `build`, as in [Get Started with Linux](../GetStartedLinux.md):
 
 ```sh
 python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Attach Logs.test_follow
 ```
+
+For the daemon, the arguments are `daemon`, and the paths of `ocre` and of `ocred`.
 
 ### With the OCI image
 
@@ -222,7 +222,7 @@ With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md
 tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
 ```
 
-Flash `build/firmware`, and connect the Wi-Fi in the console. Type `telnetd &` there, and run the test:
+Flash `build/firmware/nuttx.uf2`, as the page of the board describes, and connect the Wi-Fi in the console. Type `telnetd &` there, and run the test:
 
 ```sh
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates
@@ -236,19 +236,19 @@ Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a comman
 
 If only some targets have a feature, add an attribute to `targets.py`, and `@needs("...")` before the function.
 
-The test uses everything that [Ocre CLI](../cli/commands.md) documents. When all the cases have passed, it reads that page, and compares it with the commands that the cases have typed. It fails in these cases:
+The test uses everything that the pages of the command line document. These are [the commands](../cli/commands.md), and the options of each program: [`ocre` with the daemon](../cli/daemon.md), [`ocre` without a daemon](../cli/daemonless.md) and [`ocre` in the firmware](../cli/firmware.md). When all the cases have passed, it reads these pages, and compares them with the commands that the cases have typed. It fails in these cases:
 
-- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case. The same is true for the [drivers](../vfs/README.md#the-drivers) of the virtual files, with the options in the table of each page.
+- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case. The same is true for the [drivers](../vfs/README.md#the-drivers) of the virtual files, with the options in the table of each page in `docs/vfs/drivers`.
 - One was used, but is not documented.
 
 For example, if there is no case for `-r`:
 
-```
-docs/cli/commands.md documents this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:
+```text
+The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:
   ocre container create -r RUNTIME
 ```
 
-The page is read by `documented.py`. It finds the headings with the name of a command, the lines with `Usage:`, the lists of options, and the shortcuts. So write new ones in the same way as the others there. If a target does not have something that is documented, one of its attributes must say it: `NOT_EVERYWHERE` in `test_cli.py` has the list.
+The pages are read by `documented.py`. It finds the headings with the name of a command, the lines with `Usage:`, the lists of options, and the shortcuts. So write new ones in the same way as the others there. If a target does not have something that is documented, one of its attributes must say it: `NOT_EVERYWHERE` in `test_cli.py` has the list.
 
 This does not check the values of the options, or what the text says. And there is no comparison if you only run some of the cases.
 
@@ -256,7 +256,9 @@ This does not check the values of the options, or what the text says. And there 
 
 ### Build and run
 
-To build the Zephyr system tests for the `native_sim_64` board:
+This needs the tools and the west workspace of [Get Started with Zephyr](../GetStartedZephyr.md). Run the commands of this section from the root of the repository, which is the directory `ocre-runtime` of the workspace.
+
+To build the Zephyr system tests for the `native_sim/native/64` board:
 
 ```sh
 west build -p always -b native_sim/native/64 tests/system/zephyr/context
@@ -278,11 +280,11 @@ To run the test:
 west build -t run
 ```
 
-The last lines of the output will be something like:
+The last lines of the output are the result, with the number of tests in the place of `N`:
 
-```
+```text
 -----------------------
-25 Tests 0 Failures 0 Ignored
+N Tests 0 Failures 0 Ignored
 OK
 ```
 
@@ -354,7 +356,7 @@ NuttX does not exit when the tests finish. So, `run.sh` stops it when they print
 
 `build.sh` uses the script of the [firmware](../samples/firmware.md#nuttx) sample, with the same configurations. So the end-to-end tests check the same firmware that a user builds. It adds:
 
-- The options in `configs`. `cli.conf` is for the end-to-end tests, and `suite.conf` for the others. `mps2-an521.conf` is for a board that is only for tests.
+- The options in `configs`. `cli.conf` is for the end-to-end tests, and `suite.conf` for the others. `mps2-an521.conf` is for a board that is only for tests. `random.conf` allows https in the simulator and in QEMU, which have no hardware for random numbers.
 - The program in `apps/testing/ocre`. NuttX starts it instead of the shell, and it runs one of the tests, with everything in RAM. For the end-to-end tests, there are only a few commands for the pipes, which the shell of NuttX does not have: `yes`, `seq`, `head` and `tail`.
 
 All the programs of NuttX are linked together, so each build has only one test.
@@ -365,7 +367,7 @@ With QEMU 9.2 or newer, remove the two lines for the interrupts of the serial po
 
 ## Examples of the documentation
 
-The programs and commands in `docs/vfs` are tests. `tests/system/docs/examples.py` reads the pages, and a comment before each block says what it is. The comments are described in this file. A program or an `ocre run` without a comment is an error, so a new example cannot be forgotten.
+The programs and commands in `docs/vfs` are tests. `tests/system/docs/examples.py` reads the pages, and a comment before each block says what it is. The comments are described at the top of that script. A program or an `ocre run` without a comment is an error, so a new example cannot be forgotten.
 
 | Examples | Tested by |
 |----------|-----------|
@@ -373,7 +375,7 @@ The programs and commands in `docs/vfs` are tests. `tests/system/docs/examples.p
 | Applications that use the Ocre Library | `test_docs`, on Linux |
 | The driver of [Writing a driver](../vfs/WritingDrivers.md), and the program for the button | `vfs.c`, on Linux and Zephyr |
 
-They need the WASI SDK. To run only the commands:
+They need the WASI SDK. To run only the commands, with Ocre built in the directory `build`:
 
 ```sh
 python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Documentation

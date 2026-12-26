@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Get Started with NuttX
 
+This page is for those who want to build Ocre for NuttX: to try our firmware, or to add Ocre to their own NuttX system.
+
 Ocre runs on [Apache NuttX](https://nuttx.apache.org) in two ways: with the same [`ocre` command](cli/commands.md) as on the other systems, or as a library in your own application.
 
 It is tested in the simulator of NuttX, on an emulated Arm Cortex-M33 and Cortex-A7 in QEMU, and on [real boards](#boards).
@@ -59,7 +61,7 @@ You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/ins
 | [nuttx](https://github.com/apache/nuttx) | `9ce0720bab6a1258be2e5eaa812bab4df0294776` |
 | [nuttx-apps](https://github.com/apache/nuttx-apps) | `957fe41842e4178a7392f0ae54372069386f9661` |
 
-Some corrections are not in NuttX yet, so they are in `nuttx/patches` of this repository. Our own builds apply them. For your system, apply them once:
+Some corrections are not in NuttX yet, so they are in `nuttx/patches` of this repository. Our own builds apply them. For your system, apply them once. The commands of this section are for a directory that has `nuttx`, `apps`, and this repository as `ocre-runtime`:
 
 ```sh
 git -C nuttx apply "$PWD"/ocre-runtime/nuttx/patches/nuttx-*.patch
@@ -157,6 +159,8 @@ These are the options of Ocre:
 | `CONFIG_OCRE_START_DELAY` | How many seconds after the start of `ocred` the containers [start again](programs/nuttx.md#after-a-restart) | 5 |
 | `CONFIG_OCRE_MAX_COMMANDS` | How many `ocre` commands can run at the same time | 8 |
 | `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of each one of them in `ocred`, in bytes | 8192, or 65536 in the simulator |
+
+The others are in `nuttx/ocre/Kconfig`, with their help: one for each [driver](vfs/README.md#the-drivers) of the virtual files and their sizes, the path of the socket of `ocred`, its priority, and the levels of the messages.
 
 With `CONFIG_NETUTILS_WEBCLIENT`, there is also `ocre_context_pull_image()`, to download images from your own application.
 

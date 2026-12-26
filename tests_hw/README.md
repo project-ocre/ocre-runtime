@@ -3,13 +3,24 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-# Overview
+# Tests on real hardware
 
-In the Ocre testing framework, the Ocre execution is comprised of test groups, test suites, and test cases.
+This page is for those who maintain the tests that CI runs on a real board, the `b_u585i_iot02a` with Zephyr. The workflow
+`/.github/workflows/hardware-bu585.yml` builds a sample, flashes it, and then a test group checks its output on the serial
+port.
+
+These tests are currently disabled in CI, because the runner with the board is offline.
+
+To test a change on your own board, use the [end-to-end tests](../docs/tests/SystemTests.md#on-a-real-board) instead. They
+work with more boards, and also with NuttX.
+
+## Overview
+
+In the Ocre testing framework, the execution is comprised of test groups, test suites, and test cases.
 
 Test groups represent a group of test suites which have the same environmental prerequisites, and require a
 common setup and teardown process, e.g. the Flash Validation test group requires that the DUT board has been
-flashed with the Ocre runtime. Test groups will block each other on failure, meaning that if a test group
+flashed with Ocre. Test groups will block each other on failure, meaning that if a test group
 fails, all subsequent test groups will be skipped.
 
 Test suites act as a way to logically split up test cases. For instance, in a test group for container workloads,
@@ -20,9 +31,36 @@ Test cases are the individual tests, and are literally a python or bash script (
 some arbitrary code according to the test plan, and then exits / returns an exit code of 0 on success and 1 on
 failure.
 
-These tests are currently disabled in CI, because the runner with the board is offline.
+## The test groups
 
-# Adding Test Groups, Test Suites, and Test Cases
+Each test group is a directory in `/tests_hw/groups/`:
+
+| Group | What must be on the board | What it checks |
+|-------|---------------------------|----------------|
+| `mini` | The `mini` sample | The output of the sample |
+| `demo` | The `demo` sample | The output of each step of the sample |
+| `daemonless-helloWorld` | The `firmware` sample, with the image `hello-world.wasm` | It creates and starts a container with the `ocre` command, and checks its output |
+| `daemonless-webserverComplex` | The `firmware` sample, with the image `webserver-complex.wasm` and a network | It sends HTTP requests to the server in the container |
+| `flashValidation` | A firmware that prints `Hello World from Ocre!` | The output. The workflow does not use this group |
+
+## Running a test group
+
+Flash the firmware of the group first. The workflow has the commands for this. Then run the group from the `tests_hw`
+directory, with its name:
+
+```sh
+cd tests_hw
+bash beginTests.sh mini
+cat /tmp/mini.log
+```
+
+The command prints if the group passed, and fails if a test case failed. The output of the scripts is in
+`/tmp/<group>.log`.
+
+This needs `jq`, and Python with the packages `pyserial`, `pexpect` and `requests`. The test cases use the serial port
+`/dev/ttyACM0`. The address of the board for the HTTP requests is in `testlib.py`.
+
+## Adding Test Groups, Test Suites, and Test Cases
 
 To add a test group, you must create a new directory under the /tests_hw/groups/ dir, named after the new test group. Then,
 add a config.json file in the directory according to the format given below. Finally, add a step to the
@@ -63,4 +101,4 @@ that it exits with 0 on success and 1 on failure.
 }
 ```
 
-Execution commands are run with `bash -c "execution command"`.
+Execution commands are run with `bash -c "execution command"`, in the directory of the test group.

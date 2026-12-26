@@ -18,7 +18,7 @@ This page is for developers who use the Ocre Library, or change it. It describes
 | **Ocre Common** | `src/common` | The [version](Versioning.md), and what all the others use |
 | **Ocre Shell** | `src/shell` | The [`ocre` command line](cli/commands.md), for all the programs |
 
-The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), together with the messages between their processes in `src/ipc`, and the examples in `src/samples`.
+The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), `src/ipc` for the [messages](DaemonProtocol.md) between the processes on Linux, and the examples in `src/samples`.
 
 ```mermaid
 flowchart TB
@@ -43,7 +43,7 @@ When a context is destroyed, its containers are killed and removed. The images a
 
 Each container runs in a thread of your application. The API can be used from several threads at the same time.
 
-All the functions are in the header files `ocre/library.h`, `ocre/context.h` and `ocre/container.h`, and in the API reference of the [rendered documentation](RenderDocs.md). [Linux application](EmbeddingOcre.md) and [Zephyr application](CustomZephyrApplication.md) show how to use them.
+All the functions are in the header files `ocre/library.h`, `ocre/context.h` and `ocre/container.h`, and in the API reference of the [rendered documentation](RenderDocs.md). Include all of them with `<ocre/ocre.h>`. [Linux application](EmbeddingOcre.md), [Zephyr application](CustomZephyrApplication.md) and [NuttX](GetStartedNuttx.md#add-it-to-your-own-system) show how to use them.
 
 ## Virtual files
 
@@ -56,8 +56,8 @@ An Ocre container can be in one of the following states:
 - **Created**: The container has been created but not yet started.
 - **Running**: The container is currently running and executing.
 - **Paused**: The container has been paused and is not running.
-- **Exited**: The container has exited but the exit status has not been collected yet (transient; resolved by `ocre_container_wait()`).
-- **Stopped**: The container has been stopped and the exit status has been collected.
+- **Exited**: The container has ended, but Ocre has not cleaned up its thread yet. This is transient: the functions that read the status, such as `ocre_container_get_status()` and `ocre_container_wait()`, change it to **Stopped**.
+- **Stopped**: The container has ended, and it can be started again or removed.
 - **Error**: The container could not be started because of an internal error, for example if its thread could not be created. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. A container that was [kept](StateInformation.md#ocre-library) and cannot be used anymore is also in this state.
 
 `ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it.
@@ -91,23 +91,36 @@ if (ocre_container_wait(container, &status) == 0) {
 
 As in POSIX, only the lowest 8 bits of the exit code are kept. A container that could not be executed exits with code 127 (`OCRE_EXIT_CODE_NOT_EXECUTED`).
 
+This diagram has all the states, and what changes them:
+
 ```mermaid
 stateDiagram-v2
-    [*] --> Created : ocre_context_create_container()
-    Created --> Running : ocre_container_start()
-    Running --> Paused : ocre_container_pause()
-    Paused --> Running : ocre_container_unpause(), ocre_container_stop() or ocre_container_kill()
-    Running --> Exited : natural exit or runtime error
-    Running --> Exited : ocre_container_kill()
-    Running --> Exited : ocre_container_stop()
-    Exited --> Stopped : ocre_container_wait()
-    Running --> Stopped : exit, with a restart policy
-    Stopped --> Running : restart policy
-    Running --> [*] : exit, with auto_remove
-    Created --> Error : failed to start
-    Stopped --> Error : failed to start
-    Created --> [*] : ocre_context_remove_container()
-    Stopped --> Running : ocre_container_start()
-    Stopped --> [*] : ocre_context_remove_container()
-    Error --> [*] : ocre_context_remove_container()
+    direction LR
+    [*] --> Created : create
+    Created --> Running : start
+    Running --> Paused : pause
+    Paused --> Running : unpause, stop, kill
+    Running --> Exited : ends
+    Exited --> Stopped : status is read
+    Running --> Stopped : ends, will restart
+    Stopped --> Running : start
+    Created --> Error : start fails
+    Stopped --> Error : start fails
 ```
+
+| In the diagram | What it is |
+|----------------|------------|
+| create | `ocre_context_create_container()` |
+| start | `ocre_container_start()`. From **Stopped**, also the restart policy |
+| pause | `ocre_container_pause()` |
+| unpause, stop, kill | `ocre_container_unpause()`, `ocre_container_stop()` or `ocre_container_kill()`. After the last two, the container continues so that it can end |
+| ends | The container ends by itself, or after `ocre_container_stop()` or `ocre_container_kill()` |
+| ends, will restart | The same, but its restart policy will start it again |
+| status is read | `ocre_container_get_status()`, `ocre_container_wait()` or another function that reads the status |
+| start fails | An internal error, for example if the thread could not be created |
+
+Three things are not in the diagram, to keep it simple:
+
+- `ocre_context_remove_container()` removes a container that is **Created**, **Stopped** or in **Error**.
+- A container with `auto_remove` is removed when it ends, directly from **Running**.
+- A container that was kept, but cannot be used anymore, begins in **Error**.

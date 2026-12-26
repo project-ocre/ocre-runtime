@@ -5,23 +5,21 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Add Ocre Runtime to a custom Linux Application
 
-This document will guide you through the process of embedding Ocre Runtime into a custom Linux application. For integrating Ocre Runtime into a Zephyr application, please refer to the [Custom Zephyr Application](CustomZephyrApplication.md) documentation.
+This page is for developers who want to run containers from their own Linux application, with the Ocre Library. It shows how to add the library to a CMake project, and how to create and start a first container.
 
-We will provide instructions for a CMake project. Other build systems can be used but are not documented here.
+The functions of the library are the same on all the systems. For a Zephyr application, check [Custom Zephyr Application](CustomZephyrApplication.md), and for NuttX, [Get started with NuttX](GetStartedNuttx.md#add-it-to-your-own-system).
 
-Note that this is not the only way to achieve the integration of Ocre Runtime into a Linux application. As Ocre Runtime is provided as a library, we recommend you just link it statically to your application, as this guide will show.
-
-Alternatives range from building the Ocre Runtime as an ExternalProject and then linking it statically or dynamically to your application.
+Here, the library is linked statically to the application. This is what we recommend. Other build systems, and other ways to link it, are possible but not documented.
 
 ## Prerequisites
 
-Use the [Devcontainer](Devcontainers.md), follow the [Get started with Linux](GetStartedLinux.md) guide or set up a [Native Build](NativeBuild.md) development environment so you can compile Ocre Runtime.
+Use the [Devcontainer](Devcontainers.md), follow the [Get started with Linux](GetStartedLinux.md) guide or set up a [Native Build](NativeBuild.md) development environment, so that you can compile Ocre.
 
 ## CMake Project Integration
 
 Say we have any CMake project with a structure like:
 
-```
+```text
 .
 ├── CMakeLists.txt
 └── main.c
@@ -50,9 +48,9 @@ int main() {
 
 `Hello, World!` is being printed to the console from native code.
 
-To add Ocre runtime to this project, if you are in a Git repository, we can add it as a git submodule:
+To add Ocre to this project, if you are in a Git repository, we can add it as a git submodule:
 
-```
+```sh
 git submodule add https://github.com/project-ocre/ocre-runtime.git
 git submodule update --init --recursive
 ```
@@ -65,7 +63,7 @@ git clone --recursive https://github.com/project-ocre/ocre-runtime.git
 
 So we have a directory structure like:
 
-```
+```text
 .
 ├── CMakeLists.txt
 ├── main.c
@@ -90,19 +88,23 @@ cmake ..
 make
 ```
 
-If this works, we can successfully build Ocre Runtime library. We can now proceed to the next section about using Ocre from your application.
+If this works, the Ocre Library can be built together with your application. The next section uses it.
 
 ## Using Ocre from your application
 
-Now that we have a build working, and we can successfully build Ocre Runtime library and our application, replace the `main.c` contents with:
+Now replace the `main.c` contents with:
 
 ```c
-#include <stdio.h>
 #include <stdbool.h>
+#include <stdio.h>
+
 #include <ocre/ocre.h>
 
-int main() {
-  int rc = ocre_initialize(NULL);
+int main(void)
+{
+	int status;
+
+	int rc = ocre_initialize(NULL);
 	if (rc) {
 		fprintf(stderr, "Failed to initialize the runtime engines\n");
 		return 1;
@@ -115,7 +117,6 @@ int main() {
 	}
 
 	struct ocre_container *hello = ocre_context_create_container(ocre, "hello.wasm", NULL, false, NULL);
-
 	if (!hello) {
 		fprintf(stderr, "Failed to create container\n");
 		return 1;
@@ -127,11 +128,19 @@ int main() {
 		return 1;
 	}
 
-    return 0;
+	if (!ocre_container_wait(hello, &status) && OCRE_WIFEXITED(status)) {
+		printf("The container ended with the exit code %d\n", OCRE_WEXITSTATUS(status));
+	}
+
+	ocre_context_remove_container(ocre, hello);
+	ocre_destroy_context(ocre);
+	ocre_deinitialize();
+
+	return 0;
 }
 ```
 
-This code will create a new Ocre context with `/tmp/ocre` as the working directory, and then will start a container with the image `hello.wasm`, which we will copy from the mini sample.
+This code creates an Ocre context with `/tmp/ocre` as the [working directory](StateInformation.md). Then it creates and starts a container with the image `hello.wasm`, which we will copy from the mini sample. At the end, it reads how the container ended, removes it, and releases everything.
 
 The arguments of `ocre_context_create_container()` after the image are:
 
@@ -149,20 +158,16 @@ The arguments of `ocre_context_create_container()` after the image are:
 
 The header `ocre/context.h` describes all the members.
 
-To use your own container image, please refer to the [Create and Run custom containers](CreateAndRunCustomContainer.md) documentation.
+The [design](Design.md#library-contexts-and-containers) explains contexts, containers and their states. To use your own container image, check [Create and run custom containers](CreateAndRunCustomContainer.md).
 
-We can now proceed with the build process by running `make`, possibly in the build directory.
+Build again, by running `make` in the build directory.
 
-We will now create the working directory `/tmp/ocre` and copy the `hello.wasm` file into it:
-
-You can use the following commands from the build directory:
+The images are in the `images` directory of the working directory. Create it, and copy the image of the mini sample to it, with the name `hello.wasm`. From the build directory:
 
 ```sh
 mkdir -p /tmp/ocre/images
 cp ../ocre-runtime/src/samples/mini/hello-world.wasm /tmp/ocre/images/hello.wasm
 ```
-
-Note that we "renamed" the `hello-world.wasm` file to `hello.wasm` for simplicity.
 
 Now you can run your application:
 
@@ -170,7 +175,7 @@ Now you can run your application:
 ./app
 ```
 
-And it should run the `hello.wasm` container.
+It runs the `hello.wasm` container, and then prints its exit code.
 
 ## Containers after a restart of your application
 
@@ -195,7 +200,7 @@ ocre_destroy_context(ocre);
 ocre_deinitialize();
 ```
 
-[Custom Zephyr Application](CustomZephyrApplication.md#containers-after-a-restart) has more details, which are the same on Linux. The settings of the containers, with their environment variables, are saved in files that only the user of your application can read.
+[Custom Zephyr Application](CustomZephyrApplication.md#containers-after-a-restart) has more details, which are the same on Linux and NuttX. The settings of the containers, with their environment variables, are saved in files that only the user of your application can read.
 
 The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs also keep their containers, but in another way, so they do not need this option.
 

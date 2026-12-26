@@ -88,9 +88,14 @@ We do our best to process them quickly. When creating your PR, please tag releva
 maintainers from our [CODEOWNERS](https://github.com/project-ocre/ocre-runtime/blob/main/.github/CODEOWNERS) file.
 If your pull request is not accepted on the first try, don't get discouraged!
 
-To choose which tests to run before a pull request, check [Tests](../docs/tests/README.md).
+Before you open a pull request:
 
-If you change something that a user can notice, add a line to the [changelog](../CHANGELOG.md).
+1. Run the tests for your change, and add a test for what you changed. [Tests](../docs/tests/README.md) tells which ones to run, and how.
+2. Run the [formatting and license checks](../docs/tests/README.md#formatting-and-licenses).
+3. If you change something that a user can notice, add a line to the section `Unreleased` of the [changelog](../CHANGELOG.md), and update the [documentation](../docs/README.md).
+4. Sign off every commit with `git commit -s`, as described in [Sign your work](#sign-your-work).
+
+CI runs the same checks for each pull request. [GitHub Workflows](../docs/GithubWorkflows.md) explains them, and what to do if one fails.
 
 ### Commit Messages
 

@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # NuttX Platform
 
+This page describes how Ocre does [what it needs from the system](Platform.md) on NuttX. It is for who changes Ocre.
+
 [Apache NuttX](https://nuttx.apache.org) is close to POSIX, so most of the files are the ones of the [POSIX platform](PlatformPosix.md). What is different is in `src/platform/nuttx`. [Get started with NuttX](GetStartedNuttx.md) explains how to build it.
 
 Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the applications and the system are one program.
@@ -50,6 +52,10 @@ The output of a container is in RAM, as on Zephyr. `stream.c` makes the file des
 ## images
 
 `ocre_context_pull_image()` uses the web client of the NuttX applications, and is only there with `CONFIG_NETUTILS_WEBCLIENT`. With `CONFIG_OCRE_DOWNLOAD_HTTPS`, it also supports [https](GetStartedNuttx.md#downloads-with-https), with Mbed TLS. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
+
+## virtual files
+
+The driver [`gpio`](vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`). The drivers for the network cannot use only one network interface (`socket.c`), because a TCP server of NuttX gets the connections of all of them.
 
 ## working directory
 

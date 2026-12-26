@@ -5,22 +5,22 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Set up host to build Ocre
 
-This document provides instructions on how to build the Ocre Runtime from source without requiring Docker. These instructions also work inside a docker container, however this is provided as a reference for whose who need the development enviroment available in the host.
+This document provides instructions on how to build the Ocre Runtime from source without requiring Docker. These instructions also work inside a docker container, however this is provided as a reference for those who need the development environment available in the host.
 
-For quick instructions on how to build the Ocre Runtime (potentially using docker), see [Devcontainers](Devcontainers.md), [Getting Started with Linux](GetStartedLinux.md) and [Getting Started with Zephyr](GetStartedZephyr.md) documents.
+For quick instructions on how to build the Ocre Runtime (potentially using docker), see [Devcontainers](Devcontainers.md), [Getting Started with Linux](GetStartedLinux.md), [Getting Started with Zephyr](GetStartedZephyr.md) and [Getting Started with NuttX](GetStartedNuttx.md) documents.
 
 We detail the procedure to set up the host system prerequisites, and build a native Linux version of the Ocre Runtime, and also how to set up a Zephyr development environment locally, which includes Ocre.
 
 ## General Prerequisites
 
-These prerequisites are necessary both for Linux and Zephyr build.
+These prerequisites are necessary both for Linux and Zephyr build. For NuttX, check its own [tools](GetStartedNuttx.md#tools).
 
 Our reference system is a Ubuntu 24.04 LTS, however these instructions can be easily adapted for other Linux distributions, as well as other POSIX based operating systems.
 
 ### Build Tools
 
 Ocre requires CMake and a C compiler such as GCC. For full testing support, we also use clang.
-If we are checking out the Ocre repository, we also need Git to clone Ocre Runtime, and Wget to unpack the WASI-SDK. Install all with:
+If we are checking out the Ocre repository, we also need Git to clone Ocre Runtime, and Wget to download the WASI-SDK. Install all with:
 
 ```sh
 sudo apt update -y
@@ -32,7 +32,7 @@ sudo apt install -y build-essential git cmake clang wget libcurl4-openssl-dev
 For building WASM/WASI containers (including the test containers), we need the WASI-SDK.
 Download a WASI-P1 compatible WASI-SDK from [the WASI SDK releases page](https://github.com/WebAssembly/wasi-sdk/releases) for your platform. The current recommended version is `wasi-sdk-29`.
 
-This is usually installed under `/opt/wasi-sdk` for default easy usage without the need to set environment variables.
+This is usually installed under `/opt/wasi-sdk` for default easy usage without the need to set environment variables. If it is not there, and `WASI_SDK_PATH` is not set, the build of the images of `ocre-sdk` downloads this version to a directory of its own.
 
 Download, unpack and install WASI SDK. Note that these are Linux binary packages. Make sure you replace `x86_64` with `arm64` in case your host is ARM64 based:
 
@@ -94,11 +94,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Install `west`:
+Install `west`, and a Python package that Ocre needs to create the file system with the images:
 
 ```sh
-pip install west
+pip install west littlefs-python
 ```
+
+The toolchains of Zephyr are installed later, when Zephyr is there: check [Tools for Ubuntu](GetStartedZephyr.md#tools-for-ubuntu).
 
 Now you can proceed to build your Zephyr application as detailed in Zephyr's [Getting Started Guide](https://docs.zephyrproject.org/latest/getting_started/index.html).
 

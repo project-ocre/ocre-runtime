@@ -354,7 +354,8 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name);
  * CONFIG_OCRE_DOWNLOAD.
  *
  * @param context A pointer to the context that will have the image
- * @param url Where to download it from. Zephyr and NuttX only support http, Linux also https.
+ * @param url Where to download it from, with http or https. On Zephyr and NuttX, https needs
+ * CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param name The name of the image
  * @param messages_fd The file descriptor for the reason of a failure, and for the progress if it is a terminal
  *

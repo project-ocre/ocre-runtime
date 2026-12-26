@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # mini sample
 
+This is the smallest program that uses the Ocre Library: it runs a single container. It is for Linux and Zephyr. Read it, in `src/samples/mini/main.c`, to learn how to use the library.
+
 This sample will create the image `sample.wasm` in the state information directory (`/lfs/ocre/images/sample.wasm` in Zephyr) if it does not exist. Then it will execute this container, which prints a nice ASCII art.
 
 If the file already exists, it is not replaced. So, to run a different container, delete the old file first.
@@ -12,7 +14,7 @@ If the file already exists, it is not replaced. So, to run a different container
 It does not require the preloading of any other containers in the state information
 directory because the container, which is `hello-world.wasm` by default, is hardcoded.
 
-It is possible to customize what container is hardcoded and created. Check the [Zephyr build system](../BuildSystemZephyr.md) document for more information.
+It is possible to customize what container is hardcoded and created. Check [Customization](#customization).
 
 ## Building and running
 
@@ -62,13 +64,13 @@ tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 
-Build the firmware image with:
+Build the firmware image, from the root of the repository, with:
 
 ```sh
 west build -p always -b b_u585i_iot02a src/samples/mini/zephyr/
 ```
 
-You can also replace `b_u585i_iot02a` with another board.
+You can also replace `b_u585i_iot02a` with another board. For `native_sim/native/64`, there is nothing to flash: run it with `west build -t run`.
 
 #### Flashing
 
@@ -98,7 +100,7 @@ Note that the path to the container file must be absolute.
 
 And this container will be executed by the sample application.
 
-Also, please note that if the container required additional runtime engine capabilities, they should be added
+Also, please note that if the container requires [capabilities](../WritingContainers.md#capabilities), they should be added
 to the source code of this sample.
 
 For more information about build customization, please refer to the [Linux Build System](../BuildSystemLinux.md) or [Zephyr Build System](../BuildSystemZephyr.md) documentation.

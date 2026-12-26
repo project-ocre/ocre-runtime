@@ -61,7 +61,7 @@ tools for Zephyr described in the [Get Started with Zephyr](../GetStartedZephyr.
 
 You should have done at least the `west init` and `west update` commands to proceed.
 
-Build the firmware image with:
+Build the firmware image, from the root of the repository, with:
 
 ```sh
 west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
@@ -69,12 +69,12 @@ west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_S
 
 `OCRE_SDK_PRELOADED_IMAGES` is the list of images from ocre-sdk to preload. Without it, there are none. Check [Customization](#customization) for more options.
 
-You can also replace `b_u585i_iot02a` with another board.
+You can also replace `b_u585i_iot02a` with another [board](../GetStartedZephyr.md#general-instructions). The page of each board has what is special for it.
 
 ## Flashing
 
 This sample will load the container images from the state information directory,
-which in Zephyr is `/lfs/ocre` by default. This directory could have a `images`
+which in Zephyr is `/lfs/ocre` by default. This directory could have an `images`
 subdirectory preloaded with images. Additional images can be pulled with `ocre pull` command.
 
 If we just use `west flash` here, it will flash the main app partition, but if the
@@ -113,8 +113,8 @@ which should not erase the storage partition.
 If you monitor the UART or console from your Zephyr board, you should get the execution output.
 
 If it is not possible to flash the storage_partition with west, as a workaround,
-it is possible to use `ocre pull` to populate the images
-directory, and then flash just this demo with the command above.
+it is possible to flash only the firmware with `west flash`, and then use `ocre pull` to populate the images
+directory.
 
 ## Using the ocre command
 
@@ -145,7 +145,7 @@ SHA-256									                                          SIZE	NAME
 If there are no images, before you proceed, you can use `ocre pull` to populate the images.
 Check the Ocre SDK and [Ocre CLI](../cli/commands.md) documentation for details.
 
-Start a container with the the `hello-world.wasm` image:
+Start a container with the `hello-world.wasm` image:
 
 ```
 ocre run hello-world.wasm
@@ -196,7 +196,7 @@ Remove the `my_cat` container:
 ocre rm my_cat
 ```
 
-Please, refer to [Ocre CLI](../cli/commands.md) documentation and help messages for details
+Please, refer to [Ocre CLI](../cli/commands.md) documentation and help messages for details. [ocre in a firmware](../cli/firmware.md) has what is different from Linux.
 
 ## After a restart of the device
 
@@ -243,7 +243,7 @@ Zephyr only accepts one telnet connection at the same time. If it is lost while 
 
 It is possible to customize the preloaded containers in the [state information](../StateInformation.md) directory through the following variables.
 
-- `OCRE_PRELOADED_IMAGES`: List of absolute paths images to be added to the state information directory.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
 
 Note that for `OCRE_PRELOADED_IMAGES` the path to the container files must be absolute. And `OCRE_SDK_PRELOADED_IMAGES` list targets for the ocre-sdk build that should be added to the state information directory. Both variables can be included. For example, we could do:
@@ -275,6 +275,7 @@ The last argument is the board. The [supported ones](../GetStartedNuttx.md#board
 | `-i IMAGE` | Puts an image in the firmware: the name of one from ocre-sdk, such as `hello-world`, or the path of a file. When the firmware starts, it copies the image to the flash, if there is none with the same name |
 | `-t FILE` | Trusts the certificates in a file, for [downloads with https](../GetStartedNuttx.md#downloads-with-https) |
 | `-c FILE` | Adds options of NuttX, one in each line, as in `CONFIG_OCRE_WAMR_AOT=y`. If one is there more than once, the last one is used |
+| `-a DIR` | Adds your own applications to the firmware. The directory is like the one of the NuttX applications: for example, it has `examples/my_app`. Enable their options with `-c` |
 
 All of them can be used several times. The build fails if NuttX does not accept one of the options.
 

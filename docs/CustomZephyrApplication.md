@@ -5,17 +5,21 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Adding Ocre Zephyr module to a custom Zephyr application
 
+This page is for developers who have a Zephyr application, and want to run containers from it with the Ocre Library. It shows how to add the Ocre module to the build, and how to use the functions for containers that start again, remove themselves, or stay after a restart of the device.
+
+These functions are the same on Linux and NuttX. For the build there, check [Linux application](EmbeddingOcre.md) and [Get started with NuttX](GetStartedNuttx.md#add-it-to-your-own-system).
+
 Ocre comes with a few samples to get you going fast:
 
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)
 - [`src/samples/firmware/zephyr`](samples/firmware.md)
 
-However in most real-world scenarios, you will want to create your own application that controls Ocre.
+However, in most products, you will want your own application that controls Ocre.
 
-This will guide you through the process of adding Ocre to an already existing Zephyr application.
+## Add the module
 
-Assuming you have a working zephyr build workspace, for example:
+Assuming you have a working Zephyr build workspace, for example:
 
 ```sh
 cd ~/zephyrproject
@@ -24,7 +28,7 @@ ls -1a
 
 Output includes:
 
-```
+```text
 .west
 zephyr
 modules
@@ -37,7 +41,7 @@ cd ~/zephyrproject
 git clone --recursive https://github.com/project-ocre/ocre-runtime.git
 ```
 
-And we can add include the Ocre Zephyr module in the build:
+And include the Ocre Zephyr module in the build:
 
 ```sh
 export EXTRA_ZEPHYR_MODULES=~/zephyrproject/ocre-runtime
@@ -45,18 +49,18 @@ export EXTRA_ZEPHYR_MODULES=~/zephyrproject/ocre-runtime
 
 The `ocre` command line is also part of the module: enable it with `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`. But the code that adds the command to the Zephyr shell is in the firmware sample (`src/samples/firmware/zephyr`).
 
-You probably want your application to control Ocre, being able to `#include <ocre/ocre.h>` and make calls to its API, so you need to tell Zephyr build system to make Ocre Runtime available to your application:
+Your application controls Ocre with `#include <ocre/ocre.h>` and calls to its API. So the build system of Zephyr has to link the Ocre Library to your application. Edit `CMakeLists.txt` of your application and add:
 
-Edit `CMakeLists.txt` on your application and add:
-
-```
+```cmake
 target_link_libraries(app
     PUBLIC
     OcreCore
 )
 ```
 
-And you can continue building your application normally, which should be able to use Ocre.
+The configuration of your application needs at least `CONFIG_OCRE=y`, larger stacks, and a storage partition for the images. [Configuration for Zephyr](ZephyrConfiguration.md) has the options to start from, and what each feature needs.
+
+Then build your application as usual. The first calls are the same as in the example for a [Linux application](EmbeddingOcre.md#using-ocre-from-your-application), and the `mini` sample has them for Zephyr (`src/samples/mini/main.c`).
 
 ## Containers that start again or remove themselves
 
@@ -94,7 +98,7 @@ The same is necessary if several threads use the containers, and one of them can
 
 ## Containers after a restart
 
-By default, the containers are only in RAM. After a restart of the device, your application has to create them again, also the ones with a restart policy.
+By default, the containers are only in RAM. After a restart of the device, your application has to create them again, also the ones with a restart policy. This section is also true for an application on NuttX, and on Linux with the build option [`OCRE_KEEP_CONTAINERS`](EmbeddingOcre.md#containers-after-a-restart-of-your-application).
 
 With `CONFIG_OCRE_KEEP_CONTAINERS=y`, they are saved in the working directory, except for the ones with `auto_remove`:
 
@@ -187,7 +191,7 @@ If the flash is full, `ocre_context_create_container()` fails and nothing is lef
 
 ## More information
 
-See [Get Started with Zephyr](GetStartedZephyr.md) for more information, and [Configuration for Zephyr](ZephyrConfiguration.md) for the options that your application needs.
+See [Get Started with Zephyr](GetStartedZephyr.md) for more information, and [Configuration for Zephyr](ZephyrConfiguration.md) for the options that your application needs. The [design](Design.md) explains the contexts, the containers and their states.
 
 Also, check the comments in the headers in `src/ocre/include/ocre` for more information on how to use Ocre in your application. They are also the API reference in the [rendered documentation](RenderDocs.md).
 

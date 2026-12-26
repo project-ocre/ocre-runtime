@@ -5,13 +5,15 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # OCI image
 
-The OCI image has Ocre ready to use, for Docker, Podman and other programs that run OCI containers. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
+This page is for who wants to use Ocre with Docker, Podman or another program that runs OCI containers. The OCI image has Ocre ready to use. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
 
 On a small device, [install a package](Packages.md) instead. Then nothing else is necessary.
 
 This page uses the command `docker`. **Podman has the same commands, so replace `docker` with `podman`**, or install the package `podman-docker`, which does it for you.
 
-```
+This is the name of the image:
+
+```text
 ghcr.io/project-ocre/ocre-runtime/ocre
 ```
 
@@ -156,7 +158,7 @@ docker run -d --name ocre --user "$(id -u):$(id -g)" -v "$PWD/state:/var/lib/ocr
 
 Create the directory first, because Docker would create it for root. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`. If the system uses SELinux, as Fedora does, add `:z` to the directory: `-v "$PWD/state:/var/lib/ocre:z"`. The error for a wrong one is `Failed to use working directory '/var/lib/ocre': Permission denied`.
 
-A container of Ocre can only get the directories that are inside of the OCI container. So to give it one of your computer, there are two steps:
+A container of Ocre can only get the directories and files that are inside of the OCI container. So to give it one of your computer, there are two steps:
 
 ```sh
 docker run -d --name ocre -v /srv/data:/data ghcr.io/project-ocre/ocre-runtime/ocre
@@ -167,7 +169,7 @@ To write there, the user of Ocre needs the permission for it.
 
 ## Network
 
-The containers of Ocre use the network of the OCI container, if they have the `networking` capability. To reach one from outside, publish its port when you start Ocre:
+The containers of Ocre use the network of the OCI container, if they have the `networking` [capability](WritingContainers.md#network), or a [virtual file](vfs/README.md#the-drivers) for the network. To reach one from outside, publish its port when you start Ocre:
 
 ```sh
 docker run -d --name ocre -p 8080:8080 ghcr.io/project-ocre/ocre-runtime/ocre

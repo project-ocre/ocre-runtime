@@ -4,9 +4,6 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 SPDX-License-Identifier: Apache-2.0 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 276" width="760" height="276" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
   <title>Without Ocre, everything is one program. With Ocre, each application is a container that can be replaced alone.</title>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d8984"/></marker>
-  </defs>
   <text x="165" y="24" font-size="18" font-weight="600" fill="#7d8984" text-anchor="middle">Only firmware</text>
   <text x="595" y="24" font-size="18" font-weight="600" fill="#7d8984" text-anchor="middle">With Ocre</text>
   <rect x="20" y="42" width="290" height="132" rx="8" fill="#6b7773"/>

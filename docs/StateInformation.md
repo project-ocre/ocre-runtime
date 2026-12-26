@@ -5,13 +5,13 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # State information directory
 
+This page describes the files that Ocre keeps, and where. It is for who uses the Ocre Library, or wants to know what the `ocre` command writes.
+
+The state information directory holds the data that an Ocre context keeps: the images, the volumes and the files of the containers. The other pages call it the **working directory**. It is the same directory.
+
 ## Location
 
-The state information directory holds non-volatile data used by an Ocre context.
-
-It can be customized by passing a different workspace directory to the `ocre_create_context` function is called.
-
-When this function is called with `NULL` workspace, the default is:
+It is the directory that is given to `ocre_create_context()`. When this function is called with `NULL`, the default is:
 
 - Zephyr: `/lfs/ocre`
 - NuttX: `/data/ocre`. It can be changed in the [configuration](GetStartedNuttx.md#options)
@@ -38,9 +38,9 @@ In the [firmware](samples/firmware.md) sample, in [`ocred` on NuttX](programs/nu
 
 ### `containers`
 
-Holds one subdirectory named after the container id, for each of the created containers with the `filesystem` runtime engine capability. The `rootfs` directory inside it is mounted as the root filesystem of the container.
+Holds one subdirectory named after the container ID, for each of the created containers with the `filesystem` capability. The `rootfs` directory inside it is the root directory of the container.
 
-This is used to provide a non-volatile storage to the container. It gets removed when the container is removed (but not on container restart).
+This gives the container a storage that is kept when it exits and starts again. It is removed when the container is removed.
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
 
@@ -87,7 +87,7 @@ tr '\0' '\n' < config
 | `restart`     | Restart policy, as in the `--restart` option                | No              |
 | `arg`         | Argument                                                    | Yes             |
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
-| `capability`  | Runtime engine capability                                   | Yes             |
+| `capability`  | [Capability](WritingContainers.md#capabilities)             | Yes             |
 | `mount`       | Mount, as `SOURCE:DESTINATION[:ro]`                         | Yes             |
 | `device`      | [Virtual file](vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...` | Yes   |
 

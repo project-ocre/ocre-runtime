@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Get Started with Zephyr
 
+This page is for those who want to build Ocre for Zephyr. It explains how to install the tools, how to get Zephyr, and how to build and run a sample. To try a firmware without a build, use the [firmware of a release](samples/firmware.md#the-firmware-of-a-release).
+
 The samples we currently provide for Zephyr are the following. Check their specific instruction for
 detailed explanation for each sample:
 
@@ -18,7 +20,7 @@ Refer to the [Zephyr build system](BuildSystemZephyr.md) documentation for more 
 
 ### Devcontainer
 
-The devcontainer can be build and started in VS Code (using the devcontainer extension) or using the devcontainer-cli and requires a working docker environment. Please refer to the [devcontainer section](Devcontainers.md) for information on how to set up the devcontainer.
+The devcontainer can be built and started in VS Code (using the devcontainer extension) or using the devcontainer-cli and requires a working docker environment. Please refer to the [devcontainer section](Devcontainers.md) for information on how to set up the devcontainer.
 
 ### Tools for Ubuntu
 
@@ -48,7 +50,7 @@ source ~/zephyrproject/.venv/bin/activate
 pip install west littlefs-python
 ```
 
-After `west update` in one of the two options below, install the Python packages and the toolchains of Zephyr:
+The next step is to get Zephyr, with one of the two options [below](#native-host-development-setup). After `west update` there, come back here, and install the Python packages and the toolchains of Zephyr:
 
 ```sh
 west zephyr-export
@@ -70,13 +72,14 @@ The Ocre West project is minimalistic and focuses on a few boards, and includes 
 modules. If you are looking for developing Zephyr or other custom applications, modules, or boards, you should
 set up a standard Zephyr West project, described below.
 
-Zephyr and its modules will be checked alongside ocre-runtime repository. In the devcontainer, this is
+Zephyr and its modules will be checked out alongside the ocre-runtime repository. In the devcontainer, this is
 `/workspaces/zephyr`, `/workspaces/modules` and so on. In the host, we recommend ocre-runtime to be checked-out in a subdirectory of a workspace, for example:
 
 ```sh
 mkdir -p ~/zephyrproject
 cd ~/zephyrproject
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
+cd ocre-runtime
 ```
 
 If you open the repository in devcontainer, you have already cloned the repository and can continue with the instructions.
@@ -94,7 +97,7 @@ west init -l .
 west update
 ```
 
-Proceed to the general instructions for Zephyr development below.
+If you do not use the devcontainer, now install the Python packages and the toolchains, as described in [Tools for Ubuntu](#tools-for-ubuntu). Then proceed to the general instructions for Zephyr development below.
 
 #### Ocre Zephyr module
 
@@ -119,34 +122,34 @@ git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 
 For the Pico Plus 2 W, Zephyr also needs [some changes](BuildSystemZephyr.md#changes-in-zephyr).
 
-Proceed to the general instructions for Zephyr development below.
+Now install the Python packages and the toolchains, as described in [Tools for Ubuntu](#tools-for-ubuntu). Then proceed to the general instructions for Zephyr development below.
 
 ## General instructions
 
-Build a sample:
+Build a sample. This command is for the directory of the workspace, which is the parent of the `ocre-runtime` directory. So from the root of the repository, do `cd ..` first:
 
 ```sh
 west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr
 ```
 
-Make sure you are in a directory inside the Zephyr workspace and the path to the Ocre sample is correct.
+Make sure you are in a directory inside the Zephyr workspace and the path to the Ocre sample is correct. The other pages run `west build` from the root of the repository, so there the path is only `src/samples/firmware/zephyr`.
 This will create a `build` directory in the current directory. It is possible to use multiple different build
 directories for each sample, just by switching to a different directory.
 
 You can replace `native_sim/native/64` with any other supported board.
 Please refer to the board specific instructions for more details:
 
-- `native_sim`
-- `pico_plus2/rp2350b/m33_0/w`
-- `b_u585i_iot02a`
-- `esp32s3_devkitc/esp32s3/procpu`
+- [`native_sim/native/64` and `native_sim`](boards/zephyr/native_sim.md)
+- [`pico_plus2/rp2350b/m33_0/w`](boards/zephyr/pico_plus2.md)
+- [`b_u585i_iot02a`](boards/zephyr/b_u585i_iot02a.md)
+- [`esp32s3_devkitc/esp32s3/procpu`](boards/zephyr/esp32s3_devkitc.md)
 
-You can replace `src/samples/firmware` with any other supported sample.
+You can replace `src/samples/firmware/zephyr` with any other supported sample.
 Please refer to the sample specific instructions for more details:
 
-- `src/samples/mini/zephyr`
-- `src/samples/demo/zephyr`
-- `src/samples/firmware/zephyr`
+- [`src/samples/mini/zephyr`](samples/mini.md)
+- [`src/samples/demo/zephyr`](samples/demo.md)
+- [`src/samples/firmware/zephyr`](samples/firmware.md)
 
 For the `native_sim` targets, run the sample as:
 
@@ -159,6 +162,8 @@ For a physical target, you need to flash the image to the board:
 ```sh
 west flash
 ```
+
+This does not write the preloaded images. The page of each sample and of each board explains how to flash them too, for example [Flashing](samples/firmware.md#flashing) for the `firmware` sample.
 
 If you flashed the board, monitor the serial port and check the output. Please refer to the zephyr documentation for more details:
 

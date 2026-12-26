@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Custom runtime engine
 
-A runtime engine is the part of Ocre that executes the containers. The built-in one is `wamr/wasip1`, which executes WebAssembly. This document explains how to add another one to an application that uses the Ocre Library.
+A runtime engine is the part of Ocre that executes the containers. The built-in one is `wamr/wasip1`, which executes WebAssembly. This page is for developers of an application that uses the Ocre Library. It explains how to add another runtime engine to it.
 
 ## When you need this
 
@@ -13,13 +13,13 @@ You need it to run something that `wamr/wasip1` cannot run, for example scripts,
 
 You do not need it to give files, the network or shared memory to a WebAssembly container. Check [Writing containers](WritingContainers.md) for what it can already use.
 
-It only works in your own application, on [Linux](EmbeddingOcre.md) or [Zephyr](CustomZephyrApplication.md). The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs always use `wamr/wasip1`, and there is no option to load another one.
+It only works in your own application, on [Linux](EmbeddingOcre.md), [Zephyr](CustomZephyrApplication.md) or [NuttX](GetStartedNuttx.md#add-it-to-your-own-system). The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs, and [`ocred` on NuttX](programs/nuttx.md), always use `wamr/wasip1`, and there is no option to load another one.
 
 ## The sample
 
 The sample in `src/samples/custom-runtime` is a complete runtime engine, in a little more than 200 lines. Its images are text files with one command per line:
 
-```
+```text
 echo Hello from a script!
 sleep 1
 exit 3
@@ -36,7 +36,7 @@ It is part of the default build for [Linux](GetStartedLinux.md). Run it from the
 
 Between the messages of Ocre, it prints:
 
-```
+```text
 Hello from a script!
 hello.script: exit code 3
 Sleeping...
@@ -125,7 +125,7 @@ Set the ones that you do not have to `NULL`. For `stop()`, `pause()` and `unpaus
 - **Do not call the API of Ocre from these functions.** Ocre holds a lock of the context in `create()` and `destroy()`, and one of the container in `kill()`, `stop()`, `pause()` and `unpause()`. The call could wait forever.
 - For the same reason, `kill()`, `stop()`, `pause()` and `unpause()` must return quickly. Until then, nobody can get the status of the container or wait for it.
 
-The thread of `thread_execute()` has a stack of about 256 KB on Linux, and of `CONFIG_DYNAMIC_THREAD_STACK_SIZE` on Zephyr. The `SIGPIPE` signal is blocked in it, and in the threads that it creates. So writing to a closed pipe fails with `EPIPE`, and does not end the application.
+The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFIG_DYNAMIC_THREAD_STACK_SIZE` on Zephyr, and of `CONFIG_OCRE_CONTAINER_STACK_SIZE` on NuttX. The `SIGPIPE` signal is blocked in it, and in the threads that it creates. So writing to a closed pipe fails with `EPIPE`, and does not end the application.
 
 ## The arguments of create()
 
@@ -159,7 +159,7 @@ Capabilities are strings, and Ocre gives all of them to the runtime engine. It o
 - `filesystem`: it creates a directory for the container, which is then the [device](#files-and-directories) with the path `/`.
 - `ocre:shared_heap`: it allocates the memory for `shared_heap`.
 
-On Zephyr, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime engine must do the rest: give the container access to the directory or to the memory, and to nothing else.
+On Zephyr and NuttX, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime engine must do the rest: give the container access to the directory or to the memory, and to nothing else.
 
 You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime engine does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
 
@@ -187,7 +187,7 @@ If your containers cannot have a device, let `create()` fail and write a message
 `context_workdir` is the working directory of the context, with the images and the files of all its containers. It is there for what connects the containers of a context, and only these:
 
 - All the containers of a context get the same path, and the ones of another context get another one. On Linux, each container can be in its own process, so this is the only thing that they have in common.
-- Give it to `ocre_vfs_create()` if you use the drivers of Ocre. The driver [`messages`](vfs/README.md#the-drivers) needs it.
+- Give it to `ocre_vfs_create()` if you use the drivers of Ocre. The drivers [`messages`, `stream` and `pipe`](vfs/README.md#the-drivers) need it.
 - It can be relative, as the default one on Linux.
 
 **Never give a container access to this directory.** Its own files are in the source of the device with the path `/`.

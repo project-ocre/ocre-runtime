@@ -5,9 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon protocol
 
-This is how a client talks to the [daemon](programs/daemon.md). You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](programs/daemon.md#client-library) instead.
+This is how a client talks to the [daemon](programs/daemon.md) on Linux. You only need it to change the daemon, or to write a client in another language. A client in C can use the [client library](programs/daemon.md#client-library) instead.
 
-The same messages are used to talk to the process of a container, by the daemon and by the [daemonless](programs/daemonless.md) program. This process only knows about its own container.
+The same messages are used to talk to the supervisor of a container, by the daemon and by the [daemonless](programs/daemonless.md) program. A supervisor only knows about its own container.
+
+`ocred` on NuttX does not use this protocol. It has [its own messages](programs/nuttx.md#how-it-works).
 
 The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
 
@@ -95,8 +97,8 @@ The commands do the same as the functions with similar names in `ocre/context.h`
 | argv         | list of strings or nil | Arguments, without the name of the program         |
 | envp         | list of strings or nil | Environment variables, as `NAME=value`             |
 | capabilities | list of strings or nil | Capabilities                                       |
-| mounts       | list of strings or nil | Mounts, as `source:destination`                    |
-| devices      | list of strings or nil | [Virtual files](vfs/Mounting.md), as `path=driver,option=value` |
+| mounts       | list of strings or nil | Mounts, as `source:destination[:ro]`               |
+| devices      | list of strings or nil | [Virtual files](vfs/Mounting.md), as `path=driver[,option[=value]]...` |
 
 If the ID is nil, the daemon chooses a random one.
 
