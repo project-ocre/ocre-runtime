@@ -60,7 +60,7 @@ To remove everything, also the containers of Ocre:
 docker rm -f -v ocre
 ```
 
-Next, check [all the commands](OcreCli.md), and how to [write containers](WritingContainers.md).
+Next, check [all the commands](cli/commands.md), and how to [write containers](WritingContainers.md).
 
 ## Commands
 
@@ -127,7 +127,7 @@ volumes:
   ocre:
 ```
 
-There are two restart policies. The one of the OCI container starts Ocre with the computer. With Podman, this also needs `systemctl enable podman-restart`, or a [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) file. Then Ocre starts its own containers, if they were created with [`--restart always` or `--restart unless-stopped`](OcreCli.md#start-at-boot).
+There are two restart policies. The one of the OCI container starts Ocre with the computer. With Podman, this also needs `systemctl enable podman-restart`, or a [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) file. Then Ocre starts its own containers, if they were created with [`--restart always` or `--restart unless-stopped`](cli/commands.md#start-at-boot).
 
 | What happens | Containers of Ocre |
 |--------------|--------------------|

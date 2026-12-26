@@ -36,7 +36,7 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
-/* Names. Check "ID Validation" in docs/OcreCli.md. */
+/* Names. Check "ID Validation" in docs/cli/commands.md. */
 
 static void test_valid_names(void)
 {

@@ -73,7 +73,7 @@ On Zephyr and NuttX, an AOT image must not calculate forever without calling the
 
 - `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
 - The container only gets the environment variables that were given to it. It does not see the ones of the host.
-- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr and NuttX, the output goes to the shell where the command was typed, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input comes from [`ocre attach`](OcreCli.md#container-attach). On NuttX, it is the one of the `ocre` command if the container is not detached.
+- The standard input, output and error work as in any other program. Where they go depends on how the container is started. On Linux, they are the ones of the `ocre` command, except for a detached container: check the [daemon](programs/daemon.md#input-and-output-of-the-containers) and the [daemonless](programs/daemonless.md#input-and-output-of-the-containers) programs. On Zephyr and NuttX, the output goes to the shell where the command was typed, or only to the [log](ZephyrConfiguration.md#logs-of-the-containers) if the container is detached and there are logs. The input comes from [`ocre attach`](cli/commands.md#container-attach). On NuttX, it is the one of the `ocre` command if the container is not detached.
 
 ## Capabilities
 
@@ -102,7 +102,7 @@ With `filesystem`:
 - The files are kept when the container exits, and are there when it starts again.
 - They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, all its containers are removed. The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs keep them until `ocre rm`.
 
-To keep files longer, or to share them, use a mount: a directory of the host with `-v /data/shared:/data`, or a [volume](OcreCli.md#volume-management) with `-v my-data:/data`.
+To keep files longer, or to share them, use a mount: a directory of the host with `-v /data/shared:/data`, or a [volume](cli/commands.md#volume-management) with `-v my-data:/data`.
 
 - The source is an absolute path of the host, or the name of a volume. It can also be a single file, or a device of Linux.
 - The destination must be an absolute path without `:`, and cannot be `/`.

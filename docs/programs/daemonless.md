@@ -5,11 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemonless
 
-In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../OcreCli.md) documentation. Each container runs in its own process, with another one that supervises it.
+In this program, the `ocre` command line manages the containers by itself: there is no daemon. The containers are managed with the commands described in the [Ocre CLI](../cli/commands.md) documentation. Each container runs in its own process, with another one that supervises it.
 
 It is only available on Linux. The [daemon](daemon.md) is another way to use Ocre, with a program that is always running. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them, to choose one. On Zephyr, the same commands are in the [firmware](../samples/firmware.md) sample.
 
-The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
+The build does not include any images. Download them with [`ocre pull`](../cli/commands.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
 To install it, use the [`ocre-daemonless` package](../Packages.md), where each user has a working directory in `~/.local/share/ocre`. This page describes a build from the source.
 
@@ -42,7 +42,7 @@ make
 
 Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless there is [another working directory](#working-directory).
 
-The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`.
+The commands are the ones described in the [Ocre CLI](../cli/commands.md) documentation. Just replace `ocre` with `./src/programs/daemonless/ocre`.
 
 ### Working directory
 
@@ -76,7 +76,7 @@ Use the commands of `ocre` to control a container. But other programs can also s
 
 | Process | Signal | What happens |
 | ------- | ------ | ------------ |
-| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../OcreCli.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
+| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../cli/commands.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
 | Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as stopped, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
 | Container | `SIGTERM` | The container gets the emulated `SIGTERM`, but there is no time limit, and its restart policy can start it again. |
 | Container | `SIGKILL` | The container ends immediately. Its supervisor saves this, and its restart policy can start it again. |
@@ -85,14 +85,14 @@ If both processes get `SIGTERM`, as when the system shuts down, the container on
 
 ### Restart policy
 
-If a container has a [restart policy](../OcreCli.md#container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
+If a container has a [restart policy](../cli/commands.md#container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
 
 ### Start at boot
 
 After the system has started, there is no program that could start the containers. Two commands are for the system, and not for the user:
 
-- `ocre boot` starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
-- `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../OcreCli.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
+- `ocre boot` starts the containers that [should start at boot](../cli/commands.md#start-at-boot), and does nothing with the ones that are already running. It tells which ones it starts. If one of them fails, it starts the others anyway, and the command fails.
+- `ocre shutdown` stops all the containers, and waits until this is done. They can finish their work first, as with [`ocre stop`](../cli/commands.md#container-stop), and are killed after 10 seconds. The next `ocre boot` still knows which ones should run. This is the difference to `ocre stop`.
 
 Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md#start-with-the-system) has one, which the administrator enables for each user. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`.
 
@@ -100,6 +100,6 @@ Run `ocre boot` once when the system starts, for example with a service of syste
 
 The standard input, output and error of a container that is not detached are the ones of the command that starts it. If this command is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../OcreCli.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, and Ctrl-C kills it. Use [`ocre logs`](../OcreCli.md#container-logs) to see it. The output of the other containers is also in their logs.
+A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/commands.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, and Ctrl-C kills it. Use [`ocre logs`](../cli/commands.md#container-logs) to see it. The output of the other containers is also in their logs.
 
 The supervisor of the container receives its output, and writes it to the log and to where it should go. If this is a terminal, or only the log, then the container also writes to a terminal, so each line appears immediately. Otherwise it is a pipe, and many programs only write when they have a large block, or when they exit.

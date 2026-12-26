@@ -62,7 +62,7 @@ And you can continue building your application normally, which should be able to
 
 These two options are for detached containers, so that your application does not have to wait for them:
 
-- With `restart` in `struct ocre_container_args`, the container starts again after it exits. The policies are the ones of [`ocre run --restart`](OcreCli.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
+- With `restart` in `struct ocre_container_args`, the container starts again after it exits. The policies are the ones of [`ocre run --restart`](cli/commands.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
 - With `auto_remove` in the same structure, the container is removed when it exits.
 
 Only use one of them. With both, `ocre_context_create_container()` fails and returns `NULL`.
@@ -99,7 +99,7 @@ By default, the containers are only in RAM. After a restart of the device, your 
 With `CONFIG_OCRE_KEEP_CONTAINERS=y`, they are saved in the working directory, except for the ones with `auto_remove`:
 
 - `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this firmware does not have its runtime engine, it is in the state **Error**, and it can only be removed.
-- `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](OcreCli.md#start-at-boot). Call it once, when your drivers and the network are ready.
+- `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](cli/commands.md#start-at-boot). Call it once, when your drivers and the network are ready.
 - `ocre_destroy_context()` kills the containers, but does not remove the ones that are saved.
 
 So look if a container is already there before you create it:

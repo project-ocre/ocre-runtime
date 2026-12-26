@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Commands of the shell, as defined in docs/OcreCli.md. The messages for humans are not checked. */
+/* Commands of the shell, as defined in docs/cli/commands.md. The messages for humans are not checked. */
 
 #include <fcntl.h>
 #include <stdio.h>

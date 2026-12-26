@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What docs/OcreCli.md and docs/vfs document, to find out what the test never used.
+"""What the pages of docs/cli and docs/vfs document, to find out what the test never used.
 
 Everything has a name, as in "ocre ps", "ocre -v", "ocre container run -k CAPABILITY", or "-D timer,every=TIME".
 """
@@ -19,6 +19,8 @@ class Page:
         self.commands = {"": {}}
         # The command that each shortcut means
         self.shortcuts = {}
+        # The commands that have the options of another one
+        same = {}
 
         command = None
         is_code = False
@@ -43,8 +45,13 @@ class Page:
                 self.add_option(command, *match.groups())
             elif match := re.match(r"- `(.+)` → `(.+)`", line):
                 self.shortcuts[match[1]] = match[2]
+            elif match := re.match(r"The options are the same as for \[`(.+?)`\]", line):
+                same[command] = match[1]
             else:
                 mentioned += re.findall(r"`ocre ([a-z ]+)`", line)
+
+        for command, other in same.items():
+            self.commands[command] = self.commands[other]
 
         # Some commands have no section of their own
         for words in mentioned:

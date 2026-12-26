@@ -31,7 +31,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
 | Start again after a failure | ✅ | ✅ | ✅ |
-| Start when the system starts | ✅ [docs](docs/OcreCli.md#start-at-boot) | ✅ [docs](docs/samples/firmware.md#after-a-restart-of-the-device) | ✅ [docs](docs/programs/nuttx.md#after-a-restart) |
+| Start when the system starts | ✅ [docs](docs/cli/commands.md#start-at-boot) | ✅ [docs](docs/samples/firmware.md#after-a-restart-of-the-device) | ✅ [docs](docs/programs/nuttx.md#after-a-restart) |
 | Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
 | Images compiled ahead of time ([AOT](docs/WritingContainers.md#aot-images)) | ✅ | ✅ | Not tested |
 | Each one is a | Process | Thread | Thread |
@@ -42,7 +42,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | The driver [`gpio`](docs/vfs/drivers/gpio.md): a pin of the board as a virtual file | No | ✅ | ✅ |
 | The driver [`mmio`](docs/vfs/drivers/mmio.md): the registers of a device as a virtual file | No | ✅ | No |
 | [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
-| **[Command line](docs/OcreCli.md)** | | | |
+| **[Command line](docs/cli/commands.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files | In RAM | In RAM |
 | Download images | `http`, `https` | `http`, `https` | `http`, `https` |
@@ -81,7 +81,7 @@ ocre ps
 ocre images
 ```
 
-Next: [write your own container](docs/CreateAndRunCustomContainer.md), or read about [all the commands](docs/OcreCli.md).
+Next: [write your own container](docs/CreateAndRunCustomContainer.md), or read about [all the commands](docs/cli/commands.md).
 
 To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. There is also an [OCI image](docs/OciImage.md) with Ocre inside, for Docker and Podman.
 
@@ -133,7 +133,7 @@ These boards are supported. Others can work too: check how to add one for [Zephy
 
 | Board | With Zephyr | With NuttX |
 | --- | --- | --- |
-| Simulator | [`native_sim/native/64`, `native_sim`](docs/boards/zephyr/native_sim.md) | [`sim`, `qemu-armv7a`](docs/boards/nuttx/simulator.md) |
+| Simulator | [`native_sim/native/64`, `native_sim`](docs/boards/zephyr/native_sim.md) | [`sim`, `qemu-armv7a`](docs/boards/nuttx/simulator_and_qemu.md) |
 | Pimoroni Pico Plus 2 W | [`pico_plus2/rp2350b/m33_0/w`](docs/boards/zephyr/pico_plus2.md) | [`pimoroni-pico-plus-2-w`](docs/boards/nuttx/pico_plus2_w.md) |
 | Espressif ESP32-S3-DevKitC-1 | [`esp32s3_devkitc/esp32s3/procpu`](docs/boards/zephyr/esp32s3_devkitc.md) | [`esp32s3-devkit`](docs/boards/nuttx/esp32s3_devkitc.md) |
 | ST B-U585I-IOT02A | [`b_u585i_iot02a`](docs/boards/zephyr/b_u585i_iot02a.md) | No |

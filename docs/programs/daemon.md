@@ -48,11 +48,11 @@ On another terminal, run the client:
 ./src/programs/daemon/ocre ps
 ```
 
-The commands are the ones described in the [Ocre CLI](../OcreCli.md) documentation. Just replace `ocre` with `./src/programs/daemon/ocre`.
+The commands are the ones described in the [Ocre CLI](../cli/commands.md) documentation. Just replace `ocre` with `./src/programs/daemon/ocre`.
 
-The build does not include any images. Download them with [`ocre pull`](../OcreCli.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
+The build does not include any images. Download them with [`ocre pull`](../cli/commands.md), or choose images to [add in the build](../BuildSystemLinux.md#images).
 
-To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This also stops all the running containers, as [`ocre stop`](../OcreCli.md#container-stop) does. So it can take 10 seconds, if a container does not end by itself.
+To stop the daemon, press Ctrl-C or send a `SIGTERM` to it. This also stops all the running containers, as [`ocre stop`](../cli/commands.md#container-stop) does. So it can take 10 seconds, if a container does not end by itself.
 
 ## How it works
 
@@ -76,7 +76,7 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 
 A container with a [restart policy](daemonless.md#restart-policy) also starts again if the daemon has crashed, because its supervisor does this.
 
-When the daemon starts, it first starts the containers that [should start at boot](../OcreCli.md#start-at-boot), and then serves its clients.
+When the daemon starts, it first starts the containers that [should start at boot](../cli/commands.md#start-at-boot), and then serves its clients.
 
 The images are also downloaded by the daemon, and not by the client. If the client is interrupted, the download is cancelled.
 
@@ -118,7 +118,7 @@ echo hello | ./src/programs/daemon/ocre run cat.wasm > output.txt
 
 If this client is interrupted, for example with Ctrl-C, the container is killed.
 
-A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../OcreCli.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, and Ctrl-C kills it. Use [`ocre logs`](../OcreCli.md#container-logs) to see it. The output of the other containers is also in their logs.
+A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/commands.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, and Ctrl-C kills it. Use [`ocre logs`](../cli/commands.md#container-logs) to see it. The output of the other containers is also in their logs.
 
 The supervisor of the container receives its output, and writes it to the log and to where it should go. If this is a terminal, or only the log, then the container also writes to a terminal, so each line appears immediately. Otherwise it is a pipe, and many programs only write when they have a large block, or when they exit.
 

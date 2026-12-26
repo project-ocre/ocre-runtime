@@ -236,7 +236,7 @@ Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a comman
 
 If only some targets have a feature, add an attribute to `targets.py`, and `@needs("...")` before the function.
 
-The test uses everything that [Ocre CLI](../OcreCli.md) documents. When all the cases have passed, it reads that page, and compares it with the commands that the cases have typed. It fails in these cases:
+The test uses everything that [Ocre CLI](../cli/commands.md) documents. When all the cases have passed, it reads that page, and compares it with the commands that the cases have typed. It fails in these cases:
 
 - A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case. The same is true for the [drivers](../vfs/README.md#the-drivers) of the virtual files, with the options in the table of each page.
 - One was used, but is not documented.
@@ -244,7 +244,7 @@ The test uses everything that [Ocre CLI](../OcreCli.md) documents. When all the 
 For example, if there is no case for `-r`:
 
 ```
-docs/OcreCli.md documents this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:
+docs/cli/commands.md documents this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:
   ocre container create -r RUNTIME
 ```
 

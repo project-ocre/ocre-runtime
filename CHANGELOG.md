@@ -18,6 +18,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **Linux programs:** the `ocred` daemon with its `ocre` command line, and an `ocre` command line that needs no daemon. Each container has its own process, so a crash does not affect the others.
 - **[Packages](docs/Packages.md)** for Debian, Ubuntu, Raspberry Pi OS and Fedora, with services for systemd. The daemon runs as its own user, and without the daemon, each user has their own containers.
 - **[OCI image](docs/OciImage.md)** with the daemon, for Docker and Podman.
+- **Manual pages** in the packages: `man ocre`, `man ocred`, and `man ocre-vfs` with one page for each driver of the virtual files. They are made from the documentation, so they say the same.
 - **[NuttX](docs/GetStartedNuttx.md):** the same `ocre` command and the same library as on the other systems, and a firmware for two boards.
 - **New boards:** the [Pimoroni Pico Plus 2 W](docs/boards/zephyr/pico_plus2.md) and the [ESP32-S3-DevKitC-1](docs/boards/zephyr/esp32s3_devkitc.md), both with Wi-Fi, and with Zephyr or NuttX. The containers use their external memory.
 - **Firmware ready to flash**, for Zephyr and NuttX. It trusts [some certificate authorities](docs/samples/firmware.md#the-firmware-of-a-release), so `ocre pull` can download from GitHub and other large services.

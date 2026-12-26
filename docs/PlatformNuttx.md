@@ -27,7 +27,7 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 `CONFIG_OCRE_CONTAINER_STACK_SIZE` is the size of the stack of each thread of a container. The default is 8 KB, and 64 KB in the simulator, where the system also uses it for the functions of the computer.
 
-A container that waits to start again because of its [restart policy](OcreCli.md#container-create) keeps one stack. When such a container ends, or one that was created with `-d` and `--rm`, it uses a second stack for a moment, if there is memory for it.
+A container that waits to start again because of its [restart policy](cli/commands.md#container-create) keeps one stack. When such a container ends, or one that was created with `-d` and `--rm`, it uses a second stack for a moment, if there is memory for it.
 
 ## container loading
 

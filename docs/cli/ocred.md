@@ -1,0 +1,76 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# ocred
+
+The Ocre daemon for Linux, in the package `ocre-daemon`. On Linux, this page is also the manual: `man ocred`.
+
+NuttX has [another program](../programs/nuttx.md) with the same name.
+
+## Synopsis
+
+```
+ocred [-v] [-w WORKDIR] [-H SOCKET_PATH] [-G GROUP] [-P PID_FILE] [-l LOG_FILE]
+```
+
+## Description
+
+`ocred` runs WebAssembly containers. Use [`ocre`](daemon.md) to control them.
+
+Normally, it is the service `ocred.service`, which runs as the user `ocre`. So the containers also run as this user.
+
+| What happens | The containers |
+|--------------|----------------|
+| `ocred` starts | It starts the ones with the restart policy `always`, and the ones with `unless-stopped` that the user has not stopped |
+| `ocred` is stopped | It stops all of them |
+| `ocred` crashes | They keep running, and the next daemon controls them |
+
+Whoever can connect to the control socket has the permissions of the daemon. So only its own user, root, and the members of the group of `-G` can do it. In the service, this is the group `ocre`.
+
+## Options
+
+| Option | What it does |
+|--------|--------------|
+| `-v` | Shows more messages |
+| `-w WORKDIR` | The working directory, with the images, the containers and the volumes |
+| `-H SOCKET_PATH` | The control socket |
+| `-G GROUP` | The members of this group can also use the control socket. By default, only the user that runs the daemon and root can |
+| `-P PID_FILE` | Writes the process ID of the daemon to this file, and removes it at the end. By default, there is none. This is for systems without systemd |
+| `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. After a `SIGHUP`, it is opened again, so another program can rotate it |
+| `-h` | Shows the options |
+
+## Signals
+
+| Signal | What it does |
+|--------|--------------|
+| `SIGTERM`, `SIGINT` | Stops all the containers, and then the daemon. A container that does not end by itself is killed after 10 seconds |
+| `SIGHUP` | With `-l`, opens the log file again. Without it, ends the daemon |
+
+## Environment
+
+The daemon downloads the images for `ocre pull`. So these are the variables of the daemon, and not the ones of who types the command. For the service, set them with `sudo systemctl edit ocred.service`.
+
+| Variable | What it is |
+|----------|------------|
+| `http_proxy`, `https_proxy`, `no_proxy` | The proxy for the downloads |
+| `SSL_CERT_FILE` | A file with the certificates that are trusted for https, instead of the ones of the system |
+
+## Files
+
+These are the defaults of the package:
+
+| Path | What it is |
+|------|------------|
+| `/var/lib/ocre` | The working directory. Only the user `ocre` and root can see it |
+| `/run/ocre/ocre.sock` | The control socket |
+
+In a [build from the source](../programs/daemon.md), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`.
+
+## See also
+
+- [`ocre`](daemon.md), the command line
+- [Install Ocre on Linux](../Packages.md#security-of-the-daemon), for the security of the daemon, the ports and the devices
+- [Daemon](../programs/daemon.md), for how it works
+- `systemctl(1)` and `journalctl(1)`, for the service and its messages

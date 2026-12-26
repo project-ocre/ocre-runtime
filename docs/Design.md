@@ -16,7 +16,7 @@ This page is for developers who use the Ocre Library, or change it. It describes
 | **Ocre VFS** | `src/vfs` | The [virtual files](vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
 | **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done in [POSIX](PlatformPosix.md), [Zephyr](PlatformZephyr.md) and [NuttX](PlatformNuttx.md) |
 | **Ocre Common** | `src/common` | The [version](Versioning.md), and what all the others use |
-| **Ocre Shell** | `src/shell` | The [`ocre` command line](OcreCli.md), for all the programs |
+| **Ocre Shell** | `src/shell` | The [`ocre` command line](cli/commands.md), for all the programs |
 
 The programs that use the library are not a part of it: `src/programs` for Linux and [NuttX](programs/nuttx.md), together with the messages between their processes in `src/ipc`, and the examples in `src/samples`.
 

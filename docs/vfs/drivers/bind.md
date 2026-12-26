@@ -15,7 +15,7 @@ The option [`-v`](../../WritingContainers.md#files) and the capability `filesyst
 | Read-only | `-v /srv/data:/data:ro` | `-D /data=bind,src=/srv/data,ro` |
 | On `/` | No | Yes, a directory |
 | A path of the host with `:` | No | Yes |
-| A [volume](../../OcreCli.md#volume-management) | `-v my-data:/data` | No |
+| A [volume](../../cli/commands.md#volume-management) | `-v my-data:/data` | No |
 
 It works on Linux, Zephyr and NuttX. On the last two, it needs `CONFIG_OCRE_VFS_BIND`, which is enabled by default if there are virtual files and `CONFIG_OCRE_FILESYSTEM`. Only a container [without other virtual files](#only-directories) can have directories without this. The container does not need the capability `filesystem`.
 
@@ -67,7 +67,7 @@ If everything that a container has are directories without `ro`, from `bind`, `-
 
 - The directories that lead to a mounted one do not exist for the container. For example, with only `/srv/data`, it cannot list `/` or `/srv`. It also does not see `data` in the list of a directory that is mounted on `/srv`, but it can open `/srv/data`.
 - On Linux and NuttX, a [symbolic link](#symbolic-links) in `src` is followed again each time that the container starts.
-- If the source does not exist when the container starts, it always ends with the exit code 127. So a [restart policy](../../OcreCli.md#container-create) tries it again, for example until a USB stick is there.
+- If the source does not exist when the container starts, it always ends with the exit code 127. So a [restart policy](../../cli/commands.md#container-create) tries it again, for example until a USB stick is there.
 
 ## Devices of Linux
 

@@ -31,18 +31,23 @@ IMAGES = {
 
 # These images do not have systemd. It needs to write to the control groups. This runs again after each restart.
 INSTALL_SYSTEMD = {
-    # The images also have a policy to never start a service. A normal system does not have it.
+    # The images also have a policy to never start a service, and some never install manual pages. A normal system does
+    # not have this.
     "deb": "apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv man-db procps sudo && "
-           "rm -f /usr/sbin/policy-rc.d && "
+           "rm -f /usr/sbin/policy-rc.d /etc/dpkg/dpkg.cfg.d/excludes && "
            # In Ubuntu 26.04, it is not in the base system anymore
            "{ command -v newgrp || apt-get install -y --no-install-recommends util-linux-extra; }",
-    "rpm": "dnf install -y systemd procps-ng man-db sudo util-linux",
+    "rpm": "sed -i /nodocs/d /etc/dnf/dnf.conf && dnf install -y systemd procps-ng man-db sudo util-linux",
 }
 # Sometimes, a mirror of the distribution has a wrong file. Later, there can be another mirror.
 FORGET_MIRRORS = {
     "deb": "apt-get clean",
     "rpm": "dnf clean all",
 }
+# The manual pages that both packages have: the command, and the virtual files with the drivers that work on Linux
+MANUALS = ["ocre.1", "ocre-vfs.7", "ocre-vfs-mounting.7", *(f"ocre-vfs-{driver}.7" for driver in (
+    "bind", "messages", "net", "null", "pipe", "stream", "tcp_client", "tcp_server", "timer", "timerfd"))]
+
 START_SYSTEMD = "mount -o remount,rw /sys/fs/cgroup && exec /sbin/init"
 
 args = None
@@ -220,14 +225,32 @@ class PackageTest:
                       self.run_command("ocre version"))
         files = self.list_files()
         for path in ("/usr/bin/ocre", f"/usr/lib/systemd/system/{self.service.replace('alice', '')}",
-                     "/usr/share/man/man1/ocre.1.gz", f"/usr/share/doc/{self.package}/copyright"):
+                     f"/usr/share/doc/{self.package}/copyright"):
             self.assertIn(path, files)
+        self.check_manuals(files)
         # Nothing for developers
         self.assertEqual([], [path for path in files if path.endswith(
             (".a", ".h", ".so", ".cmake"))])
-        # Some of the images never install manual pages
         self.assertEqual("", self.run_command(
-            f"systemd-analyze verify --man=no {self.service} 2>&1 | grep ocre || true"))
+            f"systemd-analyze verify {self.service} 2>&1 | grep ocre || true"))
+
+    def check_manuals(self, files):
+        """The manual pages are the ones of the documentation, and the system can show them"""
+        manuals = sorted(
+            path for path in files if "/man/man" in path and path.endswith(".gz"))
+        self.assertEqual(sorted(
+            f"/usr/share/man/man{name[-1]}/{name}.gz" for name in self.manuals), manuals)
+        # The images of Ubuntu have another program in the place of "man", which only tells that there are no pages
+        man = "LC_ALL=C.UTF-8 $(command -v man.REAL || echo man)"
+        for path in manuals:
+            self.assertEqual("", self.run_command(
+                f"MANWIDTH=80 {man} --warnings -E UTF-8 -l -Tutf8 -Z {path} 2>&1 > /dev/null"), path)
+        # The page of the program has all the commands, and the links between the pages are names of pages
+        page = self.run_command(f"MANWIDTH=200 {man} ocre")
+        for text in ("container create", "volume rm", "ocre-vfs(7)", "ocre-vfs-mounting(7)"):
+            self.assertIn(text, page)
+        self.assertIn("ocre-vfs-timer(7)",
+                      self.run_command(f"MANWIDTH=200 {man} ocre-vfs"))
 
     def check_service(self):
         raise NotImplementedError
@@ -353,6 +376,7 @@ class PackageTest:
 class Daemon(PackageTest, unittest.TestCase):
     package = "ocre-daemon"
     other = "ocre-daemonless"
+    manuals = [*MANUALS, "ocred.8"]
     section = "With the daemon"
     service = "ocred.service"
     directory = "/var/lib/ocre"
@@ -501,6 +525,7 @@ class Daemon(PackageTest, unittest.TestCase):
 class Daemonless(PackageTest, unittest.TestCase):
     package = "ocre-daemonless"
     other = "ocre-daemon"
+    manuals = MANUALS
     section = "Without a daemon"
     service = "ocre@alice.service"
     directory = "/home/alice/.local/share/ocre"

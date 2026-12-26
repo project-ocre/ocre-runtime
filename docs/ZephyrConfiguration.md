@@ -175,7 +175,7 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 
-A container that waits to start again because of its [restart policy](OcreCli.md#container-create) keeps a stack, but not the rest of what a running container needs. When a container with a restart policy or with `--rm` and `-d` exits, it uses one more thread and one more stack for a moment, but only if there is memory for them. The stack of the last detached container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
+A container that waits to start again because of its [restart policy](cli/commands.md#container-create) keeps a stack, but not the rest of what a running container needs. When a container with a restart policy or with `--rm` and `-d` exits, it uses one more thread and one more stack for a moment, but only if there is memory for them. The stack of the last detached container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
 
 The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
 
@@ -286,7 +286,7 @@ Only change the first ones if the values from the devicetree are not correct. Th
 | `The certificate of ... is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
 | `The certificate of the server is not for ...` | The URL must have one of the names in the certificate. An IP address only works if it is there |
 | `The certificate of ... has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
-| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](OcreCli.md#image-pull) are fixed |
+| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](cli/commands.md#image-pull) are fixed |
 | `The server redirects from https to http` | This is never allowed. Use the http URL directly, if you trust the network |
 | `The TLS handshake failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](BuildSystemZephyr.md#mergedhex) |

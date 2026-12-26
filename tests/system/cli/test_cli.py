@@ -414,11 +414,18 @@ class General(TestCase):
             self.assertIn("Usage: ", self.ok(command), command)
         for command in ("ocre", "ocre container", "ocre image", "ocre volume"):
             self.assertIn("Usage: ", first.run(command)[0], command)
+        # The documentation has all the options that the help of a command shows, and no other ones
+        page = documented_commands()
+        for command in ("create", "run"):
+            output = first.run(f"ocre {command}")[0]
+            shown = Page(f"### `container {command}`\n```\n{output}\n```\n")
+            self.assertEqual(page.commands[f"container {command}"],
+                             shown.commands[f"container {command}"], command)
 
     @needs("has_network")
     def test_examples(self):
         # The ones at the end of the page, in this order
-        page = (ROOT / "docs/OcreCli.md").read_text(encoding="utf-8")
+        page = (ROOT / "docs/cli/commands.md").read_text(encoding="utf-8")
         section = page.split("\n## Examples\n")[1]
         commands = [line for line in section.split("```sh\n")[1].split("```")[0].splitlines()
                     if line.startswith("ocre ")]
@@ -3806,7 +3813,7 @@ class Attach(TestCase):
         self.fails("ocre attach c", "is not running")
 
 
-# What docs/OcreCli.md and docs/vfs document, but not every target has, with the attribute of the target that tells it
+# What docs/cli and docs/vfs document, but not every target has, with the attribute of the target that tells it
 NOT_EVERYWHERE = {
     "has_socket_option": ["ocre -H SOCKET_PATH"],
     "has_workdir_option": ["ocre -w WORKDIR"],
@@ -3823,9 +3830,15 @@ NOT_EVERYWHERE = {
 }
 
 
+def documented_commands():
+    """The commands are in one page, and the options of each program are in its own page"""
+    return Page("\n".join((ROOT / f"docs/cli/{name}.md").read_text(encoding="utf-8")
+                          for name in ("commands", "daemon", "daemonless", "firmware")))
+
+
 def compare_with_documentation():
     """Compare what the tests used with what is documented. Returns the differences, as text for the user."""
-    page = Page((ROOT / "docs/OcreCli.md").read_text(encoding="utf-8"))
+    page = documented_commands()
     drivers = Drivers(ROOT / "docs/vfs")
     documented = page.names() | drivers.names
     used = page.parse(f"ocre {target.options}")

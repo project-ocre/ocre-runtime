@@ -34,6 +34,9 @@ jobs:
       - name: Build
         run: make -C build docs
 
+      - name: Build the manual pages
+        run: docs/build_man.sh build/man
+
       - name: Upload documentation
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
