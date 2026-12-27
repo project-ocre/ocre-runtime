@@ -3936,10 +3936,11 @@ class Attach(TestCase):
     def test_input(self):
         self.ok("ocre run -d -i -n c cli.wasm cat")
         self.attach(first)
-        # The first one is what the user sees while typing. It is possible to correct it.
+        # What the user sees while typing, where it is possible to correct it, and what the container gets and writes. If
+        # the computer is busy, Linux can deliver the first one later.
         first.type("helo\x7flo\r")
-        first.expect("\n")
-        first.expect("hello\n")
+        self.assertCountEqual(["helo\b \blo", "hello"], [
+                              first.expect("\n"), first.expect("\n")])
         # Any other key after Ctrl-X is for the container
         first.type(CTRL_X + "x\r")
         first.expect("x\n")

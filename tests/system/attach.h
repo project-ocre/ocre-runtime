@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -79,6 +80,44 @@ static void terminal_expect(struct terminal *terminal, const char *text)
 	memmove(terminal->output, found, terminal->len + 1);
 }
 
+/* The message comes before the terminal gives each key to the container. Until then, it would show them itself. */
+static void terminal_expect_attached(struct terminal *terminal)
+{
+	struct termios attributes;
+
+	terminal_expect(terminal, "Attached to 'id'");
+
+	for (int i = 0; i < ATTACH_TIMEOUT_MS; i++) {
+		TEST_ASSERT_EQUAL_INT(0, tcgetattr(terminal->fd, &attributes));
+
+		if (!(attributes.c_lflag & ICANON)) {
+			return;
+		}
+
+		usleep(1000);
+	}
+
+	TEST_FAIL_MESSAGE("The terminal does not change");
+}
+
+/* Wait for what the user sees while typing, and for what the container writes then. If the computer is busy, Linux can
+ * deliver the echo of a terminal later than the output.
+ */
+static void terminal_expect_echo(struct terminal *terminal, const char *echo, const char *output)
+{
+	char usual[64];
+	char late[64];
+
+	snprintf(usual, sizeof(usual), "%s%s", echo, output);
+	snprintf(late, sizeof(late), "%s%s", output, echo);
+
+	while (!strstr(terminal->output, usual) && !strstr(terminal->output, late)) {
+		TEST_ASSERT_TRUE_MESSAGE(terminal_read(terminal, ATTACH_TIMEOUT_MS), terminal->output);
+	}
+
+	terminal_expect(terminal, strstr(terminal->output, usual) ? usual : late);
+}
+
 static void terminal_type(const struct terminal *terminal, const char *text)
 {
 	TEST_ASSERT_EQUAL_INT(strlen(text), write(terminal->fd, text, strlen(text)));
@@ -129,10 +168,9 @@ void test_attach_input(void)
 	/* The user sees what they type, and what the container writes */
 
 	terminal_start(&terminal, OCRE_CLI " attach id; echo status=$?; stty -a");
-	terminal_expect(&terminal, "Attached to 'id'");
+	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "helo\177lo\r");
-	terminal_expect(&terminal, "helo\b \blo\r");
-	terminal_expect(&terminal, "hello\r\n");
+	terminal_expect_echo(&terminal, "helo\b \blo\r\r\n", "hello\r\n");
 
 	/* Ctrl-X alone does not leave */
 
@@ -164,9 +202,9 @@ void test_attach_without_controlling_terminal(void)
 
 	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
 	terminal_start(&terminal, "setsid -w " OCRE_CLI " attach id; echo status=$?");
-	terminal_expect(&terminal, "Attached");
+	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "hello\r");
-	terminal_expect(&terminal, "hello\r\r\nhello\r\n");
+	terminal_expect_echo(&terminal, "hello\r\r\n", "hello\r\n");
 	terminal_type(&terminal, "\030");
 	terminal_type(&terminal, "d");
 	terminal_expect(&terminal, "still running");
@@ -182,18 +220,18 @@ void test_attach_several(void)
 	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
 	terminal_start(&first, OCRE_CLI " attach id");
 	terminal_start(&second, OCRE_CLI " attach --detach-keys ctrl-p,ctrl-q id");
-	terminal_expect(&first, "Attached");
-	terminal_expect(&second, "Attached");
+	terminal_expect_attached(&first);
+	terminal_expect_attached(&second);
 	usleep(300000);
 
 	/* All of them can type, and see the same */
 
 	terminal_type(&first, "one\r");
-	terminal_expect(&first, "one\r\r\none\r\n");
-	terminal_expect(&second, "one\r\r\none\r\n");
+	terminal_expect_echo(&first, "one\r\r\n", "one\r\n");
+	terminal_expect_echo(&second, "one\r\r\n", "one\r\n");
 	terminal_type(&second, "two\r");
-	terminal_expect(&first, "two\r\r\ntwo\r\n");
-	terminal_expect(&second, "two\r\r\ntwo\r\n");
+	terminal_expect_echo(&first, "two\r\r\n", "two\r\n");
+	terminal_expect_echo(&second, "two\r\r\n", "two\r\n");
 
 	/* If one leaves, or its terminal is closed, the others go on */
 
@@ -202,12 +240,12 @@ void test_attach_several(void)
 	TEST_ASSERT_EQUAL_INT(0, terminal_end(&second));
 
 	terminal_start(&second, OCRE_CLI " attach id");
-	terminal_expect(&second, "Attached");
+	terminal_expect_attached(&second);
 	TEST_ASSERT_EQUAL_INT(0, kill(second.pid, SIGKILL));
 	TEST_ASSERT_EQUAL_INT(128 + SIGKILL, terminal_end(&second));
 
 	terminal_type(&first, "three\r");
-	terminal_expect(&first, "three\r\r\nthree\r\n");
+	terminal_expect_echo(&first, "three\r\r\n", "three\r\n");
 
 	/* Ctrl-C kills the container */
 
@@ -260,9 +298,9 @@ void test_attach_terminated(void)
 
 	const pid_t pid = atoi(terminal.output);
 
-	terminal_expect(&terminal, "Attached");
+	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "hello\r");
-	terminal_expect(&terminal, "hello\r\r\nhello\r\n");
+	terminal_expect_echo(&terminal, "hello\r\r\n", "hello\r\n");
 	TEST_ASSERT_EQUAL_INT(0, kill(pid, SIGTERM));
 	terminal_expect(&terminal, "status=1");
 	terminal_expect(&terminal, " icanon ");
@@ -316,7 +354,7 @@ void test_attach_without_input(void)
 
 	attach_run("((sleep 2; echo one; sleep 1) | " OCRE_CLI " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1", "");
 	terminal_start(&terminal, OCRE_CLI " attach id");
-	terminal_expect(&terminal, "Attached");
+	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "two\r");
 	terminal_expect(&terminal, "\r\none\r\n");
 
