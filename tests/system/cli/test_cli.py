@@ -296,12 +296,6 @@ class TestCase(unittest.TestCase):
         self.pulled = []
         self.addCleanup(self.clean)
 
-    def interrupt(self, terminal, name, other):
-        """Ctrl-C while a container reads what is typed. Until it has ended, it could also read the next line."""
-        terminal.type(CTRL_C)
-        # With --rm, it can already be gone
-        other.run(f"ocre wait {name}")
-
     def skipTest(self, reason):
         self.skipped = True
         super().skipTest(reason)
@@ -1680,7 +1674,8 @@ class NuttxDaemon(TestCase):
     def test_input_after_a_restart(self):
         # Each container reads from the terminal that starts it, although ocred did not create them
         for name in ("a", "b"):
-            self.ok(f"ocre create -n {name} cli.wasm out ready cat")
+            self.ok(
+                f"ocre create -n {name} cli.wasm out ready line line")
         self.stop_daemon()
         target.start_daemon()
         for terminal, name in ((first, "a"), (second, "b")):
@@ -1689,15 +1684,11 @@ class NuttxDaemon(TestCase):
         for text in ("one", "two"):
             first.type(text + "\r")
             second.type(text + "\r")
-            # The console also shows what is typed. With telnet, the client does this.
+            # The terminal shows what is typed, and the container writes it
             first.expect(f"{text}\n{text}\n")
-            second.expect(f"{text}\n")
-        # With telnet, this only works because the container reads
-        other = target.open_terminal()
-        self.addCleanup(other.close)
-        for terminal, name in ((first, "a"), (second, "b")):
-            self.interrupt(terminal, name, other)
-            self.assertFalse(terminal.finish_command()[1])
+            second.expect(f"{text}\n{text}\n")
+        for terminal in (first, second):
+            self.assertTrue(terminal.finish_command()[1])
 
     @needs("has_two_terminals")
     def test_waiting_containers_when_it_stops(self):
@@ -1734,7 +1725,9 @@ class NuttxDaemon(TestCase):
             for text in ("one", "two"):
                 first.type(text + "\r")
                 first.expect(f"{text}\n{text}\n", 5)
-            self.interrupt(first, f"c{i}", second)
+            first.type(CTRL_C)
+            # Until it has ended, it could also read the next line. With --rm, it can already be gone.
+            second.run(f"ocre wait c{i}")
             self.assertFalse(first.finish_command()[1])
 
     @needs("has_two_terminals")
@@ -1858,9 +1851,60 @@ class NuttxDaemon(TestCase):
         self.assertStatus("STOPPED", "c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
 
+    def log_in_again(self):
+        global second
+        self.ok("mv /data/saved /data/passwd")
+        second = target.open_terminal()
+
+    @needs("has_two_terminals")
+    def test_no_login_without_a_user(self):
+        # Everybody gets the same firmware. As on a new device, there is no file with passwords at first.
+        second.close()
+        self.ok("mv /data/passwd /data/saved")
+        self.addCleanup(self.log_in_again)
+        for command in ("", "echo -n > /data/passwd", "echo root::0:0:/ > /data/passwd"):
+            if command:
+                self.ok(command)
+            for user in ("root", "admin", "test"):
+                # The client also tries it without any password first
+                for password in ("", user):
+                    with self.assertRaises(Ended) as context:
+                        target.log_in(user, password).close()
+                    self.assertIn("Permission denied", str(context.exception))
+        self.ok("rm /data/passwd")
+
+    @needs("has_two_terminals")
+    def test_ssh_server_again(self):
+        # Its global variables keep their values. So without our patch, it had one more file with a key each time, and
+        # damaged the memory. It only allows 6 of them.
+        global second
+        second.close()
+        for _ in range(8):
+            self.ok("pkill -15 dropbear")
+            while first.run("pidof dropbear")[1]:
+                first.wait(0.1)
+            target.start_ssh_server()
+        second = target.open_terminal()
+        self.assertEqual(("hello\n", True), second.run("echo hello"))
+
+    def test_ctrl_c_ends_a_pipeline(self):
+        # The first command writes nothing, so it would not notice that the other one is gone
+        self.ok("ocre run -d -n c cli.wasm wait")
+        for terminal in filter(None, (first, second)):
+            terminal.start_command(
+                "ocre wait c | ocre run --rm -n other cli.wasm out ready cat")
+            terminal.expect("ready\n")
+            terminal.type(CTRL_C)
+            self.assertFalse(terminal.finish_command()[1])
+            deadline = time.monotonic() + 5
+            while first.run("pidof ocre")[1]:
+                self.assertLess(time.monotonic(), deadline,
+                                "A command still runs")
+            self.assertStatus("RUNNING", "c")
+
     @needs("has_two_terminals")
     def test_end_commands_with_a_signal(self):
-        # This is the other way to interrupt them, for example with telnet
+        # The other way to interrupt them
         self.ok("ocre run -d -n c cli.wasm out ready wait")
         for command, name, status in (("ocre logs -f c", "c", "RUNNING"),
                                       ("ocre run -n other cli.wasm out ready wait", "other", "STOPPED")):
@@ -4182,19 +4226,14 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     def test_input_from_the_terminal(self):
-        if not target.has_terminal_end and not second:
-            self.skipTest(
-                "Only a second terminal can tell when the container has ended")
-        first.start_command("ocre run -n c cli.wasm cat")
+        first.start_command(
+            f"ocre run -n c cli.wasm {'cat' if target.has_terminal_end else 'line'}")
         first.wait(0.5)
         first.type("hello\r")
         first.expect("hello\n")
         if target.has_terminal_end:
             first.type("\x04")
-            self.assertTrue(first.finish_command()[1])
-        else:
-            self.interrupt(first, "c", second)
-            first.finish_command()
+        self.assertTrue(first.finish_command()[1])
         self.assertEqual("hello\n", self.ok("ocre logs c"))
 
 
@@ -4363,16 +4402,10 @@ class Attach(TestCase):
         self.assertLeft(first)
 
     @needs("has_redirection")
-    @needs("has_two_terminals")
     def test_error_stream(self):
-        self.ok("ocre run -d -n c cli.wasm "
-                "on-stop continue out ready wait err problem")
-        self.wait_until_ready()
-        second.start_command("ocre attach c 2> errors.txt")
-        second.wait(0.5)
-        self.ok("ocre stop c")
-        output, success = second.finish_command()
-        self.assertTrue(success, output)
+        self.ok("ocre run -d -i -n c cli.wasm line err problem")
+        output = self.ok("echo hello | ocre attach c 2> errors.txt")
+        self.assertIn("hello\n", output)
         self.assertNotIn("problem", output)
         self.assertIn("problem\n", self.ok("cat errors.txt"))
         self.ok("rm errors.txt")
@@ -4427,17 +4460,14 @@ class Attach(TestCase):
         self.assertEqual({"c"}, set(self.containers()))
 
     @needs("has_redirection")
-    @needs("has_two_terminals")
     def test_input_from_a_pipe(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat")
-        write = target.group(second, target.leave_command, "sleep 5")
-        second.start_command(f"{write} | ocre attach c")
-        # These keys are not special
-        second.expect("\x18d\n")
-        self.assertStatus("RUNNING", "c")
-        self.ok("ocre kill c")
-        second.type(CTRL_C)
-        second.finish_command()
+        self.ok("ocre run -d -i -n c cli.wasm line")
+        write = target.group(first, target.leave_command, "sleep 2")
+        # These keys are not special, so this goes on until the container has read them
+        output = self.ok(f"{write} | ocre attach c")
+        self.assertIn("\x18d\n", output)
+        self.assertNotIn("is still running", output)
+        self.assertEqual("0\n", self.ok("ocre wait c"))
 
     @needs("has_two_terminals")
     def test_lost_connection(self):
@@ -4564,7 +4594,7 @@ def main():
         arguments.add_argument(
             "serial", help="serial port with the console of the board, such as /dev/ttyACM0")
         arguments.add_argument(
-            "--address", help="address of the board, if it has a network and telnet")
+            "--address", help="address of the board, if it has a network. With Zephyr, it also needs telnet.")
         arguments.add_argument(
             "--server", help="address of this computer, if the board has a network")
         arguments.add_argument(

@@ -1,0 +1,30 @@
+The SSH server, dropbear: if it was stopped and started again without a restart
+of the device, it freed the name of its key file a second time. This damages the
+memory, and an ESP32-S3 crashed at the next login. Its global variables keep
+their values, because a program of NuttX is not a new process each time.
+
+It is not proposed upstream yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/netutils/dropbear/dropbear_main.c b/netutils/dropbear/dropbear_main.c
+index 28ae805..641de8b 100644
+--- a/netutils/dropbear/dropbear_main.c
++++ b/netutils/dropbear/dropbear_main.c
+@@ -149,6 +149,16 @@ static void dropbear_setup(FAR const char *port)
+   _dropbear_log = svr_dropbear_log;
+ 
+   disallow_core();
++
++  /* Dropbear expects a new process each time, but here the global variables
++   * keep the values of the previous run.  The list of the key files still
++   * has the names that were freed there, and if it was killed during a
++   * session, new allocations would be freed at the end of the next one.
++   */
++
++  svr_opts.num_hostkey_files = 0;
++  m_malloc_set_epoch(0);
++
+   svr_getopts(6, argv);
+   seedrandom();
+   crypto_init();

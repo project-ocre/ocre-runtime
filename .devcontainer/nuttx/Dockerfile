@@ -62,6 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0t64 \
     libnewlib-arm-none-eabi \
     libslirp0 \
+    openssh-client \
     openssl \
     python3 \
     python3-venv \

@@ -160,7 +160,7 @@ You get the shell back at once. The exit status is 130 on Linux and 1 on NuttX, 
 
 If the terminal is gone, for example because a connection was lost, it is the same, except that `ocre attach` leaves the container running.
 
-On NuttX, both have [limits with telnet](nuttx.md#telnet).
+On NuttX, not every command [notices](nuttx.md#ssh) that a connection with SSH was lost.
 
 ## Client library
 

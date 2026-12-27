@@ -11,6 +11,7 @@
  * args                Write all the arguments, one in each line
  * env                 Write all the environment variables, one in each line
  * cat                 Copy the input to the output, until its end
+ * line                The same, but only once. From a terminal, this is one line.
  * repeat COUNT        Write "line N" this many times
  * write FILE TEXT     Write a line to a new file. The path is absolute.
  * read FILE           Write the content of a file to the output
@@ -214,25 +215,30 @@ static void tick(void)
 	}
 }
 
+/* Copy what one read returns to the output. Returns 0 at the end. */
+static uint32_t copy(int32_t fd)
+{
+	int32_t error;
+	uint32_t n = 0;
+	static char input[256];
+	const struct buffer buffer = {input, sizeof(input)};
+
+	do {
+		error = fd_read(fd, &buffer, 1, &n);
+	} while (error == EINTR && !stopping);
+
+	if (error) {
+		return 0;
+	}
+
+	write_all(1, input, n);
+
+	return n;
+}
+
 static void cat(int32_t fd)
 {
-	static char input[256];
-
-	for (;;) {
-		uint32_t n = 0;
-		const struct buffer buffer = {input, sizeof(input)};
-
-		const int32_t error = fd_read(fd, &buffer, 1, &n);
-
-		if (error == EINTR && !stopping) {
-			continue;
-		}
-
-		if (error || !n) {
-			return;
-		}
-
-		write_all(1, input, n);
+	while (copy(fd)) {
 	}
 }
 
@@ -522,6 +528,8 @@ void _start(void)
 			env();
 		} else if (equal(strings[i], "cat")) {
 			cat(0);
+		} else if (equal(strings[i], "line")) {
+			copy(0);
 		} else if (equal(strings[i], "repeat")) {
 			repeat(1, number(next));
 			i++;

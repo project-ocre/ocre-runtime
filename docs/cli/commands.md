@@ -156,7 +156,7 @@ The options are the same as for [`container create`](#container-create), which a
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
-On Linux and NuttX, Ctrl-C kills a container without `-d`, with [limits for telnet on NuttX](../programs/nuttx.md#telnet). If it reads from the terminal, a line that you type before it has ended can still go to it, and not to the shell.
+On Linux and NuttX, Ctrl-C kills a container without `-d`. If it reads from the terminal, a line that you type before it has ended can still go to it, and not to the shell.
 
 ### `container start`
 
@@ -249,7 +249,7 @@ These are the last lines that the container wrote since the user last started it
 
 On Linux, the logs of a detached container also have the errors of the runtime engine, for example why it was aborted. For the other containers, these go to the standard error of `ocre` in daemonless, and to the log of the daemon. If the output of the container was redirected by an application that uses the API, there are no logs.
 
-Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running. It is not possible [with telnet on NuttX](../programs/nuttx.md#telnet), and with MCUmgr on Zephyr, because there is no keyboard.
+Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running. It is not possible with MCUmgr on Zephyr, because there is no keyboard.
 
 ### `container attach`
 
@@ -275,7 +275,7 @@ ocre attach my_cat
 
 The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, it is sent without looking for any special keys.
 
-In the firmware for Zephyr and on NuttX, this works in all the shells at the same time, for example in the console and with telnet. There are some differences:
+In the firmware for Zephyr and on NuttX, this works in all the shells at the same time, for example in the console and over the network. There are some differences:
 
 - On Zephyr, the output and the errors are both written to the shell.
 - Who types a line sees it immediately, and the others only see what the container answers.
