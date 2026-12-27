@@ -2,12 +2,13 @@ net/usrsock: Accept that a wait is canceled.
 
 A program that ended while it waited in accept(), recv() or send() stopped
 NuttX with an assertion, because these functions did not expect ECANCELED.
-Only the simulator has these sockets, which use the network of the computer.
+Of the boards of Ocre, only the simulator has these sockets, which use the
+network of the computer.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/net/usrsock/usrsock_accept.c b/net/usrsock/usrsock_accept.c
-index 3f4fba04..2bd6aa1e 100644
+index 3f4fba042eb..2bd6aa1ee5f 100644
 --- a/net/usrsock/usrsock_accept.c
 +++ b/net/usrsock/usrsock_accept.c
 @@ -339,9 +339,9 @@ int usrsock_accept(FAR struct socket *psock, FAR struct sockaddr *addr,
@@ -23,7 +24,7 @@ index 3f4fba04..2bd6aa1e 100644
                else
                  {
 diff --git a/net/usrsock/usrsock_recvmsg.c b/net/usrsock/usrsock_recvmsg.c
-index d83d9cac..fd89e689 100644
+index d83d9caca9b..fd89e689432 100644
 --- a/net/usrsock/usrsock_recvmsg.c
 +++ b/net/usrsock/usrsock_recvmsg.c
 @@ -341,9 +341,9 @@ ssize_t usrsock_recvmsg(FAR struct socket *psock, FAR struct msghdr *msg,
@@ -39,7 +40,7 @@ index d83d9cac..fd89e689 100644
                else
                  {
 diff --git a/net/usrsock/usrsock_sendmsg.c b/net/usrsock/usrsock_sendmsg.c
-index cce43e6a..d13e6add 100644
+index cce43e6ab93..d13e6add347 100644
 --- a/net/usrsock/usrsock_sendmsg.c
 +++ b/net/usrsock/usrsock_sendmsg.c
 @@ -353,9 +353,9 @@ ssize_t usrsock_sendmsg(FAR struct socket *psock,

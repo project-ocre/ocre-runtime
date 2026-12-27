@@ -3,6 +3,9 @@ of the device, it freed the name of its key file a second time. This damages the
 memory, and an ESP32-S3 crashed at the next login. Its global variables keep
 their values, because a program of NuttX is not a new process each time.
 
+If it was killed during a session, the old session also stayed, and the end of
+the next session freed the host key.
+
 It is not proposed upstream yet.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
@@ -11,18 +14,20 @@ diff --git a/netutils/dropbear/dropbear_main.c b/netutils/dropbear/dropbear_main
 index 28ae805..641de8b 100644
 --- a/netutils/dropbear/dropbear_main.c
 +++ b/netutils/dropbear/dropbear_main.c
-@@ -149,6 +149,16 @@ static void dropbear_setup(FAR const char *port)
+@@ -149,6 +149,18 @@ static void dropbear_setup(FAR const char *port)
    _dropbear_log = svr_dropbear_log;
  
    disallow_core();
 +
-+  /* Dropbear expects a new process each time, but here the global variables
-+   * keep the values of the previous run.  The list of the key files still
-+   * has the names that were freed there, and if it was killed during a
-+   * session, new allocations would be freed at the end of the next one.
++  /* In a flat build, the global variables keep the values of the previous
++   * run.  svr_getopts() does not reset the list of the key files, whose
++   * names load_all_hostkeys() freed.  A run that was killed in a session
++   * leaves the session and its malloc epoch.
 +   */
 +
 +  svr_opts.num_hostkey_files = 0;
++  memset(&ses, 0, sizeof(ses));
++  memset(&svr_ses, 0, sizeof(svr_ses));
 +  m_malloc_set_epoch(0);
 +
    svr_getopts(6, argv);
