@@ -101,6 +101,8 @@ nsh> ocre_mini
 
 The sample was run in the simulator and in QEMU. For the two real boards, it was only built.
 
+This firmware has no network for the containers, and no downloads, to be as small as possible. If your container needs them, enable the [options](../GetStartedNuttx.md#options) again in a file for `-c`.
+
 Only one program can use the Ocre Library at a time. So this firmware is the one of the firmware sample without `ocred` and the `ocre` command: at the start, it mounts the flash in `/data`, and then it is the shell.
 
 The program is a NuttX application, in `src/samples/mini/nuttx/apps/examples/ocre_mini`. To use it in [your own system](../GetStartedNuttx.md#add-it-to-your-own-system), copy this directory to `apps/examples`, and enable `CONFIG_OCRE_MINI`.
