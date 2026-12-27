@@ -244,8 +244,15 @@ class Linux(Target):
         shutil.rmtree(self.directory)
 
     def open_terminal(self):
-        # So that the commands are the same everywhere
-        return LinuxTerminal(f'ocre() {{ {self.ocre} {self.options} "$@"; }}', self.directory)
+        # So that the commands are the same everywhere. This is not a function, because in a pipeline that would be one
+        # more shell. Ctrl-C ends it immediately, and then nobody waits until ocre has ended.
+        programs = os.path.join(self.directory, "bin")
+        os.makedirs(programs, exist_ok=True)
+        path = os.path.join(programs, "ocre")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\nexec {self.ocre} {self.options} "$@"\n')
+        os.chmod(path, 0o755)
+        return LinuxTerminal(f"export PATH={programs}:$PATH", self.directory)
 
     def make_directory(self, terminal, name):
         path = os.path.join(self.directory, name)
