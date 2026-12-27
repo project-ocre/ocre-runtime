@@ -21,7 +21,7 @@ jobs:
     name: Download
     runs-on: ubuntu-24.04
     # All the other jobs wait for this one, and sometimes a download hangs
-    timeout-minutes: 10
+    timeout-minutes: 15
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
     steps:
@@ -43,14 +43,22 @@ jobs:
           . /opt/zephyr-venv/bin/activate
           west update --narrow --fetch-opt=--depth=1
 
-      # The libraries for the Wi-Fi of the ESP32-S3. west checks their checksums, and the build again.
+      # They only change with the version of Zephyr, and GitHub often refuses to send some of them
+      - name: Cache of the blobs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: modules/hal/espressif/zephyr/blobs
+          key: zephyr-blobs-${{ hashFiles('ocre-runtime/west.yml') }}
+
+      # The libraries for the Wi-Fi of the ESP32-S3. The build wants the ones of all the chips. west checks their
+      # checksums, also of the ones from the cache, and the build again.
       - name: West blobs
         run: |
           . /opt/zephyr-venv/bin/activate
-          # GitHub sometimes refuses some of them. The next attempt only downloads the ones that are missing.
-          for delay in 20 60 120; do
+          # GitHub sometimes refuses up to half of them. The next attempt only downloads the ones that are missing.
+          for _ in 1 2 3 4 5 6 7 8 9; do
             west blobs fetch hal_espressif && exit 0
-            sleep "$delay"
+            sleep 20
           done
           west blobs fetch hal_espressif
 
