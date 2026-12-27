@@ -83,9 +83,13 @@ On Zephyr, to find the labels of the ports for the option `port`, look for `gpio
 
 The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
 
-Two containers can wait for the changes of the same pin, with the same `edge`. When one of them is removed, the other one still gets the changes.
+### One container for each pin
 
-A pin only has one configuration. So while a container has a pin with `edge`, from when it is created until it is removed, another container is not created if it would change this pin: with another `edge`, with `out`, or with another `low` or `pull`. Otherwise, the first one would lose changes and not know it. The log then says that somebody waits for the changes in another way. An input without `edge` is still possible.
+A pin belongs to one container, from when it is created until it is removed, also while it is stopped. No other container can have it, also not with the same options. A second `-D` for the same pin in the same container is not possible either: one is enough, because the directory has both files.
+
+Otherwise, the container is not created, and the log says `A container already has ...`, with the pin. To give the pin to another container, remove the first one.
+
+On Zephyr, a pin with its `name` and with its `port` and number is the same pin. On NuttX, Ocre only knows the names. If two names are the same pin of the chip, such as `led0` and one of the `gpio0`, `gpio1` and so on, Ocre does not see it. Do not use both.
 
 ## Functions
 
@@ -111,7 +115,7 @@ For `edge`:
 - With `O_NONBLOCK`, a read fails with `EAGAIN` if there was no change.
 - Mechanical buttons bounce: one press gives several changes. The driver does not filter them. Wait some milliseconds after the first one.
 
-If `value` of an output is open more than once in a container, all of them are the same pin, and `toggle` works as expected. If two containers have the same output, each one only knows what it has written itself, and Ocre does not prevent this.
+If `value` of an output is open more than once in a container, all of them are the same pin, and `toggle` works as expected.
 
 ## Errors
 
@@ -125,7 +129,7 @@ If `value` of an output is open more than once in a container, all of them are t
 | `read()`  | `EAGAIN`   | Only `edge`, with `O_NONBLOCK`: there was no change |
 | `read()`, `write()` | Others, such as `EIO` | The driver of the system failed |
 
-The container is not created if there is no such name, port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
+The container is not created if there is no such name, port or pin, if the pin cannot be configured in this way, or if [a container already has it](#one-container-for-each-pin). For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
 
 ## Examples
 
