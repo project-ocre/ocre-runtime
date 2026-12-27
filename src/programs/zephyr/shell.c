@@ -107,7 +107,7 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		.terminal = terminal,
 		.out = fd,
 		.err = fd,
-		.mode = "firmware",
+		.mode = "monolithic",
 	};
 
 	rc = ocre_shell(ctx, &io, argc, argv);

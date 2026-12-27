@@ -217,7 +217,10 @@ static void assert_contains(const char *expected, const char *output)
 
 static void test_result(void)
 {
-	assert_contains("Ocre version:", run("ocre version", 0));
+	const char *version = run("ocre version", 0);
+
+	assert_contains("Ocre version:", version);
+	assert_contains("Mode: monolithic\r\n", version);
 	assert_contains("print_args.wasm", run("ocre image ls", 0));
 	assert_contains("ID\tSTATUS\tIMAGE", run("ocre ps", 0));
 }
