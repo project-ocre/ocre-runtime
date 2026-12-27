@@ -260,11 +260,20 @@ void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *tim
 			*timeout = FALLBACK_WAIT;
 		}
 	} else if (watch->fd != fd || watch->events != poll_events) {
+		/* All the threads that wait for this file share the watch. If the driver now leaves out an event that
+		 * did not happen before, it has happened in the meantime, and another thread can wait for it. */
+
+		const bool notify = watch->events && (watch->fd != fd || (watch->events & ~poll_events));
+
 		watch->fd = fd;
 		watch->events = poll_events;
 
 		if (waiting) {
 			ocre_platform_event_raise(event);
+		}
+
+		if (notify) {
+			ocre_vfs_notify(file);
 		}
 	}
 
