@@ -152,7 +152,7 @@ Until the daemon looks at the terminal, the keys and Ctrl-C do nothing. So if th
 
 These are the standard input, output and error. Send exactly three, in this order, in one `SCM_RIGHTS` message together with the first byte of the request. If one of them is closed, send `/dev/null`.
 
-The daemon never closes your files, only its own copies, before it sends the answer. If you send a pipe, somebody must read it, or the container waits.
+The daemon never closes your files, only its own copies, before it sends the answer. If nobody reads a pipe or a terminal that you send, the container waits, but the daemon still answers all the requests. Your files can block or not: the daemon does not need `O_NONBLOCK`, and does not change it.
 
 ## Errors
 

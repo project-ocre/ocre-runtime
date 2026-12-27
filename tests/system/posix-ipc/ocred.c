@@ -2365,6 +2365,189 @@ void test_attach_client_gone_with_a_full_terminal(void)
 	attach_run(OCRE_CLI " kill id > /dev/null", "");
 }
 
+/* Start a daemon that is not root, as in the packages, instead of the one of the test. The other user must be able to
+ * use its working directory.
+ */
+static void start_daemon_without_permissions(const char *workdir)
+{
+	char command[512];
+	char output[1024];
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+
+	snprintf(command, sizeof(command),
+		 "rm -rf %s && mkdir -p %s/images && cp " WORKDIR "/images/cat.wasm %s/images && "
+		 "if [ $(id -u) = 0 ]; then chown -R 65534:65534 %s; fi",
+		 workdir, workdir, workdir, workdir);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), output);
+
+	daemon_pid = fork();
+	if (!daemon_pid) {
+		/* It cannot write the profiles of the coverage where the others are */
+
+		snprintf(command, sizeof(command), "%s/%%m.profraw", workdir);
+		setenv("LLVM_PROFILE_FILE", command, 1);
+
+		/* Who starts it can have blocked any signal */
+
+		sigset_t signals;
+		sigfillset(&signals);
+		sigprocmask(SIG_SETMASK, &signals, NULL);
+
+		if (geteuid() || (!setgroups(0, NULL) && !setgid(65534) && !setuid(65534))) {
+			execl(OCRED_PATH, OCRED_PATH, "-H", daemon_socket, "-P", daemon_pid_file, "-w", workdir, NULL);
+		}
+
+		_exit(127);
+	}
+
+	int s = -1;
+	for (int i = 0; i < POLL_COUNT && (s = ocre_ipc_connect(daemon_socket)) < 0; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+	close(s);
+}
+
+static void assert_ok(int s, const char *name, const char *value)
+{
+	struct ocre_ipc_message answer = raw_answer(s);
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+
+	if (name) {
+		TEST_ASSERT_EQUAL_STRING(value, ocre_ipc_get(&answer, name));
+	}
+
+	ocre_ipc_clear(&answer);
+}
+
+/* For example, the terminal of a connection with SSH that is lost. The container has to wait, but not who wants to know
+ * about it, or to end it. The daemon cannot trust the client to give it files that do not block.
+ */
+void test_output_that_nobody_reads(void)
+{
+	char workdir[64];
+	char command[80];
+	char output[16];
+	static const char start[] = "ocre 1 start\nid=id\n\n";
+	const int zero_fd = open("/dev/zero", O_RDONLY | O_CLOEXEC);
+
+	snprintf(workdir, sizeof(workdir), "/tmp/ocre-test-%d.work", (int)getpid());
+	start_daemon_without_permissions(workdir);
+
+	for (int i = 0; i < 3; i++) {
+		int fds[2];
+
+		if (i < 2) {
+			/* Only root can open this terminal again */
+
+			TEST_ASSERT_EQUAL_INT(0, openpty(&fds[0], &fds[1], NULL, NULL, NULL));
+			TEST_ASSERT_EQUAL_INT(0, fchmod(fds[1], 0));
+		} else {
+			TEST_ASSERT_EQUAL_INT(0, pipe(fds));
+		}
+
+		const int flags = fcntl(fds[1], F_GETFL);
+
+		/* With this argument, it writes to the standard error */
+
+		assert_ok(raw_request(i == 1 ? "ocre 1 create\nid=id\nimage=cat.wasm\narg=-e\n\n"
+					     : "ocre 1 create\nid=id\nimage=cat.wasm\n\n"),
+			  "id", "id");
+
+		const int started = raw_connect();
+		TEST_ASSERT_EQUAL_INT(
+			0, ocre_ipc_send(started, start, sizeof(start) - 1, (const int[]){zero_fd, fds[1], fds[1]}, 3));
+
+		/* Until there is some output, and then until there is no space left */
+
+		struct pollfd pfd = {.fd = fds[0], .events = POLLIN};
+		TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 10000));
+		usleep(500000);
+
+		assert_ok(raw_request("ocre 1 containers\n\n"), "status", "running");
+
+		const int waiting = raw_request("ocre 1 wait\nid=id\n\n");
+		assert_ok(raw_request("ocre 1 stop\nid=id\n\n"), NULL, NULL);
+		usleep(200000);
+		assert_ok(raw_request("ocre 1 kill\nid=id\n\n"), NULL, NULL);
+		assert_ok(waiting, "exit_code", NULL);
+		assert_ok(started, "exit_code", NULL);
+		assert_ok(raw_request("ocre 1 remove\nid=id\n\n"), NULL, NULL);
+
+		/* The user shares the flags with the daemon */
+
+		TEST_ASSERT_EQUAL_HEX32(flags, fcntl(fds[1], F_GETFL));
+
+		close(fds[0]);
+		close(fds[1]);
+	}
+
+	close(zero_fd);
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	snprintf(command, sizeof(command), "rm -rf %s", workdir);
+	TEST_ASSERT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	daemon_start();
+}
+
+/* Nothing is lost if the terminal only takes a part of what is written */
+void test_slow_terminal(void)
+{
+	char output[16];
+	char data[4096];
+	char expected[16] = "";
+	int fds[2];
+	int next = 100000;
+	const int last = 120000;
+	size_t len = 0;
+	struct termios attributes;
+	static const char start[] = "ocre 1 start\nid=id\n\n";
+
+	TEST_ASSERT_EQUAL_INT(0, run("seq 100000 120000 > numbers.txt", output, sizeof(output)));
+	const int input = open("numbers.txt", O_RDONLY | O_CLOEXEC);
+
+	TEST_ASSERT_EQUAL_INT(0, openpty(&fds[0], &fds[1], NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(fds[1], &attributes));
+	cfmakeraw(&attributes);
+	TEST_ASSERT_EQUAL_INT(0, tcsetattr(fds[1], TCSANOW, &attributes));
+
+	assert_ok(raw_request("ocre 1 create\nid=id\nimage=cat.wasm\n\n"), "id", "id");
+	const int started = raw_connect();
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_ipc_send(started, start, sizeof(start) - 1, (const int[]){input, fds[1], fds[1]}, 3));
+
+	while (next <= last) {
+		struct pollfd pfd = {.fd = fds[0], .events = POLLIN};
+
+		/* Each time after some time without space, but not always the same */
+
+		usleep(next % 40 * 1000);
+		TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 10000));
+
+		ssize_t n = read(fds[0], data, sizeof(data));
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+
+		for (ssize_t i = 0; i < n; i++) {
+			if (!len) {
+				len = snprintf(expected, sizeof(expected), "%d\n", next++);
+			}
+
+			TEST_ASSERT_EQUAL_INT_MESSAGE(expected[strlen(expected) - len], data[i], expected);
+			len--;
+		}
+	}
+
+	assert_ok(started, "exit_code", "0");
+	close(input);
+	close(fds[0]);
+	close(fds[1]);
+	unlink("numbers.txt");
+}
+
 int main(void)
 {
 	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
@@ -2448,5 +2631,7 @@ int main(void)
 	RUN_TEST(test_pull);
 	RUN_TEST(test_logs_client_gone);
 	RUN_TEST(test_attach_client_gone_with_a_full_terminal);
+	RUN_TEST(test_output_that_nobody_reads);
+	RUN_TEST(test_slow_terminal);
 	return UNITY_END();
 }

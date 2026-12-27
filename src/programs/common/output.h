@@ -111,7 +111,10 @@ bool ocre_output_is_active(const struct ocre_output *output);
 void ocre_output_get_pfds(const struct ocre_output *output, struct pollfd pfds[OCRE_OUTPUT_PFDS]);
 
 /**
- * @brief Copy what is available. This does not block.
+ * @brief Copy what is available
+ *
+ * This only blocks for some milliseconds, also if nobody reads the targets. It uses the timer of the process for this,
+ * so the process needs a handler for SIGALRM, without SA_RESTART, and must not block this signal.
  */
 void ocre_output_process(struct ocre_output *output);
 

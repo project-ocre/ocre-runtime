@@ -74,6 +74,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - On Zephyr, writing to an existing file replaces its content.
 - `ocre pull` never leaves an incomplete image, also if the system crashes. In the firmware, it reports the errors of the server, and follows redirections.
 - A container that is blocked on its input, its output or the network can be killed.
+- On Linux, a container whose output nobody reads, for example because the connection to its terminal is lost, does not block `ocre ps`, `ocre stop` and `ocre kill`.
 - An image that is not valid cannot crash the daemon.
 - Two crashes of the firmware when containers use sockets.
 - On Linux, `ocre pull` does not follow a redirection from https to http.
