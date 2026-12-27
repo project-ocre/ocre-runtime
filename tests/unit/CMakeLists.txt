@@ -97,6 +97,10 @@ add_subdirectory(../../src/platform/posix OcrePlatform)
 add_subdirectory(../../src/runtime OcreRuntime)
 add_subdirectory(../../src/shell OcreShell)
 
+ocre_add_unit_test(worker
+    SOURCES common/worker_test.c
+)
+
 add_subdirectory(ocre)
 add_subdirectory(shell)
 add_subdirectory(platform)
