@@ -1657,8 +1657,8 @@ void test_image_is_not_a_file(void)
 #define OCRE_CLI OCRE_CLI_PATH
 #include "../attach.h"
 
-/* Read from a pipe until this text arrives, or until its end if it is NULL */
-static void expect_from(int fd, const char *text)
+/* Read from a pipe until one of these texts arrives, or until its end if they are NULL */
+static void expect_from(int fd, const char *text, const char *other)
 {
 	char output[1024];
 	size_t len = 0;
@@ -1672,7 +1672,7 @@ static void expect_from(int fd, const char *text)
 		len += n;
 		output[len] = '\0';
 
-		if (!n || (text && strstr(output, text))) {
+		if (!n || (text && (strstr(output, text) || strstr(output, other)))) {
 			TEST_ASSERT_EQUAL_MESSAGE(text != NULL, n > 0, output);
 			return;
 		}
@@ -1700,7 +1700,10 @@ void test_attach_protocol(void)
 		close(output[1]);
 
 		TEST_ASSERT_EQUAL_INT(6, write(input[1], "hello\n", 6));
-		expect_from(output[0], "hello\r\nhello\n");
+
+		/* The echo is usually first. Check terminal_expect_echo(). */
+
+		expect_from(output[0], "hello\r\nhello\n", "hello\nhello\r\n");
 
 		if (i == 0) {
 			/* Leave with the keys */
@@ -1715,7 +1718,7 @@ void test_attach_protocol(void)
 			/* Without saying anything. Then nobody uses our files anymore. */
 
 			close(s);
-			expect_from(output[0], NULL);
+			expect_from(output[0], NULL, NULL);
 			assert_running();
 		} else {
 			TEST_ASSERT_EQUAL_INT(1, write(input[1], "\003", 1));
