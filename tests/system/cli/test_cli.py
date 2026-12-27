@@ -3704,6 +3704,14 @@ class Restart(TestCase):
         self.assertGreater(time.monotonic() - start, 0.3)
         self.assertEqual("3\n", self.ok("ocre wait c"))
 
+    def test_created(self):
+        # The policy is only for after the first start, which the user does
+        self.ok("ocre create -d -n c --restart always cli.wasm out again")
+        first.wait(1)
+        self.assertStatus("CREATED", "c")
+        self.ok("ocre start c")
+        self.wait_for_runs(3)
+
     def test_failures(self):
         self.ok("ocre run -d -n c --restart on-failure cli.wasm out again trap")
         self.wait_for_runs(3)
