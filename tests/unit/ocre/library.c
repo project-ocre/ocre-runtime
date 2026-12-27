@@ -227,7 +227,9 @@ static void test_deinitialize_destroys_everything(void)
 
 	ocre_deinitialize();
 
-	TEST_ASSERT_EQUAL_INT(1, running->killed);
+	/* If the thread of the container is slow, it is killed again */
+
+	TEST_ASSERT_GREATER_THAN_INT(0, running->killed);
 	TEST_ASSERT_EQUAL_INT(2, fake.count);
 	TEST_ASSERT_EQUAL_INT(1, fake.containers[0].destroyed);
 	TEST_ASSERT_EQUAL_INT(1, fake.containers[1].destroyed);
@@ -412,8 +414,8 @@ static void test_destroy_context_with_containers(void)
 
 	TEST_ASSERT_EQUAL_INT(4, fake.count);
 	TEST_ASSERT_EQUAL_INT(0, fake.containers[0].killed);
-	TEST_ASSERT_EQUAL_INT(1, fake.containers[1].killed);
-	TEST_ASSERT_EQUAL_INT(1, fake.containers[2].killed);
+	TEST_ASSERT_GREATER_THAN_INT(0, fake.containers[1].killed);
+	TEST_ASSERT_GREATER_THAN_INT(0, fake.containers[2].killed);
 	TEST_ASSERT_EQUAL_INT(0, fake.containers[3].killed);
 
 	for (int i = 0; i < fake.count; i++) {
