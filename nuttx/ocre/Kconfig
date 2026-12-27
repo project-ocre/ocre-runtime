@@ -42,7 +42,7 @@ config SYSTEM_OCRE_VERSION
 
 config SYSTEM_OCRE_WAMR_VERSION
 	string "Version of WAMR"
-	default "86bfb5378dd9bcf058563038abd83ddc55bb706a"
+	default "0db92933172e6033a569657b4daae4b2c3265a0e"
 	---help---
 		Commit of https://github.com/project-ocre/wasm-micro-runtime. It
 		must be the one of the submodule in this version of Ocre.
