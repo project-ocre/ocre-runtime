@@ -1,0 +1,486 @@
+nshlib: Make a pipeline one process group.
+
+Ctrl-C only ended the last program of "a | b", because the terminal only knew
+this one. Now the programs of a pipeline are one process group, which has the
+terminal while the shell waits, as on Linux. Every other program that an
+interactive shell starts has its own process group too. Without this, tcgetpgrp()
+gave the ID of the program, which was not the one of its process group.
+
+The shell has no command that continues a stopped program. So if Ctrl-Z stops
+one that it waits for, it continues it.
+
+https://github.com/apache/nuttx-apps/pull/4501 has the part for pipelines.
+
+This needs CONFIG_SCHED_PROCESS_GROUPS. It comes after apps-redirection.patch, which
+changes the same function.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/builtin/exec_builtin.c b/builtin/exec_builtin.c
+index 7ab9a1e..ca05cc1 100644
+--- a/builtin/exec_builtin.c
++++ b/builtin/exec_builtin.c
+@@ -66,6 +66,9 @@ int exec_builtin(FAR const char *appname, FAR char * const *argv,
+   pid_t pid;
+   int index;
+   int ret;
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  pid_t pgrp = param ? param->pgrp : 0;
++#endif
+ 
+   /* Verify that an application with this name exists */
+ 
+@@ -148,6 +151,17 @@ int exec_builtin(FAR const char *appname, FAR char * const *argv,
+ 
+ #endif
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  if (pgrp != 0)
++    {
++      short flags;
++
++      posix_spawnattr_getflags(&attr, &flags);
++      posix_spawnattr_setflags(&attr, flags | POSIX_SPAWN_SETPGROUP);
++      posix_spawnattr_setpgroup(&attr, pgrp > 0 ? pgrp : 0);
++    }
++#endif
++
+   if (param)
+     {
+       /* Is input being redirected? */
+@@ -239,6 +253,10 @@ int exec_builtin(FAR const char *appname, FAR char * const *argv,
+         }
+     }
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++again:
++#endif
++
+ #ifdef CONFIG_LIBC_EXECFUNCS
+   /* Load and execute the application. */
+ 
+@@ -258,6 +276,17 @@ int exec_builtin(FAR const char *appname, FAR char * const *argv,
+       ret = pid < 0 ? -pid : 0;
+     }
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  if (ret == EPERM && pgrp > 0)
++    {
++      /* The process group has just ended: make a new one */
++
++      pgrp = 0;
++      posix_spawnattr_setpgroup(&attr, 0);
++      goto again;
++    }
++#endif
++
+   if (ret != 0)
+     {
+       serr("ERROR: task_spawn failed: %d\n", ret);
+diff --git a/include/nshlib/nshlib.h b/include/nshlib/nshlib.h
+index e561adf..57d5e6b 100644
+--- a/include/nshlib/nshlib.h
++++ b/include/nshlib/nshlib.h
+@@ -29,6 +29,7 @@
+ 
+ #include <nuttx/config.h>
+ 
++#include <sys/types.h>
+ #include <arpa/inet.h>
+ #include <stdbool.h>
+ 
+@@ -88,6 +89,14 @@ struct nsh_param_s
+   FAR const char *file_in;
+   FAR const char *file_out;
+   FAR const char *file_err;
++
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  /* The process group of the program: 0 is the process group of the caller,
++   * -1 a new process group, and else the program joins this process group.
++   */
++
++  pid_t pgrp;
++#endif
+ };
+ 
+ /****************************************************************************
+diff --git a/nshlib/nsh.h b/nshlib/nsh.h
+index d9243b4..0ad7b44 100644
+--- a/nshlib/nsh.h
++++ b/nshlib/nsh.h
+@@ -860,6 +860,19 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+                 FAR char **argv, FAR const struct nsh_param_s *param);
+ #endif
+ 
++/* The ID that the terminal gets for a program (its process group), and the
++ * wait for a program in the foreground.
++ */
++
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++int nsh_waitpid(pid_t pid, FAR int *status);
++#  define nsh_foreground(param, pid) \
++     ((param) != NULL && (param)->pgrp != 0 ? getpgid(pid) : (pid))
++#else
++#  define nsh_waitpid(pid, status) waitpid(pid, status, WUNTRACED)
++#  define nsh_foreground(param, pid) (pid)
++#endif
++
+ /* Working directory support */
+ 
+ FAR const char *nsh_getcwd(FAR struct nsh_vtbl_s *vtbl);
+diff --git a/nshlib/nsh_builtin.c b/nshlib/nsh_builtin.c
+index 37be6d9..a0c7731 100644
+--- a/nshlib/nsh_builtin.c
++++ b/nshlib/nsh_builtin.c
+@@ -122,7 +122,7 @@ int nsh_builtin(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+             {
+               /* Setup up to receive SIGINT if control-C entered. */
+ 
+-              tc = nsh_ioctl(vtbl, TIOCSCTTY, ret);
++              tc = nsh_ioctl(vtbl, TIOCSCTTY, nsh_foreground(param, ret));
+             }
+ 
+           /* Wait for the application to exit.  We did lock the scheduler
+@@ -143,7 +143,7 @@ int nsh_builtin(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+            * waitpid() to return with ECHILD.
+            */
+ 
+-          ret = waitpid(ret, &rc, WUNTRACED);
++          ret = nsh_waitpid(ret, &rc);
+           if (ret < 0)
+             {
+               /* If the child thread does not exist, waitpid() will return
+diff --git a/nshlib/nsh_execute.c b/nshlib/nsh_execute.c
+index 0add107..b1fb666 100644
+--- a/nshlib/nsh_execute.c
++++ b/nshlib/nsh_execute.c
+@@ -28,9 +28,11 @@
+ 
+ #include <errno.h>
+ #include <fcntl.h>
++#include <signal.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <unistd.h>
++#include <sys/wait.h>
+ 
+ #include <nuttx/lib/lib.h>
+ #include <nuttx/version.h>
+@@ -163,6 +165,43 @@ int nsh_saveresult(FAR struct nsh_vtbl_s *vtbl, int status)
+     }
+ }
+ 
++/****************************************************************************
++ * Name: nsh_waitpid
++ *
++ * Description:
++ *   Wait for a program in the foreground.  NSH has no command that continues
++ *   a stopped program.  So if Ctrl-Z stops the program, continue its process
++ *   group and wait again.  SIGSTOP still stops it.
++ *
++ ****************************************************************************/
++
++#if defined(CONFIG_SCHED_PROCESS_GROUPS) && defined(CONFIG_SCHED_WAITPID)
++int nsh_waitpid(pid_t pid, FAR int *status)
++{
++  pid_t pgrp;
++  int ret;
++
++  for (; ; )
++    {
++      ret = waitpid(pid, status, WUNTRACED);
++      if (ret > 0 && WIFSTOPPED(*status) && WSTOPSIG(*status) != SIGSTOP)
++        {
++          pgrp = getpgid(pid);
++          if (pgrp > 0)
++            {
++              kill(-pgrp, SIGCONT);
++            }
++        }
++      else if (ret >= 0 || errno != EINTR)
++        {
++          /* EINTR: Ctrl-Z also reached a shell that runs a script */
++
++          return ret;
++        }
++    }
++}
++#endif
++
+ /****************************************************************************
+  * Name: nsh_execute
+  ****************************************************************************/
+@@ -175,6 +214,22 @@ int nsh_execute(FAR struct nsh_vtbl_s *vtbl, int argc, FAR char *argv[],
+   int fd_in = STDIN_FILENO;
+   int ret;
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  struct nsh_param_s newpgrp;
++
++  /* A shell with a terminal gives it to the program.  The terminal belongs
++   * to a process group, so a program that is not in a pipeline also gets a
++   * process group: then tcgetpgrp() is getpgrp() in the program.
++   */
++
++  if (vtbl->isctty && param->pgrp == 0)
++    {
++      newpgrp      = *param;
++      newpgrp.pgrp = -1;
++      param        = &newpgrp;
++    }
++#endif
++
+ #ifndef CONFIG_NSH_DISABLESCRIPT
+   if ((vtbl->np.np_flags & NSH_PFLAG_SILENT) == 0)
+     {
+diff --git a/nshlib/nsh_fileapps.c b/nshlib/nsh_fileapps.c
+index 565d5ed..918bdaa 100644
+--- a/nshlib/nsh_fileapps.c
++++ b/nshlib/nsh_fileapps.c
+@@ -83,6 +83,9 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+   FAR char *appname;
+   int index;
+ #endif
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  pid_t pgrp = param ? param->pgrp : 0;
++#endif
+ 
+   /* Initialize the attributes file actions structure */
+ 
+@@ -248,11 +251,32 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+     }
+ #endif
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  if (pgrp != 0)
++    {
++      short flags;
++
++      posix_spawnattr_getflags(&attr, &flags);
++      posix_spawnattr_setflags(&attr, flags | POSIX_SPAWN_SETPGROUP);
++      posix_spawnattr_setpgroup(&attr, pgrp > 0 ? pgrp : 0);
++    }
++#endif
++
+   /* Execute the program. posix_spawnp returns a positive errno value on
+    * failure.
+    */
+ 
+   ret = posix_spawnp(&pid, cmd, &file_actions, &attr, argv, environ);
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  if (ret == EPERM && pgrp > 0)
++    {
++      /* The process group has just ended: make a new one */
++
++      posix_spawnattr_setpgroup(&attr, 0);
++      ret = posix_spawnp(&pid, cmd, &file_actions, &attr, argv, environ);
++    }
++#endif
++
+   if (ret == EACCES)
+     {
+       nsh_error(vtbl, "nsh: %s: Permission denied\n", cmd);
+@@ -295,7 +319,7 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+             {
+               /* Setup up to receive SIGINT if control-C entered. */
+ 
+-              tc = nsh_ioctl(vtbl, TIOCSCTTY, pid);
++              tc = nsh_ioctl(vtbl, TIOCSCTTY, nsh_foreground(param, pid));
+             }
+ 
+           /* Wait for the application to exit.  We did lock the scheduler
+@@ -311,7 +335,7 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
+            * waitpid() to return with ECHILD.
+            */
+ 
+-          ret = waitpid(pid, &rc, WUNTRACED);
++          ret = nsh_waitpid(pid, &rc);
+           if (ret < 0)
+             {
+               /* If the child thread doesn't exist, waitpid() will return the
+diff --git a/nshlib/nsh_parse.c b/nshlib/nsh_parse.c
+index a330915..2c4da90 100644
+--- a/nshlib/nsh_parse.c
++++ b/nshlib/nsh_parse.c
+@@ -34,7 +34,9 @@
+ #include <errno.h>
+ #include <nuttx/debug.h>
+ #include <sched.h>
++#include <signal.h>
+ #include <unistd.h>
++#include <sys/ioctl.h>
+ #include <sys/wait.h>
+ 
+ #ifdef CONFIG_NSH_CMDPARMS
+@@ -111,6 +113,13 @@
+ #  define NSH_MEMLIST_FREE(m)
+ #endif
+ 
++/* With process groups, a pipeline is one process group */
++
++#undef HAVE_PIPELINE_PGRP
++#if defined(CONFIG_NSH_PIPELINE) && defined(CONFIG_SCHED_PROCESS_GROUPS)
++#  define HAVE_PIPELINE_PGRP 1
++#endif
++
+ /* Do we need g_nullstring[]? */
+ 
+ #undef NEED_NULLSTRING
+@@ -249,6 +258,13 @@ static int nsh_parse_cmdparm(FAR struct nsh_vtbl_s *vtbl, FAR char *cmdline,
+                FAR const struct nsh_param_s *param);
+ #endif
+ 
++#ifdef HAVE_PIPELINE_PGRP
++static int nsh_execute_pgrp(FAR struct nsh_vtbl_s *vtbl, int argc,
++               FAR char *argv[], FAR struct nsh_param_s *param);
++#else
++#  define nsh_execute_pgrp(v,c,a,p) nsh_execute(v,c,a,p)
++#endif
++
+ static int nsh_parse_command(FAR struct nsh_vtbl_s *vtbl, FAR char *cmdline);
+ 
+ /****************************************************************************
+@@ -2148,6 +2164,75 @@ exit:
+ }
+ #endif
+ 
++/****************************************************************************
++ * Name: nsh_execute_pgrp
++ *
++ * Description:
++ *   Execute a command, which can be a part of a pipeline.  All processes of
++ *   a pipeline are in the process group param->pgrp.  It is the foreground
++ *   process group of the terminal while NSH waits for the last command, also
++ *   if NSH runs that command itself, so that Ctrl-C ends the pipeline.
++ *
++ ****************************************************************************/
++
++#ifdef HAVE_PIPELINE_PGRP
++static int nsh_execute_pgrp(FAR struct nsh_vtbl_s *vtbl, int argc,
++                            FAR char *argv[], FAR struct nsh_param_s *param)
++{
++  pid_t lastpid = vtbl->np.np_lastpid;
++  sigset_t oldmask;
++  sigset_t mask;
++  pid_t pgrp;
++  int tc = ERROR;
++  int ret;
++
++  if (param->pgrp == 0)
++    {
++      return nsh_execute(vtbl, argc, argv, param);
++    }
++
++  /* A process group ends with its last process.  Then make a new one. */
++
++  if (param->pgrp > 0 && kill(-param->pgrp, 0) < 0)
++    {
++      param->pgrp = -1;
++    }
++
++  if (param->pgrp > 0 && !vtbl->np.np_bg)
++    {
++      tc = nsh_ioctl(vtbl, TIOCSCTTY, param->pgrp);
++    }
++
++  /* NSH cannot continue a stopped pipeline: its programs inherit a signal
++   * mask that blocks SIGTSTP.
++   */
++
++  sigemptyset(&mask);
++  sigaddset(&mask, SIGTSTP);
++  sigprocmask(SIG_BLOCK, &mask, &oldmask);
++  ret = nsh_execute(vtbl, argc, argv, param);
++  sigprocmask(SIG_SETMASK, &oldmask, NULL);
++
++  if (tc == 0)
++    {
++      nsh_ioctl(vtbl, TIOCNOTTY, 0);
++    }
++
++  /* The next program joins the process group of this one */
++
++  if (vtbl->np.np_lastpid != lastpid)
++    {
++      pgrp = getpgid(vtbl->np.np_lastpid);
++      if (pgrp > 0)
++        {
++          param->pgrp = pgrp;
++        }
++    }
++
++  return ret;
++}
++#endif
++
+ /****************************************************************************
+  * Name: nsh_parse_command
+  *
+@@ -2540,7 +2625,16 @@ static int nsh_parse_command(FAR struct nsh_vtbl_s *vtbl, FAR char *cmdline)
+           bg_save = vtbl->np.np_bg;
+           vtbl->np.np_bg = true;
+ 
+-          ret = nsh_execute(vtbl, 4, sh_argv, &param);
++#ifdef HAVE_PIPELINE_PGRP
++          /* A shell with a terminal starts the pipeline in a new group */
++
++          if (vtbl->isctty && param.pgrp == 0)
++            {
++              param.pgrp = -1;
++            }
++#endif
++
++          ret = nsh_execute_pgrp(vtbl, 4, sh_argv, &param);
+           lib_put_tempbuffer(sh_arg2);
+ 
+           vtbl->np.np_bg = bg_save;
+@@ -2625,7 +2719,7 @@ static int nsh_parse_command(FAR struct nsh_vtbl_s *vtbl, FAR char *cmdline)
+ 
+   /* Then execute the command */
+ 
+-  ret = nsh_execute(vtbl, argc, argv, &param);
++  ret = nsh_execute_pgrp(vtbl, argc, argv, &param);
+ 
+ dynlist_free:
+ 
+diff --git a/nshlib/nsh_system.c b/nshlib/nsh_system.c
+index ae14779..bca8769 100644
+--- a/nshlib/nsh_system.c
++++ b/nshlib/nsh_system.c
+@@ -28,6 +28,7 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
+ #include <sys/ioctl.h>
+ #include <assert.h>
+ 
+@@ -40,9 +41,27 @@
+ 
+ static int nsh_system_(int argc, FAR char *argv[], int isctty)
+ {
+-  FAR struct console_stdio_s *pstate = nsh_newconsole(isctty);
++  FAR struct console_stdio_s *pstate;
+   int ret;
+ 
++#ifdef CONFIG_SCHED_PROCESS_GROUPS
++  /* The parent put this shell into a process group of its own, or the
++   * process group is in the foreground, or the shell cannot reach the
++   * terminal (nsh_ioctl() uses stdout): another shell takes care of the
++   * terminal.  If this shell is not interactive, it leaves the terminal and
++   * the process group as they are, so that Ctrl-C ends all the programs.
++   */
++
++  if (isctty && (argc > 1 || !isatty(STDIN_FILENO)) &&
++      (getpgrp() != getpgid(getppid()) ||
++       getpgrp() == tcgetpgrp(STDOUT_FILENO) ||
++       !isatty(STDOUT_FILENO)))
++    {
++      isctty = false;
++    }
++#endif
++
++  pstate = nsh_newconsole(isctty);
+   DEBUGASSERT(pstate != NULL);
+ 
+   /* At its prompt an interactive shell is not the foreground process, so

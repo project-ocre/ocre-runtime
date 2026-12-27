@@ -1,0 +1,26 @@
+sched/task: Close the files of a program that could not start.
+
+If posix_spawn() failed after it had copied the files for the new program, they
+stayed open forever. This happens with a pipeline, if the process group of the
+first program has already ended when the next one wants to join it.
+
+This is commit f54037058c of NuttX, by dengwenqi, which is newer than the one that
+we use: https://github.com/apache/nuttx/pull/21774
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/sched/task/task_init.c b/sched/task/task_init.c
+index 4d7b51d66634b..0b4deff8a5e97 100644
+--- a/sched/task/task_init.c
++++ b/sched/task/task_init.c
+@@ -378,5 +378,10 @@ void nxtask_uninit(FAR struct tcb_s *tcb)
+    * itself.
+    */
+ 
++  /* nxsched_release_tcb does not release group resources;
++   * group_leave is needed to free env/files allocated by nxtask_init.
++   */
++
++  group_leave(tcb);
+   nxsched_release_tcb(tcb, tcb->flags & TCB_FLAG_TTYPE_MASK);
+ }

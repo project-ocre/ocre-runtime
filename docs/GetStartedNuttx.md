@@ -84,9 +84,14 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
 | `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
 | `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | Only our tests need this one |
+| `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
+| `apps-shell-ctrl-c.patch` ([4501](https://github.com/apache/nuttx-apps/pull/4501)) | With a pipe, Ctrl-C only ends the last program |
+| `nuttx-spawn-failure.patch` ([21774](https://github.com/apache/nuttx/pull/21774) by dengwenqi) | The files of a program that cannot start stay open. With a pipe, this can happen if the first program ends very early |
+| `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
 | `nuttx-sim-family.patch` | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
+| `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 
@@ -131,7 +136,10 @@ And these ones for the `ocre` command:
 |--------|-----|
 | `CONFIG_NET_LOCAL_SCM` | `ocre` gives its terminal to `ocred` |
 | `CONFIG_NETUTILS_WEBCLIENT` | `ocre pull` |
-| `CONFIG_TTY_SIGINT` | Ctrl-C |
+| `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | Ctrl-C ends a program |
+| `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](#add-it-to-your-own-system) |
+| `CONFIG_SCHED_PROCESS_GROUPS` | Ctrl-C ends all the programs of a pipe |
+| `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. |
 | `CONFIG_NSH_PIPELINE` | [Pipes](programs/nuttx.md#files-and-pipes) |
 | `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE`, `CONFIG_SYSTEM_TELNETD_SESSION_STACKSIZE` | Stack of the shell: of the first one, of the ones for pipes, and of the ones with telnet. **At least `8192`.** The default is 2 KB, and also 4 KB were not enough: `ps` used 4096 bytes on an ESP32-S3, and NuttX crashed |
 | `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
