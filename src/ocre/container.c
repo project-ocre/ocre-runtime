@@ -91,7 +91,6 @@ struct ocre_container {
 	int exit_code;
 	struct waiter *waiting;		  /* Threads that wait for it to exit */
 	int references;			  /* Who still uses this structure. The context is one of them. */
-	int readers;			  /* Threads that read its log */
 	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
 	const char *directory;		  /* Where it is saved. NULL if it is not. */
 	int starts_at_boot;		  /* The same as in the directory: 1 or 0. Negative if it is not known. */
@@ -341,6 +340,8 @@ static int init_condition(pthread_cond_t *cond)
 
 static void free_container(struct ocre_container *container)
 {
+	close_log(container);
+
 	int rc = pthread_mutex_destroy(&container->mutex);
 	if (rc) {
 		LOG_ERR("Failed to deinitialize mutex: rc=%d", rc);
@@ -503,11 +504,6 @@ static void set_running_locked(struct ocre_container *container)
  */
 static void remove_itself_locked(struct ocre_container *container)
 {
-	/* Who still reads the log must not block the whole context */
-
-	while (container->readers && !pthread_cond_wait(&container->cond_stop, &container->mutex)) {
-	}
-
 	unlock(container);
 	ocre_context_container_ended(container->auto_remove, container);
 	lock(container);
@@ -1312,25 +1308,17 @@ int ocre_container_destroy(struct ocre_container *container, struct ocre_error *
 	}
 
 	/* From now on, nobody can use it. It has already exited, but there can be other threads that are just about to
-	 * know it.
+	 * know it, or that still read its log. Do not wait for them, because the context is locked: who reads can be
+	 * blocked for as long as the user wants.
 	 */
 
 	container->status = OCRE_CONTAINER_STATUS_UNKNOWN;
-
-	while (container->readers) {
-		int rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
-		if (rc) {
-			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
-			break;
-		}
-	}
 
 	if (container->runtime) {
 		container->runtime->destroy(container->runtime_context);
 	}
 
 	close_input(container);
-	close_log(container);
 
 	ocre_util_string_array_free(container->argv);
 	ocre_util_string_array_free(container->envp);
@@ -1963,7 +1951,7 @@ static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *posi
 	return 1;
 }
 
-/* From now on, nobody can remove the container until end_reading() */
+/* The log stays until ocre_container_release(), also if the container is removed */
 static int begin_reading(struct ocre_container *container, struct ocre_error *error)
 {
 	if (container->logged[0].fd < 0 && container->logged[1].fd < 0) {
@@ -1976,7 +1964,7 @@ static int begin_reading(struct ocre_container *container, struct ocre_error *er
 	const bool exists = container->status != OCRE_CONTAINER_STATUS_UNKNOWN && !container->removing;
 
 	if (exists) {
-		container->readers++;
+		container->references++;
 	} else {
 		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", container->id);
 	}
@@ -1984,21 +1972,6 @@ static int begin_reading(struct ocre_container *container, struct ocre_error *er
 	unlock(container);
 
 	return exists ? 0 : -1;
-}
-
-static void end_reading(struct ocre_container *container)
-{
-	lock(container);
-
-	container->readers--;
-
-	if (!container->readers) {
-		/* Somebody could be waiting for us to remove the container */
-
-		notify_all(container);
-	}
-
-	unlock(container);
 }
 
 /* If it is not running, and not about to start again, then everything is already in the log */
@@ -2055,7 +2028,7 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 		}
 	} while (running && ret >= 0 && !cancelled);
 
-	end_reading(container);
+	ocre_container_release(container);
 
 	if (cancelled) {
 		return 1;
@@ -2206,7 +2179,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 	if (!running || !log) {
 		ocre_error_set(error, running ? OCRE_ERROR_FAILED : OCRE_ERROR_NOT_RUNNING, "Container '%s' %s",
 			       container->id, running ? "does not have logs" : "is not running");
-		end_reading(container);
+		ocre_container_release(container);
 		return -1;
 	}
 
@@ -2234,7 +2207,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		}
 	} while (running && !ret);
 
-	end_reading(container);
+	ocre_container_release(container);
 
 	return ret;
 }
