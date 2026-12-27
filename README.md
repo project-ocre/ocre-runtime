@@ -36,7 +36,7 @@ ocre logs -f app
 
   ```c
   int tick = open("/dev/tick", O_RDONLY);
-  int led = open("/dev/led", O_WRONLY);
+  int led = open("/dev/led/value", O_WRONLY);
   char line[32];
 
   while (read(tick, line, sizeof(line)) > 0) {

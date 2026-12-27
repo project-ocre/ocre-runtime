@@ -137,7 +137,10 @@ static void test_edge(void)
 
 	change(1);
 
-	struct ocre_vfs_file *files[] = {mounted_file(OCRE_VFS_READ, false), mounted_file(OCRE_VFS_READ, false)};
+	struct ocre_vfs_file *files[2];
+
+	TEST_ASSERT_EQUAL_INT(0, mounted_open_path("edge", OCRE_VFS_READ, false, &files[0]));
+	TEST_ASSERT_EQUAL_INT(0, mounted_open_path("edge", OCRE_VFS_READ, false, &files[1]));
 
 	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(files[0], buffer, 4, 0, true, NULL));
 

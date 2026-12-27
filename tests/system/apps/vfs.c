@@ -620,7 +620,7 @@ static int test_wait(const char *operation, bool stop)
 		{"poll-mixed-timer", "/dev/tick", O_RDWR},
 		{"receive", "/net/echo", O_RDWR},
 		{"send", "/net/full", O_RDWR},
-		{"read-button", "/dev/button", O_RDONLY},
+		{"read-button", "/dev/button/edge", O_RDONLY},
 		{"read-idle", "/dev/timerfd", O_RDWR},
 		{"poll-idle", "/dev/timerfd", O_RDWR},
 		{"poll-mixed-idle", "/dev/timerfd", O_RDWR},
@@ -1670,8 +1670,8 @@ static int check_level(int fd, const char *expected)
 static int test_gpio_output(void)
 {
 	struct stat st;
-	int led = open("/dev/led", O_RDWR);
-	int low = open("/dev/led-low", O_WRONLY);
+	int led = open("/dev/led/value", O_RDWR);
+	int low = open("/dev/led-low/value", O_WRONLY);
 
 	CHECK(led >= 0 && low >= 0);
 	CHECK(!fstat(led, &st) && S_ISREG(st.st_mode) && st.st_size == 2);
@@ -1688,7 +1688,7 @@ static int test_gpio_output(void)
 
 	/* As with "cat" */
 
-	CHECK(has_content("/dev/led", "1\n"));
+	CHECK(has_content("/dev/led/value", "1\n"));
 
 	return 0;
 }
@@ -1698,13 +1698,13 @@ static int test_gpio_output(void)
 
 static int test_gpio_input(void)
 {
-	int button = open("/dev/button", O_RDONLY);
-	int level = open("/dev/level", O_RDONLY);
+	int button = open("/dev/button/edge", O_RDONLY);
+	int level = open("/dev/level/value", O_RDONLY);
 	struct pollfd pfds[] = {{.fd = 0, .events = POLLIN}, {.fd = button, .events = POLLIN}};
 	char buffer[8] = "";
 
 	CHECK(button >= 0 && level >= 0);
-	CHECK(FAILS(open("/dev/button", O_RDWR), EACCES));
+	CHECK(FAILS(open("/dev/button/edge", O_RDWR), EACCES));
 	CHECK(poll(pfds, 2, 50) == 0);
 	CHECK(!check_level(level, "0\n"));
 
@@ -1734,10 +1734,11 @@ static int test_gpio_more(void)
 {
 	char buffer[8] = "";
 	struct stat st;
+	int type;
 
 	/* It is already configured, so it can also be opened only for reading */
 
-	int fd = open("/dev/led", O_RDONLY);
+	int fd = open("/dev/led/value", O_RDONLY);
 	CHECK(fd >= 0);
 	CHECK(read(fd, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "0\n"));
 	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
@@ -1748,20 +1749,30 @@ static int test_gpio_more(void)
 
 	/* As with "echo" in a shell */
 
-	FILE *file = fopen("/dev/led", "w");
+	FILE *file = fopen("/dev/led/value", "w");
 	CHECK(file && fprintf(file, "%d\n", 1) == 2 && !fclose(file));
-	CHECK(has_content("/dev/led", "1\n"));
-	fd = open("/dev/led", O_RDWR);
+	CHECK(has_content("/dev/led/value", "1\n"));
+	fd = open("/dev/led/value", O_RDWR);
 	CHECK(fd >= 0 && FAILS(ftruncate(fd, 0), EINVAL));
 
-	CHECK(FAILS(open("/dev/level", O_WRONLY), EACCES));
-	fd = open("/dev/level", O_RDONLY);
+	CHECK(FAILS(open("/dev/level/value", O_WRONLY), EACCES));
+	fd = open("/dev/level/value", O_RDONLY);
 	struct pollfd pfd = {.fd = fd, .events = POLLIN};
 	CHECK(fd >= 0 && poll(&pfd, 1, -1) == 1);
 	CHECK(FAILS(write(fd, "1", 1), EBADF));
 
-	CHECK(!stat("/dev/button", &st) && S_ISCHR(st.st_mode));
-	fd = open("/dev/button", O_RDONLY | O_NONBLOCK);
+	/* Each pin is a directory. This one has two files. */
+
+	CHECK(!stat("/dev/button", &st) && S_ISDIR(st.st_mode));
+	CHECK(count_entries("/dev/button", "value", &type) == 1 && type == DT_REG);
+	CHECK(count_entries("/dev/button", "edge", &type) == 1 && type == DT_CHR);
+	CHECK(count_entries("/dev/led", "value", &type) == 1);
+	CHECK(count_entries("/dev/led", "edge", &type) == 0);
+	CHECK(FAILS(open("/dev/led", O_WRONLY), EISDIR));
+	CHECK(FAILS(open("/dev/led/edge", O_RDONLY), ENOENT));
+
+	CHECK(!stat("/dev/button/edge", &st) && S_ISCHR(st.st_mode));
+	fd = open("/dev/button/edge", O_RDONLY | O_NONBLOCK);
 	CHECK(fd >= 0);
 	CHECK(FAILS(read(fd, buffer, sizeof(buffer)), EAGAIN));
 	CHECK(FAILS(lseek(fd, 0, SEEK_SET), ESPIPE));
@@ -1769,8 +1780,14 @@ static int test_gpio_more(void)
 	pfd.fd = fd;
 	CHECK(write(1, "ready", 5) == 5);
 	CHECK(poll(&pfd, 1, 200) == 0);
+	CHECK(has_content("/dev/button/value", "1\n"));
 	CHECK(write(1, "ready", 5) == 5);
 	CHECK(poll(&pfd, 1, 5000) == 1);
+
+	/* Reading the level does not take the change away */
+
+	CHECK(has_content("/dev/button/value", "0\n"));
+	CHECK(poll(&pfd, 1, 0) == 1);
 	CHECK(read(fd, buffer, sizeof(buffer)) == 2 && !strcmp(buffer, "0\n"));
 
 	return 0;
@@ -2522,8 +2539,8 @@ static int test_stream_client(void)
 static int test_gpio_name(void)
 {
 	char buffer[8] = "";
-	int led = open("/dev/led", O_RDWR);
-	int button = open("/dev/button", O_RDONLY);
+	int led = open("/dev/led/value", O_RDWR);
+	int button = open("/dev/button/edge", O_RDONLY);
 
 	CHECK(led >= 0 && button >= 0);
 	CHECK(!check_level(led, "0\n"));
@@ -2596,7 +2613,7 @@ static int test_mmio(void)
 static int test_gpio_register(void)
 {
 	uint32_t value = 0;
-	int led = open("/dev/led", O_WRONLY);
+	int led = open("/dev/led/value", O_WRONLY);
 	int regs = open("/dev/regs", O_RDWR);
 
 	CHECK(led >= 0 && regs >= 0);

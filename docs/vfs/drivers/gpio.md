@@ -5,11 +5,18 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Driver gpio
 
-A file that is a pin of the board. Use it for a LED, a button, a relay, or anything else that is only on or off. The level is text, `0` or `1`.
+A directory that is a pin of the board. Use it for a LED, a button, a relay, or anything else that is only on or off. It has one or two files:
+
+| File | Exists | What it is |
+|------|--------|------------|
+| `PATH/value` | Always | The level now, as text: `0` or `1`. With the option `out`, writing to it changes the level |
+| `PATH/edge` | Only with the option `edge` | A read waits until the level changes |
+
+So a program that waits for a button and also wants to know if it is pressed now, only needs one `-D`.
 
 It works on Zephyr and [NuttX](#names-on-nuttx), and an image does not have to know which one it is. It needs `CONFIG_OCRE_VFS_GPIO`, which is enabled by default if there are virtual files, and `CONFIG_GPIO` on Zephyr or `CONFIG_DEV_GPIO` on NuttX. The [firmware](../../samples/firmware.md) sample has it on all the boards.
 
-**Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+**Experimental:** these files can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
 ## Options
 
@@ -26,9 +33,11 @@ It works on Zephyr and [NuttX](#names-on-nuttx), and an image does not have to k
 | `low`          | Without `name`: the pin is active when it is low. Then `1` means low, and `0` means high |
 | `pull=up`, `pull=down` | Without `name`: enables the resistor of the pin |
 | `out`          | The pin is an output. Without it, it is an input |
-| `edge=rising`  | Only for an input: a read waits until the level changes from `0` to `1` |
+| `edge=rising`  | Only for an input: there is also the file `edge`, where a read waits until the level changes from `0` to `1` |
 | `edge=falling` | The same, from `1` to `0` |
 | `edge=both`    | The same, for both |
+
+The options decide what the container can do with the pin. The container cannot change them.
 
 On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exist there.
 
@@ -64,7 +73,7 @@ NuttX itself registers other pins of the boards as `gpio0`, `gpio1` and so on, o
 
 The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge.
 
-Each file that waits for a change of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If there are too few, the log of Ocre says it once, and the pin looks as if it did not change.
+Each open file `edge` of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If there are too few, the log of Ocre says it once, and the pin looks as if it did not change.
 
 ### Ports
 
@@ -80,10 +89,10 @@ A pin only has one configuration. So while a container has a pin with `edge`, fr
 
 ## Functions
 
-There are three kinds of files:
+`PATH` itself is a directory. `ls` and `readdir()` show its files. A later version of Ocre can have more of them, so ignore the ones that you do not know.
 
-| Function | Output (`out`) | Input | Input with `edge` |
-|----------|----------------|-------|-------------------|
+| Function | `value` of an output (`out`) | `value` of an input | `edge` |
+|----------|------------------------------|---------------------|--------|
 | `open()` | Always works | Only for reading. Otherwise, it fails with `EACCES` | The same |
 | `read()` | Returns what was written last | Returns the level | Waits for the next change, and returns the level after it |
 | `read()` again | The end of the file. Open it again, or use `pread()` with the offset 0 | The same | Waits for the next change |
@@ -92,25 +101,28 @@ There are three kinds of files:
 | `lseek()`, `pread()` | As in any file | The same | Fail with `ESPIPE` |
 | `stat()`, `fstat()` | A regular file, with the size 2 | The same | A character device |
 
-A read never returns less than the level and the end of the line, unless the buffer is smaller. With `edge`, it then fails with `EMSGSIZE`, and the change is not lost.
+A read never returns less than the level and the end of the line, unless the buffer is smaller. For `edge`, it then fails with `EMSGSIZE`, and the change is not lost.
 
-With `edge`:
+For `edge`:
 
 - Only changes after `open()` count.
-- If the level changes more than once between two reads, the container only gets one of them, with the level of this moment. So after `edge=rising`, a read can return `0`: the button was pressed, and is not pressed anymore.
+- Reading `value` does not take a change away.
+- If the level changes more than once between two reads, the container only gets one of them, with the level of this moment. So with `edge=rising`, a read can return `0`: the button was pressed, and is not pressed anymore.
 - With `O_NONBLOCK`, a read fails with `EAGAIN` if there was no change.
 - Mechanical buttons bounce: one press gives several changes. The driver does not filter them. Wait some milliseconds after the first one.
 
-If an output is open more than once, all of them are the same pin, and `toggle` works as expected. If two containers have the same output, each one only knows what it has written itself, and Ocre does not prevent this.
+If `value` of an output is open more than once in a container, all of them are the same pin, and `toggle` works as expected. If two containers have the same output, each one only knows what it has written itself, and Ocre does not prevent this.
 
 ## Errors
 
 | Function  | Error      | Reason |
 |-----------|------------|--------|
-| `open()`  | `EACCES`   | An input was opened for writing |
+| `open()`  | `EACCES`   | `value` of an input, or `edge`, was opened for writing |
+| `open()`  | `EISDIR`   | The directory was opened for writing. Use `PATH/value` |
+| `open()`  | `ENOENT`   | There is no such file, for example `edge` without this option |
 | `write()` | `EINVAL`   | It is not `0`, `1` or `toggle` |
-| `read()`  | `EMSGSIZE` | Only with `edge`: the buffer has less than 2 bytes |
-| `read()`  | `EAGAIN`   | Only with `edge` and `O_NONBLOCK` |
+| `read()`  | `EMSGSIZE` | Only `edge`: the buffer has less than 2 bytes |
+| `read()`  | `EAGAIN`   | Only `edge`, with `O_NONBLOCK`: there was no change |
 | `read()`, `write()` | Others, such as `EIO` | The driver of the system failed |
 
 The container is not created if there is no such name, port or pin, or if the pin cannot be configured in this way. For example, not every port has interrupts, which `edge` needs. The [log](../Mounting.md#errors) has the reason.
@@ -130,7 +142,7 @@ This program changes a LED each time that a [timer](timer.md) expires, and print
 
 int main(void)
 {
-	int led = open("/dev/led", O_RDWR);
+	int led = open("/dev/led/value", O_RDWR);
 	int tick = open("/dev/tick", O_RDONLY);
 	char text[32];
 
@@ -201,17 +213,17 @@ This program counts how many times a button was pressed, and ends after 3 times.
 
 int main(void)
 {
-	int button = open("/dev/button", O_RDONLY);
+	int button = open("/dev/button/edge", O_RDONLY);
 	char level[2];
 
 	if (button < 0) {
-		perror("/dev/button");
+		perror("/dev/button/edge");
 		return 1;
 	}
 
 	for (int i = 1; i <= 3; i++) {
 		if (read(button, level, sizeof(level)) != sizeof(level)) {
-			perror("/dev/button");
+			perror("/dev/button/edge");
 			return 1;
 		}
 

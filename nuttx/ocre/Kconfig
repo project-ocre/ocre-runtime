@@ -323,7 +323,7 @@ config OCRE_VFS_GPIO
 	depends on DEV_GPIO
 	depends on DEV_GPIO_NPOLLWAITERS != 0
 	---help---
-		A file which is a pin of the board: a device in /dev that was
+		A directory which is a pin of the board: a device in /dev that was
 		registered with gpio_pin_register() or gpio_pin_register_byname().
 
 		To wait for changes of a pin, DEV_GPIO_NPOLLWAITERS has to be at

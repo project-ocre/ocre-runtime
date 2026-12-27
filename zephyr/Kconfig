@@ -454,7 +454,8 @@ config OCRE_VFS_GPIO
     depends on GPIO
     select DEVICE_DT_METADATA
     help
-      A file which is a pin of a GPIO port.
+      A directory which is a pin of a GPIO port. Its files are the level
+      and the changes.
 
 config OCRE_VFS_MMIO
     bool "Driver 'mmio'"
