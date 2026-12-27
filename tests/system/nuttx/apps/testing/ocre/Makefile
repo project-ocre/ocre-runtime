@@ -9,9 +9,10 @@ PRIORITY = SCHED_PRIORITY_DEFAULT
 MODULE = y
 
 ifeq ($(CONFIG_OCRE_TEST_COMMANDS),y)
-PROGNAME = yes seq head tail silent
+PROGNAME = yes seq head tail request
 STACKSIZE = $(CONFIG_DEFAULT_TASK_STACKSIZE)
-MAINSRC = tools/yes.c tools/seq.c tools/head.c tools/tail.c tools/silent.c
+MAINSRC = tools/yes.c tools/seq.c tools/head.c tools/tail.c tools/request.c
+CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ipc/include
 endif
 
 # build.sh sets OCRE_TEST_SOURCE. The suite is not in Kconfig, because NuttX builds everything again if its

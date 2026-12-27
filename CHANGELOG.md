@@ -40,7 +40,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed. Ctrl-C ends a command that waits for a container.
 - `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
 - **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/cli/commands.md#output-for-programs).
-- **A [protocol](docs/DaemonProtocol.md) of plain text for the daemon**, so a client can be written in any language, or in a shell script.
+- **A [protocol](docs/DaemonProtocol.md) of plain text for the daemon**, on Linux and NuttX, so a client can be written in any language, or in a shell script. On NuttX, there is also a [client library](docs/programs/nuttx.md#client-library) for other applications of the firmware, and the `ocre` command can be left out.
 - [Custom runtime engines](docs/CustomRuntime.md), with a sample.
 - An [SBOM](docs/Sbom.md) for each package and each firmware: the list of everything that is in it, with the licenses.
 - The documentation as a website, with an API reference.

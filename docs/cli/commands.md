@@ -156,6 +156,8 @@ The options are the same as for [`container create`](#container-create), which a
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
+On Linux and NuttX, Ctrl-C kills a container without `-d`, with [limits for telnet on NuttX](../programs/nuttx.md#telnet). If it reads from the terminal, a line that you type before it has ended can still go to it, and not to the shell.
+
 ### `container start`
 
 Starts a container in the Ocre context.
@@ -247,7 +249,7 @@ These are the last lines that the container wrote since the user last started it
 
 On Linux, the logs of a detached container also have the errors of the runtime engine, for example why it was aborted. For the other containers, these go to the standard error of `ocre` in daemonless, and to the log of the daemon. If the output of the container was redirected by an application that uses the API, there are no logs.
 
-Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running. It is not possible with MCUmgr on Zephyr, because there is no keyboard.
+Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running. It is not possible [with telnet on NuttX](../programs/nuttx.md#telnet), and with MCUmgr on Zephyr, because there is no keyboard.
 
 ### `container attach`
 
@@ -425,7 +427,7 @@ What a command returns to the shell, for example in `$?`, or in `retval` in the 
 | 0 | The command succeeded. |
 | 1 | The command failed. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
-| 130 | The user ended the command with Ctrl-C. |
+| 130 | The user ended the command with Ctrl-C, on Linux. On NuttX, this is 1. |
 
 `run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#container-wait) prints:
 

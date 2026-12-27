@@ -83,13 +83,16 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `nuttx-esp-ws2812-open.patch` | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
 | `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
 | `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
-| `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | Only our tests need this one |
+| `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
+| `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | A client that does not read a long answer of `ocred` blocks one of its threads, and `ocred` cannot end |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
 | `apps-shell-ctrl-c.patch` ([4501](https://github.com/apache/nuttx-apps/pull/4501)) | With a pipe, Ctrl-C only ends the last program |
 | `nuttx-spawn-failure.patch` ([21774](https://github.com/apache/nuttx/pull/21774) by dengwenqi) | The files of a program that cannot start stay open. With a pipe, this can happen if the first program ends very early |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
+| `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
+| `nuttx-telnet-pgrp.patch` | In the simulator, `ocre attach` gets no input in a telnet session |
 | `nuttx-sim-family.patch` | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
 
@@ -139,7 +142,7 @@ And these ones for the `ocre` command:
 | `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | Ctrl-C ends a program |
 | `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](#add-it-to-your-own-system) |
 | `CONFIG_SCHED_PROCESS_GROUPS` | Ctrl-C ends all the programs of a pipe |
-| `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. |
+| `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. The `ocre` command then has its own memory, with `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
 | `CONFIG_NSH_PIPELINE` | [Pipes](programs/nuttx.md#files-and-pipes) |
 | `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE`, `CONFIG_SYSTEM_TELNETD_SESSION_STACKSIZE` | Stack of the shell: of the first one, of the ones for pipes, and of the ones with telnet. **At least `8192`.** The default is 2 KB, and also 4 KB were not enough: `ps` used 4096 bytes on an ESP32-S3, and NuttX crashed |
 | `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
@@ -166,11 +169,14 @@ These are the options of Ocre:
 | `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | How many [connections](vfs/drivers/tcp_server.md#limits) each of these files can have at the same time, and how many clients can wait for each server | 5 and 2 |
 | `CONFIG_OCRE_WAMR_AOT` | Images that are compiled ahead of time. This was not tested | No |
 | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | Log of each container, in bytes. With 0, there are no logs | 4096 |
-| `CONFIG_SYSTEM_OCRE_DAEMON` | The `ocred` and `ocre` programs | Yes |
+| `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](programs/nuttx.md), and the [client library](programs/nuttx.md#client-library) | Yes |
+| `CONFIG_SYSTEM_OCRE_CLI` | The `ocre` command. Without it, only applications can control `ocred` | Yes |
+| `CONFIG_SYSTEM_OCRE_STACKSIZE` | Stack of the `ocre` command, in bytes. In our tests, it used up to 2640 on an ESP32-S3 | 4096, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more |
+| `CONFIG_SYSTEM_OCRE_HEAPSIZE` | Memory of the `ocre` command, in bytes, in addition to its stack. If a command needs more, it fails with a message: with the default, this is `ocre images` with more than about 50 images | 16384, or 1114112 in the simulator |
 | `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | Stack of `ocred`, in bytes. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more |
 | `CONFIG_OCRE_START_DELAY` | How many seconds after the start of `ocred` the containers [start again](programs/nuttx.md#after-a-restart) | 5 |
 | `CONFIG_OCRE_MAX_COMMANDS` | How many `ocre` commands can run at the same time | 8 |
-| `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of each one of them in `ocred`, in bytes | 8192, or 65536 in the simulator |
+| `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of the thread that each one of them has in `ocred`, in bytes | 8192, or 65536 in the simulator |
 
 The others are in `nuttx/ocre/Kconfig`, with their help: one for each [driver](vfs/README.md#the-drivers) of the virtual files and their sizes, the path of the socket of `ocred`, its priority, and the levels of the messages.
 
@@ -200,7 +206,7 @@ The certificate of the server and its name are always verified. Without any trus
 
 TLS is not secure if somebody can predict the random numbers. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator and in QEMU. For tests, there is `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
 
-This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB that the stack of a command has (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
+This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
 
 ```
 # CONFIG_OCRE_DOWNLOAD_HTTPS is not set

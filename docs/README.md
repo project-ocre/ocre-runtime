@@ -43,12 +43,10 @@ The samples:
 - [firmware](samples/firmware.md): the `ocre` command line in the shell of Zephyr or NuttX
 - [custom-runtime](CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
 
-The programs for Linux:
+The programs:
 
-- [daemonless](programs/daemonless.md): the `ocre` command line, without a daemon
-- [daemon](programs/daemon.md): the `ocred` daemon, and its `ocre` command line
-
-The programs for NuttX: [`ocred` and `ocre`](programs/nuttx.md)
+- [daemon](programs/daemon.md): the `ocred` daemon, and its `ocre` command line, for Linux and NuttX. [Daemon for NuttX](programs/nuttx.md) has what is different there
+- [daemonless](programs/daemonless.md): the `ocre` command line, without a daemon, for Linux
 
 ## I want to run my own container
 

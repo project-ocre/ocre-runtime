@@ -296,6 +296,12 @@ class TestCase(unittest.TestCase):
         self.pulled = []
         self.addCleanup(self.clean)
 
+    def interrupt(self, terminal, name, other):
+        """Ctrl-C while a container reads what is typed. Until it has ended, it could also read the next line."""
+        terminal.type(CTRL_C)
+        # With --rm, it can already be gone
+        other.run(f"ocre wait {name}")
+
     def skipTest(self, reason):
         self.skipped = True
         super().skipTest(reason)
@@ -1551,7 +1557,7 @@ class CtrlC(TestCase):
         first.expect("hello\n")
         self.interrupt(first)
         # As for any other command that the user interrupts
-        self.assertEqual(130, first.status)
+        self.assertEqual(target.interrupted_status, first.status)
         self.assertEqual("137\n", self.ok("ocre wait c"))
         # The same for one that already exists, and that never waits
         self.ok("ocre rm c")
@@ -1583,7 +1589,7 @@ class CtrlC(TestCase):
         self.assertEqual("137\n", self.ok("ocre wait c"))
 
     def test_logs(self):
-        # The second terminal of NuttX does not send a signal for Ctrl-C, so the command has to look for it
+        # Not every terminal sends a signal for Ctrl-C, so the command has to look for it
         self.ok("ocre run -d -n c cli.wasm tick")
         for terminal, line in ((first, "tick 020\n"), (second, "tick 040\n")):
             if terminal:
@@ -1592,7 +1598,8 @@ class CtrlC(TestCase):
                     # Some seconds later, it still follows
                     terminal.expect(line)
                     self.interrupt(terminal)
-                    self.assertEqual(130, terminal.status)
+                    self.assertEqual(
+                        target.interrupted_status, terminal.status)
         self.assertStatus("RUNNING", "c")
 
 
@@ -1613,9 +1620,11 @@ class NuttxDaemon(TestCase):
     def stop_daemon(self):
         target.stop_daemon()
         self.fails("ocre ps", "Is it running?")
-        # This is also 1 for "run": the program does not read the command
-        self.fails("ocre run cli.wasm", "Is it running?")
         self.assertEqual(1, first.status)
+        self.fails("ocre run cli.wasm", "Is it running?")
+        self.assertEqual(125, first.status)
+        # This does not need it
+        self.ok("ocre version")
 
     def test_start_again(self):
         before = self.images()
@@ -1684,8 +1693,10 @@ class NuttxDaemon(TestCase):
             first.expect(f"{text}\n{text}\n")
             second.expect(f"{text}\n")
         # With telnet, this only works because the container reads
-        for terminal in (first, second):
-            terminal.type(CTRL_C)
+        other = target.open_terminal()
+        self.addCleanup(other.close)
+        for terminal, name in ((first, "a"), (second, "b")):
+            self.interrupt(terminal, name, other)
             self.assertFalse(terminal.finish_command()[1])
 
     @needs("has_two_terminals")
@@ -1716,13 +1727,14 @@ class NuttxDaemon(TestCase):
         for i in range(10):
             second.start_command("ocre run --rm cli.wasm")
             second.wait(i * 0.02)
-            first.start_command("ocre run --rm cli.wasm out ready cat")
+            first.start_command(
+                f"ocre run --rm -n c{i} cli.wasm out ready cat")
             first.expect("ready\n")
             self.assertTrue(second.finish_command()[1])
             for text in ("one", "two"):
                 first.type(text + "\r")
                 first.expect(f"{text}\n{text}\n", 5)
-            first.type(CTRL_C)
+            self.interrupt(first, f"c{i}", second)
             self.assertFalse(first.finish_command()[1])
 
     @needs("has_two_terminals")
@@ -1738,15 +1750,15 @@ class NuttxDaemon(TestCase):
     def test_silent_client(self):
         # A program that connects and sends nothing gives its place back after 10 seconds
         for _ in range(8):
-            first.run("silent 60 &")
+            first.run("request &")
         first.wait(0.5)
         self.fails("ocre run cli.wasm", "Too many commands are running")
-        self.assertEqual(1, first.status)
+        self.assertEqual(125, first.status)
         first.wait(11)
         first.synchronize()
         self.ok("ocre ps")
         # And it does not keep ocred from ending
-        first.run("silent 60 &")
+        first.run("request &")
         first.wait(0.5)
         start = time.monotonic()
         self.stop_daemon()
@@ -1754,6 +1766,160 @@ class NuttxDaemon(TestCase):
         first.wait(0.5)
         first.synchronize()
         target.start_daemon()
+
+    def request(self, text, options=""):
+        """What ocred answers to a client that is not the ocre command. This command has % instead of line feeds."""
+        return self.answer(f'{options} "ocre 1 {text}%%"')
+
+    def answer(self, arguments):
+        # Not on the terminal, where ocred writes its own messages
+        self.ok(f"request {arguments} > /tmp/answer.txt")
+        return self.ok("cat /tmp/answer.txt; rm /tmp/answer.txt")
+
+    def test_invalid_requests(self):
+        # The rules are in the unit tests. This is what a client in another language gets.
+        self.assertRegex(self.request("info"),
+                         r"^ocre 1 ok\nversion=.+\nworkdir=/.+\n\n$")
+        for options, text, expected in (
+                ("", "hello%%", "malformed\nmessage=This is not a message of Ocre"),
+                ("", "ocre 2 info%%", "version\nmessage=ocred speaks version 1 of the protocol, and the client speaks "
+                 "version 2"),
+                ("", "ocre 1 nothing%%",
+                 "unknown_request\nmessage=There is no request 'nothing'"),
+                # The files are only counted for a request that ocred knows completely
+                ("", "ocre 1 start%id=c%streams=inside%%",
+                 "unknown_field\nmessage=The request 'start' has no field 'streams'"),
+                ("", "ocre 1 start%id=c%%",
+                 "malformed\nmessage=Expected 3 file descriptors, but got 0"),
+                ("-f 2", "ocre 1 logs%id=c%%",
+                 "malformed\nmessage=Expected 3 file descriptors, but got 2"),
+                ("-f 3", "ocre 1 info%%",
+                 "malformed\nmessage=Expected 0 file descriptors, but got 3"),
+                ("-l 6000", "ocre 1 kill%id=",
+                 "too_large\nmessage=The request is larger than 4096 bytes"),
+                # More than what the socket can keep
+                ("-f 3 -l 3000", "ocre 1 logs%id=",
+                 f"not_found\nmessage=Container '{'a' * 3000}' does not exist")):
+            with self.subTest(text):
+                self.assertEqual(
+                    f"ocre 1 error {expected}\n\n", self.answer(f'{options} "{text}"'))
+        # Who only wants to be sure that ocred gets the request does not have to wait
+        self.ok('request -c "ocre 1 create%image=cli.wasm%id=c%%"')
+        self.assertStatus("CREATED", "c")
+
+    def test_reasons(self):
+        # The code is for a program, and the text is what the ocre command shows
+        self.ok("ocre run -d -n c cli.wasm wait")
+        other = "not_found\nmessage=Container 'other' does not exist"
+        for text, expected in (
+                ("containers%id=other", other),
+                ("kill%id=other", other),
+                ("create%image=cli.wasm%id=c",
+                 "exists\nmessage=Container with ID 'c' already exists"),
+                ("create%image=other.wasm",
+                 "not_found\nmessage=Image 'other.wasm' does not exist"),
+                ("remove%id=c", "in_use\nmessage=Container 'c' is running"),
+                ("remove_image%name=cli.wasm",
+                 "in_use\nmessage=Image 'cli.wasm' is used by container 'c'"),
+                ("unpause%id=c", "not_running\nmessage=Container 'c' is not paused"),
+                ("create%image=cli.wasm%device=/a=missing", "failed\nmessage=There is no driver 'missing'")):
+            with self.subTest(text):
+                self.assertEqual(
+                    f"ocre 1 error {expected}\n\n", self.request(text))
+        self.assertEqual("ocre 1 ok\n\n", self.request("kill%id=c"))
+        self.assertEqual("ocre 1 ok\nsignal=9\n\n", self.request("wait%id=c"))
+        self.assertEqual("ocre 1 error not_running\nmessage=Container 'c' is not running\n\n",
+                         self.request("attach%id=c", "-f 3"))
+
+    def test_remove_while_nobody_reads_the_logs(self):
+        # ocred needs the list of the containers to start them. It must not wait for a user who stopped the output of a
+        # terminal, because then nobody else gets an answer either.
+        self.ok("ocre run -d -n boot --restart always cli.wasm wait")
+        self.stop_daemon()
+        target.start_daemon()
+        self.ok("ocre run -d -n c cli.wasm repeat 300")
+        self.ok("ocre wait c")
+        first.run("ocre logs c | request -w 40000 &")
+        first.wait(0.5)
+        first.start_command("ocre rm c")
+        first.finish_command(timeout=5)
+        # CONFIG_OCRE_START_DELAY
+        first.wait(5)
+        self.assertEqual({"boot": ("RUNNING", "cli.wasm")}, self.containers())
+
+    def test_client_leaves(self):
+        # At any time: before ocred has the request, before the container starts, and later
+        self.ok("ocre create -n c cli.wasm wait")
+        for delay_ms in (0, 1, 2, 5, 10, 50):
+            self.ok(f'request -c -w {delay_ms} -f 3 "ocre 1 start%id=c%%"')
+            # The runtime engine needs up to one second. Any other command would remind ocred of the container.
+            first.wait(2.5)
+            self.assertNotEqual("RUNNING", self.containers()["c"][0])
+        self.assertStatus("STOPPED", "c")
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+
+    @needs("has_two_terminals")
+    def test_end_commands_with_a_signal(self):
+        # This is the other way to interrupt them, for example with telnet
+        self.ok("ocre run -d -n c cli.wasm out ready wait")
+        for command, name, status in (("ocre logs -f c", "c", "RUNNING"),
+                                      ("ocre run -n other cli.wasm out ready wait", "other", "STOPPED")):
+            with self.subTest(command):
+                second.start_command(command)
+                second.expect("ready\n")
+                self.ok("pkill -15 ocre")
+                self.assertFalse(second.finish_command()[1])
+                if status == "STOPPED":
+                    self.assertEqual("137\n", self.ok(f"ocre wait {name}"))
+                self.assertStatus(status, name)
+
+    def test_client_does_not_read(self):
+        # The socket keeps 1024 bytes, so the list does not fit
+        names = [f"a-container-with-a-long-name-{i:02}" for i in range(25)]
+        for name in names:
+            self.ok(f"ocre create -n {name} cli.wasm")
+        answer = self.request("containers", "-w 2000")
+        self.assertGreater(len(answer), 1500)
+        self.assertEqual(names, re.findall("^id=(.*)$", answer, re.MULTILINE))
+        # The others do not wait for it, and it cannot keep its place
+        for _ in range(8):
+            first.run('request -w 14000 "ocre 1 containers%%" > /dev/null &')
+        first.wait(0.5)
+        self.fails("ocre ps", "Too many commands are running")
+        first.wait(11)
+        self.assertEqual(sorted(names), sorted(self.containers()))
+        first.wait(3)
+        first.synchronize()
+
+    def test_messages(self):
+        # What ocred has to tell goes to its standard error. The reason of a failure is only for who sent the command.
+        self.stop_daemon()
+        self.ok("ocred 2> /tmp/ocred.txt &")
+        for _ in range(50):
+            if first.run("ocre ps")[1]:
+                break
+            first.wait(0.1)
+        self.refuses("ocre create -D /a=missing cli.wasm",
+                     "Failed to create container: There is no driver 'missing'")
+        self.ok("pkill -15 ocred")
+        while target.is_daemon_running():
+            first.wait(0.2)
+        self.assertRegex(self.ok("cat /tmp/ocred.txt"),
+                         r"^Ocre daemon started, listening on '.+'\nOcre daemon stopping\n$")
+        self.ok("rm /tmp/ocred.txt")
+
+    def test_places_after_ctrl_c(self):
+        # ocred still has to notice that nobody waits anymore, but the container goes on
+        self.ok("ocre run -d -n c cli.wasm wait")
+        for _ in range(8):  # CONFIG_OCRE_MAX_COMMANDS
+            first.start_command("ocre wait c")
+            first.wait(0.5)
+            first.type(CTRL_C)
+            self.assertFalse(first.finish_command()[1])
+        deadline = time.monotonic() + 5
+        while not first.run("ocre ps")[1]:
+            self.assertLess(time.monotonic(), deadline, "The places are lost")
+        self.assertStatus("RUNNING", "c")
 
     def test_too_many_commands(self):
         self.ok("ocre run -d -n c cli.wasm wait")
@@ -1767,20 +1933,43 @@ class NuttxDaemon(TestCase):
         first.synchronize()
         target.start_daemon()
 
+    def used_memory(self):
+        lines = self.ok("free").splitlines()
+        self.assertEqual("used", lines[0].split()[1])
+        return sum(int(line.split()[1]) for line in lines[1:])
+
     def test_memory(self):
-        def used():
-            lines = self.ok("free").splitlines()
-            self.assertEqual("used", lines[0].split()[1])
-            return sum(int(line.split()[1]) for line in lines[1:])
         commands = ("ocre ps", "ocre run --rm -k filesystem cli.wasm write /a.txt hello", "ocre nothing",
                     "ocre create -n a -e", "ocre run -d -n c cli.wasm out hello", "ocre wait c", "ocre logs c",
                     "ocre rm c")
         for command in commands * 2:
             first.run(command)
-        before = used()
+        before = self.used_memory()
         for command in commands * 10:
             first.run(command)
-        self.assertLess(used() - before, 4096)
+        self.assertLess(self.used_memory() - before, 4096)
+
+    def test_memory_after_ctrl_c(self):
+        # NuttX gets back the memory and the files of a program that Ctrl-C ends
+        commands = ("ocre run --rm cli.wasm out ready wait", "ocre logs -f c", "ocre stop c", "ocre wait c",
+                    "ocre attach c")
+
+        def interrupt():
+            self.ok(
+                "ocre run -d -n c cli.wasm on-stop ignore out ready wait")
+            for command in commands:
+                first.start_command(command)
+                first.wait(0.5)
+                first.type(CTRL_C)
+                first.finish_command()
+            self.ok("ocre wait c")
+            self.ok("ocre rm c")
+
+        interrupt()
+        before = self.used_memory()
+        for _ in range(8):
+            interrupt()
+        self.assertLess(self.used_memory() - before, 2048)
 
 
 class Stop(TestCase):
@@ -3993,6 +4182,9 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     def test_input_from_the_terminal(self):
+        if not target.has_terminal_end and not second:
+            self.skipTest(
+                "Only a second terminal can tell when the container has ended")
         first.start_command("ocre run -n c cli.wasm cat")
         first.wait(0.5)
         first.type("hello\r")
@@ -4001,7 +4193,7 @@ class Pipes(TestCase):
             first.type("\x04")
             self.assertTrue(first.finish_command()[1])
         else:
-            first.type(CTRL_C)
+            self.interrupt(first, "c", second)
             first.finish_command()
         self.assertEqual("hello\n", self.ok("ocre logs c"))
 
@@ -4221,8 +4413,7 @@ class Attach(TestCase):
         self.assertGreater(slow, 0)
         self.assertLess(slow, size // 2)
 
-    # Only Linux has "yes"
-    @needs("has_users")
+    @needs("has_redirection")
     def test_container_does_not_read(self):
         # It has an input, but more arrives than what fits before it. The user can still leave.
         self.ok("ocre run -d -i -n c cli.wasm wait")

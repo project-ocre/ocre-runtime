@@ -1,0 +1,112 @@
+net/local: Always report POLLHUP of a stream socket.
+
+poll() reports POLLHUP also if nobody asks for it. If the events were 0, it only
+did this if the peer was already gone, and not if the peer closed the connection
+while poll() was waiting. A program that sends nothing more, and only wants to
+know if its peer is still there, waited forever.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/local/local.h b/net/local/local.h
+index 6ae2a6f..32f96fe 100644
+--- a/net/local/local.h
++++ b/net/local/local.h
+@@ -788,6 +788,23 @@ int local_open_sender(FAR struct local_conn_s *conn, FAR const char *path,
+ void local_event_pollnotify(FAR struct local_conn_s *conn,
+                             pollevent_t eventset);
+ 
++/****************************************************************************
++ * Name: local_state_pollnotify
++ *
++ * Description:
++ *   The peer changed the shutdown state of this stream socket.  Tell all of
++ *   its polls: POLLHUP is reported also to those that asked for no event,
++ *   which do not wait for the FIFOs.
++ *
++ * Assumptions:
++ *   This function must be called with the network locked.
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_LOCAL_STREAM
++void local_state_pollnotify(FAR struct local_conn_s *conn);
++#endif
++
+ /****************************************************************************
+  * Name: local_shutdown_pollnotify
+  *
+diff --git a/net/local/local_conn.c b/net/local/local_conn.c
+index be39904..fa1bf30 100644
+--- a/net/local/local_conn.c
++++ b/net/local/local_conn.c
+@@ -350,10 +350,13 @@ void local_free(FAR struct local_conn_s *conn)
+        * the FIFOs close: their events wake up the polls of the peer.
+        */
+ 
++#ifdef CONFIG_NET_LOCAL_STREAM
+       if (conn->lc_proto == SOCK_STREAM)
+         {
+           conn->lc_peer->lc_shutdown = SHUT_RDWR;
++          local_state_pollnotify(conn->lc_peer);
+         }
++#endif
+ 
+       conn->lc_peer->lc_peer = NULL;
+       conn->lc_peer = NULL;
+diff --git a/net/local/local_netpoll.c b/net/local/local_netpoll.c
+index 2d4c18c..e4e1578 100644
+--- a/net/local/local_netpoll.c
++++ b/net/local/local_netpoll.c
+@@ -325,6 +325,39 @@ void local_event_pollnotify(FAR struct local_conn_s *conn,
+ #endif
+ }
+ 
++/****************************************************************************
++ * Name: local_state_pollnotify
++ *
++ * Description:
++ *   The peer changed the shutdown state of this stream socket.  Tell all of
++ *   its polls: POLLHUP is reported also to those that asked for no event,
++ *   which do not wait for the FIFOs.
++ *
++ * Assumptions:
++ *   This function must be called with the network locked.
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_LOCAL_STREAM
++void local_state_pollnotify(FAR struct local_conn_s *conn)
++{
++  int i;
++
++  nxmutex_lock(&conn->lc_polllock);
++
++  for (i = 0; i < CONFIG_DEV_PIPE_NPOLLWAITERS; i++)
++    {
++      if (conn->lc_pfds.stream[i].lp_conn != NULL)
++        {
++          poll_notify(&conn->lc_pfds.stream[i].lp_fds, 1,
++                      local_pollstate(conn));
++        }
++    }
++
++  nxmutex_unlock(&conn->lc_polllock);
++}
++#endif
++
+ /****************************************************************************
+  * Name: local_shutdown_pollnotify
+  *
+diff --git a/net/local/local_sockif.c b/net/local/local_sockif.c
+index d26f671..02f517c 100644
+--- a/net/local/local_sockif.c
++++ b/net/local/local_sockif.c
+@@ -1358,6 +1358,8 @@ static int local_shutdown(FAR struct socket *psock, int how)
+                 {
+                   peer->lc_shutdown |= SHUT_RD;
+                 }
++
++              local_state_pollnotify(peer);
+             }
+ 
+           local_unlock();

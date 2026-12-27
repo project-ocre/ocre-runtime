@@ -1,0 +1,29 @@
+libs/libc/getopt: Accept a '+' at the start of the option string.
+
+In the other C libraries, it means that the options end at the first argument
+that is not one. NuttX always does this. But it took the '+' for an option, and
+did not see the ':' after it, so for an option without its value, the result was
+'?' and not ':'.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/libs/libc/unistd/lib_getopt_common.c b/libs/libc/unistd/lib_getopt_common.c
+index 5cc0c75..37db10c 100644
+--- a/libs/libc/unistd/lib_getopt_common.c
++++ b/libs/libc/unistd/lib_getopt_common.c
+@@ -143,6 +143,15 @@ int getopt_common(int argc, FAR char * const argv[],
+       FAR char *optchar;
+       int noarg_ret = '?';
+ 
++      /* With a leading '+', the options end at the first argument that is
++       * not one.  This implementation always does this.
++       */
++
++      if (optstring != NULL && *optstring == '+')
++        {
++          optstring++;
++        }
++
+       if (optstring != NULL && *optstring == ':')
+         {
+           noarg_ret = ':';

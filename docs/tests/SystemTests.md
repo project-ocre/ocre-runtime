@@ -362,7 +362,7 @@ NuttX does not exit when the tests finish. So, `run.sh` stops it when they print
 `build.sh` uses the script of the [firmware](../samples/firmware.md#nuttx) sample, with the same configurations. So the end-to-end tests check the same firmware that a user builds. It adds:
 
 - The options in `configs`. `cli.conf` is for the end-to-end tests, and `suite.conf` for the others. `mps2-an521.conf` is for a board that is only for tests. `random.conf` allows https in the simulator and in QEMU, which have no hardware for random numbers.
-- The program in `apps/testing/ocre`. NuttX starts it instead of the shell, and it runs one of the tests, with everything in RAM. For the end-to-end tests, there are only a few commands for the pipes, which the shell of NuttX does not have: `yes`, `seq`, `head` and `tail`.
+- The program in `apps/testing/ocre`. NuttX starts it instead of the shell, and it runs one of the tests, with everything in RAM. For the end-to-end tests, there are only a few commands for the pipes, which the shell of NuttX does not have: `yes`, `seq`, `head` and `tail`. Another one, `request`, sends any bytes to `ocred`, as a client in another language could do.
 
 All the programs of NuttX are linked together, so each build has only one test.
 

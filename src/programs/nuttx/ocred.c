@@ -6,18 +6,18 @@
  */
 
 /*
- * The daemon for NuttX. It has the Ocre Library, and runs the commands that the ocre program sends. Check command.h.
+ * The daemon for NuttX. It runs the containers with the Ocre Library, and serves the requests of the ocre program and
+ * of other clients. docs/DaemonProtocol.md describes them, and execute.c executes them.
  *
- * Each command has its own thread, because it can take as long as a container runs. The main thread waits for new
- * commands, and for the users who type Ctrl-C or are gone.
+ * Each request has its own thread, because it can take as long as a container runs. The main thread waits for new
+ * clients, and for the ones that are gone.
  *
- * Do not call the library while the mutex below is locked. The library has its own locks, and waits with them for the
- * threads that read the logs. These threads need the mutex to look for Ctrl-C.
+ * Do not call the library while the mutex below is locked. Some of its functions take long, and it calls read_input(),
+ * which needs the mutex too.
  */
 
 #include <errno.h>
 #include <fcntl.h>
-#include <getopt.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -27,34 +27,31 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/uio.h>
-#include <sys/un.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
-#include <nuttx/tls.h>
-
 #include <ocre/ocre.h>
+#include <ocre/ipc/transport.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/stream.h>
-#include <ocre/shell/shell.h>
 
-#include "command.h"
+#include "../common/answer.h"
+#include "../common/execute.h"
 
-#define LISTEN_BACKLOG	   4
-#define RETRY_INTERVAL_MS  50
+#define LISTEN_BACKLOG	  4
+#define RETRY_INTERVAL_MS 50
 
-/* How long a client can take to send its command. Until then it has one of the places for the commands, and ocred
- * cannot end.
+/* How long a client can take to send its request, or to receive the answer. Until then it has one of the places, and
+ * ocred cannot end.
  */
-#define RECEIVE_TIMEOUT_MS 10000
+#define CLIENT_TIMEOUT_MS 10000
 
 /* How long the containers can take to end when ocred stops. Then they are killed. */
-#define STOP_TIMEOUT_MS	   10000
+#define STOP_TIMEOUT_MS	  10000
 
-/* Then, how often to look for new containers if there are still commands */
-#define STOP_INTERVAL_MS   1000
+/* Then, how often to look for new containers if there are still requests */
+#define STOP_INTERVAL_MS  1000
 
 /* The containers do not start by themselves without CONFIG_OCRE_KEEP_CONTAINERS */
 #ifdef CONFIG_OCRE_START_DELAY
@@ -63,38 +60,29 @@
 #define START_DELAY_MS 0
 #endif
 
-/* What the user types while a short command runs is for the next one */
-#define CANCEL_AFTER_MS 1000
+#define NEVER INT64_MAX
 
-#define NEVER		INT64_MAX
-
-struct command {
+struct client {
 	bool used;
 	pthread_t thread;
 	int socket;
-	int fds[COMMAND_FD_COUNT];
+	int fds[OCRE_IPC_STDIO_COUNT]; /* Negative if it did not send them, or if they are closed */
+
+	/* These are known after the request was received */
+	bool received;
 	bool is_terminal;
-	bool has_signals; /* The terminal sends SIGINT for Ctrl-C as soon as it is typed */
+	bool reads_input; /* The thread reads it, for "attach" */
 
-	bool received;	/* There can only be interrupts in the socket */
-	bool responded; /* The user has got the result */
-	bool finished;	/* The thread is about to end */
+	bool gone;     /* Nobody waits for the answer anymore */
+	bool finished; /* The thread is about to end */
 
-	bool interrupted; /* The user has typed Ctrl-C */
-	bool gone;	  /* Nobody waits for the command anymore */
-
-	int64_t start_time;
-	struct getopt_s options;
-	bool reading; /* The command looks for Ctrl-C by itself */
-	bool watched; /* The main thread can still be in poll() with the terminal */
-
-	struct ocre_container *foreground; /* The container that it waits for. Ctrl-C kills it. */
+	struct ocre_container *foreground; /* The container that it waits for. It is killed if the user is gone. */
 	bool killing;			   /* The main thread uses it now, so it must stay valid */
-	struct ocre_container *input;	   /* It reads the input of this command. Only one command can do this. */
+	struct ocre_container *input;	   /* It reads the input of this client. Only one client can do this. */
 };
 
 /* These keep their values after the program ends, so they are initialized each time that it starts */
-static struct command commands[CONFIG_OCRE_MAX_COMMANDS];
+static struct client clients[CONFIG_OCRE_MAX_COMMANDS];
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t killed = PTHREAD_COND_INITIALIZER;
 static struct ocre_context *context;
@@ -130,184 +118,16 @@ static void terminate(int signum)
 	errno = saved_errno;
 }
 
-/* The command of the calling thread, or NULL if it has none. The mutex must be locked. */
-static struct command *find_command(void)
-{
-	const pthread_t self = pthread_self();
-
-	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		if (commands[i].used && pthread_equal(commands[i].thread, self)) {
-			return &commands[i];
-		}
-	}
-
-	return NULL;
-}
-
-/* The command of the calling thread. Only the threads of the commands call the shell. */
-static struct command *get_command(void)
-{
-	pthread_mutex_lock(&mutex);
-
-	struct command *command = find_command();
-
-	pthread_mutex_unlock(&mutex);
-
-	if (!command) {
-		/* Better than to use the memory after the commands */
-
-		abort();
-	}
-
-	return command;
-}
-
-/* Returns false if the container already reads the input of another command, which has to keep it */
-static bool use_input(struct command *command, struct ocre_container *container)
-{
-	bool used = false;
-
-	pthread_mutex_lock(&mutex);
-
-	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		used = used || (commands[i].used && commands[i].input == container);
-	}
-
-	if (!used) {
-		command->input = container;
-	}
-
-	pthread_mutex_unlock(&mutex);
-
-	return !used;
-}
-
-/* The next functions are for the shell. Check shell.h. */
-
-struct getopt_s *ocred_getopt_variables(void)
-{
-	return &get_command()->options;
-}
-
-int ocred_getopt_long(int argc, char *const argv[], const char *options, const struct option *long_options, int *index)
-{
-	struct command *command = get_command();
-	struct getopt_s *shared = &task_get_info()->ta_getopt;
-
-	/* The shell asks to stop at the first argument that is not an option, as the standard says. This is always so
-	 * here, and '+' would be one more option.
-	 */
-
-	if (*options == '+') {
-		options++;
-	}
-
-	pthread_mutex_lock(&mutex);
-
-	*shared = command->options;
-
-	const int option =
-		long_options ? getopt_long(argc, argv, options, long_options, index) : getopt(argc, argv, options);
-
-	command->options = *shared;
-
-	pthread_mutex_unlock(&mutex);
-
-	return option;
-}
-
-int ocred_getopt(int argc, char *const argv[], const char *options)
-{
-	return ocred_getopt_long(argc, argv, options, NULL, NULL);
-}
-
-int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
-				   struct ocre_error *error)
-{
-	struct command *command = get_command();
-
-	/* The main thread kills the container when the user does not want to wait anymore. Check kill_foreground(). */
-
-	(void)cancel_fd;
-
-	if (ocre_container_is_detached(container)) {
-		return ocre_container_start_and_wait(container, status, -1, error);
-	}
-
-	/* The shell holds the container until the command ends */
-
-	const bool has_input = use_input(command, container);
-	if (has_input) {
-		ocre_container_set_input(container, command->fds[STDIN_FILENO]);
-	}
-
-	pthread_mutex_lock(&mutex);
-	command->foreground = container;
-	pthread_mutex_unlock(&mutex);
-
-	const int rc = ocre_container_start_and_wait(container, status, -1, error);
-
-	pthread_mutex_lock(&mutex);
-
-	command->foreground = NULL;
-
-	while (command->killing) {
-		pthread_cond_wait(&killed, &mutex);
-	}
-
-	pthread_mutex_unlock(&mutex);
-
-	if (has_input) {
-		/* The user has to get it back. If the container was removed, this fails, but then it is already closed.
-		 */
-
-		ocre_container_set_input(container, -1);
-
-		pthread_mutex_lock(&mutex);
-		command->input = NULL;
-		pthread_mutex_unlock(&mutex);
-	}
-
-	return rc;
-}
-
-int ocred_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			   const char *detach_keys, struct ocre_error *error)
-{
-	struct termios terminal, raw;
-	const struct command *command = get_command();
-	const int fd = command->fds[STDIN_FILENO];
-
-	if (!command->is_terminal) {
-		/* There are no keys then */
-
-		return ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, "", error);
-	}
-
-	/* The library needs each key immediately, and writes what the user should see. But Ctrl-C is still a signal. */
-
-	tcgetattr(fd, &terminal);
-	raw = terminal;
-	raw.c_lflag &= ~(ICANON | ECHO);
-	tcsetattr(fd, TCSANOW, &raw);
-
-	const int rc = ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, detach_keys, error);
-
-	tcsetattr(fd, TCSANOW, &terminal);
-
-	return rc;
-}
-
-/* The user does not wait for the command anymore, but it can still have something to do. The mutex must be locked. */
-static void forget_user(struct command *command)
+/* The user does not wait for the answer anymore, but there can still be something to do. The mutex must be locked. */
+static void forget_user(struct client *client)
 {
 	const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
 
-	command->gone = true;
+	client->gone = true;
 
 	for (int i = STDOUT_FILENO; i <= STDERR_FILENO; i++) {
-		if (null_fd >= 0 && command->fds[i] >= 0) {
-			dup2(null_fd, command->fds[i]);
+		if (null_fd >= 0 && client->fds[i] >= 0) {
+			dup2(null_fd, client->fds[i]);
 		}
 	}
 
@@ -316,87 +136,104 @@ static void forget_user(struct command *command)
 	}
 }
 
-/* What only has something to read after Ctrl-C, or if the user is gone */
-static ssize_t read_interrupt(void *arg, void *data, size_t size)
+/* The next functions run in the thread of the client */
+
+/* Only one client can give its input to a container. If it already reads the one of another client, this one has to
+ * keep it.
+ */
+static void use_input(struct client *client, struct ocre_container *container)
 {
-	ssize_t len = 0;
-	struct command *command = arg;
+	bool used = false;
 
 	pthread_mutex_lock(&mutex);
 
-	if (!command->reading) {
-		command->reading = true;
-		wake_up();
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		used = used || (clients[i].used && clients[i].input == container);
 	}
 
-	if (command->gone) {
-		/* Without its user, a container continues */
-
-		len = -ECONNRESET;
-	} else if (command->interrupted && command->is_terminal && size) {
-		*(char *)data = COMMAND_INTERRUPT;
-		command->interrupted = false;
-		len = 1;
-	} else if (command->interrupted) {
-		/* What comes from a file or a pipe has no special keys, so only stop the command */
-
-		len = -ECONNRESET;
+	if (!used) {
+		client->input = container;
 	}
 
 	pthread_mutex_unlock(&mutex);
 
-	return len;
+	if (!used) {
+		ocre_container_set_input(container, client->fds[STDIN_FILENO]);
+	}
 }
 
-static ssize_t read_input(void *arg, void *data, size_t size)
+/* The user has to get it back. If the container was removed, this fails, but then it is already closed. */
+static void release_input(struct client *client)
 {
-	struct command *command = arg;
-	struct pollfd pfd = {.fd = command->fds[STDIN_FILENO], .events = POLLIN};
+	if (client->input) {
+		ocre_container_set_input(client->input, -1);
 
-	ssize_t len = read_interrupt(arg, data, size);
-	if (len) {
-		return len;
+		pthread_mutex_lock(&mutex);
+		client->input = NULL;
+		pthread_mutex_unlock(&mutex);
+	}
+}
+
+static void set_foreground(void *arg, struct ocre_container *container, bool keep)
+{
+	struct client *client = arg;
+
+	if (container) {
+		use_input(client, container);
 	}
 
-	/* By default, only one thread can use poll() with a connection. For the second one it fails, as if the user was
-	 * gone. So the main thread has to stop first. Until then, there is nothing to read.
-	 */
+	pthread_mutex_lock(&mutex);
+
+	client->foreground = keep ? NULL : container;
+
+	while (client->killing) {
+		pthread_cond_wait(&killed, &mutex);
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	if (!container) {
+		release_input(client);
+	}
+
+	/* The user could already be gone */
+
+	wake_up();
+}
+
+/* What the user types, for "attach". For the other requests, it only tells if the client is gone, to cancel their wait.
+ * Check ocre_container_attach() and ocre_container_wait().
+ */
+static ssize_t read_input(void *arg, void *data, size_t size)
+{
+	struct client *client = arg;
+	struct pollfd pfd = {.fd = client->fds[STDIN_FILENO], .events = POLLIN};
 
 	pthread_mutex_lock(&mutex);
-	const bool watched = command->watched;
+	const bool gone = client->gone;
 	pthread_mutex_unlock(&mutex);
+
+	if (gone) {
+		return -ECONNRESET;
+	}
 
 	/* This must not wait, but the terminal also belongs to other programs, so do not change its flags */
 
-	if (watched || poll(&pfd, 1, 0) <= 0) {
+	if (!client->reads_input || poll(&pfd, 1, 0) <= 0) {
 		return 0;
 	}
 
-	len = pfd.revents & POLLIN ? read(pfd.fd, data, size) : 0;
+	const ssize_t len = pfd.revents & POLLIN ? read(pfd.fd, data, size) : 0;
 
-	if (len <= 0 && command->is_terminal) {
+	if (len <= 0 && client->is_terminal) {
 		/* The connection was closed. For a file or a pipe, this is only the end of the input. */
 
 		pthread_mutex_lock(&mutex);
-		forget_user(command);
+		forget_user(client);
 		pthread_mutex_unlock(&mutex);
 	}
 
 	return len > 0 ? len : 0;
-}
-
-/* The same for a terminal that does not send a signal for Ctrl-C. The other keys are lost. */
-static ssize_t read_cancel(void *arg, void *data, size_t size)
-{
-	const struct command *command = arg;
-
-	if (get_time_ms() - command->start_time < CANCEL_AFTER_MS) {
-		return 0;
-	}
-
-	const ssize_t len = read_input(arg, data, size);
-
-	return len > 0 && !memchr(data, COMMAND_INTERRUPT, len) ? 0 : len;
 }
 
 static bool ignore_output(void *arg, const void *data, size_t len)
@@ -408,176 +245,144 @@ static bool ignore_output(void *arg, const void *data, size_t len)
 	return true;
 }
 
-/* Runs in the thread of the command */
-static int execute(struct command *command, int argc, char *argv[])
-{
-	int ret = -1;
-
-	command->start_time = get_time_ms();
-
-	const struct ocre_platform_stream input = {.read = read_input, .write = ignore_output, .arg = command};
-	const struct ocre_platform_stream cancel = {
-		.read = !command->is_terminal || command->has_signals ? read_interrupt : read_cancel,
-		.write = ignore_output,
-		.arg = command,
-	};
-
-	struct ocre_shell_io io = {
-		.in = ocre_platform_open_stream(&input),
-		.cancel = ocre_platform_open_stream(&cancel),
-		.terminal = command->is_terminal,
-		.out = command->fds[STDOUT_FILENO],
-		.err = command->fds[STDERR_FILENO],
-		.mode = "daemon",
-	};
-
-	if (io.in < 0 || io.cancel < 0) {
-		dprintf(io.err, "Failed to open the input: %s\n", strerror(errno));
-	} else {
-		ret = ocre_shell(context, &io, argc, argv);
-	}
-
-	if (io.in >= 0) {
-		close(io.in);
-	}
-
-	if (io.cancel >= 0) {
-		close(io.cancel);
-	}
-
-	return ret;
-}
-
-/* Wait for the next part of a command. Returns false if the client takes too long. The main thread does not wait for
- * this connection until the command is complete.
+/* Receive the request and the files. Returns an error if it is not valid. Then it is the answer. If the client is gone
+ * or takes too long, received is false after this. The main thread does not wait for the connection before that.
  */
-static bool wait_for_client(int s, int64_t deadline)
+static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ipc_message *request)
 {
-	struct pollfd pfd = {.fd = s, .events = POLLIN};
-	const int64_t remaining_ms = deadline - get_time_ms();
+	ssize_t n;
+	size_t len = 0;
+	size_t fd_count = 0;
+	struct termios terminal;
+	const int64_t deadline = get_time_ms() + CLIENT_TIMEOUT_MS;
 
-	return remaining_ms > 0 && poll(&pfd, 1, remaining_ms) > 0;
+	/* One more byte, to know if there is something after the largest request */
+
+	const size_t size = OCRE_IPC_REQUEST_MAX + 1;
+
+	char *data = malloc(size);
+
+	*request = (struct ocre_ipc_message){.error = OCRE_IPC_ERROR_FAILED};
+
+	do {
+		struct pollfd pfd = {.fd = client->socket, .events = POLLIN};
+		const int64_t remaining_ms = deadline - get_time_ms();
+
+		n = data && remaining_ms > 0 && poll(&pfd, 1, remaining_ms) > 0
+			    ? ocre_ipc_receive(client->socket, data + len, size - len, client->fds, &fd_count)
+			    : 0;
+		len += n > 0 ? n : 0;
+	} while (n > 0 && len < size && !ocre_ipc_find_end(data, len));
+
+	const bool too_many = n < 0 && errno == EPROTO;
+
+	if (n > 0) {
+		ocre_ipc_decode(data, len, false, request);
+	}
+
+	free(data);
+
+	if (!data) {
+		ocre_ipc_add(request, "message", "Not enough memory");
+	}
+
+	const size_t expected = ocre_ipc_get_info(request->request)->files ? OCRE_IPC_STDIO_COUNT : 0;
+
+	if (too_many || (n > 0 && !request->error && fd_count != expected)) {
+		char message[80];
+
+		snprintf(message, sizeof(message), "Expected %zu file descriptors, but got %s%zu", expected,
+			 too_many ? "more than " : "", fd_count);
+		ocre_ipc_clear(request);
+		request->error = OCRE_IPC_ERROR_MALFORMED;
+		ocre_ipc_add(request, "message", message);
+	}
+
+	pthread_mutex_lock(&mutex);
+
+	client->received = !data || n > 0 || too_many;
+	client->is_terminal = !tcgetattr(client->fds[STDIN_FILENO], &terminal);
+	client->reads_input = request->request == OCRE_IPC_ATTACH;
+
+	pthread_mutex_unlock(&mutex);
+	wake_up();
+
+	return request->error;
 }
 
-static int receive_header(struct command *command, struct command_header *header, int64_t deadline)
+static void execute(struct client *client, const struct ocre_ipc_message *request, struct ocre_ipc_message *answer)
 {
-	struct iovec iov = {.iov_base = header, .iov_len = sizeof(*header)};
-	union {
-		struct cmsghdr header;
-		char buffer[CMSG_SPACE(sizeof(command->fds))];
-	} control = {0};
-	struct msghdr message = {
-		.msg_iov = &iov,
-		.msg_iovlen = 1,
-		.msg_control = control.buffer,
-		.msg_controllen = sizeof(control.buffer),
+	const struct ocre_platform_stream input = {.read = read_input, .write = ignore_output, .arg = client};
+	const struct ocred_execution execution = {
+		.context = context,
+		.fds = client->fds,
+		.input = ocre_platform_open_stream(&input),
+		.set_foreground = set_foreground,
+		.arg = client,
 	};
 
-	const ssize_t len = wait_for_client(command->socket, deadline) ? recvmsg(command->socket, &message, 0) : -1;
-	const struct cmsghdr *cmsg = len > 0 ? CMSG_FIRSTHDR(&message) : NULL;
+	if (execution.input < 0) {
+		struct ocre_error error = {0};
 
-	if (!cmsg || cmsg->cmsg_type != SCM_RIGHTS || cmsg->cmsg_len != CMSG_LEN(sizeof(command->fds))) {
-		return -1;
+		ocre_error_set(&error, OCRE_ERROR_FAILED, "Failed to open the input: %s", strerror(errno));
+		ocre_answer_set_error(answer, &error);
+		ocre_error_clear(&error);
+		return;
 	}
 
-	memcpy(command->fds, CMSG_DATA(cmsg), sizeof(command->fds));
-
-	return len == sizeof(*header) && header->size && header->size <= COMMAND_MAX_SIZE ? 0 : -1;
+	ocred_execute(&execution, request, answer);
+	close(execution.input);
 }
 
-/* Returns the arguments in one block of memory, or NULL on failure */
-static char *receive_arguments(int s, size_t size, int64_t deadline)
+/* This is also for a client that does not read. If it fails, the client is gone. */
+static void send_answer(int s, const struct ocre_ipc_message *answer)
 {
-	size_t received = 0;
+	char *data = NULL;
+	size_t len = 0;
+	size_t sent = 0;
+	struct pollfd pfd = {.fd = s, .events = POLLOUT};
+	const int64_t deadline = get_time_ms() + CLIENT_TIMEOUT_MS;
 
-	char *text = malloc(size);
-	if (!text) {
-		return NULL;
+	/* Without memory for it, the client only sees that the connection is closed */
+
+	if (ocre_ipc_encode(answer, true, &data, &len)) {
+		return;
 	}
 
-	while (received < size) {
-		const ssize_t len = wait_for_client(s, deadline) ? read(s, text + received, size - received) : -1;
-		if (len <= 0) {
-			free(text);
-			return NULL;
+	while (sent < len) {
+		const ssize_t n = send(s, data + sent, len - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
+
+		if (n > 0) {
+			sent += n;
+			continue;
 		}
 
-		received += len;
-	}
+		const int64_t left = deadline - get_time_ms();
 
-	text[size - 1] = '\0';
-
-	return text;
-}
-
-static int receive_and_execute(struct command *command)
-{
-	int argc = 0;
-	int ret = -1;
-	struct command_header header;
-
-	const int64_t deadline = get_time_ms() + RECEIVE_TIMEOUT_MS;
-
-	char *text = receive_header(command, &header, deadline)
-			     ? NULL
-			     : receive_arguments(command->socket, header.size, deadline);
-	if (!text) {
-		return -1;
-	}
-
-	for (size_t i = 0; i < header.size; i++) {
-		argc += !text[i];
-	}
-
-	char **argv = calloc(argc + 1, sizeof(char *));
-	if (argv) {
-		char *next = text;
-
-		for (int i = 0; i < argc; i++) {
-			argv[i] = next;
-			next += strlen(next) + 1;
+		if (!n || errno != EAGAIN || left <= 0 || (poll(&pfd, 1, left) < 0 && errno != EINTR)) {
+			break;
 		}
-
-		struct termios terminal;
-
-		pthread_mutex_lock(&mutex);
-		command->is_terminal = !tcgetattr(command->fds[STDIN_FILENO], &terminal);
-		command->has_signals = command->is_terminal && (terminal.c_lflag & ISIG);
-		command->received = true;
-		pthread_mutex_unlock(&mutex);
-		wake_up();
-
-		ret = execute(command, argc, argv);
 	}
 
-	free(argv);
-	free(text);
-
-	return ret;
+	free(data);
 }
 
-/* The mutex must be locked */
-static void respond(struct command *command, int32_t result)
+static void *client_thread(void *arg)
 {
-	if (!command->responded) {
-		command->responded = true;
-
-		/* If this fails, the user is gone */
-
-		(void)send(command->socket, &result, sizeof(result), MSG_NOSIGNAL);
-	}
-}
-
-static void *command_thread(void *arg)
-{
-	struct command *command = arg;
+	struct client *client = arg;
+	struct ocre_ipc_message request;
+	struct ocre_ipc_message answer = {0};
 
 	/* Until the main thread has stored the ID of this one */
 
 	pthread_mutex_lock(&mutex);
 	pthread_mutex_unlock(&mutex);
 
-	int result = receive_and_execute(command);
+	struct ocre_ipc_message *result = receive_request(client, &request) ? &request : &answer;
+
+	if (client->received && result == &answer) {
+		execute(client, &request, &answer);
+	}
 
 	pthread_mutex_lock(&mutex);
 
@@ -585,15 +390,23 @@ static void *command_thread(void *arg)
 	 */
 
 	for (int i = STDOUT_FILENO; i <= STDERR_FILENO; i++) {
-		if (command->fds[i] >= 0) {
-			close(command->fds[i]);
-			command->fds[i] = -1;
+		if (client->fds[i] >= 0) {
+			close(client->fds[i]);
+			client->fds[i] = -1;
 		}
 	}
 
-	respond(command, command->interrupted ? COMMAND_RESULT_INTERRUPTED : result);
-	command->finished = true;
+	pthread_mutex_unlock(&mutex);
 
+	if (client->received) {
+		send_answer(client->socket, result);
+	}
+
+	ocre_ipc_clear(&answer);
+	ocre_ipc_clear(&request);
+
+	pthread_mutex_lock(&mutex);
+	client->finished = true;
 	pthread_mutex_unlock(&mutex);
 	wake_up();
 
@@ -602,7 +415,7 @@ static void *command_thread(void *arg)
 
 /* The next functions are for the main thread */
 
-static int create_thread(struct command *command)
+static int create_thread(struct client *client)
 {
 	pthread_attr_t attr;
 	sigset_t signals, old_signals;
@@ -617,7 +430,7 @@ static int create_thread(struct command *command)
 	pthread_attr_setstacksize(&attr, CONFIG_OCRE_COMMAND_STACK_SIZE);
 	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
 
-	const int rc = pthread_create(&command->thread, &attr, command_thread, command);
+	const int rc = pthread_create(&client->thread, &attr, client_thread, client);
 
 	pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
 	pthread_attr_destroy(&attr);
@@ -625,7 +438,7 @@ static int create_thread(struct command *command)
 	return rc;
 }
 
-static void accept_command(int listener)
+static void accept_client(int listener)
 {
 	const int s = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
 	if (s < 0) {
@@ -634,57 +447,44 @@ static void accept_command(int listener)
 
 	pthread_mutex_lock(&mutex);
 
-	struct command *command = NULL;
-	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS && !command; i++) {
-		command = commands[i].used ? NULL : &commands[i];
+	struct client *client = NULL;
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS && !client; i++) {
+		client = clients[i].used ? NULL : &clients[i];
 	}
 
-	if (command) {
-		*command = (struct command){.used = true, .socket = s, .fds = {-1, -1, -1}};
+	if (client) {
+		*client = (struct client){.used = true, .socket = s, .fds = {-1, -1, -1}};
 
-		if (create_thread(command)) {
-			command->used = false;
-			command = NULL;
+		if (create_thread(client)) {
+			client->used = false;
+			client = NULL;
 		}
 	}
 
 	pthread_mutex_unlock(&mutex);
 
-	if (!command) {
-		const int32_t result = COMMAND_RESULT_BUSY;
+	if (!client) {
+		struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_BUSY};
 
-		(void)send(s, &result, sizeof(result), MSG_NOSIGNAL);
+		/* This always fits in the buffer of the socket, so it does not wait for the client */
+
+		ocre_ipc_add(&answer, "message", "Too many commands are running");
+		send_answer(s, &answer);
+		ocre_ipc_clear(&answer);
 		close(s);
 	}
 }
 
-static void receive_interrupt(struct command *command)
-{
-	char byte;
-
-	if (read(command->socket, &byte, 1) != 1) {
-		forget_user(command);
-		return;
-	}
-
-	command->interrupted = true;
-
-	if (!command->foreground && !command->reading) {
-		respond(command, COMMAND_RESULT_INTERRUPTED);
-		forget_user(command);
-	}
-}
-
-/* If the user does not want to wait anymore. Returns true if this has to be tried again later. */
-static bool kill_foreground(struct command *command)
+/* If the user is gone. Returns true if this has to be tried again later. */
+static bool kill_foreground(struct client *client)
 {
 	struct ocre_container *container = NULL;
 
 	pthread_mutex_lock(&mutex);
 
-	if (command->interrupted || command->gone) {
-		container = command->foreground;
-		command->killing = container != NULL;
+	if (client->gone) {
+		container = client->foreground;
+		client->killing = container != NULL;
 	}
 
 	pthread_mutex_unlock(&mutex);
@@ -699,10 +499,10 @@ static bool kill_foreground(struct command *command)
 
 	pthread_mutex_lock(&mutex);
 
-	command->killing = false;
+	client->killing = false;
 
 	if (!again) {
-		command->foreground = NULL;
+		client->foreground = NULL;
 	}
 
 	pthread_cond_broadcast(&killed);
@@ -714,8 +514,7 @@ static bool kill_foreground(struct command *command)
 /* Wait until something happens, and take care of it */
 static void process(int listener, int timeout_ms)
 {
-	int count = 2;
-	struct pollfd pfds[2 + 2 * CONFIG_OCRE_MAX_COMMANDS] = {
+	struct pollfd pfds[2 + CONFIG_OCRE_MAX_COMMANDS] = {
 		{.fd = listener, .events = POLLIN},
 		{.fd = wake[0], .events = POLLIN},
 	};
@@ -723,26 +522,24 @@ static void process(int listener, int timeout_ms)
 	pthread_mutex_lock(&mutex);
 
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		struct command *command = &commands[i];
-		const bool active = command->used && command->received && !command->gone && !command->finished;
+		const struct client *client = &clients[i];
+		const bool active = client->used && client->received && !client->gone && !client->finished;
 
-		command->watched = active && command->is_terminal && !command->reading;
+		/* This only tells if it was closed at the other end. A client can shut down its side after the request.
+		 */
 
-		/* The terminal only tells if the connection to it was lost */
-
-		pfds[count++] = (struct pollfd){.fd = active ? command->socket : -1, .events = POLLIN};
-		pfds[count++] = (struct pollfd){.fd = command->watched ? command->fds[STDIN_FILENO] : -1};
+		pfds[2 + i] = (struct pollfd){.fd = active ? client->socket : -1};
 	}
 
 	pthread_mutex_unlock(&mutex);
 
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		if (kill_foreground(&commands[i]) && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
+		if (kill_foreground(&clients[i]) && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
 			timeout_ms = RETRY_INTERVAL_MS;
 		}
 	}
 
-	if (poll(pfds, count, timeout_ms) < 0) {
+	if (poll(pfds, 2 + CONFIG_OCRE_MAX_COMMANDS, timeout_ms) < 0) {
 		return;
 	}
 
@@ -753,41 +550,39 @@ static void process(int listener, int timeout_ms)
 	}
 
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		struct command *command = &commands[i];
+		struct client *client = &clients[i];
 
 		pthread_mutex_lock(&mutex);
 
-		if (pfds[2 + 2 * i].revents) {
-			receive_interrupt(command);
-		} else if (pfds[2 + 2 * i + 1].revents & (POLLHUP | POLLERR)) {
-			forget_user(command);
+		if (pfds[2 + i].revents & (POLLHUP | POLLERR)) {
+			forget_user(client);
 		}
 
-		const bool finished = command->used && command->finished;
+		const bool finished = client->used && client->finished;
 
 		pthread_mutex_unlock(&mutex);
 
 		if (finished) {
-			pthread_join(command->thread, NULL);
-			close(command->socket);
+			pthread_join(client->thread, NULL);
+			close(client->socket);
 
-			if (command->fds[STDIN_FILENO] >= 0) {
-				close(command->fds[STDIN_FILENO]);
+			if (client->fds[STDIN_FILENO] >= 0) {
+				close(client->fds[STDIN_FILENO]);
 			}
 
-			command->used = false;
+			client->used = false;
 		}
 	}
 
 	if (pfds[0].revents) {
-		accept_command(listener);
+		accept_client(listener);
 	}
 }
 
-static bool has_commands(void)
+static bool has_clients(void)
 {
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		if (commands[i].used) {
+		if (clients[i].used) {
 			return true;
 		}
 	}
@@ -795,16 +590,16 @@ static bool has_commands(void)
 	return false;
 }
 
-/* The containers can finish their work, and start again the next time. The users of the commands get the results. */
+/* The containers can finish their work, and start again the next time. The clients get the answers. */
 static void stop(void)
 {
 	ocre_context_stop_containers(context, STOP_TIMEOUT_MS);
 
-	/* These commands have waited for a container, or they still wait for a download. If one of them has started
+	/* These clients have waited for a container, or they still wait for a download. If one of them has started
 	 * another container in the meantime, nobody waits for this one.
 	 */
 
-	while (has_commands()) {
+	while (has_clients()) {
 		process(-1, STOP_INTERVAL_MS);
 		ocre_context_stop_containers(context, 0);
 	}
@@ -831,11 +626,14 @@ static int start_containers(int64_t *start_time)
 	return -1;
 }
 
-static int listen_commands(void)
+static int listen_clients(void)
 {
-	struct sockaddr_un address = {.sun_family = AF_UNIX};
+	struct sockaddr_un address;
 
-	strlcpy(address.sun_path, CONFIG_OCRE_SOCKET_PATH, sizeof(address.sun_path));
+	if (ocre_ipc_address(CONFIG_OCRE_SOCKET_PATH, &address)) {
+		fprintf(stderr, "Invalid path of a socket: '%s'\n", CONFIG_OCRE_SOCKET_PATH);
+		return -1;
+	}
 
 	const int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (s < 0) {
@@ -858,7 +656,7 @@ static int run(int listener, const char *workdir)
 	int ret = -1;
 	const struct sigaction action = {.sa_handler = terminate};
 
-	memset(commands, 0, sizeof(commands));
+	memset(clients, 0, sizeof(clients));
 	stopping = 0;
 
 	if (pipe2(wake, O_CLOEXEC | O_NONBLOCK)) {
@@ -964,7 +762,7 @@ int main(int argc, char *argv[])
 
 	/* This also makes sure that there is only one, before it changes the variables */
 
-	const int listener = listen_commands();
+	const int listener = listen_clients();
 	if (listener < 0) {
 		return EXIT_FAILURE;
 	}

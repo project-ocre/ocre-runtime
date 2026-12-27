@@ -14,6 +14,7 @@ config OCRE_TESTS
 config OCRE_TEST_COMMANDS
 	bool "Commands for the end-to-end tests of Ocre"
 	default n
+	depends on SYSTEM_OCRE_DAEMON
 	---help---
 		Small versions of yes, seq, head and tail, which the shell of NuttX does
-		not have, and silent, which connects to ocred and sends nothing.
+		not have, and request, which sends any bytes to ocred.
