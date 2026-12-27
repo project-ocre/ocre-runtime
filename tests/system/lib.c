@@ -185,7 +185,7 @@ static int fake_destroy(void *runtime_context)
 	return 0;
 }
 
-static int fake_thread_execute(void *runtime_context, sem_t *start_sem)
+static int fake_thread_execute(void *runtime_context, int stdin_fd, sem_t *start_sem)
 {
 #ifndef __ZEPHYR__
 	if (fake_signal) {

@@ -159,17 +159,24 @@ static void test_create_defaults(void)
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("", f->devices);
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
 	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, f->fds[1]);
 	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, f->fds[2]);
 
 	/* A negative number is the same as 0 */
 
 	const struct ocre_container_args args = {.stdin_fd = -1, .stdout_fd = -1, .stderr_fd = -1};
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "other", false, &args));
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, fake_last()->fds[0]);
+	struct ocre_container *other = ocre_context_create_container(context, "image.wasm", "other", false, &args);
+	TEST_ASSERT_NOT_NULL(other);
 	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, fake_last()->fds[1]);
 	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, fake_last()->fds[2]);
+
+	/* They only get their input when they run */
+
+	fake.exit_at_once = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other));
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, fake_last()->fds[0]);
 
 	TEST_ASSERT_EQUAL_STRING("my-id", ocre_container_get_id(container));
 	TEST_ASSERT_EQUAL_STRING("image.wasm", ocre_container_get_image(container));
@@ -196,8 +203,10 @@ static void test_input_of_detached_containers(void)
 		const struct ocre_container_args args = {.interactive = i, .stdin_fd = -i};
 		struct ocre_container *container = create_with_args("c", &args);
 
-		if (container) {
+		if (container && !ocre_container_start(container)) {
 			len[i] = read(fake_last()->fds[0], data, sizeof(data));
+			fake_exit(fake_last(), 0);
+			ocre_container_wait(container, NULL, -1);
 			ocre_context_remove_container(context, container);
 		}
 	}
@@ -266,9 +275,13 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_EQUAL_STRING("VAR=value", f->envp[0]);
 	TEST_ASSERT_EQUAL_STRING("EMPTY=", f->envp[1]);
 	TEST_ASSERT_NULL(f->envp[2]);
-	TEST_ASSERT_EQUAL_INT(10, f->fds[0]);
 	TEST_ASSERT_EQUAL_INT(11, f->fds[1]);
 	TEST_ASSERT_EQUAL_INT(12, f->fds[2]);
+
+	fake.exit_at_once = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	ASSERT_EXIT_CODE(0, container);
+	TEST_ASSERT_EQUAL_INT(10, f->fds[0]);
 }
 
 static void test_create_uses_the_runtime_by_name(void)

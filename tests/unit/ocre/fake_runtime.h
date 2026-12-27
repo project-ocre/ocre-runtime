@@ -38,7 +38,7 @@ struct fake_container {
 	char capabilities[FAKE_STRING]; /**< All the capabilities, separated by spaces */
 	void *shared_heap;
 	size_t shared_heap_size;
-	int fds[3];
+	int fds[3]; /**< The first one is of the last run. -1 before it. */
 
 	/* Number of calls */
 	atomic_int executed;

@@ -170,7 +170,7 @@ static void *create(const struct ocre_runtime_vtable *runtime, const struct ocre
 	container->envp = args->envp;
 	container->shared_heap = args->shared_heap;
 	container->shared_heap_size = args->shared_heap_size;
-	container->fds[0] = args->stdin_fd;
+	container->fds[0] = -1;
 	container->fds[1] = args->stdout_fd;
 	container->fds[2] = args->stderr_fd;
 
@@ -207,7 +207,7 @@ static int fake_destroy(void *runtime_context)
 	return 0;
 }
 
-static int fake_thread_execute(void *runtime_context, sem_t *sem)
+static int fake_thread_execute(void *runtime_context, int stdin_fd, sem_t *sem)
 {
 	struct fake_container *container = lock(runtime_context);
 
@@ -218,6 +218,7 @@ static int fake_thread_execute(void *runtime_context, sem_t *sem)
 	container->executing = true;
 	container->ready = false;
 	container->is_paused = false;
+	container->fds[0] = stdin_fd;
 	container->executed++;
 	pthread_cond_broadcast(&fake.cond);
 

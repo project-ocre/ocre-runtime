@@ -584,6 +584,9 @@ static void test_input_cannot_be_opened(void)
 	int fds[64];
 	int count = 0;
 	struct rlimit old, limit;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
+
+	TEST_ASSERT_NOT_NULL(container);
 
 	/* No more file descriptors */
 
@@ -596,14 +599,28 @@ static void test_input_cannot_be_opened(void)
 		count++;
 	}
 
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
+	const int rc = ocre_container_start(container);
+	int status = -1;
+
+	ocre_container_wait(container, &status, -1);
 
 	while (count > 0) {
 		close(fds[--count]);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &old));
-	TEST_ASSERT_NULL(container);
+
+	/* This is the same as if the runtime engine cannot execute it */
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0), status);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
+
+	/* It can work the next time */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	finish_container(container, fake_last());
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 }
 
 /* In the foreground */
@@ -824,14 +841,18 @@ static void test_set_input(void)
 
 	/* At the beginning, it is the one of this program, but with another number */
 
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 1);
 	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, f->fds[0]);
 	TEST_ASSERT_EQUAL_INT(0, fstat(STDIN_FILENO, &own));
 	TEST_ASSERT_EQUAL_INT(0, fstat(f->fds[0], &first));
 	TEST_ASSERT_EQUAL_INT(own.st_ino, first.st_ino);
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
 	worker_start(&worker, start_worker, container);
-	fake_wait_executing(f, 1);
+	fake_wait_executing(f, 2);
 	type("one\n");
 	expect_input(f, "one\n");
 
@@ -883,19 +904,29 @@ static void test_input_of_detached_containers(void)
 	const int fds = count_open_fds();
 	struct ocre_container *container = create_container("c");
 
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[0]);
 	expect_input(fake_last(), "");
 	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
 	TEST_ASSERT_TRUE(S_ISCHR(input.st_mode));
 
+	finish_container(container, fake_last());
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 
 	container = ocre_context_create_container(context, "image.wasm", "c", true,
 						  &(const struct ocre_container_args){.interactive = true});
 	TEST_ASSERT_NOT_NULL(container);
+
+	/* It only has it while it runs */
+
+	const int stopped_fds = count_open_fds();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
 	TEST_ASSERT_TRUE(S_ISSOCK(input.st_mode));
+	finish_container(container, fake_last());
+	TEST_ASSERT_EQUAL_INT(stopped_fds, count_open_fds());
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
@@ -919,6 +950,8 @@ static void test_set_input_of_others(void)
 		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(containers[i], -1));
 	}
 
+	fake.exit_at_once = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[2]));
 	TEST_ASSERT_EQUAL_INT(keyboard[0], fake_last()->fds[0]);
 	type("x");
 	expect_input(fake_last(), "x");
@@ -1040,6 +1073,49 @@ static void test_attach_ctrl_d(void)
 
 	finish_container(container, f);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+/* What one run did not read is not for the next one, and neither is the end */
+static void test_attach_input_of_the_next_run(void)
+{
+	struct worker worker;
+	const struct ocre_container_args args = {.interactive = true, .restart = "always"};
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
+	struct fake_container *f = fake_last();
+	const char *const typed[] = {CTRL_D, "unread\r", ""};
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+
+	/* The restart policy starts it again, and then the user */
+
+	for (int run = 1; run <= 3; run++) {
+		fake_wait_executing(f, run);
+		TEST_ASSERT_EQUAL_INT(0, fcntl(f->fds[0], F_SETFL, O_NONBLOCK));
+		start_attach(&worker, container);
+		expect_nothing(f->fds[0]);
+		type("hello\r");
+		expect(f->fds[0], "hello\n");
+		expect(screen[0], "hello\n");
+		type(typed[run - 1]);
+
+		if (run == 2) {
+			expect(screen[0], "unread\n");
+		}
+
+		type(CTRL_X "d");
+		TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+
+		if (run == 2) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		} else {
+			fake_exit(f, 1);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 }
 
 static void test_attach_container_does_not_read(void)
@@ -1304,6 +1380,7 @@ int main(void)
 	RUN_TEST(test_attach_output);
 	RUN_TEST(test_attach_input);
 	RUN_TEST(test_attach_ctrl_d);
+	RUN_TEST(test_attach_input_of_the_next_run);
 	RUN_TEST(test_attach_container_does_not_read);
 	RUN_TEST(test_attach_not_interactive);
 	RUN_TEST(test_attach_leave);

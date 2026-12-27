@@ -106,10 +106,11 @@ struct ocre_container {
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
 	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
-	int input;	   /* Our end of the input for who is attached. -1 if it has none, or after Ctrl-D. */
-	int container_input;
-	int empty_input; /* What it reads if it is detached and has no input. -1 if it is not. */
-	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
+	int stdin_fd;	   /* What it reads. If it is interactive, this is a new one for each run. */
+	bool interactive;  /* It reads what is typed by who is attached */
+	int input;	   /* Our end for this. -1 while the container does not run, and after Ctrl-D. */
+	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
+	int own_input; /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -142,7 +143,41 @@ static int open_empty_input(struct ocre_container *container)
 	return container->empty_input;
 }
 
+/* Create the input for who attaches to the container. If it fails, the container cannot run. */
+static void open_input_locked(struct ocre_container *container)
+{
+	int pair[2];
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+		LOG_ERR("Failed to create the input of container '%s': errno=%d", container->id, errno);
+		return;
+	}
+
+	/* The user can type more than what the container reads */
+
+	fcntl(pair[0], F_SETFL, O_NONBLOCK);
+
+	container->input = pair[0];
+	container->stdin_fd = pair[1];
+}
+
+/* What the container did not read is lost, as in a terminal of Linux. The next run gets a new input. */
+static void close_input_locked(struct ocre_container *container)
+{
+	if (container->input >= 0) {
+		close(container->input);
+		container->input = -1;
+	}
+
+	if (container->interactive && container->stdin_fd >= 0) {
+		close(container->stdin_fd);
+		container->stdin_fd = -1;
+	}
+}
+
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+
+#define CAN_ATTACH true
 
 /* Called from the threads of the container. Returns false if who waits for the container does not read its output. */
 static bool log_output(void *arg, const void *data, size_t len)
@@ -187,26 +222,6 @@ static int open_logged_stream(struct logged_stream *stream)
 	return stream->fd;
 }
 
-/* Create the input for who attaches to the container. Returns the end for the container. */
-static int open_input(struct ocre_container *container)
-{
-	int pair[2];
-
-	if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
-		LOG_ERR("Failed to create the input of the container: errno=%d", errno);
-		return -1;
-	}
-
-	/* The user can type more than what the container reads */
-
-	fcntl(pair[0], F_SETFL, O_NONBLOCK);
-
-	container->input = pair[0];
-	container->container_input = pair[1];
-
-	return pair[1];
-}
-
 /* Begin a new log. Without memory for it, the container still runs. */
 static void start_log(struct ocre_container *container)
 {
@@ -222,16 +237,12 @@ static void start_log(struct ocre_container *container)
 
 #else
 
+#define CAN_ATTACH false
+
 /* The container writes directly to our own output */
 static int open_logged_stream(struct logged_stream *stream)
 {
 	return stream->number;
-}
-
-/* Nobody can attach to it */
-static int open_input(struct ocre_container *container)
-{
-	return open_empty_input(container);
 }
 
 static void start_log(struct ocre_container *container)
@@ -295,14 +306,6 @@ static void close_log(struct ocre_container *container)
 		if (container->logged[i].fd >= 0) {
 			close(container->logged[i].fd);
 		}
-	}
-
-	if (container->input >= 0) {
-		close(container->input);
-	}
-
-	if (container->container_input >= 0) {
-		close(container->container_input);
 	}
 
 	if (container->empty_input >= 0) {
@@ -484,6 +487,10 @@ static void set_running_locked(struct ocre_container *container)
 	container->status = OCRE_CONTAINER_STATUS_RUNNING;
 	container->start_time = ocre_now_ms();
 	container->starting = true;
+
+	if (container->interactive) {
+		open_input_locked(container);
+	}
 }
 
 /* The thread that waits for the container must not use the context after it has waited: somebody else could destroy the
@@ -525,6 +532,8 @@ static void container_exited(struct ocre_container *container, int result)
 
 	container->exit_code = result;
 
+	close_input_locked(container);
+
 	/* This was only for one run. Who waited for it can be late, and then this would already be for the next one. */
 
 	set_foreground_locked(container, -1, -1);
@@ -563,6 +572,20 @@ static bool next_step_locked(struct ocre_container *container)
 	return runs;
 }
 
+static int run_container(struct ocre_container *container)
+{
+	if (container->stdin_fd < 0) {
+		/* Somebody could wait until the runtime engine is ready */
+
+		sem_post(&container->sem_start);
+
+		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
+	}
+
+	return container->runtime->thread_execute(container->runtime_context, container->stdin_fd,
+						  &container->sem_start);
+}
+
 /* The same thread does all the runs of a container, until the user has to start it again. So a restart does not need
  * memory for a second stack while the first one still exists.
  */
@@ -583,7 +606,7 @@ static void *container_thread(void *arg)
 	/* The first time, ocre_container_start() has the mutex until the runtime engine is ready */
 
 	while (runs) {
-		int result = container->runtime->thread_execute(container->runtime_context, &container->sem_start);
+		int result = run_container(container);
 
 		lock(container);
 
@@ -1052,7 +1075,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	container->input = -1;
-	container->container_input = -1;
+	container->stdin_fd = -1;
 	container->empty_input = -1;
 	container->own_input = -1;
 	container->references = 1;
@@ -1121,12 +1144,14 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		return container;
 	}
 
-	if (stdin_fd <= 0) {
-		if (!container->detached) {
-			stdin_fd = open_own_input(container);
-		} else {
-			stdin_fd = config->interactive ? open_input(container) : open_empty_input(container);
-		}
+	if (stdin_fd > 0) {
+		container->stdin_fd = stdin_fd;
+	} else if (!container->detached) {
+		container->stdin_fd = open_own_input(container);
+	} else if (config->interactive && CAN_ATTACH) {
+		container->interactive = true;
+	} else {
+		container->stdin_fd = open_empty_input(container);
 	}
 	if (stdout_fd <= 0) {
 		stdout_fd = open_logged_stream(&container->logged[0]);
@@ -1134,7 +1159,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	if (stderr_fd <= 0) {
 		stderr_fd = open_logged_stream(&container->logged[1]);
 	}
-	if (stdin_fd < 0 || stdout_fd < 0 || stderr_fd < 0) {
+	if ((container->stdin_fd < 0 && !container->interactive) || stdout_fd < 0 || stderr_fd < 0) {
 		goto error_sem;
 	}
 
@@ -1161,7 +1186,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		.devices = (const char **)devices,
 		.shared_heap = shared_heap,
 		.shared_heap_size = shared_heap_size,
-		.stdin_fd = stdin_fd,
 		.stdout_fd = stdout_fd,
 		.stderr_fd = stderr_fd,
 	};
@@ -1463,6 +1487,7 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 		container->starting = false;
 		container->status = status;
 		set_foreground_locked(container, -1, -1);
+		close_input_locked(container);
 
 		if (started_at_boot <= 0) {
 			set_start_at_boot_locked(container, false);
@@ -1954,7 +1979,7 @@ static void send_line(struct attached *attached)
 	lock(container);
 
 	if (container->input < 0) {
-		/* The container never had an input, or somebody has ended it */
+		/* The container has no input, or somebody has ended it */
 
 		attached->sent = line->len;
 	} else if (!line->len) {
@@ -2024,7 +2049,7 @@ static bool read_keys(struct attached *attached)
 
 		/* What is typed while a line waits for the container is lost, except for the keys above */
 
-		if (attached->container->container_input < 0 || attached->complete) {
+		if (!attached->container->interactive || attached->complete) {
 			continue;
 		}
 

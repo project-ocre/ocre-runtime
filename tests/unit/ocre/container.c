@@ -1331,8 +1331,8 @@ static void test_logs_and_attach_are_not_supported(void)
 	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[0]);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[0]);
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_logs(container, true, -1, STDOUT_FILENO, STDERR_FILENO));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_attach(container, -1, STDOUT_FILENO, STDERR_FILENO, NULL));
 
