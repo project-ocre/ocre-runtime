@@ -26,23 +26,43 @@
 
 #include <ocre/platform/download.h>
 
+#include "download_errors.h"
+
 /* If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
  * The name of an image cannot begin with a dot.
  */
 #define TEMPORARY_NAME ".download"
 
-/* dprintf() of the simulator of Zephyr does not write to the files of Zephyr */
-static void message(int fd, const char *format, ...)
+#ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
+#undef ERROR_SCHEMA
+#define ERROR_SCHEMA ERROR_NO_HTTPS
+#endif
+
+/* Why the download has failed. It is empty as long as nobody knows. There is only one download at a time. */
+static char reason[160];
+
+/* Only the first problem is the reason, and not what follows from it */
+static void fail(const char *format, ...)
 {
-	char text[128];
 	va_list args;
 
-	va_start(args, format);
-	int len = vsnprintf(text, sizeof(text), format, args);
-	va_end(args);
+	if (reason[0]) {
+		return;
+	}
 
-	if (len > 0) {
-		write(fd, text, len < (int)sizeof(text) ? len : (int)sizeof(text) - 1);
+	va_start(args, format);
+	vsnprintf(reason, sizeof(reason), format, args);
+	va_end(args);
+}
+
+static void explain(int messages, const char *url, const char *text)
+{
+	const char *const parts[] = {"Failed to download '", url, "': ", text, "\n"};
+
+	/* dprintf() of the simulator of Zephyr does not write to the files of Zephyr */
+
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		write(messages, parts[i], strlen(parts[i]));
 	}
 }
 
@@ -76,22 +96,24 @@ static bool too_slow(struct speed *speed, size_t received)
 
 /* Download with the function of the system, which removes the file if it fails. Only one at a time. */
 static int download_one(const char *url, const char *filepath, int messages,
-			int (*download)(const char *url, const char *path, int messages))
+			int (*download)(const char *url, const char *path))
 {
 	static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 	int rc = -1;
 
 	if (pthread_mutex_trylock(&mutex)) {
-		message(messages, "Another download is still running\n");
+		explain(messages, url, "Another download is still running");
 		return -1;
 	}
+
+	reason[0] = '\0';
 
 	const char *name = strrchr(filepath, '/');
 	const size_t directory_len = name ? name + 1 - filepath : 0;
 
 	char *temporary = malloc(directory_len + sizeof(TEMPORARY_NAME));
 	if (!temporary) {
-		message(messages, "Failed to allocate memory for the path of the file\n");
+		fail(ERROR_NO_MEMORY);
 		goto finish;
 	}
 
@@ -100,9 +122,9 @@ static int download_one(const char *url, const char *filepath, int messages,
 
 	/* The final name only exists after the download is complete */
 
-	rc = download(url, temporary, messages);
+	rc = download(url, temporary);
 	if (!rc && rename(temporary, filepath)) {
-		message(messages, "Failed to create file '%.80s': errno=%d\n", filepath, errno);
+		fail(ERROR_CREATE_FILE, filepath, strerror(errno));
 		unlink(temporary);
 		rc = -1;
 	}
@@ -110,6 +132,10 @@ static int download_one(const char *url, const char *filepath, int messages,
 	free(temporary);
 
 finish:
+	if (rc) {
+		explain(messages, url, reason);
+	}
+
 	pthread_mutex_unlock(&mutex);
 
 	return rc;
@@ -119,17 +145,18 @@ finish:
 #include <mbedtls/x509_crt.h>
 
 /* Tell why Mbed TLS did not accept the certificate of the server. False if these flags do not say it. */
-static bool explain_certificate(uint32_t problems, const char *hostname, int messages)
+static bool explain_certificate(uint32_t problems, const char *hostname)
 {
+	/* If there are several, the first one is the same as with OpenSSL */
+
 	if (problems & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
-		message(messages, "The certificate of '%.64s' is not trusted\n", hostname);
-	} else if (problems & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
-		message(messages, "The certificate of the server is not for '%.64s'\n", hostname);
+		fail(ERROR_NOT_TRUSTED, hostname);
 	} else if (problems & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
-		message(messages, "The certificate of '%.64s' has expired, or is not valid yet\n", hostname);
+		fail(ERROR_EXPIRED, hostname);
+	} else if (problems & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+		fail(ERROR_WRONG_NAME, hostname);
 	} else if (problems) {
-		message(messages, "The certificate of '%.64s' is not accepted: 0x%x\n", hostname,
-			(unsigned int)problems);
+		fail("The certificate of '%.64s' is not accepted: 0x%x", hostname, (unsigned int)problems);
 	}
 
 	return problems;

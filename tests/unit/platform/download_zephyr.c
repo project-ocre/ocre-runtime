@@ -33,6 +33,12 @@
 #include "fake_tls.h"
 #endif
 
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+#define WRONG_SCHEMA "': Only http and https are supported\n"
+#else
+#define WRONG_SCHEMA "': Only http is supported. This firmware has no https\n"
+#endif
+
 static int listener;
 static int port;
 
@@ -153,7 +159,7 @@ static void test_not_found(void)
 	/* The answer usually has a page that explains the error. It fits in one part, or it does not. */
 
 	fake_answer.parts = (const char *const[]){"", NULL};
-	assert_failed(download(), "/dir/file.wasm': the server answered with the status 404\n");
+	assert_failed(download(), "/dir/file.wasm': The server answered with the status 404\n");
 	fake_answer.parts = (const char *const[]){"Not found", NULL};
 	assert_failed(download(), "404");
 	fake_answer.parts = (const char *const[]){"Not", " found", NULL};
@@ -178,13 +184,15 @@ static void test_connection_lost(void)
 {
 	/* Without any answer, in the middle, and before the first part */
 
+	static const char message[] = "/dir/file.wasm': The answer of the server is not complete, or not valid\n";
+
 	fake_answer.parts = NULL;
-	assert_failed(download(), "0");
+	assert_failed(download(), message);
 
 	fake_answer.result = -ECONNRESET;
-	assert_failed(download(), "HTTP Client error");
+	assert_failed(download(), message);
 	fake_answer.parts = (const char *const[]){"abc", "def", NULL};
-	assert_failed(download(), "HTTP Client error");
+	assert_failed(download(), message);
 }
 
 static void test_no_space(void)
@@ -218,7 +226,7 @@ static void test_no_space(void)
 static void test_no_server(void)
 {
 	close(listener);
-	assert_failed(download(), "Failed to connect to '127.0.0.1'");
+	assert_failed(download(), "/dir/file.wasm': Failed to connect to '127.0.0.1': Connection refused\n");
 	listener = -1;
 }
 
@@ -238,7 +246,7 @@ static void test_no_limit_for_the_whole_download(void)
 	for (int i = 1; i <= 3; i++) {
 		fake_waits = 0;
 		fake_silent_after = i;
-		assert_failed(download(), "The server sent nothing for 60 seconds");
+		assert_failed(download(), "The server is too slow, or does not answer");
 		TEST_ASSERT_EQUAL_INT(i, fake_waits);
 	}
 }
@@ -252,7 +260,7 @@ static void test_too_slow(void)
 
 	fake_answer.parts = (const char *const[]){"a", "b", "c", "d", NULL};
 	fake_delay = 30;
-	assert_failed(download(), "The server is too slow");
+	assert_failed(download(), "The server is too slow, or does not answer");
 	TEST_ASSERT_EQUAL_INT(2, fake_waits);
 
 	/* This one is also slow, but it sends more than one byte per second */
@@ -303,7 +311,7 @@ static void test_chunks(void)
 
 		fake_waits = 0;
 		fake_silent_after = 2;
-		assert_failed(download(), "The server sent nothing for 60 seconds");
+		assert_failed(download(), "The server is too slow, or does not answer");
 	}
 }
 
@@ -345,7 +353,8 @@ static void test_url_parts(void)
 	}
 }
 
-/* A name can have several addresses, of both families. The first one that answers is used, and the others tell why not.
+/* A name can have several addresses, of both families. The first one that answers is used. Then it does not matter why
+ * the others did not.
  */
 static void test_addresses(void)
 {
@@ -384,7 +393,7 @@ static void test_addresses(void)
 
 	snprintf(url, sizeof(url), "http://localhost:%d/a", ntohs(address.sin6_port));
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url(url), captured_stderr);
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Failed to connect to 'localhost'"), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 
 	/* The address itself needs brackets in the URL, and also in the Host header */
@@ -403,14 +412,15 @@ static void test_invalid_urls(void)
 		const char *url;
 		const char *message;
 	} cases[] = {
-		{"127.0.0.1/a", "Missing URL schema"},
-		{"ftp://127.0.0.1/a", "Unsupported"},
-		{"http:///a", "Missing URL host"},
-		{"http://127.0.0.1:123456/a", "Invalid port"},
-		{"h://127.0.0.1/a", "Unsupported"},
-		{"httpss://127.0.0.1/a", "Unsupported"},
+		{"127.0.0.1/a", "The URL is not valid"},
+		{"http:///a", "The URL is not valid"},
+		{"http://127.0.0.1:123456/a", "The URL is not valid"},
+		{"ftp://127.0.0.1/a", WRONG_SCHEMA},
+		{"h://127.0.0.1/a", WRONG_SCHEMA},
+		{"httpss://127.0.0.1/a", WRONG_SCHEMA},
+		{"http://nothing.invalid/a", "Failed to find the address of 'nothing.invalid'\n"},
 #ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
-		{"https://127.0.0.1/a", "https is not enabled in this firmware"},
+		{"https://127.0.0.1/a", WRONG_SCHEMA},
 #endif
 	};
 
@@ -427,7 +437,7 @@ static void test_no_directory(void)
 	capture_start();
 	int result = ocre_platform_download_file(url, tmp_path("missing/a"), STDERR_FILENO);
 	capture_stop();
-	assert_failed(result, "Failed to create file");
+	assert_failed(result, "missing/.download': No such file or directory\n");
 }
 
 static void test_schema_in_capital_letters(void)
@@ -567,7 +577,7 @@ static void test_redirection_headers(void)
 				TEST_ASSERT_EQUAL_STRING(expected, fake_request);
 				TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 			} else {
-				assert_failed(result, "The server redirects, but not to where");
+				assert_failed(result, "The server answered with the status 301");
 				TEST_ASSERT_EQUAL_INT(1, fake_requests);
 			}
 		}
@@ -614,11 +624,11 @@ static void test_redirection_refused(void)
 		const char *location;
 		const char *message;
 	} cases[] = {
-		{"ftp://127.0.0.1/a", "Unsupported URL schema: 'ftp'"},
-		{"file:///etc/passwd", "Unsupported URL schema: 'file'"},
-		{"/with a space", "Invalid URL"},
+		{"ftp://127.0.0.1/a", WRONG_SCHEMA},
+		{"file:///etc/passwd", WRONG_SCHEMA},
+		{"/with a space", "The URL is not valid"},
 #ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
-		{"https://127.0.0.1/a", "https is not enabled in this firmware"},
+		{"https://127.0.0.1/a", WRONG_SCHEMA},
 #endif
 	};
 
@@ -666,7 +676,7 @@ static void test_redirection_without_memory(void)
 		failed = fail_alloc_stop();
 
 		if (failed) {
-			assert_failed(result, "");
+			assert_failed(result, "': Not enough memory\n");
 		} else {
 			TEST_ASSERT_EQUAL_INT(0, result);
 			TEST_ASSERT_GREATER_THAN_INT(6, i);
@@ -743,6 +753,7 @@ static void test_https_certificate_not_accepted(void)
 	} cases[] = {
 		{MBEDTLS_X509_BADCERT_NOT_TRUSTED, "The certificate of '127.0.0.1' is not trusted"},
 		{MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not trusted"},
+		{MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_CN_MISMATCH, "has expired"},
 		{MBEDTLS_X509_BADCERT_CN_MISMATCH, "is not for '127.0.0.1'"},
 		{MBEDTLS_X509_BADCERT_EXPIRED, "has expired"},
 		{MBEDTLS_X509_BADCERT_FUTURE, "is not valid yet"},
@@ -772,12 +783,12 @@ static void test_https_connection_lost(void)
 
 	for (int i = 1; i <= 3; i++) {
 		fake_tls = (struct fake_tls){.closed_after = i};
-		assert_failed(download_https(), "The server closed the connection");
+		assert_failed(download_https(), "The answer of the server is not complete, or not valid");
 		TEST_ASSERT_EQUAL_INT(i, fake_tls.waits);
 	}
 
 	fake_tls = (struct fake_tls){.receive_error = ECONNRESET};
-	assert_failed(download_https(), "Failed to receive");
+	assert_failed(download_https(), "The answer of the server is not complete, or not valid");
 }
 
 /* Then only the end of the connection tells that the file is complete, but anybody in the network can close it */
@@ -873,16 +884,18 @@ static void test_https_no_limit_for_the_whole_download(void)
 	/* recv() has the limit, and fails when it is over */
 
 	fake_tls = (struct fake_tls){.receive_error = EAGAIN};
-	assert_failed(download_https(), "The server sent nothing for 60 seconds");
+	assert_failed(download_https(), "The server is too slow, or does not answer");
 	TEST_ASSERT_EQUAL_INT(1, fake_tls.waits);
 }
 
 static void test_https_connection_fails(void)
 {
 	fake_tls = (struct fake_tls){.error = ECONNABORTED};
-	assert_failed(download_https(), "The TLS handshake failed");
+	assert_failed(download_https(), "The TLS handshake with '127.0.0.1' failed. The server may");
 	fake_tls = (struct fake_tls){.error = ETIMEDOUT};
-	assert_failed(download_https(), "Failed to connect with TLS");
+	assert_failed(download_https(), "The server is too slow, or does not answer");
+	fake_tls = (struct fake_tls){.error = ECONNREFUSED};
+	assert_failed(download_https(), "Failed to connect to '127.0.0.1': Connection refused\n");
 	TEST_ASSERT_EQUAL_STRING("", fake_request);
 }
 #endif

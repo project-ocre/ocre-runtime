@@ -230,7 +230,7 @@ static void test_errors(void)
 	assert_contains("Usage: ocre", run("ocre", 1));
 	assert_contains("Invalid command: 'ocre nothing'", run("ocre nothing", 1));
 	assert_contains("Failed to get container 'nothing'", run("ocre kill nothing", 1));
-	assert_contains("Missing URL schema", run("ocre pull nothing/image.wasm", 1));
+	assert_contains("The URL is not valid", run("ocre pull nothing/image.wasm", 1));
 }
 
 /* Longer than the buffers in the way */

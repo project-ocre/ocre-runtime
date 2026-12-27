@@ -25,8 +25,13 @@
 
 #include <ocre/platform/download.h>
 
+#include "../common/download_errors.h"
+
 /* To connect, and to give up if nothing is received for this long */
 #define TIMEOUT_SECONDS ((long)OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS)
+
+/* For the text that tells why a download has failed. libcurl needs at least CURL_ERROR_SIZE. */
+#define REASON_SIZE	512
 
 /* The signal that cancels the downloads, or 0. Any thread can get the signal, and all that download have to see it. */
 static atomic_int interrupted;
@@ -81,6 +86,24 @@ static size_t check_header(char *line, size_t size, size_t count, void *arg)
 	return size * count;
 }
 
+struct output {
+	FILE *file;
+	int error; /* Why it was not possible to write */
+};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static size_t write_file(char *data, size_t size, size_t count, void *arg)
+{
+	struct output *output = arg;
+	const size_t written = fwrite(data, size, count, output->file);
+
+	if (written < count) {
+		output->error = errno;
+	}
+
+	return written * size;
+}
+
 /* Without a length, only the end of the connection tells that the file is complete. But anybody in the network can
  * close it, and libcurl does not tell if it was the server. This is only important for https: with http, everything can
  * be changed.
@@ -101,24 +124,126 @@ static bool can_be_incomplete(CURL *curl, bool has_chunks)
 	       !(url && !strncasecmp(url, "http:", strlen("http:")));
 }
 
-static int download(const char *url, FILE *file, int messages)
+/* Why the certificate was not accepted. The result of the verification is the one of the TLS library, and only the
+ * values of OpenSSL are known here. libcurl also has a text for each problem.
+ */
+static void explain_certificate(CURL *curl, const char *server, char *reason)
+{
+	const curl_version_info_data *info = curl_version_info(CURLVERSION_NOW);
+	long result = 0;
+
+	curl_easy_getinfo(curl, CURLINFO_SSL_VERIFYRESULT, &result);
+
+	if (!info->ssl_version || !strstr(info->ssl_version, "OpenSSL")) {
+		return;
+	}
+
+	switch (result) {
+		case 0:
+		case 1:
+			/* The certificate is fine, so it is the name, which libcurl verifies after it */
+
+			snprintf(reason, REASON_SIZE, ERROR_WRONG_NAME, server);
+			break;
+		case 9:	 /* X509_V_ERR_CERT_NOT_YET_VALID */
+		case 10: /* X509_V_ERR_CERT_HAS_EXPIRED */
+			snprintf(reason, REASON_SIZE, ERROR_EXPIRED, server);
+			break;
+		case 18: /* X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT */
+		case 19: /* X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN */
+		case 20: /* X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY */
+		case 21: /* X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE */
+			snprintf(reason, REASON_SIZE, ERROR_NOT_TRUSTED, server);
+			break;
+		default:
+			break;
+	}
+}
+
+/* Replace the text of libcurl with the one of the other systems, if there is one */
+static void explain_error(CURL *curl, CURLcode rc, bool https, const struct output *output, char *reason)
+{
+	char server[SERVER_SIZE] = "";
+	char detail[CURL_ERROR_SIZE];
+	const char *url = NULL;
+	long error = 0;
+
+	/* It can be another one after a redirection */
+
+	curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &url);
+	curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &error);
+	get_server(server, url ? url : "");
+
+	switch (rc) {
+		case CURLE_OUT_OF_MEMORY:
+			strcpy(reason, ERROR_NO_MEMORY);
+			break;
+		case CURLE_URL_MALFORMAT:
+			strcpy(reason, ERROR_INVALID_URL);
+			break;
+		case CURLE_UNSUPPORTED_PROTOCOL:
+			strcpy(reason, https && url && !strncasecmp(url, "http:", strlen("http:")) ? ERROR_NOT_ENCRYPTED
+												   : ERROR_SCHEMA);
+			break;
+		case CURLE_COULDNT_RESOLVE_HOST:
+			snprintf(reason, REASON_SIZE, ERROR_ADDRESS, server);
+			break;
+		case CURLE_COULDNT_CONNECT:
+			if (error) {
+				snprintf(reason, REASON_SIZE, ERROR_CONNECT, server, strerror((int)error));
+			}
+			break;
+		case CURLE_OPERATION_TIMEDOUT:
+			strcpy(reason, ERROR_TOO_SLOW);
+			break;
+		case CURLE_TOO_MANY_REDIRECTS:
+			snprintf(reason, REASON_SIZE, ERROR_REDIRECTIONS, OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
+			break;
+		case CURLE_WRITE_ERROR:
+			snprintf(reason, REASON_SIZE, ERROR_WRITE_FILE, strerror(output->error));
+			break;
+		case CURLE_GOT_NOTHING:
+		case CURLE_PARTIAL_FILE:
+		case CURLE_RECV_ERROR:
+		case CURLE_SEND_ERROR:
+		case CURLE_WEIRD_SERVER_REPLY:
+			strcpy(reason, ERROR_ANSWER);
+			break;
+		case CURLE_SSL_CONNECT_ERROR:
+			snprintf(detail, sizeof(detail), "%s", reason);
+			snprintf(reason, REASON_SIZE, ERROR_TLS " (%s)", server, detail);
+			break;
+		case CURLE_PEER_FAILED_VERIFICATION:
+			explain_certificate(curl, server, reason);
+			break;
+		default:
+			break;
+	}
+
+	if (!reason[0]) {
+		snprintf(reason, REASON_SIZE, "%s", curl_easy_strerror(rc));
+	}
+}
+
+static int download(const char *url, FILE *file, int messages, char *reason)
 {
 	bool has_chunks = false;
-	char message[CURL_ERROR_SIZE] = "";
+	struct output output = {.file = file};
 	int progress_fd = isatty(messages) ? messages : -1;
 
 	CURL *curl = curl_easy_init();
 	if (!curl) {
-		dprintf(messages, "Failed to initialize libcurl\n");
+		strcpy(reason, "Failed to initialize libcurl");
 		return -1;
 	}
 
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &output);
 	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, check_header);
 	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &has_chunks);
-	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, message);
+	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, reason);
 	curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
 	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
@@ -160,28 +285,22 @@ static int download(const char *url, FILE *file, int messages)
 	}
 
 	/* libcurl only fails if the status is an error. But a redirection without a new URL has no file either, only a
-	 * text that explains it. The text for both is the one of the other systems.
+	 * text that explains it.
 	 */
 
 	long status = 0;
 
-	if ((rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR) &&
-	    !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
-		snprintf(message, sizeof(message), "the server answered with the status %ld", status);
+	if (rc != CURLE_OK && interrupted) {
+		strcpy(reason, "Interrupted");
+	} else if ((rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR) &&
+		   !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
+		snprintf(reason, REASON_SIZE, ERROR_STATUS, (int)status);
 		rc = CURLE_HTTP_RETURNED_ERROR;
-	}
-
-	if (rc == CURLE_OK && can_be_incomplete(curl, has_chunks)) {
-		snprintf(message, sizeof(message),
-			 "The server does not tell the length, so the file could be incomplete");
+	} else if (rc != CURLE_OK) {
+		explain_error(curl, rc, https, &output, reason);
+	} else if (can_be_incomplete(curl, has_chunks)) {
+		strcpy(reason, ERROR_UNKNOWN_LENGTH);
 		rc = CURLE_PARTIAL_FILE;
-	}
-
-	if (rc != CURLE_OK) {
-		dprintf(messages, "Failed to download '%s': %s\n", url,
-			interrupted  ? "interrupted"
-			: message[0] ? message
-				     : curl_easy_strerror(rc));
 	}
 
 	curl_easy_cleanup(curl);
@@ -234,22 +353,22 @@ static void give_signals(void)
 /* Open the temporary file, and lock it for as long as it is open. If the system crashed during the last download of the
  * same image, the file is still there, and this one replaces it.
  */
-static int open_temporary(const char *path, int messages)
+static int open_temporary(const char *path, char *reason)
 {
 	while (true) {
 		struct stat ours, current;
 
 		int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
 		if (fd < 0) {
-			dprintf(messages, "Failed to create file '%s': %s\n", path, strerror(errno));
+			snprintf(reason, REASON_SIZE, ERROR_CREATE_FILE, path, strerror(errno));
 			return -1;
 		}
 
 		if (flock(fd, LOCK_EX | LOCK_NB)) {
 			if (errno == EWOULDBLOCK) {
-				dprintf(messages, "Another download of this image is still running\n");
+				strcpy(reason, "Another download of this image is still running");
 			} else {
-				dprintf(messages, "Failed to lock file '%s': %s\n", path, strerror(errno));
+				snprintf(reason, REASON_SIZE, "Failed to lock file '%s': %s", path, strerror(errno));
 			}
 
 			close(fd);
@@ -270,7 +389,7 @@ static int open_temporary(const char *path, int messages)
 }
 
 /* Download to an open file. It stays open. */
-static int download_to_fd(const char *url, int fd, int messages)
+static int download_to_fd(const char *url, int fd, int messages, char *reason)
 {
 	int rc = -1;
 
@@ -279,7 +398,7 @@ static int download_to_fd(const char *url, int fd, int messages)
 	int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
 	FILE *file = copy < 0 || ftruncate(fd, 0) ? NULL : fdopen(copy, "wb");
 	if (!file) {
-		dprintf(messages, "Failed to open the temporary file: %s\n", strerror(errno));
+		snprintf(reason, REASON_SIZE, "Failed to open the temporary file: %s", strerror(errno));
 
 		if (copy >= 0) {
 			/* cppcheck-suppress doubleFree ; if fdopen() fails, it does not close the file descriptor */
@@ -290,9 +409,9 @@ static int download_to_fd(const char *url, int fd, int messages)
 	}
 
 	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-		dprintf(messages, "Failed to initialize libcurl\n");
+		strcpy(reason, "Failed to initialize libcurl");
 	} else {
-		rc = download(url, file, messages);
+		rc = download(url, file, messages, reason);
 		curl_global_cleanup();
 	}
 
@@ -301,7 +420,7 @@ static int download_to_fd(const char *url, int fd, int messages)
 	 */
 
 	if ((fclose(file) || fsync(fd)) && !rc) {
-		dprintf(messages, "Failed to write the temporary file: %s\n", strerror(errno));
+		snprintf(reason, REASON_SIZE, ERROR_WRITE_FILE, strerror(errno));
 		rc = -1;
 	}
 
@@ -311,6 +430,7 @@ static int download_to_fd(const char *url, int fd, int messages)
 int ocre_platform_download_file(const char *url, const char *filepath, int messages)
 {
 	int ret = -1;
+	char reason[REASON_SIZE] = "";
 
 	/* If the download fails, there must be no file with the final name. Not even for a moment. The name of an image
 	 * cannot begin with a dot.
@@ -318,7 +438,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	char *temporary = malloc(strlen(filepath) + strlen(".") + 1);
 	if (!temporary) {
-		dprintf(messages, "Failed to allocate memory for the path of the file\n");
+		dprintf(messages, "Failed to download '%s': " ERROR_NO_MEMORY "\n", url);
 		return -1;
 	}
 
@@ -329,15 +449,15 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	take_signals();
 
-	int fd = open_temporary(temporary, messages);
+	int fd = open_temporary(temporary, reason);
 	if (fd < 0) {
 		goto finish;
 	}
 
-	if (!download_to_fd(url, fd, messages)) {
+	if (!download_to_fd(url, fd, messages, reason)) {
 		ret = rename(temporary, filepath);
 		if (ret) {
-			dprintf(messages, "Failed to create file '%s': %s\n", filepath, strerror(errno));
+			snprintf(reason, sizeof(reason), ERROR_CREATE_FILE, filepath, strerror(errno));
 		}
 	}
 
@@ -350,6 +470,10 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 	close(fd);
 
 finish:
+	if (ret) {
+		dprintf(messages, "Failed to download '%s': %s\n", url, reason);
+	}
+
 	free(temporary);
 	give_signals();
 

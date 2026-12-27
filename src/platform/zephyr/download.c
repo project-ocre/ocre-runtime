@@ -47,9 +47,7 @@
 #define LOCATION_MAX_LEN		   2048
 
 struct download {
-	const char *url; /* The one of the user, for the messages */
-	int fd;		 /* -1 until we need it */
-	int messages;
+	int fd; /* -1 until we need it */
 	int redirections;
 
 	/* The last request */
@@ -59,7 +57,6 @@ struct download {
 	bool has_length;
 	bool redirected;
 	bool complete; /* We got everything, and it is in the file */
-	bool failed;
 	struct speed speed;
 
 	/* Its Location header, only for the redirections */
@@ -71,12 +68,13 @@ struct download {
 	size_t location_len;
 };
 
+/* Returns zero, or the error */
 static int write_all(int fd, const uint8_t *data, size_t len)
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
 		if (written <= 0) {
-			return -1;
+			return written ? errno : EIO;
 		}
 
 		data += written;
@@ -101,14 +99,13 @@ static int wait_for_data(struct download *download, size_t received)
 	struct pollfd pfd = {.fd = download->sock, .events = POLLIN};
 
 	if (too_slow(&download->speed, received)) {
-		message(download->messages, "The server is too slow\n");
+		fail(ERROR_TOO_SLOW);
 		return -1;
 	}
 
 	if (!download->https) {
 		if (!poll(&pfd, 1, TIMEOUT_MS)) {
-			message(download->messages, "The server sent nothing for %d seconds\n",
-				OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS);
+			fail(ERROR_TOO_SLOW);
 			return -1;
 		}
 
@@ -118,22 +115,13 @@ static int wait_for_data(struct download *download, size_t received)
 	/* It has this limit as SO_RCVTIMEO */
 
 	if (recv(download->sock, &nothing, 0, 0) < 0) {
-		if (errno == EAGAIN) {
-			message(download->messages, "The server sent nothing for %d seconds\n",
-				OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS);
-		} else {
-			message(download->messages, "Failed to receive: errno=%d\n", errno);
-		}
-
+		fail(errno == EAGAIN ? ERROR_TOO_SLOW : ERROR_ANSWER);
 		return -1;
 	}
 
-	if (poll(&pfd, 1, 0) <= 0) {
-		message(download->messages, "The server closed the connection\n");
-		return -1;
-	}
+	/* Without anything to read, the server has closed the connection */
 
-	return 0;
+	return poll(&pfd, 1, 0) > 0 ? 0 : -1;
 }
 
 /* There is nothing more to send, but it is called just before the HTTP client waits for the first time */
@@ -195,7 +183,7 @@ static int header_value_cb(struct http_parser *parser, const char *at, size_t le
 		}
 	}
 
-	if (!download->in_location || download->too_long || download->failed) {
+	if (!download->in_location || download->too_long || reason[0]) {
 		return 0;
 	}
 
@@ -206,8 +194,7 @@ static int header_value_cb(struct http_parser *parser, const char *at, size_t le
 
 	char *location = realloc(download->location, download->location_len + len + 1);
 	if (!location) {
-		message(download->messages, "Failed to allocate memory for the redirection\n");
-		download->failed = true;
+		fail(ERROR_NO_MEMORY);
 		return 0;
 	}
 
@@ -252,7 +239,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 {
 	struct download *download = user_data;
 
-	if (download->failed) {
+	if (reason[0]) {
 		return -1;
 	}
 
@@ -262,17 +249,22 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 		return wait_for_data(download, rsp->data_len);
 	}
 
-	/* It can have a body with an explanation, which must not be in the file. So end here. */
+	/* It can have a body with an explanation, which must not be in the file. So end here. If it does not say to
+	 * where, it is an error like the others.
+	 */
 
-	if (is_redirection(rsp->http_status_code)) {
+	if (download->location_len || download->too_long) {
 		download->redirected = true;
 		return -1;
 	}
 
 	if (rsp->http_status_code != HTTP_200_OK) {
-		message(download->messages, "Failed to download '%.64s': the server answered with the status %d\n",
-			download->url, rsp->http_status_code);
-		download->failed = true;
+		/* There is none if the server has closed the connection before */
+
+		if (rsp->http_status_code) {
+			fail(ERROR_STATUS, rsp->http_status_code);
+		}
+
 		return -1;
 	}
 
@@ -281,14 +273,13 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 	 */
 
 	if (download->https && !download->has_length) {
-		message(download->messages, "The server does not tell the length, so the file could be incomplete\n");
-		download->failed = true;
+		fail(ERROR_UNKNOWN_LENGTH);
 		return -1;
 	}
 
-	if (rsp->body_frag_start && write_all(download->fd, rsp->body_frag_start, rsp->body_frag_len)) {
-		message(download->messages, "Failed to write file: errno=%d\n", errno);
-		download->failed = true;
+	const int error = rsp->body_frag_start ? write_all(download->fd, rsp->body_frag_start, rsp->body_frag_len) : 0;
+	if (error) {
+		fail(ERROR_WRITE_FILE, strerror(error));
 		return -1;
 	}
 
@@ -319,7 +310,7 @@ static int verify_cb(void *arg, mbedtls_x509_crt *certificate, int depth, uint32
 }
 
 /* The certificate of the server and its name are always verified. There must be no option to disable this. */
-static int configure_tls(int sock, const char *hostname, uint32_t *problems, int messages)
+static int configure_tls(int sock, const char *hostname, uint32_t *problems)
 {
 	const sec_tag_t tags[] = {CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG};
 	const int verify = TLS_PEER_VERIFY_REQUIRED;
@@ -334,9 +325,9 @@ static int configure_tls(int sock, const char *hostname, uint32_t *problems, int
 
 	if (setsockopt(sock, SOL_TLS, TLS_SEC_TAG_LIST, tags, sizeof(tags))) {
 		if (errno == ENOENT) {
-			message(messages, "This firmware has no trusted certificates for https\n");
+			fail("This firmware has no trusted certificates for https");
 		} else {
-			message(messages, "Failed to use the trusted certificates: errno=%d\n", errno);
+			fail("Failed to use the trusted certificates: %s", strerror(errno));
 		}
 
 		return -1;
@@ -346,31 +337,16 @@ static int configure_tls(int sock, const char *hostname, uint32_t *problems, int
 	    setsockopt(sock, SOL_TLS, TLS_HOSTNAME, hostname, strlen(hostname) + 1) ||
 	    setsockopt(sock, SOL_TLS, TLS_CERT_VERIFY_CALLBACK, &callback, sizeof(callback)) ||
 	    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
-		message(messages, "Failed to configure TLS: errno=%d\n", errno);
+		fail("Failed to configure TLS: %s", strerror(errno));
 		return -1;
 	}
 
 	return 0;
 }
-
-static void explain_tls_failure(uint32_t problems, const char *hostname, int messages)
-{
-	const int error = errno;
-
-	if (explain_certificate(problems, hostname, messages)) {
-		return;
-	}
-
-	if (error == ECONNABORTED) {
-		message(messages, "The TLS handshake failed. The server may need another version of TLS\n");
-	} else {
-		message(messages, "Failed to connect with TLS: errno=%d\n", error);
-	}
-}
 #endif
 
 /* Returns the socket, or -1 on error */
-static int connect_server(const struct addrinfo *address, const char *hostname, bool https, int messages)
+static int connect_server(const struct addrinfo *address, const char *hostname, bool https)
 {
 	int protocol = address->ai_protocol;
 
@@ -390,12 +366,12 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
 
 	int sock = socket(address->ai_family, address->ai_socktype, protocol);
 	if (sock < 0) {
-		message(messages, "Failed to create a socket: errno=%d\n", errno);
+		fail("Failed to create a socket: %s", strerror(errno));
 		return -1;
 	}
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
-	if (https && configure_tls(sock, hostname, &problems, messages)) {
+	if (https && configure_tls(sock, hostname, &problems)) {
 		close(sock);
 		return -1;
 	}
@@ -403,19 +379,34 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
 
 	/* With TLS, this is also the handshake */
 
-	int rc = connect(sock, address->ai_addr, address->ai_addrlen);
-	if (rc < 0) {
+	if (connect(sock, address->ai_addr, address->ai_addrlen)) {
+		const int error = errno;
+
+		close(sock);
+
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
-		if (https) {
-			explain_tls_failure(problems, hostname, messages);
-			close(sock);
+		if (explain_certificate(problems, hostname)) {
+			return -1;
+		}
+
+		if (https && error == ECONNABORTED) {
+			fail(ERROR_TLS, hostname);
 			return -1;
 		}
 #endif
-		message(messages, "Failed to connect to '%.64s': errno=%d\n", hostname, errno);
-		close(sock);
+
+		if (error == ETIMEDOUT) {
+			fail(ERROR_TOO_SLOW);
+		} else {
+			fail(ERROR_CONNECT, hostname, strerror(error));
+		}
+
 		return -1;
 	}
+
+	/* It does not matter if another address of the server has failed before */
+
+	reason[0] = '\0';
 
 	return sock;
 }
@@ -425,7 +416,7 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
  * Do not ask for both families at once: if the DNS server does not answer for IPv6, getaddrinfo() of Zephyr 4.5.1
  * fails, also if it has found an IPv4 address.
  */
-static int connect_name(const char *hostname, const char *port, bool https, int messages)
+static int connect_name(const char *hostname, const char *port, bool https)
 {
 	static const int families[] = {AF_INET, AF_INET6};
 	int sock = -1;
@@ -442,14 +433,14 @@ static int connect_name(const char *hostname, const char *port, bool https, int 
 		found = true;
 
 		for (const struct addrinfo *address = res; address && sock < 0; address = address->ai_next) {
-			sock = connect_server(address, hostname, https, messages);
+			sock = connect_server(address, hostname, https);
 		}
 
 		freeaddrinfo(res);
 	}
 
 	if (!found) {
-		message(messages, "Failed to find the address of '%.64s'\n", hostname);
+		fail(ERROR_ADDRESS, hostname);
 	}
 
 	return sock;
@@ -539,7 +530,6 @@ static int send_request(struct download *download, const char *url, const char *
 	char *hostname = NULL;
 	char *host = NULL;
 	char *response = NULL;
-	const int messages = download->messages;
 
 	/* Parse URL */
 
@@ -551,7 +541,7 @@ static int send_request(struct download *download, const char *url, const char *
 
 	if (!(parsed_url.field_set & (1 << UF_SCHEMA)) ||
 	    url[parsed_url.field_data[UF_SCHEMA].off + parsed_url.field_data[UF_SCHEMA].len] != ':') {
-		message(messages, "Missing URL schema, such as 'http://'\n");
+		fail(ERROR_INVALID_URL);
 		goto finish;
 	}
 
@@ -559,58 +549,43 @@ static int send_request(struct download *download, const char *url, const char *
 
 	const bool https = has_schema(url, &parsed_url, "https");
 
-	if (https && !IS_ENABLED(CONFIG_OCRE_DOWNLOAD_HTTPS)) {
-		message(messages, "https is not enabled in this firmware\n");
-		goto finish;
-	}
-
-	if (https) {
+	if (https && IS_ENABLED(CONFIG_OCRE_DOWNLOAD_HTTPS)) {
 		strcpy(port_str, "443");
 	} else if (has_schema(url, &parsed_url, "http")) {
 		strcpy(port_str, "80");
 	} else {
-		message(messages, "Unsupported URL schema: '%.*s'\n", MIN(parsed_url.field_data[UF_SCHEMA].len, 32),
-			url + parsed_url.field_data[UF_SCHEMA].off);
+		fail(ERROR_SCHEMA);
 		goto finish;
 	}
 
 	/* Without encryption, anybody in the network could change the image */
 
 	if (download->https && !https) {
-		message(messages, "The server redirects from https to http, which is not allowed\n");
+		fail(ERROR_NOT_ENCRYPTED);
+		goto finish;
+	}
+
+	if (invalid || !(parsed_url.field_set & (1 << UF_HOST)) || !(parsed_url.field_set & (1 << UF_PATH)) ||
+	    parsed_url.field_data[UF_PORT].len >= sizeof(port_str)) {
+		fail(ERROR_INVALID_URL);
 		goto finish;
 	}
 
 	if (parsed_url.field_set & (1 << UF_PORT)) {
-		if (parsed_url.field_data[UF_PORT].len >= sizeof(port_str)) {
-			message(messages, "Invalid port in URL\n");
-			goto finish;
-		}
-
 		memcpy(port_str, url + parsed_url.field_data[UF_PORT].off, parsed_url.field_data[UF_PORT].len);
 		port_str[parsed_url.field_data[UF_PORT].len] = '\0';
 	}
 
-	if (!(parsed_url.field_set & (1 << UF_HOST))) {
-		message(messages, "Missing URL host\n");
-		goto finish;
-	}
-
-	if (invalid || !(parsed_url.field_set & (1 << UF_PATH))) {
-		message(messages, "Invalid URL: '%.64s'\n", url);
-		goto finish;
-	}
-
 	response = malloc(OCRE_DOWNLOAD_RESPONSE_BUFFER_SIZE);
 	if (!response) {
-		message(messages, "Failed to allocate memory for response buffer\n");
+		fail(ERROR_NO_MEMORY);
 		goto finish;
 	}
 
 	hostname = malloc(parsed_url.field_data[UF_HOST].len + 1);
 	host = malloc(parsed_url.field_data[UF_HOST].len + strlen("[]") + 1);
 	if (!hostname || !host) {
-		message(messages, "Failed to allocate memory for hostname\n");
+		fail(ERROR_NO_MEMORY);
 		goto finish;
 	}
 
@@ -626,14 +601,14 @@ static int send_request(struct download *download, const char *url, const char *
 	if (download->fd < 0) {
 		download->fd = open(filepath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 		if (download->fd < 0) {
-			message(messages, "Failed to create file '%s'\n", filepath);
+			fail(ERROR_CREATE_FILE, filepath, strerror(errno));
 			goto finish;
 		}
 	}
 
 	/* Connection */
 
-	sock = connect_name(hostname, port_str, https, messages);
+	sock = connect_name(hostname, port_str, https);
 	if (sock < 0) {
 		goto finish;
 	}
@@ -674,17 +649,13 @@ static int send_request(struct download *download, const char *url, const char *
 	download->in_value = false;
 	download->speed = (struct speed){0};
 
-	int st = http_client_req(sock, &req, SYS_FOREVER_MS, download);
-	if (st < 0 && !download->redirected) {
-		message(messages, "HTTP Client error %d\n", st);
-		goto finish;
+	const int st = http_client_req(sock, &req, SYS_FOREVER_MS, download);
+
+	if (!download->redirected && (st < 0 || !download->complete)) {
+		fail(ERROR_ANSWER);
 	}
 
-	if (download->failed || (!download->complete && !download->redirected)) {
-		goto finish;
-	}
-
-	rc = 0;
+	rc = reason[0] ? -1 : 0;
 
 finish:
 
@@ -711,16 +682,16 @@ finish:
 	return rc;
 }
 
-static int download_file(const char *url, const char *filepath, int messages)
+static int download_file(const char *url, const char *filepath)
 {
 	int rc;
-	struct download download = {.url = url, .fd = -1, .messages = messages};
+	struct download download = {.fd = -1};
 
 	/* The URL of the next request */
 
 	char *current = malloc(strlen(url) + 2);
 	if (!current) {
-		message(messages, "Failed to allocate memory for the URL\n");
+		fail(ERROR_NO_MEMORY);
 		return -1;
 	}
 
@@ -734,25 +705,18 @@ static int download_file(const char *url, const char *filepath, int messages)
 		rc = -1;
 
 		if (download.redirections++ == OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
-			message(messages, "Too many redirections. The maximum is %d\n",
-				OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
+			fail(ERROR_REDIRECTIONS, OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
 			break;
 		}
 
 		if (download.too_long) {
-			message(messages, "The URL of the redirection is too long. The maximum is %d characters\n",
-				LOCATION_MAX_LEN);
-			break;
-		}
-
-		if (!download.location_len) {
-			message(messages, "The server redirects, but not to where\n");
+			fail("The URL of the redirection is too long. The maximum is %d characters", LOCATION_MAX_LEN);
 			break;
 		}
 
 		char *next = resolve_location(current, download.location);
 		if (!next) {
-			message(messages, "Failed to allocate memory for the redirection\n");
+			fail(ERROR_NO_MEMORY);
 			break;
 		}
 
@@ -770,7 +734,7 @@ static int download_file(const char *url, const char *filepath, int messages)
 	/* This writes what is still in the buffers, so it can fail too */
 
 	if (download.fd >= 0 && close(download.fd) && !rc) {
-		message(messages, "Failed to write file: errno=%d\n", errno);
+		fail(ERROR_WRITE_FILE, strerror(errno));
 		rc = -1;
 	}
 

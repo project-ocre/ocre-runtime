@@ -656,13 +656,16 @@ class Images(TestCase):
     @needs("has_network")
     def test_pull_fails(self):
         before = self.images()
-        for name in ("missing.wasm", "closed.wasm", "incomplete.wasm"):
-            self.fails(f"ocre pull {server.url(name)}",
-                       f"Failed to download image '{server.url(name)}'")
-        # The reason is there
-        self.fails(f"ocre pull {server.url('missing.wasm')}", "404")
-        self.fails(
-            f"ocre pull http://{target.server}:1/x.wasm", "Failed to download image")
+        not_complete = "The answer of the server is not complete, or not valid"
+        for url, reason in {
+                server.url("missing.wasm"): "The server answered with the status 404",
+                server.url("closed.wasm"): not_complete,
+                server.url("incomplete.wasm"): not_complete,
+                f"http://{target.server}:1/x.wasm": f"Failed to connect to '{target.server}': Connection refused",
+                f"ftp://{target.server}/x.wasm": "Only http and https are supported"}.items():
+            with self.subTest(url):
+                self.fails(f"ocre pull {url}",
+                           f"Failed to download '{url}': {reason}\nFailed to download image '{url}'\n")
         url = server.url("cli.wasm")
         self.fails(f"ocre pull {url} ../x", "Invalid characters")
         self.fails("ocre pull nothing", "Cannot determine image name")
@@ -765,12 +768,14 @@ class Redirections(TestCase):
         self.assertPulled("r1", requests)
         # And one more
         server.redirections["r0"] = (302, "r1")
-        self.assertRefused("r0", target.too_many_redirections, 11)
+        self.assertRefused(
+            "r0", "': Too many redirections. The maximum is 10\n", 11)
 
     @needs("has_network")
     def test_loop(self):
         server.redirections["loop"] = (301, "loop")
-        self.assertRefused("loop", target.too_many_redirections, 11)
+        self.assertRefused(
+            "loop", "': Too many redirections. The maximum is 10\n", 11)
 
     @needs("has_network")
     def test_long(self):
@@ -787,10 +792,14 @@ class Redirections(TestCase):
 
     @needs("has_network")
     def test_invalid(self):
-        for location in (None, "ftp://127.0.0.1/x", "file:///etc/passwd", "mailto:a", "http://"):
+        for location, reason in {None: "The server answered with the status 302\n",
+                                 "ftp://127.0.0.1/x": "Only http and https are supported\n",
+                                 "file:///etc/passwd": "Only http and https are supported\n",
+                                 "mailto:a": "", "http://": ""}.items():
             with self.subTest(location):
                 server.redirections["old"] = (302, location)
-                self.assertRefused("old", "Failed to download image")
+                self.assertRefused(
+                    "old", f"Failed to download '{server.url('old')}': {reason}")
 
     @needs("has_network")
     def test_ends_badly(self):
@@ -895,20 +904,23 @@ class Https(TestCase):
         with tempfile.TemporaryDirectory(prefix="ocre-cli-") as directory:
             # It has the same name as one that is trusted
             certificates.create_authority(directory, "ec")
-            self.assertRefused(self.serve(directory), target.not_trusted)
+            self.assertRefused(self.serve(
+                directory), f"': The certificate of '{target.server}' is not trusted\n")
 
     @needs("has_https")
     def test_wrong_name(self):
         https = self.serve(self.trusted(
             "ec"), names="DNS:other.example,IP:192.0.2.1")
-        self.assertRefused(https, target.wrong_name)
+        self.assertRefused(
+            https, f"': The certificate of the server is not for '{target.server}'\n")
 
     @needs("has_https")
     def test_expired(self):
         https = self.serve(self.trusted(
             "ec"), start="20200101000000Z", end="20200201000000Z")
         if target.has_date:
-            self.assertRefused(https, "certificate has expired")
+            self.assertRefused(
+                https, f"': The certificate of '{target.server}' has expired, or is not valid yet\n")
         else:
             self.assertPulled(https.url("cli.wasm"))
 
@@ -929,7 +941,7 @@ class Https(TestCase):
         https.redirections["old"] = (302, server.url("cli.wasm"))
         before = len(server.requests)
         self.fails(f"ocre pull {https.url('old')} https.wasm",
-                   target.not_encrypted)
+                   "': The server redirects from https to http, which is not allowed\n")
         self.assertEqual(["/old"], https.requests)
         self.assertEqual(before, len(server.requests))
 
@@ -942,7 +954,10 @@ class Https(TestCase):
             unknown = self.serve(directory)
         wrong = self.serve(self.trusted(
             "ec"), names="DNS:other.example,IP:192.0.2.1")
-        for other, message in ((unknown, target.not_trusted), (wrong, target.wrong_name)):
+        ip = target.server
+        for other, message in (
+                (unknown, f"The certificate of '{ip}' is not trusted\n"),
+                (wrong, f"The certificate of the server is not for '{ip}'\n")):
             with self.subTest(message):
                 https.redirections["old"] = (302, other.url("cli.wasm"))
                 self.fails(
