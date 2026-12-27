@@ -333,13 +333,14 @@ static void test_follow_until_the_last_restart(void)
 /* Follow a detached container that removes itself. It has ended, but the user has not read everything yet. Returns how
  * much was written before.
  */
-static size_t follow_until_blocked(struct worker *worker, struct ocre_context *in, struct ocre_container **container)
+static size_t follow_until_blocked(struct worker *worker, struct ocre_context *in, bool auto_remove,
+				   struct ocre_container **container)
 {
 	char data[1024];
 	size_t size = 0;
 
-	*container = ocre_context_create_container(in, "image.wasm", "c", true,
-						   &(const struct ocre_container_args){.auto_remove = true}, NULL);
+	*container = ocre_context_create_container(
+		in, "image.wasm", "c", true, &(const struct ocre_container_args){.auto_remove = auto_remove}, NULL);
 	TEST_ASSERT_NOT_NULL(*container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(in, *container));
 
@@ -372,48 +373,41 @@ static void read_all(struct worker *worker, size_t size)
 	TEST_ASSERT_EQUAL_INT(0, worker_join(worker));
 }
 
-/* The container waits until everybody has read the end of its log, and does not block the others */
-static void test_follow_automatic_removal(void)
+/* Who reads the log can be blocked for as long as the user wants. Nobody waits for it, and it still gets everything. */
+static void test_remove_while_reader_is_blocked(void)
+{
+	for (int auto_remove = 0; auto_remove < 2; auto_remove++) {
+		struct worker worker;
+		struct ocre_container *container;
+		const size_t size = follow_until_blocked(&worker, context, auto_remove, &container);
+
+		if (!auto_remove) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+		}
+
+		while (ocre_context_get_container_by_id(context, "c", NULL)) {
+			usleep(1000);
+		}
+
+		TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
+		TEST_ASSERT_EQUAL_INT(-1, logs(container));
+		ocre_container_release(container);
+		read_all(&worker, size);
+	}
+}
+
+/* The same with the whole context */
+static void test_destroy_while_reader_is_blocked(void)
 {
 	struct worker worker;
 	struct ocre_container *container;
-	const size_t size = follow_until_blocked(&worker, context, &container);
-
-	create_container("other");
-	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c", NULL));
-
-	read_all(&worker, size);
-
-	while (ocre_context_get_container_by_id(context, "c", NULL)) {
-		usleep(1000);
-	}
-
-	TEST_ASSERT_EQUAL_INT(-1, logs(container));
-	ocre_container_release(container);
-}
-
-static int destroy_worker(void *other)
-{
-	return ocre_destroy_context(other);
-}
-
-/* The container has already begun to remove itself, but now this belongs to who destroys the context */
-static void test_destroy_during_automatic_removal(void)
-{
-	struct worker follow;
-	struct worker destroy;
-	struct ocre_container *container;
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
-	const size_t size = follow_until_blocked(&follow, other, &container);
+	const size_t size = follow_until_blocked(&worker, other, true, &container);
 
-	worker_start(&destroy, destroy_worker, other);
-	TEST_ASSERT_TRUE(worker_wait_blocked(&destroy));
-	TEST_ASSERT_EQUAL_INT(0, fake_last()->destroyed);
-
-	read_all(&follow, size);
-	TEST_ASSERT_EQUAL_INT(0, worker_join(&destroy));
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
 	ocre_container_release(container);
+	read_all(&worker, size);
 }
 
 static void test_logs_follow_until_cancelled(void)
@@ -1313,8 +1307,8 @@ int main(void)
 	RUN_TEST(test_logs_full);
 	RUN_TEST(test_logs_follow_until_exit);
 	RUN_TEST(test_follow_until_the_last_restart);
-	RUN_TEST(test_follow_automatic_removal);
-	RUN_TEST(test_destroy_during_automatic_removal);
+	RUN_TEST(test_remove_while_reader_is_blocked);
+	RUN_TEST(test_destroy_while_reader_is_blocked);
 	RUN_TEST(test_logs_follow_until_cancelled);
 	RUN_TEST(test_logs_follow_is_already_cancelled);
 	RUN_TEST(test_logs_until_reader_is_gone);
