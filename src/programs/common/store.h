@@ -17,7 +17,8 @@
  *
  *   config    The settings of the container. It is locked by the supervisor of the container for as long as it exists,
  * so this is also how to know if there is one. Without this file, it is not a container. status    Exit status of the
- * last run, in the format of ocre_container_wait(), or -1 if it did not end properly. Missing if it was never started.
+ * last run, in the format of ocre_container_wait(), or -1 if it did not end properly. After a space, there is "stopped"
+ * if the user or the system has stopped or killed the container. Missing if it was never started.
  *   ctl       Control socket of the process of the container
  *   log       Output of the container since the user last started it. The oldest part is in log.old. Check output.h.
  *   restart   Only if the container has a restart policy, and the user wants it to be running. It is empty.
@@ -28,6 +29,12 @@
 
 /** Instead of the exit status, while the container runs. So also if its process crashed, or if the system restarted. */
 #define STORE_STATUS_UNKNOWN (-1)
+
+/** How the last run has ended */
+struct store_status {
+	int exit_status;
+	bool stopped; /**< With stop or kill, and not by itself */
+};
 
 /** An open container. Both are file descriptors. */
 struct store_entry {
@@ -66,16 +73,16 @@ int ocre_store_lock(const struct store_entry *entry, bool exclusive);
 int ocre_store_read_config(const struct store_entry *entry, struct ocre_container_config *config);
 
 /**
- * @brief Save the exit status
+ * @brief Save how the container has ended
  */
-int ocre_store_write_status(const struct store_entry *entry, int exit_status);
+int ocre_store_write_status(const struct store_entry *entry, const struct store_status *status);
 
 /**
- * @brief Read the exit status
+ * @brief Read how the container has ended
  *
  * @return 0 on success, negative if the container was never started
  */
-int ocre_store_read_status(const struct store_entry *entry, int *exit_status);
+int ocre_store_read_status(const struct store_entry *entry, struct store_status *status);
 
 /**
  * @brief Forget that the container was started

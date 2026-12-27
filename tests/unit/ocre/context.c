@@ -1309,7 +1309,7 @@ static void test_load_settings_of_the_supervisor(void)
 	fake_exit(fake_last(), 1);
 	ASSERT_EXIT_CODE(1, container);
 	usleep(300000);
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 	assert_count(1);
 }

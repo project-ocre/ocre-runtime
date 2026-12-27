@@ -303,7 +303,7 @@ static void test_user_changes_it(void)
 	/* It waits to start again, and the user does not want this */
 
 	fake_exit(fake_last(), 0);
-	while (ocre_container_get_status(get(context, "c")) != OCRE_CONTAINER_STATUS_STOPPED) {
+	while (ocre_container_get_status(get(context, "c")) != OCRE_CONTAINER_STATUS_EXITED) {
 		usleep(1000);
 	}
 	TEST_ASSERT_TRUE(tmp_exists("containers/c/restart"));
@@ -397,7 +397,7 @@ static void test_stop_containers(void)
 	struct fake_container *f_waiting = fake_last();
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting));
 	fake_exit(f_waiting, 0);
-	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_STOPPED) {
+	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
 		usleep(1000);
 	}
 
@@ -464,7 +464,7 @@ static void test_end_without_errors(void)
 	struct fake_container *f_waiting = fake_last();
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting));
 	fake_exit(f_waiting, 0);
-	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_STOPPED) {
+	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
 		usleep(1000);
 	}
 

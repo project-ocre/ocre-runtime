@@ -142,7 +142,7 @@ static void test_start_detached(void)
 
 	fake_exit(fake_last(), 3);
 	ASSERT_EXIT_CODE(3, container);
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 }
 
@@ -168,7 +168,7 @@ static void test_start_foreground_returns_after_exit(void)
 	fake_exit(fake_last(), 7);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
 
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	ASSERT_EXIT_CODE(7, container);
 }
 
@@ -180,7 +180,7 @@ static void test_start_foreground_that_exits_at_once(void)
 	fake.exit_code = 9;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	ASSERT_EXIT_CODE(9, container);
 }
 
@@ -215,7 +215,7 @@ static void test_start_again(void)
 
 		fake_exit(fake_last(), 10 + i);
 		ASSERT_EXIT_CODE(10 + i, container);
-		ASSERT_STATUS(STOPPED, container);
+		ASSERT_STATUS(EXITED, container);
 	}
 
 	/* It is still the same instance */
@@ -254,7 +254,7 @@ static void test_start_running_fails(void)
 	/* The status is not checked here: it is wrong until the container exits */
 
 	fake_exit(f, 0);
-	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
 		sched_yield();
 	}
 
@@ -287,7 +287,7 @@ static void test_start_without_threads_fails(void)
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
 	pthread_create_fails = false;
 
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	ASSERT_EXIT_CODE(5, container);
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -773,7 +773,7 @@ static void test_wait_many(void)
 		TEST_ASSERT_EQUAL_INT(21, worker_join(&workers[i]));
 	}
 
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 }
 
 /* All of them should get an exit code, even if somebody starts the container again right after it exits */
@@ -848,10 +848,11 @@ static void test_kill(void)
 	TEST_ASSERT_EQUAL_INT(77, worker_join(&wait));
 	ASSERT_STATUS(STOPPED, container);
 
-	/* It can be started again */
+	/* It can be started again, and what the user wanted before does not count anymore */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	finish_container(container, fake_last());
+	ASSERT_STATUS(EXITED, container);
 }
 
 static void test_kill_foreground(void)
@@ -877,7 +878,11 @@ static void test_kill_reports_failure(void)
 	ASSERT_STATUS(RUNNING, container);
 	fake.kill_result = 0;
 
+	/* It ends by itself, and this does not change if somebody asks */
+
 	finish_container(container, fake_last());
+	ASSERT_STATUS(EXITED, container);
+	ASSERT_STATUS(EXITED, container);
 }
 
 /* Send kill while the container is exiting by itself */
@@ -891,9 +896,10 @@ static void test_kill_race_with_exit(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		worker_start(&wait, wait_worker, container);
 		fake_exit(fake_last(), 0);
-		ocre_container_kill(container);
+		const int rc = ocre_container_kill(container);
 		TEST_ASSERT_EQUAL_INT(0, worker_join(&wait));
-		ASSERT_STATUS(STOPPED, container);
+		TEST_ASSERT_EQUAL_INT(rc ? OCRE_CONTAINER_STATUS_EXITED : OCRE_CONTAINER_STATUS_STOPPED,
+				      ocre_container_get_status(container));
 	}
 
 	TEST_ASSERT_EQUAL_INT(300, fake_last()->executed);
@@ -925,6 +931,7 @@ static void test_stop_reports_failure(void)
 	ASSERT_STATUS(RUNNING, container);
 
 	finish_container(container, fake_last());
+	ASSERT_STATUS(EXITED, container);
 }
 
 static void test_pause_and_unpause(void)
@@ -1011,7 +1018,7 @@ static void test_signals_after_exit_fail(void)
 	struct ocre_container *container = start_container("c");
 	finish_container(container, fake_last());
 
-	assert_only_start_is_allowed(container, OCRE_CONTAINER_STATUS_STOPPED);
+	assert_only_start_is_allowed(container, OCRE_CONTAINER_STATUS_EXITED);
 }
 
 static void test_pause_while_paused_fails(void)

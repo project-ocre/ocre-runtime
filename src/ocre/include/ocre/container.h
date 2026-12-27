@@ -78,18 +78,18 @@
  * This enum represents the possible status of a container. The container status are all side-effects from the
  * container's lifecycle.
  *
- * The status OCRE_CONTAINER_STATUS_EXITED is a transient status that indicates the container has exited but we did not
- * get the exit status yet. The functions that read the status, such as ocre_container_get_status() and
- * ocre_container_wait(), change it to OCRE_CONTAINER_STATUS_STOPPED.
+ * A container that has ended is OCRE_CONTAINER_STATUS_EXITED or OCRE_CONTAINER_STATUS_STOPPED. This does not change
+ * until it is started again, and both can be started and removed in the same way. ocre_container_wait() gives the exit
+ * status.
  */
 typedef enum {
 	OCRE_CONTAINER_STATUS_UNKNOWN = 0, /**< Status is unknown */
 	OCRE_CONTAINER_STATUS_CREATED,	   /**< Container has been created. */
 	OCRE_CONTAINER_STATUS_RUNNING,	   /**< Container is currently running. */
 	OCRE_CONTAINER_STATUS_PAUSED,	   /**< Container is currently paused. */
-	OCRE_CONTAINER_STATUS_EXITED,	   /**< Container has exited but we did not get the exit status yet. */
-	OCRE_CONTAINER_STATUS_STOPPED,	   /**< Container has been stopped. */
-	OCRE_CONTAINER_STATUS_ERROR,	   /**< An error occurred with the container. */
+	OCRE_CONTAINER_STATUS_EXITED,	   /**< Container has ended by itself, also because of an error in it. */
+	OCRE_CONTAINER_STATUS_STOPPED, /**< Container has ended after ocre_container_stop() or ocre_container_kill(). */
+	OCRE_CONTAINER_STATUS_ERROR,   /**< An error occurred with the container. */
 } ocre_container_status_t;
 
 /**
@@ -108,8 +108,8 @@ struct ocre_container;
  * @brief Start a container
  * @memberof ocre_container
  *
- * Starts a container in the context. The container must be in the CREATED or STOPPED states. Calling this function on a
- * container on other states will result in error.
+ * Starts a container in the context. The container must be in the CREATED, EXITED or STOPPED states. Calling this
+ * function on a container on other states will result in error.
  *
  * The runtime engine prepares the container after it is started. If it fails, for example because the host directory of
  * a mount does not exist, this function still succeeds, and the container exits with OCRE_EXIT_CODE_NOT_EXECUTED.
@@ -258,7 +258,7 @@ int ocre_container_kill(struct ocre_container *container);
  * @brief Wait for a container to exit
  * @memberof ocre_container
  *
- * If the container is STOPPED, returns the exit status of the container.
+ * If the container is EXITED or STOPPED, returns the exit status of the container.
  *
  * If the container is RUNNING or PAUSED, waits for the container to exit. This also returns if the container is going
  * to start again because of its restart policy.

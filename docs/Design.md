@@ -56,15 +56,17 @@ An Ocre container can be in one of the following states:
 - **Created**: The container has been created but not yet started.
 - **Running**: The container is currently running and executing.
 - **Paused**: The container has been paused and is not running.
-- **Exited**: The container has ended, but Ocre has not cleaned up its thread yet. This is transient: the functions that read the status, such as `ocre_container_get_status()` and `ocre_container_wait()`, change it to **Stopped**.
-- **Stopped**: The container has ended, and it can be started again or removed.
+- **Exited**: The container has ended by itself, also because of an error in it.
+- **Stopped**: The container has ended after `ocre_container_stop()` or `ocre_container_kill()`.
 - **Error**: The container was [kept](StateInformation.md#ocre-library) and cannot be used anymore. It can only be removed. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. And if a container cannot be started because of an internal error, for example without memory for its thread, `ocre_container_start()` fails and the state stays the same, so it can be started later.
 
 `ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it.
 
 Both also work for a paused container: it continues, so that it can end.
 
-A detached container can have a restart policy, but not together with `auto_remove`: then it is not created. After it exits, it is **Stopped**, and its thread waits until it is time to run it again. All the functions can be used in the meantime. `ocre_container_stop()` and `ocre_container_kill()` end this, and `ocre_container_start()` does not wait.
+**Exited** and **Stopped** stay until the next start. In both, the container can be started again or removed. The exit status does not tell the difference: a container that is asked to end can choose its exit code.
+
+A detached container can have a restart policy, but not together with `auto_remove`: then it is not created. After it exits, it is **Exited**, and its thread waits until it is time to run it again. All the functions can be used in the meantime. `ocre_container_stop()` and `ocre_container_kill()` end this, and then it is **Stopped**, and `ocre_container_start()` does not wait.
 
 A container that was created with `auto_remove` is removed when it exits. The thread of the container does this. The container is **Running** until it is gone, and only then `ocre_container_start()` and `ocre_container_wait()` return. If it cannot be started, `ocre_container_start()` removes it. A pointer to a container is valid until the container is removed. To use a detached container with `auto_remove` after it was started, call `ocre_context_hold_container()` **before** `ocre_container_start()`, because it can already be gone when this returns. If another thread can remove the container, call it as soon as you have the pointer. It fails if the container is already gone. Call `ocre_container_release()` when you do not need the pointer anymore.
 
@@ -100,24 +102,24 @@ stateDiagram-v2
     Created --> Running : start
     Running --> Paused : pause
     Paused --> Running : unpause, stop, kill
-    Running --> Exited : ends
-    Exited --> Stopped : status is read
-    Running --> Stopped : ends, will restart
+    Running --> Exited : ends by itself
+    Running --> Stopped : ends after stop, kill
+    Exited --> Running : start
     Stopped --> Running : start
 ```
 
 | In the diagram | What it is |
 |----------------|------------|
 | create | `ocre_context_create_container()` |
-| start | `ocre_container_start()`. From **Stopped**, also the restart policy |
+| start | `ocre_container_start()`. From **Exited**, also the restart policy |
 | pause | `ocre_container_pause()` |
 | unpause, stop, kill | `ocre_container_unpause()`, `ocre_container_stop()` or `ocre_container_kill()`. After the last two, the container continues so that it can end |
-| ends | The container ends by itself, or after `ocre_container_stop()` or `ocre_container_kill()` |
-| ends, will restart | The same, but its restart policy will start it again |
-| status is read | `ocre_container_get_status()`, `ocre_container_wait()` or another function that reads the status |
+| ends by itself | Its program ends, or has an error |
+| ends after stop, kill | The same, but after `ocre_container_stop()` or `ocre_container_kill()` |
 
-Three things are not in the diagram, to keep it simple:
+Four things are not in the diagram, to keep it simple:
 
-- `ocre_context_remove_container()` removes a container that is **Created**, **Stopped** or in **Error**.
+- `ocre_context_remove_container()` removes a container that is **Created**, **Exited**, **Stopped** or in **Error**.
+- `ocre_container_stop()` and `ocre_container_kill()` change **Exited** to **Stopped** if the restart policy was about to start the container again.
 - A container with `auto_remove` is removed when it ends, directly from **Running**.
 - A container that was kept, but cannot be used anymore, begins in **Error**.

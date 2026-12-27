@@ -1119,7 +1119,7 @@ static void test_attach_until_the_last_restart(void)
 
 	fake_exit(f, 1);
 	ASSERT_EXIT_CODE(1, container);
-	ASSERT_STATUS(STOPPED, container);
+	ASSERT_STATUS(EXITED, container);
 	type(CTRL_C);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));

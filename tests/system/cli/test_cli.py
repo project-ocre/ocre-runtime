@@ -959,7 +959,7 @@ class Containers(TestCase):
         for _ in range(2):
             # Who waits for it has its output, and does not need its ID
             self.assertEqual("hello\n", self.ok("ocre start c"))
-            self.assertStatus("STOPPED", "c")
+            self.assertStatus("EXITED", "c")
             self.assertEqual("0\n", self.ok("ocre wait c"))
         self.assertEqual("c\n", self.ok("ocre rm c"))
         self.assertEqual({}, self.containers())
@@ -973,6 +973,26 @@ class Containers(TestCase):
         self.assertEqual("c\n", self.ok("ocre kill c"))
         self.assertEqual("137\n", self.ok("ocre wait c"))
         self.fails("ocre kill c", "is not running")
+
+    def test_exited_and_stopped(self):
+        self.ok("ocre run -d -n exited cli.wasm exit 3")
+        # It can finish its work, so the exit code does not tell that the user has stopped it
+        self.ok(
+            "ocre run -d -n c cli.wasm on-stop continue out ready wait")
+        self.wait_until_ready()
+        self.ok("ocre stop c")
+        self.assertEqual("3\n", self.ok("ocre wait exited"))
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        # This does not change, whoever asks, until the container is started again
+        for command in ("ps", "wait exited", "stop exited", "kill exited", "stop c"):
+            first.run(f"ocre {command}")
+            self.assertStatus("EXITED", "exited")
+            self.assertStatus("STOPPED", "c")
+        self.ok("ocre start exited")
+        self.ok("ocre wait exited")
+        self.assertStatus("EXITED", "exited")
+        for name in ("exited", "c"):
+            self.ok(f"ocre rm {name}")
 
     def test_kill_waits(self):
         # The container has ended when "ocre kill" returns, so the next command never has to wait
@@ -1019,7 +1039,7 @@ class Containers(TestCase):
         # It is as if nobody had tried to start it
         image = os.path.join(target.workdir, "images", "cli.wasm")
         self.ok("ocre create -n c cli.wasm exit 3")
-        for status in ("CREATED", "STOPPED"):
+        for status in ("CREATED", "EXITED"):
             with self.subTest(status):
                 # Somebody removes the file, and not with "ocre image rm", which refuses it
                 os.rename(image, f"{image}.moved")
@@ -1027,7 +1047,7 @@ class Containers(TestCase):
                     self.fails("ocre start c",
                                "Failed to start container 'c'\n")
                     self.assertStatus(status, "c")
-                    if status == "STOPPED":
+                    if status == "EXITED":
                         # From the last time that it could start
                         self.assertEqual("3\n", self.ok("ocre wait c"))
                     else:
@@ -1087,7 +1107,7 @@ class Containers(TestCase):
                 for _ in range(2):
                     self.ok("ocre start c")
                     self.assertEqual("134\n", self.ok("ocre wait c"))
-                    self.assertStatus("STOPPED", "c")
+                    self.assertStatus("EXITED", "c")
                     logs = self.ok("ocre logs c")
                     self.assertTrue(logs.startswith("before\n"), logs)
                     self.assertNotIn("after", logs)
@@ -1853,6 +1873,7 @@ class Stop(TestCase):
         self.ok("ocre run -d -n c --restart always cli.wasm out again")
         first.wait(1)
         self.ok("ocre stop c")
+        self.assertStatus("STOPPED", "c")
         count = self.ok("ocre logs c").count("again")
         first.wait(2)
         self.assertEqual(count, self.ok("ocre logs c").count("again"))
@@ -3405,7 +3426,7 @@ class Restart(TestCase):
         target.send_signal(signal.SIGALRM, target.container_processes())
         self.assertEqual("", second.finish_command()[0])
         self.assertEqual(142, second.status)
-        self.assertStatus("STOPPED", "c")
+        self.assertStatus("EXITED", "c")
         self.assertEqual("142\n", self.ok("ocre wait c"))
 
     def test_always(self):
@@ -3414,9 +3435,10 @@ class Restart(TestCase):
                 self.ok(
                     f"ocre run -d -n c --restart {policy} cli.wasm out again")
                 self.wait_for_runs(3)
-                # Between two starts, it is stopped, but this still ends it
-                self.assertStatus("STOPPED", "c")
+                # Between two starts, it does not run, but this still ends it
+                self.assertStatus("EXITED", "c")
                 self.ok("ocre kill c")
+                self.assertStatus("STOPPED", "c")
                 runs = self.runs()
                 first.wait(1.5)
                 self.assertEqual(runs, self.runs())
@@ -3439,7 +3461,7 @@ class Restart(TestCase):
             "ocre create -d -n c --restart always cli.wasm out again exit 3")
         self.ok("ocre start c")
         self.wait_for_runs(4)
-        self.assertStatus("STOPPED", "c")
+        self.assertStatus("EXITED", "c")
         # The result of the last run
         self.assertEqual("3\n", self.ok("ocre wait c"))
         self.fails("ocre pause c", "is not running")
@@ -3591,7 +3613,7 @@ class Crash(TestCase):
             if target.keeps_containers:
                 self.assertStatus("CREATED", "created")
                 if target.keeps_results:
-                    self.assertStatus("STOPPED", "c")
+                    self.assertStatus("EXITED", "c")
                     self.assertEqual("137\n", self.ok("ocre wait c"))
                 else:
                     self.assertStatus("CREATED", "c")

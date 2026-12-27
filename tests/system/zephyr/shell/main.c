@@ -249,7 +249,7 @@ static void test_container(void)
 	for (int i = 0; i < 2; i++) {
 		assert_contains("id", run("ocre run -d -n id print_args.wasm one", 0));
 		assert_contains("0", run("ocre wait id", 0));
-		assert_contains("id\tSTOPPED\tprint_args.wasm", run("ocre ps", 0));
+		assert_contains("id\tEXITED\tprint_args.wasm", run("ocre ps", 0));
 		assert_contains("argv[1]=one\r\n", run("ocre logs id", 0));
 		assert_contains("id", run("ocre rm id", 0));
 	}

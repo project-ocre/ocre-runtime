@@ -387,7 +387,7 @@ void test_detached_output_goes_to_the_log(void)
 	/* There is no input, so this does not wait for us */
 
 	TEST_ASSERT_EQUAL_INT(0, run("sleep 4 | " OCRE_PATH " run -d -n cat cat.wasm", output, sizeof(output)));
-	TEST_ASSERT_TRUE(wait_for_status("cat", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_TRUE(wait_for_status("cat", OCRE_CONTAINER_STATUS_EXITED));
 }
 
 void test_foreground_uses_the_standard_streams(void)
@@ -400,7 +400,7 @@ void test_foreground_uses_the_standard_streams(void)
 	/* They can also be closed */
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run -n id cat.wasm <&- >&- 2>&-", output, sizeof(output)));
-	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
 }
 
 void test_containers_are_listed_by_age(void)
@@ -522,7 +522,7 @@ void test_process_crashed(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("134\n", output);
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
@@ -557,7 +557,7 @@ void test_supervisor_killed(void)
 
 	/* It is not running, even if nobody could say so. There can be a zombie, if nobody collects it. */
 
-	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
 
 	for (int i = 0; i < POLL_COUNT && is_alive(process); i++) {
 		usleep(POLL_INTERVAL_US);
@@ -1213,7 +1213,7 @@ void test_restart_on_failure(void)
 	container = create("return0.wasm", "id", true, &args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_TRUE(wait_until_given_up());
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
 }
 
 void test_restart_after_crash(void)
@@ -1230,7 +1230,7 @@ void test_restart_after_crash(void)
 
 		/* There are at least 100 ms before it starts again */
 
-		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
 		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING));
 		TEST_ASSERT_NOT_EQUAL_INT(pid, get_process("id"));
 	}
@@ -1273,7 +1273,7 @@ void test_concurrent_boot(void)
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	TEST_ASSERT_EQUAL_INT(0, kill(get_supervisor("id"), SIGKILL));
-	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
 
 	/* Only one of them starts it, and the others wait until this is done */
 

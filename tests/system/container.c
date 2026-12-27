@@ -117,7 +117,7 @@ void test_ocre_container_restart(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
 	TEST_ASSERT_EQUAL_INT(0, status);
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
 
 	/* Run again */
 
@@ -125,7 +125,7 @@ void test_ocre_container_restart(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
 	TEST_ASSERT_EQUAL_INT(0, status);
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
 }
 
 void test_ocre_container_kill(void)
@@ -602,7 +602,7 @@ void test_ocre_container_start_and_wait(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
-	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(hello_world));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, NULL));
 
 	/* It is already removed, so nobody else can tell the exit code */
