@@ -286,15 +286,25 @@ def serve(handler):
 
 class TestCase(unittest.TestCase):
     maxDiff = None
+    skipped = False
 
     def setUp(self):
         self.pulled = []
         self.addCleanup(self.clean)
 
+    def skipTest(self, reason):
+        self.skipped = True
+        super().skipTest(reason)
+
+    def doCleanups(self):
+        # Before the first clean-up, because in each of them this is true again
+        self.failed = not self._outcome.success and not self.skipped
+        return super().doCleanups()
+
     def clean(self):
         count = len(Terminal.finished)
         try:
-            if not self._outcome.success:
+            if self.failed:
                 target.failed = True
                 # Something can still be running in the terminals
                 for terminal in filter(None, (first, second)):
@@ -315,7 +325,7 @@ class TestCase(unittest.TestCase):
                 first.run(f"ocre volume rm {name}")
             for name in self.pulled:
                 first.run(f"ocre image rm {name}")
-            if not self._outcome.success:
+            if self.failed:
                 # The case did not remove its own ones. With a flash, the next run would find them.
                 for name in self.images():
                     if name != "cli.wasm":
