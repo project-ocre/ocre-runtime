@@ -178,5 +178,6 @@ A server with several connections at the same time needs `poll()` for all of the
 ## NuttX
 
 - The option `interface` does not work.
+- `CONFIG_NET_LOOPBACK` is needed for clients in the same device that use `127.0.0.1`, as in the example. Our firmware has it.
 - With `CONFIG_NET_IPv6`, NuttX can only accept IPv6 with the same socket. Then the server only uses IPv6. Without it, the server uses IPv4.
 - The server and its connections count for the [limit](../../GetStartedNuttx.md#options) of all the programs together. `CONFIG_NET_TCPBACKLOG_CONNS` is the limit for all the clients that wait.

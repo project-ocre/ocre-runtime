@@ -2234,6 +2234,15 @@ class TcpServer(TestCase):
         self.assertEqual("hello\n", self.receive(self.connect()))
         self.assertEqual("0\n", self.ok("ocre wait server"))
 
+    def test_same_device(self):
+        # Not the port that QEMU forwards. Through the computer, this would also work without a loopback in the device.
+        port = self.port + 1
+        self.device = f"-D /s=tcp_server,port={port}"
+        self.start("server", "open /s out ready serve /s 1")
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={port} cli.wasm connect /c put /c hello next /c 1"))
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+
     def test_same_port(self):
         self.start("one", "open /s out ready accept /s x put x 1 wait")
         two = f"{self.device} cli.wasm open /s"
