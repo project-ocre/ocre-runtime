@@ -91,6 +91,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `nuttx-syscall-depend.patch` | If you change a header of NuttX, its wrappers for `CONFIG_SIG_SYSCALL_DEFER` are not compiled again |
 | `apps-shell-ctrl-c.patch` ([4501](https://github.com/apache/nuttx-apps/pull/4501)) | With a pipe, Ctrl-C only ends the last program |
 | `nuttx-spawn-failure.patch` ([21774](https://github.com/apache/nuttx/pull/21774) by dengwenqi) | The files of a program that cannot start stay open. With a pipe, this can happen if the first program ends very early |
+| `nuttx-crypto-des.patch` | The crypto of NuttX, which the SSH server needs, always has DES. This adds `CONFIG_CRYPTO_SW_DES`, to leave it out: its license wants an acknowledgement in the advertising of your product |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |

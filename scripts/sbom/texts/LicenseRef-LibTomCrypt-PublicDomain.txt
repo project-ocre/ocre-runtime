@@ -1,0 +1,6 @@
+LibTomCrypt has a choice of two licenses. This is the first one, from its file LICENSE:
+
+"LibTomCrypt is public domain.  As should all quality software be. Tom St Denis"
+
+The top of its files says: "The library is free for all purposes without any express guarantee it
+works."
