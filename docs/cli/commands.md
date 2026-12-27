@@ -251,11 +251,11 @@ Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps r
 
 ### `container attach`
 
-Connects your terminal to a container that is running.
+Connects your terminal to a container that is running or paused.
 
 Usage: `ocre container attach [--detach-keys KEYS] CONTAINER`
 
-It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#container-logs). It ends when the container stops.
+It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#container-logs). It ends when the container stops. If the container is paused, there is no new output until `container unpause`, but the keys below still work.
 
 | Keys | What they do |
 |------|--------------|
@@ -403,6 +403,18 @@ There is one line for each entry, and no header. Without any entry, there is no 
 The status is `CREATED`, `RUNNING`, `PAUSED`, `EXITED`, `STOPPED` or `ERROR`. It is `EXITED` if the container ended by itself, and `STOPPED` after `ocre stop` or `ocre kill`.
 
 A new version can add fields at the end of a line, and other words for the status. So ignore the fields that you do not know. The order of the lines has no meaning. If the command fails, its [exit status](#exit-status) is not 0, and the message is in the standard error.
+
+## Errors
+
+If a command fails, it writes one line with what it could not do and the reason to the standard error. The text is the same in all the programs:
+
+```
+Failed to start container: Container 'web' is already running
+```
+
+A script must not look at this text, because it can change in any version. The [exit status](#exit-status) tells if the command failed. If the arguments of a command are wrong, there can be more lines, with its usage.
+
+On Linux [without a daemon](daemonless.md), a problem of the system, such as a full disk, can also be in the line before it, with more details for a developer.
 
 ## Exit status
 

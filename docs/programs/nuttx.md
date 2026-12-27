@@ -20,7 +20,7 @@ nsh> ocred &
 | `-w WORKDIR` | The [working directory](../StateInformation.md). The default is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` |
 | `-h` | Shows the options |
 
-It writes its messages, such as why a container could not be created, to the terminal where it was started.
+It writes its messages, such as the problems of the system, to the terminal where it was started. If a command fails, `ocre` itself says why.
 
 To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../cli/commands.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished. This is not the same as `ocre stop` for each container: the next time, the containers with a restart policy start again.
 

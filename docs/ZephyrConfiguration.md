@@ -299,19 +299,19 @@ Only change the first ones if the values from the devicetree are not correct. Th
 
 ## If something fails
 
+The commands say why they fail, and in your own application, the [last parameter of the functions](EmbeddingOcre.md#why-something-failed) has the reason. For the problems of the system, the log of Zephyr has more details.
+
 | Problem | Possible reason |
 |---------|-----------------|
 | Crash in `ocre_initialize()` | `CONFIG_SHARED_MULTI_HEAP=y`, but there is no external RAM. Or the stack of the thread is too small |
-| `ocre_create_context()` fails | The file system is not mounted, or the parent of the working directory does not exist |
-| `Failed to initialize mutex: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` |
-| `Failed to initialize stop conditional variable: rc=12` | Increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
-| `Failed to create thread: rc=11` | Increase `CONFIG_POSIX_THREAD_THREADS_MAX` |
-| `Failed to create thread: rc=22` | There is no memory for the stack. Increase `CONFIG_HEAP_MEM_POOL_SIZE` |
+| `Failed to create directory ...` when the context is created | The file system is not mounted, or the parent of the working directory does not exist |
+| `Failed to initialize the container: ...` | The log has `Failed to initialize mutex: rc=12`: increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT`. Or `Failed to initialize stop conditional variable: rc=12`: increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
+| `Failed to create the thread of the container: ...` | The log has `Failed to create thread: rc=11`: increase `CONFIG_POSIX_THREAD_THREADS_MAX`. With `rc=22`, there is no memory for the stack: increase `CONFIG_HEAP_MEM_POOL_SIZE` |
 | `WAMR Zephyr thread create failed: worker pool exhausted` | The containers use all their [threads](#threads). Increase `CONFIG_OCRE_CONTAINER_THREADS` |
 | `WAMR Zephyr thread create failed: pool is not prepared` | `CONFIG_OCRE_CONTAINER_THREADS` is 0 |
-| `Failed to initialize the virtual files: rc=12` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
-| `'...' needs the virtual files, which are not enabled` | Enable [`CONFIG_OCRE_VFS`](vfs/README.md#zephyr). It is also needed for a mount of a file, or with `:ro` |
-| `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist anymore |
+| `Failed to initialize the virtual files: ...` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
+| `'...' needs the virtual files, which are not enabled. ...` | Enable [`CONFIG_OCRE_VFS`](vfs/README.md#zephyr). It is also needed for a mount of a file, or with `:ro` |
+| `Failed to instantiate module` in the log | Not enough memory for the container, or a directory of a mount does not exist anymore |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small, or `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` for a container with [threads](#threads). Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |

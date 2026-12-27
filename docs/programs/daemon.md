@@ -87,7 +87,7 @@ The memory of `ocre:shared_heap` is common to all the containers in the same wor
 
 ## Daemon options
 
-- `-v`: Enable verbose logging.
+- `-v`: Also write each request and its answer. If a request fails, this has the reason that the client gets. Without this option, the daemon only writes what happens to the containers, and the problems of the system.
 - `-w WORKDIR`: Specifies the working directory, where the images and containers are stored. Check [state information](../StateInformation.md).
 - `-H SOCKET_PATH`: Path of the control socket. The default is `/tmp/ocre.sock`, or `/run/ocre/ocre.sock` in the package.
 - `-G GROUP`: The members of this group can also connect to the control socket. Without this option, only the user that runs the daemon and root can do it.
@@ -131,6 +131,7 @@ The supervisor of the container receives its output, and writes it to the log an
 The client is built with the `OcreClient` library, which implements the same API as the Ocre Library, but forwards everything to the daemon. The differences are:
 
 - `ocre_initialize()` ignores the custom runtime engines, and `ocre_create_context()` ignores the working directory. Both are defined by the daemon. The control socket is defined by the `OCRE_SOCKET` environment variable.
+- The [reason of a failure](../EmbeddingOcre.md#why-something-failed) comes from the daemon. If it is not running, or refuses the connection, this is the reason.
 - `ocre_destroy_context()` does not remove the containers. They are kept until they are removed.
 - `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to the daemon in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers.
 - `ocre_container_attach()` returns -1 if the thread gets `SIGTERM`, `SIGHUP` or `SIGINT`. The handlers that the program has for other signals run after it returns.

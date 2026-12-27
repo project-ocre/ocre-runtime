@@ -33,7 +33,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 
 | Option | What it does |
 |--------|--------------|
-| `-v` | Shows more messages |
+| `-v` | Also shows each request and its answer, with the reason if it failed |
 | `-w WORKDIR` | The working directory, with the images, the containers and the volumes |
 | `-H SOCKET_PATH` | The control socket |
 | `-G GROUP` | The members of this group can also use the control socket. By default, only the user that runs the daemon and root can |

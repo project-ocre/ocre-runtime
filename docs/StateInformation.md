@@ -26,7 +26,7 @@ The structure of this directory is described below. Currently it holds these dir
 - `volumes`, once there is a volume
 - `buses`, on Linux, once a container used the driver [`messages`](vfs/drivers/messages.md), was a server with [`stream`](vfs/drivers/stream.md), or used [`pipe`](vfs/drivers/pipe.md)
 
-On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context` fails in the others. The lock is released when the context is destroyed or the process exits.
+On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
 
 The [daemon](programs/daemon.md) and [daemonless](programs/daemonless.md) programs on Linux keep everything about the containers in this directory, in the same format. The daemon needs the directory only for itself, but any number of daemonless `ocre` commands can use it at the same time. The containers that are running do not hold the lock.
 
