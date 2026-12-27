@@ -4062,6 +4062,8 @@ class Attach(TestCase):
         first.wait(1)
         first.type(CTRL_C)
         first.finish_command()
+        # Its own status, so the shell has waited for it, and its messages are not in the output of the next command
+        self.assertEqual(1, first.status)
         self.assertEqual({"c"}, set(self.containers()))
 
     @needs("has_redirection")
