@@ -56,3 +56,24 @@ target_include_directories(test_process PRIVATE
     ../../../src/ocre/include
     ../../../src/runtime/include
 )
+
+# What ocred does on NuttX, with the logs in RAM as there
+ocre_add_unit_test(execute
+    SOURCES
+        execute.c
+        ../ocre/fake_stream.c
+        ../../../src/ocre/container.c
+        ../../../src/programs/common/execute.c
+    LIBRARIES OcreTestLibrary OcreIpc OcrePlatform uthash
+)
+
+target_include_directories(test_execute PRIVATE
+    ../../../src/programs/common
+    ../ocre
+)
+
+target_compile_definitions(test_execute PRIVATE
+    CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+    CONFIG_OCRE_CONTAINER_LOG_SIZE=512
+    CONFIG_OCRE_CONTAINER_INPUT
+)
