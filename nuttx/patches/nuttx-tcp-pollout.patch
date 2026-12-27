@@ -1,0 +1,410 @@
+net/tcp: Wake a sender when there are free buffers again.
+
+A program that waited in poll() or select() to send on a TCP connection was not
+woken, if NuttX had no free network buffers when the wait started. So an SSH
+login on the ESP32-S3 stopped for ever, when many packets of other computers
+arrived while the server checked the password.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/tcp/tcp.h b/net/tcp/tcp.h
+index 8425de54..9558faee 100644
+--- a/net/tcp/tcp.h
++++ b/net/tcp/tcp.h
+@@ -152,6 +152,8 @@
+ #define TCP_RESET             0x20U /* The peer reset the connection */
+ #define TCP_RESETERR          0x40U /* ECONNRESET of it not yet reported */
+ #define TCP_SYNFIRST          0x80U /* The first SYN of connect() not sent */
++#define TCP_NOBUFS           0x100U /* A sender waits for free buffers */
++#define TCP_BUFPOLL          0x200U /* This TCP_POLL event is for it */
+ 
+ /* The Max Range count of TCP Selective ACKs */
+ 
+@@ -175,6 +177,7 @@
+  *   conn->sa/conn->sv - RTT estimator state (8*SRTT and 4*RTTVAR)
+  *   conn->keeptimer   - keep-alive timer (already deciseconds)
+  *   conn->rx_acktimer - delayed ACK timer
++ *   TCP_NOBUFS_DSEC   - the next look for free buffers (TCP_NOBUFS)
+  *
+  * A single shared unit is required because tcp_timer() decrements every
+  * pending timer by the same amount (the value that tcp_get_timeout()
+@@ -214,6 +217,7 @@
+ #define TCP_RTO_MAX        (120 * DSEC_PER_SEC) /* 120s */
+ #define TCP_RTO_MIN        (DSEC_PER_SEC / 5)   /* 200ms */
+ #define TCP_ZERO_PROBE_MIN (1 * DSEC_PER_SEC)   /* 1s */
++#define TCP_NOBUFS_DSEC    1                    /* 100ms */
+ 
+ #if TCP_RTO < TCP_RTO_MIN || TCP_RTO > TCP_RTO_MAX
+ #  error "CONFIG_NET_TCP_RTO must stay within [TCP_RTO_MIN, TCP_RTO_MAX]"
+@@ -2124,7 +2128,10 @@ bool tcp_should_send_recvwindow(FAR struct tcp_conn_s *conn);
+  *   OK
+  *     At least one byte of data could be successfully written.
+  *   -EWOULDBLOCK
+- *     There is no room in the output buffer.
++ *     There is no room in the output buffer.  An ACK of the peer makes room.
++ *   -ENOBUFS
++ *     The network has no free buffer.  No event of this connection tells
++ *     when there is one again, see tcp_wait_buffers().
+  *   -EBADF
+  *     An invalid descriptor was specified.
+  *   -ENOTCONN
+@@ -2134,6 +2141,59 @@ bool tcp_should_send_recvwindow(FAR struct tcp_conn_s *conn);
+ 
+ int psock_tcp_cansend(FAR struct tcp_conn_s *conn);
+ 
++/****************************************************************************
++ * Name: tcp_wait_buffers
++ *
++ * Description:
++ *   A sender found no free buffer of the network, or poll() cannot report
++ *   POLLOUT for this reason.  All connections and devices share these
++ *   buffers, so they can become free without any event of this connection.
++ *   Poll the connection until there is a free buffer: with the next poll of
++ *   the device, which the upper half does after it handled the received
++ *   packets, and with the timer of the connection.  If data is not
++ *   acknowledged yet, do nothing: its ACK is an event.
++ *
++ * Input Parameters:
++ *   conn - The TCP connection of interest
++ *
++ * Assumptions:
++ *   The connection and its device are locked.
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_TCP_WRITE_BUFFERS
++void tcp_wait_buffers(FAR struct tcp_conn_s *conn);
++#else
++#  define tcp_wait_buffers(conn)
++#endif
++
++/****************************************************************************
++ * Name: tcp_poll_callback
++ *
++ * Description:
++ *   Call the event handlers with TCP_POLL.  This ends the wait of
++ *   tcp_wait_buffers(): a handler that still finds no free buffer waits
++ *   again.
++ *
++ * Input Parameters:
++ *   dev  - The device of the connection
++ *   conn - The TCP connection of interest
++ *
++ * Returned Value:
++ *   What tcp_callback() returned
++ *
++ * Assumptions:
++ *   The connection and its device are locked.
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_TCP_WRITE_BUFFERS
++uint32_t tcp_poll_callback(FAR struct net_driver_s *dev,
++                           FAR struct tcp_conn_s *conn);
++#else
++#  define tcp_poll_callback(dev,conn) tcp_callback(dev, conn, TCP_POLL)
++#endif
++
+ #ifdef CONFIG_NET_TCP_WRITE_BUFFERS
+ 
+ struct tcp_wrbuffer_s;
+diff --git a/net/tcp/tcp_devpoll.c b/net/tcp/tcp_devpoll.c
+index b409af92..5cb9b96b 100644
+--- a/net/tcp/tcp_devpoll.c
++++ b/net/tcp/tcp_devpoll.c
+@@ -90,6 +90,18 @@ void tcp_poll(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn)
+ 
+   if (netdev_iob_prepare(dev, false, 0) != OK)
+     {
++      /* No free I/O buffer.  If this poll is for the timer, start it again.
++       * Otherwise, nothing is ever sent again on an idle connection.
++       */
++
++      if (conn->timeout)
++        {
++          conn_lock(&conn->sconn);
++          conn->timeout = false;
++          tcp_update_timer(conn);
++          conn_unlock(&conn->sconn);
++        }
++
+       return;
+     }
+ 
+@@ -122,7 +134,7 @@ void tcp_poll(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn)
+ 
+       /* Perform the callback */
+ 
+-      result = tcp_callback(dev, conn, TCP_POLL);
++      result = tcp_poll_callback(dev, conn);
+ 
+       /* Handle the callback response */
+ 
+diff --git a/net/tcp/tcp_netpoll.c b/net/tcp/tcp_netpoll.c
+index 880509af..f25dd9d3 100644
+--- a/net/tcp/tcp_netpoll.c
++++ b/net/tcp/tcp_netpoll.c
+@@ -170,7 +170,8 @@ static uint32_t tcp_poll_eventhandler(FAR struct net_driver_s *dev,
+ 
+       /* A poll is a sign that we are free to send data.  An epoll set
+        * (POLLALWAYS) stays set up: a poll of the device alone (TCP_POLL)
+-       * does not change the socket, and reports no POLLOUT to it.
++       * does not change the socket, and reports no POLLOUT to it.  But it
++       * does after a send or a poll() that found no free buffer.
+        */
+ 
+       /* Wake up poll() speculatively on TCP_ACKDATA.
+@@ -181,15 +182,24 @@ static uint32_t tcp_poll_eventhandler(FAR struct net_driver_s *dev,
+        */
+ 
+       else if (((info->fds->events & POLLALWAYS) == 0 ||
++                (info->conn->flags & TCP_BUFPOLL) != 0 ||
+                 (flags & (TCP_ACKDATA | TCP_CONNECTED | TCP_NEWDATA |
+-                          TCP_BACKLOG | TCP_RXCLOSE)) != 0) &&
+-               (psock_tcp_cansend(info->conn) >= 0
++                          TCP_BACKLOG | TCP_RXCLOSE)) != 0))
++        {
++          int ret = psock_tcp_cansend(info->conn);
++
++          if (ret >= 0
+ #if defined(CONFIG_NET_TCP_WRITE_BUFFERS)
+-                || (flags & TCP_ACKDATA) != 0
++              || (flags & TCP_ACKDATA) != 0
+ #endif
+-              ))
+-        {
+-          eventset |= POLLOUT;
++             )
++            {
++              eventset |= POLLOUT;
++            }
++          else if (ret == -ENOBUFS && (info->fds->events & POLLOUT) != 0)
++            {
++              tcp_wait_buffers(info->conn);
++            }
+         }
+ 
+       /* Awaken the caller of poll() if requested event occurred. */
+@@ -460,10 +470,19 @@ int tcp_pollsetup(FAR struct socket *psock, FAR struct pollfd_s *fds)
+           eventset |= POLLIN | POLLRDHUP;
+         }
+     }
+-  else if (_SS_ISCONNECTED(conn->sconn.s_flags) &&
+-           psock_tcp_cansend(conn) >= 0)
++  else if (_SS_ISCONNECTED(conn->sconn.s_flags))
+     {
+-      eventset |= POLLWRNORM;
++      ret = psock_tcp_cansend(conn);
++      if (ret >= 0)
++        {
++          eventset |= POLLWRNORM;
++        }
++      else if (ret == -ENOBUFS && (fds->events & POLLOUT) != 0)
++        {
++          tcp_wait_buffers(conn);
++        }
++
++      ret = OK;
+     }
+ 
+   /* Check if any requested events are already in effect */
+diff --git a/net/tcp/tcp_send_buffered.c b/net/tcp/tcp_send_buffered.c
+index a7f79a7b..dad95c5e 100644
+--- a/net/tcp/tcp_send_buffered.c
++++ b/net/tcp/tcp_send_buffered.c
+@@ -1279,7 +1279,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+ 
+               nerr("ERROR: Failed to allocate callback\n");
+               ret = nonblock ? -EAGAIN : -ENOMEM;
+-              goto errout_with_lock;
++              goto errout_nobufs;
+             }
+         }
+ 
+@@ -1396,7 +1396,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+                   ret = -ENOMEM;
+                 }
+ 
+-              goto errout_with_lock;
++              goto errout_nobufs;
+             }
+ 
+           /* Initialize the write buffer */
+@@ -1473,7 +1473,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+             {
+               nerr("ERROR: Failed to add data to the I/O chain\n");
+               ret = -EAGAIN;
+-              goto errout_with_lock;
++              goto errout_nobufs;
+             }
+ 
+           /* Wait for at least one IOB getting available.
+@@ -1554,6 +1554,12 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+ 
+   return result;
+ 
++errout_nobufs:
++
++  /* An epoll set (EPOLLET) reports when it can send again */
++
++  tcp_wait_buffers(conn);
++
+ errout_with_lock:
+   conn_dev_unlock(&conn->sconn, conn->dev);
+ 
+@@ -1582,7 +1588,10 @@ errout:
+  *   OK
+  *     At least one byte of data could be successfully written.
+  *   -EWOULDBLOCK
+- *     There is no room in the output buffer.
++ *     There is no room in the output buffer.  An ACK of the peer makes room.
++ *   -ENOBUFS
++ *     The network has no free buffer.  No event of this connection tells
++ *     when there is one again, see tcp_wait_buffers().
+  *   -EBADF
+  *     An invalid descriptor was specified.
+  *   -ENOTCONN
+@@ -1618,15 +1627,109 @@ int psock_tcp_cansend(FAR struct tcp_conn_s *conn)
+    * but we don't know how many more.
+    */
+ 
+-  if (tcp_wrbuffer_test() < 0 || iob_navail(true) <= 0 ||
+-      tcp_wrbuffer_inqueue_size(conn) >= conn->snd_bufs)
++  if (tcp_wrbuffer_inqueue_size(conn) >= conn->snd_bufs)
+     {
+       return -EWOULDBLOCK;
+     }
+ 
++  if (tcp_wrbuffer_test() < 0 || iob_navail(true) <= 0)
++    {
++      return -ENOBUFS;
++    }
++
+   return OK;
+ }
+ 
++/****************************************************************************
++ * Name: tcp_wait_buffers
++ *
++ * Description:
++ *   A sender found no free buffer of the network, or poll() cannot report
++ *   POLLOUT for this reason.  All connections and devices share these
++ *   buffers, so they can become free without any event of this connection.
++ *   Poll the connection until there is a free buffer: with the next poll of
++ *   the device, which the upper half does after it handled the received
++ *   packets, and with the timer of the connection.  If data is not
++ *   acknowledged yet, do nothing: its ACK is an event.
++ *
++ * Input Parameters:
++ *   conn - The TCP connection of interest
++ *
++ * Assumptions:
++ *   The connection and its device are locked.
++ *
++ ****************************************************************************/
++
++void tcp_wait_buffers(FAR struct tcp_conn_s *conn)
++{
++  /* If data is not acknowledged yet, its ACK is the event */
++
++  if (conn->dev == NULL || conn->tx_unacked > 0)
++    {
++      return;
++    }
++
++  conn->dev->d_polltype |= TCP_POLL;
++
++  /* Start the timer only once: a caller that comes again and again must not
++   * move it.
++   */
++
++  if ((conn->flags & TCP_NOBUFS) == 0)
++    {
++      conn->flags |= TCP_NOBUFS;
++      tcp_update_timer(conn);
++    }
++}
++
++/****************************************************************************
++ * Name: tcp_poll_callback
++ *
++ * Description:
++ *   Call the event handlers with TCP_POLL.  This ends the wait of
++ *   tcp_wait_buffers(): a handler that still finds no free buffer waits
++ *   again.
++ *
++ * Input Parameters:
++ *   dev  - The device of the connection
++ *   conn - The TCP connection of interest
++ *
++ * Returned Value:
++ *   What tcp_callback() returned
++ *
++ * Assumptions:
++ *   The connection and its device are locked.
++ *
++ ****************************************************************************/
++
++uint32_t tcp_poll_callback(FAR struct net_driver_s *dev,
++                           FAR struct tcp_conn_s *conn)
++{
++  uint32_t result;
++
++  if ((conn->flags & TCP_NOBUFS) == 0)
++    {
++      return tcp_callback(dev, conn, TCP_POLL);
++    }
++
++  /* Do not look for free buffers here, but only in the handlers: a buffer
++   * can become free at any time, also between two looks.
++   */
++
++  conn->flags &= ~TCP_NOBUFS;
++  conn->flags |= TCP_BUFPOLL;
++
++  result = tcp_callback(dev, conn, TCP_POLL);
++
++  conn->flags &= ~TCP_BUFPOLL;
++  if ((conn->flags & TCP_NOBUFS) == 0)
++    {
++      tcp_update_timer(conn);
++    }
++
++  return result;
++}
++
+ /****************************************************************************
+  * Name: tcp_sendbuffer_notify
+  *
+diff --git a/net/tcp/tcp_timer.c b/net/tcp/tcp_timer.c
+index f11e0c56..6dc91406 100644
+--- a/net/tcp/tcp_timer.c
++++ b/net/tcp/tcp_timer.c
+@@ -112,6 +112,18 @@ static int tcp_get_timeout(FAR struct tcp_conn_s *conn)
+     }
+ #endif
+ 
++#ifdef CONFIG_NET_TCP_WRITE_BUFFERS
++  /* Look for free buffers, in the states that can send */
++
++  if ((conn->flags & TCP_NOBUFS) != 0 &&
++      (timeout == 0 || timeout > TCP_NOBUFS_DSEC) &&
++      ((conn->tcpstateflags & TCP_STATE_MASK) == TCP_ESTABLISHED ||
++       (conn->tcpstateflags & TCP_STATE_MASK) == TCP_CLOSE_WAIT))
++    {
++      timeout = TCP_NOBUFS_DSEC;
++    }
++#endif
++
+   return timeout;
+ }
+ 
+@@ -894,7 +906,7 @@ void tcp_timer(FAR struct net_driver_s *dev, FAR struct tcp_conn_s *conn)
+            * outgoing data.
+            */
+ 
+-          result = tcp_callback(dev, conn, TCP_POLL);
++          result = tcp_poll_callback(dev, conn);
+           tcp_appsend(dev, conn, result);
+           goto done;
+         }
