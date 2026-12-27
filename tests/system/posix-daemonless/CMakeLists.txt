@@ -83,6 +83,9 @@ foreach(source ${OCRE_TESTS})
     )
 endforeach()
 
+# A test stops the clock that decides when a container starts again
+target_link_options(test_daemonless PRIVATE -Wl,--wrap=ocred_server_now)
+
 # The command line, with the same test as the firmware for Zephyr
 add_custom_command(
     OUTPUT test_cli.testpass

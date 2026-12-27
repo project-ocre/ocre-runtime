@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -56,6 +57,9 @@
 
 static struct ocre_context *context;
 
+/* The supervisors are forks of this process, so they can use the same clock. It stops at this time, if there is one. */
+static int64_t *clock_stop;
+
 void setUp(void)
 {
 	context = ocre_create_context(NULL, NULL);
@@ -63,6 +67,11 @@ void setUp(void)
 
 void tearDown(void)
 {
+	if (clock_stop) {
+		munmap(clock_stop, sizeof(*clock_stop));
+		clock_stop = NULL;
+	}
+
 	ocre_destroy_context(context);
 }
 
@@ -1173,7 +1182,7 @@ void test_restart_always(void)
 
 	TEST_ASSERT_TRUE(wait_for_log("marker", 4));
 
-	/* It is probably waiting to start again */
+	/* It runs, or it waits for the next start */
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
 	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
@@ -1190,6 +1199,89 @@ void test_restart_always(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " kill id", output, sizeof(output)));
 	TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_STOPPED));
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm id", output, sizeof(output)));
+}
+
+int64_t __real_ocred_server_now(void);
+int64_t __wrap_ocred_server_now(void);
+
+int64_t __wrap_ocred_server_now(void)
+{
+	const int64_t now = __real_ocred_server_now();
+	const int64_t stop = clock_stop ? __atomic_load_n(clock_stop, __ATOMIC_SEQ_CST) : 0;
+
+	return stop && now > stop ? stop : now;
+}
+
+static void stop_clock(bool stop)
+{
+	__atomic_store_n(clock_stop, stop ? __real_ocred_server_now() : 0, __ATOMIC_SEQ_CST);
+}
+
+/* The library has the same test in container_restart.c, but the supervisor has its own code for this */
+void test_restart_waiting(void)
+{
+	int status;
+	struct ocre_error error;
+	const struct ocre_container_args args = {
+		.argv = (const char *[]){"marker", NULL},
+		.restart = "always",
+	};
+
+	clock_stop = mmap(NULL, sizeof(*clock_stop), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	TEST_ASSERT_TRUE(clock_stop != MAP_FAILED);
+	stop_clock(true);
+
+	struct ocre_container *container = create("print_args.wasm", "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+
+	for (int i = 0; i < 2; i++) {
+		/* It has run once, and the time of the next start does not come */
+
+		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
+		usleep(300000);
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
+		TEST_ASSERT_EQUAL_INT(1, count_in_log("marker"));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
+		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_pause(container, &error));
+		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, error.code);
+		TEST_ASSERT_EQUAL_STRING("Container 'id' is not running", error.text);
+		ocre_error_clear(&error);
+		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
+
+		/* The user does not have to wait, and this is a new log */
+
+		if (!i) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		}
+	}
+
+	stop_clock(false);
+	TEST_ASSERT_TRUE(wait_for_log("marker", 3));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+	/* It can also be killed and removed while it waits */
+
+	stop_clock(true);
+
+	for (int i = 0; i < 2; i++) {
+		container = create("print_args.wasm", "id", true, &args);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
+
+		if (i) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+			TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+			TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	}
+
+	stop_clock(false);
 }
 
 void test_restart_on_failure(void)
@@ -1582,6 +1674,7 @@ int main(void)
 	RUN_TEST(test_shared_heap_of_each_working_directory);
 	RUN_ATTACH_TESTS();
 	RUN_TEST(test_restart_always);
+	RUN_TEST(test_restart_waiting);
 	RUN_TEST(test_restart_on_failure);
 	RUN_TEST(test_restart_after_crash);
 	RUN_TEST(test_restart_removed_while_waiting);
