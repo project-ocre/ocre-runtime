@@ -140,10 +140,10 @@ ocre run -D /dev/led=gpio,name=led0,out -D /dev/button=gpio,name=sw0,edge=both m
 | `ocre_gpio_configure_by_name("led0", OCRE_GPIO_DIR_OUTPUT)` | `-D /dev/led=gpio,name=led0,out` |
 | `ocre_gpio_configure(port, 7, OCRE_GPIO_DIR_OUTPUT)` | `-D /dev/led=gpio,port=gpioh,pin=7,out`. The port is its [label](drivers/gpio.md#ports), and not a number |
 | `ocre_gpio_configure(port, 13, OCRE_GPIO_DIR_INPUT)` | `-D /dev/button=gpio,port=gpioc,pin=13,pull=up`. Before, an input always had this resistor |
-| `ocre_gpio_pin_set()`, `ocre_gpio_set_by_name()` | Write `1` or `0`. With `name`, `1` means on. Before, it always meant high |
-| `ocre_gpio_pin_toggle()`, `ocre_gpio_toggle_by_name()` | Write `toggle` |
-| `ocre_gpio_pin_get()`, `ocre_gpio_get_by_name()` | `pread()` with the offset 0, of a pin without `edge`. It returns `0` or `1` as text. With `name`, `1` means on or pressed. Before, it always meant high |
-| `ocre_register_gpio_callback()`, `ocre_gpio_register_callback()`, `ocre_gpio_register_callback_by_name()` | The option `edge=both`. Then `read()` waits for a change, and returns the level after it |
+| `ocre_gpio_pin_set()`, `ocre_gpio_set_by_name()` | Write `1` or `0` to `/dev/led/value`. With `name`, `1` means on. Before, it always meant high |
+| `ocre_gpio_pin_toggle()`, `ocre_gpio_toggle_by_name()` | Write `toggle` to `/dev/led/value` |
+| `ocre_gpio_pin_get()`, `ocre_gpio_get_by_name()` | `pread()` of `/dev/button/value`, with the offset 0. It returns `0` or `1` as text. With `name`, `1` means on or pressed. Before, it always meant high |
+| `ocre_register_gpio_callback()`, `ocre_gpio_register_callback()`, `ocre_gpio_register_callback_by_name()` | The option `edge=both`, and `read()` of `/dev/button/edge`. It waits for a change, and returns the level after it |
 | `ocre_unregister_gpio_callback()`, `ocre_gpio_unregister_callback()`, `ocre_gpio_unregister_callback_by_name()` | `close()` |
 
 ## Messages

@@ -16,7 +16,7 @@ In this container, a read of `/dev/tick` waits for the next second, and `/dev/se
 ## Why files
 
 - **Nothing to learn, and nothing to install.** Every programming language can use files. The container does not need a library or a special build.
-- **You choose what is behind the path, not the image.** The program opens `/dev/led`. Which pin this is, is an option of `ocre run`. So the same image works on all the boards.
+- **You choose what is behind the path, not the image.** The program opens `/dev/led/value`. Which pin `/dev/led` is, is an option of `ocre run`. So the same image works on all the boards.
 - **Easy to test.** On your computer, put a usual file in the same path.
 - **The container only gets what you give it.** With `tcp_client` it can talk to one server, but it does not have the network.
 
@@ -151,7 +151,7 @@ The drivers are in groups, by how the container uses the file:
 
 | Driver | What the file is | Works on | Status |
 |--------|------------------|----------|--------|
-| [`gpio`](drivers/gpio.md) | A pin of the board. Text | Zephyr, NuttX | Experimental |
+| [`gpio`](drivers/gpio.md) | A directory with the level of a pin of the board, and its changes. Text | Zephyr, NuttX | Experimental |
 | [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Zephyr, NuttX | Experimental |
 
 On Linux, the drivers are always there, and each one has a manual page, such as `man ocre-vfs-timer`. On [Zephyr](#zephyr) and [NuttX](#nuttx), each one has an option.

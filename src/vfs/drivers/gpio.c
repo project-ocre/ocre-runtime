@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,12 +20,12 @@
 LOG_MODULE_REGISTER(vfs_gpio, CONFIG_OCRE_LOG_LEVEL);
 
 /*
- * A pin of the board. The content is the logical level, as "0\n" or "1\n".
+ * A pin of the board, as a directory. The content of its files is the logical level, as "0\n" or "1\n".
  *
- * - An output is changed by writing "0", "1" or "toggle". A read returns the last one that was written.
- * - An input without the option edge is a file with the current level.
- * - With edge, it is a device where each read waits for the next change, and then returns the level. If there is more
- *   than one change between two reads, they are seen as one.
+ * - "value" is a file with the current level. An output is changed by writing "0", "1" or "toggle", and a read returns
+ *   the last one that was written.
+ * - "edge" only exists with this option. It is a device where each read waits for the next change, and then returns the
+ *   level. If there is more than one change between two reads, they are seen as one.
  */
 
 struct gpio_mount {
@@ -35,17 +36,31 @@ struct gpio_mount {
 
 	/* Only with edge */
 
-	unsigned int changes; /* That the files know about, if the platform has a file descriptor for the pin */
-	struct gpio_file *files;
+	unsigned int changes;	 /* That the files know about, if the platform has a file descriptor for the pin */
+	struct gpio_file *files; /* The ones that are open as "edge" */
 };
 
 struct gpio_file {
 	struct gpio_file *next;
 	struct ocre_vfs_file *file;
 	struct gpio_mount *mount;
-	unsigned int seen; /* The number of changes in the last read */
+
+	/* Only for "edge" */
+
+	bool edge;
 	bool watched;	   /* ocre_vfs_watch() was called */
+	unsigned int seen; /* The number of changes in the last read */
 };
+
+/* What is in the directory. "edge" is the last one, because it does not always exist. */
+
+enum type {
+	VALUE,
+	EDGE,
+	DIRECTORY,
+};
+
+static const char *const names[] = {"value", "edge"};
 
 /* Protects the lists of files of all the pins, because the platform can call notify_files() at any time. While it is
  * held, it is allowed to call ocre_vfs_notify().
@@ -186,12 +201,31 @@ static void gpio_unmount(void *mnt)
 	free(mount);
 }
 
+/* Returns a negative errno value if there is no such file */
+static int find_type(const struct gpio_mount *mount, const char *path)
+{
+	if (!*path) {
+		return DIRECTORY;
+	}
+
+	if (!strcmp(path, names[VALUE])) {
+		return VALUE;
+	}
+
+	return mount->edge && !strcmp(path, names[EDGE]) ? EDGE : -ENOENT;
+}
+
 static int gpio_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
 	struct gpio_mount *mount = mnt;
 
-	if (*path) {
-		return -ENOTDIR;
+	const int type = find_type(mount, path);
+	if (type < 0) {
+		return type;
+	}
+
+	if (type == DIRECTORY) {
+		return -EISDIR;
 	}
 
 	if (!mount->output && (file->flags & OCRE_VFS_WRITE)) {
@@ -205,9 +239,10 @@ static int gpio_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 
 	data->file = file;
 	data->mount = mount;
+	data->edge = type == EDGE;
 	file->data = data;
 
-	if (mount->edge) {
+	if (data->edge) {
 		int fd;
 
 		data->seen = count_changes(mount, &fd);
@@ -226,7 +261,7 @@ static void gpio_close(struct ocre_vfs_file *file)
 	struct gpio_file *data = file->data;
 	struct gpio_mount *mount = data->mount;
 
-	if (mount->edge) {
+	if (data->edge) {
 		/* Not always, because on Zephyr each lock comes from a small pool, also the one of this function */
 
 		if (data->watched) {
@@ -253,7 +288,7 @@ static ssize_t gpio_read(struct ocre_vfs_file *file, void *buffer, size_t size, 
 	struct gpio_mount *mount = data->mount;
 	char text[2] = "0\n";
 
-	if (mount->edge) {
+	if (data->edge) {
 		int fd;
 		unsigned int changes = count_changes(mount, &fd);
 
@@ -322,7 +357,7 @@ static int gpio_poll(struct ocre_vfs_file *file, int64_t *timeout)
 	struct gpio_file *data = file->data;
 	struct gpio_mount *mount = data->mount;
 
-	if (mount->edge) {
+	if (data->edge) {
 		int fd;
 
 		if (count_changes(mount, &fd) != data->seen) {
@@ -344,18 +379,36 @@ static int gpio_poll(struct ocre_vfs_file *file, int64_t *timeout)
 
 static int gpio_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
-	const struct gpio_mount *mount = mnt;
+	const int type = find_type(mnt, path);
 
-	if (*path) {
-		return -ENOTDIR;
+	if (type < 0) {
+		return type;
 	}
 
-	if (!mount->edge) {
+	if (type == DIRECTORY) {
+		st->type = OCRE_VFS_DIRECTORY;
+	} else if (type == VALUE) {
 		st->type = OCRE_VFS_REGULAR_FILE;
 		st->size = 2;
 	}
 
 	return 0;
+}
+
+static int gpio_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
+{
+	const struct gpio_mount *mount = mnt;
+	const int type = find_type(mount, path);
+
+	if (type != DIRECTORY) {
+		return type < 0 ? type : -ENOTDIR;
+	}
+
+	if (index > (mount->edge ? EDGE : VALUE)) {
+		return -ENOENT;
+	}
+
+	return snprintf(name, size, "%s", names[index]) < (int)size ? 0 : -ENAMETOOLONG;
 }
 
 static const char *const gpio_options[] = {"name", "port", "pin", "out", "low", "pull", "edge", NULL};
@@ -371,4 +424,5 @@ const struct ocre_vfs_driver ocre_vfs_gpio_driver = {
 	.write = gpio_write,
 	.poll = gpio_poll,
 	.stat = gpio_stat,
+	.readdir = gpio_readdir,
 };

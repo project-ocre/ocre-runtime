@@ -85,6 +85,8 @@ void ocre_platform_gpio_close(struct ocre_platform_gpio *pin);
 /**
  * @brief Get the level of an input
  *
+ * This is not what ocre_platform_gpio_changes() waits for: no change is lost.
+ *
  * @param pin The pin
  *
  * @return 1 if it is active, 0 if it is not, or a negative errno value

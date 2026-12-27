@@ -28,18 +28,21 @@ LOG_MODULE_REGISTER(platform_gpio, CONFIG_OCRE_LOG_LEVEL);
  */
 
 struct ocre_platform_gpio {
+	char path[32];
 	int fd;
-	bool edge;
+
+	/* Only with edge. Reading the level also takes the event from the file descriptor, so this is another one. */
+
+	int edge_fd;	  /* -1 without edge */
 	bool poll_failed; /* It was already in the log */
 	unsigned int changes;
 };
 
-static int open_device(const char *name)
+static int open_device(const char *name, char *path, size_t size)
 {
-	char path[32];
 	enum gpio_pintype_e type;
 
-	if (!*name || strchr(name, '/') || snprintf(path, sizeof(path), "/dev/%s", name) >= (int)sizeof(path)) {
+	if (!*name || strchr(name, '/') || snprintf(path, size, "/dev/%s", name) >= (int)size) {
 		LOG_ERR("The name of a pin cannot be '%s'", name);
 		return -ENODEV;
 	}
@@ -78,7 +81,7 @@ static bool is_suitable(enum gpio_pintype_e type, const struct ocre_platform_gpi
 	}
 }
 
-static int set_type(int fd, const struct ocre_platform_gpio_options *options)
+static int set_type(const struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
 {
 	static const enum gpio_pintype_e inputs[] = {
 		[OCRE_PLATFORM_GPIO_EDGE_NONE] = GPIO_INPUT_PIN,
@@ -88,7 +91,7 @@ static int set_type(int fd, const struct ocre_platform_gpio_options *options)
 	};
 	enum gpio_pintype_e type;
 
-	if (ioctl(fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
+	if (ioctl(gpio->fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
 		return -errno;
 	}
 
@@ -98,7 +101,37 @@ static int set_type(int fd, const struct ocre_platform_gpio_options *options)
 
 	type = options->output ? GPIO_OUTPUT_PIN : inputs[options->edge];
 
-	return ioctl(fd, GPIOC_SETPINTYPE, (unsigned long)type) < 0 ? -errno : 0;
+	return ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)type) < 0 ? -errno : 0;
+}
+
+static int configure_pin(struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
+{
+	int rc = set_type(gpio, options);
+
+	if (!rc && options->output) {
+		rc = ocre_platform_gpio_set(gpio, false);
+	}
+
+	if (!rc && options->edge != OCRE_PLATFORM_GPIO_EDGE_NONE) {
+		gpio->edge_fd = open(gpio->path, O_RDWR | O_CLOEXEC);
+
+		/* Without a signal, because poll() also tells when there was an interrupt */
+
+		if (gpio->edge_fd < 0 || ioctl(gpio->edge_fd, GPIOC_REGISTER, 0UL) < 0) {
+			rc = -errno;
+		}
+	}
+
+	return rc;
+}
+
+static void close_files(const struct ocre_platform_gpio *gpio)
+{
+	close(gpio->fd);
+
+	if (gpio->edge_fd >= 0) {
+		close(gpio->edge_fd);
+	}
 }
 
 int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
@@ -113,30 +146,20 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 		return -ENOMEM;
 	}
 
-	int rc = open_device(options->name);
+	int rc = open_device(options->name, gpio->path, sizeof(gpio->path));
 	if (rc < 0) {
 		free(gpio);
 		return rc;
 	}
 
 	gpio->fd = rc;
-	gpio->edge = options->edge != OCRE_PLATFORM_GPIO_EDGE_NONE;
+	gpio->edge_fd = -1;
 
-	rc = set_type(gpio->fd, options);
-	if (!rc && options->output) {
-		rc = ocre_platform_gpio_set(gpio, false);
-	}
-
-	/* Without a signal, because poll() also tells when there was an interrupt */
-
-	if (!rc && gpio->edge && ioctl(gpio->fd, GPIOC_REGISTER, 0UL) < 0) {
-		rc = -errno;
-	}
-
+	rc = configure_pin(gpio, options);
 	if (rc) {
 		LOG_ERR("The pin '%s' cannot be used in this way%s: rc=%d", options->name,
 			rc == -EBUSY ? ", because somebody waits for its changes in another way" : "", rc);
-		close(gpio->fd);
+		close_files(gpio);
 		free(gpio);
 		return rc;
 	}
@@ -148,11 +171,11 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 
 void ocre_platform_gpio_close(struct ocre_platform_gpio *pin)
 {
-	if (pin->edge) {
-		ioctl(pin->fd, GPIOC_UNREGISTER, 0UL);
+	if (pin->edge_fd >= 0) {
+		ioctl(pin->edge_fd, GPIOC_UNREGISTER, 0UL);
 	}
 
-	close(pin->fd);
+	close_files(pin);
 	free(pin);
 }
 
@@ -170,14 +193,15 @@ int ocre_platform_gpio_set(struct ocre_platform_gpio *pin, bool active)
 
 unsigned int ocre_platform_gpio_changes(struct ocre_platform_gpio *pin, int *fd)
 {
-	struct pollfd pfd = {.fd = pin->fd, .events = POLLIN};
+	struct pollfd pfd = {.fd = pin->edge_fd, .events = POLLIN};
+	bool level;
 
-	/* There was an interrupt since the last time that somebody has read the level */
+	/* There was an interrupt since the last time that this file descriptor was read */
 
 	int rc = poll(&pfd, 1, 0);
 
 	if (rc > 0 && (pfd.revents & POLLIN)) {
-		ocre_platform_gpio_get(pin);
+		ioctl(pin->edge_fd, GPIOC_READ, (unsigned long)(uintptr_t)&level);
 		pin->changes++;
 	} else if (rc < 0 && !pin->poll_failed) {
 		/* Without this, the pin only looks as if it never changed */
@@ -187,7 +211,7 @@ unsigned int ocre_platform_gpio_changes(struct ocre_platform_gpio *pin, int *fd)
 			errno);
 	}
 
-	*fd = pin->fd;
+	*fd = pin->edge_fd;
 
 	return pin->changes;
 }

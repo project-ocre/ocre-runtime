@@ -37,6 +37,15 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT(0, fake_gpio_pending());
 }
 
+static struct ocre_vfs_file *open_file(const char *path, int flags)
+{
+	struct ocre_vfs_file *file = NULL;
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, mounted_open_path(path, flags, false, &file), path);
+
+	return file;
+}
+
 static void test_options(void)
 {
 	static const char *const invalid[] = {
@@ -136,26 +145,63 @@ static void test_mount_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, fake_gpio_callbacks());
 }
 
+/* An input, an output and an input with edge: what is in the directory, and how it can be opened */
+
 static void test_open(void)
 {
+	static const struct {
+		const char *device;
+		int writable; /* What an open of "value" for writing returns */
+		int edge;     /* The same for "edge" for reading, and what stat() returns */
+	} pins[] = {
+		{PIN, -EACCES, -ENOENT},
+		{PIN ",out", 0, -ENOENT},
+		{PIN ",edge=both", -EACCES, 0},
+	};
 	struct ocre_vfs_file *file;
 	struct ocre_vfs_stat st;
+	char name[8];
 
-	TEST_ASSERT_TRUE(mounted_create(PIN));
-	TEST_ASSERT_EQUAL_INT(-EACCES, mounted_open(OCRE_VFS_WRITE, false, &file));
-	TEST_ASSERT_EQUAL_INT(-EACCES, mounted_open(OCRE_VFS_READ | OCRE_VFS_WRITE, false, &file));
-	fail_alloc_start(3);
-	TEST_ASSERT_EQUAL_INT(-ENOMEM, mounted_open(OCRE_VFS_READ, false, &file));
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
-	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 2);
-	TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_stat("x", &st));
-	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_gpio_driver.open(NULL, "x", NULL));
-	mounted_destroy();
+	for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+		const bool has_edge = !pins[i].edge;
 
-	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=both"));
-	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
-	TEST_ASSERT_EQUAL_INT(OCRE_VFS_CHARACTER_DEVICE, st.type);
+		TEST_ASSERT_TRUE(mounted_create(pins[i].device));
+		TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
+		TEST_ASSERT_EQUAL_INT(OCRE_VFS_DIRECTORY, st.type);
+		TEST_ASSERT_EQUAL_INT(0, mounted_stat("value", &st));
+		TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 2);
+		TEST_ASSERT_EQUAL_INT(pins[i].edge, mounted_stat("edge", &st));
+		TEST_ASSERT_TRUE(!has_edge || st.type == OCRE_VFS_CHARACTER_DEVICE);
+
+		TEST_ASSERT_EQUAL_INT(0, mounted_readdir("", 0, name, sizeof(name)));
+		TEST_ASSERT_EQUAL_STRING("value", name);
+		TEST_ASSERT_EQUAL_INT(pins[i].edge, mounted_readdir("", 1, name, sizeof(name)));
+		TEST_ASSERT_EQUAL_STRING(has_edge ? "edge" : "value", name);
+		TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_readdir("", 2, name, sizeof(name)));
+		TEST_ASSERT_EQUAL_INT(-ENAMETOOLONG, mounted_readdir("", 0, name, 5));
+		TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_readdir("value", 0, name, sizeof(name)));
+		TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_readdir("x", 0, name, sizeof(name)));
+
+		TEST_ASSERT_EQUAL_INT(-EISDIR, mounted_open(OCRE_VFS_READ, false, &file));
+		TEST_ASSERT_EQUAL_INT(-EISDIR, mounted_open(OCRE_VFS_WRITE, false, &file));
+		TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_open_path("x", OCRE_VFS_READ, false, &file));
+		TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_open_path("value/x", OCRE_VFS_READ, false, &file));
+		TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_stat("x", &st));
+
+		for (int flags = OCRE_VFS_WRITE; flags <= (OCRE_VFS_READ | OCRE_VFS_WRITE); flags++) {
+			TEST_ASSERT_EQUAL_INT(pins[i].writable, mounted_open_path("value", flags, false, &file));
+			if (!pins[i].writable) {
+				ocre_vfs_close(file);
+			}
+			TEST_ASSERT_EQUAL_INT(has_edge ? -EACCES : -ENOENT,
+					      mounted_open_path("edge", flags, false, &file));
+		}
+
+		fail_alloc_start(3);
+		TEST_ASSERT_EQUAL_INT(-ENOMEM, mounted_open_path("value", OCRE_VFS_READ, false, &file));
+		TEST_ASSERT_TRUE(fail_alloc_stop());
+		mounted_destroy();
+	}
 }
 
 static void test_input(void)
@@ -165,7 +211,7 @@ static void test_input(void)
 
 	TEST_ASSERT_TRUE(mounted_create(PIN));
 
-	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	struct ocre_vfs_file *file = open_file("value", OCRE_VFS_READ);
 
 	mounted_expect(file, "0\n");
 	fake_gpio.level = 1;
@@ -191,8 +237,8 @@ static void test_output(void)
 	TEST_ASSERT_TRUE(mounted_create(PIN ",out"));
 	TEST_ASSERT_EQUAL_INT(0, fake_gpio.level);
 
-	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ | OCRE_VFS_WRITE, false);
-	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_WRITE, false);
+	struct ocre_vfs_file *file = open_file("value", OCRE_VFS_READ | OCRE_VFS_WRITE);
+	struct ocre_vfs_file *other = open_file("value", OCRE_VFS_WRITE);
 
 	mounted_expect(file, "0\n");
 	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "1"));
@@ -255,8 +301,8 @@ static void test_toggle_together(void)
 
 	TEST_ASSERT_TRUE(mounted_create(PIN ",out"));
 
-	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_WRITE, false);
-	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_WRITE, false);
+	struct ocre_vfs_file *file = open_file("value", OCRE_VFS_WRITE);
+	struct ocre_vfs_file *other = open_file("value", OCRE_VFS_WRITE);
 
 	worker_start(&worker, toggle, file);
 	TEST_ASSERT_EQUAL_INT(0, toggle(other));
@@ -286,8 +332,8 @@ static void test_edge(void)
 	fake_gpio_change(1);
 	fake_gpio_run_work();
 
-	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
-	struct ocre_vfs_file *other = mounted_file(OCRE_VFS_READ, false);
+	struct ocre_vfs_file *file = open_file("edge", OCRE_VFS_READ);
+	struct ocre_vfs_file *other = open_file("edge", OCRE_VFS_READ);
 
 	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, 4, 0, true, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(file, &timeout));
@@ -310,11 +356,18 @@ static void test_edge(void)
 	mounted_expect(other, "0\n");
 	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(other, buffer, 4, 0, true, NULL));
 
-	/* Several changes are one, with the last level */
+	/* Several changes are one, with the last level. Reading the level in the other file does not take them away. */
+
+	struct ocre_vfs_file *value = open_file("value", OCRE_VFS_READ);
 
 	fake_gpio_change(1);
 	fake_gpio_change(0);
+	mounted_expect(value, "0\n");
 	fake_gpio_change(1);
+	mounted_expect(value, "1\n");
+	mounted_expect(value, "1\n");
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ, ocre_vfs_poll(value, &timeout));
+	ocre_vfs_close(value);
 	mounted_expect(file, "1\n");
 	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, 4, 0, true, NULL));
 
@@ -346,7 +399,7 @@ static void test_shared_pin(void)
 
 	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=both"));
 
-	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	struct ocre_vfs_file *file = open_file("edge", OCRE_VFS_READ);
 
 	fake_gpio.level = 1;
 
@@ -372,7 +425,7 @@ static void test_shared_pin(void)
 	ocre_vfs_destroy(input);
 	TEST_ASSERT_NOT_NULL(second);
 	ocre_vfs_start(second);
-	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(second, "/g", &mount, &relative));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(second, "/g/edge", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_open(second, mount, relative, OCRE_VFS_READ, true, NULL, &second_file));
 	TEST_ASSERT_EQUAL_INT(2, fake_gpio_callbacks());
 
