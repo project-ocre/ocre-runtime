@@ -134,7 +134,8 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 	}
 
 	if (rc) {
-		LOG_ERR("The pin '%s' cannot be used in this way: rc=%d", options->name, rc);
+		LOG_ERR("The pin '%s' cannot be used in this way%s: rc=%d", options->name,
+			rc == -EBUSY ? ", because somebody waits for its changes in another way" : "", rc);
 		close(gpio->fd);
 		free(gpio);
 		return rc;

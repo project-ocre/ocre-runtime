@@ -2016,6 +2016,27 @@ void test_gpio_input(void)
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
+
+	/* Another one cannot take the changes away from it: three are refused, and the last two change nothing */
+
+	static const char *const others[] = {
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=rising",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=2,out",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=2,low",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=both",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=2",
+	};
+
+	for (int i = 0; i < 5; i++) {
+		const struct ocre_container_args other_args = {.devices = LIST(others[i])};
+		struct ocre_container *other = create("vfs.wasm", &other_args);
+
+		TEST_ASSERT_TRUE_MESSAGE(!other == (i < 3), others[i]);
+		if (other) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
+		}
+	}
+
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, 0));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));

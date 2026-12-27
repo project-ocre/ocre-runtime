@@ -164,6 +164,9 @@ class Target:
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
+    #: The options of an input that can wait for changes
+    input_pin = None
+
     #: The driver mmio, and the board mps2
     has_mmio = False
 
@@ -640,6 +643,7 @@ class Firmware(Zephyr):
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
         self.has_gpio_inputs = not qemu
+        self.input_pin = None if qemu else "port=gpio0,pin=0"
         self.has_mmio = qemu
         self.examples = ("firmware", "qemu") if qemu else ("firmware",)
         # The flash of QEMU is only in its memory
@@ -681,6 +685,7 @@ class Board(Zephyr):
     examples = ("firmware",)
     # Not gpio_port, because pin 0 can be the serial port
     led = "led0"
+    input_pin = "name=sw0"
     port = 23
     can_crash = False
 
@@ -712,6 +717,7 @@ class Nuttx(Target):
     mode = "daemon"
     has_interfaces = False
     led = "led0"
+    input_pin = "name=sw0"
     has_connected_button = True
     port = 2323
     container_port = 2324

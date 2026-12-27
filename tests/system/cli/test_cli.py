@@ -2585,6 +2585,20 @@ class Devices(TestCase):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
 
+    @needs("input_pin")
+    def test_gpio_shared(self):
+        # A pin has only one configuration. While a container waits for its changes, nobody can change it.
+        pin = f"/dev/x=gpio,{target.input_pin}"
+        self.ok(f"ocre create -n a -D {pin},edge=rising cli.wasm")
+        for options in ("edge=falling", "edge=both", "out"):
+            self.fails(f"ocre create -D {pin},{options} cli.wasm",
+                       "Failed to create container")
+        for options in ("", ",edge=rising"):
+            self.ok(f"ocre create -n b -D {pin}{options} cli.wasm")
+            self.ok("ocre rm b")
+        self.ok("ocre rm a")
+        self.ok(f"ocre create -n b -D {pin},edge=falling cli.wasm")
+
     @needs("has_connected_button")
     def test_gpio_button(self):
         led = "ocre run --rm -D /dev/led=gpio,name=led0,out cli.wasm write /dev/led"
@@ -2606,6 +2620,17 @@ class Devices(TestCase):
                 self.assertEqual(f"ready\n{released}",
                                  self.ok(f"ocre logs {name}"))
                 self.ok(f"ocre rm {name}")
+        # A container that is refused does not take the changes away from the one that waits
+        self.ok(f"ocre run -d -n a -D {button},edge=rising cli.wasm "
+                "open /dev/button out ready next /dev/button 1")
+        self.wait_for_log("a", "ready\n")
+        for options in ("edge=falling", "out"):
+            self.fails(f"ocre create -D {button},{options} cli.wasm",
+                       "Failed to create container")
+        self.ok(f"{led} 1")
+        self.assertEqual("0\n", self.ok("ocre wait a"))
+        self.assertEqual("ready\n1\n", self.ok("ocre logs a"))
+        self.ok(f"{led} 0")
         # An output cannot be an input, the console is not a pin, and there are no ports
         for options in ("name=led0", "name=led0,edge=both", "name=console", "name=", "name=../dev/led0",
                         "port=gpio0,pin=0"):

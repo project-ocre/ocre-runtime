@@ -74,7 +74,9 @@ On Zephyr, to find the labels of the ports for the option `port`, look for `gpio
 
 The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
 
-Two containers can wait for the changes of the same pin. When one of them is removed, the other one still gets the changes. If they have different edges, the one that was created last decides for both on Zephyr. On NuttX, use the same edge for both: with different ones, the driver of NuttX disables the interrupt, and neither gets a change until both containers are removed.
+Two containers can wait for the changes of the same pin, with the same `edge`. When one of them is removed, the other one still gets the changes.
+
+A pin only has one configuration. So while a container has a pin with `edge`, from when it is created until it is removed, another container is not created if it would change this pin: with another `edge`, with `out`, or with another `low` or `pull`. Otherwise, the first one would lose changes and not know it. The log then says that somebody waits for the changes in another way. An input without `edge` is still possible.
 
 ## Functions
 
@@ -99,7 +101,7 @@ With `edge`:
 - With `O_NONBLOCK`, a read fails with `EAGAIN` if there was no change.
 - Mechanical buttons bounce: one press gives several changes. The driver does not filter them. Wait some milliseconds after the first one.
 
-If an output is open more than once, all of them are the same pin, and `toggle` works as expected. If two containers have the same pin, each one only knows what it has written itself, and Ocre does not prevent this.
+If an output is open more than once, all of them are the same pin, and `toggle` works as expected. If two containers have the same output, each one only knows what it has written itself, and Ocre does not prevent this.
 
 ## Errors
 
