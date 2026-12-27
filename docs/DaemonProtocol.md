@@ -104,7 +104,7 @@ The `id` or the `name`, and the `url`, must be there, except where it says "only
 
 In a list, the first field of the answer in the table begins the next entry.
 
-`status` is `created`, `running`, `paused`, `stopped` or `error`. There can be more in the future.
+`status` is `created`, `running`, `paused`, `exited`, `stopped` or `error`. A container that ended by itself is `exited`, and one that ended after `stop` or `kill` is `stopped`. There can be more in the future.
 
 A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
 

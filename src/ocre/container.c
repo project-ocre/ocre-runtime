@@ -94,9 +94,10 @@ struct ocre_container {
 	int64_t start_time;	     /* In milliseconds */
 	int64_t restart_time;	     /* If it is restarting */
 	bool starting;		     /* Nobody has waited yet until the runtime engine is ready */
-	bool restarting;	     /* It is stopped, but its thread waits to run it again */
+	bool restarting;	     /* It has ended, but its thread waits to run it again */
 	bool stopped;		     /* The user does not want it to run anymore */
 	bool removing;		     /* It has ended, and is about to remove itself */
+	bool thread_ended;	     /* It has ended, but nobody has joined its thread yet */
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
 	int foreground[2]; /* Where the output also goes to if it is not detached */
@@ -523,7 +524,7 @@ static void container_exited(struct ocre_container *container, int result)
 	} else if (!container->stopped && ocre_restart_next(&container->restart, result, now - container->start_time)) {
 		LOG_INF("Container '%s' starts again in %d ms", container->id, container->restart.delay_ms);
 
-		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+		container->status = OCRE_CONTAINER_STATUS_EXITED;
 		container->restarting = true;
 		container->restart_time = now + container->restart.delay_ms;
 		notify_waiting_locked(container);
@@ -579,11 +580,10 @@ static void *container_thread(void *arg)
 	}
 
 	if (container->status != OCRE_CONTAINER_STATUS_UNKNOWN) {
-		/* Here is the **only** place where we should set the status to EXITED. After this, somebody can wait
-		 * for this thread with the mutex locked, so do not lock it again.
-		 */
+		/* After this, somebody can wait for this thread with the mutex locked, so do not lock it again */
 
-		container->status = OCRE_CONTAINER_STATUS_EXITED;
+		container->status = container->stopped ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_EXITED;
+		container->thread_ended = true;
 	}
 
 	/* If it was removed, its ID can already be used again */
@@ -597,8 +597,8 @@ static void *container_thread(void *arg)
 
 static ocre_container_status_t ocre_container_status_locked(struct ocre_container *container)
 {
-	if (container->status == OCRE_CONTAINER_STATUS_EXITED) {
-		/* Need to join the thread to clean up resources and get exit status.
+	if (container->thread_ended) {
+		/* Need to join the thread to clean up resources.
 		 * pthread_join should not block here because the thread already exited.
 		 * Here is the only place where we should call pthread_join. The context does it for a container that
 		 * has removed itself.
@@ -612,9 +612,7 @@ static ocre_container_status_t ocre_container_status_locked(struct ocre_containe
 			return OCRE_CONTAINER_STATUS_UNKNOWN;
 		}
 
-		/* Now the container is really stopped */
-
-		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+		container->thread_ended = false;
 	}
 
 	return container->status;
@@ -1210,8 +1208,8 @@ int ocre_container_destroy(struct ocre_container *container)
 	cancel_restart_locked(container);
 
 	ocre_container_status_t status = ocre_container_status_locked(container);
-	if (status != OCRE_CONTAINER_STATUS_STOPPED && status != OCRE_CONTAINER_STATUS_CREATED &&
-	    status != OCRE_CONTAINER_STATUS_ERROR &&
+	if (status != OCRE_CONTAINER_STATUS_EXITED && status != OCRE_CONTAINER_STATUS_STOPPED &&
+	    status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_ERROR &&
 	    !(container->removing && pthread_equal(container->thread, pthread_self()))) {
 		LOG_ERR("Cannot remove container '%s' because it is in use", container->id);
 		unlock(container);
@@ -1325,15 +1323,11 @@ static int wait_locked(struct ocre_container *container, int *status)
 		}
 	}
 
-	if (container->status == OCRE_CONTAINER_STATUS_EXITED) {
-		LOG_INF("Container '%s' was exited", container->id);
-		if (ocre_container_status_locked(container) != OCRE_CONTAINER_STATUS_STOPPED) {
-			LOG_ERR("Container '%s' status did not go from exited to stopped", container->id);
-			return -1;
-		}
+	if (container->thread_ended && ocre_container_status_locked(container) == OCRE_CONTAINER_STATUS_UNKNOWN) {
+		return -1;
 	}
 
-	LOG_INF("Container '%s' was stopped", container->id);
+	LOG_INF("Container '%s' has ended", container->id);
 	if (status) {
 		*status = waiter.exit_code;
 	}
@@ -1351,7 +1345,8 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	cancel_restart_locked(container);
 
 	ocre_container_status_t status = ocre_container_status_locked(container);
-	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_STOPPED) {
+	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_EXITED &&
+	    status != OCRE_CONTAINER_STATUS_STOPPED) {
 		LOG_ERR("Container '%s' is not ready to run", container->id);
 		goto finish;
 	}
@@ -1521,9 +1516,14 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 {
 	wait_until_ready_locked(container);
 
-	container->stopped = true;
-
 	int rc = end(container->runtime_context);
+
+	/* If this fails, it has just ended by itself. Then this is only for one that would start again. */
+
+	if (!rc || container->restart.policy != RESTART_NO) {
+		container->stopped = true;
+	}
+
 	if (!rc) {
 		return continue_locked(container);
 	}

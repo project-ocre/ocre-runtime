@@ -435,7 +435,7 @@ static void test_exit_status(void)
 		TEST_ASSERT_EQUAL_INT(0, run("run -d image"));
 
 		fake_ocre_reset();
-		add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+		add_container("c", OCRE_CONTAINER_STATUS_EXITED);
 		fake.containers[0].exit_code = cases[i].exit_status;
 		TEST_ASSERT_EQUAL_INT(cases[i].expected, run("start c"));
 		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
@@ -460,7 +460,7 @@ static void test_exit_status_of_failures(void)
 					     "container", "wait missing", "pause c", "rm missing", "ps missing",
 					     "image",	  "volume rm"};
 
-	add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+	add_container("c", OCRE_CONTAINER_STATUS_EXITED);
 
 	for (size_t i = 0; i < sizeof(not_started) / sizeof(not_started[0]); i++) {
 		TEST_ASSERT_EQUAL_INT_MESSAGE(125, run(not_started[i]), not_started[i]);
@@ -526,10 +526,10 @@ static const struct {
 	bool allowed[7]; /**< For each status */
 } container_commands[] = {
 	/*                       UNKNOWN CREATED RUNNING PAUSED EXITED STOPPED ERROR */
-	{"start", "start(c) ", {false, true, false, false, false, true, false}},
-	{"kill", "kill(c) ", {false, false, true, true, false, true, false}},
-	{"rm", "remove(c) ", {false, true, false, false, false, true, true}},
-	{"stop", "stop(c) ", {false, false, true, true, false, true, false}},
+	{"start", "start(c) ", {false, true, false, false, true, true, false}},
+	{"kill", "kill(c) ", {false, false, true, true, true, true, false}},
+	{"rm", "remove(c) ", {false, true, false, false, true, true, true}},
+	{"stop", "stop(c) ", {false, false, true, true, true, true, false}},
 	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},
 	{"unpause", "unpause(c) ", {false, false, false, true, false, false, false}},
 };
@@ -677,7 +677,7 @@ static void test_container_commands_wrong_arguments(void)
 
 	/* This status is not enough for all of them, but they have to fail before */
 
-	add_container("c", OCRE_CONTAINER_STATUS_STOPPED);
+	add_container("c", OCRE_CONTAINER_STATUS_EXITED);
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		char command[64];
@@ -748,13 +748,13 @@ static void test_shortcuts(void)
 		{"create -n x image", "container create -n x image", OCRE_CONTAINER_STATUS_RUNNING},
 		{"run -d -n x image", "container run -d -n x image", OCRE_CONTAINER_STATUS_RUNNING},
 		{"start c", "container start c", OCRE_CONTAINER_STATUS_CREATED},
-		{"wait c", "container wait c", OCRE_CONTAINER_STATUS_STOPPED},
+		{"wait c", "container wait c", OCRE_CONTAINER_STATUS_EXITED},
 		{"kill c", "container kill c", OCRE_CONTAINER_STATUS_RUNNING},
 		{"stop c", "container stop c", OCRE_CONTAINER_STATUS_RUNNING},
 		{"pause c", "container pause c", OCRE_CONTAINER_STATUS_RUNNING},
 		{"unpause c", "container unpause c", OCRE_CONTAINER_STATUS_PAUSED},
-		{"rm c", "container rm c", OCRE_CONTAINER_STATUS_STOPPED},
-		{"images", "image ls", OCRE_CONTAINER_STATUS_STOPPED},
+		{"rm c", "container rm c", OCRE_CONTAINER_STATUS_EXITED},
+		{"images", "image ls", OCRE_CONTAINER_STATUS_EXITED},
 	};
 
 	for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++) {
@@ -837,10 +837,10 @@ static void test_ps_while_removed(void)
 {
 	add_container("first", OCRE_CONTAINER_STATUS_RUNNING);
 	add_container("gone", OCRE_CONTAINER_STATUS_RUNNING);
-	add_container("last", OCRE_CONTAINER_STATUS_STOPPED);
+	add_container("last", OCRE_CONTAINER_STATUS_EXITED);
 	fake.containers[1].removed = true;
 	ASSERT_ACCEPTED("ps", "");
-	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nfirst\tRUNNING\timage.wasm\nlast\tSTOPPED\timage.wasm\n",
+	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\nfirst\tRUNNING\timage.wasm\nlast\tEXITED\timage.wasm\n",
 				 captured_stdout);
 	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
 	ASSERT_REFUSED("ps gone");
@@ -1144,7 +1144,7 @@ static void test_porcelain(void)
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 
 	add_container("a", OCRE_CONTAINER_STATUS_RUNNING);
-	add_container("b", OCRE_CONTAINER_STATUS_STOPPED);
+	add_container("b", OCRE_CONTAINER_STATUS_EXITED);
 	fake.containers[0].detached = true;
 	fake.images[0] = (struct ocre_image){.name = "abc.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
 	fake.images[1] = (struct ocre_image){.name = "empty", .size = 0, .sha256 = ""};
@@ -1152,9 +1152,9 @@ static void test_porcelain(void)
 	fake.volumes[1] = "other";
 
 	ASSERT_ACCEPTED("ps --porcelain", "");
-	TEST_ASSERT_EQUAL_STRING("a\tRUNNING\timage.wasm\t1\nb\tSTOPPED\timage.wasm\t0\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("a\tRUNNING\timage.wasm\t1\nb\tEXITED\timage.wasm\t0\n", captured_stdout);
 	ASSERT_ACCEPTED("container ps --porcelain b", "");
-	TEST_ASSERT_EQUAL_STRING("b\tSTOPPED\timage.wasm\t0\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("b\tEXITED\timage.wasm\t0\n", captured_stdout);
 
 	ASSERT_ACCEPTED("images --porcelain", "");
 	TEST_ASSERT_EQUAL_STRING("abc.wasm\t3\t" SHA256_OF_ABC "\nempty\t0\t\n", captured_stdout);

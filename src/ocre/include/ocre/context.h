@@ -161,7 +161,7 @@ struct ocre_container_args {
 	 * "unless-stopped". They need a detached container, and cannot be used together with auto_remove. Otherwise,
 	 * or if the policy is not valid, the container is not created.
 	 *
-	 * Between two runs, the container is STOPPED. It does not start again after ocre_container_stop() or
+	 * Between two runs, the container is EXITED. It does not start again after ocre_container_stop() or
 	 * ocre_container_kill(), which can also be used then, until ocre_container_start().
 	 *
 	 * After a restart of the system, "always" and "unless-stopped" are different. Check

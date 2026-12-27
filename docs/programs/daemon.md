@@ -71,11 +71,11 @@ So if the process of a container crashes, or if the daemon itself does, the othe
 
 | What happens | Containers that are running |
 | ------------ | --------------------------- |
-| The process of a container crashes | Only this one ends. `ocre ps` shows it as stopped. |
+| The process of a container crashes | Only this one ends. `ocre ps` shows it as `EXITED`. |
 | The daemon crashes | They keep running. The next daemon controls them. |
 | The daemon is stopped with `SIGTERM` or Ctrl-C | They are stopped, and killed after 10 seconds. The next daemon starts the ones with the policies `always` and `unless-stopped` |
 | The system shuts down | The same |
-| The system loses its power | They end immediately. The next daemon starts the same ones, and the others are shown as stopped |
+| The system loses its power | They end immediately. The next daemon starts the same ones, and the others are shown as `EXITED` |
 
 A container with a [restart policy](daemonless.md#restart-policy) also starts again if the daemon has crashed, because its supervisor does this.
 

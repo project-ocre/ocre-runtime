@@ -324,11 +324,11 @@ static int connect_supervisor(const struct store_entry *entry)
  */
 static bool remove_abandoned(const struct local *local, const char *id, const struct store_entry *entry)
 {
-	int exit_status;
 	bool removed = false;
+	struct store_status status;
 	struct ocre_container_config config;
 
-	if (ocre_store_read_status(entry, &exit_status) || exit_status != STORE_STATUS_UNKNOWN) {
+	if (ocre_store_read_status(entry, &status) || status.exit_status != STORE_STATUS_UNKNOWN) {
 		return false;
 	}
 
@@ -645,11 +645,11 @@ static int start_supervisor(const struct local *local, const char *id, struct st
 
 static bool should_boot(const struct store_entry *entry)
 {
-	int exit_status;
 	struct restart restart;
+	struct store_status status;
 	struct ocre_container_config config;
 
-	const bool started = !ocre_store_read_status(entry, &exit_status);
+	const bool started = !ocre_store_read_status(entry, &status);
 
 	bool ret = !ocre_store_read_config(entry, &config) && !ocre_restart_parse(config.restart, &restart) &&
 		   ocre_restart_at_boot(&restart, started, !ocre_store_get_restart(entry));
@@ -703,16 +703,15 @@ int ocre_local_boot(struct local *local)
 static enum ocre_ipc_error serve(const struct local *local, const struct store_entry *entry,
 				 enum ocre_ipc_request request, const char *id, struct ocre_ipc_message *answer)
 {
-	int exit_status = 0;
+	struct store_status status = {0};
 	struct ocre_container_config config;
-	const bool started = !ocre_store_read_status(entry, &exit_status);
+	const bool started = !ocre_store_read_status(entry, &status);
 
 	switch (request) {
 		case OCRE_IPC_CONTAINERS:
 			if (!ocre_store_read_config(entry, &config)) {
 				ocre_answer_add_container(answer, id, config.image,
-							  started ? OCRE_CONTAINER_STATUS_STOPPED
-								  : OCRE_CONTAINER_STATUS_CREATED,
+							  ocre_answer_get_status(started, status.stopped),
 							  config.detached);
 			}
 
@@ -728,9 +727,9 @@ static enum ocre_ipc_error serve(const struct local *local, const struct store_e
 
 			/* Without a status, it did not end by itself */
 
-			ocre_answer_add_exit_status(answer, exit_status == STORE_STATUS_UNKNOWN
+			ocre_answer_add_exit_status(answer, status.exit_status == STORE_STATUS_UNKNOWN
 								    ? OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)
-								    : exit_status);
+								    : status.exit_status);
 
 			return OCRE_IPC_OK;
 		default:

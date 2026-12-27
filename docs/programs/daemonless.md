@@ -79,7 +79,7 @@ Use the commands of `ocre` to control a container. But other programs can also s
 | Process | Signal | What happens |
 | ------- | ------ | ------------ |
 | Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../cli/commands.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
-| Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as stopped, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
+| Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as `EXITED`, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
 | Container | `SIGTERM` | The container gets the emulated `SIGTERM`, but there is no time limit, and its restart policy can start it again. |
 | Container | `SIGKILL` | The container ends immediately. Its supervisor saves this, and its restart policy can start it again. |
 

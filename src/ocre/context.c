@@ -780,11 +780,11 @@ static int end_containers(struct ocre_context *context, enum action action)
 	{
 		ocre_container_status_t status = ocre_container_get_status(node->container);
 
-		/* One that is stopped can be about to start again, if it has a restart policy. Otherwise this fails,
-		 * which is fine.
+		/* One that has ended by itself can be about to start again, if it has a restart policy. Otherwise this
+		 * fails, which is fine.
 		 */
 
-		if (action != CHECK && (is_active(status) || status == OCRE_CONTAINER_STATUS_STOPPED)) {
+		if (action != CHECK && (is_active(status) || status == OCRE_CONTAINER_STATUS_EXITED)) {
 			const int rc = ocre_container_end(node->container, action == KILL, false);
 
 			/* It can have started again just before this */

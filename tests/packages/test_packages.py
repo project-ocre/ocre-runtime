@@ -272,9 +272,9 @@ class PackageTest:
             self.as_alice(
                 f"ocre kill killed-{policy}; ocre wait killed-{policy}")
 
-    def assertStarted(self):
+    def assertStarted(self, no="STOPPED"):
         self.assertEqual({
-            "no": "STOPPED", "killed-no": "STOPPED",
+            "no": no, "killed-no": "STOPPED",
             "on-failure": "STOPPED", "killed-on-failure": "STOPPED",
             "always": "RUNNING", "killed-always": "RUNNING",
             "unless-stopped": "RUNNING", "killed-unless-stopped": "STOPPED",
@@ -302,7 +302,7 @@ class PackageTest:
         self.shut_down()
         self.assertStarted()
         # They were told to end, so this is known
-        self.check_status(15)
+        self.check_status("15 stopped")
         self.wait_for(lambda: self.count_runs("always") ==
                       2, "It did not start again")
 
@@ -310,7 +310,8 @@ class PackageTest:
         self.as_alice("ocre start no")
         self.kill_containers()
         self.lose_power()
-        self.assertStarted()
+        # Nobody has stopped it
+        self.assertStarted(no="EXITED")
         self.check_status(-1)
 
         self.check_failures()
@@ -508,7 +509,7 @@ class Daemon(PackageTest, unittest.TestCase):
         self.run_command(f"kill -KILL {pid}")
         self.wait_for(lambda: self.property("MainPID") not in (
             "0", pid) and self.property("ActiveState") == "active", "The daemon does not start again")
-        self.assertStarted()
+        self.assertStarted(no="EXITED")
         after = self.run_command("pgrep -x ocred").split()
         self.assertEqual(set(before) - {pid},
                          set(after) - {self.property("MainPID")})
@@ -584,7 +585,7 @@ class Daemonless(PackageTest, unittest.TestCase):
             f"journalctl --no-pager -o cat -u {self.service}"))
         self.assertEqual("STOPPED", self.statuses()["broken"])
         self.as_alice("ocre rm broken")
-        self.assertStarted()
+        self.assertStarted(no="EXITED")
 
     def check_removal(self):
         # Without the service, the containers belong only to the user

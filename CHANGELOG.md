@@ -48,6 +48,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 ### Changed
 
 - **The exit status of `ocre_container_wait()`** has the same format as in `waitpid()`. Read it with `OCRE_WIFEXITED()` and the other macros in `ocre/container.h`.
+- **`OCRE_CONTAINER_STATUS_EXITED`** means that the container ended by itself, and `OCRE_CONTAINER_STATUS_STOPPED` that it was stopped or killed. Both stay until the next start. Before, a container that had ended was `EXITED` only until somebody read its status.
 - **`ocre_context_create_container()`** has only five parameters: the context, the image, the ID, if it is detached, and `struct ocre_container_args` with everything else. The runtime engine and the file descriptors of the standard streams are there now, and so is the new `auto_remove`. Initialize the structure with zeros or with the names of the members. Zero always means the default.
 - **A pointer to a container** is valid until the container is removed. If this can happen at any time, use the new functions `ocre_context_hold_container()` and `ocre_container_release()`.
 - **`ocre_context_get_containers()`** calls a function for each container, with its image, its status and if it is detached. It can also give a single one.

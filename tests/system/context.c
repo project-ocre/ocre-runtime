@@ -401,7 +401,7 @@ void test_ocre_context_kill_stopped(void)
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
-	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));

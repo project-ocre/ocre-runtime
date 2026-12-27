@@ -173,7 +173,7 @@ static void test_always(void)
 
 		for (int run = 1; run < 12; run++) {
 			TEST_ASSERT_EQUAL_INT(delay, exit_and_get_delay(f, run % 2));
-			ASSERT_STATUS(STOPPED, container);
+			ASSERT_STATUS(EXITED, container);
 			ASSERT_EXIT_CODE(run % 2, container);
 
 			advance(delay - 1);
@@ -237,6 +237,7 @@ static void test_on_failure(void)
 	fake_exit(f, 0);
 	ASSERT_EXIT_CODE(0, container);
 	assert_does_not_start(f, 5);
+	ASSERT_STATUS(EXITED, container);
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
 }
 
@@ -282,6 +283,7 @@ static void test_kill_and_stop_while_waiting(void)
 
 	for (int i = 0; i < 2; i++) {
 		exit_and_get_delay(f, 4);
+		ASSERT_STATUS(EXITED, container);
 		TEST_ASSERT_EQUAL_INT(0, functions[i](container));
 		ASSERT_STATUS(STOPPED, container);
 		ASSERT_EXIT_CODE(4, container);

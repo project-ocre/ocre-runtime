@@ -121,7 +121,7 @@ With `--restart`, the container starts again by itself after it exits. It needs 
 
 The first time, it starts again after 100 ms. Each time, this is twice as long, up to 1 minute. If the container was running for 10 seconds or more, it is 100 ms again.
 
-A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `STOPPED`, and all the commands can be used.
+A container does not start again after `ocre container stop` or `ocre container kill`, until you start it. While it waits to start again, it is shown as `EXITED`, and all the commands can be used.
 
 #### Start at boot
 
@@ -141,7 +141,7 @@ What is left of the last time depends on the program:
 
 | Program | A container that does not start | Logs |
 |---------|---------------------------------|------|
-| Linux | `STOPPED`, with its last exit code. It is 137 if it was running | They stay, and the new output is added |
+| Linux | `EXITED` or `STOPPED`, with its last exit code. If it was running when the system lost its power, `EXITED` with 137 | They stay, and the new output is added |
 | Zephyr and NuttX | `CREATED`, as if it had never been started | They are lost, because they are only in RAM |
 
 In the daemon, this is each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. In daemonless, a service of the system has to run [`ocre boot`](../programs/daemonless.md#start-at-boot).
@@ -162,7 +162,7 @@ Starts a container in the Ocre context.
 
 Usage: `ocre container start CONTAINER`
 
-The container must be in CREATED or STOPPED status to be started.
+The container must be in CREATED, EXITED or STOPPED status to be started.
 
 If the container was created with `-d`, this prints its ID, and succeeds as soon as the container is started. Otherwise it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
@@ -307,7 +307,7 @@ Removes a non-running, non-paused container from the Ocre context.
 
 Usage: `ocre container rm CONTAINER`
 
-The container must be in STOPPED, CREATED, or ERROR status to be removed.
+The container must be in EXITED, STOPPED, CREATED, or ERROR status to be removed.
 
 ## Image Management
 
@@ -400,7 +400,7 @@ There is one line for each entry, and no header. Without any entry, there is no 
 | `ocre image ls --porcelain [IMAGE]` | Name, size in bytes, SHA-256. The last one is empty if the image is empty |
 | `ocre volume ls --porcelain` | Name |
 
-The status is `CREATED`, `RUNNING`, `PAUSED`, `STOPPED` or `ERROR`.
+The status is `CREATED`, `RUNNING`, `PAUSED`, `EXITED`, `STOPPED` or `ERROR`. It is `EXITED` if the container ended by itself, and `STOPPED` after `ocre stop` or `ocre kill`.
 
 A new version can add fields at the end of a line, and other words for the status. So ignore the fields that you do not know. The order of the lines has no meaning. If the command fails, its [exit status](#exit-status) is not 0, and the message is in the standard error.
 

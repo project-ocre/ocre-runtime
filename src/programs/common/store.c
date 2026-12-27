@@ -26,6 +26,9 @@
 #define STATUS_FILE  "status"
 #define RESTART_FILE "restart"
 
+/* After the exit status */
+#define STOPPED	     " stopped"
+
 char *ocre_store_path(const char *dir, const char *name)
 {
 	char *path;
@@ -134,16 +137,18 @@ int ocre_store_read_config(const struct store_entry *entry, struct ocre_containe
 	return ret;
 }
 
-int ocre_store_write_status(const struct store_entry *entry, int exit_status)
+int ocre_store_write_status(const struct store_entry *entry, const struct store_status *status)
 {
-	char buffer[16];
+	char buffer[32];
 
-	return replace_file(entry->dir, STATUS_FILE, buffer, snprintf(buffer, sizeof(buffer), "%d\n", exit_status));
+	const int len = snprintf(buffer, sizeof(buffer), "%d%s\n", status->exit_status, status->stopped ? STOPPED : "");
+
+	return replace_file(entry->dir, STATUS_FILE, buffer, len);
 }
 
-int ocre_store_read_status(const struct store_entry *entry, int *exit_status)
+int ocre_store_read_status(const struct store_entry *entry, struct store_status *status)
 {
-	char buffer[16] = {0};
+	char buffer[32] = {0};
 
 	int fd = openat(entry->dir, STATUS_FILE, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
@@ -154,7 +159,9 @@ int ocre_store_read_status(const struct store_entry *entry, int *exit_status)
 
 	close(fd);
 
-	return len > 0 && sscanf(buffer, "%d", exit_status) == 1 ? 0 : -1;
+	status->stopped = strstr(buffer, STOPPED);
+
+	return len > 0 && sscanf(buffer, "%d", &status->exit_status) == 1 ? 0 : -1;
 }
 
 void ocre_store_clear_status(const struct store_entry *entry)

@@ -130,13 +130,13 @@ static int wait_until_killed(const struct ocre_shell_session *session, struct oc
 	return 0;
 }
 
-/* A stopped container can be about to start again, if it has a restart policy */
+/* A container that has ended can be about to start again, if it has a restart policy */
 static bool can_end(struct ocre_container *container)
 {
 	ocre_container_status_t status = ocre_container_get_status(container);
 
 	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED ||
-	       status == OCRE_CONTAINER_STATUS_STOPPED;
+	       status == OCRE_CONTAINER_STATUS_EXITED || status == OCRE_CONTAINER_STATUS_STOPPED;
 }
 
 int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv)

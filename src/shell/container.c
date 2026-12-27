@@ -39,7 +39,8 @@ static int cmd_start(const struct ocre_shell_session *session, int argc, char **
 	}
 
 	ocre_container_status_t status = ocre_container_get_status(container);
-	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_STOPPED) {
+	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_EXITED &&
+	    status != OCRE_CONTAINER_STATUS_STOPPED) {
 		ocre_shell_message(session, "Container '%s' is not ready to run\n", argv[1]);
 		return OCRE_SHELL_NOT_STARTED;
 	}
@@ -142,8 +143,8 @@ static int cmd_rm(const struct ocre_shell_session *session, int argc, char **arg
 	}
 
 	ocre_container_status_t status = ocre_container_get_status(container);
-	if (status != OCRE_CONTAINER_STATUS_STOPPED && status != OCRE_CONTAINER_STATUS_CREATED &&
-	    status != OCRE_CONTAINER_STATUS_ERROR) {
+	if (status != OCRE_CONTAINER_STATUS_EXITED && status != OCRE_CONTAINER_STATUS_STOPPED &&
+	    status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_ERROR) {
 		ocre_shell_message(session, "Container '%s' is in use\n", argv[1]);
 		return -1;
 	}

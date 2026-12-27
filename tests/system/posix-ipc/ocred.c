@@ -719,7 +719,7 @@ void test_start_not_executed(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 		TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
-		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	}
 }
@@ -1921,7 +1921,7 @@ void test_daemon_restart_after_crash(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n"
 				 "running\tRUNNING\t" SLEEP_IMAGE "\n"
-				 "stopped\tSTOPPED\treturn1.wasm\n"
+				 "stopped\tEXITED\treturn1.wasm\n"
 				 "created\tCREATED\treturn0.wasm\n",
 				 output);
 

@@ -58,7 +58,7 @@ static struct ocre_output *output;
 
 /* What was in the directory before we started the container */
 static bool started_before;
-static int previous_status;
+static struct store_status previous;
 
 static volatile sig_atomic_t terminated;
 
@@ -108,7 +108,7 @@ static void setup_signals(sigset_t *wait_mask)
 static void restore_status(void)
 {
 	if (started_before) {
-		ocre_store_write_status(&entry, previous_status);
+		ocre_store_write_status(&entry, &previous);
 	} else {
 		ocre_store_clear_status(&entry);
 	}
@@ -173,7 +173,9 @@ static int start_process(const int *fds, const bool *direct)
 
 	/* This is the result if we crash, or if the system restarts */
 
-	if (ocre_store_write_status(&entry, STORE_STATUS_UNKNOWN)) {
+	const struct store_status unknown = {.exit_status = STORE_STATUS_UNKNOWN};
+
+	if (ocre_store_write_status(&entry, &unknown)) {
 		goto finish;
 	}
 
@@ -219,6 +221,13 @@ finish:
 /* From now on, the container does not start again until the user starts it */
 static void stop(void)
 {
+	if (restart_time != NEVER) {
+		/* It has ended by itself, but only now it does not start again */
+
+		previous.stopped = true;
+		ocre_store_write_status(&entry, &previous);
+	}
+
 	stopped = true;
 	restart_time = NEVER;
 	ocre_store_set_restart(&entry, false);
@@ -304,9 +313,9 @@ static void save_status(void)
 	}
 
 	if (started) {
-		ocre_store_write_status(&entry, exit_status);
 		started_before = true;
-		previous_status = exit_status;
+		previous = (struct store_status){.exit_status = exit_status, .stopped = stopped || ending};
+		ocre_store_write_status(&entry, &previous);
 	} else {
 		restore_status();
 	}
@@ -420,7 +429,7 @@ static enum ocre_ipc_error handle_wait(struct client *client, struct ocre_ipc_me
 	} else if (!started_before) {
 		return OCRE_IPC_ERROR_NOT_RUNNING;
 	} else {
-		ocre_answer_add_exit_status(answer, previous_status);
+		ocre_answer_add_exit_status(answer, previous.exit_status);
 	}
 
 	return OCRE_IPC_OK;
@@ -530,7 +539,7 @@ static ocre_container_status_t get_status(void)
 		return paused ? OCRE_CONTAINER_STATUS_PAUSED : OCRE_CONTAINER_STATUS_RUNNING;
 	}
 
-	return started_before ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_CREATED;
+	return ocre_answer_get_status(started_before, previous.stopped);
 }
 
 static void handle_request(struct client *client, const struct ocre_ipc_message *request)
@@ -709,7 +718,7 @@ static int run(int client, bool boot)
 		return 1;
 	}
 
-	started_before = !ocre_store_read_status(&entry, &previous_status);
+	started_before = !ocre_store_read_status(&entry, &previous);
 
 	if (ocre_store_read_config(&entry, &config) || ocred_server_listen(&server, control, (gid_t)-1) ||
 	    ocred_server_add_client(&server, client) || (boot && start_at_boot())) {

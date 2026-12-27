@@ -229,7 +229,7 @@ static ocre_container_status_t parse_status(const char *name)
 {
 	int status = OCRE_CONTAINER_STATUS_ERROR;
 
-	/* From the last one, because "stopped" is also the name of another one before it */
+	/* From the last one, because "error" is also the name of another one before it */
 
 	while (status > OCRE_CONTAINER_STATUS_UNKNOWN && (!name || strcmp(name, ocre_answer_status_name(status)))) {
 		status--;
