@@ -107,7 +107,8 @@ CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages.c
 CSRCS-$(CONFIG_OCRE_VFS_MESSAGES) += $(SRC)/vfs/drivers/messages_memory.c
 # All three drivers are in this file
 ifneq ($(CONFIG_OCRE_VFS_TCP_CLIENT)$(CONFIG_OCRE_VFS_TCP_SERVER)$(CONFIG_OCRE_VFS_NET),)
-CSRCS += $(SRC)/vfs/drivers/tcp.c $(SRC)/platform/nuttx/socket.c
+CSRCS += $(SRC)/vfs/drivers/tcp.c $(SRC)/platform/nuttx/keep_alive.c
+CSRCS += $(SRC)/platform/posix/bind_to_interface.c
 endif
 # Both drivers are in these files
 ifneq ($(CONFIG_OCRE_VFS_STREAM)$(CONFIG_OCRE_VFS_PIPE),)
