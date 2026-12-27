@@ -28,7 +28,8 @@ void worker_start(struct worker *worker, int (*func)(void *arg), void *arg);
 /**
  * @brief Wait until the function is blocked, or until it returns
  *
- * This looks at the state of the thread in the kernel, so the tests do not have to guess how long that takes.
+ * This looks at the state of the threads in the kernel, so the tests do not have to guess how long that takes. It also
+ * waits until all the other threads sleep, because the function could only wait for a lock that one of them has.
  *
  * @return true if it is blocked, false if it returned
  */
