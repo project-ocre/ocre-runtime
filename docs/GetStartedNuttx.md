@@ -78,6 +78,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `nuttx-esp-rmt-errors.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
 | `nuttx-esp-ws2812-open.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
 | `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
+| `nuttx-tcp-bindtodevice.patch` ([24241](https://github.com/apache/nuttx/pull/24241)) | A container can use the [other network interfaces](vfs/drivers/tcp_server.md#one-network-interface) too, although the option `interface` names one |
 | `nuttx-tcp-pollout.patch` | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
@@ -147,7 +148,7 @@ And these ones for the `ocre` command:
 
 The options for the [SSH server](programs/nuttx.md#ssh) are in `src/samples/firmware/nuttx/ssh.conf`.
 
-For the [network of the containers](WritingContainers.md#capabilities), `CONFIG_OCRE_NETWORKING` enables what they need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. NuttX has a limit for the connections of all the programs together: `CONFIG_NET_TCP_PREALLOC_CONNS`, which is 8 by default. The virtual files for the network use `CONFIG_NET_TCPBACKLOG` and `CONFIG_NET_TCP_KEEPALIVE`, which they enable. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
+For the [network of the containers](WritingContainers.md#capabilities), `CONFIG_OCRE_NETWORKING` enables what they need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. NuttX has a limit for the connections of all the programs together: `CONFIG_NET_TCP_PREALLOC_CONNS`, which is 8 by default. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
 
 `src/samples/firmware/nuttx` has complete configurations: `prj.conf` is for all the boards, and the directory `boards` has a file for each one.
 

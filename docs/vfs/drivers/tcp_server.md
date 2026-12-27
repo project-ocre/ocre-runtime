@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that accepts connections from the network. The container is a server on the port that you choose, and can do nothing else with the network. It does not need the capability `networking`, or the library for sockets. It can serve several clients at the same time.
 
-**The server listens on all the addresses of the device,** as most servers do. So everybody who can reach the device can connect, unless a firewall prevents it. On Linux and Zephyr, use the option [`interface`](#one-network-interface) to only accept connections from one network. With `interface=lo` on Linux, only programs of the same computer can connect.
+**The server listens on all the addresses of the device,** as most servers do. So everybody who can reach the device can connect, unless a firewall prevents it. Use the option [`interface`](#one-network-interface) to only accept connections from one network. With `interface=lo` on Linux and NuttX, only programs of the same device can connect.
 
 It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) and [NuttX](#nuttx). On the last two, it needs `CONFIG_OCRE_VFS_TCP_SERVER`, which is enabled by default if there are virtual files and TCP.
 
@@ -36,7 +36,7 @@ With `interface=eth0`, the server only gets the connections that arrive at the i
 |--------|---------------|
 | Linux  | Nothing since Linux 5.7. With an older kernel, Ocre needs the capability `CAP_NET_RAW`, for example as `root`. `ip link` shows the names |
 | Zephyr | `CONFIG_NET_INTERFACE_NAME`, which is enabled by default. `net iface` shows the names, such as `eth0` or `wlan0`. It does not work in the simulator with `CONFIG_NET_NATIVE_OFFLOADED_SOCKETS` |
-| NuttX  | It is not possible, because the TCP servers of NuttX always listen on all the interfaces |
+| NuttX  | `CONFIG_NET_BINDTODEVICE`, which the driver enables. `ifconfig` shows the names, such as `eth0`, `wlan0` or `lo` |
 
 If the system cannot do it, the container is not created, and the message says why. If there is only no interface with this name, there is a warning, because it can appear later. Until then, `open()` fails with `ENODEV`.
 
@@ -177,7 +177,6 @@ A server with several connections at the same time needs `poll()` for all of the
 
 ## NuttX
 
-- The option `interface` does not work.
 - `CONFIG_NET_LOOPBACK` is needed for clients in the same device that use `127.0.0.1`, as in the example. Our firmware has it.
 - With `CONFIG_NET_IPv6`, NuttX can only accept IPv6 with the same socket. Then the server only uses IPv6. Without it, the server uses IPv4.
 - The server and its connections count for the [limit](../../GetStartedNuttx.md#options) of all the programs together. `CONFIG_NET_TCPBACKLOG_CONNS` is the limit for all the clients that wait.
