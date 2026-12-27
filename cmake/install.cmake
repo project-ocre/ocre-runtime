@@ -22,6 +22,7 @@ install(
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/context.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/container.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/common.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/error.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/vfs/include/ocre/vfs.h
     DESTINATION include/ocre
 )

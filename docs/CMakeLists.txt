@@ -29,8 +29,14 @@ set(DOXYGEN_WARN_AS_ERROR FAIL_ON_WARNINGS)
 # The license at the top of a header is not the documentation of the first thing in it, and Breathe has no classes in C
 set(DOXYGEN_INPUT_FILTER "sed -e '1s,/[*][*],/*,' -e 's/@class/@struct/'")
 
+# Sphinx does not know the attributes of the compiler
+set(DOXYGEN_MACRO_EXPANSION YES)
+set(DOXYGEN_EXPAND_ONLY_PREDEF YES)
+set(DOXYGEN_PREDEFINED "__attribute__(x)=")
+
 doxygen_add_docs(doxygen
     ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/common.h
+    ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/error.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/ocre.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/library.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/context.h

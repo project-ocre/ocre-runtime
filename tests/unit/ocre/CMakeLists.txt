@@ -53,6 +53,11 @@ ocre_add_unit_test(container
     WRAP pthread_create pthread_join pthread_cond_wait pthread_mutex_unlock
 )
 
+ocre_add_unit_test(error
+    SOURCES error.c
+    LIBRARIES OcreCommon
+)
+
 # This one controls the time
 ocre_add_unit_test(container_restart
     SOURCES container_restart.c
