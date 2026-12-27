@@ -36,13 +36,12 @@
 struct download {
 	char buffer[BUFFER_SIZE];
 	int fd;
-	int messages;
 	struct speed speed;
 	int redirections;
-	bool https;	 /* The current server */
+	char server[SERVER_SIZE]; /* The current one */
+	bool https;
 	bool has_length; /* Its answer tells it, so the web client finds out if something is missing */
 	bool lost;	 /* The connection ended, and it was maybe not the server */
-	bool explained;	 /* The user already knows what failed */
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	bool prepared;
 	mbedtls_entropy_context entropy;
@@ -52,14 +51,6 @@ struct download {
 #endif
 };
 
-static int refuse_slow(struct download *download)
-{
-	dprintf(download->messages, "The server is too slow\n");
-	download->explained = true;
-
-	return -ETIMEDOUT;
-}
-
 static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 {
 	struct download *download = arg;
@@ -67,7 +58,7 @@ static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 	(void)size;
 
 	if (too_slow(&download->speed, end - offset)) {
-		return refuse_slow(download);
+		return -ETIMEDOUT;
 	}
 
 	while (offset < end) {
@@ -76,7 +67,10 @@ static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 			continue;
 		}
 		if (written <= 0) {
-			return written ? -errno : -EIO;
+			const int error = written ? errno : EIO;
+
+			fail(ERROR_WRITE_FILE, strerror(error));
+			return -error;
 		}
 
 		offset += written;
@@ -98,7 +92,7 @@ static int check_header(const char *line, bool truncated, void *arg)
 	(void)truncated;
 
 	if (too_slow(&download->speed, strlen(line))) {
-		return refuse_slow(download);
+		return -ETIMEDOUT;
 	}
 
 	/* The web client compares them in the same way. It refuses all the encodings that have no length. */
@@ -112,19 +106,18 @@ static int check_header(const char *line, bool truncated, void *arg)
 	}
 
 	if (++download->redirections > OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
-		dprintf(download->messages, "Too many redirections. The maximum is %d\n",
-			OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
-		download->explained = true;
+		fail(ERROR_REDIRECTIONS, OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
 		return -ELOOP;
 	}
 
 	/* Without encryption, anybody in the network could change the image */
 
 	if (download->https && !strncasecmp(line + strlen(location), http, strlen(http))) {
-		dprintf(download->messages, "The server redirects from https to http, which is not allowed\n");
-		download->explained = true;
+		fail(ERROR_NOT_ENCRYPTED);
 		return -EPERM;
 	}
+
+	get_server(download->server, line + strlen(location));
 
 	return 0;
 }
@@ -155,26 +148,12 @@ static int to_errno(int error)
 	}
 }
 
-static void explain_tls_failure(struct download *download, const mbedtls_ssl_context *ssl, const char *hostname,
-				int error)
-{
-	const uint32_t problems = error == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ? mbedtls_ssl_get_verify_result(ssl) : 0;
-
-	if (!explain_certificate(problems, hostname, download->messages)) {
-		dprintf(download->messages, "The TLS handshake with '%.64s' failed: -0x%x\n", hostname,
-			(unsigned int)-error);
-	}
-
-	download->explained = true;
-}
-
 /* The certificate of the server and its name are always verified. There must be no option to disable this. */
 
 static int prepare_tls(struct download *download)
 {
 	if (sizeof(ca_certificates) == 1) {
-		dprintf(download->messages, "This firmware has no trusted certificates for https\n");
-		download->explained = true;
+		fail("This firmware has no trusted certificates for https");
 		return -1;
 	}
 
@@ -186,8 +165,7 @@ static int prepare_tls(struct download *download)
 		: mbedtls_ssl_config_defaults(&download->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
 					      MBEDTLS_SSL_PRESET_DEFAULT);
 	if (rc) {
-		dprintf(download->messages, "Failed to prepare https: %d\n", rc);
-		download->explained = true;
+		fail("Failed to prepare https: %d", rc);
 		return -1;
 	}
 
@@ -258,9 +236,20 @@ static int tls_connect(void *arg, const char *hostname, const char *port, unsign
 	}
 
 	if (rc) {
-		explain_tls_failure(download, &connection->ssl, hostname, rc);
+		const int error = to_errno(rc);
+
+		/* The caller has a text for the others */
+
+		if (error != -ETIMEDOUT && error != -ENOMEM &&
+		    !explain_certificate(rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED
+						 ? mbedtls_ssl_get_verify_result(&connection->ssl)
+						 : 0,
+					 hostname)) {
+			fail(ERROR_TLS " (-0x%x)", hostname, (unsigned int)-rc);
+		}
+
 		tls_close(NULL, connection);
-		return to_errno(rc);
+		return error;
 	}
 
 	download->https = true;
@@ -343,18 +332,64 @@ static void free_tls(struct download *download)
 }
 #endif
 
-static int download_to_fd(const char *url, int fd, int messages)
+/* The web client only returns an error of the system */
+static void explain_error(const struct download *download, int error, int status)
+{
+	switch (error) {
+		case ENOMEM:
+			fail(ERROR_NO_MEMORY);
+			break;
+		case EINVAL:
+			fail(ERROR_INVALID_URL);
+			break;
+		case ENOTSUP:
+			fail(ERROR_SCHEMA);
+			break;
+		case E2BIG:
+			fail("The URL, or a line of the answer, is too long");
+			break;
+		case EHOSTUNREACH:
+			fail(ERROR_ADDRESS, download->server);
+			break;
+		case ETIMEDOUT:
+		case EAGAIN:
+			fail(ERROR_TOO_SLOW);
+			break;
+		case ECONNREFUSED:
+		case ENETUNREACH:
+			fail(ERROR_CONNECT, download->server, strerror(error));
+			break;
+		case ECONNABORTED:
+		case ECONNRESET:
+			fail(ERROR_ANSWER);
+			break;
+		case EPROTO:
+			/* Also a redirection that does not say to where */
+
+			if (status / 100 == 3) {
+				fail(ERROR_STATUS, status);
+			} else {
+				fail(ERROR_ANSWER);
+			}
+			break;
+		default:
+			fail("%s", strerror(error));
+			break;
+	}
+}
+
+static int download_to_fd(const char *url, int fd)
 {
 	struct webclient_context context;
 
 	struct download *download = calloc(1, sizeof(*download));
 	if (!download) {
-		dprintf(messages, "Failed to allocate memory for the download\n");
+		fail(ERROR_NO_MEMORY);
 		return -1;
 	}
 
 	download->fd = fd;
-	download->messages = messages;
+	get_server(download->server, url);
 
 	webclient_set_defaults(&context);
 
@@ -383,50 +418,35 @@ static int download_to_fd(const char *url, int fd, int messages)
 	free_tls(download);
 #endif
 
-	const bool explained = download->explained;
-	const bool incomplete = download->lost && !download->has_length;
+	if (rc < 0) {
+		explain_error(download, -rc, context.http_status);
+	} else if (context.http_status != 200) {
+		fail(ERROR_STATUS, context.http_status);
+		rc = -1;
+	} else if (download->lost && !download->has_length) {
+		fail(ERROR_UNKNOWN_LENGTH);
+		rc = -1;
+	}
 
 	free(download);
 
-	if (rc < 0) {
-		if (rc == -E2BIG) {
-			dprintf(messages, "Failed to download '%.64s': the URL, or a line of the answer, is too long\n",
-				url);
-		} else if (!explained) {
-			dprintf(messages, "Failed to download '%s': %s\n", url, strerror(-rc));
-		}
-
-		return -1;
-	}
-
-	if (context.http_status != 200) {
-		dprintf(messages, "Failed to download '%s': the server answered with the status %u\n", url,
-			context.http_status);
-		return -1;
-	}
-
-	if (incomplete) {
-		dprintf(messages, "The server does not tell the length, so the file could be incomplete\n");
-		return -1;
-	}
-
-	return 0;
+	return rc < 0 ? -1 : 0;
 }
 
-static int download_file(const char *url, const char *path, int messages)
+static int download_file(const char *url, const char *path)
 {
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0) {
-		dprintf(messages, "Failed to create file '%s': %s\n", path, strerror(errno));
+		fail(ERROR_CREATE_FILE, path, strerror(errno));
 		return -1;
 	}
 
-	int rc = download_to_fd(url, fd, messages);
+	int rc = download_to_fd(url, fd);
 
 	/* This writes what is still in the buffers, so it can fail too */
 
 	if (close(fd) && !rc) {
-		dprintf(messages, "Failed to write file '%s': %s\n", path, strerror(errno));
+		fail(ERROR_WRITE_FILE, strerror(errno));
 		rc = -1;
 	}
 

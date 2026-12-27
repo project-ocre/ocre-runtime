@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -224,40 +225,85 @@ static void test_download_same_image_twice(void)
 
 static void test_download_errors(void)
 {
-	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local", "/redirect-nowhere"};
+	/* The same text on all the systems, and not the one of libcurl */
+
+	static const struct {
+		const char *path;
+		const char *reason;
+	} cases[] = {
+		{"/missing", "The server answered with the status 404"},
+		{"/incomplete", "The answer of the server is not complete, or not valid"},
+		{"/redirect-local", "Only http and https are supported"},
+		{"/redirect-nowhere", "The server answered with the status 302"},
+	};
 	int fds = count_open_fds();
 
-	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download(paths[i]), paths[i]);
-		TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', captured_stderr[0], paths[i]);
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char expected[256];
+
+		snprintf(expected, sizeof(expected), "Failed to download 'http://127.0.0.1:%d%s': %s\n", port,
+			 cases[i].path, cases[i].reason);
+		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download(cases[i].path), cases[i].path);
+		TEST_ASSERT_EQUAL_STRING(expected, captured_stderr);
 		assert_nothing_left();
 	}
 
 	assert_open_fds(fds);
-
-	/* The same text on all the systems, for an error and for a redirection to nowhere */
-
-	TEST_ASSERT_NOT_EQUAL(0, download("/missing"));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "': the server answered with the status 404\n"),
-				     captured_stderr);
-	TEST_ASSERT_NOT_EQUAL(0, download("/redirect-nowhere"));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "': the server answered with the status 30"),
-				     captured_stderr);
 }
 
 static void test_download_invalid_urls(void)
 {
-	static const char *const urls[] = {"", "file:///etc/passwd", "ftp://127.0.0.1/a", "--version", "http://"};
+	static const struct {
+		const char *url;
+		const char *reason;
+	} cases[] = {
+		{"", "': The URL is not valid."},
+		{"file:///etc/passwd", "': Only http and https are supported\n"},
+		{"ftp://127.0.0.1/a", "': Only http and https are supported\n"},
+		{"--version", "': "},
+		{"http://", "': The URL is not valid."},
+		{"http://user:password@nothing.invalid:81/a", "': Failed to find the address of 'nothing.invalid'\n"},
+	};
 
-	for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		capture_start();
-		int result = ocre_platform_download_file(urls[i], tmp_path("images/a"), STDERR_FILENO);
+		int result = ocre_platform_download_file(cases[i].url, tmp_path("images/a"), STDERR_FILENO);
 		capture_stop();
 
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, urls[i]);
-		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, urls[i]);
+		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, cases[i].url);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, cases[i].url);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, cases[i].reason), captured_stderr);
 		assert_nothing_left();
 	}
+}
+
+static void test_download_no_server(void)
+{
+	http_server_stop();
+	TEST_ASSERT_NOT_EQUAL(0, download("/file"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(
+		strstr(captured_stderr, "/file': Failed to connect to '127.0.0.1': Connection refused\n"),
+		captured_stderr);
+	assert_nothing_left();
+	port = http_server_start(data, sizeof(data));
+}
+
+static void test_download_no_space(void)
+{
+	const struct rlimit small = {.rlim_cur = 100000, .rlim_max = RLIM_INFINITY};
+	const struct rlimit unlimited = {.rlim_cur = RLIM_INFINITY, .rlim_max = RLIM_INFINITY};
+
+	/* Writing more than this to a file fails */
+
+	signal(SIGXFSZ, SIG_IGN);
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &small));
+	int result = download("/file");
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &unlimited));
+
+	TEST_ASSERT_NOT_EQUAL(0, result);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "/file': Failed to write the file: File too large\n"),
+				     captured_stderr);
+	assert_nothing_left();
 }
 
 static void test_download_without_directory(void)
@@ -545,7 +591,8 @@ static void test_download_https(void)
 
 	unsetenv("SSL_CERT_FILE");
 	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/file"));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "certificate"), captured_stderr);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "': The certificate of '127.0.0.1' is not trusted\n"),
+				     captured_stderr);
 	assert_nothing_left();
 
 	/* This is the same as not to have it */
@@ -598,7 +645,9 @@ static void test_download_https_redirect(void)
 	len = sprintf(response, "HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:%d/file\r\n\r\n", port);
 	tmp_write("redirect", response, len);
 	TEST_ASSERT_NOT_EQUAL_INT(0, download_https("/redirect"));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "http"), captured_stderr);
+	TEST_ASSERT_NOT_NULL_MESSAGE(
+		strstr(captured_stderr, "': The server redirects from https to http, which is not allowed\n"),
+		captured_stderr);
 	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
 	assert_nothing_left();
 }
@@ -614,6 +663,8 @@ int main(void)
 	RUN_TEST(test_download_same_image_twice);
 	RUN_TEST(test_download_errors);
 	RUN_TEST(test_download_invalid_urls);
+	RUN_TEST(test_download_no_server);
+	RUN_TEST(test_download_no_space);
 	RUN_TEST(test_download_without_directory);
 	RUN_TEST(test_download_without_memory);
 	RUN_TEST(test_download_interrupted);
