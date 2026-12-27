@@ -15,7 +15,7 @@ MAINSRC = tools/yes.c tools/seq.c tools/head.c tools/tail.c tools/request.c
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ipc/include
 endif
 
-# build.sh sets OCRE_TEST_SOURCE. The suite is not in Kconfig, because NuttX builds everything again if its
+# build.sh sets OCRE_TEST_SOURCE and OCRE_TEST_CLIENT. The suite is not in Kconfig, because NuttX builds everything again if its
 # configuration changes.
 
 ifeq ($(CONFIG_OCRE_TESTS),y)
@@ -38,6 +38,13 @@ CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/uni
 CFLAGS += -DUNITY_USE_FLUSH_STDOUT
 
 CFLAGS += -DOCRE_TEST_SOURCE='"$(OCRE_TEST_SOURCE)"'
+
+# The same tests with the client library, and ocred
+
+ifneq ($(OCRE_TEST_CLIENT),)
+CFLAGS += -DOCRE_TEST_CLIENT -include ../../system/ocre/generated/client_names.h
+CFLAGS += ${INCDIR_PREFIX}$(OCRE)/src/ipc/include
+endif
 
 # Only for the suite of the virtual files: the driver of docs/vfs/WritingDrivers.md, which build.sh takes out of the page
 

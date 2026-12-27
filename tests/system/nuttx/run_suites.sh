@@ -22,9 +22,9 @@ shift
 # In QEMU, the board for the command line is another one, because it needs a network
 if [ $# -eq 0 ]; then
     case "$BOARD" in
-        mps2-an521) set -- lib ocre context container input_output programs download ;;
+        mps2-an521) set -- lib ocre context container client_context client_container input_output programs download ;;
         qemu-armv7a) set -- cli ;;
-        *) set -- lib ocre context container input_output programs download cli ;;
+        *) set -- lib ocre context container client_context client_container input_output programs download cli ;;
     esac
 fi
 
