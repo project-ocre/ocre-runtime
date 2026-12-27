@@ -10,6 +10,7 @@ import glob
 import os
 import pathlib
 import pwd
+import secrets
 import shutil
 import signal
 import socket
@@ -19,7 +20,7 @@ import tempfile
 import time
 
 import certificates
-from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxTelnetTerminal,
+from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
                       SerialTerminal, TelnetTerminal)
 
 
@@ -717,7 +718,6 @@ class Nuttx(Target):
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     has_connected_button = True
-    port = 2323
     container_port = 2324
     has_shutdown = False
     can_signal_processes = False
@@ -745,6 +745,13 @@ class Nuttx(Target):
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
             self.pins = {**self.pins, "name=gpio1": ("", ",out")}
+        # The second terminal is a session of its SSH server. Its key and the user are new each time, and stay after a
+        # restart.
+        self.ssh_port = super().choose_port()
+        self.password = None
+        self.known_hosts = os.path.join(self.build_dir, "known_hosts")
+        with open(self.known_hosts, "wb"):
+            pass
         # The simulator looks for it in the current directory
         self.flash_file = os.path.join(self.build_dir, "flash.bin")
         with open(self.flash_file, "wb") as f:
@@ -755,9 +762,8 @@ class Nuttx(Target):
         else:
             # Inside of QEMU, this is the computer
             self.server = "10.0.2.2"
-            ports = {self.port: 23, self.container_port: self.container_port}
-            forwards = "".join(f",hostfwd=tcp:{self.address}:{outside}-:{inside}"
-                               for outside, inside in ports.items())
+            forwards = "".join(f",hostfwd=tcp:{self.address}:{port}-:{port}"
+                               for port in (self.container_port, self.ssh_port))
             self.command = [
                 "qemu-system-arm", "-M", "virt,virtualization=off,gic-version=2", "-cpu", "cortex-a7", "-m", "128",
                 "-nographic", "-global", "virtio-mmio.force-legacy=false",
@@ -767,13 +773,20 @@ class Nuttx(Target):
         self.scripts = 0
 
     def start(self):
-        with socket.socket() as s:
-            # Otherwise, the second terminal would be the one of the other system
-            if not s.connect_ex((self.address, self.port)):
-                raise AssertionError(
-                    f"Something else already uses the port {self.port}, for example another NuttX")
         self.console = NuttxConsoleTerminal(self.command, self.build_dir)
         self.console_used = False
+        if not self.password:
+            self.password = f"aA1-{secrets.token_hex(16)}"
+            output, success = self.console.run(f"useradd test {self.password}")
+            assert success, output
+        self.start_ssh_server()
+
+    def start_ssh_server(self):
+        # It writes a message for each connection
+        self.console.start_command(
+            f"dropbear {self.ssh_port} 2> /tmp/dropbear.txt &")
+        self.console.expect("listening on port")
+        self.console.synchronize()
 
     def start_daemon(self):
         self.console.start_command("ocred &")
@@ -814,7 +827,10 @@ class Nuttx(Target):
         if not self.console_used:
             self.console_used = True
             return self.console
-        return NuttxTelnetTerminal(self.address, self.port)
+        return self.log_in("test", self.password)
+
+    def log_in(self, user, password):
+        return NuttxSshTerminal(self.ssh_port, self.known_hosts, user, password)
 
     def make_directory(self, terminal, name):
         path = f"/tmp/{name}"
@@ -842,7 +858,8 @@ class Nuttx(Target):
 class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     has_connected_button = False
-    port = 23
+    # Only the console
+    has_two_terminals = False
     can_crash = False
     # Nobody resets it
     start_delay = None
@@ -854,7 +871,6 @@ class NuttxBoard(Nuttx):
         self.serial = serial
         self.address = address
         self.has_network = address is not None
-        self.has_two_terminals = address is not None
         self.server = server
         self.is_qemu = False
         self.scripts = 0

@@ -93,7 +93,7 @@ In QEMU, use `10.0.2.2` instead.
 
 The simulator only has sockets for TCP and UDP, without `ifconfig` and `ping`. A container that is a server uses the port of your computer. In QEMU, nobody can connect to a container, unless you forward the port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html).
 
-`telnetd &` starts a second terminal. In the simulator, it is the port 2323 of your computer. It has no password, so everybody in your network can use it.
+[SSH](../../programs/nuttx.md#ssh) starts a second terminal. In the simulator, it is the port 2222 of your computer. In QEMU, this port has to be forwarded too.
 
 ## Test
 

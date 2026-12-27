@@ -294,6 +294,7 @@ class TelnetTerminal(ZephyrShell, SocketTerminal):
 class NuttxShell:
     prompt = "nsh> "
     status_command = "echo $?"
+    is_paused = False
 
     # It tells the number of each program that it starts for a pipe
     background = re.compile(r"^sh \[\d+:\d+\]\n", re.MULTILINE)
@@ -309,21 +310,17 @@ class NuttxShell:
         output, success = super().finish_command(timeout)
         return self.background.sub("", output), success
 
-
-class NuttxConsole(NuttxShell):
-    is_paused = False
-
     def start_command(self, command):
         super().start_command(command)
         if not self.is_paused:
             self.skip_echo()
 
     def skip_echo(self):
-        # It repeats what is typed. A telnet client does this by itself.
+        # It repeats what is typed
         self.expect(self.command + "\n")
 
 
-class NuttxConsoleTerminal(NuttxConsole, ProcessTerminal):
+class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
     """The console of the simulator or of QEMU"""
 
     def __init__(self, command, directory):
@@ -339,12 +336,21 @@ class NuttxConsoleTerminal(NuttxConsole, ProcessTerminal):
         self.skip_echo()
 
 
-class NuttxSerialTerminal(NuttxConsole, SerialPort):
+class NuttxSerialTerminal(NuttxShell, SerialPort):
     def __init__(self, path):
         super().__init__(path)
         self.setup()
 
 
-class NuttxTelnetTerminal(NuttxShell, SocketTerminal):
-    # The telnet server of NuttX only knows this form
-    enter = b"\r\n"
+class NuttxSshTerminal(NuttxShell, ProcessTerminal):
+    """A session of its SSH server"""
+
+    def __init__(self, port, known_hosts, user, password):
+        # Nothing of the user of this computer is used
+        super().__init__(["ssh", "-F", "/dev/null", "-tt", "-e", "none", "-p", str(port), "-l", user,
+                          "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1",
+                          "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + known_hosts,
+                          "-o", "LogLevel=ERROR", "127.0.0.1"], raw=True)
+        self.expect("password: ")
+        self.type(password + "\n")
+        self.setup()

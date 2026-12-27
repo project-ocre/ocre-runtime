@@ -124,9 +124,9 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | Daemon in the [OCI image](../OciImage.md), with the `ocre` of the host | Two pseudo-terminals |
 | `firmware` sample, on `native_sim` and in QEMU | The console, and telnet |
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
-| [`ocred` on NuttX](../programs/nuttx.md), in its simulator | The console, and telnet |
-| `ocred` on NuttX, on an emulated Arm Cortex-A7 in QEMU | The console, and telnet |
-| `ocred` on NuttX, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
+| [`ocred` on NuttX](../programs/nuttx.md), in its simulator | The console, and SSH |
+| `ocred` on NuttX, on an emulated Arm Cortex-A7 in QEMU | The console, and SSH |
+| `ocred` on NuttX, on a [real board](#on-a-real-board) | Only the serial port with the console |
 
 It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
@@ -224,13 +224,13 @@ With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md
 tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
 ```
 
-Flash `build/firmware/nuttx.uf2`, as the page of the board describes, and connect the Wi-Fi in the console. Type `telnetd &` there, and run the test:
+Flash `build/firmware/nuttx.uf2`, as the page of the board describes, connect the Wi-Fi in the console, and run the test:
 
 ```sh
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates
 ```
 
-It takes about 8 minutes, because writing to the flash is slow. Without the addresses, the tests that need a network are skipped, and also the ones with a second terminal.
+It takes about 8 minutes, because writing to the flash is slow. The tests with a second terminal are skipped, and without the addresses, also the ones that need a network.
 
 ### Add a case
 

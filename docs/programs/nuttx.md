@@ -30,7 +30,7 @@ The main difference is where a container runs. On Linux, each container is a pro
 | More than one daemon | Yes. `ocre -H` selects one | No |
 | Ctrl-C in `ocre pull` | Cancels the download | You get the shell back, but `ocred` finishes the download |
 | `ocre pull` with https | Yes | If it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https) |
-| Ctrl-C, and a lost connection | Every command notices them | The same in the serial console. There are [limits with telnet](#telnet) |
+| The connection to the terminal is lost | Every command ends, as after Ctrl-C | Only [some commands](#ssh) notice it |
 | After Ctrl-D in `ocre attach` | The container can read again | The container cannot read again until its next start |
 
 ## ocred
@@ -74,22 +74,40 @@ Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these 
 
 [Ctrl-C](daemon.md#ctrl-c) needs some [options](../GetStartedNuttx.md#options) of NuttX. Our firmware has them.
 
-## Telnet
+## SSH
 
-In a telnet session, NuttX only notices Ctrl-C, and the end of the connection, when a program reads from the terminal. The serial console does not have these limits.
+Our firmware has an SSH server, so you can use its shell over the network, and have more than one. There is no user in the firmware, so nobody can log in at first. In the console, create one, connect the board to the network, and start the server:
 
-| Command in a telnet session | Ctrl-C | The connection is lost, or you close it |
-|---|---|---|
-| `ocre attach` | Works | It ends, and the container continues |
-| `ocre run` and `ocre start`, if the container reads its input | Works | The container gets the end of its input |
-| `ocre run` and `ocre start`, if it does not | Does nothing | The container continues |
-| `ocre logs -f` and `ocre wait` | Does nothing | They continue until the container ends |
-| `ocre stop` and `ocre pull` | Does nothing | They finish |
+```text
+nsh> useradd USER PASSWORD
+nsh> dropbear &
+```
+
+Then log in from your computer, with the address of the board:
+
+```sh
+ssh -p 2222 USER@192.168.1.10
+```
+
+The key of the server and the users are in the flash, so you only have to start the server again after a restart. It creates its key when it starts for the first time. **On the ESP32-S3, connect the Wi-Fi before that,** because the chip only has good random numbers while its radio is on.
+
+The server only accepts passwords, and not the keys of users. Every user can do everything, as in the console.
+
+Ctrl-C works as in the console. But if the connection is lost, or if you close it, NuttX does not tell the programs of the session:
+
+| Command | After the connection is lost |
+|---|---|
+| `ocre attach` | It ends, and the container continues |
+| `ocre run` and `ocre start` | A container that reads its input gets the end of it. Another one continues |
+| `ocre logs -f` and `ocre wait` | They continue until the container ends |
+| `ocre stop` and `ocre pull` | They finish |
 
 A command that continues still counts for `CONFIG_OCRE_MAX_COMMANDS`. To end one, use another session:
 
 - `ocre kill` ends the container, and all the commands that wait for it.
 - `pkill -15 ocre` ends all the `ocre` commands, as Ctrl-C does. So it also kills the containers of `ocre run`, but not the detached ones.
+
+To leave the server out, put the line `# CONFIG_NETUTILS_DROPBEAR is not set` in a file, and use it with the option `-c` of the [build script](../samples/firmware.md#nuttx). It needs about 180 KB of the flash.
 
 ## Client library
 

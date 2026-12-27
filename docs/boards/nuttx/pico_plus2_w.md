@@ -103,7 +103,7 @@ For this example, start a web server on your computer, in a directory with the i
 python3 -m http.server 8000
 ```
 
-`telnetd &` allows more terminals with the network. It has no password and no encryption, so only use it in a network that you trust.
+You can also use the shell over the network, with [SSH](../../programs/nuttx.md#ssh).
 
 ## LED and button
 

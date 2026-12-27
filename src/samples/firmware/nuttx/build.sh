@@ -138,7 +138,7 @@ done
 CONFIG="$BUILD_DIR/extra.conf"
 IMAGES="$BUILD_DIR/images.c"
 
-cat "$HERE/prj.conf" > "$CONFIG"
+cat "$HERE/prj.conf" "$HERE/ssh.conf" > "$CONFIG"
 if [ -f "$HERE/boards/$BOARD.conf" ]; then
     ! grep -q "^CONFIG_OCRE_DOWNLOAD_HTTPS=y" "$HERE/boards/$BOARD.conf" || cat "$HERE/https.conf" >> "$CONFIG"
     cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
@@ -193,12 +193,17 @@ cmp -s "$IMAGES" "$FIRMWARE/images.c" || cp "$IMAGES" "$FIRMWARE/images.c"
 
 [ -z "$CERTIFICATES" ] || echo "CONFIG_OCRE_HTTPS_CA_FILES=\"${CERTIFICATES# }\"" >> "$CONFIG"
 
-# If somebody has disabled https with -c, the options that it needs are not there
+# If somebody has disabled https or SSH with -c, the options that it needs are not there
 
-if ! grep "CONFIG_OCRE_DOWNLOAD_HTTPS[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"; then
-    grep -vxFf "$HERE/https.conf" "$CONFIG" > "$CONFIG.new"
-    mv "$CONFIG.new" "$CONFIG"
-fi
+remove_unless() {
+    if ! grep "$1[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"; then
+        grep -vxFf "$HERE/$2" "$CONFIG" > "$CONFIG.new"
+        mv "$CONFIG.new" "$CONFIG"
+    fi
+}
+
+remove_unless CONFIG_OCRE_DOWNLOAD_HTTPS https.conf
+remove_unless CONFIG_NETUTILS_DROPBEAR ssh.conf
 
 add_options
 
