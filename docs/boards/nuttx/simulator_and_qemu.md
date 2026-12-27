@@ -19,7 +19,7 @@ A second board in QEMU, `mps2-an521` with an Arm Cortex-M33, is only used for th
 
 ## Build
 
-Use the [tools for NuttX](../../GetStartedNuttx.md#tools). From the root of the repository, with an image to try it:
+Use the [tools for NuttX](../../GetStartedNuttx.md#tools). QEMU has to be version 9.2 or newer, as in the [Devcontainer for NuttX](../../Devcontainers.md). Ubuntu 24.04 has version 8.2: with it, larger files, such as images, cannot be written to the flash. From the root of the repository, with an image to try it:
 
 ```sh
 src/samples/firmware/nuttx/build.sh -i hello-world sim

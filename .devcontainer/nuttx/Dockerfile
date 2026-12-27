@@ -3,6 +3,38 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# The QEMU of Ubuntu 24.04 is too old: see docs/boards/nuttx/simulator_and_qemu.md. So build only what the tests use.
+
+FROM ubuntu:24.04 AS qemu
+
+ARG QEMU_VERSION=11.1.4
+ARG QEMU_SHA256=2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    libfdt-dev \
+    libglib2.0-dev \
+    libslirp-dev \
+    ninja-build \
+    pkg-config \
+    python3-venv \
+    xz-utils
+
+RUN mkdir -p /tmp/qemu/build && cd /tmp/qemu && \
+    curl -sSfL -o /tmp/qemu.tar.xz https://download.qemu.org/qemu-$QEMU_VERSION.tar.xz && \
+    echo "$QEMU_SHA256  /tmp/qemu.tar.xz" | sha256sum -c && \
+    tar xJf /tmp/qemu.tar.xz --strip-components=1 && \
+    cd build && \
+    ../configure --prefix=/opt/qemu --target-list=arm-softmmu --without-default-features --disable-install-blobs \
+        --enable-tcg --enable-fdt=system --enable-slirp && \
+    ninja && \
+    ninja install && \
+    strip /opt/qemu/bin/qemu-system-arm
+
 FROM ubuntu:24.04 AS ocre-ci
 
 ARG USERNAME=ocre-dev
@@ -26,11 +58,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     gperf \
     kconfig-frontends-nox \
+    libfdt1 \
+    libglib2.0-0t64 \
     libnewlib-arm-none-eabi \
+    libslirp0 \
     openssl \
     python3 \
     python3-venv \
-    qemu-system-arm \
     sudo \
     unzip \
     xz-utils \
@@ -73,6 +107,8 @@ ENV PATH="${PATH}:/opt/xtensa-esp-elf/bin"
 RUN python3 -m venv /opt/esptool && \
     /opt/esptool/bin/pip install --no-cache-dir "esptool==$ESPTOOL_VERSION" && \
     ln -s /opt/esptool/bin/esptool /opt/esptool/bin/esptool.py /usr/local/bin/
+
+COPY --from=qemu /opt/qemu/bin/qemu-system-arm /usr/local/bin/
 
 FROM ocre-ci AS ocre-dev
 
