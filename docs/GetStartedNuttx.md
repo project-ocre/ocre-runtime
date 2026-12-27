@@ -54,14 +54,14 @@ The [mini](samples/mini.md#nuttx) and [demo](samples/demo.md#nuttx) samples are 
 
 ## Add it to your own system
 
-You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/install.html), with the `nuttx` and `apps` directories.
+You need the [NuttX sources](https://nuttx.apache.org/docs/latest/quickstart/install.html), with the `nuttx` and `apps` directories. For `CONFIG_SIG_SYSCALL_DEFER`, which we recommend [below](#options), the build also needs the library `libelf`. On Ubuntu and Debian, it is in the package `libelf-dev`.
 
 **Ocre needs a version that is newer than the release 13.1.** With 13.1.1, it does not build. Until there is a newer release, use the master branch. We test these commits, which are at the top of `src/samples/firmware/nuttx/build.sh`:
 
 | Repository | Commit |
 |------------|--------|
-| [nuttx](https://github.com/apache/nuttx) | `9ce0720bab6a1258be2e5eaa812bab4df0294776` |
-| [nuttx-apps](https://github.com/apache/nuttx-apps) | `957fe41842e4178a7392f0ae54372069386f9661` |
+| [nuttx](https://github.com/apache/nuttx) | `f9ce00c3ef591ce397af4d27e1663da659c3ebb3` |
+| [nuttx-apps](https://github.com/apache/nuttx-apps) | `60f23844dd763f4d5507932cc2f21899a03d0789` |
 
 Some corrections are not in NuttX yet, so they are in `nuttx/patches` of this repository. Our own builds apply them. For your system, apply them once. The commands of this section are for a directory that has `nuttx`, `apps`, and this repository as `ocre-runtime`:
 
@@ -72,32 +72,25 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 
 | Patch | Without it |
 |-------|------------|
-| `nuttx-readlink.patch` ([24192](https://github.com/apache/nuttx/pull/24192)) | **Containers cannot open files in a file system without symbolic links,** such as littlefs or FAT. This is what most boards have |
-| `nuttx-esp-wlan.patch` ([24195](https://github.com/apache/nuttx/pull/24195)) | NuttX crashes when an ESP32 with Wi-Fi receives data |
-| `nuttx-gpio-pintype.patch` | A container that wants a [pin](vfs/drivers/gpio.md#names-on-nuttx) in a way that the board does not allow can crash NuttX |
-| `nuttx-rp23xx-gpio-edges.patch` | On the RP2350, `edge` does not work for the button |
+| `nuttx-gpio-pintype.patch` ([24216](https://github.com/apache/nuttx/pull/24216)) | A container that wants a [pin](vfs/drivers/gpio.md#names-on-nuttx) in a way that the board does not allow can crash NuttX |
 | `nuttx-bcmf-gpio.patch` | On the Pico Plus 2 W, the [LED](boards/nuttx/pico_plus2_w.md#led-and-button) only works while `wlan0` is up |
 | `nuttx-esp32s3-icache.patch` | NuttX can crash at the start on the ESP32-S3. This depends on the configuration |
-| `nuttx-esp-rmt-result.patch` | The ESP32-S3 shows two errors at each start, although everything works |
-| `nuttx-esp-rmt-errors.patch` | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
-| `nuttx-esp-ws2812-open.patch` | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
+| `nuttx-esp-rmt-errors.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
+| `nuttx-esp-ws2812-open.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
 | `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
 | `nuttx-tcp-pollout.patch` | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
-| `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
-| `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
-| `nuttx-local-dontwait.patch` ([24205](https://github.com/apache/nuttx/pull/24205)) | A client that does not read a long answer of `ocred` blocks one of its threads, and `ocred` cannot end |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
+| `nuttx-mksyscall-parallel.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, `make -j` can stop with "Permission denied" |
+| `nuttx-wrapsymbol-flags.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, NuttX does not build for the ESP32-S3 with Wi-Fi |
 | `nuttx-syscall-depend.patch` | If you change a header of NuttX, its wrappers for `CONFIG_SIG_SYSCALL_DEFER` are not compiled again |
 | `apps-shell-ctrl-c.patch` ([4501](https://github.com/apache/nuttx-apps/pull/4501)) | With a pipe, Ctrl-C only ends the last program |
-| `nuttx-spawn-failure.patch` ([21774](https://github.com/apache/nuttx/pull/21774) by dengwenqi) | The files of a program that cannot start stay open. With a pipe, this can happen if the first program ends very early |
 | `nuttx-crypto-des.patch` | The crypto of NuttX, which the SSH server needs, always has DES. This adds `CONFIG_CRYPTO_SW_DES`, to leave it out: its license wants an acknowledgement in the advertising of your product |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
-| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)), `apps-pipeline-files.patch` ([4492](https://github.com/apache/nuttx-apps/pull/4492)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
-| `nuttx-sim-usrsock.patch` ([24191](https://github.com/apache/nuttx/pull/24191)) | In the simulator, `ocre pull` does not work |
+| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](programs/nuttx.md#files-and-pipes) of the shell do not work |
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
-| `nuttx-sim-family.patch` | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
+| `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:

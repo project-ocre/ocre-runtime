@@ -9,7 +9,7 @@ gave the ID of the program, which was not the one of its process group.
 The shell has no command that continues a stopped program. So if Ctrl-Z stops
 one that it waits for, it continues it.
 
-https://github.com/apache/nuttx-apps/pull/4501 has the part for pipelines.
+https://github.com/apache/nuttx-apps/pull/4501
 
 This needs CONFIG_SCHED_PROCESS_GROUPS. It comes after apps-redirection.patch, which
 changes the same function.
@@ -17,7 +17,7 @@ changes the same function.
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/builtin/exec_builtin.c b/builtin/exec_builtin.c
-index 7ab9a1e..ca05cc1 100644
+index 7ab9a1e4f..ca05cc174 100644
 --- a/builtin/exec_builtin.c
 +++ b/builtin/exec_builtin.c
 @@ -66,6 +66,9 @@ int exec_builtin(FAR const char *appname, FAR char * const *argv,
@@ -78,7 +78,7 @@ index 7ab9a1e..ca05cc1 100644
      {
        serr("ERROR: task_spawn failed: %d\n", ret);
 diff --git a/include/nshlib/nshlib.h b/include/nshlib/nshlib.h
-index e561adf..57d5e6b 100644
+index e561adf84..57d5e6b09 100644
 --- a/include/nshlib/nshlib.h
 +++ b/include/nshlib/nshlib.h
 @@ -29,6 +29,7 @@
@@ -105,7 +105,7 @@ index e561adf..57d5e6b 100644
  
  /****************************************************************************
 diff --git a/nshlib/nsh.h b/nshlib/nsh.h
-index d9243b4..0ad7b44 100644
+index d9243b454..0ad7b4461 100644
 --- a/nshlib/nsh.h
 +++ b/nshlib/nsh.h
 @@ -860,6 +860,19 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
@@ -129,7 +129,7 @@ index d9243b4..0ad7b44 100644
  
  FAR const char *nsh_getcwd(FAR struct nsh_vtbl_s *vtbl);
 diff --git a/nshlib/nsh_builtin.c b/nshlib/nsh_builtin.c
-index 37be6d9..a0c7731 100644
+index 37be6d91b..a0c7731e8 100644
 --- a/nshlib/nsh_builtin.c
 +++ b/nshlib/nsh_builtin.c
 @@ -122,7 +122,7 @@ int nsh_builtin(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
@@ -151,7 +151,7 @@ index 37be6d9..a0c7731 100644
              {
                /* If the child thread does not exist, waitpid() will return
 diff --git a/nshlib/nsh_execute.c b/nshlib/nsh_execute.c
-index 0add107..b1fb666 100644
+index 0add107cd..b1fb666c5 100644
 --- a/nshlib/nsh_execute.c
 +++ b/nshlib/nsh_execute.c
 @@ -28,9 +28,11 @@
@@ -234,7 +234,7 @@ index 0add107..b1fb666 100644
    if ((vtbl->np.np_flags & NSH_PFLAG_SILENT) == 0)
      {
 diff --git a/nshlib/nsh_fileapps.c b/nshlib/nsh_fileapps.c
-index 565d5ed..918bdaa 100644
+index 565d5ed62..918bdaa55 100644
 --- a/nshlib/nsh_fileapps.c
 +++ b/nshlib/nsh_fileapps.c
 @@ -83,6 +83,9 @@ int nsh_fileapp(FAR struct nsh_vtbl_s *vtbl, FAR const char *cmd,
@@ -299,7 +299,7 @@ index 565d5ed..918bdaa 100644
              {
                /* If the child thread doesn't exist, waitpid() will return the
 diff --git a/nshlib/nsh_parse.c b/nshlib/nsh_parse.c
-index a330915..2c4da90 100644
+index a3309155d..2c4da90af 100644
 --- a/nshlib/nsh_parse.c
 +++ b/nshlib/nsh_parse.c
 @@ -34,7 +34,9 @@
@@ -444,7 +444,7 @@ index a330915..2c4da90 100644
  dynlist_free:
  
 diff --git a/nshlib/nsh_system.c b/nshlib/nsh_system.c
-index ae14779..bca8769 100644
+index ae1477909..bca8769f7 100644
 --- a/nshlib/nsh_system.c
 +++ b/nshlib/nsh_system.c
 @@ -28,6 +28,7 @@

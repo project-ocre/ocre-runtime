@@ -7,289 +7,65 @@ stayed open forever, socket() lost its memory, and malloc() left a damaged heap.
 Now, with CONFIG_SIG_SYSCALL_DEFER, the signal waits until the end of the call,
 as in the protected and kernel builds. The call itself ends early if it waits.
 
-These are four corrections. Each one has its own text below. The first one is
-already in NuttX, and the third one needs it.
+These are three corrections. Each one has its own text below.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
-From 019e6643ad38fb8ff74bc83e58054b6bded1525d Mon Sep 17 00:00:00 2001
+From b38c173f3fe9d6b9c020821b3d74f073a7c22c29 Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
-Date: Thu, 24 Dec 2026 10:48:19 +0100
-Subject: [PATCH 1/9] sched/signal: Do not run a signal handler with the
- scheduler locked
+Date: Sun, 27 Dec 2026 17:38:43 +0100
+Subject: [PATCH 1/3] sched/signal: Fix a jump to address 0 in
+ nxsig_run_actions().
 
-nxsig_dispatch_unmasked() locked the scheduler while it dispatched the
-pending signals of the calling thread, and nxsig_tcbdispatch() runs the
-signal handler of the calling thread at once.  So the handler ran with the
-scheduler locked: at the end of a system call in protected and kernel
-builds, and when sigprocmask() unblocks a pending signal in all builds.
-With one CPU a handler that loops in user mode then stopped all other
-threads, and a handler that computes for a long time delayed them.
+A thread that sends a signal to itself, or that unblocks one, sets
+tcb->sigdeliver and then runs the queued actions with nxsig_run_actions(),
+which calls tcb->sigdeliver.  On ARMv7-M, ARMv8-M and TriCore, each
+interrupt that ends while tcb->sigdeliver is set starts the signal
+trampoline.  The trampoline runs the actions and resets tcb->sigdeliver.
+The simulator does the same at a context switch.
 
-Do not lock the scheduler there: each pending signal is removed from the
-list in its own critical section, and only the calling thread changes its
-signal mask.
+If this happens before the call, the thread jumps to address 0.  If it
+happens while a signal handler runs, the next signal that the handler sends
+to its own thread gives a loop without end: nxsig_deliver() leaves the queue
+to the running delivery, but nxsig_run_actions() waits until it is empty.
 
-The lock also kept other threads from sending a signal in the middle of the
-dispatch, and that code can hold the heap lock.  So let the thread own its
-signal delivery meanwhile: with sigdeliver set, nxsig_tcbdispatch() only
-queues the actions, also those from interrupt handlers and other CPUs, and
-the thread runs them when the dispatch is done.
+Call nxsig_deliver() directly, and leave the queue to the running delivery
+in a signal handler.
+
+To reproduce it on mps2-an500: a signal handler that raise() started calls
+usleep() and then raise() for another signal.
 
 Assisted-by: Claude Code:claude-opus-5-6
 Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
 ---
- sched/signal/sig_deliver.c             | 34 ++++++++++++++
- sched/signal/sig_dispatch.c            | 16 ++-----
- sched/signal/sig_unmaskpendingsignal.c | 63 ++++++++++++++++++++++----
- sched/signal/signal.h                  |  1 +
- 4 files changed, 91 insertions(+), 23 deletions(-)
+ sched/signal/sig_deliver.c | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
 
 diff --git a/sched/signal/sig_deliver.c b/sched/signal/sig_deliver.c
-index c0c8543c..89b9f6f6 100644
+index 9439ba40524..7f5085b118a 100644
 --- a/sched/signal/sig_deliver.c
 +++ b/sched/signal/sig_deliver.c
-@@ -214,3 +214,37 @@ void nxsig_deliver(FAR struct tcb_s *stcb)
-   set_errno(saved_errno);
-   stcb->errcode = saved_errcode;
- }
-+
-+/****************************************************************************
-+ * Name: nxsig_run_actions
-+ *
-+ * Description:
-+ *   Run the queued signal actions of the calling thread, also those that
-+ *   other threads and interrupt handlers queue meanwhile.  Then let
-+ *   nxsig_tcbdispatch() schedule the actions of the thread again.
-+ *
-+ * Input Parameters:
-+ *   rtcb - The calling thread.  It set its sigdeliver function itself.
-+ *
-+ ****************************************************************************/
-+
-+void nxsig_run_actions(FAR struct tcb_s *rtcb)
-+{
-+  irqstate_t flags;
-+  bool empty;
-+
-+  do
-+    {
-+      (rtcb->sigdeliver)(rtcb);
-+
-+      flags = enter_critical_section();
-+      empty = sq_empty(&rtcb->sigpendactionq);
-+      if (empty)
-+        {
-+          rtcb->sigdeliver = NULL;
-+        }
-+
-+      leave_critical_section(flags);
-+    }
-+  while (!empty);
-+}
-diff --git a/sched/signal/sig_dispatch.c b/sched/signal/sig_dispatch.c
-index 1d09fb3b..3c43fb61 100644
---- a/sched/signal/sig_dispatch.c
-+++ b/sched/signal/sig_dispatch.c
-@@ -1084,22 +1084,12 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
- 
- #ifdef CONFIG_ENABLE_ALL_SIGNALS
-       /* Run the signal handlers of the calling thread, now that the
--       * critical section is free.  A signal that an interrupt queues
--       * meanwhile is delivered in the same loop.
-+       * critical section is free.
-        */
- 
--      while (deliver)
-+      if (deliver)
-         {
--          (stcb->sigdeliver)(stcb);
--
--          flags = enter_critical_section();
--          if (sq_empty(&stcb->sigpendactionq))
--            {
--              stcb->sigdeliver = NULL;
--              deliver = false;
--            }
--
--          leave_critical_section(flags);
-+          nxsig_run_actions(stcb);
-         }
- #endif
- 
-diff --git a/sched/signal/sig_unmaskpendingsignal.c b/sched/signal/sig_unmaskpendingsignal.c
-index f4b938ab..023268b9 100644
---- a/sched/signal/sig_unmaskpendingsignal.c
-+++ b/sched/signal/sig_unmaskpendingsignal.c
-@@ -28,6 +28,8 @@
- 
- #include <sched.h>
- 
-+#include <nuttx/arch.h>
-+#include <nuttx/irq.h>
- #include <nuttx/signal.h>
- 
- #include "sched/sched.h"
-@@ -37,6 +39,44 @@
-  * Private Functions
+@@ -223,30 +223,34 @@ void nxsig_deliver(FAR struct tcb_s *stcb)
+  * Description:
+  *   Run the queued signal actions of the calling thread, also those that
+  *   other threads and interrupt handlers queue meanwhile.  Then let
+- *   nxsig_tcbdispatch() schedule the actions of the thread again.
++ *   nxsig_tcbdispatch() schedule the actions of the thread again.  In a
++ *   signal handler, the actions stay queued: nxsig_deliver() runs them when
++ *   the handler returns.
+  *
+  * Input Parameters:
+- *   rtcb - The calling thread.  It set its sigdeliver function itself.
++ *   rtcb - The calling thread.  It set its sigdeliver function itself, but
++ *          an interrupt can have run the actions and reset it since then.
+  *
   ****************************************************************************/
  
-+/****************************************************************************
-+ * Name: nxsig_own_delivery
-+ *
-+ * Description:
-+ *   Let the calling thread run its signal actions itself: while sigdeliver
-+ *   is set, nxsig_tcbdispatch() only queues them.
-+ *
-+ * Input Parameters:
-+ *   rtcb - The calling thread.
-+ *
-+ * Returned Value:
-+ *   true if the caller must call nxsig_run_actions().  false in a system
-+ *   call, in a signal delivery and in an interrupt handler.
-+ *
-+ ****************************************************************************/
-+
-+#ifdef CONFIG_ENABLE_ALL_SIGNALS
-+static bool nxsig_own_delivery(FAR struct tcb_s *rtcb)
-+{
-+  irqstate_t flags;
-+  bool own;
-+
-+  flags = enter_critical_section();
-+  own   = rtcb->sigdeliver == NULL && !up_interrupt_context() &&
-+          (rtcb->flags & (TCB_FLAG_SYSCALL | TCB_FLAG_SIGNAL_ACTION)) == 0;
-+  if (own)
-+    {
-+      rtcb->sigdeliver = nxsig_deliver;
-+    }
-+
-+  leave_critical_section(flags);
-+  return own;
-+}
-+#else
-+#  define nxsig_own_delivery(rtcb) false
-+#  define nxsig_run_actions(rtcb)
-+#endif
-+
- /****************************************************************************
-  * Name: nxsig_dispatch_unmasked
-  *
-@@ -54,16 +94,9 @@ static bool nxsig_dispatch_unmasked(FAR struct tcb_s *rtcb)
-   FAR const void *source;
-   siginfo_t info;
-   bool group;
-+  bool own;
-   int signo;
- 
--  /* Prohibit any context switches until we are done with this.
--   * We may still be performing signal operations from interrupt
--   * handlers, however, none of the pending signals that we
--   * are concerned with here should be effected.
--   */
--
--  sched_lock();
--
-   /* Get the set of pending signals that were just unmasked.  The
-    * following operation should be safe because the sigprocmask
-    * can only be changed on this thread of execution.
-@@ -73,7 +106,6 @@ static bool nxsig_dispatch_unmasked(FAR struct tcb_s *rtcb)
-   nxsig_nandset(&unmaskedset, &unmaskedset, &rtcb->sigprocmask);
-   if (sigisemptyset(&unmaskedset))
-     {
--      sched_unlock();
-       return false;
-     }
- 
-@@ -95,6 +127,13 @@ static bool nxsig_dispatch_unmasked(FAR struct tcb_s *rtcb)
- 
-           nxsig_delset(&unmaskedset, signo);
- 
-+          /* The kernel code below can wait for the heap lock.  No signal
-+           * handler must run in the middle of it: queue the actions, and
-+           * run them after it.
-+           */
-+
-+          own = nxsig_own_delivery(rtcb);
-+
-           /* Remove the pending signal from the list of pending signals */
- 
-           if ((pendingsig = nxsig_remove_pendingsignal(rtcb, signo)) != NULL)
-@@ -117,11 +156,15 @@ static bool nxsig_dispatch_unmasked(FAR struct tcb_s *rtcb)
- 
-               nxsig_tcbdispatch(rtcb, &info, group, source, false);
-             }
-+
-+          if (own)
-+            {
-+              nxsig_run_actions(rtcb);
-+            }
-         }
-     }
-   while (!sigisemptyset(&unmaskedset));
- 
--  sched_unlock();
-   return true;
- }
- 
-diff --git a/sched/signal/signal.h b/sched/signal/signal.h
-index 5485505c..fc69df7e 100644
---- a/sched/signal/signal.h
-+++ b/sched/signal/signal.h
-@@ -242,6 +242,7 @@ void nxsig_wait_irq(FAR struct tcb_s *wtcb, uint8_t signo,
- 
- FAR sigq_t        *nxsig_alloc_pendingsigaction(void);
- void               nxsig_deliver(FAR struct tcb_s *stcb);
-+void               nxsig_run_actions(FAR struct tcb_s *rtcb);
- FAR sigactq_t     *nxsig_find_action(FAR struct task_group_s *group,
-                                      int signo);
- void               nxsig_release_pendingsigaction(FAR sigq_t *sigq);
--- 
-2.43.0
-
-From fddd958bd73014993359aefa89b09f751e47e874 Mon Sep 17 00:00:00 2001
-From: Marco Casaroli <marco.casaroli@gmail.com>
-Date: Sun, 27 Dec 2026 09:10:17 +0000
-Subject: [PATCH 2/9] sched/signal: Fix a jump to address 0 in
- nxsig_run_actions().
-
-A thread that sends a signal to itself, or that unblocks one, delivers it
-with nxsig_run_actions().  It sets tcb->sigdeliver and then calls it.  On
-ARMv7-M, ARMv8-M and TriCore, each interrupt that ends while tcb->sigdeliver
-is set starts the signal trampoline, which delivers the actions and resets
-tcb->sigdeliver.  The simulator does the same at each context switch.  If
-this happens before the call, the thread jumps to address 0.  If it happens
-in a signal handler, a second signal in this handler gives the same crash,
-or a loop without end, because the queue is only taken after the handler.
-
-Call nxsig_deliver() instead, and leave the queue to it if a signal handler
-runs already.
-
-To reproduce it on sim and on mps2-an500: a signal handler that raise()
-started calls usleep() and then raise() for another signal.
-
-Assisted-by: Claude Code:claude-opus-5-6
----
- sched/signal/sig_deliver.c | 18 +++++++++++++-----
- 1 file changed, 13 insertions(+), 5 deletions(-)
-
-diff --git a/sched/signal/sig_deliver.c b/sched/signal/sig_deliver.c
-index 89b9f6f6..affe5478 100644
---- a/sched/signal/sig_deliver.c
-+++ b/sched/signal/sig_deliver.c
-@@ -231,20 +231,28 @@ void nxsig_deliver(FAR struct tcb_s *stcb)
  void nxsig_run_actions(FAR struct tcb_s *rtcb)
  {
    irqstate_t flags;
 -  bool empty;
 +  bool done;
-+
-+  /* Do not use rtcb->sigdeliver: on some architectures (ARMv7-M, for
-+   * example), an interrupt delivers the queued actions at its end and
-+   * resets it.  This can happen just before this function, and in a signal
-+   * handler.  In a signal handler, the actions wait until it returns:
-+   * nxsig_deliver() takes them then.
-+   */
  
    do
      {
@@ -311,13 +87,11 @@ index 89b9f6f6..affe5478 100644
 -  while (!empty);
 +  while (!done);
  }
--- 
-2.43.0
 
-From 59011d658cf13128817d907f9823b00b3bc0f4a6 Mon Sep 17 00:00:00 2001
+From 62d29ef044fb1179c3d3edca49829958a6ba98f5 Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
-Date: Sun, 27 Dec 2026 09:10:17 +0000
-Subject: [PATCH 3/9] sched/signal: Handle signals at the end of a system call
+Date: Sun, 27 Dec 2026 09:10:14 +0000
+Subject: [PATCH 2/3] sched/signal: Handle signals at the end of a system call
  in flat builds.
 
 In a flat build, a signal interrupts a thread anywhere, also in the middle
@@ -344,6 +118,7 @@ The option is off by default.  Without it, nothing changes in a flat build.
 
 Assisted-by: Claude Code:claude-opus-5-6
 ---
+ Documentation/os/syscall.rst     |  26 ++++++
  include/nuttx/sched.h            |   4 +-
  include/nuttx/signal.h           |  24 ++++++
  libs/libc/pthread/pthread_exit.c |   7 ++
@@ -365,14 +140,48 @@ Assisted-by: Claude Code:claude-opus-5-6
  sched/task/task_cancelpt.c       |  52 +++++++++++-
  sched/task/task_restart.c        |   7 ++
  tools/mksyscall.c                |  29 ++++++-
- 21 files changed, 372 insertions(+), 14 deletions(-)
+ 22 files changed, 398 insertions(+), 14 deletions(-)
  create mode 100644 sched/signal/sig_syscall.c
 
+diff --git a/Documentation/os/syscall.rst b/Documentation/os/syscall.rst
+index 22c5c1e1370..ecb30e2c87d 100644
+--- a/Documentation/os/syscall.rst
++++ b/Documentation/os/syscall.rst
+@@ -233,3 +233,29 @@ directly, the stubs are only pulled in where the architecture's system
+ call dispatcher references ``g_stublookup``, such as ``arm_m`` with
+ ``arm_dispatch_syscall``; on other architectures, such as ``sim``, the
+ linker drops the unreferenced stubs.
++
++Signals in Flat Builds
++----------------------
++
++In the protected and kernel builds, a signal that arrives while a thread is in
++a system call stays pending until the call is over.  A wait in the call ends
++early.  Only then does the signal handler or the default action run, so a
++signal does not end a program in the middle of a kernel function.
++
++A flat build has no border between the program and the kernel, and by default a
++signal interrupts a thread anywhere.  If the default action ends the program
++there, the kernel function never finishes, and what it has at this moment is
++lost: a lock, memory, or a reference to a file.  With
++``CONFIG_SIG_SYSCALL_DEFER``, the wrappers of ``CONFIG_LIB_SYSCALL_WRAPPER``
++are the border: they set and clear ``TCB_FLAG_SYSCALL`` as the system call of
++the other builds does.  ``malloc()``, ``free()`` and the other functions of the
++user heap do the same, because the heap is shared by all programs and by the
++kernel.
++
++These signals are still handled at once:
++
++* A signal that arrives while the thread runs code of the program or of the C
++  library outside of a system call.
++* A signal that arrives in a call of ``up_fork()``.
++* A signal that arrives in a kernel function that is not in ``syscall.csv`` and
++  that the program calls directly.
 diff --git a/include/nuttx/sched.h b/include/nuttx/sched.h
-index 03e50935..1f4f62c9 100644
+index 437a6bb5393..10bb5bfdb1f 100644
 --- a/include/nuttx/sched.h
 +++ b/include/nuttx/sched.h
-@@ -724,8 +724,8 @@ struct tcb_s
+@@ -774,8 +774,8 @@ struct tcb_s
    int16_t  irqcount;                     /* 0=Not in critical section       */
  #endif
    int16_t  errcode;                      /* Used to pass error information  */
@@ -384,12 +193,12 @@ index 03e50935..1f4f62c9 100644
                                           /* when the call is over           */
  #endif
 diff --git a/include/nuttx/signal.h b/include/nuttx/signal.h
-index 3b4faeba..881a4896 100644
+index 9b004806f65..10a864c4f28 100644
 --- a/include/nuttx/signal.h
 +++ b/include/nuttx/signal.h
-@@ -358,6 +358,30 @@ bool nxsig_waitmask_set(FAR const sigset_t *set, FAR sigset_t *saved);
- 
- void nxsig_waitmask_restore(FAR const sigset_t *saved);
+@@ -368,6 +368,30 @@ void nxsig_waitmask_restore(FAR const sigset_t *saved);
+ #  define nxsig_waitmask_restore(saved) ((void)(saved))
+ #endif
  
 +/****************************************************************************
 + * Name: nxsig_syscall_enter and nxsig_syscall_leave
@@ -419,7 +228,7 @@ index 3b4faeba..881a4896 100644
   * Name: nxsig_procmask
   *
 diff --git a/libs/libc/pthread/pthread_exit.c b/libs/libc/pthread/pthread_exit.c
-index 2a0d9c7a..ad0384ef 100644
+index 2a0d9c7a736..ad0384ef79b 100644
 --- a/libs/libc/pthread/pthread_exit.c
 +++ b/libs/libc/pthread/pthread_exit.c
 @@ -31,6 +31,7 @@
@@ -444,7 +253,7 @@ index 2a0d9c7a..ad0384ef 100644
  
  #if defined(CONFIG_TLS_NELEM) && CONFIG_TLS_NELEM > 0
 diff --git a/mm/umm_heap/umm_calloc.c b/mm/umm_heap/umm_calloc.c
-index c704d1c2..54e8f34d 100644
+index c704d1c2c6f..54e8f34de22 100644
 --- a/mm/umm_heap/umm_calloc.c
 +++ b/mm/umm_heap/umm_calloc.c
 @@ -30,6 +30,7 @@
@@ -472,7 +281,7 @@ index c704d1c2..54e8f34d 100644
  #endif
  }
 diff --git a/mm/umm_heap/umm_free.c b/mm/umm_heap/umm_free.c
-index 9c8e39f9..a7c7ecc0 100644
+index 9c8e39f909a..a7c7ecc04cd 100644
 --- a/mm/umm_heap/umm_free.c
 +++ b/mm/umm_heap/umm_free.c
 @@ -29,6 +29,7 @@
@@ -504,7 +313,7 @@ index 9c8e39f9..a7c7ecc0 100644
 +  nxsig_syscall_leave(flags);
  }
 diff --git a/mm/umm_heap/umm_mallinfo.c b/mm/umm_heap/umm_mallinfo.c
-index 0e7e6675..941c3e0f 100644
+index 0e7e6675e43..941c3e0f770 100644
 --- a/mm/umm_heap/umm_mallinfo.c
 +++ b/mm/umm_heap/umm_mallinfo.c
 @@ -29,6 +29,7 @@
@@ -540,7 +349,7 @@ index 0e7e6675..941c3e0f 100644
 +  return info;
  }
 diff --git a/mm/umm_heap/umm_malloc.c b/mm/umm_heap/umm_malloc.c
-index 2543742b..2510c537 100644
+index 2543742b1a5..2510c537deb 100644
 --- a/mm/umm_heap/umm_malloc.c
 +++ b/mm/umm_heap/umm_malloc.c
 @@ -30,6 +30,7 @@
@@ -568,7 +377,7 @@ index 2543742b..2510c537 100644
  #endif
  }
 diff --git a/mm/umm_heap/umm_memalign.c b/mm/umm_heap/umm_memalign.c
-index d47d75a6..61bf39ca 100644
+index d47d75a69ef..61bf39ca749 100644
 --- a/mm/umm_heap/umm_memalign.c
 +++ b/mm/umm_heap/umm_memalign.c
 @@ -33,6 +33,7 @@
@@ -596,7 +405,7 @@ index d47d75a6..61bf39ca 100644
  #endif
  }
 diff --git a/mm/umm_heap/umm_realloc.c b/mm/umm_heap/umm_realloc.c
-index a10cd243..8983b6e9 100644
+index a10cd243917..8983b6e9072 100644
 --- a/mm/umm_heap/umm_realloc.c
 +++ b/mm/umm_heap/umm_realloc.c
 @@ -33,6 +33,7 @@
@@ -624,7 +433,7 @@ index a10cd243..8983b6e9 100644
  #endif
  }
 diff --git a/mm/umm_heap/umm_zalloc.c b/mm/umm_heap/umm_zalloc.c
-index 30d621f3..aa0b00c7 100644
+index 30d621f3714..aa0b00c73ec 100644
 --- a/mm/umm_heap/umm_zalloc.c
 +++ b/mm/umm_heap/umm_zalloc.c
 @@ -30,6 +30,7 @@
@@ -652,7 +461,7 @@ index 30d621f3..aa0b00c7 100644
  #endif
  }
 diff --git a/sched/Kconfig b/sched/Kconfig
-index d26775e1..89a3b0cc 100644
+index d26775e1e35..89a3b0cc4cd 100644
 --- a/sched/Kconfig
 +++ b/sched/Kconfig
 @@ -1965,6 +1965,29 @@ config SIG_EVTHREAD_HPWORK
@@ -686,7 +495,7 @@ index d26775e1..89a3b0cc 100644
  	bool "Default signal actions"
  	default n
 diff --git a/sched/signal/CMakeLists.txt b/sched/signal/CMakeLists.txt
-index dbf143de..6e03d388 100644
+index dbf143de0ca..6e03d388de1 100644
 --- a/sched/signal/CMakeLists.txt
 +++ b/sched/signal/CMakeLists.txt
 @@ -60,4 +60,8 @@ if(CONFIG_SIG_DEFAULT)
@@ -699,7 +508,7 @@ index dbf143de..6e03d388 100644
 +
  target_sources(sched PRIVATE ${SRCS})
 diff --git a/sched/signal/Make.defs b/sched/signal/Make.defs
-index 827785c1..b983336a 100644
+index 827785c1cb6..b983336ab96 100644
 --- a/sched/signal/Make.defs
 +++ b/sched/signal/Make.defs
 @@ -42,6 +42,10 @@ ifeq ($(CONFIG_SIG_DEFAULT),y)
@@ -714,7 +523,7 @@ index 827785c1..b983336a 100644
  
  DEPPATH += --dep-path signal
 diff --git a/sched/signal/sig_default.c b/sched/signal/sig_default.c
-index 9b256009..79bbf2ec 100644
+index 9b256009ef0..79bbf2ec1ad 100644
 --- a/sched/signal/sig_default.c
 +++ b/sched/signal/sig_default.c
 @@ -534,6 +534,32 @@ bool nxsig_iscatchable(int signo)
@@ -751,10 +560,10 @@ index 9b256009..79bbf2ec 100644
   * Name: nxsig_default
   *
 diff --git a/sched/signal/sig_dispatch.c b/sched/signal/sig_dispatch.c
-index 3c43fb61..f97a3bcf 100644
+index 7fed34c8a2e..1f730589e00 100644
 --- a/sched/signal/sig_dispatch.c
 +++ b/sched/signal/sig_dispatch.c
-@@ -865,7 +865,7 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
+@@ -869,7 +869,7 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
          }
  #endif
  
@@ -763,7 +572,7 @@ index 3c43fb61..f97a3bcf 100644
        /* Check if the signal is masked OR if the signal is received while
         * we are processing a system call -- in either case, it will be
         * added to the list of pending signals. Unmasked user signal
-@@ -910,7 +910,8 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
+@@ -914,7 +914,8 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
              {
                nxsig_wakeup_task(stcb, info);
  
@@ -773,7 +582,7 @@ index 3c43fb61..f97a3bcf 100644
                /* Must also add signal action if in system call */
  
                if (masked == 0 && !ignored)
-@@ -1005,6 +1006,22 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
+@@ -1009,6 +1010,22 @@ int nxsig_tcbdispatch(FAR struct tcb_s *stcb, FAR siginfo_t *info,
  
        if (masked == 0)
          {
@@ -798,7 +607,7 @@ index 3c43fb61..f97a3bcf 100644
             */
 diff --git a/sched/signal/sig_syscall.c b/sched/signal/sig_syscall.c
 new file mode 100644
-index 00000000..cc7f1a41
+index 00000000000..cc7f1a41c3c
 --- /dev/null
 +++ b/sched/signal/sig_syscall.c
 @@ -0,0 +1,132 @@
@@ -935,7 +744,7 @@ index 00000000..cc7f1a41
 +  rtcb->flags |= flags;
 +}
 diff --git a/sched/signal/signal.h b/sched/signal/signal.h
-index fc69df7e..7f303fe0 100644
+index f1c3a40dd8f..992f7895e04 100644
 --- a/sched/signal/signal.h
 +++ b/sched/signal/signal.h
 @@ -196,6 +196,7 @@ void               nxsig_release_action(FAR sigactq_t *sigact);
@@ -947,7 +756,7 @@ index fc69df7e..7f303fe0 100644
                                   bool defaction);
  int                nxsig_default_initialize(FAR struct tcb_s *tcb);
 diff --git a/sched/task/task.h b/sched/task/task.h
-index 5e30c0f9..b4981856 100644
+index 81f384d6935..0cdcb0badce 100644
 --- a/sched/task/task.h
 +++ b/sched/task/task.h
 @@ -68,11 +68,12 @@ bool nxnotify_cancellation(FAR struct tcb_s *tcb);
@@ -966,12 +775,15 @@ index 5e30c0f9..b4981856 100644
  #  define HAVE_TASK_KCANCEL 1
  
  /* Values of tcb->kcancel */
-@@ -80,17 +81,20 @@ bool nxnotify_cancellation(FAR struct tcb_s *tcb);
+@@ -80,6 +81,7 @@ bool nxnotify_cancellation(FAR struct tcb_s *tcb);
  #  define TASK_KCANCEL       (1 << 0) /* Ends when the system call is over */
  #  define TASK_KCANCEL_UWAIT (1 << 1) /* Waits for a mutex of user code */
  #  define TASK_KCANCEL_EXIT  (1 << 2) /* In its own end, as _exit() */
 +#  define TASK_KCANCEL_SIG   (1 << 3) /* A pending signal ends the thread */
  
+ /* The end of its process cancels this user thread (forced cancellation) */
+ 
+@@ -90,13 +92,15 @@ bool nxnotify_cancellation(FAR struct tcb_s *tcb);
  bool nxtask_kcancel_notify(FAR struct tcb_s *tcb);
  void nxtask_kcancel(void);
  bool nxtask_kcancel_wait(FAR struct tcb_s *tcb, FAR sem_t *sem);
@@ -990,7 +802,7 @@ index 5e30c0f9..b4981856 100644
        (atomic_read(&(tcb)->shared_flags) & TCB_FLAG_EXIT_PROCESSING) == 0)
  
  /* Such a thread waits for a mutex of user code: the wait ends */
-@@ -110,6 +114,7 @@ bool nxtask_kcancel_wait(FAR struct tcb_s *tcb, FAR sem_t *sem);
+@@ -117,6 +121,7 @@ bool nxtask_kcancel_wait(FAR struct tcb_s *tcb, FAR sem_t *sem);
  #  define nxtask_kcancel_notify(tcb) false
  #  define nxtask_kcancel()
  #  define nxtask_kcancel_wait(tcb, sem) false
@@ -999,10 +811,10 @@ index 5e30c0f9..b4981856 100644
  #  define nxtask_kcancel_uwait(tcb) false
  #  define nxtask_kcancel_exit(tcb)
 diff --git a/sched/task/task_cancelpt.c b/sched/task/task_cancelpt.c
-index cf6e5d30..93fba6ea 100644
+index 01f6de62179..15fd5ffd133 100644
 --- a/sched/task/task_cancelpt.c
 +++ b/sched/task/task_cancelpt.c
-@@ -409,6 +409,48 @@ bool nxtask_kcancel_wait(FAR struct tcb_s *tcb, FAR sem_t *sem)
+@@ -408,6 +408,48 @@ bool nxtask_kcancel_wait(FAR struct tcb_s *tcb, FAR sem_t *sem)
  #endif
  }
  
@@ -1051,7 +863,7 @@ index cf6e5d30..93fba6ea 100644
  /****************************************************************************
   * Name: nxtask_kcancel
   *
-@@ -433,12 +475,20 @@ void nxtask_kcancel(void)
+@@ -432,12 +474,20 @@ void nxtask_kcancel(void)
     * It goes before the end: nx_pthread_exit() comes here again.
     */
  
@@ -1074,10 +886,10 @@ index cf6e5d30..93fba6ea 100644
             (tcb->flags & TCB_FLAG_SYSCALL) == 0;
    if (cancel)
 diff --git a/sched/task/task_restart.c b/sched/task/task_restart.c
-index 61dc71fa..78f14125 100644
+index 47ef9664ba1..b980b0bc581 100644
 --- a/sched/task/task_restart.c
 +++ b/sched/task/task_restart.c
-@@ -146,6 +146,13 @@ static void nxtask_reset_task(FAR struct tcb_s *tcb, bool remove)
+@@ -149,6 +149,13 @@ static void nxtask_reset_task(FAR struct tcb_s *tcb, bool remove)
    tcb->kcancel = 0;
  #endif
  
@@ -1092,7 +904,7 @@ index 61dc71fa..78f14125 100644
  
    tcb->sched_priority = tcb->init_priority;
 diff --git a/tools/mksyscall.c b/tools/mksyscall.c
-index 63b8d8cc..c20fe5d6 100644
+index 63b8d8cc700..c20fe5d66ac 100644
 --- a/tools/mksyscall.c
 +++ b/tools/mksyscall.c
 @@ -678,6 +678,11 @@ static FILE *open_wrapper(void)
@@ -1159,102 +971,221 @@ index 63b8d8cc..c20fe5d6 100644
  
    /* Tail end of the function.  If the wrapped (real) function has no return
     * value, do nothing.
--- 
-2.43.0
 
-From 99cb6cfead9bc5382fdb9862097621ce94de3041 Mon Sep 17 00:00:00 2001
+From f9fc8d843fdc76cd144e618ed829cd8de9119231 Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
-Date: Sun, 27 Dec 2026 09:10:17 +0000
-Subject: [PATCH 4/9] sched/task: Report the exit status of the thread that
- ends the process.
+Date: Sun, 27 Dec 2026 17:38:47 +0100
+Subject: [PATCH 3/3] sched/task: Give the process the exit status of the
+ ending thread.
 
-If a thread that is not the main thread calls exit(), or if a signal ends
-the process in such a thread, the main thread ends with EXIT_SUCCESS, and
-waitpid() returns status 0.  Keep the status of the thread that ends the
-process in the group, and use it for the threads that are canceled.
+If a thread that is not the main thread calls exit(), it cancels the main
+thread, and the parent gets the status of that cancellation: waitpid()
+returns status 0.  It is the same if a signal ends the process in such a
+thread.  If the main thread ended before with pthread_exit(), the parent
+also gets 0.
+
+Keep the status of the first thread that ends the task group in the group,
+and use it as the exit status of each thread that ends after it.  Each of
+these threads saves it for the parent, because the main thread can be gone.
+
+group_kill_children() now tests GROUP_FLAG_EXITING in the critical section,
+so that two threads that call exit() at the same time do not both set the
+status.
 
 Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
 ---
- include/nuttx/sched.h      |  1 +
- sched/group/group.h        | 14 ++++++++++++++
- sched/signal/sig_default.c |  1 +
- sched/task/exit.c          |  1 +
- sched/task/task_exithook.c |  9 +++++++++
- 5 files changed, 26 insertions(+)
+ include/nuttx/sched.h            |  1 +
+ sched/group/group.h              |  2 +-
+ sched/group/group_killchildren.c | 12 ++++---
+ sched/signal/sig_default.c       |  2 +-
+ sched/task/exit.c                |  2 +-
+ sched/task/task_exithook.c       | 55 ++++++++++++++++++++++++--------
+ sched/task/task_restart.c        |  3 +-
+ 7 files changed, 55 insertions(+), 22 deletions(-)
 
 diff --git a/include/nuttx/sched.h b/include/nuttx/sched.h
-index 1f4f62c9..137f882a 100644
+index 10bb5bfdb1f..552084bd03f 100644
 --- a/include/nuttx/sched.h
 +++ b/include/nuttx/sched.h
-@@ -538,6 +538,7 @@ struct task_group_s
+@@ -571,6 +571,7 @@ struct task_group_s
  
  #ifdef HAVE_GROUP_MEMBERS
    sq_queue_t tg_members;            /* List of members for task             */
-+  uint8_t tg_endstatus;             /* Exit status if a thread ends it all  */
++  uint8_t tg_endstatus;             /* Status of the thread that ends it    */
  #  if CONFIG_SCHED_CRITMONITOR_MAXTIME_THREAD >= 0
    clock_t tg_run_time;              /* Run time of the members that left    */
  #  endif
 diff --git a/sched/group/group.h b/sched/group/group.h
-index 67abb844..8f82d414 100644
+index 5e5be34dbb3..911d8251410 100644
 --- a/sched/group/group.h
 +++ b/sched/group/group.h
-@@ -93,6 +93,20 @@ void group_del_waiter(FAR struct task_group_s *group);
+@@ -93,7 +93,7 @@ void group_del_waiter(FAR struct task_group_s *group);
+ #ifdef HAVE_GROUP_MEMBERS
  int group_foreachchild(FAR struct task_group_s *group,
                         foreachchild_t handler, FAR void *arg);
- int group_kill_children(FAR struct tcb_s *tcb);
-+
-+/* The thread that ends the process decides its exit status, also if it is
-+ * not the main thread (nxtask_exithook()).  Only the first one counts.
-+ */
-+
-+#  define group_set_endstatus(group, status) \
-+     do \
-+       { \
-+         if (((group)->tg_flags & GROUP_FLAG_EXITING) == 0) \
-+           { \
-+             (group)->tg_endstatus = (status); \
-+           } \
-+       } \
-+     while (0)
+-int group_kill_children(FAR struct tcb_s *tcb);
++int group_kill_children(FAR struct tcb_s *tcb, int status);
  #ifdef CONFIG_SIG_SIGSTOP_ACTION
  int group_suspend_children(FAR struct tcb_s *tcb);
  int group_continue(FAR struct tcb_s *tcb);
+diff --git a/sched/group/group_killchildren.c b/sched/group/group_killchildren.c
+index 3f30e4e4ebe..98fe5e50861 100644
+--- a/sched/group/group_killchildren.c
++++ b/sched/group/group_killchildren.c
+@@ -232,29 +232,33 @@ again:
+  *   all of its child pthreads must be terminated.
+  *
+  * Input Parameters:
+- *   tcb - TCB of the task to be retained.
++ *   tcb    - TCB of the task to be retained.
++ *   status - The exit status of the group.  The first thread that ends the
++ *            group gives it (see nxtask_exithook()).
+  *
+  * Returned Value:
+  *   None
+  *
+  ****************************************************************************/
+ 
+-int group_kill_children(FAR struct tcb_s *tcb)
++int group_kill_children(FAR struct tcb_s *tcb, int status)
+ {
+   irqstate_t flags;
+ 
+   DEBUGASSERT(tcb->group);
+ 
++  flags = enter_critical_section();
++
+   if (tcb->group->tg_flags & GROUP_FLAG_EXITING)
+     {
++      leave_critical_section(flags);
+       return 0;
+     }
+ 
+-  flags = enter_critical_section();
+-
+   /* Tell the children that this group has started exiting */
+ 
+   tcb->group->tg_flags |= GROUP_FLAG_EXITING;
++  tcb->group->tg_endstatus = status;
+ 
+ #if defined(CONFIG_GROUP_KILL_CHILDREN_TIMEOUT_MS) && \
+             CONFIG_GROUP_KILL_CHILDREN_TIMEOUT_MS != 0
 diff --git a/sched/signal/sig_default.c b/sched/signal/sig_default.c
-index 79bbf2ec..04a2e6f8 100644
+index 79bbf2ec1ad..2417c170c25 100644
 --- a/sched/signal/sig_default.c
 +++ b/sched/signal/sig_default.c
-@@ -235,6 +235,7 @@ static void nxsig_abnormal_termination(int signo)
+@@ -235,7 +235,7 @@ static void nxsig_abnormal_termination(int signo)
     */
  
    atomic_or(&rtcb->shared_flags, TCB_FLAG_FORCED_CANCEL);
-+  group_set_endstatus(rtcb->group, EXIT_FAILURE);
-   group_kill_children(rtcb);
+-  group_kill_children(rtcb);
++  group_kill_children(rtcb, EXIT_FAILURE);
  #endif
  
+   if ((atomic_read(&rtcb->shared_flags) & TCB_FLAG_EXIT_PROCESSING) != 0)
 diff --git a/sched/task/exit.c b/sched/task/exit.c
-index a76753d8..d23285b5 100644
+index c7e1efdb29f..f1ff8454b75 100644
 --- a/sched/task/exit.c
 +++ b/sched/task/exit.c
-@@ -73,6 +73,7 @@ void _exit(int status)
+@@ -73,7 +73,7 @@ void _exit(int status)
  
    if ((tcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_KERNEL)
      {
-+      group_set_endstatus(tcb->group, status);
-       group_kill_children(tcb);
+-      group_kill_children(tcb);
++      group_kill_children(tcb, status);
      }
  
+ #endif
 diff --git a/sched/task/task_exithook.c b/sched/task/task_exithook.c
-index 24fd2e09..aca91251 100644
+index 1392511131e..c6557706f08 100644
 --- a/sched/task/task_exithook.c
 +++ b/sched/task/task_exithook.c
-@@ -544,6 +544,15 @@ void nxtask_exithook(FAR struct tcb_s *tcb, int status, tstate_t exit_state)
+@@ -101,6 +101,30 @@ static bool nxtask_lastmember(FAR struct tcb_s *tcb)
+ }
+ #endif
+ 
++/****************************************************************************
++ * Name: nxtask_statuspid
++ *
++ * Description:
++ *   Return the PID that the exit status of the thread is for, or
++ *   INVALID_PROCESS_ID if the parent does not get this status.  The parent
++ *   gets the status of the main thread, and the status of each thread when
++ *   a thread ends the whole group: the main thread can have ended before.
++ *
++ ****************************************************************************/
++
++#if defined(CONFIG_SCHED_HAVE_PARENT) || defined(CONFIG_SCHED_WAITPID)
++static inline pid_t nxtask_statuspid(FAR struct tcb_s *tcb)
++{
++  if ((tcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_PTHREAD)
++    {
++      return tcb->pid;
++    }
++
++  return (tcb->group->tg_flags & GROUP_FLAG_EXITING) != 0 ?
++         tcb->group->tg_pid : INVALID_PROCESS_ID;
++}
++#endif
++
+ /****************************************************************************
+  * Name: nxtask_exitstatus
+  *
+@@ -123,7 +147,7 @@ static inline void nxtask_exitstatus(FAR struct task_group_s *group,
+     {
+       /* No.. Find the exit status entry for this task in the parent TCB */
+ 
+-      child = group_find_child(group, ctcb->pid);
++      child = group_find_child(group, nxtask_statuspid(ctcb));
+       if (child)
+         {
+           /* Save the exit status..  For the case of HAVE_GROUP_MEMBERS,
+@@ -306,14 +330,9 @@ static inline void nxtask_sigchild(pid_t ppid, FAR struct tcb_s *ctcb,
+       return;
+     }
+ 
+-  /* Save the exit status now if this is the main thread of the task group
+-   * that is exiting. Only the exiting main task of a task group carries
+-   * interpretable exit  Check if this is the main task that is exiting.
+-   */
++  /* Save the exit status now if it is the one of the task group */
+ 
+-#ifndef CONFIG_DISABLE_PTHREAD
+-  if ((ctcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_PTHREAD)
+-#endif
++  if (nxtask_statuspid(ctcb) != INVALID_PROCESS_ID)
+     {
+       nxtask_exitstatus(pgrp, ctcb, status);
+     }
+@@ -501,14 +520,11 @@ static inline void nxtask_exitwakeup(FAR struct tcb_s *tcb, int status)
+ 
+   if (group)
+     {
+-      /* Only tasks (and kernel threads) return valid status.  Record the
+-       * exit status when the task exists.  The group, however, may still
+-       * be executing.
++      /* Record the exit status of the task group.  The group, however, may
++       * still be executing.
+        */
+ 
+-#ifndef CONFIG_DISABLE_PTHREAD
+-      if ((tcb->flags & TCB_FLAG_TTYPE_MASK) != TCB_FLAG_TTYPE_PTHREAD)
+-#endif
++      if (nxtask_statuspid(tcb) != INVALID_PROCESS_ID)
+         {
+           /* Report the exit status.  We do not nullify tg_statloc here
+            * because we want to prevent other tasks from registering for
+@@ -631,6 +647,17 @@ void nxtask_exithook(FAR struct tcb_s *tcb, int status, tstate_t exit_state)
  
    flags = enter_critical_section();
  
 +#ifdef HAVE_GROUP_MEMBERS
-+  /* If another thread ends the process, the status is from that thread */
++  /* If a thread ends the whole task group, its status is the exit status,
++   * also for the threads that it cancels.
++   */
 +
-+  if ((atomic_read(&tcb->shared_flags) & TCB_FLAG_FORCED_CANCEL) != 0)
++  if ((tcb->group->tg_flags & GROUP_FLAG_EXITING) != 0)
 +    {
 +      status = tcb->group->tg_endstatus;
 +    }
@@ -1263,6 +1194,24 @@ index 24fd2e09..aca91251 100644
    /* Under certain conditions, nxtask_exithook() can be called multiple
     * times.  A bit in the TCB was set the first time this function was
     * called.  If that bit is set, then just exit doing nothing more..
--- 
-2.43.0
-
+diff --git a/sched/task/task_restart.c b/sched/task/task_restart.c
+index b980b0bc581..ad33a8b28ec 100644
+--- a/sched/task/task_restart.c
++++ b/sched/task/task_restart.c
+@@ -28,6 +28,7 @@
+ 
+ #include <sys/types.h>
+ #include <sched.h>
++#include <stdlib.h>
+ #include <errno.h>
+ 
+ #include <nuttx/irq.h>
+@@ -117,7 +118,7 @@ static void nxtask_reset_task(FAR struct tcb_s *tcb, bool remove)
+   /* Kill any children of this thread */
+ 
+ #ifdef HAVE_GROUP_MEMBERS
+-  group_kill_children(tcb);
++  group_kill_children(tcb, EXIT_SUCCESS);
+ 
+   /* The task group is reused after a restart.  It is no longer exiting once
+    * all of the old child threads have been removed.

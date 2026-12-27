@@ -1,0 +1,55 @@
+tools/Config.mk: Give wrapsymbol only the flag that it tests.
+
+With CONFIG_LIB_SYSCALL_WRAPPER, which CONFIG_SIG_SYSCALL_DEFER needs, NuttX gave
+all the flags of the compiler to its tool wrapsymbol. If they have quotes, as for
+the ESP32-S3 with Wi-Fi, the shell did not understand the command, and the build
+stopped.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/tools/Config.mk b/tools/Config.mk
+index f1c02ddac4e..f56654bf606 100644
+--- a/tools/Config.mk
++++ b/tools/Config.mk
+@@ -309,18 +309,21 @@ endef
+ # With CONFIG_LIB_SYSCALL_WRAPPER, every object is post-processed to rename
+ # the syscall symbols in it (defined ones to __real_<name>, undefined ones to
+ # __wrap_<name>) so that the linker --wrap option is not needed.
++#
++# $2 are the compiler flags.  The tool only tests if they define __KERNEL__, so
++# give it only that: other flags can have quotes, which end the argument.
+ 
+ WRAPSYMBOLCMD = $(TOPDIR)$(DELIM)syscall$(DELIM)wrapsymbol.cmd
+ 
+ define WRAPSYMBOL
+-	$(Q) $(TOPDIR)$(DELIM)tools$(DELIM)wrapsymbol$(HOSTEXEEXT) $1 @$(WRAPSYMBOLCMD)
++	$(Q) $(TOPDIR)$(DELIM)tools$(DELIM)wrapsymbol$(HOSTEXEEXT) $1 @$(WRAPSYMBOLCMD) --cflags="$(findstring __KERNEL__,$2)"
+ endef
+ 
+ define COMPILE
+ 	$(ECHO_BEGIN)"CC: $1 "
+ 	$(Q) $(CCACHE) $(CC) -c $(CFLAGS) $3 $($(strip $1)_CFLAGS) $1 -o $2
+ 	$(ECHO_END)
+-	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2)) --cflags="$(CFLAGS) $($(strip $1)_CFLAGS)"
++	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2,$(CFLAGS) $($(strip $1)_CFLAGS)))
+ endef
+ 
+ # COMPILEXX - Default macro to compile one C++ file
+@@ -340,7 +343,7 @@ define COMPILEXX
+ 	$(ECHO_BEGIN)"CXX: $1 "
+ 	$(Q) $(CCACHE) $(CXX) -c $(CXXFLAGS) $3 $($(strip $1)_CXXFLAGS) $1 -o $2
+ 	$(ECHO_END)
+-	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2)) --cflags="$(CXXFLAGS) $($(strip $1)_CXXFLAGS)"
++	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2,$(CXXFLAGS) $($(strip $1)_CXXFLAGS)))
+ endef
+ 
+ # COMPILERUST - Default macro to compile one Rust file
+@@ -443,7 +446,7 @@ define ASSEMBLE
+ 	$(ECHO_BEGIN)"AS: $1 "
+ 	$(Q) $(CCACHE) $(CC) -c $(AFLAGS) $1 $($(strip $1)_AFLAGS) -o $2
+ 	$(ECHO_END)
+-	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2)) --cflags="$(CXXFLAGS) $($(strip $1)_CXXFLAGS)"
++	$(if $(CONFIG_LIB_SYSCALL_WRAPPER),$(call WRAPSYMBOL,$2,$(CXXFLAGS) $($(strip $1)_CXXFLAGS)))
+ endef
+ 
+ # INSTALL_LIB - Install a library $1 into target $2

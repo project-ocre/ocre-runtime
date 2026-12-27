@@ -22,8 +22,8 @@
 set -e
 
 # They have to match, because they are developed together
-NUTTX_COMMIT=9ce0720bab6a1258be2e5eaa812bab4df0294776
-NUTTX_APPS_COMMIT=957fe41842e4178a7392f0ae54372069386f9661
+NUTTX_COMMIT=f9ce00c3ef591ce397af4d27e1663da659c3ebb3
+NUTTX_APPS_COMMIT=60f23844dd763f4d5507932cc2f21899a03d0789
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
