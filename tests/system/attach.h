@@ -309,6 +309,51 @@ void test_attach_terminated(void)
 	assert_running();
 }
 
+/* One signal must be enough. The command cannot write anything here, because nobody reads the terminal. */
+static void terminate_attached(const char *command)
+{
+	int status = 0;
+	pid_t ended = 0;
+	static struct terminal terminal;
+
+	terminal_start(&terminal, command);
+	usleep(1500000);
+	TEST_ASSERT_EQUAL_INT(0, waitpid(terminal.pid, &status, WNOHANG));
+	TEST_ASSERT_EQUAL_INT(0, kill(terminal.pid, SIGTERM));
+
+	for (int i = 0; i < 300 && !ended; i++) {
+		usleep(10000);
+		ended = waitpid(terminal.pid, &status, WNOHANG);
+	}
+
+	if (!ended) {
+		kill(terminal.pid, SIGKILL);
+		waitpid(terminal.pid, &status, 0);
+	}
+
+	close(terminal.fd);
+	TEST_ASSERT_TRUE_MESSAGE(ended, "The signal was lost");
+	TEST_ASSERT_EQUAL_INT(1, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+	assert_running();
+}
+
+void test_attach_terminated_with_a_full_terminal(void)
+{
+	attach_run("((while sleep 0.02; do seq 2000; done) | " OCRE_CLI
+		   " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1",
+		   "");
+	terminate_attached("exec " OCRE_CLI " attach id 2> /dev/null");
+}
+
+void test_attach_terminated_while_nobody_reads_the_input(void)
+{
+	/* Complete lines, because the terminal of the container drops what does not fit in a line */
+
+	attach_run(OCRE_CLI " run -d -i -n id " SLEEP_IMAGE "; rm -f input; mkfifo input", "id\n");
+	terminate_attached("yes > input & exec " OCRE_CLI " attach id < input 2> /dev/null");
+	attach_run("rm input", "");
+}
+
 static volatile sig_atomic_t alarms;
 
 static void handle_alarm(int signum)
@@ -407,6 +452,8 @@ void test_attach_fails(void)
 		RUN_TEST(test_attach_streams);                                                                         \
 		RUN_TEST(test_attach_in_background);                                                                   \
 		RUN_TEST(test_attach_terminated);                                                                      \
+		RUN_TEST(test_attach_terminated_with_a_full_terminal);                                                 \
+		RUN_TEST(test_attach_terminated_while_nobody_reads_the_input);                                         \
 		RUN_TEST(test_attach_with_other_signals);                                                              \
 		RUN_TEST(test_attach_without_input);                                                                   \
 		RUN_TEST(test_attach_slow_reader);                                                                     \

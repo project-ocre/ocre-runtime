@@ -867,6 +867,16 @@ struct attached {
 #define CHUNK_SIZE 4096
 #define CTRL_C	   0x03
 
+/* A signal can arrive during a write that has already taken a part of the data. Then the write does not fail. */
+static volatile sig_atomic_t signal_arrived;
+
+static void handle_signal(int signum)
+{
+	(void)signum;
+
+	signal_arrived = 1;
+}
+
 static void close_end(int *fd)
 {
 	if (*fd >= 0) {
@@ -908,11 +918,11 @@ static int write_all(const struct attached *attached, int fd, const char *data, 
 		/* A terminal can still block, if there is not enough space for all of it */
 
 		pthread_sigmask(SIG_SETMASK, attached->wait_mask, &blocked);
-		ssize_t written = write(fd, data, len);
+		ssize_t written = signal_arrived ? 0 : write(fd, data, len);
 		const int error = errno;
 		pthread_sigmask(SIG_SETMASK, &blocked, NULL);
 
-		if (written < 0 && (error != EINTR || attached->wait_mask) && error != EAGAIN) {
+		if (signal_arrived || (written < 0 && error != EINTR && error != EAGAIN)) {
 			return -1;
 		}
 
@@ -1005,7 +1015,7 @@ static int copy(struct attached *attached)
 {
 	bool input_open = attached->terminal || attached->has_input;
 
-	while (attached->container[1] >= 0 || attached->container[2] >= 0) {
+	while (!signal_arrived && (attached->container[1] >= 0 || attached->container[2] >= 0)) {
 		struct pollfd pfds[] = {
 			{.fd = input_open ? attached->user[0] : -1, .events = POLLIN},
 			{.fd = attached->container[1], .events = POLLIN},
@@ -1038,7 +1048,35 @@ static int copy(struct attached *attached)
 		}
 	}
 
-	return 0;
+	return signal_arrived ? -1 : 0;
+}
+
+/* The same, but it fails if the user wants to end the command with a signal */
+static int copy_until_signal(struct attached *attached)
+{
+	static const int signals[] = {SIGTERM, SIGHUP, SIGINT};
+	struct sigaction old_actions[sizeof(signals) / sizeof(signals[0])];
+	const struct sigaction action = {.sa_handler = handle_signal};
+
+	if (!attached->wait_mask) {
+		return copy(attached);
+	}
+
+	/* The client has blocked them, so nothing is lost before this */
+
+	signal_arrived = 0;
+
+	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+		sigaction(signals[i], &action, &old_actions[i]);
+	}
+
+	const int rc = copy(attached);
+
+	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+		sigaction(signals[i], &old_actions[i], NULL);
+	}
+
+	return rc;
 }
 
 /* The supervisor must never wait for the user. So it gets pipes, and this copies the data between them and the files of
@@ -1095,7 +1133,7 @@ static enum ocre_ipc_error attach(const struct local *local, const struct ocre_i
 	}
 
 	if (!ret) {
-		const int rc = copy(&attached);
+		const int rc = copy_until_signal(&attached);
 
 		ret = rc < 0 ? OCRE_IPC_ERROR_FAILED : OCRE_IPC_OK;
 		ocre_ipc_add(answer, "left", rc > 0 ? "1" : NULL);
