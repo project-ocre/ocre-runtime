@@ -51,7 +51,7 @@ void ocre_connection_close(struct connection *connection)
 }
 
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
-			 const sigset_t *wait_mask, struct ocre_ipc_message *answer)
+			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer)
 {
 	if (verbose) {
 		const char *id = ocre_ipc_get(request, "id");
@@ -60,7 +60,7 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
 			ocre_ipc_get_info(request->request)->name, id ? id : "none");
 	}
 
-	int rc = ocre_ipc_call(connection->socket_path, request, fds, wait_mask, answer);
+	int rc = ocre_ipc_call(connection->socket_path, request, fds, wait, answer);
 
 	if (verbose && !rc) {
 		fprintf(stderr, "Response: %s\n", answer->error ? "error" : "ok");

@@ -1197,7 +1197,7 @@ static int life_cycle_worker(void *arg)
 		int exit_code = -1;
 
 		struct ocre_container *container = create_with_filesystem(arg);
-		if (!container || ocre_container_start(container) || ocre_container_wait(container, &exit_code) ||
+		if (!container || ocre_container_start(container) || ocre_container_wait(container, &exit_code, -1) ||
 		    exit_code != 8 || ocre_context_get_container_by_id(context, arg) != container ||
 		    ocre_context_remove_container(context, container)) {
 			return -1;

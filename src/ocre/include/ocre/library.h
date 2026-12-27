@@ -18,7 +18,8 @@ struct ocre_context;
  * This function initializes the Ocre Library and register optional additional runtime engines. It must be called
  * before any other function of the Ocre Library. It can be called again after ocre_deinitialize().
  *
- * @param vtable A pointer to a NULL-terminated Array of runtime engine vtables to register. Can be NULL.
+ * @param vtable A pointer to a NULL-terminated Array of runtime engine vtables to register. Can be NULL. Each vtable
+ * must stay valid until ocre_deinitialize() returns. The array itself is only used during this call.
  *
  * @return 0 on success, non-zero on failure
  */

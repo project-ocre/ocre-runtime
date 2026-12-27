@@ -37,6 +37,7 @@ There is only one set of containers. So there are no options to choose a daemon 
 Only on Zephyr:
 
 - The command works in all the shells at the same time, such as the console, telnet and MCUmgr. With MCUmgr there is no keyboard, so `ocre attach` is not possible, and `ocre logs -f` cannot be stopped.
+- Ctrl-C works as on Linux for the commands that wait for a container. Such a command also reads all the other keys, so what you type after its first second is lost.
 - The output and the errors of a container both go to the shell. Pipes and files as input and output are not possible.
 
 Only on NuttX:

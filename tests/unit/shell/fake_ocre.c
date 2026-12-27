@@ -258,8 +258,15 @@ static int change(const char *name, const struct ocre_container *container)
 	return fake.result;
 }
 
-int ocre_container_start_and_wait(struct ocre_container *container, int *status)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
 {
+	if (fake.cancelled && cancel_fd >= 0 && !container->detached) {
+		container->status = OCRE_CONTAINER_STATUS_RUNNING;
+		fake.cancelled--;
+		change("start", container);
+		return 1;
+	}
+
 	if (status) {
 		*status = container->detached ? 0 : container->exit_code;
 	}
@@ -283,9 +290,14 @@ int ocre_container_stop(struct ocre_container *container)
 	return rc;
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd)
 {
-	record("logs(%s follow=%d in=%d fds=%d,%d) ", container->id, follow, stdin_fd, stdout_fd, stderr_fd);
+	if (fake.cancelled && follow && cancel_fd >= 0) {
+		record("logs(%s follow=1) ", container->id);
+		return 1;
+	}
+
+	record("logs(%s follow=%d cancel=%d fds=%d,%d) ", container->id, follow, cancel_fd, stdout_fd, stderr_fd);
 
 	return fake.result;
 }
@@ -314,6 +326,7 @@ int ocre_container_kill(struct ocre_container *container)
 	if (!rc) {
 		fake.kill_time_ms = fake.time_ms + fake.kill_delay_ms;
 		fake.killed = container;
+		container->gone = fake.gone_after_kill;
 	}
 
 	return rc;
@@ -329,13 +342,28 @@ int ocre_container_unpause(struct ocre_container *container)
 	return change("unpause", container);
 }
 
-int ocre_container_wait(struct ocre_container *container, int *status)
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd)
 {
 	if (!fake.result && status) {
 		*status = container->exit_code;
 	}
 
-	return change("wait", container);
+	const int rc = change("wait", container);
+
+	if (container->gone) {
+		return -1;
+	}
+
+	if (fake.cancelled && cancel_fd >= 0) {
+		fake.cancelled--;
+		return 1;
+	}
+
+	if (container == fake.killed) {
+		fake.time_ms = fake.kill_time_ms;
+	}
+
+	return rc;
 }
 
 ocre_container_status_t ocre_container_get_status(struct ocre_container *container)

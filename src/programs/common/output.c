@@ -568,6 +568,19 @@ void ocre_output_do_not_wait(struct ocre_output *output)
 	output->do_not_wait = true;
 }
 
+void ocre_output_close_targets(struct ocre_output *output)
+{
+	for (int i = 0; i < STREAM_COUNT; i++) {
+		struct input *input = &output->inputs[i];
+
+		/* What is not sent yet is already in the log */
+
+		close_fd(&input->target);
+		input->len = 0;
+		input->sent = 0;
+	}
+}
+
 bool ocre_output_is_active(const struct ocre_output *output)
 {
 	return output->inputs[0].fd >= 0 || output->inputs[1].fd >= 0;

@@ -45,14 +45,19 @@
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
 /* The runtime engine of a container that does not name one. Ocre does not look at the image for this. */
-#define DEFAULT_RUNTIME	       "wamr/wasip1"
+#define DEFAULT_RUNTIME		"wamr/wasip1"
 
-#define LOG_FOLLOW_INTERVAL_US 100000
-#define ATTACH_INTERVAL_US     20000
-#define CTRL_C		       0x03
+#define LOG_FOLLOW_INTERVAL_US	100000
+#define ATTACH_INTERVAL_US	20000
+
+/* How often to look if a wait is cancelled. It begins with the first one, and becomes slower. */
+#define CANCEL_INTERVAL_MS	50
+#define LAST_CANCEL_INTERVAL_MS 500
+
+#define CTRL_C			0x03
 
 /* For a container that has ended, but its thread did not tell this yet */
-#define EXIT_TIMEOUT_MS	       1000
+#define EXIT_TIMEOUT_MS		1000
 
 /* An output stream that is logged */
 struct logged_stream {
@@ -100,7 +105,7 @@ struct ocre_container {
 	bool thread_ended;	     /* It has ended, but nobody has joined its thread yet */
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
-	int foreground[2]; /* Where the output also goes to if it is not detached */
+	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
 	int input;	   /* Our end of the input for who is attached. -1 if it has none. */
 	int container_input;
 	int empty_input; /* What it reads if it is detached and has no input. -1 if it is not. */
@@ -153,7 +158,12 @@ static bool log_output(void *arg, const void *data, size_t len)
 	/* Somebody waits for the container, so they also want to see its output */
 
 	while (!container->detached && len) {
-		ssize_t written = write(container->foreground[stream->number - 1], bytes, len);
+		const int fd = __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
+		if (fd < 0) {
+			break;
+		}
+
+		ssize_t written = write(fd, bytes, len);
 		if (written <= 0) {
 			return written == 0 || errno != EPIPE;
 		}
@@ -1306,8 +1316,66 @@ static int create_thread(struct ocre_container *container)
 #endif
 }
 
-/* The container can be removed while this waits, so the caller has to hold it */
-static int wait_locked(struct ocre_container *container, int *status)
+/* Only for something that does not block. Otherwise, it only means that there was nothing to read. */
+static bool is_gone(ssize_t len)
+{
+	return len < 0 && errno != EAGAIN && errno != EINTR;
+}
+
+/* The caller does not want to wait anymore. It does not matter what can be read. */
+static bool is_cancelled(int cancel_fd)
+{
+	char data[16];
+
+	if (cancel_fd < 0) {
+		return false;
+	}
+
+	const ssize_t len = read(cancel_fd, data, sizeof(data));
+
+	return len >= 0 || is_gone(len);
+}
+
+/* Wait for the end of the container, or for the next time to look if this is cancelled. Returns 1 if it is cancelled.
+ *
+ * Nothing can wait for a condition and for a file descriptor at the same time. On Zephyr, not even poll() can wait for
+ * a key of the shell.
+ */
+static int wait_or_cancel_locked(struct ocre_container *container, const struct waiter *waiter, int cancel_fd,
+				 int64_t *interval_ms)
+{
+	if (cancel_fd < 0) {
+		const int rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
+
+		if (rc) {
+			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
+		}
+
+		return rc ? -1 : 0;
+	}
+
+	/* Reading can call a function of the caller, which could use the container */
+
+	unlock(container);
+	const bool cancelled = is_cancelled(cancel_fd);
+	lock(container);
+
+	if (waiter->exited || cancelled) {
+		return waiter->exited ? 0 : 1;
+	}
+
+	const int rc = wait_until_locked(container, ocre_now_ms() + *interval_ms);
+
+	if (rc == ETIMEDOUT) {
+		*interval_ms = 2 * *interval_ms < LAST_CANCEL_INTERVAL_MS ? 2 * *interval_ms : LAST_CANCEL_INTERVAL_MS;
+		return 0;
+	}
+
+	return rc ? -1 : 0;
+}
+
+/* The container can be removed while this waits, so the caller has to hold it. Returns 1 if it was cancelled. */
+static int wait_locked(struct ocre_container *container, int *status, int cancel_fd)
 {
 	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_CREATED ||
 	    container->status == OCRE_CONTAINER_STATUS_ERROR) {
@@ -1325,13 +1393,15 @@ static int wait_locked(struct ocre_container *container, int *status)
 		LL_PREPEND(container->waiting, &waiter);
 	}
 
+	int64_t interval_ms = CANCEL_INTERVAL_MS;
+
+	LOG_INF("Waiting for container '%s'", container->id);
+
 	while (!waiter.exited) {
-		LOG_INF("Container '%s' is running", container->id);
-		int rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
+		const int rc = wait_or_cancel_locked(container, &waiter, cancel_fd, &interval_ms);
 		if (rc) {
-			LOG_ERR("Failed to wait on stop conditional variable: rc=%d", rc);
 			LL_DELETE(container->waiting, &waiter);
-			return -1;
+			return rc;
 		}
 	}
 
@@ -1348,7 +1418,7 @@ static int wait_locked(struct ocre_container *container, int *status)
 }
 
 /* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
-static int start_container(struct ocre_container *container, bool *not_started, int *exit_status)
+static int start_container(struct ocre_container *container, bool *not_started, int *exit_status, int cancel_fd)
 {
 	int ret = -1;
 
@@ -1411,10 +1481,21 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 		if (!container->detached) {
 			/* This will block until the container thread exits */
 
-			ret = wait_locked(container, exit_status);
-			if (ret) {
+			ret = wait_locked(container, exit_status, cancel_fd);
+			if (ret < 0) {
 				LOG_ERR("Failed to wait for container '%s'", container->id);
 			}
+
+			if (ret > 0) {
+				/* It goes on, but the files belong to the caller. So now it is as for a detached one.
+				 */
+
+				for (int i = 0; i < 2; i++) {
+					__atomic_store_n(&container->foreground[i], -1, __ATOMIC_RELAXED);
+				}
+			}
+		} else if (exit_status) {
+			*exit_status = 0;
 		}
 	}
 
@@ -1426,16 +1507,12 @@ finish:
 
 int ocre_container_start(struct ocre_container *container)
 {
-	return ocre_container_start_and_wait(container, NULL);
+	return ocre_container_start_and_wait(container, NULL, -1);
 }
 
-int ocre_container_start_and_wait(struct ocre_container *container, int *status)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
 {
 	bool not_started = false;
-
-	if (status) {
-		*status = 0;
-	}
 
 	if (!container) {
 		LOG_ERR("Invalid arguments");
@@ -1448,7 +1525,7 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status)
 
 	struct ocre_context *context = container->auto_remove;
 
-	int rc = start_container(container, &not_started, status);
+	int rc = start_container(container, &not_started, status, cancel_fd);
 
 	/* If it runs, it removes itself when it ends. Nobody else does it for one that could not be started. After it
 	 * was removed, do not use the context: it can be gone too.
@@ -1651,7 +1728,7 @@ int ocre_container_unpause(struct ocre_container *container)
 			     OCRE_CONTAINER_STATUS_PAUSED, OCRE_CONTAINER_STATUS_RUNNING);
 }
 
-int ocre_container_wait(struct ocre_container *container, int *status)
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd)
 {
 	if (!container) {
 		LOG_ERR("Invalid container");
@@ -1664,7 +1741,7 @@ int ocre_container_wait(struct ocre_container *container, int *status)
 
 	container->references++;
 
-	int ret = wait_locked(container, status);
+	int ret = wait_locked(container, status, cancel_fd);
 
 	release_locked(container);
 
@@ -1699,12 +1776,6 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	}
 
 	return container->detached;
-}
-
-/* Nobody is there anymore to type something. Otherwise, it only means that nothing was typed. */
-static bool is_gone(ssize_t len)
-{
-	return len < 0 && errno != EAGAIN && errno != EINTR;
 }
 
 /* Nobody reads what we write anymore. For example, "head" only wants the first lines. This is not an error. */
@@ -1814,10 +1885,11 @@ static bool get_log(struct ocre_container *container, struct ocre_log_buffer **l
 	return running;
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd)
 {
 	int ret = 0;
 	bool running;
+	bool cancelled = false;
 	struct ocre_log_buffer *log;
 	struct ocre_log_position position = {0};
 
@@ -1831,8 +1903,6 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 	}
 
 	do {
-		char keys[16];
-
 		running = get_log(container, &log) && follow;
 
 		/* Without follow, this is about what is in the log now. A container that writes faster than its log is
@@ -1843,18 +1913,18 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int stdin
 
 		ret = log ? print_log(log, &position, follow ? NULL : &end, running, stdout_fd, stderr_fd) : 0;
 
-		if (running) {
-			ssize_t len = stdin_fd >= 0 ? read(stdin_fd, keys, sizeof(keys)) : 0;
+		cancelled = running && ret >= 0 && is_cancelled(cancel_fd);
 
-			running = len <= 0 ? !is_gone(len) : !memchr(keys, CTRL_C, len);
-		}
-
-		if (running && !ret) {
+		if (running && !ret && !cancelled) {
 			usleep(LOG_FOLLOW_INTERVAL_US);
 		}
-	} while (running && ret >= 0);
+	} while (running && ret >= 0 && !cancelled);
 
 	end_reading(container);
+
+	if (cancelled) {
+		return 1;
+	}
 
 	return ret < 0 && ret != READER_IS_GONE ? -1 : 0;
 }

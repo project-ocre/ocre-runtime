@@ -132,14 +132,23 @@ int ocre_container_start(struct ocre_container *container);
  * The same as ocre_container_start(). A container that is not detached has ended when this returns, and with
  * auto_remove it is already removed. So this is the only way to always get its exit status.
  *
+ * The wait can be cancelled, as in ocre_container_wait(). Then the container has started, and it goes on. From then on,
+ * its output is handled as the one of a detached container. Only what it writes at this moment can still go to the
+ * files of ocre_container_set_foreground(). With auto_remove, the container is still removed when it ends, so call
+ * ocre_context_hold_container() before this if you need the pointer after it.
+ *
+ * If this program is a client of the daemon, and it ends or crashes while it waits here, the daemon kills the
+ * container. But not if there is a cancel_fd: then the container goes on also in this case.
+ *
  * @param container A pointer to the container to start
  * @param[out] status A pointer to store the exit status of a container that is not detached, as in
  * ocre_container_wait(). It is 0 for a detached container, which still runs. It means nothing if this fails. Can be
  * NULL
+ * @param cancel_fd A file descriptor to stop waiting, as in ocre_container_wait(). -1 if this cannot be cancelled.
  *
- * @return Zero on success, non-zero on failure
+ * @return Zero on success, 1 if it was cancelled, negative on failure
  */
-int ocre_container_start_and_wait(struct ocre_container *container, int *status);
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd);
 
 /**
  * @brief Release a container that was held with ocre_context_hold_container()
@@ -265,15 +274,23 @@ int ocre_container_kill(struct ocre_container *container);
  *
  * If the container is in other states, it will fail.
  *
+ * If the wait is cancelled, nothing happens to the container. This is for example for a program that has to end, or
+ * whose user does not want to wait anymore. If the container has already ended, this is not cancelled.
+ *
  * The exit status tells how the container ended. Use OCRE_WIFEXITED(), OCRE_WEXITSTATUS(), OCRE_WIFSIGNALED() and
  * OCRE_WTERMSIG() to read it.
  *
  * @param container A pointer to the container to wait for
- * @param[out] status A pointer to store the exit status of the container. Can be NULL
+ * @param[out] status A pointer to store the exit status of the container. Can be NULL. If this is cancelled or fails,
+ * it does not change.
+ * @param cancel_fd A file descriptor to cancel the wait, for example one end of a pipe. -1 if this cannot be cancelled.
+ * The wait is cancelled when there is something to read, or when the other end is closed. It does not matter what there
+ * is, and this function can read it. The file descriptor must not block (O_NONBLOCK). The Ocre Library only looks at it
+ * from time to time, so it can take half a second.
  *
- * @return Zero on success, non-zero on failure
+ * @return Zero on success, 1 if it was cancelled, negative on failure
  */
-int ocre_container_wait(struct ocre_container *container, int *status);
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd);
 
 /**
  * @brief Write the logs of a container to files
@@ -289,14 +306,13 @@ int ocre_container_wait(struct ocre_container *container, int *status);
  * @param container A pointer to the container to get the logs of
  * @param follow Also write the new output, and only return when the container is not running, and is not going to start
  * again because of its restart policy
- * @param stdin_fd Only on Zephyr and NuttX: a file descriptor that does not block, to stop following if the user types
- * Ctrl-C, or if it fails with something else than EAGAIN. Negative if there is none.
+ * @param cancel_fd A file descriptor to stop following, as in ocre_container_wait(). -1 if this cannot be cancelled.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  *
- * @return Zero on success, also if nobody reads the files until the end, non-zero on failure
+ * @return Zero on success, also if nobody reads the files until the end, 1 if it was cancelled, negative on failure
  */
-int ocre_container_logs(struct ocre_container *container, bool follow, int stdin_fd, int stdout_fd, int stderr_fd);
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd);
 
 /**
  * @brief Connect to a container that is already running

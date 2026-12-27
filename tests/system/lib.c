@@ -288,7 +288,7 @@ static void *fake_wait(void *arg)
 
 	int status = -1;
 
-	if (ocre_container_wait(arg, &status)) {
+	if (ocre_container_wait(arg, &status, -1)) {
 		status = -2;
 	}
 
@@ -355,7 +355,7 @@ void test_ocre_container_wait_restarted(void)
 			TEST_ASSERT_EQUAL_INT(FAKE_EXIT_STATUS, (int)(intptr_t)status);
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	}
 
 	fake_teardown();
@@ -468,7 +468,7 @@ void test_runtime_engine_defaults(void)
 
 	dup2(stdout_pair[1], STDOUT_FILENO);
 
-	const int rc = ocre_container_start(container) || ocre_container_wait(container, &status);
+	const int rc = ocre_container_start(container) || ocre_container_wait(container, &status, -1);
 
 	fflush(stdout);
 	dup2(saved, STDOUT_FILENO);

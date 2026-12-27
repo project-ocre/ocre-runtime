@@ -63,7 +63,10 @@
 #define START_DELAY_MS 0
 #endif
 
-#define NEVER INT64_MAX
+/* What the user types while a short command runs is for the next one */
+#define CANCEL_AFTER_MS 1000
+
+#define NEVER		INT64_MAX
 
 struct command {
 	bool used;
@@ -80,8 +83,10 @@ struct command {
 	bool interrupted; /* The user has typed Ctrl-C */
 	bool gone;	  /* Nobody waits for the command anymore */
 
+	int64_t start_time;
 	struct getopt_s options;
 	bool reading; /* The command looks for Ctrl-C by itself */
+	bool watched; /* The main thread can still be in poll() with the terminal */
 
 	struct ocre_container *foreground; /* The container that it waits for. Ctrl-C kills it. */
 	bool killing;			   /* The main thread uses it now, so it must stay valid */
@@ -216,12 +221,16 @@ int ocred_getopt(int argc, char *const argv[], const char *options)
 	return ocred_getopt_long(argc, argv, options, NULL, NULL);
 }
 
-int ocred_container_start_and_wait(struct ocre_container *container, int *status)
+int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
 {
 	struct command *command = get_command();
 
+	/* The main thread kills the container when the user does not want to wait anymore. Check kill_foreground(). */
+
+	(void)cancel_fd;
+
 	if (ocre_container_is_detached(container)) {
-		return ocre_container_start_and_wait(container, status);
+		return ocre_container_start_and_wait(container, status, -1);
 	}
 
 	/* The shell holds the container until the command ends */
@@ -235,7 +244,7 @@ int ocred_container_start_and_wait(struct ocre_container *container, int *status
 	command->foreground = container;
 	pthread_mutex_unlock(&mutex);
 
-	const int rc = ocre_container_start_and_wait(container, status);
+	const int rc = ocre_container_start_and_wait(container, status, -1);
 
 	pthread_mutex_lock(&mutex);
 
@@ -306,7 +315,7 @@ static void forget_user(struct command *command)
 	}
 }
 
-/* The shell expects Ctrl-C from a file */
+/* What only has something to read after Ctrl-C, or if the user is gone */
 static ssize_t read_interrupt(void *arg, void *data, size_t size)
 {
 	ssize_t len = 0;
@@ -315,8 +324,6 @@ static ssize_t read_interrupt(void *arg, void *data, size_t size)
 	pthread_mutex_lock(&mutex);
 
 	if (!command->reading) {
-		/* By default, only one thread can use poll() with a connection, so the main thread has to stop first */
-
 		command->reading = true;
 		wake_up();
 	}
@@ -350,9 +357,17 @@ static ssize_t read_input(void *arg, void *data, size_t size)
 		return len;
 	}
 
+	/* By default, only one thread can use poll() with a connection. For the second one it fails, as if the user was
+	 * gone. So the main thread has to stop first. Until then, there is nothing to read.
+	 */
+
+	pthread_mutex_lock(&mutex);
+	const bool watched = command->watched;
+	pthread_mutex_unlock(&mutex);
+
 	/* This must not wait, but the terminal also belongs to other programs, so do not change its flags */
 
-	if (poll(&pfd, 1, 0) <= 0) {
+	if (watched || poll(&pfd, 1, 0) <= 0) {
 		return 0;
 	}
 
@@ -369,6 +384,20 @@ static ssize_t read_input(void *arg, void *data, size_t size)
 	return len > 0 ? len : 0;
 }
 
+/* The same for a terminal that does not send a signal for Ctrl-C. The other keys are lost. */
+static ssize_t read_cancel(void *arg, void *data, size_t size)
+{
+	const struct command *command = arg;
+
+	if (get_time_ms() - command->start_time < CANCEL_AFTER_MS) {
+		return 0;
+	}
+
+	const ssize_t len = read_input(arg, data, size);
+
+	return len > 0 && !memchr(data, COMMAND_INTERRUPT, len) ? 0 : len;
+}
+
 static bool ignore_output(void *arg, const void *data, size_t len)
 {
 	(void)arg;
@@ -382,23 +411,26 @@ static bool ignore_output(void *arg, const void *data, size_t len)
 static int execute(struct command *command, int argc, char *argv[])
 {
 	int ret = -1;
+
+	command->start_time = get_time_ms();
+
 	const struct ocre_platform_stream input = {.read = read_input, .write = ignore_output, .arg = command};
-	const struct ocre_platform_stream interrupt = {
-		.read = !command->is_terminal || command->has_signals ? read_interrupt : read_input,
+	const struct ocre_platform_stream cancel = {
+		.read = !command->is_terminal || command->has_signals ? read_interrupt : read_cancel,
 		.write = ignore_output,
 		.arg = command,
 	};
 
 	struct ocre_shell_io io = {
 		.in = ocre_platform_open_stream(&input),
-		.interrupt = ocre_platform_open_stream(&interrupt),
+		.cancel = ocre_platform_open_stream(&cancel),
 		.terminal = command->is_terminal,
 		.out = command->fds[STDOUT_FILENO],
 		.err = command->fds[STDERR_FILENO],
 		.mode = "daemon",
 	};
 
-	if (io.in < 0 || io.interrupt < 0) {
+	if (io.in < 0 || io.cancel < 0) {
 		dprintf(io.err, "Failed to open the input: %s\n", strerror(errno));
 	} else {
 		ret = ocre_shell(context, &io, argc, argv);
@@ -408,8 +440,8 @@ static int execute(struct command *command, int argc, char *argv[])
 		close(io.in);
 	}
 
-	if (io.interrupt >= 0) {
-		close(io.interrupt);
+	if (io.cancel >= 0) {
+		close(io.cancel);
 	}
 
 	return ret;
@@ -693,12 +725,12 @@ static void process(int listener, int timeout_ms)
 		struct command *command = &commands[i];
 		const bool active = command->used && command->received && !command->gone && !command->finished;
 
+		command->watched = active && command->is_terminal && !command->reading;
+
 		/* The terminal only tells if the connection to it was lost */
 
 		pfds[count++] = (struct pollfd){.fd = active ? command->socket : -1, .events = POLLIN};
-		pfds[count++] = (struct pollfd){
-			.fd = active && command->is_terminal && !command->reading ? command->fds[STDIN_FILENO] : -1,
-		};
+		pfds[count++] = (struct pollfd){.fd = command->watched ? command->fds[STDIN_FILENO] : -1};
 	}
 
 	pthread_mutex_unlock(&mutex);

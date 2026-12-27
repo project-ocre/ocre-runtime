@@ -200,7 +200,7 @@ static int run(const struct process_params *params, int messages)
 		fprintf(stderr, "It is not possible to stop this container, only to kill it\n");
 	}
 
-	const int rc = ocre_container_wait(container, &message.exit_status);
+	const int rc = ocre_container_wait(container, &message.exit_status, -1);
 
 	redirect_messages(params);
 

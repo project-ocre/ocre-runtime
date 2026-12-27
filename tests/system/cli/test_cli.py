@@ -1492,7 +1492,6 @@ class ExitStatus(TestCase):
 class CtrlC(TestCase):
     """The user does not want to wait anymore"""
 
-    @needs("has_foreground_interrupt")
     def test_run(self):
         first.start_command("ocre run -n c cli.wasm out hello wait")
         first.expect("hello\n")
@@ -1503,14 +1502,14 @@ class CtrlC(TestCase):
         self.assertEqual("137\n", self.ok("ocre wait c"))
         # The same for one that already exists, and that never waits
         self.ok("ocre rm c")
-        self.ok("ocre create -n c cli.wasm out hello busy")
+        what = "busy" if target.has_preemption else "wait"
+        self.ok(f"ocre create -n c cli.wasm out hello {what}")
         first.start_command("ocre start c")
         first.expect("hello\n")
         first.type(CTRL_C)
         self.assertFalse(first.finish_command()[1])
         self.assertEqual("137\n", self.ok("ocre wait c"))
 
-    @needs("has_foreground_interrupt")
     def test_automatic_removal(self):
         first.start_command("ocre run --rm -n c cli.wasm out hello wait")
         first.expect("hello\n")
@@ -1522,7 +1521,6 @@ class CtrlC(TestCase):
             first.wait(0.1)
         self.assertEqual({}, self.containers())
 
-    @needs("has_foreground_interrupt")
     def test_wait(self):
         self.ok("ocre run -d -n c cli.wasm wait")
         first.start_command("ocre wait c")
@@ -1533,6 +1531,20 @@ class CtrlC(TestCase):
         self.assertStatus("RUNNING", "c")
         self.assertEqual("c\n", self.ok("ocre kill c"))
         self.assertEqual("137\n", self.ok("ocre wait c"))
+
+    def test_logs(self):
+        # The second terminal of NuttX does not send a signal for Ctrl-C, so the command has to look for it
+        self.ok("ocre run -d -n c cli.wasm tick")
+        for terminal, line in ((first, "tick 020\n"), (second, "tick 040\n")):
+            if terminal:
+                with self.subTest(line):
+                    terminal.start_command("ocre logs -f c")
+                    # Some seconds later, it still follows
+                    terminal.expect(line)
+                    terminal.type(CTRL_C)
+                    self.assertFalse(terminal.finish_command()[1])
+                    self.assertEqual(130, terminal.status)
+        self.assertStatus("RUNNING", "c")
 
 
 class NuttxDaemon(TestCase):

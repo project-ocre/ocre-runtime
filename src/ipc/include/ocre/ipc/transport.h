@@ -9,6 +9,7 @@
 #define OCRE_IPC_TRANSPORT_H
 
 #include <signal.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -75,6 +76,20 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const 
 		      struct ocre_ipc_message *answer);
 
 /**
+ * @brief What can end the wait for an answer. Then the call fails, and the daemon sees that the client is gone.
+ */
+struct ocre_ipc_wait {
+	/** The signals to block while waiting, as in ppoll(). One of the others ends the wait. NULL if none does. */
+	const sigset_t *mask;
+
+	/** A file descriptor that ends the wait when it can be read or is closed. Negative if there is none. */
+	int cancel_fd;
+
+	/** Set to true if it was the file descriptor */
+	bool cancelled;
+};
+
+/**
  * @brief Send a request to the daemon and wait for the answer
  *
  * Besides the same user and root, at OCRE_IPC_DEFAULT_SOCKET_PATH the daemon can also be run by the user that owns the
@@ -83,13 +98,12 @@ int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const 
  * @param path Path of the control socket
  * @param request The request
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent to the daemon, or NULL
- * @param wait_mask The signals to block while waiting, as in ppoll(). If one of the others arrives, this fails, and the
- * daemon sees that the client is gone. NULL if no signal should do this.
+ * @param wait What can end the wait for the answer. NULL if only the answer can.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
  *
  * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, const sigset_t *wait_mask,
+int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
 		  struct ocre_ipc_message *answer);
 
 #endif /* OCRE_IPC_TRANSPORT_H */

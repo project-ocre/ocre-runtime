@@ -99,6 +99,13 @@ int ocre_output_attach(struct ocre_output *output, const int fds[3]);
 void ocre_output_do_not_wait(struct ocre_output *output);
 
 /**
+ * @brief Close the targets
+ *
+ * From now on, the output only goes to the log and to the attached clients.
+ */
+void ocre_output_close_targets(struct ocre_output *output);
+
+/**
  * @brief Check if there can be more output of the container
  *
  * This is false after all the copies of the ends are closed, and everything is copied.

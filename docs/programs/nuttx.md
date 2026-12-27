@@ -73,7 +73,7 @@ It needs `CONFIG_TTY_SIGINT=y`. As on Linux, what it does depends on the command
 | `ocre run` and `ocre start` of a container that is not detached | Kills the container |
 | `ocre attach` | Kills the container |
 | `ocre attach` with an input that is not a terminal, and `ocre logs -f` | Only stop showing the output |
-| Any other | You get the shell back, but `ocred` finishes what it was doing. For example, `ocre stop` still stops the container, and `ocre pull` still downloads the image |
+| Any other | You get the shell back, but `ocred` finishes what it was doing. For example, `ocre pull` still downloads the image |
 
 In a telnet session, NuttX only looks for Ctrl-C when a program reads from the terminal. So there it works for `ocre attach`, `ocre logs -f`, and a container that is reading its input, but not for the others. Use `ocre kill` in another session instead.
 

@@ -53,7 +53,7 @@ int start_worker(void *container);
 #define ASSERT_EXIT_CODE(expected, container)                                                                          \
 	do {                                                                                                           \
 		int exit_code_ = WAIT_NOTHING;                                                                         \
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &exit_code_));                                 \
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &exit_code_, -1));                             \
 		TEST_ASSERT_EQUAL_INT(expected, exit_code_);                                                           \
 	} while (0)
 

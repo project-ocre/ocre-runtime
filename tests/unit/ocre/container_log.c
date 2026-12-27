@@ -466,7 +466,7 @@ static void test_destroy_during_automatic_removal(void)
 	ocre_container_release(container);
 }
 
-static void test_logs_follow_until_ctrl_c(void)
+static void test_logs_follow_until_cancelled(void)
 {
 	struct worker worker;
 	struct ocre_container *container = start_container("c");
@@ -478,25 +478,33 @@ static void test_logs_follow_until_ctrl_c(void)
 
 	/* It only stops following. The container still runs. */
 
-	type("x" CTRL_C);
-	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	type("x");
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
 	TEST_ASSERT_EQUAL_INT(0, f->killed);
 	ASSERT_STATUS(RUNNING, container);
 
 	finish_container(container, f);
 }
 
-static void test_logs_follow_until_user_is_gone(void)
+static void test_logs_follow_is_already_cancelled(void)
 {
 	struct ocre_container *container = start_container("c");
 	struct fake_container *f = fake_last();
 
-	/* It is not possible to read from this end */
+	/* It is not possible to read from this end. What there is until now is still printed. */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, true, keyboard[1], screen[1], errors[1]));
+	fake_write(f, 1, "text\n");
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_logs(container, true, keyboard[1], screen[1], errors[1]));
+	expect(screen[0], "text\n");
 	ASSERT_STATUS(RUNNING, container);
 
+	/* If it does not follow the container, or this has ended, there is nothing to cancel */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, false, keyboard[1], screen[1], errors[1]));
+	expect(screen[0], "text\n");
 	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_logs(container, true, keyboard[1], screen[1], errors[1]));
+	expect(screen[0], "text\n");
 }
 
 static void test_logs_until_reader_is_gone(void)
@@ -625,6 +633,53 @@ static void test_foreground(void)
 	expect(errors[0], "err\n");
 }
 
+static int cancelled_start_worker(void *container)
+{
+	return ocre_container_start_and_wait(container, NULL, keyboard[0]);
+}
+
+/* Who has started the container does not wait anymore, and can close the files. The container goes on, as if it was
+ * detached.
+ */
+static void test_foreground_is_cancelled(void)
+{
+	struct worker worker;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL);
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	worker_start(&worker, cancelled_start_worker, container);
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(fake_write(f, 1, "out\n"));
+	expect(screen[0], "out\n");
+
+	type("x");
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_TRUE(fake_write(f, 1, "more\n"));
+	TEST_ASSERT_TRUE(fake_write(f, 2, "err\n"));
+	expect_nothing(screen[0]);
+	expect_nothing(errors[0]);
+
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "out\nmore\n");
+	expect(errors[0], "err\n");
+
+	fake_exit(f, 0);
+	ASSERT_EXIT_CODE(0, container);
+
+	/* The next time, it is for who starts it */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	worker_start(&worker, start_worker, container);
+	fake_wait_executing(f, 2);
+	TEST_ASSERT_TRUE(fake_write(f, 1, "again\n"));
+	expect(screen[0], "again\n");
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
 /* Only who starts the container chooses where it writes */
 static void test_foreground_of_a_running_container(void)
 {
@@ -678,7 +733,7 @@ static void test_foreground_of_the_next_run(void)
 	fake_wait_executing(f, 1);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&first));
 	fake_exit(f, 0);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, other[1], other[1]));
 	worker_start(&second, start_worker, container);
@@ -1196,8 +1251,8 @@ int main(void)
 	RUN_TEST(test_follow_until_the_last_restart);
 	RUN_TEST(test_follow_automatic_removal);
 	RUN_TEST(test_destroy_during_automatic_removal);
-	RUN_TEST(test_logs_follow_until_ctrl_c);
-	RUN_TEST(test_logs_follow_until_user_is_gone);
+	RUN_TEST(test_logs_follow_until_cancelled);
+	RUN_TEST(test_logs_follow_is_already_cancelled);
 	RUN_TEST(test_logs_until_reader_is_gone);
 	RUN_TEST(test_logs_cannot_be_written);
 	RUN_TEST(test_logs_without_memory);
@@ -1205,6 +1260,7 @@ int main(void)
 	RUN_TEST(test_output_cannot_be_opened);
 	RUN_TEST(test_input_cannot_be_opened);
 	RUN_TEST(test_foreground);
+	RUN_TEST(test_foreground_is_cancelled);
 	RUN_TEST(test_foreground_of_a_running_container);
 	RUN_TEST(test_foreground_of_the_next_run);
 	RUN_TEST(test_foreground_after_a_failed_start);

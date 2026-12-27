@@ -47,7 +47,7 @@ static int run(struct ocre_context *ocre, const char *image, const struct ocre_c
 		}
 	}
 
-	if (ocre_container_wait(container, &status)) {
+	if (ocre_container_wait(container, &status, -1)) {
 		fprintf(stderr, "Failed to wait for container\n");
 		return -1;
 	}

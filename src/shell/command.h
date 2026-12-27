@@ -19,6 +19,7 @@
  */
 #define OCRE_SHELL_FAILED      1
 #define OCRE_SHELL_NOT_STARTED 125 /* 'run' and 'start': this is not the exit code of the container */
+#define OCRE_SHELL_CANCELLED   130 /* The same as for a program that Ctrl-C ends */
 
 /* What all the commands need */
 struct ocre_shell_session {

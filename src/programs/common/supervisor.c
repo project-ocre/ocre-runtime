@@ -49,6 +49,7 @@ static bool exited;	   /* We got the exit status */
 static int exit_status;	   /* Only valid if exited */
 static bool stopped;	   /* The user does not want it to be running anymore */
 static bool paused;	   /* The process is suspended */
+static bool goes_on;	   /* The container goes on if who has started it is gone */
 static int64_t start_time; /* When the process was started */
 static int64_t restart_time = NEVER;
 static int64_t kill_time = NEVER; /* When to kill the container, because the supervisor has to end */
@@ -410,6 +411,7 @@ static enum ocre_ipc_error handle_start(struct client *client, const struct ocre
 	ocre_output_reset(output);
 
 	stopped = false;
+	goes_on = ocre_ipc_get(request, "keep");
 
 	if (ocre_restart_parse(config.restart, &restart) || start_process(client->fds, direct)) {
 		return OCRE_IPC_ERROR_FAILED;
@@ -590,9 +592,18 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 
 static void handle_disconnected(const struct client *client)
 {
-	/* Who has started a container that is not detached does not want it anymore */
+	if (client->request != OCRE_IPC_START || config.detached) {
+		return;
+	}
 
-	if (client->request == OCRE_IPC_START && !config.detached) {
+	if (goes_on) {
+		/* From now on, it is as if it was detached */
+
+		redirect_messages();
+		ocre_output_close_targets(output);
+	} else {
+		/* Who has started the container does not want it anymore */
+
 		stop();
 	}
 }

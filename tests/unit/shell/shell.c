@@ -36,6 +36,8 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
+static int cancel_fd = -1;
+
 /* Run with separate arguments. The strings are never modified, so it is fine to remove the const. */
 static int run_args(const char *const *args)
 {
@@ -56,7 +58,7 @@ static int run_args(const char *const *args)
 	int result =
 		ocre_shell(fake_context,
 			   &(struct ocre_shell_io){
-				   .in = STDIN_FILENO, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO},
+				   .in = STDIN_FILENO, .cancel = cancel_fd, .out = STDOUT_FILENO, .err = STDERR_FILENO},
 			   argc, argv);
 	capture_stop();
 
@@ -177,7 +179,7 @@ static void count_verbose(void)
 static void test_set_verbose(void)
 {
 	const struct ocre_shell_io io = {
-		.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO, .set_verbose = count_verbose};
+		.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO, .set_verbose = count_verbose};
 
 	verbose_calls = 0;
 	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
@@ -600,7 +602,7 @@ static void test_stop(void)
 static void test_kill_waits(void)
 {
 	int ends[2];
-	struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+	struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
 	char *argv[] = {"ocre", "kill", "c", NULL};
 
 	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
@@ -615,8 +617,8 @@ static void test_kill_waits(void)
 	ASSERT_ACCEPTED("stop -t 1 c", "stop(c) kill(c) ");
 	TEST_ASSERT_EQUAL_INT(15000, fake.time_ms);
 
-	/* It does not end. The first time, nobody can press Ctrl-C. The second time, the user has done it, and before
-	 * this has typed something for the next command.
+	/* It does not end. The first time, nobody can tell that this takes too long. The second time, the user has
+	 * done it.
 	 */
 
 	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
@@ -629,8 +631,8 @@ static void test_kill_waits(void)
 		fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
 
 		if (i) {
-			io.in = io.interrupt = ends[0];
-			TEST_ASSERT_EQUAL_INT(4, write(ends[1], "abc\x03", 4));
+			io.in = io.cancel = ends[0];
+			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
 		}
 
 		optind = 0;
@@ -638,15 +640,92 @@ static void test_kill_waits(void)
 		int rc = ocre_shell(fake_context, &io, 3, argv);
 		capture_stop();
 
-		TEST_ASSERT_NOT_EQUAL(0, rc);
+		TEST_ASSERT_EQUAL_INT(i ? 130 : 1, rc);
 		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
 		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 		TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "has not ended yet"));
-		TEST_ASSERT_EQUAL_INT(i ? 1000 : 10000, fake.time_ms);
+		TEST_ASSERT_EQUAL_INT(i ? 0 : 10000, fake.time_ms);
 	}
 
 	close(ends[0]);
 	close(ends[1]);
+}
+
+/* The user does not want to wait anymore. A container that is not detached ends too, as on Linux. */
+static void test_cancel(void)
+{
+	/* A container that was killed ends after 3 seconds, if the user still waits for this */
+
+	static const struct {
+		const char *command;
+		const char *calls; /* The last ones */
+		int times;	   /* That the user does not want to wait */
+		int time_ms;
+	} cases[] = {
+		{"wait c", "wait(c) ", 1, 0},
+		{"logs -f c", "logs(c follow=1) ", 1, 0},
+		{"stop c", "stop(c) ", 1, 0},
+		{"start c", "start(c) kill(c) wait(c) ", 1, 3000},
+		{"start c", "start(c) kill(c) wait(c) ", 2, 0},
+		{"run image", "start(random) kill(random) wait(random) ", 1, 3000},
+		{"run image", "start(random) kill(random) wait(random) ", 2, 0},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int ends[2];
+		const char *command = cases[i].command;
+		const bool stop = !strcmp(command, "stop c");
+
+		fake_ocre_reset();
+		fake.cancelled = cases[i].times;
+		fake.ignores_stop = true;
+		fake.kill_delay_ms = 3000;
+		add_container("c", !strcmp(command, "start c") ? OCRE_CONTAINER_STATUS_EXITED
+							       : OCRE_CONTAINER_STATUS_RUNNING);
+
+		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+		TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+
+		/* This one does not wait in the library */
+
+		if (stop) {
+			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		}
+
+		cancel_fd = ends[0];
+		const int rc = run(command);
+		cancel_fd = -1;
+		close(ends[0]);
+		close(ends[1]);
+
+		const size_t len = strlen(cases[i].calls);
+
+		TEST_ASSERT_EQUAL_INT_MESSAGE(130, rc, command);
+		TEST_ASSERT_GREATER_OR_EQUAL_size_t(len, strlen(fake.calls));
+		TEST_ASSERT_EQUAL_STRING(cases[i].calls, fake.calls + strlen(fake.calls) - len);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, command);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stderr, command);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].time_ms, fake.time_ms, command);
+	}
+
+	/* With --rm, it can already be gone. This is not a problem for the user. */
+
+	fake_ocre_reset();
+	fake.cancelled = 1;
+	fake.gone_after_kill = true;
+	cancel_fd = open("/dev/null", O_RDONLY);
+	TEST_ASSERT_EQUAL_INT(130, run("run --rm image"));
+	close(cancel_fd);
+	cancel_fd = -1;
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+	/* A detached container goes on, and nobody has waited for it */
+
+	fake_ocre_reset();
+	fake.cancelled = 1;
+	ASSERT_ACCEPTED("run -d image", "create(image runtime=- id=- detached=1 fds=0,0,0 argv=[] envp=[] "
+					"capabilities=[] mounts=[]) start(random) ");
 }
 
 static void test_container_commands_report_failure(void)
@@ -982,8 +1061,8 @@ static void test_logs(void)
 
 	for (int status = 1; status < 7; status++) {
 		fake.containers[0].status = status;
-		ASSERT_ACCEPTED("logs c", "logs(c follow=0 in=-1 fds=1,2) ");
-		ASSERT_ACCEPTED("logs -f c", "logs(c follow=1 in=-1 fds=1,2) ");
+		ASSERT_ACCEPTED("logs c", "logs(c follow=0 cancel=-1 fds=1,2) ");
+		ASSERT_ACCEPTED("logs -f c", "logs(c follow=1 cancel=-1 fds=1,2) ");
 	}
 
 	/* Only the output of the container, so that it is possible to redirect it */
@@ -1028,7 +1107,7 @@ static void test_attach(void)
 
 	/* There is no keyboard, for example with MCUmgr */
 
-	const struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+	const struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
 
 	fake.calls[0] = '\0';
 	optind = 0;
@@ -1072,7 +1151,7 @@ static void test_separate_shells(void)
 		int argc = 1;
 		const struct ocre_shell_io io = {
 			.in = -1,
-			.interrupt = -1,
+			.cancel = -1,
 			.out = open(tmp_path("out"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 			.err = open(tmp_path("err"), O_RDWR | O_CREAT | O_TRUNC, 0600),
 		};
@@ -1110,11 +1189,11 @@ static void test_separate_shells(void)
 
 	/* Also the commands that only pass the file descriptors on */
 
-	const struct ocre_shell_io io = {.in = -1, .interrupt = -1, .out = 7, .err = 8};
+	const struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = 7, .err = 8};
 	fake.calls[0] = '\0';
 	optind = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "logs", "c", NULL}));
-	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 in=-1 fds=7,8) ", fake.calls);
+	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 cancel=-1 fds=7,8) ", fake.calls);
 }
 
 /* Volumes */
@@ -1251,6 +1330,7 @@ int main(void)
 	RUN_TEST(test_container_commands_in_each_status);
 	RUN_TEST(test_stop);
 	RUN_TEST(test_kill_waits);
+	RUN_TEST(test_cancel);
 	RUN_TEST(test_container_commands_report_failure);
 	RUN_TEST(test_container_commands_wrong_arguments);
 	RUN_TEST(test_container_is_gone);

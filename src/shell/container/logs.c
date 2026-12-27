@@ -52,7 +52,12 @@ int ocre_shell_cmd_container_logs(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (ocre_container_logs(container, follow, session->io->interrupt, session->io->out, session->io->err)) {
+	const int rc = ocre_container_logs(container, follow, session->io->cancel, session->io->out, session->io->err);
+	if (rc > 0) {
+		return OCRE_SHELL_CANCELLED;
+	}
+
+	if (rc) {
 		ocre_shell_message(session, "Failed to get the logs of container '%s'\n", id);
 		return -1;
 	}

@@ -31,9 +31,11 @@ void ocre_connection_close(struct connection *connection)
 }
 
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
-			 const sigset_t *wait_mask, struct ocre_ipc_message *answer)
+			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer)
 {
-	ocre_local_call((struct local *)connection, request, fds, -1, wait_mask, answer);
+	/* There is nothing to cancel: this is only for the ocre program, which ends at a signal */
+
+	ocre_local_call((struct local *)connection, request, fds, -1, wait ? wait->mask : NULL, answer);
 
 	return 0;
 }

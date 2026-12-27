@@ -28,7 +28,8 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 			     1,
 			     false,
 			     false},
-	[OCRE_IPC_START] = {"start", {"id", "direct_stdin=1", "direct_stdout=1", "direct_stderr=1"}, 1, true, true},
+	[OCRE_IPC_START] =
+		{"start", {"id", "direct_stdin=1", "direct_stdout=1", "direct_stderr=1", "keep=1"}, 1, true, true},
 	[OCRE_IPC_WAIT] = {"wait", {"id"}, 1, false, true},
 	[OCRE_IPC_STOP] = {"stop", {"id"}, 1, false, false},
 	[OCRE_IPC_KILL] = {"kill", {"id"}, 1, false, false},

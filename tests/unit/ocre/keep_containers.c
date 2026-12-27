@@ -548,7 +548,7 @@ static void assert_unusable(const char *id, const char *image)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_pause(container));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_unpause(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	ASSERT_STATUS(ERROR, container);
 }
 
