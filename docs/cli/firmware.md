@@ -28,7 +28,7 @@ There is only one set of containers. So there are no options to choose a daemon 
 | [`ocre logs`](commands.md#container-logs) | The logs are in RAM: 4 KB for each container by default. They are lost when the device restarts |
 | [After a restart](commands.md#start-at-boot) | The containers are still there. The ones that do not start again are shown as `CREATED`, without their exit code |
 | `ocre pull` | `https` only if it is enabled in the build. There is no proxy. Check [downloads](#downloads) |
-| [`ocre attach`](commands.md#container-attach) | A line has at most 127 characters, and Ctrl-D does not end the input |
+| [`ocre attach`](commands.md#container-attach) | A line has at most 127 characters, and after Ctrl-D the container cannot read more |
 | `ocre -v` | It shows nothing more. The messages are in the log of Zephyr, or in the terminal of `ocred`. |
 | Users | There are none, so nothing checks who can read the source of `-v` |
 | [AOT images](../WritingContainers.md#aot-images) | A container that only calculates cannot always be stopped, killed or paused |

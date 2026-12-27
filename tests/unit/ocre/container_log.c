@@ -29,6 +29,7 @@
 #include "ocre_fixture.h"
 
 #define CTRL_C	"\x03"
+#define CTRL_D	"\x04"
 #define CTRL_X	"\x18"
 
 /* The file descriptors that call functions. Here, only fake_write() calls them. */
@@ -1009,6 +1010,38 @@ static void test_attach_input(void)
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 }
 
+static void test_attach_ctrl_d(void)
+{
+	char data[8];
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+
+	/* In a line, it only sends what is already there */
+
+	type("he" CTRL_D);
+	expect(f->fds[0], "he");
+	type("llo\r" CTRL_D);
+
+	/* Then the container still gets everything before the end */
+
+	expect(f->fds[0], "llo\n");
+	TEST_ASSERT_EQUAL_INT(0, fcntl(f->fds[0], F_SETFL, 0));
+	TEST_ASSERT_EQUAL_INT(0, read(f->fds[0], data, sizeof(data)));
+
+	/* It goes on, and what is typed now is lost */
+
+	type("lost\r");
+	expect(screen[0], "hello\nlost\n");
+	TEST_ASSERT_EQUAL_INT(0, read(f->fds[0], data, sizeof(data)));
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
 static void test_attach_container_does_not_read(void)
 {
 	char data[4096];
@@ -1270,6 +1303,7 @@ int main(void)
 	RUN_TEST(test_set_input_of_others);
 	RUN_TEST(test_attach_output);
 	RUN_TEST(test_attach_input);
+	RUN_TEST(test_attach_ctrl_d);
 	RUN_TEST(test_attach_container_does_not_read);
 	RUN_TEST(test_attach_not_interactive);
 	RUN_TEST(test_attach_leave);

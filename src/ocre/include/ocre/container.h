@@ -325,6 +325,8 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
  * The container only gets the input if it is detached and was created as interactive.
  *
  * If the input is a terminal, the container is killed with Ctrl-C, and there are keys to leave without stopping it.
+ * With Ctrl-D at the start of a line, the container finds the end of its input. On Zephyr and NuttX, this is final for
+ * all who are connected. On Linux, the container can read again after it.
  *
  * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr and
  * NuttX if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.

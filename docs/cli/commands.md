@@ -278,7 +278,7 @@ In the firmware for Zephyr and on NuttX, this works in all the shells at the sam
 - On Zephyr, the output and the errors are both written to the shell.
 - Who types a line sees it immediately, and the others only see what the container answers.
 - A line can have at most 127 characters.
-- Ctrl-D does not end the input.
+- After Ctrl-D at the start of a line, the container finds the end of its input, as on Linux. But there, it can read again after this. Here, the end is for the complete run of the container, for everybody who is attached.
 - It is not possible with MCUmgr on Zephyr, because there is no keyboard.
 
 #### Other keys to leave

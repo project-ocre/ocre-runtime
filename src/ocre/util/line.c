@@ -9,6 +9,7 @@
 
 #include "line.h"
 
+#define CTRL_D	  0x04
 #define BACKSPACE 0x08
 #define DELETE	  0x7f
 
@@ -37,6 +38,10 @@ bool ocre_util_line_type(struct ocre_line *line, char c, char *echo, size_t *ech
 	if (c == '\r' || c == '\n') {
 		*echo_len = set_echo(echo, "\n");
 		line->text[line->len++] = '\n';
+		return true;
+	}
+
+	if (c == CTRL_D) {
 		return true;
 	}
 
