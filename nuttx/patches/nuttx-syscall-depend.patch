@@ -1,0 +1,23 @@
+tools: Create the dependencies of the system call wrappers in flat builds.
+
+The directory syscall is only in USERDEPDIRS, and a flat build never uses this
+list. So with CONFIG_LIB_SYSCALL_WRAPPER, there was no syscall/Make.dep, and the
+wrappers were not compiled again after a header had changed.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/tools/Directories.mk b/tools/Directories.mk
+--- a/tools/Directories.mk
++++ b/tools/Directories.mk
+@@ -116,7 +116,11 @@ ifeq ($(CONFIG_LIB_SYSCALL)$(CONFIG_SCHED_INSTRUMENTATION_SYSCALL)$(CONFIG_LIB_S
+ CLEANDIRS += syscall
+ else
+ CONTEXTDIRS += syscall
++ifeq ($(CONFIG_BUILD_FLAT),y)
++KERNDEPDIRS += syscall
++else
+ USERDEPDIRS += syscall
++endif
+ endif
+ 
+ CONTEXTDIRS += libs$(DELIM)libc libs$(DELIM)libbuiltin
