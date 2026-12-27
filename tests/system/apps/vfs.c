@@ -2551,8 +2551,8 @@ static int test_gpio_name(void)
 	return 0;
 }
 
-/* /dev/regs: 8 registers of 32 bits, with their numbers. /dev/regs-ro: the same, only to read. /dev/bytes: only the
- * first one, but as 4 registers of 8 bits. */
+/* /dev/regs: 8 registers of 32 bits, with their numbers. /dev/regs-ro: 8 other ones, the same, but only to read.
+ * /dev/bytes: 4 registers of 8 bits. */
 
 static int test_mmio(void)
 {

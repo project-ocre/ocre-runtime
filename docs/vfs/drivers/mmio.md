@@ -26,6 +26,12 @@ It is for Zephyr and NuttX, where the firmware can use the registers directly: o
 
 `addr` and `size` must be multiples of `width`.
 
+### One container for each register
+
+Each register belongs to one container, from when it is created until it is removed, also while it is stopped, and also with `ro`. If one of the registers already belongs to a container, another container with it is not created. This is the same for two `-D` of one container. The log says `A container already has ...`, with the addresses. To give the registers to another container, remove the first one.
+
+Ocre does not know what else uses a device: the system, its drivers, or another driver of Ocre. For example, a container can have a pin with [`gpio`](gpio.md), and another one the registers of its port.
+
 ## Functions
 
 | Function | What it does |
@@ -65,7 +71,7 @@ Who can use this driver can control the whole system. For example, a DMA control
 
 This is about who creates the containers. The container itself can only access the registers from its options.
 
-Ocre does not check if the system or another container uses the same device.
+Ocre does not check if the system uses the same device. For containers, there is [a check](#one-container-for-each-register).
 
 ## Example
 
@@ -139,6 +145,6 @@ value |= 1;
 pwrite(device, &value, sizeof(value), 0x24);
 ```
 
-This is not atomic. If the system or another container changes the same register in between, their change is lost.
+This is not atomic. If the system changes the same register in between, its change is lost.
 
 On NuttX, the option is the same: add `CONFIG_OCRE_VFS_MMIO=y` to a file, with the range if the processor is not a Cortex-M, and give it to the [script of the firmware](../../samples/firmware.md) with `-c FILE`.

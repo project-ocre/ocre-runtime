@@ -2682,8 +2682,20 @@ class Devices(TestCase):
     def test_mmio(self):
         # The counters of the board. The first register is the LEDs.
         self.ok(
-            "ocre create -n c -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,width=4,ro cli.wasm")
-        self.ok("ocre rm c")
+            "ocre run -d -n a -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,width=4,ro cli.wasm wait")
+        # Each register belongs to one container until it is removed
+        others = ("addr=0x50302000,size=0x20,ro",
+                  "addr=0x5030201c,size=8", "addr=0x50302004,size=4,ro")
+        for options in others:
+            self.fails(f"ocre create -D /dev/x=mmio,{options} cli.wasm",
+                       "Failed to create container")
+        self.ok("ocre create -n b -D /dev/x=mmio,addr=0x50302020,size=4 cli.wasm")
+        self.ok("ocre rm b")
+        self.ok("ocre stop a")
+        self.fails(f"ocre create -D /dev/x=mmio,{others[0]} cli.wasm",
+                   "Failed to create container")
+        self.ok("ocre rm a")
+        self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli.wasm")
 
 
 class Documentation(TestCase):

@@ -2500,20 +2500,60 @@ void test_bind_device(void)
 #endif
 
 #ifdef CONFIG_OCRE_VFS_MMIO
-/* The memory of the test is the device */
+/* The memory of the test is the device. The three files have different registers, which only touch each other. */
 void test_mmio(void)
 {
-	static uint32_t registers[10] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0xbbbbbbbb};
+	static uint32_t registers[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
 	char all[64], read_only[64], bytes[64];
 
 	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
-	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[1]);
-	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[1]);
+	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[9]);
+	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[17]);
 
 	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
 
-	static const uint32_t expected[] = {0xaaaaaaaa, 0x61000000, 1, 0x12345678, 3, 4, 5, 6, 7, 0xbbbbbbbb};
-	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 10);
+	uint32_t expected[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
+	expected[3] = 0x12345678;
+	expected[17] = 0x61000000;
+	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 19);
+}
+
+/* Each register belongs to one container, from when it is created until it is removed */
+void test_mmio_one_owner(void)
+{
+	static uint32_t registers[6];
+	static const struct {
+		int first, count;
+		const char *options;
+		bool allowed;
+	} others[] = {
+		{1, 4, "", false}, {1, 4, ",ro", false}, {0, 2, "", false}, {4, 2, "", false},
+		{2, 1, "", false}, {0, 6, "", false},	 {0, 1, "", true},  {5, 1, "", true},
+	};
+	char device[64], other_device[64];
+
+	snprintf(device, sizeof(device), "/dev/x=mmio,addr=%p,size=16,ro", (void *)&registers[1]);
+
+	for (int i = 0; i < 8; i++) {
+		const struct ocre_container_args args = {.devices = LIST(device)};
+		const struct ocre_container_args other_args = {.devices = LIST(other_device)};
+		struct ocre_container *owner = create("vfs.wasm", &args);
+
+		snprintf(other_device, sizeof(other_device), "/dev/x=mmio,addr=%p,size=%d%s",
+			 (void *)&registers[others[i].first], 4 * others[i].count, others[i].options);
+
+		struct ocre_container *other = create("vfs.wasm", &other_args);
+
+		TEST_ASSERT_NOT_NULL(owner);
+		TEST_ASSERT_TRUE_MESSAGE(others[i].allowed == (other != NULL), other_device);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner));
+
+		if (!other) {
+			other = create("vfs.wasm", &other_args);
+			TEST_ASSERT_NOT_NULL_MESSAGE(other, other_device);
+		}
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
+	}
 }
 #endif
 
@@ -2621,6 +2661,7 @@ int main(void)
 #endif
 #ifdef CONFIG_OCRE_VFS_MMIO
 	RUN_TEST(test_mmio);
+	RUN_TEST(test_mmio_one_owner);
 #endif
 	return UNITY_END();
 }
