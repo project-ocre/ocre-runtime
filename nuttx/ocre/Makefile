@@ -121,18 +121,50 @@ CSRCS += $(SRC)/runtime/wamr-wasip1/wasi_vfs.c
 CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/iwasm/libraries/libc-wasi
 endif
 
-# The programs. The command line is a part of ocred.
+# The daemon, and the client library for the ocre command and other applications.
+# Both have the functions of ocre/ocre.h, and all the programs of NuttX are linked
+# together.  So for the client, ocre_container_start() is
+# ocre_client_container_start().  An application that uses it needs this too:
+#
+#   CFLAGS += -include $(APPDIR)/system/ocre/generated/client_names.h
 
 ifeq ($(CONFIG_SYSTEM_OCRE_DAEMON),y)
-PROGNAME = ocred ocre
-PRIORITY = $(CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY) SCHED_PRIORITY_DEFAULT
-STACKSIZE = $(CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE) $(CONFIG_SYSTEM_OCRE_STACKSIZE)
-MAINSRC = $(SRC)/programs/nuttx/ocred.c $(SRC)/programs/nuttx/ocre.c
+API_HEADERS = $(foreach name,library context container,$(SRC)/ocre/include/ocre/$(name).h)
 
-SHELL_SRCS = $(filter-out %/zephyr.c,$(wildcard $(SRC)/shell/*.c $(SRC)/shell/*/*.c))
-CSRCS += $(SHELL_SRCS)
-CFLAGS += ${INCDIR_PREFIX}$(SRC)/shell/include
-$(foreach file,$(SHELL_SRCS),$(eval $(file)_CFLAGS = -include $(SRC)/programs/nuttx/shell.h))
+generated/client_names.h: ocre $(wildcard $(API_HEADERS))
+	$(Q) mkdir -p generated
+	$(Q) sed -n 's/^[a-z].*[ *]ocre_\([a-z_]*\)(.*/#define ocre_\1 ocre_client_\1/p' $(API_HEADERS) > $@
+
+context:: generated/client_names.h
+
+PROGNAME = ocred
+PRIORITY = $(CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY)
+STACKSIZE = $(CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE)
+MAINSRC = $(SRC)/programs/nuttx/ocred.c
+
+CSRCS += $(SRC)/ipc/protocol.c $(SRC)/ipc/transport.c $(SRC)/programs/common/execute.c
+CLIENT_SRCS = $(foreach name,client socket terminal,$(SRC)/programs/daemon/client/$(name).c)
+
+ifeq ($(CONFIG_SYSTEM_OCRE_CLI),y)
+PROGNAME += ocre
+PRIORITY += SCHED_PRIORITY_DEFAULT
+STACKSIZE += $(CONFIG_SYSTEM_OCRE_STACKSIZE)
+MAINSRC += $(SRC)/programs/nuttx/ocre.c
+
+# Its stack is in this heap too.  ocred, the first one, uses the system heap.
+ifeq ($(CONFIG_MM_TASK_HEAP),y)
+HEAPSIZE = 0 $(shell echo $$(($(CONFIG_SYSTEM_OCRE_STACKSIZE) + $(CONFIG_SYSTEM_OCRE_HEAPSIZE))))
+endif
+
+CLIENT_SRCS += $(wildcard $(SRC)/shell/*.c $(SRC)/shell/*/*.c)
+$(SRC)/programs/nuttx/ocre.c_CFLAGS = -include generated/client_names.h
+endif
+
+CSRCS += $(CLIENT_SRCS)
+$(foreach file,$(CLIENT_SRCS),$(eval $(file)_CFLAGS = -include generated/client_names.h))
+
+CFLAGS += ${INCDIR_PREFIX}$(SRC)/shell/include ${INCDIR_PREFIX}$(SRC)/ipc/include
+CFLAGS += -DOCRE_IPC_DEFAULT_SOCKET_PATH=CONFIG_OCRE_SOCKET_PATH -DOCRE_IPC_REQUEST_MAX=4096
 endif
 
 CFLAGS += ${INCDIR_PREFIX}generated

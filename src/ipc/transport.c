@@ -290,12 +290,9 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 		goto finish;
 	}
 
-	if (ocre_ipc_send(socket, data, len, fds, fds ? OCRE_IPC_STDIO_COUNT : 0)) {
-		if (is_disconnected(errno)) {
-			ret = 1;
-			goto finish;
-		}
+	/* If the other end has closed the connection without reading everything, its answer tells why */
 
+	if (ocre_ipc_send(socket, data, len, fds, fds ? OCRE_IPC_STDIO_COUNT : 0) && !is_disconnected(errno)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to send the request: %s", strerror(errno));
 		goto finish;
 	}
@@ -326,11 +323,13 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, cons
 	int s = ocre_ipc_connect(path);
 	if (s < 0) {
 		const int saved_errno = errno;
-		char *hint = saved_errno == EACCES ? ocre_platform_explain_access(path) : NULL;
+		const bool missing = saved_errno == ENOENT || saved_errno == ECONNREFUSED;
+		char *users = saved_errno == EACCES ? ocre_platform_explain_access(path) : NULL;
+		const char *hint = missing ? "Is it running?" : users;
 
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to connect to the daemon at '%s': %s%s%s", path,
 			       strerror(saved_errno), hint ? ". " : "", hint ? hint : "");
-		free(hint);
+		free(users);
 		return -1;
 	}
 

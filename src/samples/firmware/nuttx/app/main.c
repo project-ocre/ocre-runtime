@@ -30,7 +30,6 @@
 #include <nuttx/mtd/mtd.h>
 #endif
 
-#include "command.h"
 #include "pins.h"
 #include "preload.h"
 
@@ -161,15 +160,13 @@ static bool wait_for_daemon(void)
 
 	const bool listens = !connect(s, (const struct sockaddr *)&address, sizeof(address));
 	if (listens) {
-		/* This is not a command. But ocred only refuses it when it is ready for commands. If it ends, this
-		 * returns too.
-		 */
+		/* It only answers when it is ready. If it ends, this returns too. */
 
-		const struct command_header header = {.size = 0};
-		int32_t result;
+		static const char request[] = "ocre 1 info\n\n";
+		char byte;
 
-		if (send(s, &header, sizeof(header), MSG_NOSIGNAL) == sizeof(header)) {
-			(void)recv(s, &result, sizeof(result), 0);
+		if (send(s, request, strlen(request), MSG_NOSIGNAL) > 0) {
+			(void)recv(s, &byte, 1, 0);
 		}
 	}
 

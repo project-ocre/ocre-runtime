@@ -5,11 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon protocol
 
-This is how a program talks to `ocred`, the [daemon for Linux](programs/daemon.md). The `ocre` command uses it. You need this page to write a client in another language. A program in C uses the [client library](programs/daemon.md#client-library), which has the same functions as the Ocre Library.
+This is how a program talks to `ocred`, the daemon for [Linux](programs/daemon.md) and [NuttX](programs/nuttx.md). The `ocre` command uses it. You need this page to write a client in another language. A program in C uses the client library, on [Linux](programs/daemon.md#client-library) or [NuttX](programs/nuttx.md#client-library), which has the same functions as the Ocre Library.
 
-`ocred` on NuttX does not use this protocol yet. It has [its own messages](programs/nuttx.md#how-it-works), and will change to this one.
+It is the same protocol on both systems. What is different on NuttX is [below](#nuttx).
 
-You can try it in a shell:
+You can try it in a shell of Linux:
 
 ```sh
 printf 'ocre 1 containers\n\n' | nc -U /run/ocre/ocre.sock
@@ -24,6 +24,7 @@ The daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
 | [Package](Packages.md)  | `/run/ocre/ocre.sock` |
 | Build from the source   | `/tmp/ocre.sock`      |
 | `ocred -H PATH`         | `PATH`                |
+| NuttX                   | `/var/run/ocre.sock`, or `CONFIG_OCRE_SOCKET_PATH` |
 
 There is one connection for each request:
 
@@ -32,9 +33,9 @@ There is one connection for each request:
 
 You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). In version 1, no request takes anything after it.
 
-There are no passwords. The permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
+There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
 
-A client must check who listens before it sends its files, with `SO_PEERCRED`. Any user can create a socket in `/tmp`. Trust your own user and root. At `/run/ocre/ocre.sock`, also trust the owner of `/run/ocre`, if others cannot write there.
+On Linux, a client must check who listens before it sends its files, with `SO_PEERCRED`. Any user can create a socket in `/tmp`. Trust your own user and root. At `/run/ocre/ocre.sock`, also trust the owner of `/run/ocre`, if others cannot write there.
 
 ## Messages
 
@@ -182,13 +183,13 @@ message=Image 'other.wasm' does not exist
 
 ## Limits
 
-| What                                               | Limit                                           |
-| -------------------------------------------------- | ----------------------------------------------- |
-| Size of a request                                  | 65535 bytes                                     |
-| Size of an answer                                  | None                                            |
-| Time to send the request, and to read the answer   | 10 seconds each                                 |
-| Requests at the same time                          | 1024, and half of them can wait for a container |
-| Clients that are attached to a container           | 16                                              |
+| What                                               | Linux                                           | NuttX |
+| -------------------------------------------------- | ----------------------------------------------- | ----- |
+| Size of a request                                  | 65535 bytes                                     | 4096 bytes |
+| Size of an answer                                  | None                                            | None |
+| Time to send the request, and to read the answer   | 10 seconds each                                 | 10 seconds each |
+| Requests at the same time                          | 1024, and half of them can wait for a container | `CONFIG_OCRE_MAX_COMMANDS`, which is 8, and all of them can wait |
+| Clients that are attached to a container           | 16                                              | None of its own |
 
 There is no limit for how long a request waits.
 
@@ -276,8 +277,19 @@ for name, value in call("containers"):
 
 A real client also checks who listens, as described above.
 
+## NuttX
+
+There, the containers are threads of `ocred`, and a device has less memory and no users. So this is different, besides the [limits](#limits):
+
+- Every program of the firmware can connect to the socket, and there is nothing to check.
+- `start`: a detached container cannot use your files, so it fails with `direct_stdin`, `direct_stdout` or `direct_stderr`. For any other container, these fields change nothing: it always uses your files, and the output is also in the log.
+- `attach`: Ctrl-D at the start of a line ends the input of the container until it starts again. If the first file is a terminal and its connection is lost, the request ends.
+- `pull`: if you close the connection, `ocred` still finishes the download.
+
+On Zephyr, the `ocre` command and the containers are in one program, so there is nothing to send.
+
 ## Supervisors
 
-The daemon and the [daemonless](programs/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. There, the files of `attach` are pipes, and the answer comes at once, with `input=1` if the container takes the input. This socket is internal, and can change.
+On Linux, the daemon and the [daemonless](programs/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. There, the files of `attach` are pipes, and the answer comes at once, with `input=1` if the container takes the input. This socket is internal, and can change.
 
 The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.

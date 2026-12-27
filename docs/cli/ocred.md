@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 The Ocre daemon for Linux, in the package `ocre-daemon`. On Linux, this page is also the manual: `man ocred`.
 
-NuttX has [another program](../programs/nuttx.md) with the same name.
+NuttX has [its own daemon](../programs/nuttx.md), with the same name.
 
 ## Synopsis
 

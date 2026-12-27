@@ -96,17 +96,24 @@ config OCRE_CONTAINER_STACK_SIZE
 		compiled ahead of time.
 
 config SYSTEM_OCRE_DAEMON
-	bool "ocred and ocre programs"
+	bool "ocred, the daemon"
 	default y
 	depends on NET_LOCAL_SCM
 	depends on NETUTILS_WEBCLIENT
 	---help---
-		Start "ocred &" once. It runs the containers. Then use the "ocre"
-		command, for example "ocre ps".
-
-		With TTY_SIGINT, Ctrl-C ends a command.
+		Start "ocred &" once. It runs the containers. The "ocre" command and
+		other applications can then control them, with the client library.
 
 if SYSTEM_OCRE_DAEMON
+
+config SYSTEM_OCRE_CLI
+	bool "ocre, the command line"
+	default y
+	---help---
+		For example "ocre ps". Without it, only applications can control the
+		containers, and the firmware is smaller.
+
+		With TTY_SIGINT and SIG_DEFAULT, Ctrl-C ends a command.
 
 config OCRE_SOCKET_PATH
 	string "Local socket"
@@ -119,14 +126,15 @@ config OCRE_MAX_COMMANDS
 	default 8
 	range 2 64
 	---help---
-		Including the ones that wait for a container
+		Including the ones that wait for a container. Each one sends requests
+		to ocred, one after the other.
 
 config OCRE_COMMAND_STACK_SIZE
-	int "Stack size of a command"
+	int "Stack size of a request"
 	default 65536 if ARCH_SIM
 	default 8192
 	---help---
-		ocred has a thread for each command that runs.
+		ocred has a thread for each command that waits for it.
 
 config OCRE_START_DELAY
 	int "Seconds before the containers start"
@@ -154,7 +162,24 @@ config SYSTEM_OCRE_DAEMON_STACKSIZE
 
 config SYSTEM_OCRE_STACKSIZE
 	int "Stack size of the ocre command"
+	default 4096 if DEFAULT_TASK_STACKSIZE < 4096
 	default DEFAULT_TASK_STACKSIZE
+	depends on SYSTEM_OCRE_CLI
+
+config SYSTEM_OCRE_HEAPSIZE
+	int "Heap size of the ocre command"
+	default 1114112 if ARCH_SIM # NuttX makes each stack 1 MB larger there
+	default 16384
+	range 8192 16777216
+	depends on SYSTEM_OCRE_CLI && MM_TASK_HEAP
+	---help---
+		Each ocre command gets this memory when it starts, in addition to its
+		stack, and NuttX frees all of it when the command ends, also with
+		Ctrl-C. Without MM_TASK_HEAP, the memory of a command that ends with
+		Ctrl-C is lost.
+
+		With the default, "ocre images" can show about 50 images. A command
+		that needs more fails with a message.
 
 endif # SYSTEM_OCRE_DAEMON
 

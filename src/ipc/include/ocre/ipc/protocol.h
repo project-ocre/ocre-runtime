@@ -22,10 +22,14 @@
  */
 
 /** Increment this only if something that exists gets another meaning */
-#define OCRE_IPC_VERSION     1
+#define OCRE_IPC_VERSION 1
 
-/** Maximum size of a request, as it is sent. There is none for an answer. */
+/** Maximum size of a request, as it is sent. There is none for an answer. NuttX has less memory, so its makefile sets
+ * another one.
+ */
+#ifndef OCRE_IPC_REQUEST_MAX
 #define OCRE_IPC_REQUEST_MAX 65535
+#endif
 
 /** stdin, stdout and stderr */
 #define OCRE_IPC_STDIO_COUNT 3

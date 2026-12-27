@@ -42,8 +42,8 @@ Only on Zephyr:
 
 Only on NuttX:
 
-- The input and the output of a command can be [files and pipes](../programs/nuttx.md#files-and-pipes), as on Linux.
-- What [Ctrl-C](../programs/nuttx.md#ctrl-c) does depends on the command.
+- The input and the output of a command can be [files and pipes](../programs/daemon.md#input-and-output-of-the-containers), as on Linux.
+- What [Ctrl-C](../programs/daemon.md#ctrl-c) does depends on the command.
 
 ## Downloads
 

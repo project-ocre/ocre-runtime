@@ -63,6 +63,9 @@ class Target:
     #: There are commands to start and stop all the containers together with the system
     has_service_commands = False
 
+    #: The exit status of a command that Ctrl-C ends
+    interrupted_status = 130
+
     #: How much of the output is kept, in bytes
     log_size = 1024 * 1024
 
@@ -708,7 +711,7 @@ class Nuttx(Target):
     """ocred and the ocre command in NuttX, where the flash is a file of this computer"""
     examples = ("nuttx",)
 
-    mode = "daemon"
+    mode = "monolithic"
     has_interfaces = False
     led = "led0"
     pins = {"name=led0": (",out",),
@@ -722,6 +725,8 @@ class Nuttx(Target):
     has_engine_messages_in_log = False
     has_terminal_end = False
     has_users = False
+    # NuttX does not tell the shell that it was a signal
+    interrupted_status = 1
     has_proxy = False
     has_date = False
     has_clean_end = True

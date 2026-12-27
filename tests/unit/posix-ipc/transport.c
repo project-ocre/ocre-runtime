@@ -624,6 +624,25 @@ static void test_exchange_disconnected(void)
 	}
 }
 
+/* The other end does not want to read the request, for example because it is busy. It tells why. */
+static void test_exchange_answer_without_reading(void)
+{
+	static const char text[] = "ocre 1 error busy\n\n";
+	int pair[2];
+	struct ocre_error error = {0};
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+	TEST_ASSERT_EQUAL_INT(strlen(text), write(pair[1], text, strlen(text)));
+	close(pair[1]);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer, &error));
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_BUSY, answer.error);
+	ocre_ipc_clear(&answer);
+	close(pair[0]);
+}
+
 /* Who has sent the request to us is gone, so nobody wants the answer of the other end anymore */
 static void test_exchange_client_gone(void)
 {
@@ -793,7 +812,8 @@ static void test_call_cannot_be_sent(void)
 
 	ocre_ipc_add(&request, "id", "my-id");
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, NULL, &answer, &error));
-	snprintf(expected, sizeof(expected), "Failed to connect to the daemon at '%s': No such file or directory",
+	snprintf(expected, sizeof(expected),
+		 "Failed to connect to the daemon at '%s': No such file or directory. Is it running?",
 		 tmp_path("missing"));
 	ASSERT_ERROR(expected, &error);
 	ocre_ipc_clear(&answer);
@@ -833,6 +853,7 @@ int main(void)
 	RUN_TEST(test_call_receives_a_large_answer);
 	RUN_TEST(test_call_invalid_answers);
 	RUN_TEST(test_exchange_disconnected);
+	RUN_TEST(test_exchange_answer_without_reading);
 	RUN_TEST(test_exchange_client_gone);
 	RUN_TEST(test_call_ended_by_a_signal);
 	RUN_TEST(test_call_cancelled);

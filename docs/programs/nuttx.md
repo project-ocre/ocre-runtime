@@ -5,11 +5,37 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Daemon for NuttX
 
-This page is for who uses Ocre on a device with NuttX. On NuttX, `ocred` runs the containers, and `ocre` is the [command line](../cli/commands.md). [Get started with NuttX](../GetStartedNuttx.md) explains how to build them. They have the same names as the ones for [Linux](daemon.md), but they are other programs: on NuttX there are no processes, so everything is in the memory of `ocred`, as in the [firmware](../samples/firmware.md) for Zephyr.
+On NuttX, Ocre has a daemon, as on Linux: `ocred` runs the containers, and the `ocre` command controls it. [Daemon](daemon.md) explains both, and this page only has what is different on NuttX. [Get started with NuttX](../GetStartedNuttx.md) explains how to build them.
+
+## Differences to the daemon for Linux
+
+The [`ocre` commands](../cli/commands.md) and the [protocol](../DaemonProtocol.md) between `ocre` and `ocred` are the same. If a command cannot do something on NuttX, it fails with a message.
+
+The main difference is where a container runs. On Linux, each container is a process. On NuttX, it is a thread of `ocred`, because our builds have no processes with their own memory: all the programs share the memory of the device. The threads and the files of a program end with it, so the containers have to belong to a program that does not end.
+
+| | Linux | NuttX |
+|---|-------|-------|
+| A container | A process, with another one that supervises it | A thread of `ocred` |
+| What `ocred` does for a command | In a process | In a thread. There can be `CONFIG_OCRE_MAX_COMMANDS` at the same time, including the ones that wait for a container. The next command fails with "Too many commands are running" |
+| A container has an error | Only this container ends | The same |
+| The runtime engine has an error | Only the container that it runs ends | The whole device crashes |
+| `ocred` crashes | The containers keep running, and the next daemon controls them | The whole device crashes |
+| `ocred` is stopped | It stops all the containers | The same |
+| After a restart | The containers are there, with their logs and exit codes | The [containers are there](#after-a-restart), but their logs and exit codes are lost |
+| When the containers start again | Before `ocred` serves the first command | 5 seconds after `ocred`, by default |
+| The logs | In files | In RAM. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of each one |
+| Who can control `ocred` | Root, the user that runs it, and the members of a group that you choose | Every program of the device |
+| Options | [Several](daemon.md#daemon-options) | Only the [working directory](#ocred). The others are [options of the build](../GetStartedNuttx.md#options) |
+| How `ocred` starts | As a service of systemd, or with `&` | Our [firmware](../samples/firmware.md#nuttx) starts it. In your own system, with `&` or in a startup script |
+| More than one daemon | Yes. `ocre -H` selects one | No |
+| Ctrl-C in `ocre pull` | Cancels the download | You get the shell back, but `ocred` finishes the download |
+| `ocre pull` with https | Yes | If it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https) |
+| Ctrl-C, and a lost connection | Every command notices them | The same in the serial console. There are [limits with telnet](#telnet) |
+| After Ctrl-D in `ocre attach` | The container can read again | The container cannot read again until its next start |
 
 ## ocred
 
-Start it once, before the first `ocre` command:
+Our firmware starts it. In your own system, start it once, before the first `ocre` command:
 
 ```text
 nsh> ocred &
@@ -20,13 +46,11 @@ nsh> ocred &
 | `-w WORKDIR` | The [working directory](../StateInformation.md). The default is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` |
 | `-h` | Shows the options |
 
-It writes its messages, such as the problems of the system, to the terminal where it was started. If a command fails, `ocre` itself says why.
-
-To stop it, send `SIGTERM`, for example with `pkill -15 ocred`. It asks all the containers to end, in the same way as [`ocre stop`](../cli/commands.md#container-stop), and kills the ones that still run after 10 seconds. If somebody is downloading an image, it waits until this is finished. This is not the same as `ocre stop` for each container: the next time, the containers with a restart policy start again.
+It writes its messages, such as the problems of the system, to the terminal where it was started. If a command fails, `ocre` itself says why. To stop it, use `pkill -15 ocred`. If somebody is downloading an image, it waits until this is finished. Do not use another signal, because then NuttX does not get back the memory of the containers.
 
 ## After a restart
 
-When `ocred` starts, the containers are still there, except for the ones that were created with `--rm`. It does not matter if only `ocred` was stopped, or if the device was reset or lost its power. The ones with the [restart policy](../cli/commands.md#start-at-boot) `always` start again, and the ones with `unless-stopped` too, unless you have stopped them. All the others are shown as `CREATED`, and you can start them. The logs and the exit codes are lost.
+When `ocred` starts, the containers are still there, except for the ones that were created with `--rm`. It does not matter if only `ocred` was stopped, or if the device was reset or lost its power. The ones that should [start at boot](../cli/commands.md#start-at-boot) start again. All the others are shown as `CREATED`, and you can start them. The logs and the exit codes are lost.
 
 They start 5 seconds after `ocred`. If a container resets the device each time that it runs, you have this time to remove it with `ocre rm`. Change the time with `CONFIG_OCRE_START_DELAY`. With 0, they start immediately. With `CONFIG_OCRE_KEEP_CONTAINERS=n`, there are no containers after a restart.
 
@@ -38,25 +62,7 @@ If a container cannot be used anymore, for example because the new firmware does
 
 **The settings of the containers are not encrypted.** This includes the environment variables. Who has the device can read them, so be careful with passwords and keys.
 
-## What is different from Linux
-
-- The containers end together with `ocred`, also if it crashes. [After a restart](#after-a-restart), they are there again, but without their logs and exit codes.
-- The containers are threads of `ocred`. If a container has an error, it only ends this one. But an error in the runtime engine crashes the whole device.
-- The logs are in RAM.
-- `ocre pull` only supports `https` if it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https).
-- `ocre` has no options to select another daemon, because there is only one.
-- After Ctrl-D in `ocre attach`, the container cannot read more. The other differences are in the [command reference](../cli/commands.md#container-attach).
-
-If a command is not supported, it fails with a message.
-
 ## Files and pipes
-
-The input and the output of a command can be files or other programs, as on Linux. A container that is not detached reads the input of the command that starts it, and if nobody reads its output anymore, writing fails:
-
-```text
-nsh> ocre run cat.wasm < input.txt > output.txt
-nsh> cat input.txt | ocre run cat.wasm | ocre run count.wasm
-```
 
 Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these bugs in its shell. Our builds correct them, with [patches](../GetStartedNuttx.md#add-it-to-your-own-system). Without the patches:
 
@@ -66,23 +72,33 @@ Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these 
 
 ## Ctrl-C
 
-It needs `CONFIG_TTY_SIGINT=y`. As on Linux, what it does depends on the command:
+[Ctrl-C](daemon.md#ctrl-c) needs some [options](../GetStartedNuttx.md#options) of NuttX. Our firmware has them.
 
-| Command | Ctrl-C |
-|---------|--------|
-| `ocre run` and `ocre start` of a container that is not detached | Kills the container |
-| `ocre attach` | Kills the container |
-| `ocre attach` with an input that is not a terminal, and `ocre logs -f` | Only stop showing the output |
-| Any other | You get the shell back, but `ocred` finishes what it was doing. For example, `ocre pull` still downloads the image |
+## Telnet
 
-In a telnet session, NuttX only looks for Ctrl-C when a program reads from the terminal. So there it works for `ocre attach`, `ocre logs -f`, and a container that is reading its input, but not for the others. Use `ocre kill` in another session instead.
+In a telnet session, NuttX only notices Ctrl-C, and the end of the connection, when a program reads from the terminal. The serial console does not have these limits.
 
-If the terminal is gone, for example because telnet lost its connection, it is the same, except that `ocre attach` leaves the container running.
+| Command in a telnet session | Ctrl-C | The connection is lost, or you close it |
+|---|---|---|
+| `ocre attach` | Works | It ends, and the container continues |
+| `ocre run` and `ocre start`, if the container reads its input | Works | The container gets the end of its input |
+| `ocre run` and `ocre start`, if it does not | Does nothing | The container continues |
+| `ocre logs -f` and `ocre wait` | Does nothing | They continue until the container ends |
+| `ocre stop` and `ocre pull` | Does nothing | They finish |
 
-## How it works
+A command that continues still counts for `CONFIG_OCRE_MAX_COMMANDS`. To end one, use another session:
 
-The threads and file descriptors of NuttX belong to a program, and end with it. So the containers have to belong to a program that does not end, which is `ocred`.
+- `ocre kill` ends the container, and all the commands that wait for it.
+- `pkill -15 ocre` ends all the `ocre` commands, as Ctrl-C does. So it also kills the containers of `ocre run`, but not the detached ones.
 
-`ocre` connects to a local socket, and sends its arguments, together with its standard streams. `ocred` runs the command in a new thread, with the [Ocre Shell](../Design.md#components), and writes the output directly to the streams that it got. At the end, it sends the exit status. `src/programs/nuttx/command.h` describes the messages. This is not the [protocol of the daemon for Linux](../DaemonProtocol.md) yet, but it will be.
+## Client library
 
-Each command that runs needs a thread. There can be `CONFIG_OCRE_MAX_COMMANDS` at the same time, including the ones that wait for a container. The next one fails with "Too many commands are running".
+The [client library](daemon.md#client-library) is for other applications of the device. All the programs of NuttX are linked together, and `ocred` already has the functions of `ocre/ocre.h`. So the ones of the client begin with `ocre_client_`. You do not have to write this: add this line to the `Makefile` of your application, and `ocre_container_start()` is the one of the client.
+
+```make
+CFLAGS += -include $(APPDIR)/system/ocre/generated/client_names.h
+```
+
+Without it, the application uses the Ocre Library itself, and then `ocred` cannot run at the same time.
+
+If nobody needs the `ocre` command, leave it out with `CONFIG_SYSTEM_OCRE_CLI=n`. The client library is only in the firmware if a program uses it.
