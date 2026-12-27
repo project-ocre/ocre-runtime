@@ -11,11 +11,8 @@
 #include <string.h>
 
 #include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
 
 #include "../drivers.h"
-
-LOG_MODULE_REGISTER(vfs_mmio, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * The registers of a device, as a file: the offset in the file is the one from the option addr. The registers are
@@ -41,7 +38,7 @@ static uintptr_t last_address(const struct mmio_mount *mount)
 }
 
 /* Returns false if one of the registers already belongs to somebody */
-static bool take_registers(struct mmio_mount *mount)
+static bool take_registers(struct mmio_mount *mount, struct ocre_error *error)
 {
 	pthread_mutex_lock(&mounts_lock);
 
@@ -51,8 +48,8 @@ static bool take_registers(struct mmio_mount *mount)
 	}
 
 	if (other) {
-		LOG_ERR("A container already has the registers from 0x%lx to 0x%lx", (unsigned long)other->address,
-			(unsigned long)last_address(other));
+		ocre_error_set(error, OCRE_ERROR_FAILED, "A container already has the registers from 0x%lx to 0x%lx",
+			       (unsigned long)other->address, (unsigned long)last_address(other));
 	} else {
 		mount->next = mounts;
 		mounts = mount;
@@ -63,7 +60,7 @@ static bool take_registers(struct mmio_mount *mount)
 	return !other;
 }
 
-static int mmio_mount(const struct ocre_vfs_options *options, void **mnt)
+static int mmio_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	uint64_t address = 0;
 	uint64_t size = 0;
@@ -71,17 +68,22 @@ static int mmio_mount(const struct ocre_vfs_options *options, void **mnt)
 	const char *read_only = ocre_vfs_option(options, "ro");
 
 	if (!ocre_vfs_option(options, "addr") || !ocre_vfs_option(options, "size") || (read_only && *read_only) ||
-	    ocre_vfs_option_number(options, "addr", CONFIG_OCRE_VFS_MMIO_START, CONFIG_OCRE_VFS_MMIO_END, &address) ||
-	    ocre_vfs_option_number(options, "size", 1, SIZE_MAX, &size) ||
-	    ocre_vfs_option_number(options, "width", 1, 4, &width)) {
-		LOG_ERR("The options are addr=ADDRESS, size=BYTES, width=1|2|4 and ro. The address is from 0x%lx to "
+	    ocre_vfs_option_number(options, "addr", CONFIG_OCRE_VFS_MMIO_START, CONFIG_OCRE_VFS_MMIO_END, &address,
+				   error) ||
+	    ocre_vfs_option_number(options, "size", 1, SIZE_MAX, &size, error) ||
+	    ocre_vfs_option_number(options, "width", 1, 4, &width, error)) {
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"The options are addr=ADDRESS, size=BYTES, width=1|2|4 and ro. The address is from 0x%lx to "
 			"0x%lx",
 			(unsigned long)CONFIG_OCRE_VFS_MMIO_START, (unsigned long)CONFIG_OCRE_VFS_MMIO_END);
 		return -EINVAL;
 	}
 
 	if (width == 3 || address % width || size % width || size - 1 > CONFIG_OCRE_VFS_MMIO_END - address) {
-		LOG_ERR("The address and the size have to be a multiple of the width, and inside of what is allowed");
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"The address and the size have to be a multiple of the width, and inside of what is allowed");
 		return -EINVAL;
 	}
 
@@ -95,7 +97,7 @@ static int mmio_mount(const struct ocre_vfs_options *options, void **mnt)
 	mount->width = (size_t)width;
 	mount->read_only = read_only != NULL;
 
-	if (!take_registers(mount)) {
+	if (!take_registers(mount, error)) {
 		free(mount);
 		return -EBUSY;
 	}

@@ -8,6 +8,8 @@
 #ifndef OCRE_PLATFORM_DOWNLOAD_H
 #define OCRE_PLATFORM_DOWNLOAD_H
 
+struct ocre_error;
+
 /** How many redirections to other URLs are followed */
 #define OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS 10
 
@@ -30,10 +32,11 @@
  *
  * @param url http or https. On Zephyr and NuttX, https needs CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param filepath Path of the file to create
- * @param messages File descriptor for the reason of a failure, and for the progress if it is a terminal
+ * @param messages File descriptor for the progress, if it is a terminal. Only on Linux
+ * @param error Why it failed, without the URL. Check ocre_error_set()
  *
  * @return 0 on success, negative on failure
  */
-int ocre_platform_download_file(const char *url, const char *filepath, int messages);
+int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error);
 
 #endif /* OCRE_PLATFORM_DOWNLOAD_H */

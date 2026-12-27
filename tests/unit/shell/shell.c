@@ -269,10 +269,6 @@ static void test_create_invalid_options(void)
 		"--rm --rm image",
 		"--restart always --restart always image",
 		"--restart",
-		/* Not together, or not without -d */
-		"-d --rm --restart always image",
-		"-d --restart on-failure:3 --rm image",
-		"--restart always image",
 		/* Unknown */
 		"-x image",
 		"--unknown image",
@@ -305,9 +301,6 @@ static void test_create_invalid_options(void)
 		"-D dev/null=null image",
 		"-D =null image",
 		"-D /a\\=null image",
-		/* A capability that does not exist anymore */
-		"-k ocre:api image",
-		"-d -k networking -k ocre:api image",
 	};
 
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
@@ -321,20 +314,12 @@ static void test_create_invalid_options(void)
 	}
 }
 
-static void test_create_ocre_api(void)
-{
-	ASSERT_REFUSED("create -k ocre:api image");
-
-	/* It tells what to use instead */
-
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "virtual files instead, with the option '-D'"));
-}
-
 static void test_create_failure(void)
 {
 	fake.create_fails = true;
 	TEST_ASSERT_NOT_EQUAL(0, run("create image"));
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("Failed to create container: " FAKE_OCRE_REASON "\n", captured_stderr);
 
 	TEST_ASSERT_NOT_EQUAL(0, run("run image"));
 	TEST_ASSERT_NULL(strstr(fake.calls, "start"));
@@ -405,6 +390,7 @@ static void test_run_failure(void)
 	fake.result = -1;
 	TEST_ASSERT_NOT_EQUAL(0, run("run image"));
 	TEST_ASSERT_NOT_NULL(strstr(fake.calls, "start(random)"));
+	TEST_ASSERT_EQUAL_STRING("Failed to start container: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 /* The user has to tell these from each other in a script. The numbers are the ones of docs/cli/commands.md. */
@@ -458,9 +444,10 @@ static void test_exit_status_of_failures(void)
 	static const char *const not_started[] = {"run",       "run -x image",	"run -n",
 						  "run Image", "start",		"start missing",
 						  "start c c", "container run", "container start"};
-	static const char *const failed[] = {"",	  "nothing",	  "-x ps",   "create",	   "create -x image",
-					     "container", "wait missing", "pause c", "rm missing", "ps missing",
-					     "image",	  "volume rm"};
+	static const char *const failed[] = {
+		"",	     "nothing",	     "-x ps",	      "create",	    "create -x image",
+		"container", "wait missing", "pause missing", "rm missing", "ps missing",
+		"image",     "volume rm"};
 
 	add_container("c", OCRE_CONTAINER_STATUS_EXITED);
 
@@ -483,13 +470,6 @@ static void test_exit_status_of_failures(void)
 	fake.create_fails = true;
 	TEST_ASSERT_EQUAL_INT(125, run("run image"));
 	TEST_ASSERT_EQUAL_INT(1, run("create image"));
-
-	/* A container in the wrong status */
-
-	fake_ocre_reset();
-	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
-	TEST_ASSERT_EQUAL_INT(125, run("start c"));
-	TEST_ASSERT_EQUAL_INT(1, run("rm c"));
 }
 
 static void test_missing_value(void)
@@ -525,19 +505,15 @@ static void test_missing_value(void)
 static const struct {
 	const char *command;
 	const char *call;
-	bool allowed[7]; /**< For each status */
+	const char *action; /**< For the message */
 } container_commands[] = {
-	/*                       UNKNOWN CREATED RUNNING PAUSED EXITED STOPPED ERROR */
-	{"start", "start(c) ", {false, true, false, false, true, true, false}},
-	{"kill", "kill(c) ", {false, false, true, true, true, true, false}},
-	{"rm", "remove(c) ", {false, true, false, false, true, true, true}},
-	{"stop", "stop(c) ", {false, false, true, true, true, true, false}},
-	{"pause", "pause(c) ", {false, false, true, false, false, false, false}},
-	{"unpause", "unpause(c) ", {false, false, false, true, false, false, false}},
+	{"start", "start(c) ", "start"}, {"kill", "kill(c) ", "kill"},	  {"rm", "remove(c) ", "remove"},
+	{"stop", "stop(c) ", "stop"},	 {"pause", "pause(c) ", "pause"}, {"unpause", "unpause(c) ", "unpause"},
 };
 
 #define CONTAINER_COMMANDS (sizeof(container_commands) / sizeof(container_commands[0]))
 
+/* The library decides if this is possible, and tells why not */
 static void test_container_commands_in_each_status(void)
 {
 	add_container("c", OCRE_CONTAINER_STATUS_UNKNOWN);
@@ -553,12 +529,8 @@ static void test_container_commands_in_each_status(void)
 			fake.containers[0].status = status;
 			snprintf(command, sizeof(command), "container %s c", container_commands[i].command);
 
-			if (container_commands[i].allowed[status]) {
-				ASSERT_ACCEPTED(command, container_commands[i].call);
-				TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
-			} else {
-				ASSERT_REFUSED(command);
-			}
+			ASSERT_ACCEPTED(command, container_commands[i].call);
+			TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
 		}
 	}
 }
@@ -736,6 +708,7 @@ static void test_container_commands_report_failure(void)
 	for (size_t i = 0; i < CONTAINER_COMMANDS; i++) {
 		for (int status = 0; status < 7; status++) {
 			char command[64];
+			char expected[64];
 
 			fake.containers[0].status = status;
 			snprintf(command, sizeof(command), "container %s c", container_commands[i].command);
@@ -744,7 +717,9 @@ static void test_container_commands_report_failure(void)
 			/* It must not look as if it had worked */
 
 			TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, command);
-			TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', captured_stderr[0], command);
+			snprintf(expected, sizeof(expected), "Failed to %s container: " FAKE_OCRE_REASON "\n",
+				 container_commands[i].action);
+			TEST_ASSERT_EQUAL_STRING(expected, captured_stderr);
 		}
 	}
 }
@@ -789,15 +764,12 @@ static void test_container_is_gone(void)
 static void test_wait(void)
 {
 	static const ocre_container_status_t statuses[] = {
-		OCRE_CONTAINER_STATUS_RUNNING,
-		OCRE_CONTAINER_STATUS_PAUSED,
-		OCRE_CONTAINER_STATUS_EXITED,
-		OCRE_CONTAINER_STATUS_STOPPED,
+		OCRE_CONTAINER_STATUS_CREATED, OCRE_CONTAINER_STATUS_RUNNING, OCRE_CONTAINER_STATUS_PAUSED,
+		OCRE_CONTAINER_STATUS_EXITED,  OCRE_CONTAINER_STATUS_STOPPED,
 	};
 
 	add_container("c", OCRE_CONTAINER_STATUS_CREATED);
 	fake.containers[0].exit_code = OCRE_W_EXITCODE(42, 0);
-	ASSERT_REFUSED("wait c");
 
 	for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
 		fake.containers[0].status = statuses[i];
@@ -812,6 +784,7 @@ static void test_wait(void)
 	fake.result = -1;
 	TEST_ASSERT_NOT_EQUAL(0, run("wait c"));
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("Failed to wait for container: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 /* The shortcuts have to do the same as the complete commands */
@@ -963,7 +936,7 @@ static void test_ps_failures(void)
 
 	fake.list_fails = true;
 	TEST_ASSERT_NOT_EQUAL(0, run("ps"));
-	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
+	TEST_ASSERT_EQUAL_STRING("Failed to list containers: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 /* Images */
@@ -983,6 +956,7 @@ static void test_image_ls(void)
 	TEST_ASSERT_EQUAL_INT(2, count_lines());
 
 	ASSERT_REFUSED("image ls missing");
+	TEST_ASSERT_EQUAL_STRING("Failed to get image: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 static void test_image_ls_empty(void)
@@ -1004,6 +978,7 @@ static void test_image_wrong_arguments(void)
 
 	fake.list_fails = true;
 	ASSERT_REFUSED("image ls");
+	TEST_ASSERT_EQUAL_STRING("Failed to list images: " FAKE_OCRE_REASON "\n", captured_stderr);
 	ASSERT_REFUSED("image ls a");
 }
 
@@ -1011,15 +986,12 @@ static void test_image_rm(void)
 {
 	ASSERT_ACCEPTED("image rm a", "remove_image(a) ");
 
-	/* A container uses it */
+	/* With 1, a container uses it */
 
-	fake.result = 1;
-	TEST_ASSERT_NOT_EQUAL(0, run("image rm a"));
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Image 'a' is used by a container"));
-
-	fake.result = -1;
-	TEST_ASSERT_NOT_EQUAL(0, run("image rm a"));
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to remove image 'a'"));
+	for (fake.result = -1; fake.result <= 1; fake.result += 2) {
+		TEST_ASSERT_EQUAL_INT(1, run("image rm a"));
+		TEST_ASSERT_EQUAL_STRING("Failed to remove image: " FAKE_OCRE_REASON "\n", captured_stderr);
+	}
 }
 
 static void test_image_pull(void)
@@ -1042,15 +1014,15 @@ static void test_image_pull_errors(void)
 	ASSERT_REFUSED("pull http://host/a ../a");
 	ASSERT_REFUSED("pull http://host/a b c");
 
-	fake.result = 1;
-	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/a"));
-	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "already exists"));
+	/* With 1, it already exists */
 
-	fake.result = -1;
-	TEST_ASSERT_NOT_EQUAL(0, run("pull http://host/a"));
-	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to download"));
+	for (fake.result = -1; fake.result <= 1; fake.result += 2) {
+		TEST_ASSERT_EQUAL_INT(1, run("pull http://host/a"));
+		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+		TEST_ASSERT_EQUAL_STRING("Pulling 'a' from 'http://host/a'\n"
+					 "Failed to download 'http://host/a': " FAKE_OCRE_REASON "\n",
+					 captured_stderr);
+	}
 }
 
 static void test_logs(void)
@@ -1074,7 +1046,7 @@ static void test_logs(void)
 
 	fake.result = -1;
 	TEST_ASSERT_NOT_EQUAL(0, run("logs c"));
-	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
+	TEST_ASSERT_EQUAL_STRING("Failed to get the logs of container: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 static void test_attach(void)
@@ -1098,11 +1070,30 @@ static void test_attach(void)
 
 	fake.result = -1;
 	TEST_ASSERT_NOT_EQUAL(0, run("attach c"));
-	TEST_ASSERT_NOT_EQUAL('\0', captured_stderr[0]);
+	TEST_ASSERT_EQUAL_STRING("Failed to attach to container: " FAKE_OCRE_REASON "\n", captured_stderr);
+
+	/* Only if it is possible, the user has to know how to leave */
+
+	const struct ocre_shell_io terminal = {
+		.in = STDIN_FILENO, .cancel = -1, .terminal = true, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+
+	for (int status = 0; status < 7; status++) {
+		const bool active = status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
+
+		fake.result = active ? 0 : -1;
+		fake.containers[0].status = status;
+		optind = 0;
+		capture_start();
+		TEST_ASSERT_EQUAL_INT(active ? 0 : 1,
+				      ocre_shell(fake_context, &terminal, 3, (char *[]){"ocre", "attach", "c", NULL}));
+		capture_stop();
+		TEST_ASSERT_EQUAL_STRING(active ? "Attached to 'c'. To leave it running, type Ctrl-X, then D. "
+						  "Ctrl-C kills it.\n"
+						: "Failed to attach to container: " FAKE_OCRE_REASON "\n",
+					 captured_stderr);
+	}
 
 	fake.result = 0;
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_STOPPED;
-	ASSERT_REFUSED("attach c");
 	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
 
 	/* There is no keyboard, for example with MCUmgr */
@@ -1138,7 +1129,7 @@ static void test_separate_shells(void)
 	} cases[] = {
 		{"ps", "c\tRUNNING\timage.wasm\n", NULL},
 		{"kill c", "c\n", NULL},
-		{"kill nothing", NULL, "Failed to get container 'nothing'\n"},
+		{"kill nothing", NULL, "Failed to get container: " FAKE_OCRE_REASON "\n"},
 		{"nothing", NULL, "Usage: ocre"},
 	};
 
@@ -1269,18 +1260,12 @@ static void test_volume_rm(void)
 	fake.volumes[1] = "a";
 
 	ASSERT_ACCEPTED("volume rm a", "remove_volume(a) ");
-	ASSERT_REFUSED("volume rm b");
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "does not exist"));
+	/* With 1, a container uses it */
 
-	/* A container uses it */
-
-	fake.result = 1;
-	TEST_ASSERT_NOT_EQUAL(0, run("volume rm a"));
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Volume 'a' is used by a container"));
-
-	fake.result = -1;
-	TEST_ASSERT_NOT_EQUAL(0, run("volume rm a"));
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Failed to remove volume 'a'"));
+	for (fake.result = -1; fake.result <= 1; fake.result += 2) {
+		TEST_ASSERT_EQUAL_INT(1, run("volume rm a"));
+		TEST_ASSERT_EQUAL_STRING("Failed to remove volume: " FAKE_OCRE_REASON "\n", captured_stderr);
+	}
 }
 
 static void test_volume_wrong_arguments(void)
@@ -1301,7 +1286,6 @@ static void test_volume_wrong_arguments(void)
 	fake.volumes[1] = NULL;
 	fake.list_fails = true;
 	ASSERT_REFUSED("volume ls");
-	ASSERT_REFUSED("volume rm a");
 }
 
 int main(void)
@@ -1318,7 +1302,6 @@ int main(void)
 	RUN_TEST(test_create_arguments_of_the_container);
 	RUN_TEST(test_create_many_values);
 	RUN_TEST(test_create_invalid_options);
-	RUN_TEST(test_create_ocre_api);
 	RUN_TEST(test_create_failure);
 	RUN_TEST(test_run);
 	RUN_TEST(test_run_failure);

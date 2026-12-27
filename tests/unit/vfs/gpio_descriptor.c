@@ -35,9 +35,11 @@ static struct ocre_platform_gpio_options given;
 static int opened;
 static int open_error;
 
-int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
+int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin,
+			    struct ocre_error *error)
 {
 	if (open_error) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no pin '%s'", options->name);
 		return open_error;
 	}
 

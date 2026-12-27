@@ -10,13 +10,10 @@
 #include <string.h>
 
 #include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
 
 #include "../drivers.h"
 #include "bus.h"
 #include "stream.h"
-
-LOG_MODULE_REGISTER(vfs_stream, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * Connections between containers, with two drivers:
@@ -56,12 +53,13 @@ static void stream_unmount(void *mnt)
 
 /* The options have already been checked, except the name and the bus */
 
-static int create_mount(const struct ocre_vfs_options *options, enum ocre_vfs_stream_role role, void **mnt)
+static int create_mount(const struct ocre_vfs_options *options, enum ocre_vfs_stream_role role, void **mnt,
+			struct ocre_error *error)
 {
 	const char *name = ocre_vfs_option(options, "name");
 
 	if (ocre_vfs_bus_check_name(name)) {
-		LOG_ERR("Invalid name of a connection: '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid name of a connection: '%s'", name);
 		return -EINVAL;
 	}
 
@@ -75,7 +73,7 @@ static int create_mount(const struct ocre_vfs_options *options, enum ocre_vfs_st
 	mount->read_only = ocre_vfs_option(options, "ro") != NULL;
 	mount->write_only = ocre_vfs_option(options, "wo") != NULL;
 
-	int rc = ocre_vfs_bus_init(&mount->bus, options);
+	int rc = ocre_vfs_bus_init(&mount->bus, options, error);
 	if (!rc) {
 		mount->name = strdup(name);
 		rc = mount->name ? 0 : -ENOMEM;
@@ -96,30 +94,32 @@ static bool has_value(const char *option)
 	return option && *option;
 }
 
-static int stream_mount(const struct ocre_vfs_options *options, void **mnt)
+static int stream_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *server = ocre_vfs_option(options, "server");
 
 	if (!ocre_vfs_option(options, "name") || has_value(server) || has_value(ocre_vfs_option(options, "packet"))) {
-		LOG_ERR("The options are name=NAME, bus=NAME, server and packet, and the name is needed");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The options are name=NAME, bus=NAME, server and packet, and the name is needed");
 		return -EINVAL;
 	}
 
-	return create_mount(options, server ? OCRE_VFS_STREAM_SERVER : OCRE_VFS_STREAM_CLIENT, mnt);
+	return create_mount(options, server ? OCRE_VFS_STREAM_SERVER : OCRE_VFS_STREAM_CLIENT, mnt, error);
 }
 
-static int pipe_mount(const struct ocre_vfs_options *options, void **mnt)
+static int pipe_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *read_only = ocre_vfs_option(options, "ro");
 	const char *write_only = ocre_vfs_option(options, "wo");
 
 	if (!ocre_vfs_option(options, "name") || has_value(read_only) || has_value(write_only) ||
 	    has_value(ocre_vfs_option(options, "packet")) || (read_only && write_only)) {
-		LOG_ERR("The options are name=NAME, bus=NAME, packet, and ro or wo, and the name is needed");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The options are name=NAME, bus=NAME, packet, and ro or wo, and the name is needed");
 		return -EINVAL;
 	}
 
-	return create_mount(options, OCRE_VFS_STREAM_PIPE, mnt);
+	return create_mount(options, OCRE_VFS_STREAM_PIPE, mnt, error);
 }
 
 /* 0 if it is connected, or what the functions of the driver have to return. If the container did not want to wait in

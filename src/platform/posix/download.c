@@ -23,6 +23,7 @@
 
 #include <curl/curl.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/download.h>
 
 #include "../common/download_errors.h"
@@ -48,16 +49,22 @@ static void handle_signal(int signal)
 	interrupted = signal;
 }
 
+struct progress {
+	int fd;	    /* Negative if nobody wants to see it */
+	bool shown; /* If the line was started */
+};
+
 /* Called by libcurl at least once per second. Anything but zero cancels the download. */
-static int progress(void *arg, curl_off_t total, curl_off_t received, curl_off_t upload_total, curl_off_t uploaded)
+static int show_progress(void *arg, curl_off_t total, curl_off_t received, curl_off_t upload_total, curl_off_t uploaded)
 {
 	(void)upload_total;
 	(void)uploaded;
 
-	const int *fd = arg;
+	struct progress *progress = arg;
 
-	if (*fd >= 0 && total > 0) {
-		dprintf(*fd, "\r%3d%%", (int)(received * 100 / total));
+	if (progress->fd >= 0 && total > 0) {
+		dprintf(progress->fd, "\r%3d%%", (int)(received * 100 / total));
+		progress->shown = true;
 	}
 
 	return interrupted;
@@ -229,7 +236,7 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 {
 	bool has_chunks = false;
 	struct output output = {.file = file};
-	int progress_fd = isatty(messages) ? messages : -1;
+	struct progress progress = {.fd = isatty(messages) ? messages : -1};
 
 	CURL *curl = curl_easy_init();
 	if (!curl) {
@@ -251,8 +258,8 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
 	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, TIMEOUT_SECONDS);
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
-	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_fd);
+	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, show_progress);
+	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress);
 
 	/* This is also for the redirections, which could be to a file of this computer, or from https to http, where
 	 * anybody in the network can change the image. Without it, do not continue.
@@ -279,7 +286,7 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 	if (rc == CURLE_OK) {
 		rc = curl_easy_perform(curl);
 
-		if (progress_fd >= 0) {
+		if (progress.shown) {
 			dprintf(messages, "\n");
 		}
 	}
@@ -427,7 +434,7 @@ static int download_to_fd(const char *url, int fd, int messages, char *reason)
 	return rc;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath, int messages)
+int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error)
 {
 	int ret = -1;
 	char reason[REASON_SIZE] = "";
@@ -438,7 +445,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 	char *temporary = malloc(strlen(filepath) + strlen(".") + 1);
 	if (!temporary) {
-		dprintf(messages, "Failed to download '%s': " ERROR_NO_MEMORY "\n", url);
+		ocre_error_set(error, OCRE_ERROR_FAILED, ERROR_NO_MEMORY);
 		return -1;
 	}
 
@@ -471,7 +478,7 @@ int ocre_platform_download_file(const char *url, const char *filepath, int messa
 
 finish:
 	if (ret) {
-		dprintf(messages, "Failed to download '%s': %s\n", url, reason);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
 	}
 
 	free(temporary);

@@ -31,23 +31,40 @@ static bool create_image(struct ocre_context *context, const char *name, const c
 	return !fclose(file) && ok;
 }
 
+/* Print the reason of a failure. This returns false, so that the caller can too. */
+static bool fail(struct ocre_error *error)
+{
+	fprintf(stderr, "%s\n", error->text);
+	ocre_error_clear(error);
+
+	return false;
+}
+
 static struct ocre_container *start(struct ocre_context *context, const char *image)
 {
 	/* Without the name of the runtime engine, Ocre uses the one for WebAssembly */
 
 	const struct ocre_container_args arguments = {.runtime = ocre_sample_script_vtable.runtime_name};
 
-	struct ocre_container *container = ocre_context_create_container(context, image, NULL, true, &arguments);
+	struct ocre_error error;
+	struct ocre_container *container =
+		ocre_context_create_container(context, image, NULL, true, &arguments, &error);
 
-	return container && !ocre_container_start(container) ? container : NULL;
+	if (!container || ocre_container_start(container, &error)) {
+		fail(&error);
+		return NULL;
+	}
+
+	return container;
 }
 
 static bool print_exit_status(struct ocre_container *container)
 {
 	int status;
+	struct ocre_error error;
 
-	if (ocre_container_wait(container, &status, -1)) {
-		return false;
+	if (ocre_container_wait(container, &status, -1, &error)) {
+		return fail(&error);
 	}
 
 	if (OCRE_WIFEXITED(status)) {
@@ -82,7 +99,9 @@ static bool run(struct ocre_context *context)
 
 	sleep(1);
 
-	return !ocre_container_kill(container) && print_exit_status(container);
+	struct ocre_error error;
+
+	return ocre_container_kill(container, &error) ? fail(&error) : print_exit_status(container);
 }
 
 int main(void)
@@ -98,9 +117,10 @@ int main(void)
 		return 1;
 	}
 
-	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_error error;
+	struct ocre_context *context = ocre_create_context(NULL, &error);
 
-	bool ok = context && run(context);
+	bool ok = context ? run(context) : fail(&error);
 	if (!ok) {
 		fprintf(stderr, "Failed to run the containers\n");
 	}

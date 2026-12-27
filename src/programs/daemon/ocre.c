@@ -45,9 +45,11 @@ int main(int argc, char *argv[])
 
 	/* Create a context */
 
-	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_error error;
+	struct ocre_context *context = ocre_create_context(NULL, &error);
 	if (!context) {
-		fprintf(stderr, "Failed to create Ocre context\n");
+		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
 		ocre_deinitialize();
 		return 1;
 	}

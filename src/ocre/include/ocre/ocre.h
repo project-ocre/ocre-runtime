@@ -44,6 +44,10 @@
  *
  * See ocre_container class for documentation.
  *
+ * ## Errors: why a function has failed.
+ *
+ * See ocre_error class for documentation.
+ *
  * # Runtime Engine Virtual Table
  *
  * Used to add custom runtime engines to the Ocre Runtime Library.
@@ -52,6 +56,7 @@
  */
 
 #include <ocre/common.h>
+#include <ocre/error.h>
 #include <ocre/library.h>
 #include <ocre/context.h>
 #include <ocre/container.h>

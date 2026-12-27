@@ -14,7 +14,7 @@
 
 /* There is no daemon, so the client serves its own requests */
 
-struct connection *ocre_connection_open(const char *workdir)
+struct connection *ocre_connection_open(const char *workdir, struct ocre_error *error)
 {
 	/* The messages go to the user, so only use them for errors, unless the user wants more. This is also for the
 	 * processes of the containers.
@@ -22,7 +22,12 @@ struct connection *ocre_connection_open(const char *workdir)
 
 	__ocre_log_level = 1;
 
-	return ocred_server_reserve_stdio() ? NULL : (struct connection *)ocre_local_open(workdir, true);
+	if (ocred_server_reserve_stdio()) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open '/dev/null'");
+		return NULL;
+	}
+
+	return (struct connection *)ocre_local_open(workdir, true, error);
 }
 
 void ocre_connection_close(struct connection *connection)
@@ -31,8 +36,12 @@ void ocre_connection_close(struct connection *connection)
 }
 
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
-			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer)
+			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
+	/* The answer tells what is wrong */
+
+	(void)error;
+
 	/* There is nothing to cancel: this is only for the ocre program, which ends at a signal */
 
 	ocre_local_call((struct local *)connection, request, fds, -1, wait ? wait->mask : NULL, answer);

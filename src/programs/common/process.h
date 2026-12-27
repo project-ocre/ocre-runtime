@@ -8,9 +8,13 @@
 #ifndef OCRE_PROCESS_H
 #define OCRE_PROCESS_H
 
+#include <errno.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <sys/types.h>
+#include <unistd.h>
 
+#include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
 
 #include "../../ocre/container_config.h"
@@ -41,9 +45,40 @@ struct process_message {
 	enum {
 		PROCESS_STARTED,
 		PROCESS_EXITED,
+		PROCESS_FAILED, /**< It did not start. The text of the error is everything until the end of the pipe. */
 	} type;
-	int exit_status; /**< Only for PROCESS_EXITED */
+	int exit_status;	   /**< Only for PROCESS_EXITED */
+	enum ocre_error_code code; /**< Only for PROCESS_FAILED */
 };
+
+/** The text of an error, as far as it was received */
+struct process_text {
+	char *text; /**< It ends with a zero byte. NULL if there is nothing yet. To be freed. */
+	size_t len;
+};
+
+/**
+ * @brief Add what there is in the pipe to the text
+ *
+ * @return As read(): 0 at the end, or negative if there is nothing now. Without memory for it, this is also the end.
+ */
+static inline ssize_t ocre_process_read_text(int fd, struct process_text *text)
+{
+	const size_t max = 512;
+
+	char *larger = realloc(text->text, text->len + max + 1);
+	if (!larger) {
+		return 0;
+	}
+
+	const ssize_t len = read(fd, larger + text->len, max);
+
+	text->text = larger;
+	text->len += len > 0 ? len : 0;
+	larger[text->len] = '\0';
+
+	return len;
+}
 
 /**
  * @brief Fork a process that does not depend on who starts it
@@ -70,7 +105,7 @@ _Noreturn void ocre_process_end(int status);
  * @param[out] messages Pipe with a struct process_message for each thing that happens. If the process ends before,
  * there is none.
  *
- * @return The PID of the process, or negative on failure
+ * @return The PID of the process, or negative on failure. In this case errno is set.
  */
 pid_t ocre_process_start(const struct process_params *params, int *messages);
 
@@ -79,8 +114,11 @@ pid_t ocre_process_start(const struct process_params *params, int *messages);
  *
  * This also creates its root filesystem.
  *
+ * @param error Why it cannot. Check ocre_error_set().
+ *
  * @return 0 if it can
  */
-int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config);
+int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config,
+		       struct ocre_error *error);
 
 #endif /* OCRE_PROCESS_H */

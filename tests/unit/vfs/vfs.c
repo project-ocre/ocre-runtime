@@ -31,6 +31,7 @@
 
 static struct {
 	int mount_result;
+	const char *mount_error; /* What it tells if it fails, or NULL */
 	const char *directory;
 	bool read_only;
 	int open_result;
@@ -83,11 +84,15 @@ static int leave(int result)
 	return result;
 }
 
-static int fake_mount(const struct ocre_vfs_options *options, void **mnt)
+static int fake_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *value = ocre_vfs_option(options, "value");
 
 	if (driver.mount_result) {
+		if (driver.mount_error) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "%s", driver.mount_error);
+		}
+
 		return driver.mount_result;
 	}
 
@@ -339,7 +344,7 @@ void tearDown(void)
 
 static struct ocre_vfs *create(const char *device)
 {
-	return ocre_vfs_create(LIST(device), NULL, give_up);
+	return ocre_vfs_create(LIST(device), NULL, give_up, NULL);
 }
 
 static struct ocre_vfs_file *open_file(const char *path, int flags, bool nonblock)
@@ -459,25 +464,72 @@ static void test_invalid_devices(void)
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		/* The one before has to be unmounted */
 
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST("/ok=fake", invalid[i]), NULL, NULL), invalid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST("/ok=fake", invalid[i]), NULL, NULL, NULL), invalid[i]);
 		TEST_ASSERT_EQUAL_INT_MESSAGE(0, driver.mounted, invalid[i]);
 	}
 
-	TEST_ASSERT_NULL(ocre_vfs_create(LIST("/a/b=fake", "/a//./b/=fake"), NULL, NULL));
+	TEST_ASSERT_NULL(ocre_vfs_create(LIST("/a/b=fake", "/a//./b/=fake"), NULL, NULL, NULL));
 
 	driver.mount_result = -EPERM;
 	TEST_ASSERT_NULL(create("/f=fake"));
 }
 
+static void test_errors(void)
+{
+	static const struct {
+		const char *device;
+		int result;
+		const char *driver_error;
+		const char *text;
+	} cases[] = {
+		{"/f", 0, NULL, "Invalid device '/f': it has to be PATH=DRIVER[,OPTION[=VALUE]]..."},
+		{"/f=nothing", 0, NULL, "There is no driver 'nothing'"},
+		{"/f=fake,other", 0, NULL, "The driver 'fake' does not have the option 'other'"},
+		{"/f=fake,flag,flag", 0, NULL, "The option 'flag' was given twice"},
+		{"/a//./b/=fake", 0, NULL, "There are two devices in '/a//./b/'"},
+		{"/=fake", 0, NULL, "Only a directory can be mounted on '/'"},
+		{"/f=number,n=4", 0, NULL, "Invalid value for the option 'n': '4'"},
+		/* The reason of the driver is better than the number that it returns */
+		{"/f=fake", -EPERM, "This is the reason", "This is the reason"},
+		{"/f=fake", -EPERM, NULL, "Cannot mount '/f=fake': Operation not permitted"},
+		{"/f=fake", -ENOMEM, NULL, "Not enough memory"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		struct ocre_error error = {0};
+
+		/* The first one also has to be unmounted. Only the last one can fail. */
+
+		driver.mount_result = cases[i].result;
+		driver.mount_error = cases[i].driver_error;
+		TEST_ASSERT_NULL_MESSAGE(
+			ocre_vfs_create(cases[i].result ? LIST(cases[i].device) : LIST("/a/b=fake", cases[i].device),
+					NULL, NULL, &error),
+			cases[i].device);
+		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_FAILED, error.code);
+		TEST_ASSERT_EQUAL_STRING(cases[i].text, error.text);
+		TEST_ASSERT_EQUAL_INT(0, driver.mounted);
+		ocre_error_clear(&error);
+	}
+
+	struct ocre_error error = {0};
+
+	driver.mount_result = 0;
+	vfs = ocre_vfs_create(LIST("/f=fake"), NULL, NULL, &error);
+	TEST_ASSERT_NOT_NULL(vfs);
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
+	TEST_ASSERT_NULL(error.text);
+}
+
 static int number_result;
 static uint64_t number_value;
 
-static int number_mount(const struct ocre_vfs_options *options, void **mnt)
+static int number_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	number_value = 42;
-	number_result = ocre_vfs_option_number(options, "n", 5, UINT64_MAX - 1, &number_value);
+	number_result = ocre_vfs_option_number(options, "n", 5, UINT64_MAX - 1, &number_value, error);
 
-	return 0;
+	return error ? number_result : 0;
 }
 
 static const char *const number_options[] = {"n", NULL};
@@ -601,7 +653,7 @@ static void test_find(void)
 	for (int i = 0; i < 2; i++) {
 		vfs = ocre_vfs_create(i ? LIST("/a/b=fake", "/a/b/c/d=fake", "/a/b/host=host", "//e/./f/=fake")
 					: LIST("/e/f=fake", "/a/b/host=host", "/a/b/c/d=fake", "/a/b=fake"),
-				      NULL, NULL);
+				      NULL, NULL, NULL);
 		TEST_ASSERT_NOT_NULL(vfs);
 
 		assert_place(OCRE_VFS_ABOVE, "/", NULL);
@@ -627,7 +679,7 @@ static void test_children(void)
 	char name[6];
 
 	vfs = ocre_vfs_create(LIST("/a/b=fake", "/a/c/d=fake", "/a/c/e=fake", "/longer=fake", "/a/host=host"), NULL,
-			      NULL);
+			      NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	/* The ones that lead to more than one mount are only there once */
@@ -659,7 +711,7 @@ static void test_directory(void)
 
 	driver.directory = "/host/one";
 	driver.read_only = true;
-	vfs = ocre_vfs_create(LIST("/null=null", "/one=fake"), NULL, NULL);
+	vfs = ocre_vfs_create(LIST("/null=null", "/one=fake"), NULL, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	TEST_ASSERT_EQUAL_STRING("/host/one", ocre_vfs_directory(vfs, 0, &path, &read_only));
@@ -685,11 +737,11 @@ static void test_directory(void)
 
 static void test_create_without_devices(void)
 {
-	vfs = ocre_vfs_create(NULL, NULL, NULL);
+	vfs = ocre_vfs_create(NULL, NULL, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 	assert_place(OCRE_VFS_OUTSIDE, "/", NULL);
 	ocre_vfs_destroy(vfs);
-	vfs = ocre_vfs_create((const char *[]){NULL}, NULL, NULL);
+	vfs = ocre_vfs_create((const char *[]){NULL}, NULL, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	ocre_vfs_destroy(NULL);
@@ -704,7 +756,7 @@ static void test_create_fails(void)
 
 	while (failed) {
 		fail_alloc_start(++count);
-		vfs = ocre_vfs_create(LIST("/a=fake,value=1", "/b/c=fake", "/d=fake,flag"), NULL, NULL);
+		vfs = ocre_vfs_create(LIST("/a=fake,value=1", "/b/c=fake", "/d=fake,flag"), NULL, NULL, NULL);
 		failed = fail_alloc_stop();
 		TEST_ASSERT_TRUE_MESSAGE(failed == !vfs, "Without memory, it has to fail");
 		TEST_ASSERT_EQUAL_INT(failed ? 0 : 3, driver.mounted);
@@ -816,7 +868,7 @@ static void test_small_drivers(void)
 	int64_t timeout = 0;
 	char name[8];
 
-	vfs = ocre_vfs_create(LIST("/empty=empty", "/plain=plain", "/f=fake"), NULL, NULL);
+	vfs = ocre_vfs_create(LIST("/empty=empty", "/plain=plain", "/f=fake"), NULL, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(vfs);
 
 	/* Nothing can be done with it, but it is there */
@@ -1261,6 +1313,7 @@ int main(void)
 	RUN_TEST(test_register);
 	RUN_TEST(test_options);
 	RUN_TEST(test_invalid_devices);
+	RUN_TEST(test_errors);
 	RUN_TEST(test_option_number);
 	RUN_TEST(test_join);
 	RUN_TEST(test_find);

@@ -13,6 +13,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include <ocre/error.h>
+
 /**
  * @file vfs.h
  * @brief Drivers of virtual files
@@ -89,11 +91,12 @@ const char *ocre_vfs_option(const struct ocre_vfs_options *options, const char *
  * @param min The smallest value that is valid
  * @param max The largest one
  * @param[out] value Not changed if the option was not given
+ * @param error What mount() got. If this fails, it has the reason
  *
  * @return 0 on success, also if the option was not given, or -EINVAL if it is not a number between min and max
  */
 int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *name, uint64_t min, uint64_t max,
-			   uint64_t *value);
+			   uint64_t *value, struct ocre_error *error);
 
 /**
  * @brief Get the working directory of the context that the container belongs to
@@ -125,8 +128,11 @@ struct ocre_vfs_driver {
 	/**
 	 * Called when a container is created. Check the options here. The pointer stored in mnt is given to the other
 	 * functions. Can be NULL.
+	 *
+	 * If it fails, tell the user why with ocre_error_set(). Otherwise, the user only gets the text of the errno
+	 * value. error can be NULL.
 	 */
-	int (*mount)(const struct ocre_vfs_options *options, void **mnt);
+	int (*mount)(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error);
 
 	/** Called when the container is removed. All its files were closed. Can be NULL. */
 	void (*unmount)(void *mnt);

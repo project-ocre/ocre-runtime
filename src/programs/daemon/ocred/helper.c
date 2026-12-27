@@ -8,22 +8,18 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
 
+#include "../../common/answer.h"
 #include "helper.h"
 
 /* How long the client can take to send the request, or to receive the answer. Then the signal ends the process. */
 #define CLIENT_TIMEOUT_S 10
-
-/* How much to tell the client about a failure. The rest is only in the messages of the daemon. */
-#define MESSAGES_MAX	 2048
 
 /* Returns an error if the request is not valid. Then it is the answer. If the client is gone, this does not return. */
 static enum ocre_ipc_error receive_request(int client, struct ocre_ipc_message *request, int *fds, size_t *fd_count)
@@ -63,7 +59,7 @@ static enum ocre_ipc_error receive_request(int client, struct ocre_ipc_message *
 	return error;
 }
 
-static void send_answer(int client, const char *request, const struct ocre_ipc_message *answer, bool verbose)
+static void send_answer(int client, const struct ocre_ipc_message *answer)
 {
 	char *data;
 	size_t len;
@@ -73,12 +69,6 @@ static void send_answer(int client, const char *request, const struct ocre_ipc_m
 		return;
 	}
 
-	if (verbose || answer->error) {
-		/* The first line has the reason. The messages are already there. */
-
-		fprintf(stderr, "Response: %s: %.*s\n", request, (int)strcspn(data, "\n"), data);
-	}
-
 	/* If this fails, the client is gone */
 
 	ocre_ipc_send(client, data, len, NULL, 0);
@@ -86,101 +76,50 @@ static void send_answer(int client, const char *request, const struct ocre_ipc_m
 	free(data);
 }
 
-static enum ocre_ipc_error check_request(const struct ocre_ipc_info *info, size_t fd_count, bool can_wait)
+/* Tell the user of the daemon what the client gets, with the code and the text of an error */
+static void print_answer(const char *request, const struct ocre_ipc_message *answer)
+{
+	char *data;
+	size_t len;
+	struct ocre_error error = {0};
+
+	if (ocre_ipc_encode(answer, true, &data, &len)) {
+		return;
+	}
+
+	ocre_answer_get_error(answer, &error);
+
+	/* The first line has the code */
+
+	fprintf(stderr, "Response: %s: %.*s%s%s\n", request, (int)strcspn(data, "\n"), data, error.code ? ": " : "",
+		error.code ? error.text : "");
+
+	ocre_error_clear(&error);
+	free(data);
+}
+
+/* Returns false if the request cannot be served. Then the answer tells why. */
+static bool check_request(const struct ocre_ipc_info *info, size_t fd_count, bool can_wait,
+			  struct ocre_ipc_message *answer)
 {
 	const size_t expected = info->files ? OCRE_IPC_STDIO_COUNT : 0;
 
 	if (fd_count != expected) {
-		fprintf(stderr, "Expected %zu file descriptors, but got %zu\n", expected, fd_count);
-		return OCRE_IPC_ERROR_MALFORMED;
+		char message[80];
+
+		snprintf(message, sizeof(message), "Expected %zu file descriptors, but got %zu", expected, fd_count);
+		answer->error = OCRE_IPC_ERROR_MALFORMED;
+		ocre_ipc_add(answer, "message", message);
+		return false;
 	}
 
 	if (info->waits && !can_wait) {
-		fprintf(stderr, "Too many requests are waiting for containers\n");
-		return OCRE_IPC_ERROR_BUSY;
+		answer->error = OCRE_IPC_ERROR_BUSY;
+		ocre_ipc_add(answer, "message", "Too many requests are waiting for containers");
+		return false;
 	}
 
-	return OCRE_IPC_OK;
-}
-
-/* From now on, keep the messages of this process, and of the ones that it starts. Returns where they are, or negative
- * on failure. Then they are not lost, but the client does not get them.
- */
-static int hold_messages(int *old_stderr)
-{
-	int fd = memfd_create("ocre-messages", MFD_CLOEXEC);
-
-	*old_stderr = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0);
-
-	if (fd >= 0 && *old_stderr >= 0 && dup2(fd, STDERR_FILENO) >= 0) {
-		return fd;
-	}
-
-	if (fd >= 0) {
-		close(fd);
-	}
-
-	if (*old_stderr >= 0) {
-		close(*old_stderr);
-	}
-
-	return -1;
-}
-
-/* Write the messages to where they belong. If there was a failure, add the interesting ones to the answer. This closes
- * both files.
- */
-static void release_messages(int fd, int old_stderr, struct ocre_ipc_message *answer)
-{
-	char *line = NULL;
-	size_t size = 0;
-	size_t total = 0;
-
-	dup2(old_stderr, STDERR_FILENO);
-	close(old_stderr);
-
-	FILE *file = fdopen(fd, "r");
-	if (!file) {
-		/* cppcheck-suppress doubleFree ; if fdopen() fails, it does not close the file descriptor */
-		close(fd);
-		return;
-	}
-
-	rewind(file);
-
-	while (getline(&line, &size, file) > 0) {
-		fputs(line, stderr);
-		line[strcspn(line, "\n")] = '\0';
-
-		if (answer->error && strncmp(line, "<inf>", 5) && strncmp(line, "<dbg>", 5) &&
-		    total + strlen(line) < MESSAGES_MAX) {
-			ocre_ipc_add(answer, "message", line);
-			total += strlen(line);
-		}
-	}
-
-	free(line);
-	fclose(file);
-}
-
-/* The client does not see the messages of the daemon. So if a request fails, send the reason. */
-static void serve(struct local *local, const struct ocre_ipc_message *request, const int *fds, size_t fd_count,
-		  int client, bool can_wait, struct ocre_ipc_message *answer)
-{
-	int old_stderr;
-	const int messages = hold_messages(&old_stderr);
-
-	const enum ocre_ipc_error error = check_request(ocre_ipc_get_info(request->request), fd_count, can_wait);
-
-	if (error) {
-		answer->error = error;
-	} else {
-		ocre_local_call(local, request, fd_count ? fds : NULL, client, NULL, answer);
-	}
-
-	if (messages >= 0) {
-		release_messages(messages, old_stderr, answer);
-	}
+	return true;
 }
 
 void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose)
@@ -202,8 +141,8 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 		fprintf(stderr, "Request: %s (id=%s)\n", name, id ? id : "none");
 	}
 
-	if (!error) {
-		serve(local, &request, fds, fd_count, client, can_wait, &answer);
+	if (!error && check_request(ocre_ipc_get_info(request.request), fd_count, can_wait, &answer)) {
+		ocre_local_call(local, &request, fd_count ? fds : NULL, client, NULL, &answer);
 	}
 
 	/* If the container uses the files of the client, it has its own copies */
@@ -212,8 +151,12 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 		close(fds[i]);
 	}
 
+	if (verbose) {
+		print_answer(name, error ? &request : &answer);
+	}
+
 	alarm(CLIENT_TIMEOUT_S);
-	send_answer(client, name, error ? &request : &answer, verbose);
+	send_answer(client, error ? &request : &answer);
 	alarm(0);
 
 	ocre_ipc_clear(&answer);

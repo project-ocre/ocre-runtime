@@ -141,10 +141,10 @@ void tearDown(void)
 static struct ocre_container *start_with_runtime(const char *policy, const char *runtime)
 {
 	const struct ocre_container_args args = {.runtime = runtime, .restart = policy};
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", true, &args, NULL);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	return container;
 }
@@ -190,9 +190,9 @@ static void test_always(void)
 		/* It is still the same instance */
 
 		TEST_ASSERT_EQUAL_INT(i + 1, fake.count);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 }
 
@@ -238,7 +238,7 @@ static void test_on_failure(void)
 	ASSERT_EXIT_CODE(0, container);
 	assert_does_not_start(f, 5);
 	ASSERT_STATUS(EXITED, container);
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container, NULL));
 }
 
 static void test_max_retries(void)
@@ -259,7 +259,7 @@ static void test_max_retries(void)
 		fake_exit(f, 3);
 		ASSERT_EXIT_CODE(3, container);
 		assert_does_not_start(f, 3 * i + 3);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	}
 }
 
@@ -274,7 +274,8 @@ static void test_no(void)
 
 static void test_kill_and_stop_while_waiting(void)
 {
-	int (*const functions[])(struct ocre_container *) = {ocre_container_kill, ocre_container_stop};
+	int (*const functions[])(struct ocre_container *, struct ocre_error *) = {ocre_container_kill,
+										  ocre_container_stop};
 
 	/* The runtime engine does not even need to support this */
 
@@ -284,16 +285,16 @@ static void test_kill_and_stop_while_waiting(void)
 	for (int i = 0; i < 2; i++) {
 		exit_and_get_delay(f, 4);
 		ASSERT_STATUS(EXITED, container);
-		TEST_ASSERT_EQUAL_INT(0, functions[i](container));
+		TEST_ASSERT_EQUAL_INT(0, functions[i](container, NULL));
 		ASSERT_STATUS(STOPPED, container);
 		ASSERT_EXIT_CODE(4, container);
 		assert_does_not_start(f, i + 1);
-		TEST_ASSERT_NOT_EQUAL(0, functions[i](container));
+		TEST_ASSERT_NOT_EQUAL(0, functions[i](container, NULL));
 		TEST_ASSERT_EQUAL_INT(0, f->killed + f->stopped);
 
 		/* Until the user starts it */
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	}
 
 	advance(exit_and_get_delay(f, 1));
@@ -306,18 +307,18 @@ static void test_pause_while_waiting(void)
 	struct fake_container *f = fake_last();
 
 	exit_and_get_delay(f, 0);
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container, NULL));
 	advance(100);
 	fake_wait_executing(f, 2);
 
 	/* While it is paused, it does not end, so there is nothing to start again */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
 	assert_does_not_start(f, 2);
 	ASSERT_STATUS(PAUSED, container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	assert_does_not_start(f, 2);
 }
 
@@ -335,10 +336,10 @@ static void test_start_while_waiting(void)
 
 	/* It does not wait anymore, and this is the first time again */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(5, f->executed);
 	ASSERT_STATUS(RUNNING, container);
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(100, exit_and_get_delay(f, 1));
 }
 
@@ -379,8 +380,8 @@ static void test_start_race(void)
 		}
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	ASSERT_STATUS(STOPPED, container);
 	TEST_ASSERT_EQUAL_INT(0, threads);
 }
@@ -391,18 +392,18 @@ static void test_remove_while_waiting(void)
 	const struct fake_container *f = fake_last();
 
 	exit_and_get_delay(fake_last(), 0);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	TEST_ASSERT_EQUAL_INT(1, f->destroyed);
 	assert_does_not_start(f, 1);
 }
 
 static void test_destroy_while_waiting(void)
 {
-	struct ocre_context *other = ocre_create_context(tmp_path("other"));
+	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	const struct ocre_container_args args = {.restart = "always"};
-	struct ocre_container *container = ocre_context_create_container(other, "image.wasm", "c", true, &args);
+	struct ocre_container *container = ocre_context_create_container(other, "image.wasm", "c", true, &args, NULL);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	exit_and_get_delay(fake_last(), 0);
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->destroyed);
@@ -415,14 +416,14 @@ static void test_kill_and_stop_while_running(void)
 	struct fake_container *f = fake_last();
 
 	fake.exit_code = KILLED;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 	ASSERT_EXIT_CODE(KILLED, container);
 	assert_does_not_start(f, 1);
 
 	/* It decides how it ends, but not if it starts again */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container, NULL));
 	fake_exit(f, 5);
 	ASSERT_EXIT_CODE(5, container);
 	assert_does_not_start(f, 2);
@@ -430,7 +431,7 @@ static void test_kill_and_stop_while_running(void)
 
 static int kill_worker(void *container)
 {
-	return ocre_container_kill(container);
+	return ocre_container_kill(container, NULL);
 }
 
 /* The runtime engine has nothing to kill anymore, but we do not know yet that the container has ended */
@@ -491,7 +492,7 @@ static void test_kill_while_starting(void)
 	TEST_ASSERT_TRUE(blocked);
 	TEST_ASSERT_EQUAL_INT(0, killed);
 	TEST_ASSERT_EQUAL_INT(1, f->killed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	assert_does_not_start(f, 2);
 
 	/* Being ready the last time does not count */
@@ -554,15 +555,15 @@ static void test_kill_race(void)
 		fake_exit(f, 0);
 		advance(60000);
 		sleep_ms(i % 3);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 
 		const int executed = f->executed;
 
 		advance(60000);
 		ASSERT_STATUS(STOPPED, container);
 		TEST_ASSERT_EQUAL_INT(executed, f->executed);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	}
 }
 
@@ -630,7 +631,7 @@ static void test_container_that_does_not_end(void)
 
 	worker_start(&worker, destroy_worker, NULL);
 	TEST_ASSERT_NOT_EQUAL(0, join_after(&worker, 60000));
-	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c"));
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "c", NULL));
 	ASSERT_STATUS(RUNNING, container);
 
 	worker_start(&worker, deinitialize_worker, NULL);
@@ -663,14 +664,15 @@ static void test_invalid(void)
 			.auto_remove = cases[i].auto_remove,
 		};
 
-		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", cases[i].detached, &args));
+		TEST_ASSERT_NULL(
+			ocre_context_create_container(context, "image.wasm", "c", cases[i].detached, &args, NULL));
 	}
 
 	/* This is the same as nothing */
 
 	const struct ocre_container_args args = {.restart = "no", .auto_remove = true};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", false, &args));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", false, &args, NULL));
 }
 
 int main(void)

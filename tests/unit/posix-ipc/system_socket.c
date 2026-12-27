@@ -20,8 +20,6 @@
 
 #include <unity.h>
 
-#include "capture.h"
-
 #include <ocre/ipc/transport.h>
 
 #define DIRECTORY  "/tmp/ocre-test-system"
@@ -134,9 +132,8 @@ static int run_client(const char *path, uid_t user, bool in_group)
 		struct ocre_ipc_message answer;
 
 		become(user, in_group);
-		capture_start();
-		int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer);
-		capture_stop();
+		struct ocre_error error = {0};
+		int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer, &error);
 
 		if (!rc) {
 			const char *version = ocre_ipc_get(&answer, "version");
@@ -144,15 +141,16 @@ static int run_client(const char *path, uid_t user, bool in_group)
 			end_client(version && !strcmp(version, "7") ? SERVED : UNEXPECTED);
 		}
 
-		if (strstr(captured_stderr, "belongs to another user")) {
+		if (strstr(error.text, "belongs to another user")) {
 			end_client(REFUSED);
 		}
 
-		if (strstr(captured_stderr, "sudo usermod -aG daemon \"$USER\"\n")) {
+		if (strstr(error.text, "run 'sudo usermod -aG daemon \"$USER\"' and log in again")) {
 			end_client(NOT_IN_GROUP);
 		}
 
-		end_client(strstr(captured_stderr, "Only the user 'root' can use it\n") ? ONLY_FOR_ROOT : UNEXPECTED);
+		end_client(strstr(error.text, ": Permission denied. Only the user 'root' can use it") ? ONLY_FOR_ROOT
+												      : UNEXPECTED);
 	}
 
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));

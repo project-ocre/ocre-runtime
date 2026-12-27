@@ -24,11 +24,12 @@
 LOG_MODULE_REGISTER(image, CONFIG_OCRE_LOG_LEVEL);
 
 /* Get the path of an image, or of the directory with all of them if name is NULL */
-static char *get_path(const char *workdir, const char *name)
+static char *get_path(const char *workdir, const char *name, struct ocre_error *error)
 {
 	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 	if (!path) {
 		LOG_ERR("Failed to allocate memory for image path");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 	}
 
 	return path;
@@ -36,12 +37,12 @@ static char *get_path(const char *workdir, const char *name)
 
 /* Returns 1 if this is not an image */
 static int list_image(const char *workdir, const char *name,
-		      void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+		      void (*callback)(void *arg, const struct ocre_image *image), void *arg, struct ocre_error *error)
 {
 	struct stat st;
 	char sha256[OCRE_SHA256_SIZE] = "";
 
-	char *path = get_path(workdir, name);
+	char *path = get_path(workdir, name, error);
 	if (!path) {
 		return -1;
 	}
@@ -61,23 +62,34 @@ static int list_image(const char *workdir, const char *name,
 }
 
 int ocre_image_list(const char *workdir, const char *name, void (*callback)(void *arg, const struct ocre_image *image),
-		    void *arg)
+		    void *arg, struct ocre_error *error)
 {
 	int ret = 0;
 	const struct dirent *entry;
 
 	if (name) {
-		return ocre_is_valid_name(name) && !list_image(workdir, name, callback, arg) ? 0 : -1;
+		/* This does not tell if there is another file */
+
+		ret = ocre_is_valid_name(name) ? list_image(workdir, name, callback, arg, error) : 1;
+		if (ret > 0) {
+			ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
+		}
+
+		return ret ? -1 : 0;
 	}
 
-	char *path = get_path(workdir, NULL);
+	char *path = get_path(workdir, NULL, error);
 	if (!path) {
 		return -1;
 	}
 
 	DIR *d = opendir(path);
 	if (!d) {
-		LOG_ERR("Failed to open directory '%s': errno=%d", path, errno);
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to open directory '%s': errno=%d", path, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open directory '%s': %s", path,
+			       strerror(saved_errno));
 		free(path);
 		return -1;
 	}
@@ -89,7 +101,7 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 		 * the meantime.
 		 */
 
-		if (ocre_is_valid_name(entry->d_name) && list_image(workdir, entry->d_name, callback, arg) < 0) {
+		if (ocre_is_valid_name(entry->d_name) && list_image(workdir, entry->d_name, callback, arg, error) < 0) {
 			ret = -1;
 		}
 	}
@@ -99,21 +111,29 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 	return ret;
 }
 
-int ocre_image_remove(const char *workdir, const char *name)
+int ocre_image_remove(const char *workdir, const char *name, struct ocre_error *error)
 {
+	/* This does not tell if there is another file */
+
 	if (!ocre_is_valid_name(name)) {
-		LOG_ERR("Invalid image name");
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
 		return -1;
 	}
 
-	char *path = get_path(workdir, name);
+	char *path = get_path(workdir, name, error);
 	if (!path) {
 		return -1;
 	}
 
 	int rc = remove(path);
-	if (rc) {
-		LOG_ERR("Failed to remove image '%s': errno=%d", name, errno);
+	if (rc && errno == ENOENT) {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
+	} else if (rc) {
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to remove image '%s': errno=%d", name, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove image '%s': %s", name,
+			       strerror(saved_errno));
 	}
 
 	free(path);

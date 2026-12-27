@@ -11,7 +11,6 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -178,7 +177,7 @@ static bool is_disconnected(int error)
 	return error == ECONNRESET || error == EPIPE;
 }
 
-static int receive_answer(int socket, struct ocre_ipc_message *answer)
+static int receive_answer(int socket, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int ret = -1;
 	char *data = NULL;
@@ -191,7 +190,7 @@ static int receive_answer(int socket, struct ocre_ipc_message *answer)
 
 			char *new_data = realloc(data, size);
 			if (!new_data) {
-				fprintf(stderr, "Failed to allocate memory for the answer\n");
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 				goto finish;
 			}
 
@@ -209,7 +208,7 @@ static int receive_answer(int socket, struct ocre_ipc_message *answer)
 		}
 
 		if (n < 0) {
-			fprintf(stderr, "Failed to receive the answer: %s\n", strerror(errno));
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to receive the answer: %s", strerror(errno));
 			goto finish;
 		}
 
@@ -219,7 +218,7 @@ static int receive_answer(int socket, struct ocre_ipc_message *answer)
 	if (ocre_ipc_decode(data, len, true, answer)) {
 		const char *reason = ocre_ipc_get(answer, "message");
 
-		fprintf(stderr, "Invalid answer: %s\n", reason ? reason : "not enough memory");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: %s", reason ? reason : "not enough memory");
 		ocre_ipc_clear(answer);
 		goto finish;
 	}
@@ -233,7 +232,7 @@ finish:
 }
 
 /* Wait until there is something to receive. Fails if the client is gone before this, or if something else ends it */
-static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait)
+static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait, struct ocre_error *error)
 {
 	const sigset_t *mask = wait ? wait->mask : NULL;
 	struct pollfd pfds[] = {
@@ -245,11 +244,12 @@ static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait)
 	for (;;) {
 		int rc = ppoll(pfds, sizeof(pfds) / sizeof(pfds[0]), NULL, mask);
 		if (rc < 0 && errno == EINTR && mask) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Interrupted by a signal");
 			return -1;
 		}
 
 		if (rc < 0 && errno != EINTR) {
-			perror("poll");
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for the answer: %s", strerror(errno));
 			return -1;
 		}
 
@@ -260,6 +260,8 @@ static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait)
 		if (rc > 0) {
 			if (pfds[2].revents) {
 				wait->cancelled = true;
+			} else {
+				ocre_error_set(error, OCRE_ERROR_FAILED, "The client does not wait anymore");
 			}
 
 			return -1;
@@ -269,7 +271,7 @@ static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait)
 
 /* The path is only set if it is the one of the system. Check ocre_platform_check_peer(). */
 static int exchange(int socket, const char *system_path, const struct ocre_ipc_message *request, const int *fds,
-		    int client, struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer)
+		    int client, struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int ret = -1;
 	char *data = NULL;
@@ -277,14 +279,14 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 
 	*answer = (struct ocre_ipc_message){0};
 
-	enum ocre_ipc_error error = ocre_ipc_encode(request, false, &data, &len);
-	if (error) {
-		fprintf(stderr, "Failed to send the request: %s\n",
-			error == OCRE_IPC_ERROR_TOO_LARGE ? "it is too large" : "not enough memory");
+	const enum ocre_ipc_error rc = ocre_ipc_encode(request, false, &data, &len);
+	if (rc) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to send the request: %s",
+			       rc == OCRE_IPC_ERROR_TOO_LARGE ? "it is too large" : "not enough memory");
 		return -1;
 	}
 
-	if (ocre_platform_check_peer(socket, system_path)) {
+	if (ocre_platform_check_peer(socket, system_path, error)) {
 		goto finish;
 	}
 
@@ -293,15 +295,16 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 			ret = 1;
 			goto finish;
 		}
-		fprintf(stderr, "Failed to send the request: %s\n", strerror(errno));
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to send the request: %s", strerror(errno));
 		goto finish;
 	}
 
-	if ((client >= 0 || wait) && wait_for_answer(socket, client, wait)) {
+	if ((client >= 0 || wait) && wait_for_answer(socket, client, wait, error)) {
 		goto finish;
 	}
 
-	ret = receive_answer(socket, answer);
+	ret = receive_answer(socket, answer, error);
 
 finish:
 	free(data);
@@ -310,26 +313,24 @@ finish:
 }
 
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
-		      struct ocre_ipc_message *answer)
+		      struct ocre_ipc_message *answer, struct ocre_error *error)
 {
-	return exchange(socket, NULL, request, fds, client, NULL, answer);
+	return exchange(socket, NULL, request, fds, client, NULL, answer, error);
 }
 
 int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
-		  struct ocre_ipc_message *answer)
+		  struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	*answer = (struct ocre_ipc_message){0};
 
 	int s = ocre_ipc_connect(path);
 	if (s < 0) {
-		const int error = errno;
+		const int saved_errno = errno;
+		char *hint = saved_errno == EACCES ? ocre_platform_explain_access(path) : NULL;
 
-		fprintf(stderr, "Failed to connect to the daemon at '%s': %s\n", path, strerror(error));
-
-		if (error == EACCES) {
-			ocre_platform_explain_access(path);
-		}
-
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to connect to the daemon at '%s': %s%s%s", path,
+			       strerror(saved_errno), hint ? ". " : "", hint ? hint : "");
+		free(hint);
 		return -1;
 	}
 
@@ -337,9 +338,9 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, cons
 
 	const bool is_default = !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH);
 
-	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, wait, answer);
+	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, wait, answer, error);
 	if (rc > 0) {
-		fprintf(stderr, "The connection was closed before the answer\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The connection was closed before the answer");
 		rc = -1;
 	}
 

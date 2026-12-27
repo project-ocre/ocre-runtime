@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include <ocre/container.h>
+#include <ocre/error.h>
 
 /**
  * @class ocre_context
@@ -241,12 +242,15 @@ struct ocre_container_info {
  * @param container_id The ID to assign to the container. Can be NULL, in which case a random ID will be generated
  * @param detached Whether the container should be detached (run in the background) or not
  * @param arguments Everything else. Can be NULL, and then all of it has the default value
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_EXISTS if there is already a container
+ * with this ID, and OCRE_ERROR_NOT_FOUND if there is no such image
  *
  * @return A pointer to the newly created container, or NULL on failure
  */
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments);
+						     const struct ocre_container_args *arguments,
+						     struct ocre_error *error);
 
 /**
  * @brief Get a container by its ID
@@ -254,11 +258,13 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
  *
  * @param context A pointer to the context in which to get the container.
  * @param id The ID of the container to get.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such container
  *
  * @return A pointer to the container, or NULL if not found. It is valid until the container is removed. Check
  * ocre_context_hold_container() if this can happen at any time.
  */
-struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id);
+struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id,
+							struct ocre_error *error);
 
 /**
  * @brief Keep the pointer to a container valid
@@ -289,10 +295,13 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
  *
  * @param context A pointer to the context in which to remove the container.
  * @param container A pointer to the container to remove.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if the container is running or
+ * paused
  *
  * @return 0 on success, non-zero on failure
  */
-int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container);
+int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container,
+				  struct ocre_error *error);
 
 /**
  * @brief Start the containers that have to run after a restart of the system
@@ -354,10 +363,12 @@ int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms);
  *
  * @param context A pointer to the context with the volume
  * @param name The name of the volume
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1, and
+ * OCRE_ERROR_NOT_FOUND if there is no such volume
  *
  * @return 0 on success, 1 if a container uses the volume, negative on failure
  */
-int ocre_context_remove_volume(struct ocre_context *context, const char *name);
+int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error);
 
 /**
  * @brief Download an image to the local storage
@@ -372,11 +383,13 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name);
  * @param url Where to download it from, with http or https. On Zephyr and NuttX, https needs
  * CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param name The name of the image
- * @param messages_fd The file descriptor for the reason of a failure, and for the progress if it is a terminal
+ * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_EXISTS if it returns 1
  *
  * @return 0 on success, 1 if there is already an image with this name, negative on failure
  */
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd);
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+			    struct ocre_error *error);
 
 /**
  * @brief Remove an image
@@ -387,10 +400,12 @@ int ocre_context_pull_image(struct ocre_context *context, const char *url, const
  *
  * @param context A pointer to the context with the image
  * @param name The name of the image
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1, and
+ * OCRE_ERROR_NOT_FOUND if there is no such image
  *
  * @return 0 on success, 1 if a container uses the image, negative on failure
  */
-int ocre_context_remove_image(struct ocre_context *context, const char *name);
+int ocre_context_remove_image(struct ocre_context *context, const char *name, struct ocre_error *error);
 
 /**
  * @brief List the images
@@ -400,11 +415,14 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name);
  * @param name Only this image. Can be NULL for all of them.
  * @param callback Called for each image, in no particular order. The image is only valid until it returns.
  * @param arg Passed to the callback
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no image with this
+ * name
  *
  * @return 0 on success, negative on failure, also if there is no image with this name
  */
 int ocre_context_get_images(struct ocre_context *context, const char *name,
-			    void (*callback)(void *arg, const struct ocre_image *image), void *arg);
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			    struct ocre_error *error);
 
 /**
  * @brief List the volumes
@@ -413,10 +431,12 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
  * @param context A pointer to the context with the volumes
  * @param callback Called for each volume, in no particular order. The name is only valid until it returns.
  * @param arg Passed to the callback
+ * @param[out] error Why it failed, or NULL if you do not need it.
  *
  * @return 0 on success, negative on failure
  */
-int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg);
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg,
+			     struct ocre_error *error);
 
 /**
  * @brief Get the number of containers in the context
@@ -440,11 +460,14 @@ int ocre_context_get_container_count(struct ocre_context *context);
  * @param id Only this container. Can be NULL for all of them.
  * @param callback Called for each container. The oldest one is first. The information is only valid until it returns.
  * @param arg Passed to the callback
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no container with
+ * this ID
  *
  * @return 0 on success, negative on failure, also if there is no container with this ID
  */
 int ocre_context_get_containers(struct ocre_context *context, const char *id,
-				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg);
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg,
+				struct ocre_error *error);
 
 /**
  * @brief Get the working directory of the context

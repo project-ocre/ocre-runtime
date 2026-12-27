@@ -51,14 +51,14 @@ static int kill_program(int argc, char *argv[])
 	CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, out));
 	CHECK(!ocre_initialize(NULL));
 
-	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	CHECK(context);
 
 	struct ocre_container *container = ocre_context_create_container(
 		context, "cat.wasm", NULL, true,
-		&(const struct ocre_container_args){.stdin_fd = in[1], .stdout_fd = out[1]});
+		&(const struct ocre_container_args){.stdin_fd = in[1], .stdout_fd = out[1]}, NULL);
 	CHECK(container);
-	CHECK(!ocre_container_start(container));
+	CHECK(!ocre_container_start(container, NULL));
 
 	/* After we get this back, it only waits for more */
 
@@ -66,8 +66,8 @@ static int kill_program(int argc, char *argv[])
 	CHECK(read(out[0], &c, 1) == 1);
 	usleep(100 * 1000);
 
-	CHECK(!ocre_container_kill(container));
-	CHECK(!ocre_container_wait(container, &status, -1));
+	CHECK(!ocre_container_kill(container, NULL));
+	CHECK(!ocre_container_wait(container, &status, -1, NULL));
 	CHECK(OCRE_WIFSIGNALED(status));
 	CHECK(!ocre_destroy_context(context));
 	ocre_deinitialize();

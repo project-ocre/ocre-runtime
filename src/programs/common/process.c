@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -35,7 +36,7 @@
 /* There is a single container in the process */
 static struct ocre_context *context;
 
-static struct ocre_container *load(const struct process_params *params)
+static struct ocre_container *load(const struct process_params *params, struct ocre_error *error)
 {
 	void *shared_heap = NULL;
 
@@ -44,17 +45,21 @@ static struct ocre_container *load(const struct process_params *params)
 
 		shared_heap = ocre_shared_heap_map(params->workdir, CONFIG_OCRE_SHARED_HEAP_BUF_SIZE);
 		if (!shared_heap) {
+			/* The details are in our messages */
+
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to prepare the shared heap");
 			return NULL;
 		}
 	}
 
 	if (ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to prepare the process of the container\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the runtime engine");
 		return NULL;
 	}
 
 	context = ocre_context_create(params->workdir, shared_heap, shared_heap ? CONFIG_OCRE_SHARED_HEAP_BUF_SIZE : 0,
-				      false);
+				      false, error);
 	if (!context) {
 		return NULL;
 	}
@@ -68,7 +73,7 @@ static struct ocre_container *load(const struct process_params *params)
 	config.detached = true;
 
 	return ocre_context_load_container(context, params->id, &config, !params->is_new, params->stdio[0],
-					   params->stdio[1], params->stdio[2]);
+					   params->stdio[1], params->stdio[2], error);
 }
 
 /* The container stays in its directory */
@@ -141,16 +146,42 @@ static void *wait_for_signal(void *arg)
 		/* It must not be cancelled while it has a lock */
 
 		pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
-		ocre_container_stop(container);
+		ocre_container_stop(container, NULL);
 		pthread_setcancelstate(state, NULL);
 	}
 
 	return NULL;
 }
 
+/* Tell the supervisor, or who checks a new container, why it does not work. This is the last thing in the pipe. */
+static void send_error(int messages, const struct ocre_error *error)
+{
+	const struct process_message message = {.type = PROCESS_FAILED, .code = error->code};
+	const char *text = error->text;
+	size_t left = strlen(text);
+
+	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
+		perror("write");
+		return;
+	}
+
+	while (left) {
+		const ssize_t len = write(messages, text, left);
+
+		if (len < 0 && errno != EINTR) {
+			perror("write");
+			return;
+		}
+
+		text += len > 0 ? len : 0;
+		left -= len > 0 ? len : 0;
+	}
+}
+
 static int run(const struct process_params *params, int messages)
 {
 	int ret = 1;
+	struct ocre_error error = {0};
 	struct process_message message = {.type = PROCESS_STARTED};
 
 	/* The pipes and the terminal of the user can be closed at any time */
@@ -172,7 +203,7 @@ static int run(const struct process_params *params, int messages)
 		redirect_messages(params);
 	}
 
-	struct ocre_container *container = load(params);
+	struct ocre_container *container = load(params, &error);
 
 	/* Only the errors are interesting in the log. This is before the start, because a container can fail at once.
 	 * If it is not detached, the messages are for who has started it, until it has ended.
@@ -184,7 +215,8 @@ static int run(const struct process_params *params, int messages)
 		redirect_messages(params);
 	}
 
-	if (!container || ocre_container_start(container)) {
+	if (!container || ocre_container_start(container, &error)) {
+		send_error(messages, &error);
 		goto finish;
 	}
 
@@ -200,7 +232,7 @@ static int run(const struct process_params *params, int messages)
 		fprintf(stderr, "It is not possible to stop this container, only to kill it\n");
 	}
 
-	const int rc = ocre_container_wait(container, &message.exit_status, -1);
+	const int rc = ocre_container_wait(container, &message.exit_status, -1, NULL);
 
 	redirect_messages(params);
 
@@ -214,6 +246,7 @@ static int run(const struct process_params *params, int messages)
 	}
 
 finish:
+	ocre_error_clear(&error);
 	close_context();
 
 	return ret;
@@ -248,7 +281,10 @@ static pid_t flush_and_fork(void)
 
 	pid_t pid = fork();
 	if (pid < 0) {
+		const int saved_errno = errno;
+
 		perror("fork");
+		errno = saved_errno;
 	}
 
 	return pid;
@@ -273,7 +309,10 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 	int ends[2];
 
 	if (pipe2(ends, O_CLOEXEC)) {
+		const int saved_errno = errno;
+
 		perror("pipe2");
+		errno = saved_errno;
 		return -1;
 	}
 
@@ -292,10 +331,13 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 		ocre_process_end(getppid() == supervisor ? run(params, ends[1]) : 1);
 	}
 
+	const int saved_errno = errno;
+
 	close(ends[1]);
 
 	if (pid < 0) {
 		close(ends[0]);
+		errno = saved_errno;
 		return -1;
 	}
 
@@ -305,9 +347,34 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 	return pid;
 }
 
-int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config)
+/* Get the error from the process that checks a container. There is nothing until the end if everything is fine. */
+static void receive_error(int fd, struct ocre_error *error)
 {
-	int status;
+	ssize_t len;
+	struct process_message message;
+	struct process_text text = {0};
+
+	do {
+		len = read(fd, &message, sizeof(message));
+	} while (len < 0 && errno == EINTR);
+
+	if (len != sizeof(message)) {
+		return;
+	}
+
+	do {
+		len = ocre_process_read_text(fd, &text);
+	} while (len > 0 || (len < 0 && errno == EINTR));
+
+	ocre_error_set(error, message.code, "%s", text.len ? text.text : "Not enough memory");
+	free(text.text);
+}
+
+int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config,
+		       struct ocre_error *error)
+{
+	int status = 0;
+	int ends[2];
 	const struct process_params params = {
 		.workdir = workdir,
 		.id = id,
@@ -316,19 +383,57 @@ int ocre_process_check(const char *workdir, const char *id, const struct ocre_co
 		.stdio = {-1, -1, -1},
 	};
 
-	pid_t pid = flush_and_fork();
-	if (!pid) {
-		int rc = load(&params) ? 0 : 1;
-
-		close_context();
-		ocre_process_end(rc);
+	if (pipe2(ends, O_CLOEXEC)) {
+		perror("pipe2");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a pipe");
+		return -1;
 	}
 
-	while (pid > 0 && waitpid(pid, &status, 0) < 0) {
+	pid_t pid = flush_and_fork();
+	if (!pid) {
+		struct ocre_error problem = {0};
+		const bool valid = load(&params, &problem);
+
+		close(ends[0]);
+
+		if (!valid) {
+			send_error(ends[1], &problem);
+		}
+
+		ocre_error_clear(&problem);
+		close_context();
+		ocre_process_end(valid ? 0 : 1);
+	}
+
+	const int saved_errno = errno;
+
+	close(ends[1]);
+
+	if (pid < 0) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a process: %s", strerror(saved_errno));
+		close(ends[0]);
+		return -1;
+	}
+
+	receive_error(ends[0], error);
+	close(ends[0]);
+
+	while (waitpid(pid, &status, 0) < 0) {
 		if (errno != EINTR) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for a process: %s", strerror(errno));
 			return -1;
 		}
 	}
 
-	return pid > 0 && WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -1;
+	if (WIFSIGNALED(status)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The image '%s' cannot be used: the process that loads it was ended by signal %d",
+			       config->image, WTERMSIG(status));
+	} else if (WEXITSTATUS(status)) {
+		/* It has already told why, except if it was ended by something else, such as a sanitizer */
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image '%s' cannot be used", config->image);
+	}
+
+	return WIFSIGNALED(status) || WEXITSTATUS(status) ? -1 : 0;
 }

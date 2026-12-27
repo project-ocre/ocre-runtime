@@ -99,32 +99,31 @@ static const struct {
 	{"pull", "pull", ocre_shell_cmd_image},		  //
 };
 
-struct ocre_container *ocre_shell_get_container(const struct ocre_shell_session *session, const char *id)
+struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id)
 {
+	struct ocre_error error;
+
 	ocre_container_release(*session->held);
 	*session->held = NULL;
 
-	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id);
-	if (!container || ocre_context_hold_container(session->context, container)) {
-		return NULL;
+	struct ocre_container *container = ocre_context_get_container_by_id(session->context, id, &error);
+
+	if (container && !ocre_context_hold_container(session->context, container)) {
+		*session->held = container;
+
+		/* In the meantime, it could have been replaced by another one with the same address */
+
+		if (!strcmp(ocre_container_get_id(container), id)) {
+			return container;
+		}
 	}
 
-	*session->held = container;
+	/* If it was removed just now, there is no error yet */
 
-	/* In the meantime, it could have been replaced by another one with the same address */
+	ocre_error_set(&error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", id);
+	ocre_shell_fail(session, "get container", &error);
 
-	return strcmp(ocre_container_get_id(container), id) ? NULL : container;
-}
-
-struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id)
-{
-	struct ocre_container *container = ocre_shell_get_container(session, id);
-
-	if (!container) {
-		ocre_shell_message(session, "Failed to get container '%s'\n", id);
-	}
-
-	return container;
+	return NULL;
 }
 
 bool ocre_shell_check_name(const struct ocre_shell_session *session, const char *kind, const char *name)

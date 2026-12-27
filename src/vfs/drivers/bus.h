@@ -32,9 +32,9 @@ struct ocre_vfs_bus {
 };
 
 /* Finds out the bus of a mount, from its option "bus" and its context. For mount(). It does not create anything in the
- * system. ocre_vfs_bus_deinit() frees it, also after a failure. */
+ * system. ocre_vfs_bus_deinit() frees it, also after a failure. error is the one of mount(). */
 
-int ocre_vfs_bus_init(struct ocre_vfs_bus *bus, const struct ocre_vfs_options *options);
+int ocre_vfs_bus_init(struct ocre_vfs_bus *bus, const struct ocre_vfs_options *options, struct ocre_error *error);
 
 /* Frees what the bus has. For unmount(). */
 

@@ -11,13 +11,10 @@
 #include <string.h>
 
 #include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
 
 #include "../drivers.h"
 #include "bus.h"
 #include "messages.h"
-
-LOG_MODULE_REGISTER(vfs_messages, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * Messages between containers. A topic is a file: everybody who has it open for reading gets what others write to it.
@@ -71,7 +68,7 @@ static void messages_unmount(void *mnt)
 	free(mount);
 }
 
-static int messages_mount(const struct ocre_vfs_options *options, void **mnt)
+static int messages_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *topic = ocre_vfs_option(options, "topic");
 	const char *read_only = ocre_vfs_option(options, "ro");
@@ -81,12 +78,13 @@ static int messages_mount(const struct ocre_vfs_options *options, void **mnt)
 
 	if ((read_only && *read_only) || (write_only && *write_only) || (lost && *lost) ||
 	    (write_only && (read_only || lost))) {
-		LOG_ERR("The options are topic=NAME, bus=NAME, and wo or any of ro and lost");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The options are topic=NAME, bus=NAME, and wo or any of ro and lost");
 		return -EINVAL;
 	}
 
 	if (topic && ocre_vfs_bus_check_name(topic)) {
-		LOG_ERR("Invalid name of a topic: '%s'", topic);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid name of a topic: '%s'", topic);
 		return -EINVAL;
 	}
 
@@ -99,7 +97,7 @@ static int messages_mount(const struct ocre_vfs_options *options, void **mnt)
 	mount->write_only = write_only != NULL;
 	mount->tell_lost = lost != NULL;
 
-	int rc = ocre_vfs_bus_init(&mount->bus, options);
+	int rc = ocre_vfs_bus_init(&mount->bus, options, error);
 	if (!rc && topic) {
 		mount->topic = strdup(topic);
 		rc = mount->topic ? 0 : -ENOMEM;

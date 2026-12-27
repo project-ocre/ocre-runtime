@@ -24,6 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/download.h>
 
 #include "download_errors.h"
@@ -55,17 +56,6 @@ static void fail(const char *format, ...)
 	va_end(args);
 }
 
-static void explain(int messages, const char *url, const char *text)
-{
-	const char *const parts[] = {"Failed to download '", url, "': ", text, "\n"};
-
-	/* dprintf() of the simulator of Zephyr does not write to the files of Zephyr */
-
-	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-		write(messages, parts[i], strlen(parts[i]));
-	}
-}
-
 /* How much the server has sent in the current period */
 struct speed {
 	time_t start; /* 0 if there is no period yet */
@@ -95,14 +85,14 @@ static bool too_slow(struct speed *speed, size_t received)
 }
 
 /* Download with the function of the system, which removes the file if it fails. Only one at a time. */
-static int download_one(const char *url, const char *filepath, int messages,
+static int download_one(const char *url, const char *filepath, struct ocre_error *error,
 			int (*download)(const char *url, const char *path))
 {
 	static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 	int rc = -1;
 
 	if (pthread_mutex_trylock(&mutex)) {
-		explain(messages, url, "Another download is still running");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
 		return -1;
 	}
 
@@ -133,7 +123,7 @@ static int download_one(const char *url, const char *filepath, int messages,
 
 finish:
 	if (rc) {
-		explain(messages, url, reason);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
 	}
 
 	pthread_mutex_unlock(&mutex);

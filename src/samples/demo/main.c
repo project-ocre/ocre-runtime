@@ -19,44 +19,48 @@ static void print_exit_status(const char *name, int status)
 	}
 }
 
+static int fail(const char *what, struct ocre_error *error)
+{
+	fprintf(stderr, "Failed to %s: %s\n", what, error->text);
+	ocre_error_clear(error);
+
+	return -1;
+}
+
 /* Create a container, run it until it ends, and remove it. If seconds is not zero, kill it after this time. */
 static int run(struct ocre_context *ocre, const char *image, const struct ocre_container_args *args,
 	       unsigned int seconds)
 {
 	int status;
+	struct ocre_error error;
 
 	/* A container that is not detached would block us until it ends */
 
-	struct ocre_container *container = ocre_context_create_container(ocre, image, NULL, true, args);
+	struct ocre_container *container = ocre_context_create_container(ocre, image, NULL, true, args, &error);
 	if (!container) {
-		fprintf(stderr, "Failed to create container\n");
-		return -1;
+		return fail("create container", &error);
 	}
 
-	if (ocre_container_start(container)) {
-		fprintf(stderr, "Failed to start container\n");
-		return -1;
+	if (ocre_container_start(container, &error)) {
+		return fail("start container", &error);
 	}
 
 	if (seconds) {
 		sleep(seconds);
 
-		if (ocre_container_kill(container)) {
-			fprintf(stderr, "Failed to kill container\n");
-			return -1;
+		if (ocre_container_kill(container, &error)) {
+			return fail("kill container", &error);
 		}
 	}
 
-	if (ocre_container_wait(container, &status, -1)) {
-		fprintf(stderr, "Failed to wait for container\n");
-		return -1;
+	if (ocre_container_wait(container, &status, -1, &error)) {
+		return fail("wait for container", &error);
 	}
 
 	print_exit_status(image, status);
 
-	if (ocre_context_remove_container(ocre, container)) {
-		fprintf(stderr, "Failed to remove container\n");
-		return -1;
+	if (ocre_context_remove_container(ocre, container, &error)) {
+		return fail("remove container", &error);
 	}
 
 	return 0;
@@ -75,9 +79,10 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	struct ocre_context *ocre = ocre_create_context(NULL);
+	struct ocre_error error;
+	struct ocre_context *ocre = ocre_create_context(NULL, &error);
 	if (!ocre) {
-		fprintf(stderr, "Failed to create ocre context\n");
+		fail("create ocre context", &error);
 		return 1;
 	}
 
@@ -89,8 +94,8 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	if (ocre_context_remove_volume(ocre, "demo")) {
-		fprintf(stderr, "Failed to remove volume\n");
+	if (ocre_context_remove_volume(ocre, "demo", &error)) {
+		fail("remove volume", &error);
 		return 1;
 	}
 

@@ -2646,17 +2646,19 @@ void ocre_wasi_vfs_deinit(void)
 /* Adds a directory of a device to the ones of WAMR */
 
 static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *host_path, char ***dir_map_list,
-			  size_t *dir_map_list_len)
+			  size_t *dir_map_list_len, struct ocre_error *error)
 {
 	/* WAMR would not find the end */
 
 	if (strchr(path, ':')) {
-		LOG_ERR("The path of a directory cannot have ':': '%s'", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The path of a directory cannot have ':': '%s'", path);
 		return false;
 	}
 
 	char **list = realloc(*dir_map_list, (*dir_map_list_len + 2) * sizeof(*list));
 	if (!list) {
+		LOG_ERR("Failed to allocate memory for the directories");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return false;
 	}
 
@@ -2666,6 +2668,8 @@ static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *h
 	size_t size = strlen(path) + strlen(host_path) + sizeof("::");
 	char *mapping = malloc(size);
 	if (!mapping) {
+		LOG_ERR("Failed to allocate memory for the directories");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return false;
 	}
 
@@ -2680,23 +2684,26 @@ static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *h
 }
 
 struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
-				      char ***dir_map_list, size_t *dir_map_list_len)
+				      char ***dir_map_list, size_t *dir_map_list_len, struct ocre_error *error)
 {
 	struct wasi_vfs *wasi = calloc(1, sizeof(*wasi));
 
 	if (!wasi) {
+		LOG_ERR("Failed to allocate memory for the virtual files");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
 	if (pthread_mutex_init(&wasi->lock, NULL)) {
 		LOG_ERR("Failed to initialize mutex");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the virtual files");
 		free(wasi);
 		return NULL;
 	}
 
 	wasi->event = -1;
 
-	wasi->vfs = ocre_vfs_create(devices, context_workdir, has_to_give_up);
+	wasi->vfs = ocre_vfs_create(devices, context_workdir, has_to_give_up, error);
 	if (!wasi->vfs) {
 		goto error;
 	}
@@ -2707,7 +2714,7 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 	/* The order has to be the same as in WAMR */
 
 	for (unsigned int i = 0; (host_path = ocre_vfs_directory(wasi->vfs, i, &path, &read_only)); i++) {
-		if (!add_directory(wasi, path, host_path, dir_map_list, dir_map_list_len)) {
+		if (!add_directory(wasi, path, host_path, dir_map_list, dir_map_list_len, error)) {
 			goto error;
 		}
 	}

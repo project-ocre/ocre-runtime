@@ -35,7 +35,7 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 
 	struct stat finfo;
 	if (!stat(path, &finfo) && !S_ISREG(finfo.st_mode)) {
-		LOG_ERR("'%s' is not a regular file", path);
+		LOG_DBG("'%s' is not a regular file", path);
 		save_errno = EINVAL;
 		goto error_errno;
 	}
@@ -43,7 +43,13 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 	FILE *fp = fopen(path, "rb");
 	if (!fp) {
 		save_errno = errno;
-		LOG_ERR("Failed to open file '%s': errno=%d", path, save_errno);
+
+		/* The caller tells the user that there is no such image */
+
+		if (save_errno != ENOENT) {
+			LOG_ERR("Failed to open file '%s': errno=%d", path, save_errno);
+		}
+
 		goto error_errno;
 	}
 

@@ -457,7 +457,9 @@ static int download_file(const char *url, const char *path)
 	return rc;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath, int messages)
+int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error)
 {
-	return download_one(url, filepath, messages, download_file);
+	(void)messages;
+
+	return download_one(url, filepath, error, download_file);
 }

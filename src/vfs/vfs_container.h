@@ -46,10 +46,12 @@ enum ocre_vfs_place {
  * was given to the function that waits. If its answer changes, call ocre_vfs_wake(). Without this, it takes up to one
  * second. It can be NULL.
  *
+ * error gets the reason of a failure. It must be empty, and can be NULL. Check ocre_error_set().
+ *
  * @return The virtual files, or NULL on failure
  */
-struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir,
-				 bool (*give_up)(void *caller));
+struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller),
+				 struct ocre_error *error);
 
 /** Unmount all the devices, and free everything */
 void ocre_vfs_destroy(struct ocre_vfs *vfs);

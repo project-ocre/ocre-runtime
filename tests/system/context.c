@@ -25,7 +25,7 @@ void setUp(void)
 	context = NULL;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
-	context = ocre_create_context(NULL);
+	context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
 	/* A container that only exits when it is killed */
@@ -44,9 +44,9 @@ void tearDown(void)
 
 	struct ocre_container *container;
 
-	context = ocre_create_context(NULL);
+	context = ocre_create_context(NULL, NULL);
 	while (context && list_containers(context, &container, 1) == 1 &&
-	       !ocre_context_remove_container(context, container)) {
+	       !ocre_context_remove_container(context, container, NULL)) {
 	}
 
 	rc = rc || ocre_context_get_container_count(context) || ocre_destroy_context(context);
@@ -62,13 +62,13 @@ void tearDown(void)
 static void reopen(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
-	context = ocre_create_context(NULL);
+	context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 }
 
 static ocre_container_status_t get_status(const char *id)
 {
-	struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+	struct ocre_container *container = ocre_context_get_container_by_id(context, id, NULL);
 
 	TEST_ASSERT_NOT_NULL_MESSAGE(container, id);
 
@@ -82,10 +82,10 @@ void test_ocre_context_keep_containers(void)
 	for (int i = 0; i < 3; i++) {
 		const struct ocre_container_args args = {.restart = ids[i]};
 		struct ocre_container *container =
-			ocre_context_create_container(context, "sleep.wasm", ids[i], true, &args);
+			ocre_context_create_container(context, "sleep.wasm", ids[i], true, &args, NULL);
 
 		TEST_ASSERT_NOT_NULL(container);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	}
 
 	for (int i = 0; i < 3; i++) {
@@ -105,18 +105,19 @@ void test_ocre_context_keep_containers(void)
 		TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_CREATED, get_status("no"));
 
 		if (!i) {
-			struct ocre_container *container = ocre_context_get_container_by_id(context, "unless-stopped");
+			struct ocre_container *container =
+				ocre_context_get_container_by_id(context, "unless-stopped", NULL);
 
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 		} else {
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, 1000));
 			TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, get_status("always"));
 		}
 	}
 
-	TEST_ASSERT_EQUAL_INT(
-		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "always")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(
+					 context, ocre_context_get_container_by_id(context, "always", NULL), NULL));
 	reopen();
 	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
 }
@@ -147,35 +148,35 @@ void test_ocre_context_create_container_null_context(void)
 {
 	/* Try to create container with bad context */
 
-	TEST_ASSERT_NULL(ocre_context_create_container(NULL, "hello-world.wasm", NULL, false, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(NULL, "hello-world.wasm", NULL, false, NULL, NULL));
 }
 
 void test_ocre_context_create_container_bad_ids(void)
 {
 	/* Try to create container with bad ids */
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, NULL, NULL, false, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, NULL, NULL, false, NULL, NULL));
 	TEST_ASSERT_NULL(ocre_context_create_container(context, "", NULL, false,
-						       &(const struct ocre_container_args){.runtime = ""}));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", ".", false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "..", false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "/", false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "/somewhere", false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "some/where", false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, ".", NULL, false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "..", NULL, false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "/", NULL, false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "/somewhere", NULL, false, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "some/where", NULL, false, NULL));
+						       &(const struct ocre_container_args){.runtime = ""}, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", ".", false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "..", false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "/", false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "/somewhere", false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "some/where", false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, ".", NULL, false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "..", NULL, false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "/", NULL, false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "/somewhere", NULL, false, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "some/where", NULL, false, NULL, NULL));
 }
 
 void test_ocre_context_create_container_bad_runtimes(void)
 {
-	TEST_ASSERT_NULL(
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false,
-					      &(const struct ocre_container_args){.runtime = "does-not-exit"}));
 	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false,
-						       &(const struct ocre_container_args){.runtime = ""}));
+						       &(const struct ocre_container_args){.runtime = "does-not-exit"},
+						       NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false,
+						       &(const struct ocre_container_args){.runtime = ""}, NULL));
 }
 
 void test_ocre_context_create_container_bad_mounts(void)
@@ -184,45 +185,45 @@ void test_ocre_context_create_container_bad_mounts(void)
 
 	bad_mounts.mounts = (const char *[]){"no-colon", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"./no_abs_path:/hello", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"/tmp:/", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"/tmp:no_abs", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"/tmp:", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"/tmp", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 
 	bad_mounts.mounts = (const char *[]){"/tmp:/ok", "bad", NULL};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, false, &bad_mounts, NULL));
 }
 
 void test_ocre_context_remove_bad_container(void)
 {
 	/* Try to remove a non-existent container */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, NULL, NULL));
 }
 
 void test_ocre_context_remove_bad_context(void)
 {
 	/* Try to remove containers from null context */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(NULL, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(NULL, NULL, NULL));
 }
 
 void test_ocre_context_create_container_ok(void)
@@ -231,7 +232,7 @@ void test_ocre_context_create_container_ok(void)
 
 	const struct ocre_container_args args = {.runtime = "wamr/wasip1"};
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, &args);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -240,7 +241,7 @@ void test_ocre_context_create_container_ok(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_container_null_runtime_ok(void)
@@ -248,7 +249,7 @@ void test_ocre_context_create_container_null_runtime_ok(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -257,7 +258,7 @@ void test_ocre_context_create_container_null_runtime_ok(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_container_with_id_ok(void)
@@ -265,7 +266,7 @@ void test_ocre_context_create_container_with_id_ok(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -278,7 +279,7 @@ void test_ocre_context_create_container_with_id_ok(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_start_container_filesystem(void)
@@ -294,22 +295,22 @@ void test_ocre_context_create_start_container_filesystem(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "filesystem.wasm", NULL, false, &args);
+		ocre_context_create_container(context, "filesystem.wasm", NULL, false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Start the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	/* It only succeeds if it was able to use the filesystem */
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_container_with_id_twice(void)
@@ -317,16 +318,17 @@ void test_ocre_context_create_container_with_id_twice(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Another container with the same id should fail */
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL));
+	TEST_ASSERT_NULL(
+		ocre_context_create_container(context, "hello-world.wasm", "test-container", false, NULL, NULL));
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_container_and_forget(void)
@@ -334,7 +336,7 @@ void test_ocre_context_create_container_and_forget(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", "should-not-leak", false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", "should-not-leak", false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -349,7 +351,7 @@ void test_ocre_context_create_wait_remove(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -358,12 +360,12 @@ void test_ocre_context_create_wait_remove(void)
 
 	/* Start the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	/* Wait for the container to finish */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 
 	/* Check container status */
 
@@ -371,7 +373,7 @@ void test_ocre_context_create_wait_remove(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_ocre_api(void)
@@ -380,38 +382,105 @@ void test_ocre_context_create_ocre_api(void)
 
 	const struct ocre_container_args args = {.capabilities = (const char *[]){"filesystem", "ocre:api", NULL}};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "id", true, &args));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", "id", true, &args, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 
 	/* Nothing is left, so the same name can be used again */
 
-	struct ocre_container *container = ocre_context_create_container(context, "hello-world.wasm", "id", true, NULL);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "hello-world.wasm", "id", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
+/* The runtime engine and the drivers find these problems, and on Linux another process can tell them. The user gets the
+ * same texts everywhere. The structure is never initialized.
+ */
+static void assert_refused(enum ocre_error_code code, const char *text, const char *image,
+			   const struct ocre_container_args *arguments)
+{
+	struct ocre_error error;
+
+	memset(&error, 0xa5, sizeof(error));
+	TEST_ASSERT_NULL_MESSAGE(ocre_context_create_container(context, image, "id", true, arguments, &error), text);
+	TEST_ASSERT_EQUAL_STRING(text, error.text);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(code, error.code, text);
+	ocre_error_clear(&error);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
+void test_ocre_context_errors(void)
+{
+	static const uint8_t text_file[] = "This is not a program";
+	struct ocre_container *container;
+	struct ocre_error error;
+
+	assert_refused(OCRE_ERROR_NOT_FOUND, "Image 'missing.wasm' does not exist", "missing.wasm", NULL);
+	assert_refused(OCRE_ERROR_FAILED, "There is no runtime engine 'other'", "return0.wasm",
+		       &(const struct ocre_container_args){.runtime = "other"});
+	assert_refused(
+		OCRE_ERROR_FAILED,
+		"The capability 'ocre:api' does not exist anymore. Use virtual files instead, with the option '-D'",
+		"return0.wasm",
+		&(const struct ocre_container_args){.capabilities = (const char *[]){"ocre:api", NULL}});
+
+	write_image(context, "text.wasm", text_file, sizeof(text_file));
+	memset(&error, 0xa5, sizeof(error));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "text.wasm", "id", true, NULL, &error));
+	remove_image(context, "text.wasm");
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_FAILED, error.code);
+	TEST_ASSERT_EQUAL_STRING_LEN("The image 'text.wasm' cannot be used: ", error.text, 38);
+	ocre_error_clear(&error);
+
+	memset(&error, 0xa5, sizeof(error));
+	container = ocre_context_create_container(context, "return0.wasm", "id", true, NULL, &error);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
+	TEST_ASSERT_NULL(error.text);
+
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "return0.wasm", "id", true, NULL, &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_EXISTS, error.code);
+	TEST_ASSERT_EQUAL_STRING("Container with ID 'id' already exists", error.text);
+	ocre_error_clear(&error);
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_container_kill(container, &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, error.code);
+	TEST_ASSERT_EQUAL_STRING("Container 'id' is not running", error.text);
+	ocre_error_clear(&error);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
+	TEST_ASSERT_NULL(error.text);
+
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "id", &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_FOUND, error.code);
+	TEST_ASSERT_EQUAL_STRING("Container 'id' does not exist", error.text);
+	ocre_error_clear(&error);
 }
 
 void test_ocre_context_kill_stopped(void)
 {
-	struct ocre_container *container = ocre_context_create_container(context, "return1.wasm", NULL, true, NULL);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "return1.wasm", NULL, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	/* It ends by itself, so it cannot be killed anymore */
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill(container, NULL));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_create_kill_wait_remove(void)
 {
 	/* Create a valid container */
 
-	struct ocre_container *container = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Check container status */
@@ -420,19 +489,19 @@ void test_ocre_context_create_kill_wait_remove(void)
 
 	/* Start the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	/* Check container status */
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 
 	/* Kill the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 	/* Wait for the container to finish */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 
 	/* Check container status */
 
@@ -445,7 +514,7 @@ void test_ocre_context_create_kill_wait_remove(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_ocre_context_get_container_count_null(void)
@@ -464,7 +533,7 @@ void test_ocre_context_get_container_count(void)
 	/* Create a valid container */
 
 	struct ocre_container *container1 =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container1);
 
 	/* There must be one container */
@@ -474,7 +543,7 @@ void test_ocre_context_get_container_count(void)
 	/* Create another valid container */
 
 	struct ocre_container *container2 =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container2);
 
 	/* There must be two containers */
@@ -483,7 +552,7 @@ void test_ocre_context_get_container_count(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container1, NULL));
 
 	/* There must be one container */
 
@@ -491,7 +560,7 @@ void test_ocre_context_get_container_count(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container2));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container2, NULL));
 
 	/* There must be zero containers */
 
@@ -500,10 +569,10 @@ void test_ocre_context_get_container_count(void)
 
 void test_ocre_context_get_container_by_id_error(void)
 {
-	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "bad_id"));
-	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, NULL));
-	TEST_ASSERT_NULL(ocre_context_get_container_by_id(NULL, "bad_id"));
-	TEST_ASSERT_NULL(ocre_context_get_container_by_id(NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "bad_id", NULL));
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(NULL, "bad_id", NULL));
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(NULL, NULL, NULL));
 }
 
 void test_ocre_context_get_container_by_id_ok(void)
@@ -511,16 +580,16 @@ void test_ocre_context_get_container_by_id_ok(void)
 	/* Create a valid container */
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", "my-id", false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", "my-id", false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Get container by ID */
 
-	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "my-id"));
+	TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, "my-id", NULL));
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 static void count_container(void *arg, const struct ocre_container_info *info)
@@ -536,10 +605,10 @@ void test_ocre_context_get_containers_err(void)
 {
 	int count = 0;
 
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, NULL, NULL, NULL));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, NULL, NULL));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, count_container, &count));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "bad_id", count_container, &count));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, NULL, NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, NULL, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(NULL, NULL, count_container, &count, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "bad_id", count_container, &count, NULL));
 	TEST_ASSERT_EQUAL_INT(0, count);
 }
 
@@ -547,7 +616,7 @@ void test_ocre_context_get_containers_zero(void)
 {
 	int count = 0;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, NULL, count_container, &count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, NULL, count_container, &count, NULL));
 	TEST_ASSERT_EQUAL_INT(0, count);
 }
 
@@ -558,7 +627,7 @@ void test_ocre_context_get_containers_ok(void)
 	/* Create a valid container */
 
 	struct ocre_container *container1 =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container1);
 
 	/* There must be one container */
@@ -569,7 +638,7 @@ void test_ocre_context_get_containers_ok(void)
 	/* Create another valid container */
 
 	struct ocre_container *container2 =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container2);
 
 	/* There must be two containers, and the oldest one is first */
@@ -580,7 +649,7 @@ void test_ocre_context_get_containers_ok(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container1, NULL));
 
 	/* There must be one container */
 
@@ -589,7 +658,7 @@ void test_ocre_context_get_containers_ok(void)
 
 	/* Remove the container */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container2));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container2, NULL));
 
 	/* There must be zero containers */
 
@@ -618,34 +687,34 @@ void test_ocre_context_get_containers_info(void)
 	struct expected_container a = {{"a", "hello-world.wasm", OCRE_CONTAINER_STATUS_CREATED, false}, 0};
 	struct expected_container b = {{"b", "sleep.wasm", OCRE_CONTAINER_STATUS_CREATED, true}, 0};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, a.info.image, "a", false, NULL));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, a.info.image, "a", false, NULL, NULL));
 
-	struct ocre_container *container = ocre_context_create_container(context, b.info.image, "b", true, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, b.info.image, "b", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* Only the one that we ask for */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "a", check_container, &a));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "a", check_container, &a, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b, NULL));
 
 	/* The status is the one of this moment */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	b.info.status = OCRE_CONTAINER_STATUS_RUNNING;
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b, NULL));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	b.info.status = OCRE_CONTAINER_STATUS_STOPPED;
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b, NULL));
 
 	TEST_ASSERT_EQUAL_INT(1, a.count);
 	TEST_ASSERT_EQUAL_INT(3, b.count);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "b", check_container, &b));
-	TEST_ASSERT_EQUAL_INT(0,
-			      ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "a")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_get_containers(context, "b", check_container, &b, NULL));
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "a", NULL), NULL));
 }
 
 void test_ocre_context_create_container_detached_mode(void)
@@ -653,13 +722,13 @@ void test_ocre_context_create_container_detached_mode(void)
 	/* Create a valid detached container*/
 
 	struct ocre_container *detached_container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, true, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(detached_container);
 
 	/* Create a valid non-detached container*/
 
 	struct ocre_container *non_detached_container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL);
+		ocre_context_create_container(context, "hello-world.wasm", NULL, false, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(non_detached_container);
 
 	/* Check detached status */
@@ -676,18 +745,18 @@ void test_ocre_context_create_container_detached_mode(void)
 
 	/* It is the same while the container runs */
 
-	struct ocre_container *running = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL);
+	struct ocre_container *running = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(running);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running, NULL));
 	TEST_ASSERT_TRUE(ocre_container_is_detached(running));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL, -1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, running, NULL));
 
 	/* Remove the containers */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, detached_container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, non_detached_container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, detached_container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, non_detached_container, NULL));
 }
 
 void test_ocre_context_auto_remove(void)
@@ -697,7 +766,7 @@ void test_ocre_context_auto_remove(void)
 	for (int i = 0; i < 3; i++) {
 		struct ocre_container *container =
 			ocre_context_create_container(context, "hello-world.wasm", "auto", false,
-						      &(const struct ocre_container_args){.auto_remove = true});
+						      &(const struct ocre_container_args){.auto_remove = true}, NULL);
 		TEST_ASSERT_NOT_NULL(container);
 
 		/* It is there until it is started */
@@ -705,12 +774,12 @@ void test_ocre_context_auto_remove(void)
 		TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 		TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_CREATED, ocre_container_get_status(container));
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 		/* The pointer is not valid anymore */
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-		TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "auto"));
+		TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "auto", NULL));
 	}
 }
 
@@ -718,30 +787,31 @@ void test_ocre_context_auto_remove_not_started(void)
 {
 	/* It can also be removed as usual */
 
-	struct ocre_container *container = ocre_context_create_container(
-		context, "hello-world.wasm", "auto", false, &(const struct ocre_container_args){.auto_remove = true});
+	struct ocre_container *container =
+		ocre_context_create_container(context, "hello-world.wasm", "auto", false,
+					      &(const struct ocre_container_args){.auto_remove = true}, NULL);
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
 
 void test_ocre_context_auto_remove_detached(void)
 {
 	struct ocre_container *container = ocre_context_create_container(
-		context, "sleep.wasm", "auto", true, &(const struct ocre_container_args){.auto_remove = true});
+		context, "sleep.wasm", "auto", true, &(const struct ocre_container_args){.auto_remove = true}, NULL);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 	for (int i = 0; i < 200 && ocre_context_get_container_count(context); i++) {
 		usleep(20000);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_UNKNOWN, ocre_container_get_status(container));
 	ocre_container_release(container);
 }
@@ -765,9 +835,9 @@ void test_ocre_context_restart_policy_refused(void)
 			.auto_remove = refused[i].auto_remove,
 		};
 
-		TEST_ASSERT_NULL_MESSAGE(
-			ocre_context_create_container(context, "return1.wasm", "restart", refused[i].detached, &args),
-			refused[i].restart);
+		TEST_ASSERT_NULL_MESSAGE(ocre_context_create_container(context, "return1.wasm", "restart",
+								       refused[i].detached, &args, NULL),
+					 refused[i].restart);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
@@ -780,23 +850,23 @@ void test_ocre_context_restart_policy_refused(void)
 
 static void end_and_remove(const char *id, unsigned int random)
 {
-	struct ocre_container *container = ocre_context_get_container_by_id(context, id);
+	struct ocre_container *container = ocre_context_get_container_by_id(context, id, NULL);
 
 	if (!container || ocre_context_hold_container(context, container)) {
 		return;
 	}
 
 	if (random & 8) {
-		ocre_container_start(container);
+		ocre_container_start(container, NULL);
 	}
 
 	if (random & 16) {
-		ocre_container_stop(container);
+		ocre_container_stop(container, NULL);
 	}
 
-	ocre_container_kill(container);
-	ocre_container_wait(container, NULL, -1);
-	ocre_context_remove_container(context, container);
+	ocre_container_kill(container, NULL);
+	ocre_container_wait(container, NULL, -1, NULL);
+	ocre_context_remove_container(context, container, NULL);
 	ocre_container_release(container);
 }
 
@@ -821,9 +891,9 @@ static void *stress_thread(void *arg)
 		};
 
 		struct ocre_container *container = ocre_context_create_container(
-			context, sleeps ? "sleep5_return0.wasm" : "return1.wasm", id, true, &args);
+			context, sleeps ? "sleep5_return0.wasm" : "return1.wasm", id, true, &args, NULL);
 		if (container && !ocre_context_hold_container(context, container)) {
-			ocre_container_start(container);
+			ocre_container_start(container, NULL);
 			ocre_container_release(container);
 		}
 
@@ -886,7 +956,7 @@ static void *wait_thread(void *arg)
 
 	wait_until_running(container);
 
-	return ocre_container_wait(container, NULL, -1) ? NULL : container;
+	return ocre_container_wait(container, NULL, -1, NULL) ? NULL : container;
 }
 
 static void *kill_thread(void *arg)
@@ -900,7 +970,7 @@ static void *kill_thread(void *arg)
 	wait_until_running(container);
 	usleep(500000);
 
-	return ocre_container_kill(container) ? NULL : container;
+	return ocre_container_kill(container, NULL) ? NULL : container;
 }
 
 void test_ocre_context_auto_remove_while_waiting(void)
@@ -910,14 +980,14 @@ void test_ocre_context_auto_remove_while_waiting(void)
 	pthread_t waiter;
 	pthread_t killer;
 	struct ocre_container *container = ocre_context_create_container(
-		context, "sleep.wasm", "auto", false, &(const struct ocre_container_args){.auto_remove = true});
+		context, "sleep.wasm", "auto", false, &(const struct ocre_container_args){.auto_remove = true}, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiter, NULL, wait_thread, container));
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&killer, NULL, kill_thread, container));
 
 	/* Everybody waits for the container, but only this thread removes it */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(waiter, &waited));
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(killer, &killed));
 
@@ -946,6 +1016,7 @@ int main(void)
 	RUN_TEST(test_ocre_context_create_container_and_forget);
 	RUN_TEST(test_ocre_context_create_wait_remove);
 	RUN_TEST(test_ocre_context_create_ocre_api);
+	RUN_TEST(test_ocre_context_errors);
 	RUN_TEST(test_ocre_context_kill_stopped);
 	RUN_TEST(test_ocre_context_create_kill_wait_remove);
 	RUN_TEST(test_ocre_context_create_start_container_filesystem);

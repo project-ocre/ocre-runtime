@@ -61,7 +61,7 @@ void tearDown(void)
 
 static struct ocre_vfs *create_files(const char *workdir)
 {
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/bus=messages", "/lost=messages,lost"), workdir, NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/bus=messages", "/lost=messages,lost"), workdir, NULL, NULL);
 
 	if (vfs) {
 		ocre_vfs_start(vfs);
@@ -166,18 +166,18 @@ static void test_options(void)
 	};
 
 	for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
-		struct ocre_vfs *vfs = ocre_vfs_create(LIST(valid[i]), tmp_dir, NULL);
+		struct ocre_vfs *vfs = ocre_vfs_create(LIST(valid[i]), tmp_dir, NULL, NULL);
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(vfs, valid[i]);
 		ocre_vfs_destroy(vfs);
 
 		/* A bus belongs to a context */
 
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(valid[i]), NULL, NULL), valid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(valid[i]), NULL, NULL, NULL), valid[i]);
 	}
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(invalid[i]), tmp_dir, NULL), invalid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(invalid[i]), tmp_dir, NULL, NULL), invalid[i]);
 	}
 
 	/* Nobody used a bus */
@@ -189,7 +189,7 @@ static void test_options(void)
 
 static void test_wrong_paths(void)
 {
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/bus=messages", "/topic=messages,topic=a"), tmp_dir, NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/bus=messages", "/topic=messages,topic=a"), tmp_dir, NULL, NULL);
 	const struct ocre_vfs_mount *mount;
 	const char *relative;
 	struct ocre_vfs_file *file;

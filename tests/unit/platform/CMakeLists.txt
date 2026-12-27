@@ -29,6 +29,7 @@ ocre_add_unit_test(download
         download.c
     LIBRARIES
         OcrePlatformDownload
+        OcreCommon
     WRAP
         fsync
 )
@@ -38,6 +39,8 @@ ocre_add_unit_test(download_zephyr
         download_zephyr.c
         zephyr/fake_http.c
         ../../../src/platform/zephyr/download.c
+    LIBRARIES
+        OcreCommon
     WRAP
         clock_gettime
         poll
@@ -50,6 +53,8 @@ ocre_add_unit_test(download_zephyr_https
         zephyr/fake_http.c
         zephyr/fake_tls.c
         ../../../src/platform/zephyr/download.c
+    LIBRARIES
+        OcreCommon
     WRAP
         clock_gettime
 )

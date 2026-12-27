@@ -14,6 +14,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/gpio.h>
 #include <ocre/platform/log.h>
@@ -94,18 +95,20 @@ static const struct named_pin *find_named_pin(const char *name)
 	return NULL;
 }
 
-static int find_pin_by_name(const char *name, struct ocre_platform_gpio *gpio, gpio_flags_t *flags)
+static int find_pin_by_name(const char *name, struct ocre_platform_gpio *gpio, gpio_flags_t *flags,
+			    struct ocre_error *error)
 {
 	const struct named_pin *named = find_named_pin(name);
 
 	if (!named) {
-		LOG_ERR("This board does not have a pin with the name '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "This board does not have a pin with the name '%s'", name);
 		return -ENODEV;
 	}
 
 	gpio->port = device_get_binding(named->port);
 	if (!is_port(gpio->port)) {
-		LOG_ERR("The GPIO port of '%s' is not ready, or its driver is not enabled", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The GPIO port of '%s' is not ready, or its driver is not enabled", name);
 		return -ENODEV;
 	}
 
@@ -116,7 +119,7 @@ static int find_pin_by_name(const char *name, struct ocre_platform_gpio *gpio, g
 }
 
 static int find_pin(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio *gpio,
-		    gpio_flags_t *flags)
+		    gpio_flags_t *flags, struct ocre_error *error)
 {
 	static const gpio_flags_t pulls[] = {
 		[OCRE_PLATFORM_GPIO_PULL_NONE] = 0,
@@ -126,13 +129,14 @@ static int find_pin(const struct ocre_platform_gpio_options *options, struct ocr
 
 	gpio->port = device_get_by_dt_nodelabel(options->port);
 	if (!is_port(gpio->port)) {
-		LOG_ERR("There is no GPIO port '%s'", options->port);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no GPIO port '%s'", options->port);
 		return -ENODEV;
 	}
 
 	const struct gpio_driver_config *config = gpio->port->config;
 	if (options->number >= GPIO_MAX_PINS_PER_PORT || !(config->port_pin_mask & BIT(options->number))) {
-		LOG_ERR("The port '%s' does not have pin %u", options->port, (unsigned int)options->number);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The port '%s' does not have pin %u", options->port,
+			       (unsigned int)options->number);
 		return -EINVAL;
 	}
 
@@ -209,7 +213,8 @@ static int configure_pin(struct ocre_platform_gpio *gpio, const struct ocre_plat
 	return rc;
 }
 
-int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
+int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin,
+			    struct ocre_error *error)
 {
 	gpio_flags_t flags;
 
@@ -218,14 +223,16 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 		return -ENOMEM;
 	}
 
-	int rc = options->name ? find_pin_by_name(options->name, gpio, &flags) : find_pin(options, gpio, &flags);
+	int rc = options->name ? find_pin_by_name(options->name, gpio, &flags, error)
+			       : find_pin(options, gpio, &flags, error);
 	if (rc) {
 		free(gpio);
 		return rc;
 	}
 
 	if (!take_pin(gpio)) {
-		LOG_ERR("A container already has pin %d of '%s'", (int)gpio->pin, gpio->port->name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "A container already has pin %d of '%s'", (int)gpio->pin,
+			       gpio->port->name);
 		free(gpio);
 		return -EBUSY;
 	}
@@ -233,6 +240,8 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 	rc = configure_pin(gpio, options, flags);
 	if (rc) {
 		LOG_ERR("Failed to configure pin %d of '%s': rc=%d", (int)gpio->pin, gpio->port->name, rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to configure pin %d of '%s': %s", (int)gpio->pin,
+			       gpio->port->name, strerror(-rc));
 		release_pin(gpio);
 		free(gpio);
 		return rc;

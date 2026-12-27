@@ -126,15 +126,6 @@ static int wait_until_killed(const struct ocre_shell_session *session, struct oc
 	return 0;
 }
 
-/* A container that has ended can be about to start again, if it has a restart policy */
-static bool can_end(struct ocre_container *container)
-{
-	ocre_container_status_t status = ocre_container_get_status(container);
-
-	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED ||
-	       status == OCRE_CONTAINER_STATUS_EXITED || status == OCRE_CONTAINER_STATUS_STOPPED;
-}
-
 int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int opt;
@@ -170,9 +161,10 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (!can_end(container) || ocre_container_stop(container)) {
-		ocre_shell_message(session, "Container '%s' is not running\n", id);
-		return -1;
+	struct ocre_error error;
+
+	if (ocre_container_stop(container, &error)) {
+		return ocre_shell_fail(session, "stop container", &error);
 	}
 
 	int rc = wait_until_stopped(session, container, seconds * 1000);
@@ -185,7 +177,7 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 	if (rc < 0) {
 		/* If this fails, it has just ended */
 
-		ocre_container_kill(container);
+		ocre_container_kill(container, NULL);
 
 		rc = wait_until_killed(session, container);
 		if (rc) {
@@ -212,9 +204,10 @@ int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (!can_end(container) || ocre_container_kill(container)) {
-		ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
-		return -1;
+	struct ocre_error error;
+
+	if (ocre_container_kill(container, &error)) {
+		return ocre_shell_fail(session, "kill container", &error);
 	}
 
 	const int rc = wait_until_killed(session, container);

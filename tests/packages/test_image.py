@@ -249,7 +249,7 @@ class ImageTest(unittest.TestCase):
                         f"{self.name}-other", *options, image, check=False)
         self.assertEqual(1, result.returncode)
         self.assertIn(
-            "'/var/lib/ocre': it is in use by a daemon", result.stdout)
+            "Working directory '/var/lib/ocre' is in use by a daemon or by another program\n", result.stdout)
         self.ocre("ps")
 
     def test_network(self):

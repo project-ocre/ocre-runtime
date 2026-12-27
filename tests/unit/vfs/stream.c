@@ -72,7 +72,7 @@ static struct ocre_vfs *create_files(const char *workdir)
 		LIST("/server=stream,name=a,server", "/client=stream,name=a",
 		     "/packet-server=stream,name=p,server,packet", "/packet-client=stream,name=p,packet",
 		     "/no-packet=stream,name=p", "/packet=stream,name=a,packet", "/other-bus=stream,name=a,bus=other"),
-		workdir, NULL);
+		workdir, NULL, NULL);
 
 	if (vfs) {
 		ocre_vfs_start(vfs);
@@ -203,18 +203,18 @@ static void test_options(void)
 	};
 
 	for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
-		struct ocre_vfs *vfs = ocre_vfs_create(LIST(valid[i]), tmp_dir, NULL);
+		struct ocre_vfs *vfs = ocre_vfs_create(LIST(valid[i]), tmp_dir, NULL, NULL);
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(vfs, valid[i]);
 		ocre_vfs_destroy(vfs);
 
 		/* A bus belongs to a context */
 
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(valid[i]), NULL, NULL), valid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(valid[i]), NULL, NULL, NULL), valid[i]);
 	}
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(invalid[i]), tmp_dir, NULL), invalid[i]);
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create(LIST(invalid[i]), tmp_dir, NULL, NULL), invalid[i]);
 	}
 
 	TEST_ASSERT_FALSE(tmp_exists("buses"));

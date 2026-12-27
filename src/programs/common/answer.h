@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
@@ -54,6 +55,71 @@ static inline void ocre_answer_add_exit_status(struct ocre_ipc_message *answer, 
 
 	snprintf(number, sizeof(number), "%d", killed ? OCRE_WTERMSIG(exit_status) : OCRE_WEXITSTATUS(exit_status));
 	ocre_ipc_add(answer, killed ? "signal" : "exit_code", number);
+}
+
+/* Tell a client why its request has failed, with the error of a function of the library. This replaces what is already
+ * in the answer. Without an error, it does nothing.
+ */
+static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const struct ocre_error *error)
+{
+	static const enum ocre_ipc_error reasons[] = {
+		[OCRE_ERROR_NONE] = OCRE_IPC_OK,
+		[OCRE_ERROR_NOT_FOUND] = OCRE_IPC_ERROR_NOT_FOUND,
+		[OCRE_ERROR_EXISTS] = OCRE_IPC_ERROR_EXISTS,
+		[OCRE_ERROR_IN_USE] = OCRE_IPC_ERROR_IN_USE,
+		[OCRE_ERROR_NOT_RUNNING] = OCRE_IPC_ERROR_NOT_RUNNING,
+		[OCRE_ERROR_FAILED] = OCRE_IPC_ERROR_FAILED,
+	};
+
+	if (error->code) {
+		ocre_ipc_clear(answer);
+		answer->error = reasons[error->code];
+		ocre_ipc_add(answer, "message", error->text);
+	}
+}
+
+/* The opposite, for who gets the answer. Without a failure, it does nothing. */
+static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	enum ocre_error_code code = OCRE_ERROR_FAILED;
+	const char *field = NULL;
+	size_t len = 0;
+
+	switch (answer->error) {
+		case OCRE_IPC_OK:
+			return;
+		case OCRE_IPC_ERROR_NOT_FOUND:
+			code = OCRE_ERROR_NOT_FOUND;
+			break;
+		case OCRE_IPC_ERROR_EXISTS:
+			code = OCRE_ERROR_EXISTS;
+			break;
+		case OCRE_IPC_ERROR_IN_USE:
+			code = OCRE_ERROR_IN_USE;
+			break;
+		case OCRE_IPC_ERROR_NOT_RUNNING:
+			code = OCRE_ERROR_NOT_RUNNING;
+			break;
+		default:
+			/* The others are not possible with the library, so the text has to be enough */
+
+			break;
+	}
+
+	/* There can be several messages. What separates them is shorter than their names. */
+
+	char *text = malloc(answer->size + 1);
+
+	while (text && (field = ocre_ipc_next(answer, field))) {
+		const char *message = ocre_ipc_value(field, "message");
+
+		if (message) {
+			len += sprintf(text + len, "%s%s", len ? "; " : "", message);
+		}
+	}
+
+	ocre_error_set(error, code, "%s", len ? text : "The reason is not known");
+	free(text);
 }
 
 #endif /* OCRE_ANSWER_H */

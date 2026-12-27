@@ -36,15 +36,21 @@ pid_t daemon_pid = -1;
 char daemon_socket[64];
 char daemon_pid_file[64];
 const char *daemon_log_file;
+bool daemon_verbose;
 
 pid_t daemon_spawn(const char *socket_path, const char *pid_file)
 {
 	pid_t pid;
-	char *argv[] = {OCRED_PATH, "-H", (char *)socket_path, "-P", (char *)pid_file, NULL, NULL, NULL};
+	int argc = 5;
+	char *argv[9] = {OCRED_PATH, "-H", (char *)socket_path, "-P", (char *)pid_file};
 
 	if (daemon_log_file) {
-		argv[5] = "-l";
-		argv[6] = (char *)daemon_log_file;
+		argv[argc++] = "-l";
+		argv[argc++] = (char *)daemon_log_file;
+	}
+
+	if (daemon_verbose) {
+		argv[argc++] = "-v";
 	}
 
 	int rc = posix_spawn(&pid, OCRED_PATH, NULL, NULL, argv, environ);
@@ -130,6 +136,7 @@ void setUp(void)
 	}
 
 	daemon_log_file = NULL;
+	daemon_verbose = false;
 
 	kill_leftover_daemon();
 	daemon_start();

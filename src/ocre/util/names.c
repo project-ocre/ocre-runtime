@@ -8,24 +8,25 @@
 #include <stddef.h>
 
 #include <ocre/common.h>
-#include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
+#include <ocre/error.h>
 
 #include "names.h"
 
-LOG_MODULE_REGISTER(names, CONFIG_OCRE_LOG_LEVEL);
-
-int ocre_util_check_names(const char *image, const char *container_id)
+int ocre_util_check_names(const char *image, const char *container_id, struct ocre_error *error)
 {
 	if (container_id && !ocre_is_valid_name(container_id)) {
-		LOG_ERR("Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
-			"cannot start with '.' or '-'",
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"Invalid characters in container ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) "
+			"and cannot start with '.' or '-'",
 			container_id);
 		return -1;
 	}
 
 	if (!ocre_is_valid_name(image)) {
-		LOG_ERR("Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"Invalid characters in image ID '%s'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
 			"cannot start with '.' or '-'",
 			image ? image : "");
 		return -1;

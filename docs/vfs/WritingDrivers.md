@@ -87,11 +87,12 @@ static unsigned int number; /* Of the current value. 0 if there is none yet. */
 <!-- file: temperature.c -->
 
 ```c
-static int temperature_mount(const struct ocre_vfs_options *options, void **mnt)
+static int temperature_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *unit = ocre_vfs_option(options, "unit");
 
 	if (unit && strcmp(unit, "celsius") && strcmp(unit, "fahrenheit")) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The unit is celsius or fahrenheit, and not '%s'", unit);
 		return -EINVAL;
 	}
 
@@ -107,7 +108,15 @@ static int temperature_mount(const struct ocre_vfs_options *options, void **mnt)
 }
 ```
 
-Ocre has already refused options that are not in the list `.options`, which comes at the end. The texts of the options are only valid in `mount()`: copy what you need later. For a number, use `ocre_vfs_option_number()`, which also checks its limits.
+Ocre has already refused options that are not in the list `.options`, which comes at the end. The texts of the options are only valid in `mount()`: copy what you need later. For a number, use `ocre_vfs_option_number()`, which also checks its limits, and tells the user if it is not valid.
+
+If something is wrong, set the reason with `ocre_error_set()`, and return a negative `errno` value. The user gets this text from the `ocre` command, or your application from `ocre_context_create_container()`:
+
+```text
+Failed to create container: The unit is celsius or fahrenheit, and not 'kelvin'
+```
+
+Write one sentence for the user, and not the same to the log. Without a reason, the user only gets the text of the `errno` value, such as `Cannot mount '/dev/room=temperature,unit=kelvin': Invalid argument`. `error` can be `NULL`, and `ocre_error_set()` accepts this.
 
 Whatever `mount()` allocates, `unmount()` frees. Ocre calls it after all the files were closed.
 
@@ -292,11 +301,11 @@ int main(void)
 
 	temperature_set(value);
 
-	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	struct ocre_container *container =
-		context ? ocre_context_create_container(context, "room.wasm", NULL, true, &arguments) : NULL;
+		context ? ocre_context_create_container(context, "room.wasm", NULL, true, &arguments, NULL) : NULL;
 
-	if (!container || ocre_container_start(container)) {
+	if (!container || ocre_container_start(container, NULL)) {
 		return EXIT_FAILURE;
 	}
 
@@ -408,11 +417,12 @@ Only a driver that connects containers needs this. A context is a working direct
 In the driver of this page, all the containers get the same temperature, so there is nothing to separate. But if one container could write a value for others, each context would need its own value. `ocre_vfs_context_workdir()` tells which one it is:
 
 ```c
-static int shared_mount(const struct ocre_vfs_options *options, void **mnt)
+static int shared_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *context = ocre_vfs_context_workdir(options);
 
 	if (!context) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The driver 'shared' needs a context");
 		return -EINVAL;
 	}
 

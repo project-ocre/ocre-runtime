@@ -123,7 +123,7 @@ static void test_initialize_again(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
 		TEST_ASSERT_EQUAL_INT(i, fake.init_count);
 
-		context = ocre_create_context(tmp_dir);
+		context = ocre_create_context(tmp_dir, NULL);
 		TEST_ASSERT_NOT_NULL(context);
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 		start_container("c");
@@ -219,7 +219,7 @@ static void test_deinitialize_ignores_errors(void)
 static void test_deinitialize_destroys_everything(void)
 {
 	tmp_mkdir("other");
-	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other")));
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other"), NULL));
 
 	create_container("created");
 	start_container("running");
@@ -237,15 +237,15 @@ static void test_deinitialize_destroys_everything(void)
 	/* The working directories are not in use anymore */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
-	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_dir));
-	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other")));
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_dir, NULL));
+	TEST_ASSERT_NOT_NULL(ocre_create_context(tmp_path("other"), NULL));
 }
 
 /* Contexts */
 
 static void test_context_creates_directories(void)
 {
-	struct ocre_context *other = ocre_create_context(tmp_path("new"));
+	struct ocre_context *other = ocre_create_context(tmp_path("new"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
 
 	TEST_ASSERT_EQUAL_STRING(tmp_path("new"), ocre_context_get_working_directory(other));
@@ -267,7 +267,7 @@ static void test_context_default_directory(void)
 		tmp_mkdir(path);
 	}
 
-	const struct ocre_context *other = ocre_create_context(NULL);
+	const struct ocre_context *other = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
 
 	TEST_ASSERT_NOT_NULL(other);
@@ -299,7 +299,7 @@ static void test_context_removes_old_containers(void)
 	tmp_write("images/image.wasm", "x", 1);
 	tmp_write("something", "x", 1);
 
-	context = ocre_create_context(tmp_dir);
+	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
 	TEST_ASSERT_FALSE(tmp_exists("containers/old"));
@@ -316,13 +316,13 @@ static void test_context_same_directory_fails(void)
 {
 	create_container("c");
 
-	TEST_ASSERT_NULL(ocre_create_context(tmp_dir));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_dir, NULL));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 
 	/* Destroy and try again */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
-	context = ocre_create_context(tmp_dir);
+	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 }
@@ -333,24 +333,24 @@ static void test_context_same_directory_without_file_locks(void)
 	char path[512];
 
 	snprintf(path, sizeof(path), "%s/a", tmp_dir);
-	struct ocre_context *first = ocre_create_context(path);
+	struct ocre_context *first = ocre_create_context(path, NULL);
 	TEST_ASSERT_NOT_NULL(first);
 
 	without_file_locks = true;
 
 	snprintf(path, sizeof(path), "%s/a/", tmp_dir);
-	const struct ocre_context *slash = ocre_create_context(path);
+	const struct ocre_context *slash = ocre_create_context(path, NULL);
 	snprintf(path, sizeof(path), "/%s//a//", tmp_dir);
-	const struct ocre_context *slashes = ocre_create_context(path);
+	const struct ocre_context *slashes = ocre_create_context(path, NULL);
 	snprintf(path, sizeof(path), "/.%s/./a/.", tmp_dir);
-	const struct ocre_context *dots = ocre_create_context(path);
+	const struct ocre_context *dots = ocre_create_context(path, NULL);
 
 	/* These only begin in the same way */
 
 	snprintf(path, sizeof(path), "%s/a/b", tmp_dir);
-	struct ocre_context *inside = ocre_create_context(path);
+	struct ocre_context *inside = ocre_create_context(path, NULL);
 	snprintf(path, sizeof(path), "%s/a.", tmp_dir);
-	struct ocre_context *longer = ocre_create_context(path);
+	struct ocre_context *longer = ocre_create_context(path, NULL);
 
 	without_file_locks = false;
 
@@ -369,29 +369,29 @@ static void test_context_invalid_directory_fails(void)
 	tmp_mkdir("b");
 	tmp_write("b/images", "x", 1);
 
-	TEST_ASSERT_NULL(ocre_create_context(tmp_path("file")));
-	TEST_ASSERT_NULL(ocre_create_context(tmp_path("a")));
-	TEST_ASSERT_NULL(ocre_create_context(tmp_path("b")));
-	TEST_ASSERT_NULL(ocre_create_context(tmp_path("missing/dir")));
-	TEST_ASSERT_NULL(ocre_create_context(""));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("file"), NULL));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("a"), NULL));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("b"), NULL));
+	TEST_ASSERT_NULL(ocre_create_context(tmp_path("missing/dir"), NULL));
+	TEST_ASSERT_NULL(ocre_create_context("", NULL));
 }
 
 static void test_contexts_are_independent(void)
 {
 	tmp_mkdir("other");
-	struct ocre_context *other = ocre_create_context(tmp_path("other"));
+	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
 	TEST_ASSERT_NOT_EQUAL(context, other);
 
 	struct ocre_container *first = start_container("same");
 	struct fake_container *f_first = fake_last();
 
-	struct ocre_container *second = ocre_context_create_container(other, "image.wasm", "same", true, NULL);
+	struct ocre_container *second = ocre_context_create_container(other, "image.wasm", "same", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(second);
 	TEST_ASSERT_EQUAL_STRING(tmp_path("other/images/image.wasm"), fake_last()->image_path);
 
-	TEST_ASSERT_EQUAL_PTR(first, ocre_context_get_container_by_id(context, "same"));
-	TEST_ASSERT_EQUAL_PTR(second, ocre_context_get_container_by_id(other, "same"));
+	TEST_ASSERT_EQUAL_PTR(first, ocre_context_get_container_by_id(context, "same", NULL));
+	TEST_ASSERT_EQUAL_PTR(second, ocre_context_get_container_by_id(other, "same", NULL));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(other));
 
@@ -428,7 +428,7 @@ static void test_destroy_context_removes_files(void)
 	const char *capabilities[] = {"filesystem", NULL};
 	const struct ocre_container_args args = {.capabilities = capabilities};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image", "c", true, &args));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image", "c", true, &args, NULL));
 	TEST_ASSERT_TRUE(tmp_exists("containers/c"));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
@@ -447,13 +447,13 @@ static int context_worker(void *arg)
 	const char *directory = tmp_path(arg);
 
 	for (int i = 0; i < 25; i++) {
-		struct ocre_context *other = ocre_create_context(directory);
+		struct ocre_context *other = ocre_create_context(directory, NULL);
 		if (!other || strcmp(ocre_context_get_working_directory(other), directory)) {
 			return -1;
 		}
 
-		struct ocre_container *container = ocre_context_create_container(other, "image", "c", true, NULL);
-		if (!container || ocre_container_start(container) || ocre_destroy_context(other)) {
+		struct ocre_container *container = ocre_context_create_container(other, "image", "c", true, NULL, NULL);
+		if (!container || ocre_container_start(container, NULL) || ocre_destroy_context(other)) {
 			return -1;
 		}
 	}

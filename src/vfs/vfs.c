@@ -190,7 +190,7 @@ const char *ocre_vfs_context_workdir(const struct ocre_vfs_options *options)
 }
 
 int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *name, uint64_t min, uint64_t max,
-			   uint64_t *value)
+			   uint64_t *value, struct ocre_error *error)
 {
 	const char *text = ocre_vfs_option(options, name);
 	uint64_t number = 0;
@@ -200,7 +200,7 @@ int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *n
 	}
 
 	if (!*text) {
-		goto error;
+		goto invalid;
 	}
 
 	const bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') && text[2];
@@ -212,22 +212,22 @@ int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *n
 		const unsigned int digit = position ? (unsigned int)(position - digits) : base;
 
 		if (digit >= base || number > (UINT64_MAX - digit) / base) {
-			goto error;
+			goto invalid;
 		}
 
 		number = number * base + digit;
 	}
 
 	if (number < min || number > max) {
-		goto error;
+		goto invalid;
 	}
 
 	*value = number;
 
 	return 0;
 
-error:
-	LOG_ERR("Invalid value for the option '%s': '%s'", name, text);
+invalid:
+	ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid value for the option '%s': '%s'", name, text);
 
 	return -EINVAL;
 }
@@ -269,7 +269,8 @@ static char cut_token(char **text, const char *delimiters, char **token)
 	return delimiter;
 }
 
-static int parse_options(const struct ocre_vfs_driver *driver, char *text, struct ocre_vfs_options *options)
+static int parse_options(const struct ocre_vfs_driver *driver, char *text, struct ocre_vfs_options *options,
+			 struct ocre_error *error)
 {
 	size_t max = 1;
 
@@ -293,12 +294,13 @@ static int parse_options(const struct ocre_vfs_driver *driver, char *text, struc
 		}
 
 		if (!is_option_known(driver, name)) {
-			LOG_ERR("The driver '%s' does not have the option '%s'", driver->name, name);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The driver '%s' does not have the option '%s'",
+				       driver->name, name);
 			return -EINVAL;
 		}
 
 		if (ocre_vfs_option(options, name)) {
-			LOG_ERR("The option '%s' was given twice", name);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The option '%s' was given twice", name);
 			return -EINVAL;
 		}
 
@@ -528,7 +530,7 @@ const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const c
 	return NULL;
 }
 
-static int mount_device(struct ocre_vfs *vfs, const char *device, const char *context_workdir)
+static int mount_device(struct ocre_vfs *vfs, const char *device, const char *context_workdir, struct ocre_error *error)
 {
 	struct ocre_vfs_options options = {.context_workdir = context_workdir};
 	char *copy = strdup(device);
@@ -541,7 +543,8 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 	}
 
 	if (cut_token(&text, "=", &path) != '=') {
-		LOG_ERR("Invalid device '%s': it has to be PATH=DRIVER[,OPTION[=VALUE]]...", device);
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Invalid device '%s': it has to be PATH=DRIVER[,OPTION[=VALUE]]...", device);
 		goto finish;
 	}
 
@@ -549,13 +552,13 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 
 	const struct ocre_vfs_driver *driver = get_driver(name);
 	if (!driver) {
-		LOG_ERR("There is no driver '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no driver '%s'", name);
 		rc = -ENODEV;
 		goto finish;
 	}
 
 	if (delimiter) {
-		rc = parse_options(driver, text, &options);
+		rc = parse_options(driver, text, &options, error);
 		if (rc) {
 			goto finish;
 		}
@@ -565,7 +568,7 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 
 	rc = add_mount(vfs, path, &mount);
 	if (rc == -EEXIST) {
-		LOG_ERR("There are two devices in '%s'", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There are two devices in '%s'", path);
 	}
 
 	if (rc) {
@@ -573,7 +576,7 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 	}
 
 	if (driver->mount) {
-		rc = driver->mount(&options, &mount->data);
+		rc = driver->mount(&options, &mount->data, error);
 		if (rc) {
 			goto finish;
 		}
@@ -590,7 +593,7 @@ static int mount_device(struct ocre_vfs *vfs, const char *device, const char *co
 	/* The root directory has to be a directory of the host, or only have mounts */
 
 	if (!strcmp(mount->path, "/") && !mount->host_path) {
-		LOG_ERR("Only a directory can be mounted on '/'");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Only a directory can be mounted on '/'");
 		rc = -EINVAL;
 	}
 
@@ -624,12 +627,14 @@ static int init_cond(pthread_cond_t *cond)
 	return rc;
 }
 
-struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller))
+struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller),
+				 struct ocre_error *error)
 {
 	struct ocre_vfs *vfs = calloc(1, sizeof(*vfs));
 
 	if (!vfs) {
 		LOG_ERR("Failed to allocate memory for the virtual files");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
@@ -654,9 +659,16 @@ struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context
 	}
 
 	for (const char *const *device = devices; device && *device; device++) {
-		rc = mount_device(vfs, *device, context_workdir);
+		rc = mount_device(vfs, *device, context_workdir, error);
 		if (rc) {
-			LOG_ERR("Failed to mount the device '%s': rc=%d", *device, rc);
+			/* Only if there is no better reason */
+
+			if (rc == -ENOMEM) {
+				LOG_ERR("Not enough memory for the device '%s'", *device);
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			}
+
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Cannot mount '%s': %s", *device, strerror(-rc));
 			ocre_vfs_destroy(vfs);
 			return NULL;
 		}
@@ -672,6 +684,7 @@ error_driver_lock:
 
 error_free:
 	LOG_ERR("Failed to initialize the virtual files: rc=%d", rc);
+	ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the virtual files: %s", strerror(rc));
 	free(vfs);
 
 	return NULL;

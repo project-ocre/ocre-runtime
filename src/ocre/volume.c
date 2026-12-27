@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 
 #include <ocre/common.h>
+#include <ocre/error.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
@@ -36,11 +37,12 @@ bool ocre_volume_is_in_mounts(char *const *mounts, const char *name)
 }
 
 /* Get the path of a volume, or of the directory with all of them if name is NULL */
-static char *get_path(const char *workdir, const char *name)
+static char *get_path(const char *workdir, const char *name, struct ocre_error *error)
 {
 	char *path = ocre_util_path("%s/" OCRE_VOLUMES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
 	if (!path) {
 		LOG_ERR("Failed to allocate memory for volume path");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 	}
 
 	return path;
@@ -53,12 +55,13 @@ static bool is_directory(const char *path)
 	return !stat(path, &st) && S_ISDIR(st.st_mode);
 }
 
-int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char *name), void *arg)
+int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char *name), void *arg,
+		     struct ocre_error *error)
 {
 	int ret = 0;
 	const struct dirent *entry;
 
-	char *path = get_path(workdir, NULL);
+	char *path = get_path(workdir, NULL, error);
 	if (!path) {
 		return -1;
 	}
@@ -67,7 +70,11 @@ int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char
 
 	DIR *d = opendir(path);
 	if (!d && errno != ENOENT) {
-		LOG_ERR("Failed to open directory '%s': errno=%d", path, errno);
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to open directory '%s': errno=%d", path, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open directory '%s': %s", path,
+			       strerror(saved_errno));
 		ret = -1;
 	}
 
@@ -78,7 +85,7 @@ int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char
 			continue;
 		}
 
-		path = get_path(workdir, entry->d_name);
+		path = get_path(workdir, entry->d_name, error);
 		if (!path) {
 			ret = -1;
 		} else if (is_directory(path)) {
@@ -95,24 +102,25 @@ int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char
 	return ret;
 }
 
-int ocre_volume_remove(const char *workdir, const char *name)
+int ocre_volume_remove(const char *workdir, const char *name, struct ocre_error *error)
 {
 	int ret = -1;
 
 	if (!ocre_is_valid_name(name)) {
-		LOG_ERR("Invalid volume name");
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Volume '%s' does not exist", name);
 		return -1;
 	}
 
-	char *path = get_path(workdir, name);
+	char *path = get_path(workdir, name, error);
 	if (!path) {
 		return -1;
 	}
 
 	if (!is_directory(path)) {
-		LOG_ERR("Volume '%s' does not exist", name);
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Volume '%s' does not exist", name);
 	} else if (ocre_util_rm_rf(path)) {
 		LOG_ERR("Failed to remove volume '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove all the files of volume '%s'", name);
 	} else {
 		ret = 0;
 	}

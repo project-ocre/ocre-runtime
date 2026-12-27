@@ -16,19 +16,22 @@
 
 #include <unity.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/download.h>
 
 #include "http_server.h"
 
 #define DIRECTORY "/tmp/download"
 #define FILE_PATH DIRECTORY "/a"
-#define MESSAGES  "/tmp/messages"
+
+/* For all the other protocols. The end-to-end tests have a firmware with https. */
+#define NO_HTTPS  "Only http is supported. This firmware has no https"
 
 /* Larger than the buffers of the sockets and of the download */
 static char data[20 * 1024 + 7];
 
 static int port;
-static char messages[512];
+static struct ocre_error error;
 
 void setUp(void)
 {
@@ -38,23 +41,17 @@ void setUp(void)
 /* rmdir() only works if there is nothing in it, including hidden files */
 void tearDown(void)
 {
+	ocre_error_clear(&error);
 	TEST_ASSERT_EQUAL_INT(0, rmdir(DIRECTORY));
 }
 
 static int download_url(const char *url)
 {
-	int fd = open(MESSAGES, O_RDWR | O_CREAT | O_TRUNC, 0644);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	ocre_error_clear(&error);
 
-	int rc = ocre_platform_download_file(url, FILE_PATH, fd);
+	/* There is no progress to show, so it does not need a file for it */
 
-	TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
-	ssize_t len = read(fd, messages, sizeof(messages) - 1);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, len);
-	messages[len] = '\0';
-	close(fd);
-
-	return rc;
+	return ocre_platform_download_file(url, FILE_PATH, -1, &error);
 }
 
 static int download(const char *path)
@@ -95,8 +92,8 @@ static void create_file(const char *path)
 
 void test_download(void)
 {
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), messages);
-	TEST_ASSERT_EQUAL_STRING("", messages);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), error.text);
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
 	assert_downloaded();
 }
 
@@ -105,7 +102,7 @@ void test_download_redirect(void)
 	static const char *const paths[] = {"/redirect-absolute", "/redirect"};
 
 	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(paths[i]), messages);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(paths[i]), error.text);
 		assert_downloaded();
 	}
 }
@@ -116,28 +113,44 @@ void test_download_replaces_files(void)
 	create_file(FILE_PATH);
 	create_file(DIRECTORY "/.download");
 
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), messages);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), error.text);
 	assert_downloaded();
+}
+
+static void assert_failed(int rc, const char *url, const char *text)
+{
+	TEST_ASSERT_NOT_EQUAL_MESSAGE(0, rc, url);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_ERROR_FAILED, error.code, url);
+	TEST_ASSERT_EQUAL_STRING_MESSAGE(text, error.text, url);
 }
 
 void test_download_errors(void)
 {
-	static const char *const paths[] = {"/missing", "/incomplete", "/redirect-local"};
+	static const char *const paths[][2] = {
+		{"/missing", "The server answered with the status 404"},
+		{"/incomplete", "The answer of the server is not complete, or not valid"},
+		{"/redirect-local", NO_HTTPS},
+	};
 
 	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download(paths[i]), paths[i]);
-		TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', messages[0], paths[i]);
-		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, access(FILE_PATH, F_OK), paths[i]);
+		assert_failed(download(paths[i][0]), paths[i][0], paths[i][1]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, access(FILE_PATH, F_OK), paths[i][0]);
 	}
 }
 
 void test_download_invalid_urls(void)
 {
-	static const char *const urls[] = {"", "file:///etc/passwd", "https://127.0.0.1/a", "http://"};
+	static const char invalid[] =
+		"The URL is not valid. A valid one is, for example, http://example.com/image.wasm";
+	static const char *const urls[][2] = {
+		{"", invalid},
+		{"file:///etc/passwd", NO_HTTPS},
+		{"https://127.0.0.1/a", NO_HTTPS},
+		{"http://", "Failed to find the address of ''"},
+	};
 
 	for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
-		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download_url(urls[i]), urls[i]);
-		TEST_ASSERT_NOT_EQUAL_MESSAGE('\0', messages[0], urls[i]);
+		assert_failed(download_url(urls[i][0]), urls[i][0], urls[i][1]);
 	}
 }
 

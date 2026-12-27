@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/config.h>
 
 #include <wasm_export.h>
@@ -33,10 +34,11 @@ void ocre_wasi_vfs_deinit(void);
 /* context_workdir is the working directory of the context.
  *
  * The directories of the devices are stored in dir_map_list, which must be empty, and ends with NULL. It has to be
- * given to WAMR after this, without changes. The caller has to free it, also on error.
+ * given to WAMR after this, without changes. The caller has to free it, also on error. error gets the
+ * reason, and can be NULL.
  */
 struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
-				      char ***dir_map_list, size_t *dir_map_list_len);
+				      char ***dir_map_list, size_t *dir_map_list_len, struct ocre_error *error);
 void ocre_wasi_vfs_destroy(struct wasi_vfs *wasi);
 
 /* For all of these, NULL means that the container does not have virtual files.

@@ -83,20 +83,21 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 		return -1;
 	}
 
-	if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
-		ocre_shell_message(session, "Container '%s' is not running\n", id);
-		return -1;
-	}
+	/* If it is not possible, there is only the reason */
 
-	if (session->io->terminal) {
+	const ocre_container_status_t status = ocre_container_get_status(container);
+
+	if (session->io->terminal &&
+	    (status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED)) {
 		ocre_shell_message(session, "Attached to '%s'. To leave it running, type %s. Ctrl-C kills it.\n", id,
 				   keys ? keys : "Ctrl-X, then D");
 	}
 
-	int rc = ocre_container_attach(container, session->io->in, session->io->out, session->io->err, keys);
+	struct ocre_error error;
+
+	int rc = ocre_container_attach(container, session->io->in, session->io->out, session->io->err, keys, &error);
 	if (rc < 0) {
-		ocre_shell_message(session, "Failed to attach to container '%s'\n", id);
-		return -1;
+		return ocre_shell_fail(session, "attach to container", &error);
 	}
 
 	if (rc > 0) {

@@ -414,7 +414,7 @@ static int runtime_deinit(void)
  * and only ends the container when it calls one of them. An application can register functions with the same names by
  * itself.
  */
-static bool needs_ocre_api(wasm_module_t module)
+static bool needs_ocre_api(wasm_module_t module, struct ocre_error *error)
 {
 	const int32_t count = wasm_runtime_get_import_count(module);
 
@@ -425,9 +425,10 @@ static bool needs_ocre_api(wasm_module_t module)
 
 		if (import.kind == WASM_IMPORT_EXPORT_KIND_FUNC && !import.linked &&
 		    !strcmp(import.module_name, "env") && !strncmp(import.name, "ocre_", strlen("ocre_"))) {
-			LOG_ERR("The image needs '%s' of 'ocre:api', which does not exist anymore. Use virtual files "
-				"instead",
-				import.name);
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "The image needs '%s' of 'ocre:api', which does not exist anymore. Use virtual "
+				       "files instead",
+				       import.name);
 			return true;
 		}
 	}
@@ -498,7 +499,8 @@ error:
 /* Prepare the files of the container. If there are only directories that can be written, WAMR serves them alone, which
  * is faster and does not need the virtual files.
  */
-static int add_devices(struct wamr_context *context, const char **devices, const char *context_workdir)
+static int add_devices(struct wamr_context *context, const char **devices, const char *context_workdir,
+		       struct ocre_error *error)
 {
 	size_t count = 0;
 
@@ -513,6 +515,7 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 	context->dir_map_list = calloc(count + 1, sizeof(char *));
 	if (!context->dir_map_list) {
 		LOG_ERR("Failed to allocate memory for dir_map_list");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return -1;
 	}
 
@@ -536,15 +539,16 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 	}
 
 	context->vfs = ocre_wasi_vfs_create(context->module, devices, context_workdir, &context->dir_map_list,
-					    &context->dir_map_list_len);
+					    &context->dir_map_list_len, error);
 
 	return context->vfs ? 0 : -1;
 #else
 	(void)context_workdir;
 
-	LOG_ERR("'%s' needs the virtual files, which are not enabled. Without them, a container can only have "
-		"directories that it can write",
-		devices[context->dir_map_list_len]);
+	ocre_error_set(error, OCRE_ERROR_FAILED,
+		       "'%s' needs the virtual files, which are not enabled. Without them, a container can only have "
+		       "directories that it can write",
+		       devices[context->dir_map_list_len]);
 
 	return -1;
 #endif
@@ -552,7 +556,7 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 
 #ifdef CONFIG_OCRE_VFS_NET
 /* The capability "networking" is a short form of this device. Returns a new array with the same strings. */
-static const char **add_network(const char **devices)
+static const char **add_network(const char **devices, struct ocre_error *error)
 {
 	size_t count = 0;
 
@@ -563,6 +567,7 @@ static const char **add_network(const char **devices)
 	const char **all = malloc((count + 2) * sizeof(*all));
 	if (!all) {
 		LOG_ERR("Failed to allocate memory for the devices");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
@@ -576,20 +581,56 @@ static const char **add_network(const char **devices)
 }
 #endif
 
+/* Load the file of the image. The user knows its name, and not its path. */
+static bool load_image(struct wamr_context *context, const char *path, struct ocre_error *error)
+{
+	const char *slash = strrchr(path, '/');
+	const char *name = slash ? slash + 1 : path;
+
+	context->buffer = ocre_platform_load_file(path, &context->size);
+	if (!context->buffer) {
+		const int saved_errno = errno;
+
+		if (saved_errno == ENOENT) {
+			ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
+		} else if (saved_errno == ENOMEM) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory to load the image '%s'", name);
+		} else {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to load the image '%s': %s", name,
+				       strerror(saved_errno));
+		}
+
+		return false;
+	}
+
+	LOG_INF("Buffer loaded successfully: %p", context->buffer);
+
+	context->module = wasm_runtime_load((uint8_t *)context->buffer, context->size, context->error_buf,
+					    sizeof(context->error_buf));
+	if (!context->module) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image '%s' cannot be used: %s", name, context->error_buf);
+		return false;
+	}
+
+	return !needs_ocre_api(context->module, error);
+}
+
 static void *instance_create(const struct ocre_runtime_create_args *args)
 {
+	struct ocre_error *error = args->error;
 	struct wamr_context *context = NULL;
 	const char **devices = args->devices;
 	const char **with_network = NULL; /* The devices, if there is one more */
 
 	if (!args->img_path) {
-		LOG_ERR("Invalid arguments");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no path of an image");
 		return NULL;
 	}
 
 	context = malloc(sizeof(struct wamr_context));
 	if (!context) {
 		LOG_ERR("Failed to allocate memory for context size=%zu errno=%d", sizeof(struct wamr_context), errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error;
 	}
 
@@ -597,6 +638,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 
 	if (sem_init(&context->sem_inst, 0, 1)) {
 		LOG_ERR("Failed to initialize instance semaphore: errno=%d", errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the runtime engine");
 		free(context);
 		return NULL;
 	}
@@ -625,6 +667,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 	context->argv = malloc(sizeof(char *) * (argc + 2));
 	if (!context->argv) {
 		LOG_ERR("Failed to allocate memory for argv");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error;
 	}
 
@@ -632,6 +675,8 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 
 	context->argv[0] = strdup(args->img_path);
 	if (!context->argv[0]) {
+		LOG_ERR("Failed to allocate memory for argv");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error;
 	}
 
@@ -643,24 +688,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 	context->stdout_fd = args->stdout_fd ? args->stdout_fd : STDOUT_FILENO;
 	context->stderr_fd = args->stderr_fd ? args->stderr_fd : STDERR_FILENO;
 
-	/* Memory-map file */
-
-	context->buffer = ocre_platform_load_file(args->img_path, &context->size);
-	if (!context->buffer) {
-		LOG_ERR("Failed to load wasm program into buffer errno=%d", errno);
-		goto error;
-	}
-
-	LOG_INF("Buffer loaded successfully: %p", context->buffer);
-
-	context->module = wasm_runtime_load((uint8_t *)context->buffer, context->size, context->error_buf,
-					    sizeof(context->error_buf));
-	if (!context->module) {
-		LOG_ERR("Failed to load module: %s", context->error_buf);
-		goto error;
-	}
-
-	if (needs_ocre_api(context->module)) {
+	if (!load_image(context, args->img_path, error)) {
 		goto error;
 	}
 
@@ -671,25 +699,33 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 #ifdef CONFIG_OCRE_SHARED_HEAP
 			context->shared_heap = get_shared_heap(args->shared_heap, args->shared_heap_size);
 			if (!context->shared_heap) {
+				/* The details are in the log */
+
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create the shared heap");
 				goto error;
 			}
 #else
 			/* Otherwise, the container would run without the memory that it asked for */
 
-			LOG_ERR("The capability 'ocre:shared_heap' is not in this build: CONFIG_OCRE_SHARED_HEAP");
+			ocre_error_set(
+				error, OCRE_ERROR_FAILED,
+				"The capability 'ocre:shared_heap' is not in this build: CONFIG_OCRE_SHARED_HEAP");
 			goto error;
 #endif
 		} else if (!strcmp(*cap, "ocre:api")) {
 			/* Otherwise, the container would only fail when it needs it */
 
-			LOG_ERR("The capability 'ocre:api' does not exist anymore. Use virtual files instead");
+			ocre_error_set(
+				error, OCRE_ERROR_FAILED,
+				"The capability 'ocre:api' does not exist anymore. Use virtual files instead, with the "
+				"option '-D'");
 			goto error;
 		}
 #if CONFIG_OCRE_NETWORKING || defined(CONFIG_OCRE_VFS_NET)
 		else if (!strcmp(*cap, "networking")) {
 #ifdef CONFIG_OCRE_VFS_NET
 			if (!with_network) {
-				with_network = add_network(devices);
+				with_network = add_network(devices, error);
 				if (!with_network) {
 					goto error;
 				}
@@ -718,7 +754,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 #endif
 	}
 
-	if (add_devices(context, devices, args->context_workdir)) {
+	if (add_devices(context, devices, args->context_workdir, error)) {
 		goto error;
 	}
 

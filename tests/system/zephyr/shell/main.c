@@ -153,7 +153,7 @@ static const struct shell *sh;
 void setUp(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
-	ocre_global_context = ocre_create_context(NULL);
+	ocre_global_context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(ocre_global_context);
 
 	sh = shell_backend_dummy_get_ptr();
@@ -229,7 +229,7 @@ static void test_errors(void)
 {
 	assert_contains("Usage: ocre", run("ocre", 1));
 	assert_contains("Invalid command: 'ocre nothing'", run("ocre nothing", 1));
-	assert_contains("Failed to get container 'nothing'", run("ocre kill nothing", 1));
+	assert_contains("Failed to get container: Container 'nothing' does not exist", run("ocre kill nothing", 1));
 	assert_contains("The URL is not valid", run("ocre pull nothing/image.wasm", 1));
 }
 

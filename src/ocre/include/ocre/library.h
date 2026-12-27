@@ -11,6 +11,7 @@
 #include <ocre/runtime/vtable.h>
 
 struct ocre_context;
+struct ocre_error;
 
 /**
  * @brief Initialize the Ocre Library and register runtime engines
@@ -39,10 +40,12 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[]);
  *
  * @param workdir The working directory for the new context, or NULL for the default one. It can be relative to the
  * current directory. Then the paths that a runtime engine gets are relative too.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if somebody else uses the working
+ * directory
  *
  * @return a pointer to the newly created Ocre Context on success, NULL on failure
  */
-struct ocre_context *ocre_create_context(const char *workdir);
+struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error *error);
 
 /**
  * @brief Destroys an Ocre Context

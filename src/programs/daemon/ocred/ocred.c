@@ -355,8 +355,11 @@ int main(int argc, char *argv[])
 		goto finish_pid_file;
 	}
 
-	struct local *local = ocre_local_open(workdir, false);
+	struct ocre_error error = {0};
+	struct local *local = ocre_local_open(workdir, false, &error);
 	if (!local) {
+		fprintf(stderr, "%s\n", error.text);
+		ocre_error_clear(&error);
 		goto finish_socket;
 	}
 

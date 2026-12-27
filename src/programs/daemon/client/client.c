@@ -7,11 +7,11 @@
 
 #define _GNU_SOURCE
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -68,15 +68,19 @@ void ocre_deinitialize(void)
 {
 }
 
-struct ocre_context *ocre_create_context(const char *workdir)
+struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	struct ocre_context *context = calloc(1, sizeof(struct ocre_context));
 	if (!context) {
-		fprintf(stderr, "Failed to allocate memory for context\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
-	context->connection = ocre_connection_open(workdir);
+	context->connection = ocre_connection_open(workdir, error);
 	if (!context->connection) {
 		free(context);
 		return NULL;
@@ -132,70 +136,51 @@ int ocre_destroy_context(struct ocre_context *context)
 
 /* Helpers */
 
-/* Tell the user why something has failed. This comes from the daemon, so nothing strange goes to the terminal. */
-static void print_message(const char *message)
-{
-	for (; *message; message++) {
-		const unsigned char c = *message;
-
-		fputc(c < ' ' || c == 0x7f ? '?' : c, stderr);
-	}
-
-	fputc('\n', stderr);
-}
-
-static void print_messages(const struct ocre_ipc_message *answer)
-{
-	const char *field = NULL;
-
-	while ((field = ocre_ipc_next(answer, field))) {
-		const char *message = ocre_ipc_value(field, "message");
-		if (message) {
-			print_message(message);
-		}
-	}
-}
-
 /* Send a request with these files, or NULL. This clears the request. Something else can end the wait for the answer,
- * or NULL. Returns OCRE_IPC_OK only if it was served. Then the caller has to clear the answer.
+ * or NULL. Returns OCRE_IPC_OK only if it was served. Then the caller has to clear the answer. Otherwise, the error is
+ * set, except if the wait was cancelled.
  */
 static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_ipc_message *request, const int *fds,
-				struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer)
+				struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
-	enum ocre_ipc_error error = OCRE_IPC_ERROR_FAILED;
+	enum ocre_ipc_error ret = OCRE_IPC_ERROR_FAILED;
 
 	*answer = (struct ocre_ipc_message){0};
 
 	if (request->failed) {
-		fprintf(stderr, "Failed to allocate memory for the request\n");
-	} else if (!ocre_connection_call(context->connection, request, fds, wait, answer)) {
-		error = answer->failed ? OCRE_IPC_ERROR_FAILED : answer->error;
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	} else if (!ocre_connection_call(context->connection, request, fds, wait, answer, error)) {
+		if (answer->failed) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		} else {
+			ret = answer->error;
+			ocre_answer_get_error(answer, error);
+		}
 	}
 
-	if (error) {
-		print_messages(answer);
+	if (ret) {
 		ocre_ipc_clear(answer);
 	}
 
 	ocre_ipc_clear(request);
 
-	return error;
+	return ret;
 }
 
 /* Send a request that only has one field, and an answer without any */
 static enum ocre_ipc_error call_simple(const struct ocre_context *context, enum ocre_ipc_request type, const char *name,
-				       const char *value)
+				       const char *value, struct ocre_error *error)
 {
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = type};
 
 	ocre_ipc_add(&request, name, value);
 
-	const enum ocre_ipc_error error = call(context, &request, NULL, NULL, &answer);
+	const enum ocre_ipc_error rc = call(context, &request, NULL, NULL, &answer, error);
 
 	ocre_ipc_clear(&answer);
 
-	return error;
+	return rc;
 }
 
 /* Read the next entry of a list. The first of the names is the one that begins each entry. Without another entry, its
@@ -239,10 +224,10 @@ static ocre_container_status_t parse_status(const char *name)
 }
 
 /* Read the next container of an answer, after this field. Returns its last field. If this is NULL, the ID is also NULL
- * after the last container, but not if there is an invalid one.
+ * after the last container, but not if there is an invalid one. Only then the error is set.
  */
 static const char *read_container(const struct ocre_ipc_message *answer, const char *last,
-				  struct ocre_container_info *info)
+				  struct ocre_container_info *info, struct ocre_error *error)
 {
 	static const char *const names[] = {"id", "image", "status", "detached"};
 	const char *values[4];
@@ -259,7 +244,7 @@ static const char *read_container(const struct ocre_ipc_message *answer, const c
 	/* These are shown to the user, so do not trust them */
 
 	if (info->id && (!ocre_is_valid_name(info->id) || !ocre_is_valid_name(info->image))) {
-		fprintf(stderr, "Invalid answer: invalid container\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid container");
 		return NULL;
 	}
 
@@ -268,17 +253,18 @@ static const char *read_container(const struct ocre_ipc_message *answer, const c
 
 /* Get a container. Only on success, the caller has to clear the answer, which has the strings. */
 static int get_container(const struct ocre_context *context, const char *id, struct ocre_ipc_message *answer,
-			 struct ocre_container_info *info)
+			 struct ocre_container_info *info, struct ocre_error *error)
 {
 	struct ocre_ipc_message request = {.request = OCRE_IPC_CONTAINERS};
 
 	ocre_ipc_add(&request, "id", id);
 
-	if (call(context, &request, NULL, NULL, answer)) {
+	if (call(context, &request, NULL, NULL, answer, error)) {
 		return -1;
 	}
 
-	if (!read_container(answer, NULL, info)) {
+	if (!read_container(answer, NULL, info, error)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: missing container");
 		ocre_ipc_clear(answer);
 		return -1;
 	}
@@ -287,7 +273,7 @@ static int get_container(const struct ocre_context *context, const char *id, str
 }
 
 /* Get the handle for a container, or create it if needed. So there is always a single handle for each container. */
-static struct ocre_container *get_handle_locked(struct ocre_context *context, const char *id)
+static struct ocre_container *get_handle_locked(struct ocre_context *context, const char *id, struct ocre_error *error)
 {
 	struct ocre_container *container;
 
@@ -300,13 +286,13 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 
 	container = calloc(1, sizeof(struct ocre_container));
 	if (!container) {
-		fprintf(stderr, "Failed to allocate memory for container\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
 	container->id = strdup(id);
 	if (!container->id) {
-		fprintf(stderr, "Failed to allocate memory for container ID\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		free(container);
 		return NULL;
 	}
@@ -327,13 +313,19 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments)
+						     const struct ocre_container_args *arguments,
+						     struct ocre_error *error)
 {
 	static const struct ocre_container_args none = {0};
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_CREATE};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context");
 		return NULL;
 	}
 
@@ -359,7 +351,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	request.failed = !request.fields;
 	ocre_ipc_add(&request, "id", container_id);
 
-	if (call(context, &request, NULL, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer, error)) {
 		return NULL;
 	}
 
@@ -367,13 +359,13 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	const char *id = ocre_ipc_get(&answer, "id");
 
 	if (!id) {
-		fprintf(stderr, "Invalid answer: missing container ID\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: missing container ID");
 		goto finish;
 	}
 
 	pthread_mutex_lock(&context->mutex);
 
-	container = get_handle_locked(context, id);
+	container = get_handle_locked(context, id, error);
 	if (container) {
 		const int stdio[OCRE_IPC_STDIO_COUNT] = {arguments->stdin_fd, arguments->stdout_fd,
 							 arguments->stderr_fd};
@@ -394,12 +386,22 @@ finish:
 	return container;
 }
 
-struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
+struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id,
+							struct ocre_error *error)
 {
 	struct ocre_ipc_message answer;
 	struct ocre_container_info info;
 
-	if (!context || !id || get_container(context, id, &answer, &info)) {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!context || !id) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no container ID");
+		return NULL;
+	}
+
+	if (get_container(context, id, &answer, &info, error)) {
 		return NULL;
 	}
 
@@ -407,7 +409,7 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 
 	pthread_mutex_lock(&context->mutex);
 
-	struct ocre_container *container = get_handle_locked(context, id);
+	struct ocre_container *container = get_handle_locked(context, id, error);
 
 	pthread_mutex_unlock(&context->mutex);
 
@@ -429,9 +431,17 @@ static bool has_handle_locked(const struct ocre_context *context, const struct o
 	return false;
 }
 
-int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
+int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container,
+				  struct ocre_error *error)
 {
+	int rc = -1;
+
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context || !container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no container");
 		return -1;
 	}
 
@@ -443,11 +453,10 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 
 	/* It would be freed while it is still in the list of the other context */
 
-	const int rc =
-		has_handle_locked(context, container) && !call_simple(context, OCRE_IPC_REMOVE, "id", container->id)
-			? 0
-			: -1;
-	if (!rc) {
+	if (!has_handle_locked(context, container)) {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "The container does not exist");
+	} else if (!call_simple(context, OCRE_IPC_REMOVE, "id", container->id, error)) {
+		rc = 0;
 		LL_DELETE(context->containers, container);
 		release_container(container);
 	}
@@ -488,25 +497,31 @@ void ocre_container_release(struct ocre_container *container)
 	pthread_mutex_unlock(mutex);
 }
 
-static int remove_by_name(const struct ocre_context *context, enum ocre_ipc_request request, const char *name)
+static int remove_by_name(const struct ocre_context *context, enum ocre_ipc_request request, const char *name,
+			  struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context || !name) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no name");
 		return -1;
 	}
 
-	const enum ocre_ipc_error error = call_simple(context, request, "name", name);
+	const enum ocre_ipc_error rc = call_simple(context, request, "name", name, error);
 
-	return error == OCRE_IPC_ERROR_IN_USE ? 1 : error ? -1 : 0;
+	return rc == OCRE_IPC_ERROR_IN_USE ? 1 : rc ? -1 : 0;
 }
 
-int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
-	return remove_by_name(context, OCRE_IPC_REMOVE_VOLUME, name);
+	return remove_by_name(context, OCRE_IPC_REMOVE_VOLUME, name, error);
 }
 
-int ocre_context_remove_image(struct ocre_context *context, const char *name)
+int ocre_context_remove_image(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
-	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name);
+	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name, error);
 }
 
 /* Send a request together with the files. This clears the request. It is not possible to send a closed file descriptor,
@@ -514,13 +529,13 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name)
  */
 static enum ocre_ipc_error call_with_files(const struct ocre_context *context, struct ocre_ipc_message *request,
 					   const int fds[OCRE_IPC_STDIO_COUNT], struct ocre_ipc_wait *wait,
-					   struct ocre_ipc_message *answer)
+					   struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int files[OCRE_IPC_STDIO_COUNT];
 
 	const int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
 	if (null_fd < 0) {
-		perror("open /dev/null");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open '/dev/null': %s", strerror(errno));
 		*answer = (struct ocre_ipc_message){0};
 		ocre_ipc_clear(request);
 		return OCRE_IPC_ERROR_FAILED;
@@ -530,19 +545,25 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 		files[i] = fds[i] == null_fd || fcntl(fds[i], F_GETFD) < 0 ? null_fd : fds[i];
 	}
 
-	const enum ocre_ipc_error error = call(context, request, files, wait, answer);
+	const enum ocre_ipc_error rc = call(context, request, files, wait, answer, error);
 
 	close(null_fd);
 
-	return error;
+	return rc;
 }
 
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd)
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+			    struct ocre_error *error)
 {
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_PULL};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context || !url || !name) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context, no URL or no name");
 		return -1;
 	}
 
@@ -553,11 +574,11 @@ int ocre_context_pull_image(struct ocre_context *context, const char *url, const
 	ocre_ipc_add(&request, "name", name);
 	ocre_ipc_add(&request, "url", url);
 
-	const enum ocre_ipc_error error = call_with_files(context, &request, fds, NULL, &answer);
+	const enum ocre_ipc_error rc = call_with_files(context, &request, fds, NULL, &answer, error);
 
 	ocre_ipc_clear(&answer);
 
-	return error == OCRE_IPC_ERROR_EXISTS ? 1 : error ? -1 : 0;
+	return rc == OCRE_IPC_ERROR_EXISTS ? 1 : rc ? -1 : 0;
 }
 
 /* Everything here is shown to the user, so do not trust it */
@@ -577,7 +598,8 @@ static bool parse_image(const char *name, const char *size, const char *sha256, 
 }
 
 int ocre_context_get_images(struct ocre_context *context, const char *name,
-			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			    struct ocre_error *error)
 {
 	static const char *const names[] = {"name", "size", "sha256"};
 	const char *values[3];
@@ -587,13 +609,18 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_IMAGES};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context || !callback) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no function");
 		return -1;
 	}
 
 	ocre_ipc_add(&request, "name", name);
 
-	if (call(context, &request, NULL, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer, error)) {
 		return -1;
 	}
 
@@ -601,7 +628,7 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 		if (parse_image(values[0], values[1], values[2], &image)) {
 			callback(arg, &image);
 		} else {
-			fprintf(stderr, "Invalid answer: invalid image\n");
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid image");
 			ret = -1;
 		}
 	}
@@ -611,7 +638,8 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 	return ret;
 }
 
-int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg)
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg,
+			     struct ocre_error *error)
 {
 	static const char *const names[] = {"name"};
 	const char *name;
@@ -620,7 +648,16 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_VOLUMES};
 
-	if (!context || !callback || call(context, &request, NULL, NULL, &answer)) {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!context || !callback) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no function");
+		return -1;
+	}
+
+	if (call(context, &request, NULL, NULL, &answer, error)) {
 		return -1;
 	}
 
@@ -628,7 +665,7 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 		if (ocre_is_valid_name(name)) {
 			callback(arg, name);
 		} else {
-			fprintf(stderr, "Invalid answer: invalid volume\n");
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid volume");
 			ret = -1;
 		}
 	}
@@ -651,28 +688,34 @@ int ocre_context_get_container_count(struct ocre_context *context)
 {
 	int count = 0;
 
-	return ocre_context_get_containers(context, NULL, count_container, &count) ? -1 : count;
+	return ocre_context_get_containers(context, NULL, count_container, &count, NULL) ? -1 : count;
 }
 
 int ocre_context_get_containers(struct ocre_context *context, const char *id,
-				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg,
+				struct ocre_error *error)
 {
 	const char *last = NULL;
 	struct ocre_container_info info;
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_CONTAINERS};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!context || !callback) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no function");
 		return -1;
 	}
 
 	ocre_ipc_add(&request, "id", id);
 
-	if (call(context, &request, NULL, NULL, &answer)) {
+	if (call(context, &request, NULL, NULL, &answer, error)) {
 		return -1;
 	}
 
-	while ((last = read_container(&answer, last, &info))) {
+	while ((last = read_container(&answer, last, &info, error))) {
 		callback(arg, &info);
 	}
 
@@ -698,7 +741,7 @@ const char *ocre_context_get_working_directory(const struct ocre_context *contex
 		struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
 		const char *workdir =
-			call(context, &request, NULL, NULL, &answer) ? NULL : ocre_ipc_get(&answer, "workdir");
+			call(context, &request, NULL, NULL, &answer, NULL) ? NULL : ocre_ipc_get(&answer, "workdir");
 
 		mutable_context->working_directory = workdir ? strdup(workdir) : NULL;
 		ocre_ipc_clear(&answer);
@@ -720,19 +763,25 @@ static int read_exit_status(const struct ocre_ipc_message *answer)
 	return OCRE_W_EXITCODE(exit_code ? atoi(exit_code) : 0, signal ? atoi(signal) : 0);
 }
 
-int ocre_container_start(struct ocre_container *container)
+int ocre_container_start(struct ocre_container *container, struct ocre_error *error)
 {
-	return ocre_container_start_and_wait(container, NULL, -1);
+	return ocre_container_start_and_wait(container, NULL, -1, error);
 }
 
-int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				  struct ocre_error *error)
 {
 	static const char *const names[OCRE_IPC_STDIO_COUNT] = {"direct_stdin", "direct_stdout", "direct_stderr"};
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_START};
 	struct ocre_ipc_wait wait = {.cancel_fd = cancel_fd};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -746,12 +795,12 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	ocre_ipc_add(&request, "keep", cancel_fd >= 0 ? "1" : NULL);
 
-	const enum ocre_ipc_error error =
-		call_with_files(container->context, &request, container->stdio, &wait, &answer);
+	const enum ocre_ipc_error rc =
+		call_with_files(container->context, &request, container->stdio, &wait, &answer, error);
 
 	/* A container that is not detached has ended, and this is its exit status */
 
-	if (!error && status) {
+	if (!rc && status) {
 		*status = read_exit_status(&answer);
 	}
 
@@ -761,7 +810,7 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	ocre_container_set_foreground(container, -1, -1);
 
-	return wait.cancelled ? 1 : error ? -1 : 0;
+	return wait.cancelled ? 1 : rc ? -1 : 0;
 }
 
 ocre_container_status_t ocre_container_get_status(struct ocre_container *container)
@@ -769,7 +818,7 @@ ocre_container_status_t ocre_container_get_status(struct ocre_container *contain
 	struct ocre_ipc_message answer;
 	struct ocre_container_info info;
 
-	if (!container || get_container(container->context, container->id, &answer, &info)) {
+	if (!container || get_container(container->context, container->id, &answer, &info, NULL)) {
 		return OCRE_CONTAINER_STATUS_UNKNOWN;
 	}
 
@@ -801,7 +850,7 @@ const char *ocre_container_get_image(const struct ocre_container *container)
 	struct ocre_ipc_message answer;
 	struct ocre_container_info info;
 
-	if (!get_container(container->context, container->id, &answer, &info)) {
+	if (!get_container(container->context, container->id, &answer, &info, NULL)) {
 		LL_FOREACH(container->images, image)
 		{
 			if (!strcmp(image->name, info.image)) {
@@ -831,7 +880,7 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	struct ocre_ipc_message answer;
 	struct ocre_container_info info;
 
-	if (!container || get_container(container->context, container->id, &answer, &info)) {
+	if (!container || get_container(container->context, container->id, &answer, &info, NULL)) {
 		return false;
 	}
 
@@ -840,51 +889,53 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	return info.detached;
 }
 
-static int control(const struct ocre_container *container, enum ocre_ipc_request request)
+static int control(const struct ocre_container *container, enum ocre_ipc_request request, struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
-	if (!call_simple(container->context, request, "id", container->id)) {
-		return 0;
-	}
-
-	/* The details are in the log of whoever runs the container */
-
-	fprintf(stderr, "Failed to %s container '%s'. It is not running, or its runtime engine does not support it.\n",
-		ocre_ipc_get_info(request)->name, container->id);
-
-	return -1;
+	return call_simple(container->context, request, "id", container->id, error) ? -1 : 0;
 }
 
-int ocre_container_pause(struct ocre_container *container)
+int ocre_container_pause(struct ocre_container *container, struct ocre_error *error)
 {
-	return control(container, OCRE_IPC_PAUSE);
+	return control(container, OCRE_IPC_PAUSE, error);
 }
 
-int ocre_container_unpause(struct ocre_container *container)
+int ocre_container_unpause(struct ocre_container *container, struct ocre_error *error)
 {
-	return control(container, OCRE_IPC_UNPAUSE);
+	return control(container, OCRE_IPC_UNPAUSE, error);
 }
 
-int ocre_container_stop(struct ocre_container *container)
+int ocre_container_stop(struct ocre_container *container, struct ocre_error *error)
 {
-	return control(container, OCRE_IPC_STOP);
+	return control(container, OCRE_IPC_STOP, error);
 }
 
-int ocre_container_kill(struct ocre_container *container)
+int ocre_container_kill(struct ocre_container *container, struct ocre_error *error)
 {
-	return control(container, OCRE_IPC_KILL);
+	return control(container, OCRE_IPC_KILL, error);
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,
+			struct ocre_error *error)
 {
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_LOGS};
 	struct ocre_ipc_wait wait = {.cancel_fd = follow ? cancel_fd : -1};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -895,21 +946,26 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 	ocre_ipc_add(&request, "id", container->id);
 	ocre_ipc_add(&request, "follow", follow ? "1" : NULL);
 
-	const enum ocre_ipc_error error = call_with_files(container->context, &request, fds, &wait, &answer);
+	const enum ocre_ipc_error rc = call_with_files(container->context, &request, fds, &wait, &answer, error);
 
 	ocre_ipc_clear(&answer);
 
-	return wait.cancelled ? 1 : error ? -1 : 0;
+	return wait.cancelled ? 1 : rc ? -1 : 0;
 }
 
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			  const char *detach_keys)
+			  const char *detach_keys, struct ocre_error *error)
 {
 	struct ocre_client_terminal terminal;
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_ATTACH};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -924,18 +980,14 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 	ocre_ipc_add(&request, "terminal", terminal.raw ? "1" : NULL);
 	ocre_ipc_add(&request, "keys", detach_keys);
 
-	const enum ocre_ipc_error error = call_with_files(container->context, &request, fds, &wait, &answer);
+	const enum ocre_ipc_error rc = call_with_files(container->context, &request, fds, &wait, &answer, error);
 
 	const bool left = ocre_ipc_get(&answer, "left");
 
 	ocre_ipc_clear(&answer);
 	ocre_client_terminal_close(&terminal);
 
-	if (error == OCRE_IPC_ERROR_NOT_RUNNING || error == OCRE_IPC_ERROR_BUSY) {
-		fprintf(stderr, "Container '%s' is not running, or too many are attached to it\n", container->id);
-	}
-
-	return error ? -1 : left ? 1 : 0;
+	return rc ? -1 : left ? 1 : 0;
 }
 
 int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd)
@@ -957,25 +1009,30 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 	return 0;
 }
 
-int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error)
 {
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_WAIT};
 	struct ocre_ipc_wait wait = {.cancel_fd = cancel_fd};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
 	ocre_ipc_add(&request, "id", container->id);
 
-	const enum ocre_ipc_error error = call(container->context, &request, NULL, &wait, &answer);
+	const enum ocre_ipc_error rc = call(container->context, &request, NULL, &wait, &answer, error);
 
-	if (!error && status) {
+	if (!rc && status) {
 		*status = read_exit_status(&answer);
 	}
 
 	ocre_ipc_clear(&answer);
 
-	return wait.cancelled ? 1 : error ? -1 : 0;
+	return wait.cancelled ? 1 : rc ? -1 : 0;
 }

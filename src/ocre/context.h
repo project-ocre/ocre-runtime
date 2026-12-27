@@ -14,10 +14,13 @@
 struct ocre_context;
 struct ocre_container;
 struct ocre_container_config;
+struct ocre_error;
 
 /*
  * The context is what is in the working directory: the images, and the containers. The structure is only how a process
  * accesses it.
+ *
+ * The functions here do not empty the structure for the error. Check ocre_error_set().
  */
 
 /* shared_heap is the memory for the ocre:shared_heap capability, with shared_heap_size bytes. The
@@ -27,7 +30,7 @@ struct ocre_container_config;
  * working directory, and saves the new ones there. Otherwise, only the caller knows about them.
  */
 struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap, size_t shared_heap_size,
-					 bool keep_containers);
+					 bool keep_containers, struct ocre_error *error);
 
 /* Kills all the containers, removes the ones that are not kept, and closes the context. If a container does not end,
  * this fails after some time, and the context can still be used.
@@ -47,7 +50,7 @@ int ocre_context_close(struct ocre_context *context);
  */
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
 						   const struct ocre_container_config *config, bool saved, int stdin_fd,
-						   int stdout_fd, int stderr_fd);
+						   int stdout_fd, int stderr_fd, struct ocre_error *error);
 
 /* Called by the thread of a container with automatic removal, after the container has ended. It removes the container.
  * The thread must end soon after this, and must not lock the context again.

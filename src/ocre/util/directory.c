@@ -9,8 +9,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
@@ -18,7 +20,7 @@
 
 LOG_MODULE_REGISTER(directory, CONFIG_OCRE_LOG_LEVEL);
 
-int ocre_util_create_directory(const char *path)
+int ocre_util_create_directory(const char *path, struct ocre_error *error)
 {
 	struct stat st;
 
@@ -32,17 +34,20 @@ int ocre_util_create_directory(const char *path)
 
 		/* Somebody else could have just created it */
 
-		const int error = errno;
+		const int saved_errno = errno;
 
 		if (stat(path, &st)) {
-			LOG_ERR("Failed to create directory '%s': errno=%d", path, error);
-			errno = error;
+			LOG_ERR("Failed to create directory '%s': errno=%d", path, saved_errno);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create directory '%s': %s", path,
+				       strerror(saved_errno));
+			errno = saved_errno;
 			return -1;
 		}
 	}
 
 	if (!S_ISDIR(st.st_mode)) {
 		LOG_ERR("Path '%s' is not a directory", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Path '%s' is not a directory", path);
 		return -1;
 	}
 

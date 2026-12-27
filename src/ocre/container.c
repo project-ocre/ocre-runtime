@@ -466,14 +466,18 @@ static void notify_waiting_locked(struct ocre_container *container)
 }
 
 /* Remember what the user wants, for after a reset. This only writes to the flash if it changes. */
-static int set_start_at_boot_locked(struct ocre_container *container, bool start)
+static int set_start_at_boot_locked(struct ocre_container *container, bool start, struct ocre_error *error)
 {
 	if (!container->directory || container->starts_at_boot == (int)start) {
 		return 0;
 	}
 
 	if (ocre_container_store_set_restart(container->directory, start)) {
-		LOG_ERR("Failed to save if container '%s' starts after a reset: errno=%d", container->id, errno);
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to save if container '%s' starts after a reset: errno=%d", container->id, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to save the settings of container '%s': %s",
+			       container->id, strerror(saved_errno));
 		return -1;
 	}
 
@@ -718,20 +722,21 @@ static int normalize(char *path)
 	return 0;
 }
 
-static int check_mount(const char *mount)
+static int check_mount(const char *mount, struct ocre_error *error)
 {
 	char user[64];
 	struct stat st;
 
-	const char *error = ocre_check_mount(mount);
-	if (error) {
-		LOG_ERR("Invalid mount format: '%s': %s", mount, error);
+	const char *problem = ocre_check_mount(mount);
+	if (problem) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid mount format: '%s': %s", mount, problem);
 		return -1;
 	}
 
 	char *source = strdup(mount);
 	if (!source) {
 		LOG_ERR("Failed to allocate memory for mount");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return -1;
 	}
 
@@ -743,7 +748,8 @@ static int check_mount(const char *mount)
 	path[strcspn(path, ":")] = '\0';
 
 	if (!normalize(path) && !strcmp(path, "/")) {
-		LOG_ERR("Invalid mount format: '%s': destination must not be '/'", mount);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid mount format: '%s': destination must not be '/'",
+			       mount);
 		free(source);
 		return -1;
 	}
@@ -762,7 +768,7 @@ static int check_mount(const char *mount)
 	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
 			     ocre_platform_may_read_directory(source, user, sizeof(user));
 	if (!allowed) {
-		LOG_ERR("The user '%s' cannot read '%s'", user, source);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The user '%s' cannot read '%s'", user, source);
 	}
 
 	free(source);
@@ -773,19 +779,21 @@ static int check_mount(const char *mount)
 /* Get a device with its path in the shortest form. Then the length is the one of the path with the '=', so that it can
  * be compared with others.
  */
-static char *normalize_device(const char *device, size_t *path_len)
+static char *normalize_device(const char *device, size_t *path_len, struct ocre_error *error)
 {
 	char *normalized = NULL;
 	char *path = malloc(strlen(device) + 1);
 
 	if (!path) {
+		LOG_ERR("Failed to allocate memory for the path of a device");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
 	const char *driver = get_unescaped(path, device, '=');
 
 	if (normalize(path)) {
-		LOG_ERR("The path of '%s' is outside of the root directory", device);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The path of '%s' is outside of the root directory", device);
 		goto finish;
 	}
 
@@ -795,6 +803,9 @@ static char *normalize_device(const char *device, size_t *path_len)
 
 		strcpy(end, driver);
 		*path_len = end - normalized + 1;
+	} else {
+		LOG_ERR("Failed to allocate memory for a device");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 	}
 
 finish:
@@ -806,7 +817,7 @@ finish:
 /* Check the source of a directory or file of the host. The runtime engine only needs it when the container starts, but
  * the user has to know about a mistake now.
  */
-static bool has_source(const char *driver)
+static bool has_source(const char *driver, struct ocre_error *error)
 {
 	static const char prefix[] = "bind,src=";
 	struct stat st;
@@ -817,6 +828,8 @@ static bool has_source(const char *driver)
 
 	char *source = malloc(strlen(driver) + 1);
 	if (!source) {
+		LOG_ERR("Failed to allocate memory for the source of a mount");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return false;
 	}
 
@@ -826,7 +839,7 @@ static bool has_source(const char *driver)
 
 	const bool exists = !strcmp(source, "/") || !stat(source, &st);
 	if (!exists) {
-		LOG_ERR("Cannot use '%s': %d", source, -errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Cannot use '%s': %s", source, strerror(errno));
 	}
 
 	free(source);
@@ -837,23 +850,24 @@ static bool has_source(const char *driver)
 /* Add a device to a list that has enough room. Each path can only be used once. later is for a source that does not
  * have to exist yet.
  */
-static int add_device(char **devices, const char *device, bool later)
+static int add_device(char **devices, const char *device, bool later, struct ocre_error *error)
 {
 	size_t len = 0;
-	char *normalized = normalize_device(device, &len);
+	char *normalized = normalize_device(device, &len, error);
 
 	if (!normalized) {
 		return -1;
 	}
 
-	if (!later && !has_source(normalized + len)) {
+	if (!later && !has_source(normalized + len, error)) {
 		free(normalized);
 		return -1;
 	}
 
 	for (; *devices; devices++) {
 		if (!strncmp(*devices, normalized, len)) {
-			LOG_ERR("Something else is mounted on '%.*s'", (int)len - 1, normalized);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Something else is mounted on '%.*s'", (int)len - 1,
+				       normalized);
 			free(normalized);
 			return -1;
 		}
@@ -865,7 +879,8 @@ static int add_device(char **devices, const char *device, bool later)
 }
 
 /* Add a directory or a file of the host, with the driver "bind" */
-static int add_bind(char **devices, const char *path, size_t path_len, const char *source, bool read_only, bool later)
+static int add_bind(char **devices, const char *path, size_t path_len, const char *source, bool read_only, bool later,
+		    struct ocre_error *error)
 {
 	int rc = -1;
 	char *device = NULL;
@@ -884,9 +899,12 @@ static int add_bind(char **devices, const char *path, size_t path_len, const cha
 		end += sprintf(end, "=bind,src=");
 		strcpy(put_escaped(end, absolute, strlen(absolute)), read_only ? ",ro" : "");
 
-		rc = add_device(devices, device, later);
+		rc = add_device(devices, device, later, error);
 	} else {
-		LOG_ERR("Failed to prepare the mount of '%s': errno=%d", source, errno);
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to prepare the mount of '%s': errno=%d", source, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Cannot use '%s': %s", source, strerror(saved_errno));
 	}
 
 	free(device);
@@ -896,22 +914,25 @@ static int add_bind(char **devices, const char *path, size_t path_len, const cha
 }
 
 /* Get the directory or the file of a mount, to be freed. For a volume, it is its directory, which is created later. */
-static char *get_source(const char *workdir, const char *mount, bool *is_volume)
+static char *get_source(const char *workdir, const char *mount, bool *is_volume, struct ocre_error *error)
 {
 	const int len = strcspn(mount, ":");
 
 	*is_volume = mount[0] != '/';
 
-	if (!*is_volume) {
-		return strndup(mount, len);
-	}
-
 	/* The working directory exists, so it can be made absolute. This is needed if it is relative. */
 
-	char *absolute = ocre_platform_absolute_path(workdir);
-	char *source = absolute ? ocre_util_path("%s/" OCRE_VOLUMES_DIR "/%.*s", absolute, len, mount) : NULL;
+	char *absolute = *is_volume ? ocre_platform_absolute_path(workdir) : NULL;
+	char *source = absolute	    ? ocre_util_path("%s/" OCRE_VOLUMES_DIR "/%.*s", absolute, len, mount)
+		       : *is_volume ? NULL
+				    : strndup(mount, len);
 
 	free(absolute);
+
+	if (!source) {
+		LOG_ERR("Failed to get the path of '%s'", mount);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
 
 	return source;
 }
@@ -920,7 +941,7 @@ static char *get_source(const char *workdir, const char *mount, bool *is_volume)
  * devices. For the runtime engine, all of them are devices.
  */
 static char **make_devices(const char *rootfs, const char *workdir, char *const *mounts, char *const *devices,
-			   bool saved)
+			   bool saved, struct ocre_error *error)
 {
 	/* The sizes count the NULL at the end too, but they are 0 if there is no array */
 
@@ -930,12 +951,13 @@ static char **make_devices(const char *rootfs, const char *workdir, char *const 
 	char **all = calloc(size, sizeof(char *));
 	if (!all) {
 		LOG_ERR("Failed to allocate memory for the devices");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
 	/* The source of a saved container could be there later, for example a memory card */
 
-	if (rootfs && add_bind(all, "/", 1, rootfs, false, saved)) {
+	if (rootfs && add_bind(all, "/", 1, rootfs, false, saved, error)) {
 		goto error;
 	}
 
@@ -943,9 +965,9 @@ static char **make_devices(const char *rootfs, const char *workdir, char *const 
 		bool is_volume;
 		const char *path = strchr(*mounts, ':') + 1;
 		const size_t len = strcspn(path, ":");
-		char *source = get_source(workdir, *mounts, &is_volume);
+		char *source = get_source(workdir, *mounts, &is_volume, error);
 
-		const int rc = source ? add_bind(all, path, len, source, path[len], saved || is_volume) : -1;
+		const int rc = source ? add_bind(all, path, len, source, path[len], saved || is_volume, error) : -1;
 
 		free(source);
 
@@ -955,7 +977,7 @@ static char **make_devices(const char *rootfs, const char *workdir, char *const 
 	}
 
 	for (; devices && *devices; devices++) {
-		if (add_device(all, *devices, saved)) {
+		if (add_device(all, *devices, saved, error)) {
 			goto error;
 		}
 	}
@@ -981,25 +1003,26 @@ static void remove_volumes(char **volumes)
 /* Create the volumes of the mounts that do not exist yet. Returns the list of their directories, to be freed, or NULL
  * on failure.
  */
-static char **create_volumes(const char *workdir, char *const *mounts)
+static char **create_volumes(const char *workdir, char *const *mounts, struct ocre_error *error)
 {
 	size_t count = 0;
 	char **created = calloc(ocre_util_string_array_size((const char **)mounts) + 1, sizeof(char *));
 
 	if (!created) {
 		LOG_ERR("Failed to allocate memory for the volumes");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
 	for (; mounts && *mounts; mounts++) {
 		struct stat st;
 		bool is_volume;
-		char *path = get_source(workdir, *mounts, &is_volume);
+		char *path = get_source(workdir, *mounts, &is_volume, error);
 		char *all = is_volume ? ocre_util_path("%s/" OCRE_VOLUMES_DIR, workdir) : NULL;
 		bool failed = !path;
 
 		if (is_volume && !failed) {
-			failed = !all || ocre_util_create_directory(all);
+			failed = !all || ocre_util_create_directory(all, error);
 		}
 
 		if (is_volume && !failed && stat(path, &st) && !mkdir(path, 0755)) {
@@ -1008,13 +1031,16 @@ static char **create_volumes(const char *workdir, char *const *mounts)
 		} else if (is_volume && !failed) {
 			/* It has to be a directory that is already there */
 
-			failed = ocre_util_create_directory(path);
+			failed = ocre_util_create_directory(path, error);
 		}
 
 		free(all);
 		free(path);
 
 		if (failed) {
+			/* Everything else has already set the reason */
+
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 			remove_volumes(created);
 			return NULL;
 		}
@@ -1026,7 +1052,7 @@ static char **create_volumes(const char *workdir, char *const *mounts)
 struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
 					     const char *directory, void *shared_heap, size_t shared_heap_size,
 					     const char *container_id, const struct ocre_container_config *config,
-					     const int stdio[3], bool saved, bool usable)
+					     const int stdio[3], bool saved, bool usable, struct ocre_error *error)
 {
 	static const struct ocre_container_config none = {0};
 	static const int no_stdio[3] = {0};
@@ -1047,15 +1073,15 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	int stderr_fd = stdio[2];
 
 	for (char *const *mount = config->mounts; mount && *mount; mount++) {
-		if (check_mount(*mount)) {
+		if (check_mount(*mount, error)) {
 			return NULL;
 		}
 	}
 
 	for (char *const *device = config->devices; device && *device; device++) {
-		const char *error = ocre_check_device(*device);
-		if (error) {
-			LOG_ERR("Invalid device format: '%s': %s", *device, error);
+		const char *problem = ocre_check_device(*device);
+		if (problem) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid device format: '%s': %s", *device, problem);
 			return NULL;
 		}
 	}
@@ -1064,6 +1090,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	if (!container) {
 		LOG_ERR("Failed to allocate memory: errno=%d", errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
@@ -1097,12 +1124,14 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	container->image = strdup(image);
 	if (!container->image) {
 		LOG_ERR("Failed to allocate memory for image: errno=%d", errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error_free;
 	}
 
 	container->id = strdup(container_id);
 	if (!container->id) {
 		LOG_ERR("Failed to allocate memory for id: errno=%d", errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error_free;
 	}
 
@@ -1112,30 +1141,38 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	container->envp = ocre_util_string_array_deep_dup((const char **)config->envp);
 
 	if ((!container->argv && config->argv) || (!container->envp && config->envp)) {
+		LOG_ERR("Failed to allocate memory for the arguments");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error_free;
 	}
 
 	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
 	if (usable && !container->runtime) {
-		LOG_ERR("Invalid runtime engine '%s'", runtime);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no runtime engine '%s'", runtime);
 		goto error_free;
 	}
 
 	rc = pthread_mutex_init(&container->mutex, NULL);
 	if (rc) {
 		LOG_ERR("Failed to initialize mutex: rc=%d", rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the container: %s", strerror(rc));
 		goto error_free;
 	}
 
 	rc = init_condition(&container->cond_stop);
 	if (rc) {
 		LOG_ERR("Failed to initialize stop conditional variable: rc=%d", rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the container: %s", strerror(rc));
 		goto error_mutex;
 	}
 
 	rc = sem_init(&container->sem_start, 0, 0);
 	if (rc) {
-		LOG_ERR("Failed to initialize start semaphore: rc=%d, errno=%d", rc, errno);
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to initialize start semaphore: rc=%d, errno=%d", rc, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the container: %s",
+			       strerror(saved_errno));
 		goto error_cond;
 	}
 
@@ -1160,17 +1197,20 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		stderr_fd = open_logged_stream(&container->logged[1]);
 	}
 	if ((container->stdin_fd < 0 && !container->interactive) || stdout_fd < 0 || stderr_fd < 0) {
+		/* The details are in the log */
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open the input or the output of the container");
 		goto error_sem;
 	}
 
-	devices = make_devices(rootfs, context_workdir, config->mounts, config->devices, saved);
+	devices = make_devices(rootfs, context_workdir, config->mounts, config->devices, saved, error);
 	if (!devices) {
 		goto error_sem;
 	}
 
 	/* When everything else is fine, so a mistake in the settings does not leave volumes behind */
 
-	new_volumes = create_volumes(context_workdir, config->mounts);
+	new_volumes = create_volumes(context_workdir, config->mounts, error);
 	if (!new_volumes) {
 		ocre_util_string_array_free(devices);
 		goto error_sem;
@@ -1188,6 +1228,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		.shared_heap_size = shared_heap_size,
 		.stdout_fd = stdout_fd,
 		.stderr_fd = stderr_fd,
+		.error = error,
 	};
 
 	container->runtime_context = container->runtime->create(&args);
@@ -1195,7 +1236,10 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	ocre_util_string_array_free(devices);
 
 	if (!container->runtime_context) {
-		LOG_ERR("Failed to create container");
+		/* Only if the runtime engine did not tell why */
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine '%s' failed to create the container",
+			       runtime);
 		remove_volumes(new_volumes);
 		goto error_sem;
 	}
@@ -1246,10 +1290,10 @@ error_free:
 	return NULL;
 }
 
-int ocre_container_destroy(struct ocre_container *container)
+int ocre_container_destroy(struct ocre_container *container, struct ocre_error *error)
 {
 	if (!container) {
-		LOG_ERR("Invalid arguments");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -1261,7 +1305,8 @@ int ocre_container_destroy(struct ocre_container *container)
 	if (status != OCRE_CONTAINER_STATUS_EXITED && status != OCRE_CONTAINER_STATUS_STOPPED &&
 	    status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_ERROR &&
 	    !(container->removing && pthread_equal(container->thread, pthread_self()))) {
-		LOG_ERR("Cannot remove container '%s' because it is in use", container->id);
+		ocre_error_set(error, OCRE_ERROR_IN_USE, "Container '%s' is %s", container->id,
+			       status == OCRE_CONTAINER_STATUS_PAUSED ? "paused" : "running");
 		unlock(container);
 		return -1;
 	}
@@ -1402,11 +1447,27 @@ static int wait_or_cancel_locked(struct ocre_container *container, const struct 
 	return rc ? -1 : 0;
 }
 
+/* The error of a container that does not have the right status for something. problem follows its name. */
+static void set_status_error(struct ocre_error *error, const struct ocre_container *container,
+			     enum ocre_error_code code, const char *problem)
+{
+	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN) {
+		code = OCRE_ERROR_NOT_FOUND;
+		problem = "does not exist";
+	} else if (container->status == OCRE_CONTAINER_STATUS_ERROR) {
+		code = OCRE_ERROR_FAILED;
+		problem = "cannot be used. It can only be removed";
+	}
+
+	ocre_error_set(error, code, "Container '%s' %s", container->id, problem);
+}
+
 /* The container can be removed while this waits, so the caller has to hold it. Returns 1 if it was cancelled. */
-static int wait_locked(struct ocre_container *container, int *status, int cancel_fd)
+static int wait_locked(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error)
 {
 	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_CREATED ||
 	    container->status == OCRE_CONTAINER_STATUS_ERROR) {
+		set_status_error(error, container, OCRE_ERROR_NOT_RUNNING, "has not started");
 		return -1;
 	}
 
@@ -1429,11 +1490,18 @@ static int wait_locked(struct ocre_container *container, int *status, int cancel
 		const int rc = wait_or_cancel_locked(container, &waiter, cancel_fd, &interval_ms);
 		if (rc) {
 			LL_DELETE(container->waiting, &waiter);
+
+			if (rc < 0) {
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for container '%s'",
+					       container->id);
+			}
+
 			return rc;
 		}
 	}
 
 	if (container->thread_ended && ocre_container_status_locked(container) == OCRE_CONTAINER_STATUS_UNKNOWN) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for container '%s'", container->id);
 		return -1;
 	}
 
@@ -1446,7 +1514,8 @@ static int wait_locked(struct ocre_container *container, int *status, int cancel
 }
 
 /* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
-static int start_container(struct ocre_container *container, bool *not_started, int *exit_status, int cancel_fd)
+static int start_container(struct ocre_container *container, bool *not_started, int *exit_status, int cancel_fd,
+			   struct ocre_error *error)
 {
 	int ret = -1;
 
@@ -1457,7 +1526,8 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	ocre_container_status_t status = ocre_container_status_locked(container);
 	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_EXITED &&
 	    status != OCRE_CONTAINER_STATUS_STOPPED) {
-		LOG_ERR("Container '%s' is not ready to run", container->id);
+		set_status_error(error, container, OCRE_ERROR_IN_USE,
+				 status == OCRE_CONTAINER_STATUS_PAUSED ? "is paused" : "is already running");
 		goto finish;
 	}
 
@@ -1467,7 +1537,7 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 
 	const int started_at_boot = container->starts_at_boot;
 
-	if (set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, false))) {
+	if (set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, false), error)) {
 		goto finish;
 	}
 
@@ -1481,6 +1551,8 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	int rc = create_thread(container);
 	if (rc) {
 		LOG_ERR("Failed to create thread: rc=%d", rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create the thread of the container: %s",
+			       strerror(rc));
 
 		/* It can work the next time, for example when another container has ended and there is memory again */
 
@@ -1490,7 +1562,7 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 		close_input_locked(container);
 
 		if (started_at_boot <= 0) {
-			set_start_at_boot_locked(container, false);
+			set_start_at_boot_locked(container, false, NULL);
 		}
 
 		goto finish;
@@ -1504,17 +1576,15 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	LOG_INF("Waiting for container '%s' to start", container->id);
 
 	ret = wait_until_ready_locked(container);
-	if (!ret) {
+	if (ret) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for container '%s'", container->id);
+	} else {
 		LOG_INF("Started container '%s' on runtime '%s'", container->id, container->runtime->runtime_name);
 
 		if (!container->detached) {
 			/* This will block until the container thread exits */
 
-			ret = wait_locked(container, exit_status, cancel_fd);
-			if (ret < 0) {
-				LOG_ERR("Failed to wait for container '%s'", container->id);
-			}
-
+			ret = wait_locked(container, exit_status, cancel_fd, error);
 			if (ret > 0) {
 				/* It goes on, but the files belong to the caller. So now it is as for a detached one.
 				 */
@@ -1534,17 +1604,22 @@ finish:
 	return ret;
 }
 
-int ocre_container_start(struct ocre_container *container)
+int ocre_container_start(struct ocre_container *container, struct ocre_error *error)
 {
-	return ocre_container_start_and_wait(container, NULL, -1);
+	return ocre_container_start_and_wait(container, NULL, -1, error);
 }
 
-int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				  struct ocre_error *error)
 {
 	bool not_started = false;
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid arguments");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -1554,13 +1629,13 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	struct ocre_context *context = container->auto_remove;
 
-	int rc = start_container(container, &not_started, status, cancel_fd);
+	int rc = start_container(container, &not_started, status, cancel_fd, error);
 
 	/* If it runs, it removes itself when it ends. Nobody else does it for one that could not be started. After it
 	 * was removed, do not use the context: it can be gone too.
 	 */
 
-	if (context && not_started && ocre_context_remove_container(context, container)) {
+	if (context && not_started && ocre_context_remove_container(context, container, NULL)) {
 		LOG_ERR("Failed to automatically remove container");
 		rc = -1;
 	}
@@ -1593,7 +1668,7 @@ static bool is_running_or_paused(const struct ocre_container *container)
 }
 
 /* A paused container cannot end. To be called after asking for it, so the container does not do anything else first. */
-static int continue_locked(struct ocre_container *container)
+static int continue_locked(struct ocre_container *container, struct ocre_error *error)
 {
 	if (container->status != OCRE_CONTAINER_STATUS_PAUSED) {
 		return 0;
@@ -1602,6 +1677,8 @@ static int continue_locked(struct ocre_container *container)
 	int rc = container->runtime->unpause(container->runtime_context);
 	if (rc) {
 		LOG_ERR("Failed to unpause container '%s': rc=%d", container->id, rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine failed to unpause container '%s'",
+			       container->id);
 		return rc;
 	}
 
@@ -1630,7 +1707,7 @@ static bool wait_for_exit_locked(struct ocre_container *container)
 }
 
 /* The user does not want the container to run anymore. Returns what the function of the runtime engine returned. */
-static int end_locked(struct ocre_container *container, int (*end)(void *runtime_context))
+static int end_locked(struct ocre_container *container, int (*end)(void *runtime_context), struct ocre_error *error)
 {
 	wait_until_ready_locked(container);
 
@@ -1643,7 +1720,7 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 	}
 
 	if (!rc) {
-		return continue_locked(container);
+		return continue_locked(container, error);
 	}
 
 	if (container->status == OCRE_CONTAINER_STATUS_RUNNING && container->restart.policy != RESTART_NO &&
@@ -1653,15 +1730,17 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 		return 0;
 	}
 
+	ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' is not running", container->id);
+
 	return rc;
 }
 
-int ocre_container_end(struct ocre_container *container, bool kill, bool by_user)
+int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error)
 {
 	int ret = -1;
 
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -1670,23 +1749,19 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
 	if (cancel_restart_locked(container)) {
 		ret = 0;
 	} else if (!is_running_or_paused(container)) {
-		/* It can have ended just now, and the end of the context tries it with all of them. So this is not an
-		 * error for the log, and the caller knows it.
-		 */
-
-		LOG_INF("Container '%s' is not running", container->id);
+		set_status_error(error, container, OCRE_ERROR_NOT_RUNNING, "is not running");
 	} else if (!kill && !container->runtime->stop) {
-		LOG_ERR("Container '%s' does not support stop", container->id);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' does not support stop", container->id);
 	} else {
 		LOG_INF("Sending %s signal to container '%s'", kill ? "kill" : "stop", container->id);
 
-		ret = end_locked(container, kill ? container->runtime->kill : container->runtime->stop);
+		ret = end_locked(container, kill ? container->runtime->kill : container->runtime->stop, error);
 	}
 
 	if (!ret && by_user) {
 		/* This also has to stay so after a reset */
 
-		ret = set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, true));
+		ret = set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, true), error);
 	}
 
 	unlock(container);
@@ -1694,29 +1769,37 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
 	return ret;
 }
 
-int ocre_container_stop(struct ocre_container *container)
+int ocre_container_stop(struct ocre_container *container, struct ocre_error *error)
 {
-	return ocre_container_end(container, false, true);
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	return ocre_container_end(container, false, true, error);
 }
 
-int ocre_container_kill(struct ocre_container *container)
+int ocre_container_kill(struct ocre_container *container, struct ocre_error *error)
 {
-	return ocre_container_end(container, true, true);
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	return ocre_container_end(container, true, true, error);
 }
 
 /* Pause or unpause a container that has the status from, which then gets the status to */
 static int change_status(struct ocre_container *container, const char *name, int (*function)(void *runtime_context),
-			 ocre_container_status_t from, ocre_container_status_t to)
+			 ocre_container_status_t from, ocre_container_status_t to, struct ocre_error *error)
 {
 	int ret = -1;
 
 	lock(container);
 
 	if (container->status != from || container->removing) {
-		LOG_ERR("Container '%s' is not %s", container->id,
-			from == OCRE_CONTAINER_STATUS_RUNNING ? "running" : "paused");
+		set_status_error(error, container, OCRE_ERROR_NOT_RUNNING,
+				 from == OCRE_CONTAINER_STATUS_RUNNING ? "is not running" : "is not paused");
 	} else if (!function) {
-		LOG_ERR("Container '%s' does not support %s", container->id, name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' does not support %s", container->id, name);
 	} else {
 		LOG_INF("Sending %s signal to container '%s'", name, container->id);
 
@@ -1725,6 +1808,8 @@ static int change_status(struct ocre_container *container, const char *name, int
 		ret = function(container->runtime_context);
 		if (ret) {
 			LOG_ERR("Failed to %s container '%s': rc=%d", name, container->id, ret);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine failed to %s container '%s'", name,
+				       container->id);
 		} else {
 			container->status = to;
 		}
@@ -1735,32 +1820,44 @@ static int change_status(struct ocre_container *container, const char *name, int
 	return ret;
 }
 
-int ocre_container_pause(struct ocre_container *container)
+int ocre_container_pause(struct ocre_container *container, struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
 	return change_status(container, "pause", container->runtime ? container->runtime->pause : NULL,
-			     OCRE_CONTAINER_STATUS_RUNNING, OCRE_CONTAINER_STATUS_PAUSED);
+			     OCRE_CONTAINER_STATUS_RUNNING, OCRE_CONTAINER_STATUS_PAUSED, error);
 }
 
-int ocre_container_unpause(struct ocre_container *container)
+int ocre_container_unpause(struct ocre_container *container, struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
 	return change_status(container, "unpause", container->runtime ? container->runtime->unpause : NULL,
-			     OCRE_CONTAINER_STATUS_PAUSED, OCRE_CONTAINER_STATUS_RUNNING);
+			     OCRE_CONTAINER_STATUS_PAUSED, OCRE_CONTAINER_STATUS_RUNNING, error);
 }
 
-int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error)
 {
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
@@ -1770,7 +1867,7 @@ int ocre_container_wait(struct ocre_container *container, int *status, int cance
 
 	container->references++;
 
-	int ret = wait_locked(container, status, cancel_fd);
+	int ret = wait_locked(container, status, cancel_fd, error);
 
 	release_locked(container);
 
@@ -1810,7 +1907,7 @@ bool ocre_container_is_detached(struct ocre_container *container)
 /* Nobody reads what we write anymore. For example, "head" only wants the first lines. This is not an error. */
 #define READER_IS_GONE (-2)
 
-static int write_all(int fd, const char *data, size_t len)
+static int write_all(int fd, const char *data, size_t len, struct ocre_error *error)
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
@@ -1819,7 +1916,8 @@ static int write_all(int fd, const char *data, size_t len)
 		}
 
 		if (written < 0) {
-			LOG_ERR("Failed to write the logs: errno=%d", errno);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to write the output of the container: %s",
+				       strerror(errno));
 			return -1;
 		}
 
@@ -1839,7 +1937,8 @@ static bool has_reached(const struct ocre_log_position *position, const struct o
  * things to do. So if it is running, only print a part. With an end, this stops there, or a little later.
  */
 static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *position,
-		     const struct ocre_log_position *end, bool running, int stdout_fd, int stderr_fd)
+		     const struct ocre_log_position *end, bool running, int stdout_fd, int stderr_fd,
+		     struct ocre_error *error)
 {
 	char data[128];
 
@@ -1855,7 +1954,7 @@ static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *posi
 			return 0;
 		}
 
-		int rc = write_all(stream == 1 ? stdout_fd : stderr_fd, data, len);
+		int rc = write_all(stream == 1 ? stdout_fd : stderr_fd, data, len, error);
 		if (rc) {
 			return rc;
 		}
@@ -1865,10 +1964,10 @@ static int print_log(struct ocre_log_buffer *log, struct ocre_log_position *posi
 }
 
 /* From now on, nobody can remove the container until end_reading() */
-static int begin_reading(struct ocre_container *container)
+static int begin_reading(struct ocre_container *container, struct ocre_error *error)
 {
 	if (container->logged[0].fd < 0 && container->logged[1].fd < 0) {
-		LOG_ERR("Container '%s' does not have logs", container->id);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' does not have logs", container->id);
 		return -1;
 	}
 
@@ -1878,6 +1977,8 @@ static int begin_reading(struct ocre_container *container)
 
 	if (exists) {
 		container->readers++;
+	} else {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", container->id);
 	}
 
 	unlock(container);
@@ -1914,7 +2015,8 @@ static bool get_log(struct ocre_container *container, struct ocre_log_buffer **l
 	return running;
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,
+			struct ocre_error *error)
 {
 	int ret = 0;
 	bool running;
@@ -1922,12 +2024,16 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 	struct ocre_log_buffer *log;
 	struct ocre_log_position position = {0};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
-	if (begin_reading(container)) {
+	if (begin_reading(container, error)) {
 		return -1;
 	}
 
@@ -1940,7 +2046,7 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 
 		const struct ocre_log_position end = !follow && log ? ocre_log_buffer_get_end(log) : position;
 
-		ret = log ? print_log(log, &position, follow ? NULL : &end, running, stdout_fd, stderr_fd) : 0;
+		ret = log ? print_log(log, &position, follow ? NULL : &end, running, stdout_fd, stderr_fd, error) : 0;
 
 		cancelled = running && ret >= 0 && is_cancelled(cancel_fd);
 
@@ -2043,7 +2149,7 @@ static bool read_keys(struct attached *attached)
 		size_t echo_len;
 
 		if (input[i] == CTRL_C) {
-			ocre_container_kill(attached->container);
+			ocre_container_kill(attached->container, NULL);
 			break;
 		}
 
@@ -2054,7 +2160,7 @@ static bool read_keys(struct attached *attached)
 		}
 
 		attached->complete = ocre_util_line_type(&attached->line, input[i], echo, &echo_len);
-		write_all(attached->stdout_fd, echo, echo_len);
+		write_all(attached->stdout_fd, echo, echo_len, NULL);
 
 		if (attached->complete) {
 			send_line(attached);
@@ -2065,7 +2171,7 @@ static bool read_keys(struct attached *attached)
 }
 
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			  const char *detach_keys)
+			  const char *detach_keys, struct ocre_error *error)
 {
 	int ret = 0;
 	bool running;
@@ -2077,22 +2183,29 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 		.raw = detach_keys && !*detach_keys,
 	};
 
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
 	if (!container) {
-		LOG_ERR("Invalid container");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
 		return -1;
 	}
 
 	if (!attached.raw && ocre_util_detach_keys_parse(&attached.keys, detach_keys)) {
-		LOG_ERR("Invalid keys '%s'", detach_keys);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid keys '%s'. They are for example 'ctrl-x,d'",
+			       detach_keys);
 		return -1;
 	}
 
-	if (begin_reading(container)) {
+	if (begin_reading(container, error)) {
 		return -1;
 	}
 
-	if (!get_log(container, &log) || !log) {
-		LOG_ERR("Container '%s' is not running, or has no logs", container->id);
+	running = get_log(container, &log);
+	if (!running || !log) {
+		ocre_error_set(error, running ? OCRE_ERROR_FAILED : OCRE_ERROR_NOT_RUNNING, "Container '%s' %s",
+			       container->id, running ? "does not have logs" : "is not running");
 		end_reading(container);
 		return -1;
 	}
@@ -2104,7 +2217,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 	do {
 		running = get_log(container, &log);
 
-		int more = print_log(log, &position, NULL, running, stdout_fd, stderr_fd);
+		int more = print_log(log, &position, NULL, running, stdout_fd, stderr_fd, error);
 
 		if (more < 0) {
 			ret = more == READER_IS_GONE ? 1 : -1;

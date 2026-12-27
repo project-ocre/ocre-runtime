@@ -29,7 +29,7 @@ void test_ocre_create_default_context(void)
 {
 	/* Creating the main context should work */
 
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
 	/* We can also destroy the main_ctx */
@@ -41,7 +41,7 @@ void test_ocre_create_provided_context(void)
 {
 	/* Creating the other context should work */
 
-	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH, NULL);
 	TEST_ASSERT_NOT_NULL(other_ctx);
 
 	/* We can also destroy the other context */
@@ -53,12 +53,12 @@ void test_ocre_create_two_contexts(void)
 {
 	/* Creating the main context should work */
 
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
 	/* Creating the other context should work */
 
-	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH, NULL);
 	TEST_ASSERT_NOT_NULL(other_ctx);
 
 	/* We can also destroy the main_ctx */
@@ -74,12 +74,12 @@ void test_ocre_create_context_twice(void)
 {
 	/* Creating the context once should work */
 
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
 	/* Trying to create another context with the same workdir should fail */
 
-	TEST_ASSERT_NULL(ocre_create_context(NULL));
+	TEST_ASSERT_NULL(ocre_create_context(NULL, NULL));
 
 	/* We can also destroy the main_ctx */
 
@@ -90,7 +90,7 @@ void test_ocre_create_context_no_cleanup(void)
 {
 	/* Creating the context once should work */
 
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
 	/* Do not cleanup the context. ocre_deinitialize() should do it for us */
@@ -103,7 +103,7 @@ void test_ocre_destroy_null_context(void)
 
 void test_ocre_destroy_context_twice(void)
 {
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
 	/* Only the first one should work */
@@ -113,7 +113,7 @@ void test_ocre_destroy_context_twice(void)
 
 	/* The failure should not prevent others from being created and destroyed */
 
-	main_ctx = ocre_create_context(NULL);
+	main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(main_ctx));
 }
@@ -130,7 +130,7 @@ void test_ocre_create_context_inside_file(void)
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(0, close(fd));
 
-	struct ocre_context *inside_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH ".file/context");
+	struct ocre_context *inside_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH ".file/context", NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, unlink(file));
 
@@ -143,16 +143,16 @@ void test_ocre_create_context_locked(void)
 	 * the names are compared.
 	 */
 
-	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH, NULL);
 	TEST_ASSERT_NOT_NULL(other_ctx);
 
-	TEST_ASSERT_NULL(ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/."));
+	TEST_ASSERT_NULL(ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/.", NULL));
 
 	/* The lock is released with the context */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
 
-	other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/.");
+	other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH "/.", NULL);
 	TEST_ASSERT_NOT_NULL(other_ctx);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other_ctx));
@@ -168,12 +168,12 @@ static int use_shared_heap(struct ocre_context *context)
 	write_image(context, "shared_heap.wasm", shared_heap_wasm, sizeof(shared_heap_wasm));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "shared_heap.wasm", NULL, true, &args);
+		ocre_context_create_container(context, "shared_heap.wasm", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_image(context, "shared_heap.wasm");
 
 	return OCRE_WEXITSTATUS(status);
@@ -181,10 +181,10 @@ static int use_shared_heap(struct ocre_context *context)
 
 void test_ocre_shared_heap_of_each_context(void)
 {
-	struct ocre_context *main_ctx = ocre_create_context(NULL);
+	struct ocre_context *main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 
-	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH);
+	struct ocre_context *other_ctx = ocre_create_context(OCRE_TEST_OTHER_CONTEXT_PATH, NULL);
 	TEST_ASSERT_NOT_NULL(other_ctx);
 
 	/* The containers of a context have the same memory, and the ones of the other context do not */
@@ -198,7 +198,7 @@ void test_ocre_shared_heap_of_each_context(void)
 
 	/* A new context has new memory */
 
-	main_ctx = ocre_create_context(NULL);
+	main_ctx = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(main_ctx);
 	TEST_ASSERT_EQUAL_INT(0, use_shared_heap(main_ctx));
 	TEST_ASSERT_EQUAL_INT(1, use_shared_heap(other_ctx));

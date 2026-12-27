@@ -55,7 +55,8 @@ ocre_add_unit_test(container
 
 ocre_add_unit_test(error
     SOURCES error.c
-    LIBRARIES OcreCommon
+    LIBRARIES OcreTestLibrary
+    WRAP pthread_create
 )
 
 # This one controls the time
