@@ -139,32 +139,33 @@ The file descriptors of virtual files are large numbers, from 1048576. `poll()` 
 
 ## Errors
 
-If something is wrong, the container is not created:
+If something is wrong, the container is not created, and the command says why. For example:
 
-| Message | Reason |
-|---------|--------|
-| `Invalid device format: ...: must be PATH=DRIVER[,OPTION[=VALUE]]...` | There is no `=`, or no driver after it |
-| `Invalid device format: ...: path must be absolute` | The path does not start with `/` |
-| `Failed to create container` | Everything else |
+```text
+Failed to create container: There is no driver 'timr'
+```
 
-For the last one, the messages of Ocre say more. Without a daemon, they are in the terminal, before this one. With the daemon, they are in the [output of `ocred`](../programs/daemon.md), also on NuttX. On Zephyr, they are in the log:
-
-| Message of Ocre | Reason |
-|--------------------|--------|
+| Reason | What is wrong |
+|--------|---------------|
+| `Invalid device format: '...': must be PATH=DRIVER[,OPTION[=VALUE]]...` | There is no `=`, or no driver after it |
+| `Invalid device format: '...': path must be absolute` | The path does not start with `/` |
 | `There is no driver '...'` | The name is wrong, or the option of the driver is not enabled on Zephyr or NuttX |
 | `The driver '...' does not have the option '...'` | |
 | `The option '...' was given twice` | |
-| `Invalid value for the option '...': '...'` | It is not a number, or it is too small or too large |
+| `Invalid value for the option '...': '...'` | It is not one of the values that are possible. A number can also be too small or too large |
 | `Something else is mounted on '...'` | Two virtual files or mounts have the same path, or there is a `bind` on `/` and the capability `filesystem` |
 | `There are two devices in '/net'` | The capability `networking` uses [`/net`](drivers/net.md#the-files), and a virtual file or a mount has the same path |
 | `The path of '...' is outside of the root directory` | It has too many `..` |
-| `Cannot use '...': ...` | The source of a `bind` or of a mount. The number is a negative `errno` value, for example -2 if it does not exist |
+| `Cannot use '...': ...` | The source of a `bind` or of a mount, for example because it does not exist |
+| `The user '...' cannot read '...'` | On Linux, the program that creates the container does not have the permission. With the daemon, this is the user of the daemon |
 | `Only a directory can be mounted on '/'` | |
-| `The path of a directory cannot have ':': ...` | Only for a directory with [`bind`](drivers/bind.md) |
+| `The path of a directory cannot have ':': '...'` | Only for a directory with [`bind`](drivers/bind.md) |
 | `A container already has ...` | Each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed |
-| `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
-| `Failed to initialize the virtual files: rc=12` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
-| `'...' needs the virtual files, which are not enabled` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` |
+| `Cannot mount '...': ...` | The driver did not tell more than this |
+| `Failed to initialize the virtual files: ...` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
+| `'...' needs the virtual files, which are not enabled. ...` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` |
+
+The other ones are from the driver, and say which options it needs.
 
 If the file does not work later, for example because a server does not answer, the container starts, and its functions fail. The page of each driver has the errors.
 

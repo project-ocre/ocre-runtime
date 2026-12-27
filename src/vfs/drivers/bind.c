@@ -19,12 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
-
 #include "../drivers.h"
-
-LOG_MODULE_REGISTER(vfs_bind, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * A file or a directory of the host. The engine serves directories. Here are only files and character devices.
@@ -186,14 +181,14 @@ static int stat_path(const char *path, struct ocre_vfs_stat *st)
 
 #endif
 
-static int bind_mount(const struct ocre_vfs_options *options, void **mnt)
+static int bind_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *src = ocre_vfs_option(options, "src");
 	const char *read_only = ocre_vfs_option(options, "ro");
 	struct ocre_vfs_stat st = {0};
 
 	if (!src || *src != '/' || (read_only && *read_only)) {
-		LOG_ERR("The options are src=PATH, which has to be absolute, and ro");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The options are src=PATH, which has to be absolute, and ro");
 		return -EINVAL;
 	}
 
@@ -201,7 +196,7 @@ static int bind_mount(const struct ocre_vfs_options *options, void **mnt)
 	int rc = resolved ? stat_path(resolved, &st) : -errno;
 
 	if (rc) {
-		LOG_ERR("Cannot use '%s': %d", src, rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Cannot use '%s': %s", src, strerror(-rc));
 		free(resolved);
 		return rc;
 	}

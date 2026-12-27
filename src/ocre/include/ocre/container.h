@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <unistd.h>
 
+#include <ocre/error.h>
+
 /* Hack until Zephyr define those */
 #ifndef STDIN_FILENO
 #define STDIN_FILENO 0
@@ -120,10 +122,11 @@ struct ocre_container;
  * If the container has a restart policy and is about to start again, it starts now.
  *
  * @param container A pointer to the container to start
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it is already running or paused
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_start(struct ocre_container *container);
+int ocre_container_start(struct ocre_container *container, struct ocre_error *error);
 
 /**
  * @brief Start a container, and get how it ended if it is not detached
@@ -145,10 +148,13 @@ int ocre_container_start(struct ocre_container *container);
  * ocre_container_wait(). It is 0 for a detached container, which still runs. It means nothing if this fails. Can be
  * NULL
  * @param cancel_fd A file descriptor to stop waiting, as in ocre_container_wait(). -1 if this cannot be cancelled.
+ * @param[out] error Why it failed, or NULL if you do not need it. The same as in ocre_container_start(). It is empty if
+ * this was cancelled
  *
  * @return Zero on success, 1 if it was cancelled, negative on failure
  */
-int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd);
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				  struct ocre_error *error);
 
 /**
  * @brief Release a container that was held with ocre_context_hold_container()
@@ -210,10 +216,11 @@ const char *ocre_container_get_image(const struct ocre_container *container);
  * already PAUSED.
  *
  * @param container A pointer to the container to pause
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if its state is another one
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_pause(struct ocre_container *container);
+int ocre_container_pause(struct ocre_container *container, struct ocre_error *error);
 
 /**
  * @brief Unpause a container
@@ -222,10 +229,11 @@ int ocre_container_pause(struct ocre_container *container);
  * Unpauses a container in the context. The container must be in the PAUSED state, otherwise it will fail.
  *
  * @param container A pointer to the container to unpause
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if its state is another one
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_unpause(struct ocre_container *container);
+int ocre_container_unpause(struct ocre_container *container, struct ocre_error *error);
 
 /**
  * @brief Gracefully stop a container
@@ -242,10 +250,11 @@ int ocre_container_unpause(struct ocre_container *container);
  * It is possible that a container does not end. So wait for some time, and then use ocre_container_kill().
  *
  * @param container A pointer to the container to stop
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it is not running
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_stop(struct ocre_container *container);
+int ocre_container_stop(struct ocre_container *container, struct ocre_error *error);
 
 /**
  * @brief Forcefully terminate a container
@@ -258,10 +267,11 @@ int ocre_container_stop(struct ocre_container *container);
  * started again, so use ocre_container_wait() first.
  *
  * @param container A pointer to the container to terminate
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it is not running
  *
  * @return Zero on success, non-zero on failure
  */
-int ocre_container_kill(struct ocre_container *container);
+int ocre_container_kill(struct ocre_container *container, struct ocre_error *error);
 
 /**
  * @brief Wait for a container to exit
@@ -287,10 +297,12 @@ int ocre_container_kill(struct ocre_container *container);
  * The wait is cancelled when there is something to read, or when the other end is closed. It does not matter what there
  * is, and this function can read it. The file descriptor must not block (O_NONBLOCK). The Ocre Library only looks at it
  * from time to time, so it can take half a second.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it was never started. It is
+ * empty if this was cancelled
  *
  * @return Zero on success, 1 if it was cancelled, negative on failure
  */
-int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd);
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error);
 
 /**
  * @brief Write the logs of a container to files
@@ -309,10 +321,12 @@ int ocre_container_wait(struct ocre_container *container, int *status, int cance
  * @param cancel_fd A file descriptor to stop following, as in ocre_container_wait(). -1 if this cannot be cancelled.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
+ * @param[out] error Why it failed, or NULL if you do not need it. It is empty if this was cancelled
  *
  * @return Zero on success, also if nobody reads the files until the end, 1 if it was cancelled, negative on failure
  */
-int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd);
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,
+			struct ocre_error *error);
 
 /**
  * @brief Connect to a container that is already running
@@ -339,11 +353,12 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
  * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is
  * NULL. On Zephyr and NuttX, it must be empty if the input is not a terminal. Then everything is sent to the container,
  * without looking for any keys.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it is not running
  *
  * @return Zero if the container stopped, 1 if the user left or nobody reads the output anymore, negative on failure
  */
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			  const char *detach_keys);
+			  const char *detach_keys, struct ocre_error *error);
 
 /**
  * @brief Choose where a container that is not detached writes to

@@ -14,6 +14,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 
+#include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
 
 /** Path of the control socket, if nothing else is specified */
@@ -68,12 +69,13 @@ ssize_t ocre_ipc_receive(int socket, void *buffer, size_t size, int *fds, size_t
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent along, or NULL
  * @param client Give up if this other socket is disconnected before the answer. Negative to always wait.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
+ * @param error Why there is no answer. Check ocre_error_set().
  *
- * @return 0 if an answer was received, even if it reports an error. 1 if the other end was closed before that, without
- * any message for the user. Negative otherwise.
+ * @return 0 if an answer was received, even if it reports an error. 1 if the other end was closed before that. Then the
+ * error is not set. Negative otherwise.
  */
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
-		      struct ocre_ipc_message *answer);
+		      struct ocre_ipc_message *answer, struct ocre_error *error);
 
 /**
  * @brief What can end the wait for an answer. Then the call fails, and the daemon sees that the client is gone.
@@ -100,10 +102,11 @@ struct ocre_ipc_wait {
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent to the daemon, or NULL
  * @param wait What can end the wait for the answer. NULL if only the answer can.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
+ * @param error Why there is no answer. Check ocre_error_set(). It is not set if the wait was cancelled.
  *
  * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
 int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
-		  struct ocre_ipc_message *answer);
+		  struct ocre_ipc_message *answer, struct ocre_error *error);
 
 #endif /* OCRE_IPC_TRANSPORT_H */

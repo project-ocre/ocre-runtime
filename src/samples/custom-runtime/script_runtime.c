@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdbool.h>
@@ -165,12 +166,14 @@ static void *script_create(const struct ocre_runtime_create_args *args)
 	 */
 
 	if ((args->capabilities && *args->capabilities) || (args->devices && *args->devices)) {
-		fprintf(stderr, "Scripts do not support capabilities, mounts and devices\n");
+		ocre_error_set(args->error, OCRE_ERROR_FAILED,
+			       "Scripts do not support capabilities, mounts and devices");
 		return NULL;
 	}
 
 	struct script *script = calloc(1, sizeof(struct script));
 	if (!script) {
+		ocre_error_set(args->error, OCRE_ERROR_FAILED, "Not enough memory");
 		return NULL;
 	}
 
@@ -183,7 +186,8 @@ static void *script_create(const struct ocre_runtime_create_args *args)
 
 	script->image = fopen(args->img_path, "r");
 	if (!script->image) {
-		perror(args->img_path);
+		ocre_error_set(args->error, errno == ENOENT ? OCRE_ERROR_NOT_FOUND : OCRE_ERROR_FAILED,
+			       "Failed to open the script: %s", strerror(errno));
 		goto error_script;
 	}
 

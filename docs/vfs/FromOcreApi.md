@@ -20,10 +20,10 @@ The program has to be compiled again. There are two ways:
 
 Until then, its container is not created:
 
-| Message | Reason |
+| The reason in the message | What it means |
 |---------|--------|
 | `The capability 'ocre:api' does not exist anymore. Use virtual files instead, with the option '-D'` | The command has `-k ocre:api`. Replace it with one `-D` for each thing that the container needs |
-| `Failed to create container`, and `The image needs '...' of 'ocre:api', which does not exist anymore. Use virtual files instead` in the [messages of Ocre](Mounting.md#errors) | The program calls this function |
+| `The image needs '...' of 'ocre:api', which does not exist anymore. Use virtual files instead` | The program calls this function |
 
 ## Example
 

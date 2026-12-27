@@ -63,8 +63,9 @@ struct fake_runtime {
 	pthread_cond_t cond;
 
 	bool create_fails;
-	bool exit_at_once; /**< The containers exit with exit_code, without waiting for fake_exit() */
-	bool never_ready;  /**< The containers start, but do not post to the semaphore until this is false */
+	const char *create_error; /**< What create() tells if it fails, with the code NOT_FOUND. Can be NULL. */
+	bool exit_at_once;	  /**< The containers exit with exit_code, without waiting for fake_exit() */
+	bool never_ready;	  /**< The containers start, but do not post to the semaphore until this is false */
 	bool ignores_kill; /**< kill() succeeds, but the containers continue, as code that only calculates can do */
 	int exit_code;	   /**< Used by exit_at_once and by kill() */
 	int init_result;   /**< Returned by init(). There is one more below for each of the others. */

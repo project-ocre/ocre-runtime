@@ -11,6 +11,7 @@
 #include <signal.h>
 #include <stdbool.h>
 
+#include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
 
 /*
@@ -28,8 +29,9 @@ struct local;
  * @param workdir The working directory. NULL for the default one.
  * @param shared True if others can also open it at the same time, if they allow the same. If not, this also removes
  * what is left of the containers that were not completely created or removed.
+ * @param error Why it failed. Check ocre_error_set().
  */
-struct local *ocre_local_open(const char *workdir, bool shared);
+struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_error *error);
 
 void ocre_local_close(struct local *local);
 

@@ -26,6 +26,7 @@
 
 #include <unity.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/download.h>
 
 #include "capture.h"
@@ -86,15 +87,35 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
+/* As the user sees it: there is only the progress before the reason */
+static int download_url(const char *url)
+{
+	struct ocre_error error = {0};
+
+	capture_start();
+	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO, &error);
+
+	if (error.code) {
+		fprintf(stderr, "Failed to download '%s': %s\n", url, error.text);
+	}
+
+	capture_stop();
+
+	const bool failed = error.code;
+
+	ocre_error_clear(&error);
+	TEST_ASSERT_EQUAL_INT(failed, result != 0);
+
+	return result;
+}
+
 static int download(const char *path)
 {
 	char url[256];
 
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d%s", port, path);
 
-	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO);
-	capture_stop();
+	int result = download_url(url);
 
 	/* The user of the shell expects only the name of the image there */
 
@@ -266,9 +287,7 @@ static void test_download_invalid_urls(void)
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		capture_start();
-		int result = ocre_platform_download_file(cases[i].url, tmp_path("images/a"), STDERR_FILENO);
-		capture_stop();
+		int result = download_url(cases[i].url);
 
 		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, result, cases[i].url);
 		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, cases[i].url);
@@ -357,7 +376,7 @@ static int interrupt_download(bool has_handler)
 			signal(SIGINT, remember_signal);
 		}
 
-		int failed = ocre_platform_download_file(url, path, STDERR_FILENO);
+		int failed = ocre_platform_download_file(url, path, STDERR_FILENO, NULL);
 
 		/* With _exit(), this process would not be in the coverage report */
 
@@ -407,7 +426,7 @@ static void *run_job(void *arg)
 	struct job *job = arg;
 
 	int messages = open("/dev/null", O_WRONLY | O_CLOEXEC);
-	job->result = ocre_platform_download_file(job->url, job->path, messages);
+	job->result = ocre_platform_download_file(job->url, job->path, messages, NULL);
 	close(messages);
 
 	return NULL;
@@ -568,11 +587,8 @@ static int download_https(const char *path)
 	char url[256];
 
 	snprintf(url, sizeof(url), "https://127.0.0.1:%d%s", https_port, path);
-	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO);
-	capture_stop();
 
-	return result;
+	return download_url(url);
 }
 
 static void test_download_https(void)

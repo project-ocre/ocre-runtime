@@ -21,7 +21,7 @@ void ocre_fixture_set_up(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
 
-	context = ocre_create_context(tmp_dir);
+	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 }
 
@@ -46,7 +46,7 @@ void ocre_fixture_tear_down(void)
 
 struct ocre_container *create_container(const char *id)
 {
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", id, true, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", id, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -55,7 +55,7 @@ struct ocre_container *create_container(const char *id)
 struct ocre_container *start_container(const char *id)
 {
 	struct ocre_container *container = create_container(id);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	ASSERT_STATUS(RUNNING, container);
 
 	return container;
@@ -71,10 +71,10 @@ int wait_worker(void *container)
 {
 	int exit_code = WAIT_NOTHING;
 
-	return ocre_container_wait(container, &exit_code, -1) ? WAIT_FAILED : exit_code;
+	return ocre_container_wait(container, &exit_code, -1, NULL) ? WAIT_FAILED : exit_code;
 }
 
 int start_worker(void *container)
 {
-	return ocre_container_start(container);
+	return ocre_container_start(container, NULL);
 }

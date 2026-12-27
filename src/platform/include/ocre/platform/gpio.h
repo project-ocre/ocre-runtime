@@ -19,6 +19,8 @@
  * pin, these functions are never called at the same time.
  */
 
+struct ocre_error;
+
 /** A pin that is in use. Each platform defines what is in it. */
 struct ocre_platform_gpio;
 
@@ -62,17 +64,18 @@ struct ocre_platform_gpio_options {
 /**
  * @brief Start using a pin
  *
- * An output is then not active. Nobody else can have this pin until ocre_platform_gpio_close(). If it fails, the log
- * has the reason.
+ * An output is then not active. Nobody else can have this pin until ocre_platform_gpio_close().
  *
  * @param options Which pin, and how to use it. The texts are only valid until this returns
  * @param[out] pin The pin. Release it with ocre_platform_gpio_close()
+ * @param error The reason of a failure. Check ocre_error_set()
  *
  * @return 0 on success, or a negative errno value: -ENODEV if there is no such name or port, -EINVAL if the port does
  * not have this pin, -ENOTSUP if the platform or the pin cannot do what the options say, -EBUSY if somebody already
  * has this pin
  */
-int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin);
+int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin,
+			    struct ocre_error *error);
 
 /**
  * @brief Stop using a pin

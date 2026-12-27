@@ -47,26 +47,30 @@ static bool is_owner_of_directory(const char *path, uid_t user)
 	return path && !stat_directory(path, &st) && st.st_uid == user && !(st.st_mode & S_IWOTH);
 }
 
-int ocre_platform_check_peer(int socket, const char *system_path)
+int ocre_platform_check_peer(int socket, const char *system_path, struct ocre_error *error)
 {
 	struct ucred peer;
 	socklen_t len = sizeof(peer);
 
 	if (getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
-		fprintf(stderr, "Failed to get the user of the control socket: %s\n", strerror(errno));
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to get the user of the control socket: %s",
+			       strerror(errno));
 		return -1;
 	}
 
 	if (peer.uid != 0 && peer.uid != geteuid() && !is_owner_of_directory(system_path, peer.uid)) {
-		fprintf(stderr, "The control socket belongs to another user (%ld)\n", (long)peer.uid);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The control socket belongs to another user (%ld)",
+			       (long)peer.uid);
 		return -1;
 	}
 
 	return 0;
 }
 
-void ocre_platform_explain_access(const char *path)
+char *ocre_platform_explain_access(const char *path)
 {
+	int len = -1;
+	char *text = NULL;
 	struct stat st;
 	mode_t group_bit = S_IWGRP;
 	char buffer[4096];
@@ -81,17 +85,19 @@ void ocre_platform_explain_access(const char *path)
 		group_bit = S_IXGRP;
 
 		if (stat_directory(path, &st)) {
-			return;
+			return NULL;
 		}
 	}
 
 	if ((st.st_mode & group_bit) && st.st_gid != 0 &&
 	    !getgrgid_r(st.st_gid, &group_entry, buffer, sizeof(buffer), &group) && group) {
-		fprintf(stderr,
-			"Only the members of the group '%s' can use it. To join it, run this command and log in "
-			"again:\n  sudo usermod -aG %s \"$USER\"\n",
-			group->gr_name, group->gr_name);
+		len = asprintf(&text,
+			       "Only the members of the group '%s' can use it. To join it, run 'sudo usermod -aG %s "
+			       "\"$USER\"' and log in again",
+			       group->gr_name, group->gr_name);
 	} else if (!getpwuid_r(st.st_uid, &user_entry, buffer, sizeof(buffer), &user) && user) {
-		fprintf(stderr, "Only the user '%s' can use it\n", user->pw_name);
+		len = asprintf(&text, "Only the user '%s' can use it", user->pw_name);
 	}
+
+	return len < 0 ? NULL : text;
 }

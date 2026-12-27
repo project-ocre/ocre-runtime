@@ -184,26 +184,26 @@ int __wrap_mkdir(const char *path, mode_t mode)
 
 static void test_create_directory(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new"), NULL));
 	TEST_ASSERT_TRUE(tmp_exists("new"));
 
 	/* Zephyr would log an error for each mkdir() of a directory that is already there */
 
 	existing = 0;
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_create_directory(tmp_path("new"), NULL));
 	TEST_ASSERT_EQUAL_INT(0, existing);
 
 	tmp_write("file", "x", 1);
-	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("file")));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("missing/new")));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("file"), NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_create_directory(tmp_path("missing/new"), NULL));
 
 	/* The directories can be prepared before, in a file system that cannot be written. The systems do not have the
 	 * same error for this.
 	 */
 
 	read_only = true;
-	const int rc = ocre_util_create_directory(tmp_path("new"));
-	const int rc_missing = ocre_util_create_directory(tmp_path("other"));
+	const int rc = ocre_util_create_directory(tmp_path("new"), NULL);
+	const int rc_missing = ocre_util_create_directory(tmp_path("other"), NULL);
 	const int error = errno;
 	read_only = false;
 

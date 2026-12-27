@@ -16,6 +16,9 @@
 #define FAKE_OCRE_IMAGES     4
 #define FAKE_OCRE_VOLUMES    4
 
+/** The error of each function that fails */
+#define FAKE_OCRE_REASON     "This is the reason"
+
 struct ocre_container {
 	int foreground[2];
 	const char *id; /**< NULL if there is no such container */

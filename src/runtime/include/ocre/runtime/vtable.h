@@ -12,6 +12,8 @@
 #include <pthread.h>
 #include <semaphore.h>
 
+#include <ocre/error.h>
+
 /**
  * @brief What a runtime engine needs to create an instance
  * @headerfile vtable.h <ocre/runtime/vtable.h>
@@ -86,6 +88,14 @@ struct ocre_runtime_create_args {
 	/** @brief File descriptor for the standard error. It should be valid and open. 0 for the one of this program.
 	 */
 	int stderr_fd;
+
+	/** @brief Why create() has failed, for the user
+	 *
+	 * Set it with ocre_error_set() before create() returns NULL. It is empty at the beginning. Otherwise, the user
+	 * is only told that this runtime engine has failed. NULL if nobody wants to know it, which ocre_error_set()
+	 * accepts. It is only valid until create() returns.
+	 */
+	struct ocre_error *error;
 };
 
 /**
@@ -140,7 +150,8 @@ struct ocre_runtime_vtable {
 	 * can be anything managed internally by the runtime engine. It cannot be NULL, as it will indicate
 	 * error. This value is passed as a parameter to the other functions in this interface.
 	 *
-	 * @param args What the instance needs. The structure is only valid until this function returns.
+	 * @param args What the instance needs. The structure is only valid until this function returns. If it fails,
+	 * set the reason in its member error.
 	 *
 	 * @return Pointer to the runtime context on success, NULL on failure
 	 */

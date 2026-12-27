@@ -188,15 +188,6 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			case 'k': {
-				/* The runtime engine checks this too, but cannot tell the user why */
-
-				if (!strcmp(optarg, "ocre:api")) {
-					ocre_shell_message(session,
-							   "The capability 'ocre:api' does not exist anymore. Use "
-							   "virtual files instead, with the option '-D'\n");
-					goto cleanup;
-				}
-
 				capabilities[capabilities_count++] = optarg;
 				continue;
 			}
@@ -225,14 +216,6 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		goto cleanup;
 	}
 
-	/* The library checks this too, but cannot tell the user why */
-
-	if (restart && strcmp(restart, "no") && (auto_remove || !detached)) {
-		ocre_shell_message(session, auto_remove ? "'--restart' and '--rm' cannot be used together\n"
-							: "'--restart' needs a detached container, so also use '-d'\n");
-		goto cleanup;
-	}
-
 	if (!ocre_shell_check_name(session, "image ID", argv[optind])) {
 		goto cleanup;
 	}
@@ -249,11 +232,15 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		.interactive = interactive,
 	};
 
-	struct ocre_container *container =
-		ocre_context_create_container(session->context, argv[optind], container_id, detached, &arguments);
+	struct ocre_error error;
+	struct ocre_container *container = ocre_context_create_container(session->context, argv[optind], container_id,
+									 detached, &arguments, &error);
 
 	if (!container || ocre_context_hold_container(session->context, container)) {
-		ocre_shell_message(session, "Failed to create container\n");
+		/* Without an error, somebody else was faster */
+
+		ocre_error_set(&error, OCRE_ERROR_NOT_FOUND, "The new container was removed");
+		ocre_shell_fail(session, "create container", &error);
 		goto cleanup;
 	}
 
@@ -264,18 +251,18 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	if (run) {
 		ocre_container_set_foreground(container, session->io->out, session->io->err);
 
-		const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel);
+		const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel, &error);
 		if (rc > 0) {
 			/* As on Linux. If it does not end, the user can also cancel this. */
 
-			ocre_container_kill(container);
-			ocre_container_wait(container, NULL, session->io->cancel);
+			ocre_container_kill(container, NULL);
+			ocre_container_wait(container, NULL, session->io->cancel, NULL);
 			ret = OCRE_SHELL_CANCELLED;
 			goto cleanup;
 		}
 
 		if (rc) {
-			ocre_shell_message(session, "Failed to start container\n");
+			ocre_shell_fail(session, "start container", &error);
 			goto cleanup;
 		}
 	}

@@ -14,3 +14,9 @@ target_include_directories(OcreRuntime
     INTERFACE
     include
 )
+
+# For the errors
+target_link_libraries(OcreRuntime
+    INTERFACE
+    OcreCommon
+)

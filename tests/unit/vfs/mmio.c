@@ -228,29 +228,29 @@ static void test_one_owner(void)
 
 		/* In the same container. If this fails, all of them are free again. */
 
-		struct ocre_vfs *both = ocre_vfs_create((const char *[]){owner, other, NULL}, NULL, NULL);
+		struct ocre_vfs *both = ocre_vfs_create((const char *[]){owner, other, NULL}, NULL, NULL, NULL);
 
 		TEST_ASSERT_TRUE_MESSAGE(others[i / 2].allowed == (both != NULL), other);
 		ocre_vfs_destroy(both);
 
 		/* In two of them */
 
-		struct ocre_vfs *one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL);
-		struct ocre_vfs *two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL);
+		struct ocre_vfs *one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL, NULL);
+		struct ocre_vfs *two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL, NULL);
 
 		TEST_ASSERT_NOT_NULL(one);
 		TEST_ASSERT_TRUE_MESSAGE(others[i / 2].allowed == (two != NULL), other);
 		ocre_vfs_destroy(one);
 
 		if (!two) {
-			two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL);
+			two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL, NULL);
 			TEST_ASSERT_NOT_NULL_MESSAGE(two, other);
 		}
 
 		/* The first one was removed first, and its registers are free */
 
 		if (others[i / 2].allowed) {
-			one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL);
+			one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL, NULL);
 			TEST_ASSERT_NOT_NULL(one);
 			ocre_vfs_destroy(one);
 		}
@@ -268,11 +268,11 @@ static void test_end_of_memory(void)
 	mmio_start = 0x1000;
 	mmio_end = UINTPTR_MAX;
 
-	struct ocre_vfs *last = ocre_vfs_create((const char *[]){devices[0], NULL}, NULL, NULL);
-	struct ocre_vfs *first = ocre_vfs_create((const char *[]){devices[2], NULL}, NULL, NULL);
+	struct ocre_vfs *last = ocre_vfs_create((const char *[]){devices[0], NULL}, NULL, NULL, NULL);
+	struct ocre_vfs *first = ocre_vfs_create((const char *[]){devices[2], NULL}, NULL, NULL, NULL);
 
 	TEST_ASSERT_TRUE(last && first);
-	TEST_ASSERT_NULL(ocre_vfs_create((const char *[]){devices[1], NULL}, NULL, NULL));
+	TEST_ASSERT_NULL(ocre_vfs_create((const char *[]){devices[1], NULL}, NULL, NULL, NULL));
 	ocre_vfs_destroy(first);
 	ocre_vfs_destroy(last);
 }

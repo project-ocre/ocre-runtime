@@ -70,8 +70,15 @@ static int run_service_command(int (*func)(struct local *local), const char *wor
 
 	__ocre_log_level = 1;
 
-	struct local *local = ocred_server_reserve_stdio() ? NULL : ocre_local_open(workdir, true);
+	if (ocred_server_reserve_stdio()) {
+		return 1;
+	}
+
+	struct ocre_error error = {0};
+	struct local *local = ocre_local_open(workdir, true, &error);
 	if (!local) {
+		fprintf(stderr, "%s\n", error.text);
+		ocre_error_clear(&error);
 		return 1;
 	}
 
@@ -140,9 +147,11 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	struct ocre_context *context = ocre_create_context(workdir);
+	struct ocre_error error;
+	struct ocre_context *context = ocre_create_context(workdir, &error);
 	if (!context) {
-		fprintf(stderr, "Failed to create Ocre context\n");
+		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
 		ocre_deinitialize();
 		return 1;
 	}

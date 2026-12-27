@@ -31,6 +31,7 @@ target_include_directories(OcrePlatform
 
 target_link_libraries(OcrePlatform
     PRIVATE
+    OcreCommon
     OcrePlatformBase
 )
 
@@ -63,5 +64,6 @@ target_link_libraries(OcrePlatformDownload
     PUBLIC
     OcrePlatformBase
     PRIVATE
+    OcreCommon
     CURL::libcurl
 )

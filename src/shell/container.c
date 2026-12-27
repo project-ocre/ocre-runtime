@@ -31,17 +31,11 @@ static struct ocre_container *get_only_argument(const struct ocre_shell_session 
 static int cmd_start(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int exit_status;
+	struct ocre_error error;
 
 	struct ocre_container *container =
 		get_only_argument(session, argc, argv, "Starts a container in the Ocre context.");
 	if (!container) {
-		return OCRE_SHELL_NOT_STARTED;
-	}
-
-	ocre_container_status_t status = ocre_container_get_status(container);
-	if (status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_EXITED &&
-	    status != OCRE_CONTAINER_STATUS_STOPPED) {
-		ocre_shell_message(session, "Container '%s' is not ready to run\n", argv[1]);
 		return OCRE_SHELL_NOT_STARTED;
 	}
 
@@ -51,17 +45,17 @@ static int cmd_start(const struct ocre_shell_session *session, int argc, char **
 
 	ocre_container_set_foreground(container, session->io->out, session->io->err);
 
-	const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel);
+	const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel, &error);
 	if (rc > 0) {
 		/* As on Linux. If it does not end, the user can also cancel this. */
 
-		ocre_container_kill(container);
-		ocre_container_wait(container, NULL, session->io->cancel);
+		ocre_container_kill(container, NULL);
+		ocre_container_wait(container, NULL, session->io->cancel, NULL);
 		return OCRE_SHELL_CANCELLED;
 	}
 
 	if (rc) {
-		ocre_shell_message(session, "Failed to start container '%s'\n", argv[1]);
+		ocre_shell_fail(session, "start container", &error);
 		return OCRE_SHELL_NOT_STARTED;
 	}
 
@@ -74,20 +68,16 @@ static int cmd_start(const struct ocre_shell_session *session, int argc, char **
 
 static int cmd_pause(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	struct ocre_error error;
+
 	struct ocre_container *container =
 		get_only_argument(session, argc, argv, "Pauses a container in the Ocre context.");
 	if (!container) {
 		return -1;
 	}
 
-	if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_RUNNING) {
-		ocre_shell_message(session, "Container '%s' is not running\n", argv[1]);
-		return -1;
-	}
-
-	if (ocre_container_pause(container)) {
-		ocre_shell_message(session, "Failed to pause container '%s'\n", argv[1]);
-		return -1;
+	if (ocre_container_pause(container, &error)) {
+		return ocre_shell_fail(session, "pause container", &error);
 	}
 
 	ocre_shell_print(session, "%s\n", argv[1]);
@@ -97,20 +87,16 @@ static int cmd_pause(const struct ocre_shell_session *session, int argc, char **
 
 static int cmd_unpause(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	struct ocre_error error;
+
 	struct ocre_container *container =
 		get_only_argument(session, argc, argv, "Unpauses a container in the Ocre context.");
 	if (!container) {
 		return -1;
 	}
 
-	if (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_PAUSED) {
-		ocre_shell_message(session, "Container '%s' is not paused\n", argv[1]);
-		return -1;
-	}
-
-	if (ocre_container_unpause(container)) {
-		ocre_shell_message(session, "Failed to unpause container '%s'\n", argv[1]);
-		return -1;
+	if (ocre_container_unpause(container, &error)) {
+		return ocre_shell_fail(session, "unpause container", &error);
 	}
 
 	ocre_shell_print(session, "%s\n", argv[1]);
@@ -121,26 +107,20 @@ static int cmd_unpause(const struct ocre_shell_session *session, int argc, char 
 static int cmd_wait(const struct ocre_shell_session *session, int argc, char **argv)
 {
 	int exit_status;
+	struct ocre_error error;
 
 	struct ocre_container *container = get_only_argument(session, argc, argv, "Waits for a container to exit.");
 	if (!container) {
 		return -1;
 	}
 
-	ocre_container_status_t status = ocre_container_get_status(container);
-	if (status == OCRE_CONTAINER_STATUS_UNKNOWN || status == OCRE_CONTAINER_STATUS_CREATED) {
-		ocre_shell_message(session, "Container '%s' has not started\n", argv[1]);
-		return -1;
-	}
-
-	const int rc = ocre_container_wait(container, &exit_status, session->io->cancel);
+	const int rc = ocre_container_wait(container, &exit_status, session->io->cancel, &error);
 	if (rc > 0) {
 		return OCRE_SHELL_CANCELLED;
 	}
 
 	if (rc) {
-		ocre_shell_message(session, "Failed to wait for container '%s'\n", argv[1]);
-		return -1;
+		return ocre_shell_fail(session, "wait for container", &error);
 	}
 
 	ocre_shell_print(session, "%d\n", ocre_shell_exit_code(exit_status));
@@ -150,22 +130,16 @@ static int cmd_wait(const struct ocre_shell_session *session, int argc, char **a
 
 static int cmd_rm(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	struct ocre_error error;
+
 	struct ocre_container *container =
 		get_only_argument(session, argc, argv, "Removes a stopped container from the Ocre context.");
 	if (!container) {
 		return -1;
 	}
 
-	ocre_container_status_t status = ocre_container_get_status(container);
-	if (status != OCRE_CONTAINER_STATUS_EXITED && status != OCRE_CONTAINER_STATUS_STOPPED &&
-	    status != OCRE_CONTAINER_STATUS_CREATED && status != OCRE_CONTAINER_STATUS_ERROR) {
-		ocre_shell_message(session, "Container '%s' is in use\n", argv[1]);
-		return -1;
-	}
-
-	if (ocre_context_remove_container(session->context, container)) {
-		ocre_shell_message(session, "Failed to remove container '%s'\n", argv[1]);
-		return -1;
+	if (ocre_context_remove_container(session->context, container, &error)) {
+		return ocre_shell_fail(session, "remove container", &error);
 	}
 
 	ocre_shell_print(session, "%s\n", argv[1]);

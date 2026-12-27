@@ -11,13 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <ocre/platform/config.h>
 #include <ocre/platform/gpio.h>
-#include <ocre/platform/log.h>
 
 #include "../drivers.h"
-
-LOG_MODULE_REGISTER(vfs_gpio, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * A pin of the board, as a directory. The content of its files is the logical level, as "0\n" or "1\n".
@@ -95,7 +91,8 @@ static unsigned int count_changes(struct gpio_mount *mount, int *fd)
 }
 
 /* The result is the number of the value, from 1, or 0 if the option was not given. -EINVAL if it has another value. */
-static int parse_choice(const struct ocre_vfs_options *options, const char *name, const char *const *values)
+static int parse_choice(const struct ocre_vfs_options *options, const char *name, const char *const *values,
+			struct ocre_error *error)
 {
 	const char *value = ocre_vfs_option(options, name);
 
@@ -109,13 +106,14 @@ static int parse_choice(const struct ocre_vfs_options *options, const char *name
 		}
 	}
 
-	LOG_ERR("Invalid value for the option '%s': '%s'", name, value);
+	ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid value for the option '%s': '%s'", name, value);
 
 	return -EINVAL;
 }
 
 /* With the option name, the board says everything about the pin */
-static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platform_gpio_options *pin)
+static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platform_gpio_options *pin,
+		     struct ocre_error *error)
 {
 	static const char *const others[] = {"port", "pin", "low", "pull", NULL};
 	static const char *const pulls[] = {"up", "down", NULL}; /* As in ocre_platform_gpio_pull */
@@ -127,7 +125,8 @@ static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platfor
 
 	for (int i = 0; pin->name && others[i]; i++) {
 		if (ocre_vfs_option(options, others[i])) {
-			LOG_ERR("The option '%s' is not possible together with name", others[i]);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The option '%s' is not possible together with name",
+				       others[i]);
 			return -EINVAL;
 		}
 	}
@@ -137,12 +136,13 @@ static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platfor
 	}
 
 	if (!pin->port || !ocre_vfs_option(options, "pin") || (active_low && *active_low)) {
-		LOG_ERR("The pin is given by name=NAME, or by port=LABEL, pin=NUMBER, low and pull=up|down");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The pin is given by name=NAME, or by port=LABEL, pin=NUMBER, low and pull=up|down");
 		return -EINVAL;
 	}
 
-	int pull = parse_choice(options, "pull", pulls);
-	if (pull < 0 || ocre_vfs_option_number(options, "pin", 0, UINT32_MAX, &number)) {
+	int pull = parse_choice(options, "pull", pulls, error);
+	if (pull < 0 || ocre_vfs_option_number(options, "pin", 0, UINT32_MAX, &number, error)) {
 		return -EINVAL;
 	}
 
@@ -153,20 +153,22 @@ static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platfor
 	return 0;
 }
 
-static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
+static int gpio_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	static const char *const edges[] = {"rising", "falling", "both", NULL}; /* As in ocre_platform_gpio_edge */
 	const char *output = ocre_vfs_option(options, "out");
 	struct ocre_platform_gpio_options pin = {.output = output != NULL, .changed = notify_files};
 
-	int rc = parse_pin(options, &pin);
+	int rc = parse_pin(options, &pin, error);
 	if (rc) {
 		return rc;
 	}
 
-	int edge = parse_choice(options, "edge", edges);
+	int edge = parse_choice(options, "edge", edges, error);
 	if (edge < 0 || (output && (*output || edge))) {
-		LOG_ERR("A pin can have out, which has no value, or edge=rising|falling|both, but not both of them");
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"A pin can have out, which has no value, or edge=rising|falling|both, but not both of them");
 		return -EINVAL;
 	}
 
@@ -180,7 +182,7 @@ static int gpio_mount(const struct ocre_vfs_options *options, void **mnt)
 	pin.edge = (enum ocre_platform_gpio_edge)edge;
 	pin.arg = mount;
 
-	rc = ocre_platform_gpio_open(&pin, &mount->pin);
+	rc = ocre_platform_gpio_open(&pin, &mount->pin, error);
 	if (rc) {
 		free(mount);
 		return rc;

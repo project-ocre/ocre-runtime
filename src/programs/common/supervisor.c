@@ -39,22 +39,26 @@ static struct ocre_container_config config;
 static const char *workdir;
 static const char *container_id;
 
-static pid_t pid;	   /* The process of the container. 0 if there is none. */
-static int messages = -1;  /* From this process */
-static int wait_status;	   /* How this process ended */
-static bool running;	   /* Until the process has ended, and all its output is copied */
-static bool requested;	   /* Somebody has requested to start the container */
-static bool started;	   /* The container runs, or has run */
-static bool exited;	   /* We got the exit status */
-static int exit_status;	   /* Only valid if exited */
-static bool stopped;	   /* The user does not want it to be running anymore */
-static bool paused;	   /* The process is suspended */
-static bool goes_on;	   /* The container goes on if who has started it is gone */
-static int64_t start_time; /* When the process was started */
+static pid_t pid;	     /* The process of the container. 0 if there is none. */
+static int messages = -1;    /* From this process */
+static int wait_status;	     /* How this process ended */
+static bool running;	     /* Until the process has ended, and all its output is copied */
+static bool failed;	     /* The process has told why it did not start */
+static bool requested;	     /* Somebody has requested to start the container */
+static bool started;	     /* The container runs, or has run */
+static bool exited;	     /* We got the exit status */
+static int exit_status;	     /* Only valid if exited */
+static bool stopped;	     /* The user does not want it to be running anymore */
+static bool paused;	     /* The process is suspended */
+static bool started_by_user; /* The last time. Otherwise, it was the restart policy. */
+static bool goes_on;	     /* The container goes on if who has started it is gone */
+static int64_t start_time;   /* When the process was started */
 static int64_t restart_time = NEVER;
 static int64_t kill_time = NEVER; /* When to kill the container, because the supervisor has to end */
 static bool ending;		  /* The container was already told that the supervisor has to end */
 static struct restart restart;
+static enum ocre_error_code failure_code; /* Only valid if failed, and the text too */
+static struct process_text failure_text;
 static struct ocre_output *output;
 
 /* What was in the directory before we started the container */
@@ -117,7 +121,7 @@ static void restore_status(void)
 
 /* Start the process of the container. Without the files of a client, it has no input, and its output goes to the log.
  */
-static int start_process(const int *fds, const bool *direct)
+static int start_process(const int *fds, const bool *direct, struct ocre_error *error)
 {
 	int ret = -1;
 	int targets[2] = {OCRE_OUTPUT_LOG_ONLY, OCRE_OUTPUT_LOG_ONLY};
@@ -135,6 +139,7 @@ static int start_process(const int *fds, const bool *direct)
 
 	if (null_fd < 0) {
 		perror("/dev/null");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open '/dev/null'");
 		goto finish;
 	}
 
@@ -147,6 +152,7 @@ static int start_process(const int *fds, const bool *direct)
 	} else if (config.interactive) {
 		input_fd = ocre_output_start_input(output);
 		if (input_fd < 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to prepare the input of the container");
 			goto finish;
 		}
 
@@ -163,6 +169,7 @@ static int start_process(const int *fds, const bool *direct)
 	}
 
 	if (ocre_output_start(output, targets, ends)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to prepare the output of the container");
 		goto finish;
 	}
 
@@ -177,16 +184,22 @@ static int start_process(const int *fds, const bool *direct)
 	const struct store_status unknown = {.exit_status = STORE_STATUS_UNKNOWN};
 
 	if (ocre_store_write_status(&entry, &unknown)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to save the status of the container");
 		goto finish;
 	}
 
 	started = false;
+	started_by_user = fds != NULL;
 	exited = false;
+	failed = false;
+	failure_text.len = 0;
 	start_time = ocred_server_now();
 	restart_time = NEVER;
 
 	pid = ocre_process_start(&params, &messages);
 	if (pid < 0) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create the process of the container: %s",
+			       strerror(errno));
 		pid = 0;
 		restore_status();
 		goto finish;
@@ -242,15 +255,19 @@ static void stop(void)
 	}
 }
 
-/* Tell the clients that are waiting for this. With the exit status, unless it is NULL. */
-static void respond_waiting(enum ocre_ipc_request request, enum ocre_ipc_error error, const int *status)
+/* Tell the clients that are waiting for this. With the exit status, unless it is NULL, or with the error if there is
+ * one.
+ */
+static void respond_waiting(enum ocre_ipc_request request, const struct ocre_error *error, const int *status)
 {
 	struct client *client;
-	struct ocre_ipc_message answer = {.error = error};
+	struct ocre_ipc_message answer = {0};
 
-	if (!error && status) {
+	if (!error->code && status) {
 		ocre_answer_add_exit_status(&answer, *status);
 	}
+
+	ocre_answer_set_error(&answer, error);
 
 	LL_FOREACH(server.clients, client)
 	{
@@ -275,8 +292,10 @@ static void container_started(void)
 	started = true;
 
 	if (config.detached) {
+		const struct ocre_error none = {0};
+
 		redirect_messages();
-		respond_waiting(OCRE_IPC_START, OCRE_IPC_OK, NULL);
+		respond_waiting(OCRE_IPC_START, &none, NULL);
 	}
 }
 
@@ -284,19 +303,27 @@ static void receive_messages(void)
 {
 	struct process_message message;
 
-	/* They are smaller than PIPE_BUF, so there is never a part of one */
+	/* They are smaller than PIPE_BUF, so there is never a part of one. After a failure, there is only its text. */
 
 	while (messages >= 0) {
-		ssize_t len = read(messages, &message, sizeof(message));
+		ssize_t len = failed ? ocre_process_read_text(messages, &failure_text)
+				     : read(messages, &message, sizeof(message));
 		if (len < 0) {
 			return;
 		}
 
-		if (len != sizeof(message)) {
+		if (len == 0 || (!failed && len != sizeof(message))) {
 			close(messages);
 			messages = -1;
+		} else if (failed) {
+			/* There can be more of the text */
+
+			continue;
 		} else if (message.type == PROCESS_STARTED) {
 			container_started();
+		} else if (message.type == PROCESS_FAILED) {
+			failed = true;
+			failure_code = message.code;
 		} else {
 			exited = true;
 			exit_status = message.exit_status;
@@ -340,8 +367,23 @@ static void finish(void)
 	}
 }
 
+/* Why the container did not start */
+static void get_failure(struct ocre_error *error)
+{
+	if (failed) {
+		ocre_error_set(error, failure_code, "%s", failure_text.len ? failure_text.text : "Not enough memory");
+	} else if (WIFSIGNALED(wait_status)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The process of container '%s' was ended by signal %d",
+			       container_id, WTERMSIG(wait_status));
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The process of container '%s' ended before it was started",
+			       container_id);
+	}
+}
+
 static void container_ended(void)
 {
+	struct ocre_error error = {0};
 	const int64_t run_ms = ocred_server_now() - start_time;
 
 	running = false;
@@ -376,14 +418,37 @@ static void container_ended(void)
 
 	/* Who still waits has started a container that is not detached, or one that did not start */
 
-	const enum ocre_ipc_error error = started ? OCRE_IPC_OK : OCRE_IPC_ERROR_FAILED;
+	if (!started) {
+		get_failure(&error);
 
-	respond_waiting(OCRE_IPC_START, error, config.detached ? NULL : &exit_status);
-	respond_waiting(OCRE_IPC_WAIT, error, &exit_status);
+		if (!started_by_user) {
+			/* Nobody has asked for it, so it is only in the log */
+
+			fprintf(stderr, "Failed to start container '%s': %s\n", container_id, error.text);
+		}
+	}
+
+	respond_waiting(OCRE_IPC_START, &error, config.detached ? NULL : &exit_status);
+	respond_waiting(OCRE_IPC_WAIT, &error, &exit_status);
+	ocre_error_clear(&error);
 }
 
-/* Returns an error, or changes the state of the client */
-static enum ocre_ipc_error handle_start(struct client *client, const struct ocre_ipc_message *request)
+/* The next functions serve the requests. They either set the error, or change the state of the client if the answer
+ * comes later. The texts are the same as in the Ocre Library.
+ */
+
+static void set_not_running(struct ocre_error *error)
+{
+	ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' is not running", container_id);
+}
+
+/* state is the word for a container that is not paused */
+static void set_running(struct ocre_error *error, const char *state)
+{
+	ocre_error_set(error, OCRE_ERROR_IN_USE, "Container '%s' is %s", container_id, paused ? "paused" : state);
+}
+
+static void handle_start(struct client *client, const struct ocre_ipc_message *request, struct ocre_error *error)
 {
 	/* The files that the container uses itself */
 
@@ -392,7 +457,8 @@ static enum ocre_ipc_error handle_start(struct client *client, const struct ocre
 						   ocre_ipc_get(request, "direct_stderr")};
 
 	if (running) {
-		return OCRE_IPC_ERROR_IN_USE;
+		set_running(error, "already running");
+		return;
 	}
 
 	if (server.listener < 0) {
@@ -401,7 +467,7 @@ static enum ocre_ipc_error handle_start(struct client *client, const struct ocre
 		 */
 
 		client->state = CLIENT_CLOSED;
-		return OCRE_IPC_OK;
+		return;
 	}
 
 	requested = true;
@@ -413,126 +479,110 @@ static enum ocre_ipc_error handle_start(struct client *client, const struct ocre
 	stopped = false;
 	goes_on = ocre_ipc_get(request, "keep");
 
-	if (ocre_restart_parse(config.restart, &restart) || start_process(client->fds, direct)) {
-		return OCRE_IPC_ERROR_FAILED;
+	if (ocre_restart_parse(config.restart, &restart)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid restart policy '%s'", config.restart);
+		return;
+	}
+
+	if (start_process(client->fds, direct, error)) {
+		return;
 	}
 
 	ocre_store_set_restart(&entry, restart.policy != RESTART_NO);
 
 	client->state = CLIENT_WAITING;
-
-	return OCRE_IPC_OK;
 }
 
-static enum ocre_ipc_error handle_wait(struct client *client, struct ocre_ipc_message *answer)
+static void handle_wait(struct client *client, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	if (running) {
 		client->state = CLIENT_WAITING;
 	} else if (!started_before) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' has not started", container_id);
 	} else {
 		ocre_answer_add_exit_status(answer, previous.exit_status);
 	}
-
-	return OCRE_IPC_OK;
 }
 
-static enum ocre_ipc_error handle_kill(void)
+static void handle_kill(struct ocre_error *error)
 {
 	if (!running && restart_time == NEVER) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		set_not_running(error);
+	} else {
+		stop();
 	}
-
-	stop();
-
-	return OCRE_IPC_OK;
 }
 
 /* The system suspends the process, so this does not depend on the runtime engine. It can still be killed. */
-static enum ocre_ipc_error handle_pause(void)
+static void handle_pause(struct ocre_error *error)
 {
 	if (!pid || !started || stopped || paused || kill(pid, SIGSTOP)) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		set_not_running(error);
+	} else {
+		paused = true;
 	}
-
-	paused = true;
-
-	return OCRE_IPC_OK;
 }
 
-static enum ocre_ipc_error handle_unpause(void)
+static void handle_unpause(struct ocre_error *error)
 {
 	if (!pid || !paused || kill(pid, SIGCONT)) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' is not paused", container_id);
+	} else {
+		paused = false;
 	}
-
-	paused = false;
-
-	return OCRE_IPC_OK;
 }
 
 /* If the container has not started yet, the process receives the signal when it has */
-static enum ocre_ipc_error send_stop_signal(void)
+static void send_stop_signal(struct ocre_error *error)
 {
 	if (kill(pid, SIGTERM)) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		set_not_running(error);
+	} else if (paused) {
+		handle_unpause(NULL);
 	}
-
-	if (paused) {
-		handle_unpause();
-	}
-
-	return OCRE_IPC_OK;
 }
 
 /* Ask the container to end. Who requests this has to kill it if it takes too long. */
-static enum ocre_ipc_error handle_stop(void)
+static void handle_stop(struct ocre_error *error)
 {
 	if (!pid) {
-		return handle_kill();
+		handle_kill(error);
+	} else if (!stopped) {
+		/* Otherwise, it was already requested */
+
+		stopped = true;
+		ocre_store_set_restart(&entry, false);
+		send_stop_signal(error);
 	}
-
-	if (stopped) {
-		/* It was already requested */
-
-		return OCRE_IPC_OK;
-	}
-
-	stopped = true;
-	ocre_store_set_restart(&entry, false);
-
-	return send_stop_signal();
 }
 
 /* The answer comes immediately, and tells if the container has an input */
-static enum ocre_ipc_error handle_attach(const struct client *client, struct ocre_ipc_message *answer)
+static void handle_attach(const struct client *client, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	/* It could also be about to start again */
 
 	if (!running && restart_time == NEVER) {
-		return OCRE_IPC_ERROR_NOT_RUNNING;
+		set_not_running(error);
+	} else if (ocre_output_attach(output, client->fds)) {
+		/* The Ocre Library does not have this reason */
+
+		answer->error = OCRE_IPC_ERROR_BUSY;
+		ocre_ipc_add(answer, "message", "Too many clients are attached to the container");
+	} else {
+		ocre_ipc_add(answer, "input", config.detached && config.interactive ? "1" : NULL);
 	}
-
-	if (ocre_output_attach(output, client->fds)) {
-		return OCRE_IPC_ERROR_BUSY;
-	}
-
-	ocre_ipc_add(answer, "input", config.detached && config.interactive ? "1" : NULL);
-
-	return OCRE_IPC_OK;
 }
 
-static enum ocre_ipc_error handle_remove(void)
+static void handle_remove(struct ocre_error *error)
 {
 	if (running) {
-		return OCRE_IPC_ERROR_IN_USE;
+		set_running(error, "running");
+		return;
 	}
 
 	stop();
 	config.auto_remove = true;
 	finish();
-
-	return OCRE_IPC_OK;
 }
 
 static ocre_container_status_t get_status(void)
@@ -546,40 +596,44 @@ static ocre_container_status_t get_status(void)
 
 static void handle_request(struct client *client, const struct ocre_ipc_message *request)
 {
+	struct ocre_error error = {0};
 	struct ocre_ipc_message answer = {0};
 
 	switch (request->request) {
 		case OCRE_IPC_START:
-			answer.error = handle_start(client, request);
+			handle_start(client, request, &error);
 			break;
 		case OCRE_IPC_WAIT:
-			answer.error = handle_wait(client, &answer);
+			handle_wait(client, &answer, &error);
 			break;
 		case OCRE_IPC_ATTACH:
-			answer.error = handle_attach(client, &answer);
+			handle_attach(client, &answer, &error);
 			break;
 		case OCRE_IPC_CONTAINERS:
 			ocre_answer_add_container(&answer, container_id, config.image, get_status(), config.detached);
 			break;
 		case OCRE_IPC_REMOVE:
-			answer.error = handle_remove();
+			handle_remove(&error);
 			break;
 		case OCRE_IPC_KILL:
-			answer.error = handle_kill();
+			handle_kill(&error);
 			break;
 		case OCRE_IPC_PAUSE:
-			answer.error = handle_pause();
+			handle_pause(&error);
 			break;
 		case OCRE_IPC_UNPAUSE:
-			answer.error = handle_unpause();
+			handle_unpause(&error);
 			break;
 		case OCRE_IPC_STOP:
-			answer.error = handle_stop();
+			handle_stop(&error);
 			break;
 		default:
 			answer.error = OCRE_IPC_ERROR_UNKNOWN_REQUEST;
 			break;
 	}
+
+	ocre_answer_set_error(&answer, &error);
+	ocre_error_clear(&error);
 
 	/* If it waits, the answer comes later */
 
@@ -626,7 +680,7 @@ static void end_container(void)
 		/* If the user has already stopped it, it got the signal then */
 
 		if (!stopped) {
-			send_stop_signal();
+			send_stop_signal(NULL);
 		}
 	}
 
@@ -663,11 +717,16 @@ static bool step(void)
 		container_ended();
 	}
 
-	if (!running && !terminated && ocred_server_now() >= restart_time && start_process(NULL, NULL)) {
+	struct ocre_error error = {0};
+
+	if (!running && !terminated && ocred_server_now() >= restart_time && start_process(NULL, NULL, &error)) {
 		/* This is also a failure, so try again later */
 
+		fprintf(stderr, "Failed to start container '%s': %s\n", container_id, error.text);
 		restart_time = ocre_restart_next(&restart, -1, 0) ? ocred_server_now() + restart.delay_ms : NEVER;
 	}
+
+	ocre_error_clear(&error);
 
 	/* The first client did not start the container yet, or is gone */
 
@@ -756,6 +815,7 @@ static int run(int client, bool boot)
 	ocre_output_process(output);
 	ocre_output_close(output);
 	ocre_container_config_clear(&config);
+	free(failure_text.text);
 
 	return 0;
 }

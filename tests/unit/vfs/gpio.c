@@ -391,7 +391,7 @@ static void test_edge(void)
 
 static struct ocre_vfs *create_container(const char *device, const char *other)
 {
-	return ocre_vfs_create((const char *[]){device, other, NULL}, NULL, NULL);
+	return ocre_vfs_create((const char *[]){device, other, NULL}, NULL, NULL, NULL);
 }
 
 /* A pin belongs to one container, and only to one of its files. The options do not matter. */

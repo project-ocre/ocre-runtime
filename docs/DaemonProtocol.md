@@ -108,7 +108,7 @@ In a list, the first field of the answer in the table begins the next entry.
 
 A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
 
-`follow` can only be `1`. `logs` and `pull` do not read the first file. `pull` writes the reason of a failure to the third one, and the progress if it is a terminal.
+`follow` can only be `1`. `logs` and `pull` do not read the first file. `pull` writes the progress to the third one, if it is a terminal.
 
 ### create
 
@@ -159,12 +159,12 @@ The daemon never closes your files, only its own copies, before it sends the ans
 ## Errors
 
 ```text
-ocre 1 error failed
-message=There is no runtime engine 'other'
+ocre 1 error not_found
+message=Image 'other.wasm' does not exist
 
 ```
 
-`message` is for the user. It can be there more than once, one for each line. Do not write control characters from it to a terminal. A program must only use the reason:
+`message` is the reason for the user, in one sentence. The `ocre` command prints it after what it wanted to do: `Failed to create container: Image 'other.wasm' does not exist`. It can be there more than once, one for each line. Do not write control characters from it to a terminal. The texts can change in any version. A program must only use the reason:
 
 | Reason            | Meaning                                                               |
 | ----------------- | --------------------------------------------------------------------- |

@@ -221,7 +221,8 @@ int ocred_getopt(int argc, char *const argv[], const char *options)
 	return ocred_getopt_long(argc, argv, options, NULL, NULL);
 }
 
-int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				   struct ocre_error *error)
 {
 	struct command *command = get_command();
 
@@ -230,7 +231,7 @@ int ocred_container_start_and_wait(struct ocre_container *container, int *status
 	(void)cancel_fd;
 
 	if (ocre_container_is_detached(container)) {
-		return ocre_container_start_and_wait(container, status, -1);
+		return ocre_container_start_and_wait(container, status, -1, error);
 	}
 
 	/* The shell holds the container until the command ends */
@@ -244,7 +245,7 @@ int ocred_container_start_and_wait(struct ocre_container *container, int *status
 	command->foreground = container;
 	pthread_mutex_unlock(&mutex);
 
-	const int rc = ocre_container_start_and_wait(container, status, -1);
+	const int rc = ocre_container_start_and_wait(container, status, -1, error);
 
 	pthread_mutex_lock(&mutex);
 
@@ -271,7 +272,7 @@ int ocred_container_start_and_wait(struct ocre_container *container, int *status
 }
 
 int ocred_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			   const char *detach_keys)
+			   const char *detach_keys, struct ocre_error *error)
 {
 	struct termios terminal, raw;
 	const struct command *command = get_command();
@@ -280,7 +281,7 @@ int ocred_container_attach(struct ocre_container *container, int stdin_fd, int s
 	if (!command->is_terminal) {
 		/* There are no keys then */
 
-		return ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, "");
+		return ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, "", error);
 	}
 
 	/* The library needs each key immediately, and writes what the user should see. But Ctrl-C is still a signal. */
@@ -290,7 +291,7 @@ int ocred_container_attach(struct ocre_container *container, int stdin_fd, int s
 	raw.c_lflag &= ~(ICANON | ECHO);
 	tcsetattr(fd, TCSANOW, &raw);
 
-	const int rc = ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, detach_keys);
+	const int rc = ocre_container_attach(container, stdin_fd, stdout_fd, stderr_fd, detach_keys, error);
 
 	tcsetattr(fd, TCSANOW, &terminal);
 
@@ -694,7 +695,7 @@ static bool kill_foreground(struct command *command)
 
 	/* If this fails, it could be about to start */
 
-	const bool again = ocre_container_kill(container);
+	const bool again = ocre_container_kill(container, NULL);
 
 	pthread_mutex_lock(&mutex);
 
@@ -873,8 +874,12 @@ static int run(int listener, const char *workdir)
 		goto finish_pipe;
 	}
 
-	context = ocre_create_context(workdir);
+	struct ocre_error error;
+
+	context = ocre_create_context(workdir, &error);
 	if (!context) {
+		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
 		goto finish;
 	}
 

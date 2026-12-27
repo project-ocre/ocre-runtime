@@ -232,11 +232,11 @@ static struct ocre_container *fake_setup(void)
 	TEST_ASSERT_EQUAL_INT(0, sem_init(&fake_stop, 0, 0));
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&fake_runtime, NULL}));
 
-	fake_context = ocre_create_context(NULL);
+	fake_context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(fake_context);
 
 	struct ocre_container *container = ocre_context_create_container(
-		fake_context, "image", "id", true, &(const struct ocre_container_args){.runtime = "fake"});
+		fake_context, "image", "id", true, &(const struct ocre_container_args){.runtime = "fake"}, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -271,7 +271,7 @@ void test_ocre_container_start_interrupted(void)
 
 	fake_starter = pthread_self();
 	fake_signal = SIGUSR2;
-	int rc = ocre_container_start(container);
+	int rc = ocre_container_start(container, NULL);
 	fake_signal = 0;
 
 	TEST_ASSERT_EQUAL_INT(0, rc);
@@ -288,7 +288,7 @@ static void *fake_wait(void *arg)
 
 	int status = -1;
 
-	if (ocre_container_wait(arg, &status, -1)) {
+	if (ocre_container_wait(arg, &status, -1, NULL)) {
 		status = -2;
 	}
 
@@ -301,15 +301,15 @@ void test_ocre_container_wait_paused(void)
 	void *status;
 	struct ocre_container *container = fake_setup();
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
 
 	/* It should wait until the container is unpaused and exits */
 
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiter, NULL, fake_wait, container));
 	usleep(100000);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(waiter, &status));
 	TEST_ASSERT_EQUAL_INT(FAKE_EXIT_STATUS, (int)(intptr_t)status);
@@ -329,14 +329,14 @@ void test_ocre_container_wait_restarted(void)
 	/* All of them should get an exit status, even if somebody starts the container again right after it exits */
 
 	for (int i = 0; i < 100; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 		for (int j = 0; j < 4; j++) {
 			TEST_ASSERT_EQUAL_INT(0, pthread_create(&waiters[j], NULL, fake_wait, container));
 		}
 
 		usleep(1000);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 		/* Where the threads do not run at the same time, the container needs this to end */
 
@@ -344,10 +344,10 @@ void test_ocre_container_wait_restarted(void)
 			usleep(1000);
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 		usleep(1000);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 		for (int j = 0; j < 4; j++) {
 			void *status;
@@ -355,7 +355,7 @@ void test_ocre_container_wait_restarted(void)
 			TEST_ASSERT_EQUAL_INT(FAKE_EXIT_STATUS, (int)(intptr_t)status);
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	}
 
 	fake_teardown();
@@ -366,8 +366,8 @@ void test_ocre_context_destroy_paused(void)
 {
 	struct ocre_container *container = fake_setup();
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
 
 	/* The container should be terminated, and nobody should use the context after this */
 
@@ -382,7 +382,7 @@ void test_ocre_container_set_input_detached(void)
 
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(NULL, STDIN_FILENO));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, STDIN_FILENO));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, STDIN_FILENO));
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_input(container, -1));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
@@ -457,8 +457,9 @@ void test_runtime_engine_defaults(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&runtime, NULL}));
 
-	struct ocre_context *context = ocre_create_context(NULL);
-	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", NULL, true, &args);
+	struct ocre_context *context = ocre_create_context(NULL, NULL);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
 
 	/* It writes to the output of this program, so this is a socket while it runs */
 
@@ -468,7 +469,7 @@ void test_runtime_engine_defaults(void)
 
 	dup2(stdout_pair[1], STDOUT_FILENO);
 
-	const int rc = ocre_container_start(container) || ocre_container_wait(container, &status, -1);
+	const int rc = ocre_container_start(container, NULL) || ocre_container_wait(container, &status, -1, NULL);
 
 	fflush(stdout);
 	dup2(saved, STDOUT_FILENO);

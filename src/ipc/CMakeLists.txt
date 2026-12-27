@@ -5,7 +5,7 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# Shared by the client, the daemon, and the unit tests. From the rest of Ocre, it only needs the platform.
+# Shared by the client, the daemon, and the unit tests. From the rest of Ocre, it only needs the platform and the errors.
 add_library(OcreIpc STATIC)
 
 target_sources(OcreIpc
@@ -22,6 +22,8 @@ target_include_directories(OcreIpc
 target_link_libraries(OcreIpc
     PRIVATE
     OcrePlatform
+    PUBLIC
+    OcreCommon
 )
 
 # For the packages of the distributions

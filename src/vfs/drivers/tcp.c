@@ -247,7 +247,7 @@ static void free_mount(struct tcp_mount *mount)
 /* The container is not created if the system cannot do it. But an interface can also appear later, for example if it is
  * for Wi-Fi or a VPN. */
 
-static int check_interface(const char *name)
+static int check_interface(const char *name, struct ocre_error *error)
 {
 	int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
@@ -256,8 +256,12 @@ static int check_interface(const char *name)
 	}
 
 	if (fd < 0) {
-		LOG_ERR("Failed to create a socket to check the interface '%s': errno=%d", name, errno);
-		return -errno;
+		const int saved_errno = errno;
+
+		LOG_ERR("Failed to create a socket to check the interface '%s': errno=%d", name, saved_errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a socket to check the interface '%s': %s",
+			       name, strerror(saved_errno));
+		return -saved_errno;
 	}
 
 	int rc = ocre_platform_bind_to_interface(fd, name);
@@ -270,9 +274,10 @@ static int check_interface(const char *name)
 	}
 
 	if (rc == -ENOTSUP) {
-		LOG_ERR("The option 'interface' does not work on this system");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The option 'interface' does not work on this system");
 	} else if (rc) {
-		LOG_ERR("Failed to use the network interface '%s': rc=%d", name, rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to use the network interface '%s': %s", name,
+			       strerror(-rc));
 	}
 
 	return rc;
@@ -281,7 +286,7 @@ static int check_interface(const char *name)
 /* The mount gets the target, also if this fails */
 
 static int create_mount(const struct ocre_vfs_options *options, enum layout layout, struct target *target,
-			uint16_t port, void **mnt)
+			uint16_t port, void **mnt, struct ocre_error *error)
 {
 	const char *interface = ocre_vfs_option(options, "interface");
 	struct tcp_mount *mount = calloc(1, sizeof(*mount));
@@ -306,10 +311,10 @@ static int create_mount(const struct ocre_vfs_options *options, enum layout layo
 		if (!mount->interface) {
 			rc = -ENOMEM;
 		} else if (!*interface) {
-			LOG_ERR("The option 'interface' needs a name");
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The option 'interface' needs a name");
 			rc = -EINVAL;
 		} else {
-			rc = check_interface(interface);
+			rc = check_interface(interface, error);
 		}
 	}
 
@@ -323,48 +328,48 @@ static int create_mount(const struct ocre_vfs_options *options, enum layout layo
 	return 0;
 }
 
-static int client_mount(const struct ocre_vfs_options *options, void **mnt)
+static int client_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *host = ocre_vfs_option(options, "dst");
 	uint64_t port = 0;
 
 	if (!host && !ocre_vfs_option(options, "port")) {
-		return create_mount(options, ANY_CLIENT, NULL, 0, mnt);
+		return create_mount(options, ANY_CLIENT, NULL, 0, mnt, error);
 	}
 
-	if (ocre_vfs_option_number(options, "port", 1, 65535, &port)) {
+	if (ocre_vfs_option_number(options, "port", 1, 65535, &port, error)) {
 		return -EINVAL;
 	}
 
 	if (!host || !*host || !port) {
-		LOG_ERR("The options dst=HOST and port=PORT need each other");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The options dst=HOST and port=PORT need each other");
 		return -EINVAL;
 	}
 
 	struct target *target = create_target(host, strlen(host), port);
 
-	return target ? create_mount(options, ONE_CLIENT, target, 0, mnt) : -ENOMEM;
+	return target ? create_mount(options, ONE_CLIENT, target, 0, mnt, error) : -ENOMEM;
 }
 
-static int server_mount(const struct ocre_vfs_options *options, void **mnt)
+static int server_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	uint64_t port = 0;
 
-	if (ocre_vfs_option_number(options, "port", 1, 65535, &port)) {
+	if (ocre_vfs_option_number(options, "port", 1, 65535, &port, error)) {
 		return -EINVAL;
 	}
 
 	if (!port) {
-		LOG_ERR("The option port=PORT is needed");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The option port=PORT is needed");
 		return -EINVAL;
 	}
 
-	return create_mount(options, ONE_SERVER, NULL, port, mnt);
+	return create_mount(options, ONE_SERVER, NULL, port, mnt, error);
 }
 
-static int net_mount(const struct ocre_vfs_options *options, void **mnt)
+static int net_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
-	return create_mount(options, WHOLE_NET, NULL, 0, mnt);
+	return create_mount(options, WHOLE_NET, NULL, 0, mnt, error);
 }
 
 static void tcp_unmount(void *mnt)

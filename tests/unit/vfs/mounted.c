@@ -18,9 +18,17 @@ bool mounted_create(const char *device)
 {
 	char text[256];
 
+	struct ocre_error error = {0};
+
 	TEST_ASSERT_NULL(mounted_vfs);
 	snprintf(text, sizeof(text), MOUNTED_PATH "=%s", device);
-	mounted_vfs = ocre_vfs_create((const char *[]){text, NULL}, NULL, NULL);
+	mounted_vfs = ocre_vfs_create((const char *[]){text, NULL}, NULL, NULL, &error);
+
+	/* If it is refused, the user has to know why. The number of the error alone is not enough. */
+
+	TEST_ASSERT_EQUAL_MESSAGE(mounted_vfs != NULL, error.code == OCRE_ERROR_NONE, device);
+	TEST_ASSERT_TRUE_MESSAGE(!error.text || strncmp(error.text, "Cannot mount", 12), error.text);
+	ocre_error_clear(&error);
 
 	if (mounted_vfs) {
 		ocre_vfs_start(mounted_vfs);

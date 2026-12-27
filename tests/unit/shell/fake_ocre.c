@@ -59,11 +59,26 @@ static void record_strings(const char *name, const char **strings)
 	record("]");
 }
 
+/* What all the functions do with their last parameter */
+static int fail(struct ocre_error *error, int rc)
+{
+	if (error) {
+		*error = (struct ocre_error){0};
+
+		if (rc) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, FAKE_OCRE_REASON);
+		}
+	}
+
+	return rc;
+}
+
 /* Context */
 
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *container_id, bool detached,
-						     const struct ocre_container_args *arguments)
+						     const struct ocre_container_args *arguments,
+						     struct ocre_error *error)
 {
 	check_context(context);
 
@@ -89,7 +104,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	record(") ");
 
-	if (fake.create_fails) {
+	if (fail(error, fake.create_fails)) {
 		return NULL;
 	}
 
@@ -110,15 +125,19 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	abort();
 }
 
-struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id)
+struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *context, const char *id,
+							struct ocre_error *error)
 {
 	check_context(context);
+	fail(error, 0);
 
 	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
 		if (fake.containers[i].id && !fake.containers[i].removed && !strcmp(fake.containers[i].id, id)) {
 			return &fake.containers[i];
 		}
 	}
+
+	fail(error, -1);
 
 	return NULL;
 }
@@ -143,31 +162,33 @@ void ocre_container_release(struct ocre_container *container)
 	}
 }
 
-int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container)
+int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container,
+				  struct ocre_error *error)
 {
 	check_context(context);
 	record("remove(%s) ", container->id);
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
-int ocre_context_remove_volume(struct ocre_context *context, const char *name)
+int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
 	check_context(context);
 	record("remove_volume(%s) ", name);
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
-int ocre_context_remove_image(struct ocre_context *context, const char *name)
+int ocre_context_remove_image(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
 	check_context(context);
 	record("remove_image(%s) ", name);
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd)
+int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+			    struct ocre_error *error)
 {
 	check_context(context);
 	record("pull(%s %s fd=%d) ", url, name, messages_fd);
@@ -176,11 +197,12 @@ int ocre_context_pull_image(struct ocre_context *context, const char *url, const
 		fake.images[0] = (struct ocre_image){.name = name, .size = 3, .sha256 = "abc"};
 	}
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
 int ocre_context_get_images(struct ocre_context *context, const char *name,
-			    void (*callback)(void *arg, const struct ocre_image *image), void *arg)
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			    struct ocre_error *error)
 {
 	int count = 0;
 
@@ -195,10 +217,11 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 		}
 	}
 
-	return fake.list_fails || (name && !count) ? -1 : 0;
+	return fail(error, fake.list_fails || (name && !count) ? -1 : 0);
 }
 
-int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg)
+int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg,
+			     struct ocre_error *error)
 {
 	check_context(context);
 
@@ -208,7 +231,7 @@ int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void
 		}
 	}
 
-	return fake.list_fails ? -1 : 0;
+	return fail(error, fake.list_fails ? -1 : 0);
 }
 
 int ocre_context_get_container_count(struct ocre_context *context)
@@ -225,7 +248,8 @@ int ocre_context_get_container_count(struct ocre_context *context)
 }
 
 int ocre_context_get_containers(struct ocre_context *context, const char *id,
-				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg)
+				void (*callback)(void *arg, const struct ocre_container_info *info), void *arg,
+				struct ocre_error *error)
 {
 	int count = 0;
 
@@ -246,24 +270,26 @@ int ocre_context_get_containers(struct ocre_context *context, const char *id,
 		}
 	}
 
-	return fake.list_fails || (id && !count) ? -1 : 0;
+	return fail(error, fake.list_fails || (id && !count) ? -1 : 0);
 }
 
 /* Container */
 
-static int change(const char *name, const struct ocre_container *container)
+static int change(const char *name, const struct ocre_container *container, struct ocre_error *error)
 {
 	record("%s(%s) ", name, container->id);
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
-int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				  struct ocre_error *error)
 {
 	if (fake.cancelled && cancel_fd >= 0 && !container->detached) {
 		container->status = OCRE_CONTAINER_STATUS_RUNNING;
 		fake.cancelled--;
-		change("start", container);
+		change("start", container, NULL);
+		fail(error, 0);
 		return 1;
 	}
 
@@ -271,7 +297,7 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 		*status = container->detached ? 0 : container->exit_code;
 	}
 
-	return change("start", container);
+	return change("start", container, error);
 }
 
 bool ocre_container_is_detached(struct ocre_container *container)
@@ -279,9 +305,9 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	return container->detached;
 }
 
-int ocre_container_stop(struct ocre_container *container)
+int ocre_container_stop(struct ocre_container *container, struct ocre_error *error)
 {
-	int rc = change("stop", container);
+	int rc = change("stop", container, error);
 
 	if (!rc && !fake.ignores_stop) {
 		container->status = OCRE_CONTAINER_STATUS_STOPPED;
@@ -290,16 +316,18 @@ int ocre_container_stop(struct ocre_container *container)
 	return rc;
 }
 
-int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd)
+int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,
+			struct ocre_error *error)
 {
 	if (fake.cancelled && follow && cancel_fd >= 0) {
 		record("logs(%s follow=1) ", container->id);
+		fail(error, 0);
 		return 1;
 	}
 
 	record("logs(%s follow=%d cancel=%d fds=%d,%d) ", container->id, follow, cancel_fd, stdout_fd, stderr_fd);
 
-	return fake.result;
+	return fail(error, fake.result);
 }
 
 int ocre_container_set_foreground(struct ocre_container *container, int stdout_fd, int stderr_fd)
@@ -311,17 +339,19 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 }
 
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			  const char *detach_keys)
+			  const char *detach_keys, struct ocre_error *error)
 {
 	record("attach(%s fds=%d,%d,%d keys=%s) ", container->id, stdin_fd, stdout_fd, stderr_fd,
 	       detach_keys ? detach_keys : "-");
 
-	return fake.result;
+	/* With 1, the user has left it running, which is not an error */
+
+	return fake.result > 0 ? fake.result : fail(error, fake.result);
 }
 
-int ocre_container_kill(struct ocre_container *container)
+int ocre_container_kill(struct ocre_container *container, struct ocre_error *error)
 {
-	int rc = change("kill", container);
+	int rc = change("kill", container, error);
 
 	if (!rc) {
 		fake.kill_time_ms = fake.time_ms + fake.kill_delay_ms;
@@ -332,23 +362,25 @@ int ocre_container_kill(struct ocre_container *container)
 	return rc;
 }
 
-int ocre_container_pause(struct ocre_container *container)
+int ocre_container_pause(struct ocre_container *container, struct ocre_error *error)
 {
-	return change("pause", container);
+	return change("pause", container, error);
 }
 
-int ocre_container_unpause(struct ocre_container *container)
+int ocre_container_unpause(struct ocre_container *container, struct ocre_error *error)
 {
-	return change("unpause", container);
+	return change("unpause", container, error);
 }
 
-int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd)
+int ocre_container_wait(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error)
 {
 	if (!fake.result && status) {
 		*status = container->exit_code;
 	}
 
-	const int rc = change("wait", container);
+	const int rc = change("wait", container, NULL);
+
+	fail(error, container->gone ? -1 : fake.cancelled && cancel_fd >= 0 ? 0 : rc);
 
 	if (container->gone) {
 		return -1;

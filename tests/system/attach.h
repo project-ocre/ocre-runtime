@@ -156,7 +156,7 @@ static void attach_run(const char *command, const char *expected)
 static void assert_running(void)
 {
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING,
-			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id")));
+			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id", NULL)));
 }
 
 void test_attach_input(void)
@@ -374,14 +374,14 @@ void test_attach_with_other_signals(void)
 	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
 	attach_run("(sleep 1; " OCRE_CLI " kill id) > /dev/null 2>&1 &", "");
 
-	struct ocre_container *container = ocre_context_get_container_by_id(context, "id");
+	struct ocre_container *container = ocre_context_get_container_by_id(context, "id", NULL);
 	int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
 
 	alarms = 0;
 	sigaction(SIGALRM, &action, &old_action);
 	setitimer(ITIMER_REAL, &often, NULL);
 
-	const int rc = ocre_container_attach(container, null_fd, null_fd, null_fd, NULL);
+	const int rc = ocre_container_attach(container, null_fd, null_fd, null_fd, NULL, NULL);
 
 	setitimer(ITIMER_REAL, &never, NULL);
 	sigaction(SIGALRM, &old_action, NULL);
@@ -437,7 +437,8 @@ void test_attach_many_times(void)
 void test_attach_fails(void)
 {
 	attach_run(OCRE_CLI " create -n id return0.wasm", "id\n");
-	attach_run(OCRE_CLI " attach id 2>&1 || echo failed", "Container 'id' is not running\nfailed\n");
+	attach_run(OCRE_CLI " attach id 2>&1 || echo failed",
+		   "Failed to attach to container: Container 'id' is not running\nfailed\n");
 	attach_run(OCRE_CLI " attach unknown 2>/dev/null || echo failed", "failed\n");
 	attach_run(OCRE_CLI " run -d -n other " SLEEP_IMAGE, "other\n");
 	attach_run(OCRE_CLI " attach --detach-keys nothing other 2>&1 | grep -c 'Invalid keys'", "1\n");

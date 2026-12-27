@@ -19,6 +19,7 @@
 
 #include <unity.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/download.h>
 #include <zephyr/net/http/client.h>
 
@@ -71,18 +72,35 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
-static int download_url(const char *url)
+static int download_to(const char *url, const char *path)
 {
 	const int fds = count_open_fds();
+	struct ocre_error error = {0};
 
 	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("a"), STDERR_FILENO);
+	int result = ocre_platform_download_file(url, path, STDERR_FILENO, &error);
 	capture_stop();
 
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+	TEST_ASSERT_EQUAL_INT(result != 0, error.code != OCRE_ERROR_NONE);
+
+	/* The library writes nothing. This is what the user of the shell sees. */
+
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+	if (error.code) {
+		sprintf(captured_stderr, "Failed to download '%s': %s\n", url, error.text);
+	}
+
+	ocre_error_clear(&error);
 
 	return result;
+}
+
+static int download_url(const char *url)
+{
+	return download_to(url, tmp_path("a"));
 }
 
 static int download(void)
@@ -215,7 +233,7 @@ static void test_no_space(void)
 		fake_answer.parts = answers[i];
 		snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", port);
 		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &small));
-		int result = ocre_platform_download_file(url, tmp_path("a"), -1);
+		int result = ocre_platform_download_file(url, tmp_path("a"), -1, NULL);
 		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &unlimited));
 
 		TEST_ASSERT_NOT_EQUAL_INT(0, result);
@@ -434,10 +452,7 @@ static void test_no_directory(void)
 	char url[64];
 
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", port);
-	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("missing/a"), STDERR_FILENO);
-	capture_stop();
-	assert_failed(result, "missing/.download': No such file or directory\n");
+	assert_failed(download_to(url, tmp_path("missing/a")), "missing/.download': No such file or directory\n");
 }
 
 static void test_schema_in_capital_letters(void)

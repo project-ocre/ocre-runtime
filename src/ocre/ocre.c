@@ -64,16 +64,17 @@ static void unlock_contexts(void)
 	}
 }
 
-int ocre_populate_context_workdir(const char *working_directory)
+int ocre_populate_context_workdir(const char *working_directory, struct ocre_error *error)
 {
 	static const char *const names[] = {"", "/" OCRE_CONTAINERS_DIR, "/" OCRE_IMAGES_DIR};
 
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		char *path = ocre_util_path("%s%s", working_directory, names[i]);
 
-		int rc = path ? ocre_util_create_directory(path) : -1;
-		if (rc) {
-			LOG_ERR("Failed to create directory '%s%s': errno=%d", working_directory, names[i], errno);
+		int rc = path ? ocre_util_create_directory(path, error) : -1;
+		if (!path) {
+			LOG_ERR("Failed to allocate memory for the path of the working directory");
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		}
 
 		free(path);
@@ -229,12 +230,15 @@ static int ocre_destroy_context_locked(struct ocre_context *context)
 	return -1;
 }
 
-struct ocre_context *ocre_create_context(const char *workdir)
+struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error *error)
 {
-	int rc;
 	struct context_node *add = NULL;
 	struct context_node *elt;
 	struct ocre_context *context = NULL;
+
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
 
 	if (!workdir) {
 		workdir = CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY;
@@ -246,7 +250,8 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	LL_FOREACH(contexts, elt)
 	{
 		if (is_same_directory(ocre_context_get_working_directory(elt->context), workdir)) {
-			LOG_INF("Context already exists for working directory: %s", workdir);
+			ocre_error_set(error, OCRE_ERROR_IN_USE,
+				       "Working directory '%s' is in use by another context of this program", workdir);
 			goto error;
 		}
 	}
@@ -254,6 +259,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	add = malloc(sizeof(struct context_node));
 	if (!add) {
 		LOG_ERR("Failed to allocate memory for context node: errno=%d", errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		goto error;
 	}
 
@@ -262,9 +268,7 @@ struct ocre_context *ocre_create_context(const char *workdir)
 
 	/* Initialize working directory */
 
-	rc = ocre_populate_context_workdir(workdir);
-	if (rc) {
-		LOG_ERR("Failed to populate Ocre working directory: rc=%d", rc);
+	if (ocre_populate_context_workdir(workdir, error)) {
 		goto error;
 	}
 
@@ -273,9 +277,14 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	add->lock = ocre_platform_lock_directory(workdir, false);
 	if (add->lock < 0) {
 		if (errno == EBUSY) {
-			LOG_ERR("Working directory '%s' is in use by another process", workdir);
+			ocre_error_set(error, OCRE_ERROR_IN_USE, "Working directory '%s' is in use by another process",
+				       workdir);
 		} else {
-			LOG_ERR("Failed to lock working directory '%s': errno=%d", workdir, errno);
+			const int saved_errno = errno;
+
+			LOG_ERR("Failed to lock working directory '%s': errno=%d", workdir, saved_errno);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to lock working directory '%s': %s", workdir,
+				       strerror(saved_errno));
 		}
 
 		goto error;
@@ -285,9 +294,8 @@ struct ocre_context *ocre_create_context(const char *workdir)
 	ocre_delete_container_workdirs(workdir);
 #endif
 
-	context = ocre_context_create(workdir, NULL, 0, true);
+	context = ocre_context_create(workdir, NULL, 0, true, error);
 	if (!context) {
-		LOG_ERR("Failed to create Ocre context");
 		goto error;
 	}
 

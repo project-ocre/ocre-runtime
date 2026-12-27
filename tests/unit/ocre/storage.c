@@ -50,7 +50,7 @@ static int list_images(const char *name)
 	listed[0] = '\0';
 	listed_count = 0;
 
-	return ocre_context_get_images(context, name, add_image, listed);
+	return ocre_context_get_images(context, name, add_image, listed, NULL);
 }
 
 static void add_volume(void *arg, const char *name)
@@ -91,8 +91,8 @@ static void test_images_errors(void)
 		TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, list_images(names[i]), names[i]);
 	}
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_images(NULL, NULL, add_image, listed));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_images(context, NULL, NULL, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_images(NULL, NULL, add_image, listed, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_images(context, NULL, NULL, NULL, NULL));
 	TEST_ASSERT_EQUAL_INT(0, listed_count);
 }
 
@@ -127,7 +127,7 @@ static void test_volumes(void)
 {
 	/* There is no directory until there is a volume */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_volumes(context, add_volume, listed));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_volumes(context, add_volume, listed, NULL));
 	TEST_ASSERT_EQUAL_INT(0, listed_count);
 
 	tmp_mkdir("volumes");
@@ -136,13 +136,13 @@ static void test_volumes(void)
 	tmp_mkdir("volumes/.hidden");
 	tmp_write("volumes/file", "abc", 3);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_volumes(context, add_volume, listed));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_volumes(context, add_volume, listed, NULL));
 	TEST_ASSERT_NOT_NULL(strstr(listed, "data\n"));
 	TEST_ASSERT_NOT_NULL(strstr(listed, "other\n"));
 	TEST_ASSERT_EQUAL_INT(2, listed_count);
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_volumes(NULL, add_volume, listed));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_volumes(context, NULL, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_volumes(NULL, add_volume, listed, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_volumes(context, NULL, NULL, NULL));
 }
 
 static void test_without_memory(void)
@@ -160,7 +160,7 @@ static void test_without_memory(void)
 		TEST_ASSERT_LESS_THAN_INT(0, result);
 
 		fail_alloc_start(i);
-		result = ocre_context_get_volumes(context, add_volume, listed);
+		result = ocre_context_get_volumes(context, add_volume, listed, NULL);
 		TEST_ASSERT_TRUE(fail_alloc_stop());
 		TEST_ASSERT_LESS_THAN_INT(0, result);
 	}

@@ -14,6 +14,9 @@
 struct ocre_container;
 struct ocre_container_config;
 struct ocre_context;
+struct ocre_error;
+
+/* The functions here do not empty the structure for the error. Check ocre_error_set(). */
 
 /* config has the settings, as chosen when the container was created. Its image, auto_remove and the policy that was
  * already checked are for the context. stdio has the file descriptors for the standard input, output and error. Each
@@ -36,8 +39,8 @@ struct ocre_context;
 struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
 					     const char *directory, void *shared_heap, size_t shared_heap_size,
 					     const char *container_id, const struct ocre_container_config *config,
-					     const int stdio[3], bool saved, bool usable);
-int ocre_container_destroy(struct ocre_container *container);
+					     const int stdio[3], bool saved, bool usable, struct ocre_error *error);
+int ocre_container_destroy(struct ocre_container *container, struct ocre_error *error);
 
 /* The container is removed from the context when it exits or if it fails to start. Its own thread does this, or
  * ocre_container_start() if it could not be started.
@@ -47,7 +50,7 @@ void ocre_container_set_auto_remove(struct ocre_container *container, struct ocr
 /* What ocre_container_stop() and ocre_container_kill() do. Without by_user, this is not what the user wants, for
  * example because the application ends. So it does not change if the container starts after a reset.
  */
-int ocre_container_end(struct ocre_container *container, bool kill, bool by_user);
+int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error);
 
 /* The structure is only freed after one more ocre_container_release() */
 void ocre_container_hold(struct ocre_container *container);

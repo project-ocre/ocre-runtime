@@ -50,12 +50,12 @@ static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, cha
 		return -1;
 	}
 
+	struct ocre_error error;
 	struct listing listing = {.session = session};
 
 	if (ocre_context_get_volumes(session->context, porcelain ? print_for_program : print_volume,
-				     porcelain ? (void *)session : &listing)) {
-		ocre_shell_message(session, "Failed to list volumes\n");
-		return -1;
+				     porcelain ? (void *)session : &listing, &error)) {
+		return ocre_shell_fail(session, "list volumes", &error);
 	}
 
 	if (!porcelain) {
@@ -63,18 +63,6 @@ static int cmd_volume_ls(const struct ocre_shell_session *session, int argc, cha
 	}
 
 	return 0;
-}
-
-struct search {
-	const char *name;
-	bool found;
-};
-
-static void compare_volume(void *arg, const char *name)
-{
-	struct search *search = arg;
-
-	search->found = search->found || !strcmp(search->name, name);
 }
 
 static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, char **argv)
@@ -90,27 +78,11 @@ static int cmd_volume_rm(const struct ocre_shell_session *session, int argc, cha
 		return -1;
 	}
 
-	struct search search = {.name = argv[1]};
+	struct ocre_error error;
 
-	if (ocre_context_get_volumes(session->context, compare_volume, &search)) {
-		ocre_shell_message(session, "Failed to list volumes\n");
-		return -1;
-	}
-
-	if (!search.found) {
-		ocre_shell_message(session, "Volume '%s' does not exist\n", argv[1]);
-		return -1;
-	}
-
-	int rc = ocre_context_remove_volume(session->context, argv[1]);
-	if (rc > 0) {
-		ocre_shell_message(session, "Volume '%s' is used by a container. Remove the container first.\n",
-				   argv[1]);
-	} else if (rc) {
-		ocre_shell_message(session, "Failed to remove volume '%s'\n", argv[1]);
-	}
-
-	return rc ? -1 : 0;
+	return ocre_context_remove_volume(session->context, argv[1], &error)
+		       ? ocre_shell_fail(session, "remove volume", &error)
+		       : 0;
 }
 
 static int print_usage(const struct ocre_shell_session *session)

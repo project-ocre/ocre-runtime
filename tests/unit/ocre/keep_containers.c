@@ -50,7 +50,7 @@ void tearDown(void)
 static void reopen(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
-	context = ocre_create_context(tmp_dir);
+	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 }
 
@@ -67,7 +67,7 @@ static struct ocre_context *lose_power(void)
 		 tmp_dir, tmp_dir, copy);
 	TEST_ASSERT_EQUAL_INT(0, system(command));
 
-	struct ocre_context *after = ocre_create_context(copy);
+	struct ocre_context *after = ocre_create_context(copy, NULL);
 	TEST_ASSERT_NOT_NULL(after);
 
 	return after;
@@ -91,7 +91,7 @@ static void take_snapshot(char *snapshot, size_t size)
 static struct ocre_container *create_with_policy(const char *id, const char *policy)
 {
 	const struct ocre_container_args args = {.restart = policy};
-	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", id, true, &args);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", id, true, &args, NULL);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -114,7 +114,7 @@ static struct fake_container *get_fake(const char *id)
 
 static struct ocre_container *get(struct ocre_context *from, const char *id)
 {
-	struct ocre_container *container = ocre_context_get_container_by_id(from, id);
+	struct ocre_container *container = ocre_context_get_container_by_id(from, id, NULL);
 
 	TEST_ASSERT_NOT_NULL_MESSAGE(container, id);
 
@@ -132,8 +132,8 @@ static void test_settings(void)
 		.devices = LIST("/dev/null=null"),
 	};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "other.wasm", "c", false, &args));
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, true, NULL));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "other.wasm", "c", false, &args, NULL));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, true, NULL, NULL));
 	tmp_write("containers/c/rootfs/file", "", 0);
 
 	/* The input is only different in the firmware, so look at what is saved */
@@ -142,11 +142,12 @@ static void test_settings(void)
 		struct ocre_container_config config;
 		const struct ocre_container_args interactive = {.interactive = i};
 
-		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "i", true, &interactive));
+		TEST_ASSERT_NOT_NULL(
+			ocre_context_create_container(context, "image.wasm", "i", true, &interactive, NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_store_read_config(tmp_path("containers/i"), &config));
 		TEST_ASSERT_EQUAL(i, config.interactive);
 		ocre_container_config_clear(&config);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "i")));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "i"), NULL));
 	}
 
 	for (int i = 0; i < 2; i++) {
@@ -175,14 +176,14 @@ static void test_settings(void)
 
 		/* It is still used */
 
-		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data"));
-		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "other.wasm"));
-		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL));
+		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data", NULL));
+		TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "other.wasm", NULL));
+		TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL, NULL));
 	}
 
 	/* Until the user removes it */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "c")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "c"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
 	reopen();
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
@@ -196,7 +197,7 @@ static void test_automatic_removal_is_not_saved(void)
 			.auto_remove = true,
 		};
 
-		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args));
+		TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args, NULL));
 		TEST_ASSERT_EQUAL(i == 1, tmp_exists("containers/c"));
 		TEST_ASSERT_FALSE(tmp_exists("containers/c/config"));
 
@@ -229,14 +230,14 @@ static void test_start_at_boot(void)
 			struct fake_container *f = fake_last();
 
 			if (s) {
-				TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+				TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 			}
 
 			if (s == 2) {
-				TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
+				TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container, NULL));
 				finish_container(container, f);
 			} else if (s == 3) {
-				TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+				TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 				ASSERT_EXIT_CODE(0, container);
 			} else if (s == 4) {
 				fake_exit(f, 1);
@@ -280,12 +281,12 @@ static void test_user_changes_it(void)
 	create_with_policy("c", "unless-stopped");
 
 	for (int i = 0; i < 2; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 		reopen();
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
 		ASSERT_STATUS(RUNNING, get(context, "c"));
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(get(context, "c")));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(get(context, "c"), NULL));
 		ASSERT_EXIT_CODE(0, get(context, "c"));
 		reopen();
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
@@ -294,9 +295,9 @@ static void test_user_changes_it(void)
 
 	/* The user can be faster than the application */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 	reopen();
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 
@@ -307,7 +308,7 @@ static void test_user_changes_it(void)
 		usleep(1000);
 	}
 	TEST_ASSERT_TRUE(tmp_exists("containers/c/restart"));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(get(context, "c")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(get(context, "c"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c/restart"));
 }
 
@@ -322,7 +323,7 @@ static void test_writes(void)
 		struct fake_container *f = fake_last();
 
 		take_snapshot(before, sizeof(before));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		take_snapshot(after, sizeof(after));
 		TEST_ASSERT_EQUAL_MESSAGE(i < 2, !strcmp(before, after), policies[i]);
 
@@ -335,16 +336,16 @@ static void test_writes(void)
 			fake_wait_executing(f, 3);
 		} else {
 			ASSERT_EXIT_CODE(1, container);
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
 
 		take_snapshot(before, sizeof(before));
 		TEST_ASSERT_EQUAL_STRING(after, before);
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 		ASSERT_EXIT_CODE(0, container);
 		take_snapshot(after, sizeof(after));
 		TEST_ASSERT_EQUAL_MESSAGE(i < 3, !strcmp(before, after), policies[i]);
@@ -352,7 +353,7 @@ static void test_writes(void)
 		/* The user has already wanted this before */
 
 		if (i == 2) {
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 			take_snapshot(before, sizeof(before));
 			TEST_ASSERT_EQUAL_STRING(after, before);
 		}
@@ -366,9 +367,9 @@ static void test_writes(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, 0));
 
 	struct ocre_container *container = ocre_context_create_container(
-		context, "image.wasm", "rm", false, &(const struct ocre_container_args){.auto_remove = true});
+		context, "image.wasm", "rm", false, &(const struct ocre_container_args){.auto_remove = true}, NULL);
 	fake.exit_at_once = true;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	take_snapshot(after, sizeof(after));
 	TEST_ASSERT_EQUAL_STRING(before, after);
@@ -387,15 +388,15 @@ static void test_stop_containers(void)
 
 	struct ocre_container *running = create_with_policy("running", "unless-stopped");
 	struct fake_container *f = fake_last();
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running, NULL));
 
 	struct ocre_container *paused = start_container("paused");
 	struct fake_container *f_paused = fake_last();
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(paused));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(paused, NULL));
 
 	struct ocre_container *waiting = create_with_policy("waiting", "unless-stopped");
 	struct fake_container *f_waiting = fake_last();
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting, NULL));
 	fake_exit(f_waiting, 0);
 	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
 		usleep(1000);
@@ -444,8 +445,8 @@ static void test_stop_containers(void)
 
 	/* The context still works, and remembers what the user does */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "running")));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(get(context, "running")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "running"), NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(get(context, "running"), NULL));
 	ASSERT_EXIT_CODE(0, get(context, "running"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/running/restart"));
 	TEST_ASSERT_TRUE(tmp_exists("containers/waiting/restart"));
@@ -462,7 +463,7 @@ static void test_end_without_errors(void)
 
 	struct ocre_container *waiting = create_with_policy("waiting", "always");
 	struct fake_container *f_waiting = fake_last();
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting, NULL));
 	fake_exit(f_waiting, 0);
 	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
 		usleep(1000);
@@ -475,7 +476,7 @@ static void test_end_without_errors(void)
 	const int destroy_result = ocre_destroy_context(context);
 	capture_stop();
 
-	context = ocre_create_context(tmp_dir);
+	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
 	TEST_ASSERT_EQUAL_INT(0, stop_result);
@@ -488,7 +489,7 @@ static void test_failed_writes(void)
 	/* There is no space for a new container */
 
 	fail_fsync = true;
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, NULL, NULL));
 	fail_fsync = false;
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
@@ -498,17 +499,17 @@ static void test_failed_writes(void)
 	/* If this cannot be saved, the container does not run */
 
 	TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("containers/c"), tmp_path("hidden")));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	ASSERT_STATUS(CREATED, container);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
 	TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("hidden"), tmp_path("containers/c")));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	/* The user has to know that it is going to start again */
 
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("containers/c/restart")));
 	tmp_mkdir("containers/c/restart");
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 	ASSERT_EXIT_CODE(0, container);
 }
 
@@ -521,18 +522,18 @@ static void test_failed_start(void)
 		struct ocre_container *container = create_with_policy("c", "always");
 
 		fail_alloc_start(i);
-		const int rc = ocre_container_start(container);
+		const int rc = ocre_container_start(container, NULL);
 		failed = fail_alloc_stop();
 
 		TEST_ASSERT_EQUAL(!rc, tmp_exists("containers/c/restart"));
 		TEST_ASSERT_EQUAL(!rc, fake_last()->executed == 1);
 
 		if (!rc) {
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 			ASSERT_EXIT_CODE(0, container);
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 }
 
@@ -543,12 +544,12 @@ static void assert_unusable(const char *id, const char *image)
 
 	ASSERT_STATUS(ERROR, container);
 	TEST_ASSERT_EQUAL_STRING(image, ocre_container_get_image(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_stop(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_pause(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_unpause(container));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_stop(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_pause(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	ASSERT_STATUS(ERROR, container);
 }
 
@@ -570,8 +571,8 @@ static void test_unusable(void)
 	};
 	const struct ocre_container_args args = {.mounts = LIST("data:/data"), .restart = "always"};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 
 	fake.create_fails = true;
 	reopen();
@@ -582,8 +583,8 @@ static void test_unusable(void)
 	/* Nothing to start is not an error */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data"));
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm"));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_volume(context, "data", NULL));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm", NULL));
 
 	/* With the old firmware, it works again */
 
@@ -594,7 +595,7 @@ static void test_unusable(void)
 	fake.create_fails = true;
 	reopen();
 	fake.create_fails = false;
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "c")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "c"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
 
 	tmp_mkdir("containers/bad");
@@ -606,7 +607,7 @@ static void test_unusable(void)
 		TEST_ASSERT_EQUAL(i == 1, ocre_container_is_detached(get(context, "bad")));
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "bad")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "bad"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/bad"));
 }
 
@@ -616,8 +617,8 @@ static void test_no_memory(void)
 
 	create_with_policy("a", "always");
 	create_with_policy("b", "always");
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "a")));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "b")));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "a"), NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "b"), NULL));
 
 	/* Whatever fails, the containers are still there the next time */
 
@@ -627,7 +628,7 @@ static void test_no_memory(void)
 		}
 
 		fail_alloc_start(i);
-		context = ocre_create_context(tmp_dir);
+		context = ocre_create_context(tmp_dir, NULL);
 		failed = fail_alloc_stop();
 
 		TEST_ASSERT_TRUE(context || failed);
@@ -657,18 +658,18 @@ static void test_no_memory_for_the_marker(void)
 
 	create_with_policy("c", "unless-stopped");
 	for (int i = 1; failed; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c")));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 
 		fail_alloc_start(i);
-		context = ocre_create_context(tmp_dir);
+		context = ocre_create_context(tmp_dir, NULL);
 		failed = fail_alloc_stop();
 
-		struct ocre_container *c = context ? ocre_context_get_container_by_id(context, "c") : NULL;
+		struct ocre_container *c = context ? ocre_context_get_container_by_id(context, "c", NULL) : NULL;
 
 		if (c && ocre_container_get_status(c) == OCRE_CONTAINER_STATUS_CREATED) {
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(c));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(c));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(c, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(c, NULL));
 			ASSERT_EXIT_CODE(0, c);
 			TEST_ASSERT_FALSE(tmp_exists("containers/c/restart"));
 		}
@@ -677,7 +678,7 @@ static void test_no_memory_for_the_marker(void)
 			TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 		}
 
-		context = ocre_create_context(tmp_dir);
+		context = ocre_create_context(tmp_dir, NULL);
 	}
 }
 

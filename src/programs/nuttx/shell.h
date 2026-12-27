@@ -40,15 +40,16 @@ struct getopt_s *ocred_getopt_variables(void);
 
 /* These take as long as the container runs, and need the terminal of the user */
 
-int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd);
+int ocred_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
+				   struct ocre_error *error);
 int ocred_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
-			   const char *detach_keys);
+			   const char *detach_keys, struct ocre_error *error);
 
-#define ocre_container_start_and_wait			  ocred_container_start_and_wait
-#define ocre_container_attach				  ocred_container_attach
+#define ocre_container_start_and_wait				 ocred_container_start_and_wait
+#define ocre_container_attach					 ocred_container_attach
 
 /* The main thread of ocred tells the user that the wait is cancelled */
 
-#define ocre_container_wait(container, status, cancel_fd) ocre_container_wait(container, status, -1)
+#define ocre_container_wait(container, status, cancel_fd, error) ocre_container_wait(container, status, -1, error)
 
 #endif /* OCRE_NUTTX_SHELL_H */

@@ -25,3 +25,34 @@ ocre_add_unit_test(store
 target_include_directories(test_store PRIVATE
     ../../../src/programs/common
 )
+
+# Its connection to the containers is a fake
+ocre_add_unit_test(client_error
+    SOURCES
+        client_error.c
+        ../../../src/programs/daemon/client/client.c
+        ../../../src/programs/daemon/client/terminal.c
+        ../../../src/ocre/container_config.c
+        ../../../src/ocre/util/string_array.c
+    LIBRARIES OcreIpc OcreCommon OcrePlatform uthash
+)
+
+target_include_directories(test_client_error PRIVATE
+    ../../../src/ocre/include
+    ../../../src/runtime/include
+)
+
+# What the Ocre Library does in the process of a container is a fake
+ocre_add_unit_test(process
+    SOURCES
+        process.c
+        ../../../src/programs/common/process.c
+        ../../../src/ocre/util/string_array.c
+    LIBRARIES OcreIpc OcreCommon OcrePlatform
+    WRAP fork pipe2
+)
+
+target_include_directories(test_process PRIVATE
+    ../../../src/ocre/include
+    ../../../src/runtime/include
+)

@@ -8,6 +8,7 @@
 #ifndef OCRE_TEST_DAEMON_H
 #define OCRE_TEST_DAEMON_H
 
+#include <stdbool.h>
 #include <sys/types.h>
 
 /* These must be run from the build directory of Ocre */
@@ -21,6 +22,9 @@ extern char daemon_pid_file[];
 
 /* If set, the next daemons use this log file. It is reset by setUp(). */
 extern const char *daemon_log_file;
+
+/* If set, the next daemons print the requests and their answers. The same for setUp(). */
+extern bool daemon_verbose;
 
 /**
  * @brief Start a daemon, without waiting for it to be ready

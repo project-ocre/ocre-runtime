@@ -58,6 +58,7 @@ target_link_libraries(OcrePlatform
     PRIVATE
     zephyr_interface
     OcrePlatformBase
+    OcreCommon
 )
 
 # Ensure generated headers are ready before compiling
@@ -82,6 +83,7 @@ if(CONFIG_OCRE_DOWNLOAD)
         PUBLIC
         OcrePlatformBase
         PRIVATE
+        OcreCommon
         zephyr_interface
     )
 

@@ -405,9 +405,9 @@ class Daemon(PackageTest, unittest.TestCase):
 
     def check_not_allowed(self, user):
         for command in ("ocre ps", "ocre run cli.wasm", "ocre pull http://localhost/a.wasm", "ocre logs no"):
-            self.fails(command, "Failed to connect to the daemon at '/run/ocre/ocre.sock': Permission denied\n"
-                       "Only the members of the group 'ocre' can use it. To join it, run this command and log in again:\n"
-                       '  sudo usermod -aG ocre "$USER"\n', user)
+            self.fails(command, "Failed to connect to the daemon at '/run/ocre/ocre.sock': Permission denied. Only the "
+                       "members of the group 'ocre' can use it. To join it, run 'sudo usermod -aG ocre \"$USER\"' and log "
+                       "in again\n", user)
 
     def check_users(self):
         self.check_not_allowed("bob")
@@ -581,7 +581,7 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.as_alice("ocre run -d -n broken --restart always cli.wasm wait && ocre shutdown && "
                       f"mkdir {directory}/ctl")
         self.run_command(f"systemctl restart {self.service}")
-        self.assertIn("Failed to start container 'broken'\n", self.run_command(
+        self.assertIn("Failed to start the supervisor of container 'broken'\n", self.run_command(
             f"journalctl --no-pager -o cat -u {self.service}"))
         self.assertEqual("STOPPED", self.statuses()["broken"])
         self.as_alice("ocre rm broken")

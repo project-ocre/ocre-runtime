@@ -95,21 +95,26 @@ static int run_sample(struct ocre_context *ocre)
 		return -1;
 	}
 
-	struct ocre_container *container = ocre_context_create_container(ocre, "sample.wasm", NULL, false, NULL);
+	struct ocre_error error;
+	struct ocre_container *container =
+		ocre_context_create_container(ocre, "sample.wasm", NULL, false, NULL, &error);
 	if (!container) {
-		fprintf(stderr, "Failed to create container\n");
+		fprintf(stderr, "Failed to create container: %s\n", error.text);
+		ocre_error_clear(&error);
 		return -1;
 	}
 
 	/* It is not detached, so this returns when the container has ended */
 
-	int rc = ocre_container_start(container);
+	int rc = ocre_container_start(container, &error);
 	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
+		fprintf(stderr, "Failed to start container: %s\n", error.text);
+		ocre_error_clear(&error);
 	}
 
-	if (ocre_context_remove_container(ocre, container)) {
-		fprintf(stderr, "Failed to remove container\n");
+	if (ocre_context_remove_container(ocre, container, &error)) {
+		fprintf(stderr, "Failed to remove container: %s\n", error.text);
+		ocre_error_clear(&error);
 		rc = -1;
 	}
 
@@ -123,9 +128,11 @@ int main(int argc, char *argv[])
 	if (ocre_initialize(NULL)) {
 		fprintf(stderr, "Failed to initialize the runtime engines\n");
 	} else {
-		struct ocre_context *ocre = ocre_create_context(NULL);
+		struct ocre_error error;
+		struct ocre_context *ocre = ocre_create_context(NULL, &error);
 		if (!ocre) {
-			fprintf(stderr, "Failed to create ocre context\n");
+			fprintf(stderr, "Failed to create ocre context: %s\n", error.text);
+			ocre_error_clear(&error);
 		} else {
 			rc = run_sample(ocre);
 			ocre_destroy_context(ocre);

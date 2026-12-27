@@ -35,7 +35,7 @@ const struct ocre_runtime_vtable *ocre_get_runtime(const char *name);
 /* Creates the working directory, and the directories of the images and of the containers in it, if they do not exist.
  * Returns 0 on success.
  */
-int ocre_populate_context_workdir(const char *working_directory);
+int ocre_populate_context_workdir(const char *working_directory, struct ocre_error *error);
 
 /* Removes what is left in the working directory from the containers of processes that did not exit cleanly. The
  * containers with saved settings are kept. Nobody else can be using the directory. Returns 0 on success.

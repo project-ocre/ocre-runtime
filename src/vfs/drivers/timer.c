@@ -12,12 +12,7 @@
 #include <string.h>
 #include <time.h>
 
-#include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
-
 #include "../drivers.h"
-
-LOG_MODULE_REGISTER(vfs_timer, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * The drivers timer and timerfd. Each time that the file is opened, it is another timer. There is no thread or
@@ -176,13 +171,15 @@ static bool parse_option(const struct ocre_vfs_options *options, const char *nam
 	return end && !*end;
 }
 
-static int timer_mount(const struct ocre_vfs_options *options, void **mnt)
+static int timer_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	int64_t every = 0, after = 0, once = 0;
 
 	if (!parse_option(options, "every", &every) || !parse_option(options, "after", &after) ||
 	    !parse_option(options, "once", &once) || (every && once) || (after && !every)) {
-		LOG_ERR("The options are every=TIME with after=TIME, or once=TIME. A time is a number that is not 0, "
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"The options are every=TIME with after=TIME, or once=TIME. A time is a number that is not 0, "
 			"with us, ms or s");
 		return -EINVAL;
 	}

@@ -23,8 +23,6 @@
 
 #include <unity.h>
 
-#include "capture.h"
-
 #include <ocre/ipc/transport.h>
 
 #include "files.h"
@@ -458,7 +456,15 @@ static int daemon_worker(void *arg)
 	return 0;
 }
 
-static int call(const char *text, const int *fds, struct daemon *d, struct ocre_ipc_message *answer)
+#define ASSERT_ERROR(expected, error)                                                                                  \
+	do {                                                                                                           \
+		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_FAILED, (error)->code);                                               \
+		TEST_ASSERT_EQUAL_STRING(expected, (error)->text);                                                     \
+		ocre_error_clear(error);                                                                               \
+	} while (0)
+
+static int call(const char *text, const int *fds, struct daemon *d, struct ocre_ipc_message *answer,
+		struct ocre_error *error)
 {
 	struct ocre_ipc_message request = {.request = OCRE_IPC_START};
 	struct worker server;
@@ -470,7 +476,7 @@ static int call(const char *text, const int *fds, struct daemon *d, struct ocre_
 	d->answer = text;
 
 	worker_start(&server, daemon_worker, d);
-	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, NULL, answer);
+	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, NULL, answer, error);
 	int server_result = worker_join(&server);
 	close(d->listener);
 	unlink(tmp_path("socket"));
@@ -493,7 +499,7 @@ static void test_call(void)
 
 	open_files(sent, OCRE_IPC_STDIO_COUNT);
 
-	TEST_ASSERT_EQUAL_INT(0, call("ocre 1 ok\nexit_code=7\ntext=some\\ntext\n\n", sent, &d, &answer));
+	TEST_ASSERT_EQUAL_INT(0, call("ocre 1 ok\nexit_code=7\ntext=some\\ntext\n\n", sent, &d, &answer, NULL));
 	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
 	TEST_ASSERT_EQUAL_STRING("7", ocre_ipc_get(&answer, "exit_code"));
 	TEST_ASSERT_EQUAL_STRING("some\ntext", ocre_ipc_get(&answer, "text"));
@@ -527,7 +533,7 @@ static void test_call_receives_a_large_answer(void)
 
 	strcpy(text + len, "\n");
 
-	TEST_ASSERT_EQUAL_INT(0, call(text, NULL, &d, &answer));
+	TEST_ASSERT_EQUAL_INT(0, call(text, NULL, &d, &answer, NULL));
 	TEST_ASSERT_EQUAL_size_t(0, d.fd_count);
 
 	for (const char *field = NULL; (field = ocre_ipc_next(&answer, field)); found++) {
@@ -545,25 +551,22 @@ static void test_call_invalid_answers(void)
 		const char *text;
 		const char *message;
 	} answers[] = {
-		{NULL, "The connection was closed before the answer\n"},
-		{"garbage\n\n", "Invalid answer: This is not a message of Ocre\n"},
-		{"ocre 1 containers\n\n", "Invalid answer: This is not an answer\n"},
-		{"ocre 1 ok\nno field\n\n", "Invalid answer: There is a line without '='\n"},
-		{"ocre 1 ok\nid=a\n", "The connection was closed before the answer\n"},
+		{NULL, "The connection was closed before the answer"},
+		{"garbage\n\n", "Invalid answer: This is not a message of Ocre"},
+		{"ocre 1 containers\n\n", "Invalid answer: This is not an answer"},
+		{"ocre 1 ok\nno field\n\n", "Invalid answer: There is a line without '='"},
+		{"ocre 1 ok\nid=a\n", "The connection was closed before the answer"},
 		{"ocre 2 error version\n\n",
-		 "Invalid answer: ocred speaks version 2 of the protocol, and the client speaks version 1\n"},
+		 "Invalid answer: ocred speaks version 2 of the protocol, and the client speaks version 1"},
 	};
 
 	for (size_t i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
 		struct ocre_ipc_message answer;
 		struct daemon d;
+		struct ocre_error error = {0};
 
-		capture_start();
-		int result = call(answers[i].text, NULL, &d, &answer);
-		capture_stop();
-
-		TEST_ASSERT_LESS_THAN_INT(0, result);
-		TEST_ASSERT_EQUAL_STRING(answers[i].message, captured_stderr);
+		TEST_ASSERT_LESS_THAN_INT(0, call(answers[i].text, NULL, &d, &answer, &error));
+		ASSERT_ERROR(answers[i].message, &error);
 
 		/* The caller has nothing else to show */
 
@@ -585,7 +588,7 @@ static void *receive_and_close(void *arg)
 	return NULL;
 }
 
-/* The caller can have another way to get the result, so there is no message */
+/* The caller can have another way to get the result, so there is no error */
 static void test_exchange_disconnected(void)
 {
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
@@ -605,16 +608,17 @@ static void test_exchange_disconnected(void)
 			TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, receive_and_close, &pair[1]));
 		}
 
-		capture_start();
-		int result = ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer);
-		capture_stop();
+		struct ocre_error error = {0};
+
+		int result = ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer, &error);
 
 		if (i == 1) {
 			pthread_join(thread, NULL);
 		}
 
 		TEST_ASSERT_EQUAL_INT(1, result);
-		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
+		TEST_ASSERT_NULL(error.text);
 		ocre_ipc_clear(&answer);
 		close(pair[0]);
 	}
@@ -630,7 +634,10 @@ static void test_exchange_client_gone(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
 	close_socket(1);
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, sockets[0], &answer));
+	struct ocre_error error = {0};
+
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, sockets[0], &answer, &error));
+	ASSERT_ERROR("The client does not wait anymore", &error);
 	ocre_ipc_clear(&answer);
 	close(pair[0]);
 	close(pair[1]);
@@ -669,7 +676,10 @@ static void test_call_ended_by_a_signal(void)
 
 		struct ocre_ipc_wait wait = {.mask = &wait_mask, .cancel_fd = -1};
 
-		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer));
+		struct ocre_error error = {0};
+
+		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error));
+		ASSERT_ERROR("Interrupted by a signal", &error);
 		TEST_ASSERT_FALSE(wait.cancelled);
 		ocre_ipc_clear(&answer);
 	}
@@ -747,16 +757,18 @@ static void test_call_cancelled(void)
 
 		TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, slow_daemon, &daemon));
 
-		/* There is no message, because this is not an error */
+		struct ocre_error error = {0};
+		const int rc = ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error);
 
-		capture_start();
-		const int rc = ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer);
-		capture_stop();
 		pthread_join(thread, NULL);
 
 		TEST_ASSERT_EQUAL_INT(i == ANSWERED ? 0 : -1, rc);
 		TEST_ASSERT_EQUAL_INT(i != ANSWERED, wait.cancelled);
-		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+		/* This is not an error */
+
+		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, error.code);
+		TEST_ASSERT_NULL(error.text);
 
 		ocre_ipc_clear(&answer);
 		close(ends[0]);
@@ -774,11 +786,16 @@ static void test_call_cannot_be_sent(void)
 	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
 	struct ocre_ipc_message answer;
 	static char large[OCRE_IPC_REQUEST_MAX + 1];
+	struct ocre_error error = {0};
+	char expected[256];
 
 	/* Nobody is listening */
 
 	ocre_ipc_add(&request, "id", "my-id");
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, NULL, &answer));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, NULL, &answer, &error));
+	snprintf(expected, sizeof(expected), "Failed to connect to the daemon at '%s': No such file or directory",
+		 tmp_path("missing"));
+	ASSERT_ERROR(expected, &error);
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 
@@ -789,7 +806,8 @@ static void test_call_cannot_be_sent(void)
 	ocre_ipc_add(&request, "id", large);
 
 	int listener = listen_at(tmp_path("socket"));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, NULL, &answer));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, NULL, &answer, &error));
+	ASSERT_ERROR("Failed to send the request: it is too large", &error);
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 

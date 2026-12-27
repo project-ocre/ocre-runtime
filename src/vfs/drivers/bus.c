@@ -11,12 +11,8 @@
 #include <string.h>
 
 #include <ocre/common.h>
-#include <ocre/platform/config.h>
-#include <ocre/platform/log.h>
 
 #include "bus.h"
-
-LOG_MODULE_REGISTER(vfs_bus, CONFIG_OCRE_LOG_LEVEL);
 
 #define BUSES_DIR   "/buses/"
 #define DEFAULT_BUS "default"
@@ -30,7 +26,7 @@ int ocre_vfs_bus_check_name(const char *name)
 	return ocre_is_valid_name(name) ? 0 : -EINVAL;
 }
 
-int ocre_vfs_bus_init(struct ocre_vfs_bus *bus, const struct ocre_vfs_options *options)
+int ocre_vfs_bus_init(struct ocre_vfs_bus *bus, const struct ocre_vfs_options *options, struct ocre_error *error)
 {
 	const char *workdir = ocre_vfs_context_workdir(options);
 	const char *name = ocre_vfs_option(options, "bus");
@@ -43,12 +39,12 @@ int ocre_vfs_bus_init(struct ocre_vfs_bus *bus, const struct ocre_vfs_options *o
 
 	int rc = ocre_vfs_bus_check_name(name);
 	if (rc) {
-		LOG_ERR("Invalid name of a bus: '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid name of a bus: '%s'", name);
 		return rc;
 	}
 
 	if (!workdir) {
-		LOG_ERR("A bus needs a context");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "A bus needs a context");
 		return -EINVAL;
 	}
 

@@ -49,6 +49,7 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 	/* The session is only const because the commands do not change it */
 
 	void *arg = (void *)session;
+	struct ocre_error error;
 	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
 
 	switch (argc) {
@@ -58,18 +59,17 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 			}
 
 			if (ocre_context_get_containers(session->context, NULL,
-							porcelain ? print_for_program : print_container, arg)) {
-				ocre_shell_message(session, "Failed to list containers\n");
-				return -1;
+							porcelain ? print_for_program : print_container, arg, &error)) {
+				return ocre_shell_fail(session, "list containers", &error);
 			}
 
 			return 0;
 		}
 		case 2: {
 			if (ocre_context_get_containers(session->context, argv[1],
-							porcelain ? print_for_program : print_only_container, arg)) {
-				ocre_shell_message(session, "Failed to get container '%s'\n", argv[1]);
-				return -1;
+							porcelain ? print_for_program : print_only_container, arg,
+							&error)) {
+				return ocre_shell_fail(session, "get container", &error);
 			}
 
 			return 0;

@@ -17,6 +17,7 @@
 
 #include <nuttx/ioexpander/gpio.h>
 
+#include <ocre/error.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/gpio.h>
 #include <ocre/platform/log.h>
@@ -45,23 +46,23 @@ struct ocre_platform_gpio {
 static struct ocre_platform_gpio *used_pins;
 static pthread_mutex_t used_pins_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static int open_device(const char *name, char *path, size_t size)
+static int open_device(const char *name, char *path, size_t size, struct ocre_error *error)
 {
 	enum gpio_pintype_e type;
 
 	if (!*name || strchr(name, '/') || snprintf(path, size, "/dev/%s", name) >= (int)size) {
-		LOG_ERR("The name of a pin cannot be '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The name of a pin cannot be '%s'", name);
 		return -ENODEV;
 	}
 
 	int fd = open(path, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
-		LOG_ERR("This board does not have a pin with the name '%s'", name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "This board does not have a pin with the name '%s'", name);
 		return -ENODEV;
 	}
 
 	if (ioctl(fd, GPIOC_PINTYPE, (unsigned long)(uintptr_t)&type) < 0) {
-		LOG_ERR("'%s' is not a pin", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' is not a pin", path);
 		close(fd);
 		return -ENODEV;
 	}
@@ -174,10 +175,12 @@ static void close_files(const struct ocre_platform_gpio *gpio)
 	}
 }
 
-int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin)
+int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin,
+			    struct ocre_error *error)
 {
 	if (!options->name) {
-		LOG_ERR("On NuttX, a pin only has a name. Use name=NAME for the device /dev/NAME");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "On NuttX, a pin only has a name. Use name=NAME for the device /dev/NAME");
 		return -ENOTSUP;
 	}
 
@@ -186,7 +189,7 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 		return -ENOMEM;
 	}
 
-	int rc = open_device(options->name, gpio->path, sizeof(gpio->path));
+	int rc = open_device(options->name, gpio->path, sizeof(gpio->path), error);
 	if (rc < 0) {
 		free(gpio);
 		return rc;
@@ -196,7 +199,7 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 	gpio->edge_fd = -1;
 
 	if (!take_pin(gpio)) {
-		LOG_ERR("A container already has the pin '%s'", options->name);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "A container already has the pin '%s'", options->name);
 		close_files(gpio);
 		free(gpio);
 		return -EBUSY;
@@ -204,7 +207,8 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 
 	rc = configure_pin(gpio, options);
 	if (rc) {
-		LOG_ERR("The pin '%s' cannot be used in this way: rc=%d", options->name, rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The pin '%s' cannot be used in this way: %s", options->name,
+			       strerror(-rc));
 		close_files(gpio);
 		release_pin(gpio);
 		free(gpio);

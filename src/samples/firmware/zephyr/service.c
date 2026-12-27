@@ -27,9 +27,12 @@ static int ocre_service_init(void)
 
 	/* Create a context, in the directory of CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY */
 
-	ocre_global_context = ocre_create_context(NULL);
+	struct ocre_error error;
+
+	ocre_global_context = ocre_create_context(NULL, &error);
 	if (!ocre_global_context) {
-		fprintf(stderr, "Failed to create Ocre context\n");
+		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
 		ocre_deinitialize();
 		return -1;
 	}

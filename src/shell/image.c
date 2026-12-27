@@ -58,17 +58,12 @@ static int cmd_ls(const struct ocre_shell_session *session, int argc, char **arg
 		return -1;
 	}
 
+	struct ocre_error error;
 	struct listing listing = {.session = session};
 
 	if (ocre_context_get_images(session->context, name, porcelain ? print_for_program : print_image,
-				    porcelain ? (void *)session : &listing)) {
-		if (name) {
-			ocre_shell_message(session, "Failed to stat image '%s'\n", name);
-		} else {
-			ocre_shell_message(session, "Failed to list images\n");
-		}
-
-		return -1;
+				    porcelain ? (void *)session : &listing, &error)) {
+		return ocre_shell_fail(session, name ? "get image" : "list images", &error);
 	}
 
 	if (!porcelain) {
@@ -108,20 +103,17 @@ static int cmd_pull(const struct ocre_shell_session *session, int argc, char **a
 
 	ocre_shell_message(session, "Pulling '%s' from '%s'\n", local_name, argv[1]);
 
-	int rc = ocre_context_pull_image(session->context, argv[1], local_name, session->io->err);
-	if (rc > 0) {
-		ocre_shell_message(session, "Image '%s' already exists\n", local_name);
-		return -1;
-	}
+	struct ocre_error error;
 
-	if (rc) {
-		ocre_shell_message(session, "Failed to download image '%s'\n", argv[1]);
+	if (ocre_context_pull_image(session->context, argv[1], local_name, session->io->err, &error)) {
+		ocre_shell_message(session, "Failed to download '%s': %s\n", argv[1], error.text);
+		ocre_error_clear(&error);
 		return -1;
 	}
 
 	/* Somebody else could have removed it in the meantime, but the download was successful */
 
-	ocre_context_get_images(session->context, local_name, print_digest, (void *)session);
+	ocre_context_get_images(session->context, local_name, print_digest, (void *)session, NULL);
 
 	ocre_shell_print(session, "%s\n", local_name);
 
@@ -141,15 +133,11 @@ static int cmd_rm(const struct ocre_shell_session *session, int argc, char **arg
 		return -1;
 	}
 
-	int rc = ocre_context_remove_image(session->context, argv[1]);
-	if (rc > 0) {
-		ocre_shell_message(session, "Image '%s' is used by a container. Remove the container first.\n",
-				   argv[1]);
-	} else if (rc) {
-		ocre_shell_message(session, "Failed to remove image '%s'\n", argv[1]);
-	}
+	struct ocre_error error;
 
-	return rc ? -1 : 0;
+	return ocre_context_remove_image(session->context, argv[1], &error)
+		       ? ocre_shell_fail(session, "remove image", &error)
+		       : 0;
 }
 
 static int print_usage(const struct ocre_shell_session *session)

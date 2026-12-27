@@ -8,6 +8,8 @@
 #ifndef OCRE_PLATFORM_PEER_H
 #define OCRE_PLATFORM_PEER_H
 
+#include <ocre/error.h>
+
 /**
  * @brief Check who is at the other end of a local socket, before it gets our files
  *
@@ -16,14 +18,17 @@
  *
  * @param socket The socket, which is connected
  * @param system_path Path of the socket, if only root can create its directory. Otherwise NULL.
+ * @param error Why it cannot be trusted. Check ocre_error_set().
  *
- * @return 0 if it can be trusted. Otherwise negative, after a message to the standard error.
+ * @return 0 if it can be trusted. Otherwise negative.
  */
-int ocre_platform_check_peer(int socket, const char *system_path);
+int ocre_platform_check_peer(int socket, const char *system_path, struct ocre_error *error);
 
 /**
- * @brief Tell the user who can use a local socket, after the permission to connect to it was denied
+ * @brief Get who can use a local socket, after the permission to connect to it was denied
+ *
+ * @return A sentence for the user, to be freed by the caller. NULL if this is not known.
  */
-void ocre_platform_explain_access(const char *path);
+char *ocre_platform_explain_access(const char *path);
 
 #endif /* OCRE_PLATFORM_PEER_H */

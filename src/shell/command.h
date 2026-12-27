@@ -51,11 +51,8 @@ int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int ar
 int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int argc, char **argv);
 
 /* Find a container. It can be removed at any time, by itself or by another shell, but the pointer is valid until the
- * end of the command, or until the next call. Returns NULL if there is no such container.
+ * end of the command, or until the next call. Returns NULL if there is no such container, after telling the user.
  */
-struct ocre_container *ocre_shell_get_container(const struct ocre_shell_session *session, const char *id);
-
-/* The same, but it also tells the user if there is no such container */
 struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id);
 
 /* Returns false, and tells the user, if a name is not valid. The kind is for the message, such as "image ID". */
@@ -70,6 +67,18 @@ void ocre_shell_print(const struct ocre_shell_session *session, const char *form
 /* Write a message for the user, such as an error */
 void ocre_shell_message(const struct ocre_shell_session *session, const char *format, ...)
 	__attribute__((format(printf, 2, 3)));
+
+/* Tell the user why a command has failed, and clear the error. The action is what the command does, such as "pause
+ * container". Returns what a command returns on failure.
+ */
+static inline int ocre_shell_fail(const struct ocre_shell_session *session, const char *action,
+				  struct ocre_error *error)
+{
+	ocre_shell_message(session, "Failed to %s: %s\n", action, error->text);
+	ocre_error_clear(error);
+
+	return -1;
+}
 
 /* If the first argument of a command is '--porcelain', remove it and return true. Then the command prints its list for
  * a program: only the entries, with one tab between the fields. The format is in docs/cli/commands.md, and scripts

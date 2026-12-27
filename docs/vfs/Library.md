@@ -23,24 +23,27 @@ int main(void)
 		NULL,
 	};
 	const struct ocre_container_args arguments = {.devices = devices};
+	struct ocre_error error;
 	int status;
 
 	if (ocre_initialize(NULL)) {
 		return EXIT_FAILURE;
 	}
 
-	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	if (!context) {
 		return EXIT_FAILURE;
 	}
 
-	struct ocre_container *container = ocre_context_create_container(context, "verbose.wasm", NULL, true, &arguments);
+	struct ocre_container *container =
+		ocre_context_create_container(context, "verbose.wasm", NULL, true, &arguments, &error);
 	if (!container) {
-		fprintf(stderr, "The messages before this one say what is wrong\n");
+		fprintf(stderr, "Failed to create container: %s\n", error.text);
+		ocre_error_clear(&error);
 		return EXIT_FAILURE;
 	}
 
-	if (ocre_container_start(container) || ocre_container_wait(container, &status, -1)) {
+	if (ocre_container_start(container, NULL) || ocre_container_wait(container, &status, -1, NULL)) {
 		return EXIT_FAILURE;
 	}
 
@@ -68,7 +71,7 @@ The container ended with 0
 
 - The text has the [same rules](Mounting.md#the-option) as in the command line, also for `\`. But there is no shell, so it does not need quotes. In C, write `\\` for each `\`.
 - Ocre copies what it needs. The list and the texts can be freed after `ocre_context_create_container()` returns.
-- If something is wrong, `ocre_context_create_container()` returns `NULL`. The messages in the log say [what it is](Mounting.md#errors).
+- If something is wrong, `ocre_context_create_container()` returns `NULL`, and its last parameter tells [what it is](Mounting.md#errors).
 - `ocre_check_device()` only checks if the text has the right form, for example to give a better message to a user. It does not know which drivers there are.
 - The drivers get the virtual files when the container is created, and lose them when it is removed, with `ocre_context_remove_container()` or `ocre_destroy_context()`. In between, the container can be started many times.
 - All the drivers run in the process of your application, with its permissions.

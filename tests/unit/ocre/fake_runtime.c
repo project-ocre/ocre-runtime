@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <ocre/error.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
 #include "fake_runtime.h"
@@ -50,6 +51,7 @@ void fake_runtime_reset(void)
 	pthread_mutex_lock(&fake.mutex);
 
 	fake.create_fails = false;
+	fake.create_error = NULL;
 	fake.exit_at_once = false;
 	fake.never_ready = false;
 	fake.ignores_kill = false;
@@ -154,6 +156,10 @@ static void *create(const struct ocre_runtime_vtable *runtime, const struct ocre
 	}
 
 	if (fake.create_fails || fake.count == FAKE_CONTAINERS) {
+		if (fake.create_error) {
+			ocre_error_set(args->error, OCRE_ERROR_NOT_FOUND, "%s", fake.create_error);
+		}
+
 		unlock();
 		return NULL;
 	}

@@ -23,7 +23,7 @@ static inline void add_to_container_list(void *arg, const struct ocre_container_
 
 	/* This also tests that a callback can use the context */
 
-	struct ocre_container *container = ocre_context_get_container_by_id(list->context, info->id);
+	struct ocre_container *container = ocre_context_get_container_by_id(list->context, info->id, NULL);
 
 	if (container && list->count < list->max_size) {
 		list->containers[list->count++] = container;
@@ -35,7 +35,7 @@ static inline int list_containers(struct ocre_context *context, struct ocre_cont
 {
 	struct container_list list = {.context = context, .containers = containers, .max_size = max_size};
 
-	return ocre_context_get_containers(context, NULL, add_to_container_list, &list) ? -1 : list.count;
+	return ocre_context_get_containers(context, NULL, add_to_container_list, &list, NULL) ? -1 : list.count;
 }
 
 #endif /* OCRE_TEST_LIST_CONTAINERS_H */

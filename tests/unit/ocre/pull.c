@@ -7,8 +7,6 @@
 
 /* Download of images. Check ocre/context.h. The downloads themselves are tested in platform/download.c. */
 
-#include <unistd.h>
-
 #include <unity.h>
 
 #include <ocre/ocre.h>
@@ -36,7 +34,7 @@ void tearDown(void)
 
 static void test_pull(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, url, "a.wasm", -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, url, "a.wasm", -1, NULL));
 	TEST_ASSERT_TRUE(tmp_exists("images/a.wasm"));
 }
 
@@ -44,25 +42,25 @@ static void test_pull_does_not_overwrite(void)
 {
 	tmp_write("images/a.wasm", "original", 8);
 
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_pull_image(context, url, "a.wasm", -1));
+	struct ocre_error error;
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_pull_image(context, url, "a.wasm", -1, &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_EXISTS, error.code);
+	TEST_ASSERT_EQUAL_STRING("Image 'a.wasm' already exists", error.text);
+	ocre_error_clear(&error);
 	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
 }
 
 static void test_pull_failure(void)
 {
-	int fds[2];
-	char text[256] = "";
+	struct ocre_error error;
 
-	/* The reason is in the messages */
-
-	TEST_ASSERT_EQUAL_INT(0, pipe(fds));
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d/missing", port);
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, url, "a.wasm", fds[1]));
-	TEST_ASSERT_GREATER_THAN_INT(0, read(fds[0], text, sizeof(text) - 1));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "404"), text);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, url, "a.wasm", -1, &error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_FAILED, error.code);
+	TEST_ASSERT_EQUAL_STRING("The server answered with the status 404", error.text);
+	ocre_error_clear(&error);
 	TEST_ASSERT_FALSE(tmp_exists("images/a.wasm"));
-	close(fds[0]);
-	close(fds[1]);
 }
 
 static void test_pull_invalid_arguments(void)
@@ -70,11 +68,11 @@ static void test_pull_invalid_arguments(void)
 	const char *const names[] = {"../a.wasm", "", ".a", "A", NULL};
 
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-		TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, url, names[i], -1));
+		TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, url, names[i], -1, NULL));
 	}
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(NULL, url, "a.wasm", -1));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, NULL, "a.wasm", -1));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(NULL, url, "a.wasm", -1, NULL));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, NULL, "a.wasm", -1, NULL));
 	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
 	TEST_ASSERT_FALSE(tmp_exists("a.wasm"));
 }
@@ -82,7 +80,7 @@ static void test_pull_invalid_arguments(void)
 static void test_pull_without_memory(void)
 {
 	fail_alloc_start(1);
-	int result = ocre_context_pull_image(context, url, "a.wasm", -1);
+	int result = ocre_context_pull_image(context, url, "a.wasm", -1, NULL);
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 	TEST_ASSERT_LESS_THAN_INT(0, result);
 	TEST_ASSERT_FALSE(tmp_exists("images/a.wasm"));

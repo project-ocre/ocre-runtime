@@ -111,7 +111,7 @@ static int find_name(const char *path)
 	return -1;
 }
 
-static int test_mount(const struct ocre_vfs_options *options, void **mnt)
+static int test_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	const char *text = ocre_vfs_option(options, "text");
 
@@ -391,7 +391,7 @@ static const struct ocre_vfs_driver test_vfs_driver = {
 void setUp(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
-	context = ocre_create_context(NULL);
+	context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, input));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, output));
@@ -423,14 +423,14 @@ static struct ocre_container *create(const char *image, const struct ocre_contai
 	with_streams.stdin_fd = input[1];
 	with_streams.stdout_fd = output[1];
 
-	return ocre_context_create_container(context, image, NULL, true, &with_streams);
+	return ocre_context_create_container(context, image, NULL, true, &with_streams, NULL);
 }
 
 static void expect_success(struct ocre_container *container)
 {
 	int status = -1;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, "The container says what failed");
 }
 
@@ -445,9 +445,9 @@ static void run(const char **argv, const char **capabilities, const char **mount
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 #define LIST(...) ((const char *[]){__VA_ARGS__, NULL})
@@ -496,7 +496,7 @@ void test_find(void)
 	const struct ocre_vfs_mount *outer, *inner, *mount;
 	const char *relative;
 	char name[8];
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL, NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a/b=null", "/a/b/c/d=null", "//e/./f/=null"), NULL, NULL, NULL);
 
 	TEST_ASSERT_NOT_NULL(vfs);
 
@@ -649,7 +649,7 @@ void test_invalid_devices(void)
 
 void test_escaped_options(void)
 {
-	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a\\=b\\,c=test,flag,text=a\\,b=c\\\\"), NULL, NULL);
+	struct ocre_vfs *vfs = ocre_vfs_create(LIST("/a\\=b\\,c=test,flag,text=a\\,b=c\\\\"), NULL, NULL, NULL);
 	const struct ocre_vfs_mount *mount;
 	const char *relative;
 
@@ -710,12 +710,12 @@ void test_poll_mixed(void)
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	wait_until_ready();
 	usleep(100000);
 	TEST_ASSERT_EQUAL_INT(1, write(input[0], "x", 1));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_poll_absolute(void)
@@ -760,7 +760,7 @@ void test_documentation_driver(void)
 
 		TEST_ASSERT_NOT_NULL(container);
 		temperature_set(values[0]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		expect_output(cases[i].expected[0]);
 
 		/* Now it waits. The driver has to wake it up. */
@@ -774,7 +774,7 @@ void test_documentation_driver(void)
 		}
 
 		expect_success(container);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 
 	const struct ocre_container_args wrong = {.devices = LIST("/dev/room=temperature,unit=kelvin")};
@@ -799,7 +799,7 @@ static void end_waiting_with(const char *operation, const char *device, const ch
 		for (int i = 0; i < 2; i++) {
 			int status = -1;
 
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 			wait_until_ready();
 			usleep(100000);
 			TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_CONTAINER_STATUS_RUNNING,
@@ -811,9 +811,9 @@ static void end_waiting_with(const char *operation, const char *device, const ch
 
 			int64_t start = ocre_vfs_now();
 
-			TEST_ASSERT_EQUAL_INT(0,
-					      stop ? ocre_container_stop(container) : ocre_container_kill(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+			TEST_ASSERT_EQUAL_INT(0, stop ? ocre_container_stop(container, NULL)
+						      : ocre_container_kill(container, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 			TEST_ASSERT_LESS_THAN_INT_MESSAGE(800, (int)((ocre_vfs_now() - start) / 1000000), operation);
 
 			if (stop) {
@@ -824,7 +824,7 @@ static void end_waiting_with(const char *operation, const char *device, const ch
 			}
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 }
 
@@ -883,13 +883,13 @@ void test_messages_between_containers(void)
 
 		containers[i] = create("vfs.wasm", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
 	}
 
 	for (int i = 0; i < 2; i++) {
 		expect_success(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i], NULL));
 	}
 }
 
@@ -927,13 +927,13 @@ void test_stream_between_containers(void)
 
 		containers[i] = create("vfs.wasm", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
 	}
 
 	for (int i = 0; i < 3; i++) {
 		expect_success(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i], NULL));
 	}
 }
 
@@ -960,13 +960,13 @@ void test_pipe_between_containers(void)
 	for (int i = 0; i < 2; i++) {
 		containers[i] = create("vfs.wasm", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
 	}
 
 	for (int i = 0; i < 2; i++) {
 		expect_success(containers[i]);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i], NULL));
 	}
 }
 
@@ -1305,7 +1305,7 @@ void test_invalid_bind(void)
 	struct ocre_container *container = create("vfs.wasm", &valid);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_directory(directory);
 }
 
@@ -1349,9 +1349,9 @@ void test_bind_file(void)
 
 	TEST_ASSERT_NOT_NULL(container);
 	remove_host(directory, "gone");
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
 	expect_host(directory, "data", "container");
 	remove_directory(directory);
@@ -1459,9 +1459,9 @@ static int try_memory(const char *device)
 		struct ocre_container *container = create("hostile.wasm", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
 		if (OCRE_WIFEXITED(status) && OCRE_WEXITSTATUS(status) == 50) {
 			return i;
@@ -1504,8 +1504,8 @@ static void run_hostile(const char **capabilities)
 	for (int i = 0; i < 2; i++) {
 		int status = -1;
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, OCRE_WEXITSTATUS(status), "Check enum attempt in apps/hostile.c");
 
@@ -1514,7 +1514,7 @@ static void run_hostile(const char **capabilities)
 		expect_host(base, "outside", "host");
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_image(context, "hostile.wasm");
 
 	/* This fails if there is anything else in them */
@@ -1620,7 +1620,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	while (ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING && ocre_vfs_now() < end) {
 		/* It can also find its standard output */
@@ -1636,11 +1636,11 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	const bool hangs = ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING;
 
 	if (hangs) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	TEST_ASSERT_FALSE_MESSAGE(hangs, seed_text);
 
 	if (!wild || !OCRE_WIFSIGNALED(status) || OCRE_WTERMSIG(status) != OCRE_SIGNAL_ABORT) {
@@ -1767,9 +1767,9 @@ void test_no_memory(void)
 			struct ocre_container *container = create("vfs.wasm", &args);
 
 			TEST_ASSERT_NOT_NULL(container);
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
-			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 			TEST_ASSERT_EQUAL_INT(0, opened);
 
 			code = OCRE_WIFEXITED(status) ? OCRE_WEXITSTATUS(status) : 0;
@@ -1817,7 +1817,7 @@ void test_no_memory_to_start(void)
 		}
 
 		if (container) {
-			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 		}
 
 		TEST_ASSERT_EQUAL_INT(0, mounted);
@@ -1831,8 +1831,8 @@ void test_no_memory_to_start(void)
 		int status = 0;
 
 		failed_attach = false;
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 		TEST_ASSERT_EQUAL_INT(failed_attach ? OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0) : 0, status);
 		fail_attach = fail_attach < 0 ? 1 : fail_attach + 1;
 	} while (failed_attach);
@@ -1844,9 +1844,9 @@ void test_no_memory_to_start(void)
 
 	/* It is not broken after all of this */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_image(context, "start.wasm");
 	remove_directory(directory);
 
@@ -1859,14 +1859,14 @@ void test_no_memory_to_start(void)
 	TEST_ASSERT_NOT_NULL(container);
 
 	fail_attach = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	fail_attach = 0;
 
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0), status);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 #endif
@@ -1893,7 +1893,7 @@ void test_nothing_is_lost(void)
 	TEST_ASSERT_NOT_NULL(container);
 
 	for (int i = 0; i < 30; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		expect_success(container);
 		TEST_ASSERT_EQUAL_INT(0, opened);
 
@@ -1908,7 +1908,7 @@ void test_nothing_is_lost(void)
 		}
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	stop_server(listener);
 	remove_directory(directory);
 }
@@ -1925,11 +1925,11 @@ static void run_start(const uint8_t *image, size_t size)
 	TEST_ASSERT_NOT_NULL(container);
 
 	for (int i = 0; i < 2; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		expect_success(container);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_image(context, "start.wasm");
 }
 
@@ -1967,9 +1967,9 @@ void test_usual_files(void)
 	struct ocre_container *container = create("files.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	remove_image(context, "files.wasm");
 
 	expect_host(directory, "out.txt", "pong");
@@ -1987,9 +1987,9 @@ void test_threads(void)
 	struct ocre_container *container = create("vfs_threads.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 #ifdef __ZEPHYR__
@@ -2035,7 +2035,7 @@ void test_gpio_input(void)
 
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, 0));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	for (int level = 1; level >= 0; level--) {
 		wait_until_ready();
@@ -2045,7 +2045,7 @@ void test_gpio_input(void)
 	}
 
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
 	/* Nobody uses the interrupt anymore */
 
@@ -2089,8 +2089,8 @@ void test_gpio_one_owner(void)
 		struct ocre_container *other = create("vfs.wasm", &neighbor);
 
 		TEST_ASSERT_NOT_NULL(other);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner, NULL));
 	}
 }
 
@@ -2113,13 +2113,13 @@ void test_gpio_name(void)
 	TEST_ASSERT_EQUAL_INT(1, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, BUTTON_PIN, &flags));
 	TEST_ASSERT_TRUE(flags & GPIO_PULL_UP);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	wait_until_ready();
 	usleep(50000);
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, BUTTON_PIN, 0));
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 #ifdef CONFIG_OCRE_GPIO_LED_STRIP
@@ -2159,22 +2159,22 @@ void test_gpio_led_strip(void)
 	struct ocre_container *first = create("vfs.wasm", &args);
 	TEST_ASSERT_NOT_NULL(first);
 	expect_strip(0, 0, BRIGHTNESS);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first, NULL));
 	expect_success(first);
 	expect_strip(BRIGHTNESS, 0, 0);
 	TEST_ASSERT_NULL(create("vfs.wasm", &args));
 	expect_strip(BRIGHTNESS, 0, 0);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first, NULL));
 	expect_strip(BRIGHTNESS, 0, 0);
 
 	struct ocre_container *second = create("vfs.wasm", &args);
 	TEST_ASSERT_NOT_NULL(second);
 	expect_strip(0, 0, BRIGHTNESS);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second, NULL));
 	expect_success(second);
 	expect_strip(BRIGHTNESS, 0, 0);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second, NULL));
 	expect_strip(BRIGHTNESS, 0, 0);
 
 	/* The strip does not get the color */
@@ -2235,7 +2235,7 @@ void test_gpio_more(void)
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	for (int level = 1; level >= 0; level--) {
 		wait_until_ready();
@@ -2244,7 +2244,7 @@ void test_gpio_more(void)
 	}
 
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 /* The program of docs/vfs/drivers/gpio.md. The button connects the pin to the ground. */
@@ -2258,7 +2258,7 @@ void test_documentation_button(void)
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, 1));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	usleep(200000);
 
 	for (int i = 0; i < 3; i++) {
@@ -2278,7 +2278,7 @@ void test_documentation_button(void)
 	}
 
 	expect_success(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
 void test_end_waiting_for_button(void)
@@ -2340,9 +2340,9 @@ void test_races(void)
 		struct ocre_container *container = create("vfs_race.wasm", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		expect_success(container);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 
 	remove_directory(directory);
@@ -2484,14 +2484,14 @@ void test_bind_device(void)
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	wait_until_ready();
 	usleep(100000);
 	TEST_ASSERT_EQUAL_INT(4, write(master, "ping", 4));
 	expect_success(container);
 	TEST_ASSERT_EQUAL_INT(4, read(master, buffer, sizeof(buffer) - 1));
 	TEST_ASSERT_EQUAL_STRING("pong", buffer);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
 	close(slave);
 	close(master);
@@ -2546,13 +2546,13 @@ void test_mmio_one_owner(void)
 
 		TEST_ASSERT_NOT_NULL(owner);
 		TEST_ASSERT_TRUE_MESSAGE(others[i].allowed == (other != NULL), other_device);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner, NULL));
 
 		if (!other) {
 			other = create("vfs.wasm", &other_args);
 			TEST_ASSERT_NOT_NULL_MESSAGE(other, other_device);
 		}
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
 	}
 }
 #endif
