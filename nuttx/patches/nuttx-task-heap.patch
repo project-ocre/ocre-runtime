@@ -1,0 +1,190 @@
+mm: The kernel does not use the heap of a task.
+
+With CONFIG_MM_TASK_HEAP, a task can have its own heap, which is freed when the
+task ends. But in a flat build, the kernel also used this heap for the task, for
+things that can live longer than it:
+
+- kmm_malloc() is malloc() without CONFIG_MM_KERNEL_HEAP. So a socket or a file
+  that another task uses too was in this heap.
+- The buffer of a pipe, and the memory pools, also with CONFIG_MM_KERNEL_HEAP.
+
+When the last one freed them, both heaps were damaged. Now they come from the
+heap of the kernel, or from the system heap if there is none.
+
+The simulator also has to free a stack in the heap where it has allocated it, as
+the other architectures do.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/sim/src/sim/sim_createstack.c b/arch/sim/src/sim/sim_createstack.c
+index e9cca5b9..4b07471f 100644
+--- a/arch/sim/src/sim/sim_createstack.c
++++ b/arch/sim/src/sim/sim_createstack.c
+@@ -118,9 +118,10 @@ int up_create_stack(struct tcb_s *tcb, size_t stack_size, uint8_t ttype)
+        */
+ 
+ #ifdef CONFIG_TLS_ALIGNED
+-      tcb->stack_alloc_ptr = kumm_memalign(TLS_STACK_ALIGN, stack_size);
++      tcb->stack_alloc_ptr = group_memalign(tcb->group, TLS_STACK_ALIGN,
++                                            stack_size);
+ #else
+-      tcb->stack_alloc_ptr = kumm_malloc(stack_size);
++      tcb->stack_alloc_ptr = group_malloc(tcb->group, stack_size);
+ #endif
+     }
+ 
+diff --git a/arch/sim/src/sim/sim_releasestack.c b/arch/sim/src/sim/sim_releasestack.c
+index 63e6c797..6ded33d6 100644
+--- a/arch/sim/src/sim/sim_releasestack.c
++++ b/arch/sim/src/sim/sim_releasestack.c
+@@ -66,7 +66,7 @@ void up_release_stack(struct tcb_s *dtcb, uint8_t ttype)
+ 
+   if (dtcb->stack_alloc_ptr && (dtcb->flags & TCB_FLAG_FREE_STACK))
+     {
+-      kumm_free(dtcb->stack_alloc_ptr);
++      group_free(dtcb->group, dtcb->stack_alloc_ptr);
+     }
+ 
+   /* Mark the stack freed */
+diff --git a/drivers/pipes/pipe_common.c b/drivers/pipes/pipe_common.c
+index 896ff02e..b9912ad5 100644
+--- a/drivers/pipes/pipe_common.c
++++ b/drivers/pipes/pipe_common.c
+@@ -98,6 +98,7 @@ static void pipecommon_wakeup(FAR sem_t *sem)
+ FAR struct pipe_dev_s *pipecommon_allocdev(size_t bufsize)
+ {
+   FAR struct pipe_dev_s *dev;
++  FAR void *buffer;
+ 
+   DEBUGASSERT(bufsize <= CONFIG_DEV_PIPE_MAXSIZE);
+ 
+@@ -106,10 +107,15 @@ FAR struct pipe_dev_s *pipecommon_allocdev(size_t bufsize)
+   dev = kmm_zalloc(sizeof(struct pipe_dev_s));
+   if (dev)
+     {
+-      /* Initialize the circular buffer */
++      /* Initialize the circular buffer.  The pipe can live longer than the
++       * task that creates it: do not let circbuf_init() use its heap.
++       */
+ 
+-      if (circbuf_init(&dev->d_buffer, NULL, bufsize) < 0)
++      buffer = kmm_malloc(bufsize);
++      if (buffer == NULL ||
++          circbuf_init(&dev->d_buffer, buffer, bufsize) < 0)
+         {
++          kmm_free(buffer);
+           kmm_free(dev);
+           return NULL;
+         }
+@@ -134,6 +140,7 @@ void pipecommon_freedev(FAR struct pipe_dev_s *dev)
+   DEBUGASSERT(!rspin_lock_is_locked(&dev->d_bflock));
+   nxsem_destroy(&dev->d_rdsem);
+   nxsem_destroy(&dev->d_wrsem);
++  kmm_free(dev->d_buffer.base);
+   circbuf_uninit(&dev->d_buffer);
+   kmm_free(dev);
+ }
+@@ -1166,7 +1173,7 @@ int pipecommon_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+             }
+ 
+           rspin_unlock_irqrestore(&dev->d_bflock, flags);
+-          newbuf = lib_malloc(size);
++          newbuf = kmm_malloc(size);
+           if (!newbuf)
+             {
+               return -ENOMEM;
+@@ -1176,7 +1183,7 @@ int pipecommon_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+           oldbuf = circbuf_reinit(&dev->d_buffer, newbuf, size);
+           dev->d_bufsize = size;
+           rspin_unlock_irqrestore(&dev->d_bflock, flags);
+-          lib_free(oldbuf);
++          kmm_free(oldbuf);
+           flags = rspin_lock_irqsave(&dev->d_bflock);
+         }
+         break;
+diff --git a/include/nuttx/kmalloc.h b/include/nuttx/kmalloc.h
+index b3518252..5604ea8a 100644
+--- a/include/nuttx/kmalloc.h
++++ b/include/nuttx/kmalloc.h
+@@ -88,7 +88,31 @@ extern "C"
+ 
+ /* This family of allocators is used to manage kernel protected memory */
+ 
+-#ifndef CONFIG_MM_KERNEL_HEAP
++#if !defined(CONFIG_MM_KERNEL_HEAP) && defined(CONFIG_MM_TASK_HEAP) && \
++    defined(CONFIG_BUILD_FLAT)
++/* There is no kernel heap, and malloc() uses the heap of the task that calls
++ * it.  This heap is gone when the task ends, but what the kernel allocates
++ * for a task can live longer: for example a socket or a file that another
++ * task uses too.  So this memory comes from the system heap.
++ */
++
++#  define kmm_initialize(h,s)    /* Initialization done by kumm_initialize */
++#  define kmm_addregion(h,s)     mm_addregion(KNR_HEAP,h,s)
++
++#  define kmm_calloc(n,s)        mm_calloc(KNR_HEAP,n,s)
++#  define kmm_malloc(s)          mm_malloc(KNR_HEAP,s)
++#  define kmm_malloc_size(p)     mm_malloc_size(KNR_HEAP,p)
++#  define kmm_zalloc(s)          mm_zalloc(KNR_HEAP,s)
++#  define kmm_realloc(p,s)       mm_realloc(KNR_HEAP,p,s)
++#  define kmm_memalign(a,s)      mm_memalign(KNR_HEAP,a,s)
++#  define kmm_free(p)            mm_free(KNR_HEAP,p)
++#  define kmm_delayfree(p)       mm_delayfree(KNR_HEAP,p)
++#  define kmm_delayfreecb(p,cb)  mm_delayfreecb(KNR_HEAP,p,cb)
++#  define kmm_mallinfo()         mm_mallinfo(KNR_HEAP)
++#  define kmm_heapmember(p)      mm_heapmember(KNR_HEAP,p)
++#  define kmm_memdump(p)         mm_memdump(KNR_HEAP,p)
++
++#elif !defined(CONFIG_MM_KERNEL_HEAP)
+ /* If this the kernel phase of a kernel build, and there are only user-space
+  * allocators, then the following are defined in userspace.h as macros that
+  * call into user-space via a header at the beginning of the user-space blob.
+diff --git a/include/nuttx/mm/mm.h b/include/nuttx/mm/mm.h
+index 2151bef4..c3157fde 100644
+--- a/include/nuttx/mm/mm.h
++++ b/include/nuttx/mm/mm.h
+@@ -200,6 +200,11 @@ unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta);
+ #  else
+ #    define MM_INTERNAL_HEAP(heap) ((heap) == USR_HEAP || (heap) == g_kmmheap)
+ #  endif
++#elif defined(CONFIG_MM_TASK_HEAP) && defined(CONFIG_BUILD_FLAT)
++/* USR_HEAP can be the heap of a task, which is not for the kernel */
++
++#  define KNR_HEAP g_mmheap
++#  define MM_INTERNAL_HEAP(heap) ((heap) == USR_HEAP || (heap) == KNR_HEAP)
+ #else
+ #  define KNR_HEAP USR_HEAP
+ #  if defined(CONFIG_ARCH_ADDRENV) && defined(CONFIG_BUILD_KERNEL)
+diff --git a/mm/mempool/mempool.c b/mm/mempool/mempool.c
+index 712b1074..5ff970ae 100644
+--- a/mm/mempool/mempool.c
++++ b/mm/mempool/mempool.c
+@@ -468,7 +468,7 @@ mempool_memdump_free_callback(FAR struct mempool_s *pool,
+ static FAR void *mempool_alloc_callback(FAR struct mempool_s *pool,
+                                         size_t size)
+ {
+-#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
++#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
+   return kmm_malloc(size);
+ #else
+   return malloc(size);
+@@ -485,7 +485,7 @@ static FAR void *mempool_alloc_callback(FAR struct mempool_s *pool,
+ 
+ static void mempool_free_callback(FAR struct mempool_s *pool, FAR void *addr)
+ {
+-#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
++#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
+   kmm_free(addr);
+ #else
+   free(addr);
+@@ -503,7 +503,7 @@ static void mempool_free_callback(FAR struct mempool_s *pool, FAR void *addr)
+ static void mempool_check_callback(FAR struct mempool_s *pool,
+                                    FAR void *addr)
+ {
+-#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
++#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
+   DEBUGASSERT(kmm_heapmember(addr));
+ #else
+   DEBUGASSERT(umm_heapmember(addr));

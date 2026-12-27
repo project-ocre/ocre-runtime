@@ -110,8 +110,9 @@ for REPOSITORY in nuttx apps; do
     git -C "$BUILD_DIR/$REPOSITORY" rev-parse HEAD > "$BUILD_DIR/patched.new"
     cat "$ROOT/nuttx/patches/$REPOSITORY"-*.patch >> "$BUILD_DIR/patched.new"
     if ! cmp -s "$BUILD_DIR/patched.new" "$BUILD_DIR/$REPOSITORY.patched"; then
-        git -C "$BUILD_DIR/$REPOSITORY" checkout -q -f .
-        git -C "$BUILD_DIR/$REPOSITORY" apply "$ROOT/nuttx/patches/$REPOSITORY"-*.patch
+        # A patch can also add files. They are in the index, so that this removes them.
+        git -C "$BUILD_DIR/$REPOSITORY" reset -q --hard
+        git -C "$BUILD_DIR/$REPOSITORY" apply --index "$ROOT/nuttx/patches/$REPOSITORY"-*.patch
         mv "$BUILD_DIR/patched.new" "$BUILD_DIR/$REPOSITORY.patched"
     fi
 done
