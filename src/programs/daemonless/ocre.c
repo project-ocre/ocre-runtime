@@ -148,7 +148,7 @@ int main(int argc, char *argv[])
 	}
 
 	const struct ocre_shell_io io = {.in = STDIN_FILENO,
-					 .interrupt = -1,
+					 .cancel = -1,
 					 .terminal = isatty(STDIN_FILENO),
 					 .out = STDOUT_FILENO,
 					 .err = STDERR_FILENO,

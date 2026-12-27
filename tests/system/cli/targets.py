@@ -63,9 +63,6 @@ class Target:
     #: There are commands to start and stop all the containers together with the system
     has_service_commands = False
 
-    #: Ctrl-C ends a command that waits for a container
-    has_foreground_interrupt = True
-
     #: How much of the output is kept, in bytes
     log_size = 1024 * 1024
 
@@ -600,7 +597,6 @@ class Zephyr(Target):
     can_change_files = False
     has_engine_messages_in_log = False
     has_users = False
-    has_foreground_interrupt = False
     has_attach_end = False
     log_size = 4096
     has_redirection = False

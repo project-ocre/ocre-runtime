@@ -398,6 +398,69 @@ static void test_foreground(void)
 	expect(&bob, "bob:~$ ");
 }
 
+/* The user does not want to wait anymore. This only ends a container that is not detached. */
+static void test_ctrl_c(void)
+{
+	start_users();
+
+	write_image(ocre_global_context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+	type(&bob, "ocre create -n id cli.wasm tick\r");
+	expect(&bob, "\nid\r\n");
+	expect(&bob, "bob:~$ ");
+
+	for (int i = 0; i < 2; i++) {
+		type(&bob, i ? "ocre start id\r" : "ocre run --rm cli.wasm tick\r");
+		expect(&bob, "tick 001");
+		type(&bob, "\003");
+		expect(&bob, "bob:~$ ");
+		type(&bob, "retval\r");
+		expect(&bob, "130\r\n");
+		expect(&bob, "bob:~$ ");
+	}
+
+	type(&bob, "ocre ps\r");
+	expect(&bob, "id\tSTOPPED\tcli.wasm\r\n");
+	expect(&bob, "bob:~$ ");
+	TEST_ASSERT_NULL(strstr(bob.screen, "tick"));
+	type(&bob, "ocre rm id\r");
+	expect(&bob, "\nid\r\n");
+	expect(&bob, "bob:~$ ");
+
+	type(&alice, "ocre run -d -n id cli.wasm tick\r");
+	expect(&alice, "\nid\r\n");
+	expect(&alice, "alice:~$ ");
+
+	static const char *const commands[] = {"ocre wait id\r", "ocre logs -f id\r"};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		type(&bob, commands[i]);
+		expect(&bob, "id\r\n");
+
+		/* No other key ends it, and these ones are not for the next command either */
+
+		k_msleep(1500);
+		type(&bob, "xyz");
+		k_msleep(500);
+		TEST_ASSERT_NULL(strstr(bob.screen, "bob:~$ "));
+		type(&bob, "\003");
+		expect(&bob, "bob:~$ ");
+		type(&bob, "retval\r");
+		expect(&bob, "130\r\n");
+		expect(&bob, "bob:~$ ");
+	}
+
+	type(&bob, "ocre ps\r");
+	expect(&bob, "id\tRUNNING\tcli.wasm");
+	expect(&bob, "bob:~$ ");
+
+	/* What is typed at the beginning of a command is for the next one */
+
+	type(&bob, "ocre kill id\rocre rm id\r");
+	expect(&bob, "ocre kill id\r\nid\r\n");
+	expect(&bob, "bob:~$ ocre rm id\r\nid\r\n");
+	expect(&bob, "bob:~$ ");
+}
+
 /* Without a keyboard, there would be no way to leave */
 static void test_no_keyboard(void)
 {
@@ -421,5 +484,6 @@ int main(void)
 	RUN_TEST(test_attach_long_line);
 	RUN_TEST(test_follow_logs);
 	RUN_TEST(test_foreground);
+	RUN_TEST(test_ctrl_c);
 	return UNITY_END();
 }

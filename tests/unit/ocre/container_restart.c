@@ -191,7 +191,7 @@ static void test_always(void)
 
 		TEST_ASSERT_EQUAL_INT(i + 1, fake.count);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	}
 }
@@ -317,7 +317,7 @@ static void test_pause_while_waiting(void)
 	assert_does_not_start(f, 2);
 	ASSERT_STATUS(PAUSED, container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	assert_does_not_start(f, 2);
 }
 
@@ -380,7 +380,7 @@ static void test_start_race(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	ASSERT_STATUS(STOPPED, container);
 	TEST_ASSERT_EQUAL_INT(0, threads);
 }
@@ -491,7 +491,7 @@ static void test_kill_while_starting(void)
 	TEST_ASSERT_TRUE(blocked);
 	TEST_ASSERT_EQUAL_INT(0, killed);
 	TEST_ASSERT_EQUAL_INT(1, f->killed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	assert_does_not_start(f, 2);
 
 	/* Being ready the last time does not count */
@@ -555,7 +555,7 @@ static void test_kill_race(void)
 		advance(60000);
 		sleep_ms(i % 3);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 		const int executed = f->executed;
 

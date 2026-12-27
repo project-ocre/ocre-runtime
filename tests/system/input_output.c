@@ -98,7 +98,7 @@ void test_ocre_container_output_stdout(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	/* The first line has the name of the program */
@@ -166,7 +166,7 @@ void test_ocre_container_large_output(void)
 
 	TEST_ASSERT_EQUAL_STRING(expected, buf);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 	close(stdout_pair[0]);
@@ -197,7 +197,7 @@ void test_ocre_container_input_stdin_output_stdout(void)
 	TEST_ASSERT_EQUAL_STRING(ARG_TEST_STRING "\n", buf);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
@@ -238,7 +238,7 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	TEST_ASSERT_EQUAL_STRING(ARG_TEST_STRING "\n", buf);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
@@ -269,7 +269,7 @@ void test_ocre_container_kill_reading(void)
 	/* It must stop even if we keep the other end of its input open */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -316,7 +316,7 @@ void test_ocre_container_kill_writing(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -343,7 +343,7 @@ void test_ocre_container_environment(void)
 	struct ocre_container *container = ocre_context_create_container(context, "environ.wasm", NULL, true, &args);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	read_exactly(stdout_pair[0], output, sizeof(output));
@@ -389,7 +389,7 @@ void test_ocre_container_invalid_image(void)
 	struct ocre_container *container = ocre_context_create_container(context, "return0.wasm", "id", true, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
@@ -437,7 +437,7 @@ void test_ocre_container_detached_input(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, rc);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(ended);
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL_size_t(0, read_for(stdout_pair[0], buf, sizeof(buf), 100));
@@ -494,7 +494,7 @@ void test_ocre_container_restart_policy(void)
 
 	TEST_ASSERT_EQUAL_STRING(expected, buf);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -550,7 +550,7 @@ void test_ocre_container_logs(void)
 		/* This returns when the container exits, and has everything */
 
 		get_logs(container, true, 1, output, sizeof(output));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 		char *line = strstr(output, "argv[1]=" ARG_TEST_STRING "\n");
 		TEST_ASSERT_NOT_NULL(line);
@@ -579,7 +579,7 @@ void test_ocre_container_logs_full(void)
 	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", NULL, true, &args);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 	/* The oldest output is not there anymore */
 
@@ -638,6 +638,47 @@ void test_ocre_container_foreground(void)
 	close_pair(pair);
 }
 
+/* Somebody does not want to wait for the container anymore, and it goes on */
+void test_ocre_container_cancel(void)
+{
+	char output[1024];
+	int cancel[2];
+	int input[2];
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, cancel));
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, input));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(cancel[1], F_SETFL, O_NONBLOCK));
+
+	const struct ocre_container_args args = {.stdin_fd = input[1]};
+	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, false, &args);
+	TEST_ASSERT_NOT_NULL(container);
+
+	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_start_and_wait(container, &status, cancel[1]));
+	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_wait(container, &status, cancel[1]));
+	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_logs(container, true, cancel[1], STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_EQUAL_INT(-1, status);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	/* It still does its work, until the end */
+
+	TEST_ASSERT_EQUAL_INT(6, write(input[0], "hello\n", 6));
+	TEST_ASSERT_EQUAL_INT(0, close(input[0]));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, cancel[1]));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
+
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING("hello\n", output);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	TEST_ASSERT_EQUAL_INT(0, close(input[1]));
+	close_pair(cancel);
+}
+
 struct attach_arguments {
 	struct ocre_container *container;
 	int fd;
@@ -692,7 +733,7 @@ void test_ocre_container_attach(void)
 	TEST_ASSERT_EQUAL_STRING("hello\n", output);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	close_pair(terminal);
 }
@@ -716,6 +757,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_logs_full);
 	RUN_TEST(test_ocre_container_logs_explicit_output);
 	RUN_TEST(test_ocre_container_foreground);
+	RUN_TEST(test_ocre_container_cancel);
 	RUN_TEST(test_ocre_container_attach);
 #endif
 	return UNITY_END();

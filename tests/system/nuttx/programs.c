@@ -67,7 +67,7 @@ static int kill_program(int argc, char *argv[])
 	usleep(100 * 1000);
 
 	CHECK(!ocre_container_kill(container));
-	CHECK(!ocre_container_wait(container, &status));
+	CHECK(!ocre_container_wait(container, &status, -1));
 	CHECK(OCRE_WIFSIGNALED(status));
 	CHECK(!ocre_destroy_context(context));
 	ocre_deinitialize();

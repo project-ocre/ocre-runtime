@@ -40,7 +40,7 @@ int main(void)
 		return EXIT_FAILURE;
 	}
 
-	if (ocre_container_start(container) || ocre_container_wait(container, &status)) {
+	if (ocre_container_start(container) || ocre_container_wait(container, &status, -1)) {
 		return EXIT_FAILURE;
 	}
 

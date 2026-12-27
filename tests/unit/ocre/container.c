@@ -8,6 +8,7 @@
 /* Life cycle of a container, as defined in <ocre/container.h> and docs/Design.md */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -20,6 +21,7 @@
 
 #include <unistd.h>
 
+#include "capture.h"
 #include "ocre_fixture.h"
 
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg);
@@ -201,7 +203,7 @@ static void test_start_returns_only_when_ready(void)
 	TEST_ASSERT_TRUE(blocked);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 }
 
 static void test_start_again(void)
@@ -275,7 +277,7 @@ static void test_start_without_threads_fails(void)
 	ASSERT_STATUS(CREATED, container);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->executed);
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL, -1));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 	fake_exit(fake_last(), 5);
@@ -580,7 +582,7 @@ static void test_hold(void)
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(container));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(container));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(container));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_context_remove_container(context, container));
 	ocre_container_release(container);
 
@@ -654,7 +656,7 @@ static int stress_worker(void *arg)
 			ocre_container_kill(container);
 
 			if (rand_r(&seed) % 2) {
-				ocre_container_wait(container, NULL);
+				ocre_container_wait(container, NULL, -1);
 			}
 
 			ocre_context_remove_container(context, container);
@@ -743,14 +745,14 @@ static void test_wait_again_returns_the_same(void)
 	fake_exit(fake_last(), 5);
 	ASSERT_EXIT_CODE(5, container);
 	ASSERT_EXIT_CODE(5, container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 }
 
 static void test_wait_before_start_fails(void)
 {
 	struct ocre_container *container = create_container("c");
 
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(container, NULL, -1));
 	ASSERT_STATUS(CREATED, container);
 }
 
@@ -805,7 +807,7 @@ static void test_wait_many_and_start_again(void)
 			TEST_ASSERT_EQUAL_INT(3, worker_join(&workers[j]));
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	}
 }
 
@@ -829,6 +831,220 @@ static void test_wait_ignores_spurious_wakeups(void)
 	ASSERT_EXIT_CODE(6, container);
 
 	TEST_ASSERT_EQUAL_INT(6, result);
+}
+
+/* Cancel a wait */
+
+struct cancelled {
+	struct ocre_container *container;
+	bool start;
+	int cancel_fd;
+	int status;
+};
+
+#define NO_STATUS 12345
+
+static int cancelled_worker(void *arg)
+{
+	struct cancelled *c = arg;
+
+	c->status = NO_STATUS;
+
+	return c->start ? ocre_container_start_and_wait(c->container, &c->status, c->cancel_fd)
+			: ocre_container_wait(c->container, &c->status, c->cancel_fd);
+}
+
+static void open_cancel(int ends[2])
+{
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+}
+
+/* A container that runs, or that is started by the wait */
+static void prepare(struct cancelled *c, bool start, int cancel_fd)
+{
+	*c = (struct cancelled){
+		.container = start ? create_foreground_container() : start_container("c"),
+		.start = start,
+		.cancel_fd = cancel_fd,
+	};
+}
+
+/* Nothing has happened to the container, and everybody can still wait for it */
+static void assert_goes_on(struct cancelled *c, struct worker *other)
+{
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(NO_STATUS, c->status);
+	ASSERT_STATUS(RUNNING, c->container);
+	TEST_ASSERT_EQUAL_INT(1, f->executed);
+	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed);
+
+	fake_exit(f, 7);
+	ASSERT_EXIT_CODE(7, c->container);
+	ASSERT_STATUS(EXITED, c->container);
+
+	if (other) {
+		TEST_ASSERT_EQUAL_INT(7, worker_join(other));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, c->container));
+}
+
+/* It does not matter what there is to read, or why it is not possible to read */
+static void test_cancel_before_the_wait(void)
+{
+	for (int i = 0; i < 6; i++) {
+		int ends[2];
+		struct cancelled c;
+
+		open_cancel(ends);
+		prepare(&c, i % 2, ends[0]);
+
+		if (i / 2 == 0) {
+			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		} else if (i / 2 == 1) {
+			close(ends[1]);
+		} else {
+			close(ends[0]);
+		}
+
+		TEST_ASSERT_EQUAL_INT(1, cancelled_worker(&c));
+		assert_goes_on(&c, NULL);
+
+		if (i / 2 != 2) {
+			close(ends[0]);
+		}
+
+		if (i / 2 != 1) {
+			close(ends[1]);
+		}
+	}
+}
+
+static void test_cancel_during_the_wait(void)
+{
+	for (int i = 0; i < 4; i++) {
+		int ends[2];
+		struct cancelled c;
+		struct worker cancelled, other;
+
+		open_cancel(ends);
+		prepare(&c, i % 2, ends[0]);
+
+		worker_start(&cancelled, cancelled_worker, &c);
+		fake_wait_executing(fake_last(), 1);
+		TEST_ASSERT_TRUE(worker_wait_blocked(&cancelled));
+
+		/* Only one of them is cancelled */
+
+		worker_start(&other, wait_worker, c.container);
+		TEST_ASSERT_TRUE(worker_wait_blocked(&other));
+
+		if (i < 2) {
+			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		}
+
+		close(ends[1]);
+		TEST_ASSERT_EQUAL_INT(1, worker_join(&cancelled));
+
+		assert_goes_on(&c, &other);
+		close(ends[0]);
+	}
+}
+
+/* Until somebody cancels it, it is the same as without a file descriptor */
+static void test_cancel_never(void)
+{
+	for (int start = 0; start < 2; start++) {
+		int ends[2];
+		struct cancelled c;
+		struct worker worker;
+
+		open_cancel(ends);
+		prepare(&c, start, ends[0]);
+
+		worker_start(&worker, cancelled_worker, &c);
+		fake_wait_executing(fake_last(), 1);
+		TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+
+		/* Long enough for some looks at the file descriptor */
+
+		usleep(200000);
+		TEST_ASSERT_FALSE(worker.finished);
+
+		fake_exit(fake_last(), 7);
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+		TEST_ASSERT_EQUAL_INT(7, c.status);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, c.container));
+		close(ends[0]);
+		close(ends[1]);
+	}
+}
+
+/* The result is more important */
+static void test_cancel_after_the_end(void)
+{
+	int ends[2];
+	struct cancelled c;
+
+	open_cancel(ends);
+	prepare(&c, false, ends[0]);
+	finish_container(c.container, fake_last());
+
+	TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(0, cancelled_worker(&c));
+	TEST_ASSERT_EQUAL_INT(0, c.status);
+
+	/* The same for a detached container, because nobody waits for it */
+
+	c.start = true;
+	TEST_ASSERT_EQUAL_INT(0, cancelled_worker(&c));
+	TEST_ASSERT_EQUAL_INT(0, c.status);
+	ASSERT_STATUS(RUNNING, c.container);
+	finish_container(c.container, fake_last());
+
+	close(ends[0]);
+	close(ends[1]);
+}
+
+/* It is not started again, and the wait is not a failure to start */
+static void test_cancel_auto_remove(void)
+{
+	int ends[2];
+	const struct ocre_container_args args = {.auto_remove = true};
+	struct cancelled c = {
+		.container = ocre_context_create_container(context, "image.wasm", "c", false, &args),
+		.start = true,
+	};
+
+	TEST_ASSERT_NOT_NULL(c.container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(context, c.container));
+	open_cancel(ends);
+	close(ends[1]);
+	c.cancel_fd = ends[0];
+
+	TEST_ASSERT_EQUAL_INT(1, cancelled_worker(&c));
+	TEST_ASSERT_EQUAL_PTR(c.container, ocre_context_get_container_by_id(context, "c"));
+	ASSERT_STATUS(RUNNING, c.container);
+
+	/* As the shell after Ctrl-C. The container can already be gone before the second wait. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(c.container));
+
+	while (ocre_context_get_container_by_id(context, "c")) {
+		usleep(1000);
+	}
+
+	capture_start();
+	const int rc = ocre_container_wait(c.container, NULL, ends[0]);
+	capture_stop();
+	TEST_ASSERT_EQUAL_INT(-1, rc);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+	ocre_container_release(c.container);
+	close(ends[0]);
 }
 
 /* Kill */
@@ -988,7 +1204,7 @@ static void test_not_supported_by_the_runtime(void)
 	ASSERT_STATUS(RUNNING, container);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 }
 
 /* Wrong states */
@@ -1072,7 +1288,7 @@ static void test_kill_while_paused(void)
 	TEST_ASSERT_EQUAL_INT(0, f->unpaused_before_request);
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 
 	/* The next time, it is not paused */
@@ -1130,7 +1346,7 @@ static void test_null_container(void)
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_kill(NULL));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_pause(NULL));
 	TEST_ASSERT_NOT_EQUAL(0, ocre_container_unpause(NULL));
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(NULL, NULL));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_container_wait(NULL, NULL, -1));
 	TEST_ASSERT_NULL(ocre_container_get_id(NULL));
 	TEST_ASSERT_NULL(ocre_container_get_image(NULL));
 	TEST_ASSERT_FALSE(ocre_container_is_detached(NULL));
@@ -1171,6 +1387,11 @@ int main(void)
 	RUN_TEST(test_wait_many);
 	RUN_TEST(test_wait_many_and_start_again);
 	RUN_TEST(test_wait_ignores_spurious_wakeups);
+	RUN_TEST(test_cancel_before_the_wait);
+	RUN_TEST(test_cancel_during_the_wait);
+	RUN_TEST(test_cancel_never);
+	RUN_TEST(test_cancel_after_the_end);
+	RUN_TEST(test_cancel_auto_remove);
 	RUN_TEST(test_kill);
 	RUN_TEST(test_kill_foreground);
 	RUN_TEST(test_kill_reports_failure);

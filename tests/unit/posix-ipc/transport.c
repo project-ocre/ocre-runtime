@@ -667,12 +667,105 @@ static void test_call_ended_by_a_signal(void)
 			raise(SIGALRM);
 		}
 
-		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait_mask, &answer));
+		struct ocre_ipc_wait wait = {.mask = &wait_mask, .cancel_fd = -1};
+
+		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer));
+		TEST_ASSERT_FALSE(wait.cancelled);
 		ocre_ipc_clear(&answer);
 	}
 
 	sigaction(SIGALRM, &old_action, NULL);
 	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
+	close(listener);
+}
+
+struct slow_daemon {
+	int listener;
+	int cancel;   /* What to write to when there is a request, or -1 */
+	bool answers; /* Before this */
+};
+
+static void *slow_daemon(void *arg)
+{
+	char c;
+	const struct slow_daemon *d = arg;
+	static const char answer[] = "ocre 1 ok\n\n";
+	const int s = accept(d->listener, NULL, NULL);
+
+	TEST_ASSERT_EQUAL_INT(1, recv(s, &c, 1, 0));
+
+	if (d->answers) {
+		TEST_ASSERT_EQUAL_INT(strlen(answer), send(s, answer, strlen(answer), MSG_NOSIGNAL));
+	}
+
+	if (d->cancel >= 0) {
+		TEST_ASSERT_EQUAL_INT(1, write(d->cancel, "x", 1));
+	}
+
+	/* Until the client closes its end */
+
+	while (recv(s, &c, 1, 0) > 0) {
+	}
+
+	close(s);
+
+	return NULL;
+}
+
+static void test_call_cancelled(void)
+{
+	enum {
+		BEFORE,
+		DURING,
+		CLOSED,
+		ANSWERED,
+		CASES
+	};
+
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+	int listener = listen_at(tmp_path("socket"));
+
+	for (int i = 0; i < CASES; i++) {
+		int ends[2];
+		pthread_t thread;
+		struct ocre_ipc_message answer;
+
+		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+
+		struct ocre_ipc_wait wait = {.cancel_fd = ends[0]};
+		struct slow_daemon daemon = {
+			.listener = listener,
+			.cancel = i == DURING ? ends[1] : -1,
+			.answers = i == ANSWERED,
+		};
+
+		if (i == BEFORE) {
+			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		} else if (i == CLOSED) {
+			close(ends[1]);
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, slow_daemon, &daemon));
+
+		/* There is no message, because this is not an error */
+
+		capture_start();
+		const int rc = ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer);
+		capture_stop();
+		pthread_join(thread, NULL);
+
+		TEST_ASSERT_EQUAL_INT(i == ANSWERED ? 0 : -1, rc);
+		TEST_ASSERT_EQUAL_INT(i != ANSWERED, wait.cancelled);
+		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+		ocre_ipc_clear(&answer);
+		close(ends[0]);
+
+		if (i != CLOSED) {
+			close(ends[1]);
+		}
+	}
+
 	close(listener);
 }
 
@@ -724,6 +817,7 @@ int main(void)
 	RUN_TEST(test_exchange_disconnected);
 	RUN_TEST(test_exchange_client_gone);
 	RUN_TEST(test_call_ended_by_a_signal);
+	RUN_TEST(test_call_cancelled);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();
 }

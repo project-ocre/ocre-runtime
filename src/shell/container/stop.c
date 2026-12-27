@@ -16,16 +16,12 @@
 
 #include "../command.h"
 
-#define DEFAULT_TIMEOUT_S  10
-#define POLL_INTERVAL_MS   50
-#define LAST_INTERVAL_MS   500
-#define CTRL_C		   0x03
-
-/* A container that was killed usually ends at once. Until this time, what the user types is for the next command. */
-#define INTERRUPT_AFTER_MS 1000
+#define DEFAULT_TIMEOUT_S 10
+#define POLL_INTERVAL_MS  50
+#define LAST_INTERVAL_MS  500
 
 /* For who cannot press Ctrl-C, for example with MCUmgr */
-#define GIVE_UP_AFTER_MS   10000
+#define GIVE_UP_AFTER_MS  10000
 
 /* There are none. But only this function reads the options in the same way in all the C libraries: it stops at the
  * first argument that is not an option, and it tells if a value is missing.
@@ -70,15 +66,31 @@ static bool is_running(struct ocre_container *container)
 	return status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
 }
 
-static bool wait_until_stopped(struct ocre_container *container, int timeout_ms)
+static bool is_cancelled(const struct ocre_shell_session *session)
+{
+	char data[16];
+
+	/* This does not wait. On Linux, Ctrl-C ends the whole program instead. */
+
+	return session->io->cancel >= 0 &&
+	       (read(session->io->cancel, data, sizeof(data)) >= 0 || (errno != EAGAIN && errno != EINTR));
+}
+
+/* Returns 0 if it has ended, 1 if the user does not want to wait anymore, and negative if it takes too long */
+static int wait_until_stopped(const struct ocre_shell_session *session, struct ocre_container *container,
+			      int timeout_ms)
 {
 	int interval_ms = POLL_INTERVAL_MS;
 
 	/* With a daemon, each look is a request. So look less often if it takes long. */
 
 	while (is_running(container)) {
+		if (is_cancelled(session)) {
+			return 1;
+		}
+
 		if (timeout_ms <= 0) {
-			return false;
+			return -1;
 		}
 
 		interval_ms = interval_ms < timeout_ms ? interval_ms : timeout_ms;
@@ -87,28 +99,11 @@ static bool wait_until_stopped(struct ocre_container *container, int timeout_ms)
 		interval_ms = 2 * interval_ms < LAST_INTERVAL_MS ? 2 * interval_ms : LAST_INTERVAL_MS;
 	}
 
-	return true;
+	return 0;
 }
 
-static bool is_interrupted(const struct ocre_shell_session *session)
-{
-	char keys[16];
-
-	/* This does not wait. On Linux, Ctrl-C ends the whole program instead. */
-
-	ssize_t len = session->io->interrupt >= 0 ? read(session->io->interrupt, keys, sizeof(keys)) : 0;
-
-	if (len < 0) {
-		/* The user could be gone */
-
-		return errno != EAGAIN && errno != EINTR;
-	}
-
-	return len > 0 && memchr(keys, CTRL_C, len);
-}
-
-/* Wait until a container that was killed has ended. Returns non-zero, with a message for the user, if it does not end
- * and the user does not want to wait anymore, or cannot tell it.
+/* Wait until a container that was killed has ended. If it does not end, and the user does not want to wait anymore or
+ * cannot tell it, returns what the command has to return, with a message for the user.
  */
 static int wait_until_killed(const struct ocre_shell_session *session, struct ocre_container *container)
 {
@@ -117,11 +112,12 @@ static int wait_until_killed(const struct ocre_shell_session *session, struct oc
 		 * are threads of this program
 		 */
 
-		if ((elapsed >= INTERRUPT_AFTER_MS && is_interrupted(session)) ||
-		    (elapsed >= GIVE_UP_AFTER_MS && session->io->in < 0)) {
+		const bool cancelled = is_cancelled(session);
+
+		if (cancelled || (elapsed >= GIVE_UP_AFTER_MS && session->io->in < 0)) {
 			ocre_shell_message(session, "Container '%s' was killed, but it has not ended yet\n",
 					   ocre_container_get_id(container));
-			return -1;
+			return cancelled ? OCRE_SHELL_CANCELLED : -1;
 		}
 
 		usleep(POLL_INTERVAL_MS * 1000);
@@ -179,13 +175,21 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (!wait_until_stopped(container, seconds * 1000)) {
+	int rc = wait_until_stopped(session, container, seconds * 1000);
+	if (rc > 0) {
+		/* It was already told to end, and nobody waits for it */
+
+		return OCRE_SHELL_CANCELLED;
+	}
+
+	if (rc < 0) {
 		/* If this fails, it has just ended */
 
 		ocre_container_kill(container);
 
-		if (wait_until_killed(session, container)) {
-			return -1;
+		rc = wait_until_killed(session, container);
+		if (rc) {
+			return rc;
 		}
 	}
 
@@ -213,8 +217,9 @@ int ocre_shell_cmd_container_kill(const struct ocre_shell_session *session, int 
 		return -1;
 	}
 
-	if (wait_until_killed(session, container)) {
-		return -1;
+	const int rc = wait_until_killed(session, container);
+	if (rc) {
+		return rc;
 	}
 
 	ocre_shell_print(session, "%s\n", argv[1]);

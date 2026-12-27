@@ -37,7 +37,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **[AOT images](docs/WritingContainers.md#aot-images)**, which are compiled to native code.
 - `ocre wait` tells how a container ended: exit code, error, or killed.
 - **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the programs, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/cli/commands.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
-- The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed.
+- The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed. Ctrl-C ends a command that waits for a container.
 - `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
 - **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/cli/commands.md#output-for-programs).
 - **A [protocol](docs/DaemonProtocol.md) of plain text for the daemon**, so a client can be written in any language, or in a shell script.
@@ -48,6 +48,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 ### Changed
 
 - **The exit status of `ocre_container_wait()`** has the same format as in `waitpid()`. Read it with `OCRE_WIFEXITED()` and the other macros in `ocre/container.h`.
+- **`ocre_container_wait()`** has a new parameter `cancel_fd`: a file descriptor that ends the wait, and the container goes on. Use -1 if you do not need it. `ocre_container_start_and_wait()` and `ocre_container_logs()` have it too.
 - **`OCRE_CONTAINER_STATUS_EXITED`** means that the container ended by itself, and `OCRE_CONTAINER_STATUS_STOPPED` that it was stopped or killed. Both stay until the next start. Before, a container that had ended was `EXITED` only until somebody read its status.
 - **`ocre_context_create_container()`** has only five parameters: the context, the image, the ID, if it is detached, and `struct ocre_container_args` with everything else. The runtime engine and the file descriptors of the standard streams are there now, and so is the new `auto_remove`. Initialize the structure with zeros or with the names of the members. Zero always means the default.
 - **A pointer to a container** is valid until the container is removed. If this can happen at any time, use the new functions `ocre_context_hold_container()` and `ocre_container_release()`.

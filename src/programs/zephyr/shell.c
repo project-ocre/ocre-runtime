@@ -40,6 +40,10 @@ static bool write_to_shell(void *arg, const void *data, size_t len)
 	return true;
 }
 
+/* What the user types while a short command runs is for the next one */
+#define CANCEL_AFTER_MS 1000
+#define CTRL_C		0x03
+
 /* While a command runs, its shell does not read what the user types */
 static ssize_t read_from_shell(void *arg, void *data, size_t size)
 {
@@ -47,6 +51,27 @@ static ssize_t read_from_shell(void *arg, void *data, size_t size)
 	const struct shell *sh = arg;
 
 	return sh->iface->api->read(sh->iface, data, size, &len) ? 0 : len;
+}
+
+struct cancel {
+	const struct shell *sh;
+	int64_t start_time;
+};
+
+/* Ctrl-C means that the user does not want to wait anymore. It is not possible to look for it without reading the other
+ * keys, and they are lost.
+ */
+static ssize_t read_cancel(void *arg, void *data, size_t size)
+{
+	const struct cancel *cancel = arg;
+
+	if (k_uptime_get() - cancel->start_time < CANCEL_AFTER_MS) {
+		return 0;
+	}
+
+	const ssize_t len = read_from_shell((void *)cancel->sh, data, size);
+
+	return len > 0 && !memchr(data, CTRL_C, len) ? 0 : len;
 }
 
 int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t argc, char **argv)
@@ -60,24 +85,41 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		.arg = (void *)sh,
 	};
 
-	int fd = ocre_platform_open_stream(&functions);
-	if (fd < 0) {
-		shell_error(sh, "Failed to open the output: errno=%d", errno);
-		return 1;
+	struct cancel cancel = {.sh = sh, .start_time = k_uptime_get()};
+	const struct ocre_platform_stream cancel_functions = {
+		.write = write_to_shell,
+		.read = read_cancel,
+		.arg = &cancel,
+	};
+
+	int rc = 1;
+	const int fd = ocre_platform_open_stream(&functions);
+	const int cancel_fd = terminal ? ocre_platform_open_stream(&cancel_functions) : -1;
+
+	if (fd < 0 || (terminal && cancel_fd < 0)) {
+		shell_error(sh, "Failed to open the terminal: errno=%d", errno);
+		goto finish;
 	}
 
 	const struct ocre_shell_io io = {
 		.in = terminal ? fd : -1,
-		.interrupt = terminal ? fd : -1,
+		.cancel = cancel_fd,
 		.terminal = terminal,
 		.out = fd,
 		.err = fd,
 		.mode = "firmware",
 	};
 
-	int rc = ocre_shell(ctx, &io, argc, argv);
+	rc = ocre_shell(ctx, &io, argc, argv);
 
-	close(fd);
+finish:
+	if (cancel_fd >= 0) {
+		close(cancel_fd);
+	}
+
+	if (fd >= 0) {
+		close(fd);
+	}
 
 	return rc;
 }

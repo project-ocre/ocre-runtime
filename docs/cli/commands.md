@@ -413,7 +413,7 @@ What a command returns to the shell, for example in `$?`, or in `retval` in the 
 | 0 | The command succeeded. |
 | 1 | The command failed. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
-| 130 | The user ended the command with Ctrl-C, on Linux and NuttX. |
+| 130 | The user ended the command with Ctrl-C. |
 
 `run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#container-wait) prints:
 

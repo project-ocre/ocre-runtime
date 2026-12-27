@@ -59,8 +59,8 @@ void tearDown(void)
 
 	ocre_container_kill(hello_world);
 	ocre_container_kill(forever);
-	ocre_container_wait(hello_world, NULL);
-	ocre_container_wait(forever, NULL);
+	ocre_container_wait(hello_world, NULL, -1);
+	ocre_container_wait(forever, NULL, -1);
 
 	/* A test can remove a container by itself, and set it to NULL */
 
@@ -102,7 +102,7 @@ void test_ocre_container_status(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL, -1));
 
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 }
@@ -115,7 +115,7 @@ void test_ocre_container_restart(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
 
@@ -123,7 +123,7 @@ void test_ocre_container_restart(void)
 
 	status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
 }
@@ -142,7 +142,7 @@ void test_ocre_container_kill(void)
 	/* Wait for the container to stop */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status, -1));
 
 	/* The exit status should indicate that it was killed */
 
@@ -168,7 +168,7 @@ void test_ocre_container_start_running(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_context_remove_container(context, forever));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL, -1));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 }
 
@@ -189,7 +189,7 @@ void test_ocre_container_destroy(void)
 	/* But it is after it stops */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, forever));
 	forever = NULL;
 
@@ -236,7 +236,7 @@ void test_ocre_container_pause_unpause_wamr(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 
 	/* It can also end while it is paused, and the next time it is not paused */
@@ -245,13 +245,13 @@ void test_ocre_container_pause_unpause_wamr(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(forever));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(forever));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(forever));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(forever));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(forever));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
 }
 
@@ -274,7 +274,7 @@ void test_ocre_container_stop_wamr(void)
 
 		int status = -1;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(forever));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(forever, &status, -1));
 		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
 		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(forever));
 	}
@@ -317,7 +317,7 @@ void test_ocre_container_main_without_start(void)
 	for (int i = 0; i < 2; i++) {
 		int status = -1;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 		TEST_ASSERT_EQUAL_INT(42, OCRE_WEXITSTATUS(status));
 	}
@@ -342,7 +342,7 @@ void test_ocre_container_main_without_result(void)
 	for (int i = 0; i < 2; i++) {
 		int status = -1;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(0, status);
 	}
 
@@ -361,7 +361,7 @@ void test_ocre_container_filesystem_twice(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -381,7 +381,7 @@ void test_ocre_container_closed_connection(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -442,7 +442,7 @@ void test_ocre_container_mount(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(strlen("/ocre-test-mount"), OCRE_WEXITSTATUS(status));
 
@@ -509,7 +509,7 @@ void test_ocre_container_recursion(void)
 	for (int i = 0; i < 3; i++) {
 		int status = 0;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_NOT_EQUAL_INT(0, status);
 	}
 
@@ -517,7 +517,7 @@ void test_ocre_container_recursion(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(hello_world, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -564,7 +564,7 @@ void test_ocre_container_resolve_name(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
@@ -585,7 +585,7 @@ void test_ocre_container_trap(void)
 
 	int status = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFSIGNALED(status));
 	TEST_ASSERT_EQUAL_INT(OCRE_SIGNAL_ABORT, OCRE_WTERMSIG(status));
 
@@ -596,14 +596,14 @@ void test_ocre_container_start_and_wait(void)
 {
 	int status = -1;
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(NULL, &status));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(NULL, &status, -1));
 
 	/* It has already ended */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(hello_world));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(hello_world, NULL, -1));
 
 	/* It is already removed, so nobody else can tell the exit code */
 
@@ -611,16 +611,16 @@ void test_ocre_container_start_and_wait(void)
 	struct ocre_container *removed =
 		ocre_context_create_container(context, "return1.wasm", "removed", false, &args);
 	TEST_ASSERT_NOT_NULL(removed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(removed, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(removed, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "removed"));
 
 	/* A detached container still runs */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(forever));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start_and_wait(forever, &status, -1));
 }
 
 /* On Zephyr, this depends on the memory reserved for the cache of the files */
@@ -737,7 +737,7 @@ static void run_files_with_mount(const char **capabilities)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	host_check_content(directory, "out.txt", "pong");
@@ -787,7 +787,7 @@ void test_ocre_container_not_executed(void)
 
 	int status = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
 
@@ -812,7 +812,7 @@ void test_ocre_container_volume(void)
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(first, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(first, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_HEX(1, OCRE_WEXITSTATUS(status));
 
@@ -825,7 +825,7 @@ void test_ocre_container_volume(void)
 	struct ocre_container *second = create_from_bytes("files2.wasm", files_wasm, sizeof(files_wasm), &args);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_HEX(1 | 8, OCRE_WEXITSTATUS(status));
 
@@ -870,7 +870,7 @@ void test_ocre_container_filesystem_isolated(void)
 	/* Nothing is mounted at /data, so the first five steps fail (see apps/files.c). The one in the root works. */
 
 	int other_status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, &other_status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(other, &other_status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(other_status));
 	TEST_ASSERT_EQUAL_HEX(0x1f, OCRE_WEXITSTATUS(other_status));
 
@@ -880,7 +880,7 @@ void test_ocre_container_filesystem_isolated(void)
 	host_write(late_directory, "go.txt", "go");
 
 	int late_status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(late, &late_status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(late, &late_status, -1));
 	TEST_ASSERT_EQUAL_INT(0, late_status);
 
 	TEST_ASSERT_TRUE(host_exists(other_directory, "root.txt"));
@@ -908,7 +908,7 @@ void test_ocre_container_shared_heap(void)
 		int status = -1;
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i % 2]));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i % 2], &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i % 2], &status, -1));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 
 		if (i > 0) {
@@ -934,7 +934,7 @@ void test_ocre_container_threads(void)
 		int status = -1;
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(0, status);
 	}
 
@@ -952,13 +952,13 @@ void test_ocre_container_threads_stop_and_kill(void)
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(0, status);
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
 		usleep(100000);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
 	}
 

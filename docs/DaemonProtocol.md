@@ -86,7 +86,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `info`             |                              |       | `version` of Ocre, and `workdir`        |                                        |
 | `containers`       | `id`: only this one          |       | For each container: `id`, `image`, `status`, `detached`. The oldest is first. Without any container, no fields | |
 | `create`           | [below](#create)             |       | `id`                                    |                                        |
-| `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr` | yes | [below](#start)                         | A container that is not detached is killed |
+| `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr`, `keep` | yes | [below](#start)                 | A container that is not detached is killed, except with `keep` |
 | `wait`             | `id`                         |       | `exit_code` or `signal`, when the container ends | Nothing                       |
 | `stop`             | `id`                         |       | At once. The container ends when it wants |                                      |
 | `kill`             | `id`                         |       | At once. The container ends a moment later |                                     |
@@ -137,6 +137,8 @@ The options are in the [reference of the commands](cli/commands.md#container-cre
 - Any other container: it reads the first file, and writes to the others. The answer comes when it has ended, with `exit_code` or `signal`. Before the answer, everything is written.
 
 With `direct_stdin=1`, `direct_stdout=1` or `direct_stderr=1`, the container uses this file itself, also if it is detached, and the output is not in the log.
+
+If the client closes the connection before the answer, a container that is not detached is killed. With `keep=1`, it goes on, as if it was detached: from then on, its output only goes to the log, except for the files that it uses itself. The daemon cannot know why the connection was closed. So the container also goes on if the client ends or crashes, and then somebody has to stop it. The client does not get an answer, so it does not know if the container could start.
 
 ### attach
 

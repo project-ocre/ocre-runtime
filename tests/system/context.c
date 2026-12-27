@@ -108,7 +108,7 @@ void test_ocre_context_keep_containers(void)
 			struct ocre_container *container = ocre_context_get_container_by_id(context, "unless-stopped");
 
 			TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 		} else {
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_stop_containers(context, 1000));
 			TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_STOPPED, get_status("always"));
@@ -304,7 +304,7 @@ void test_ocre_context_create_start_container_filesystem(void)
 	/* It only succeeds if it was able to use the filesystem */
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
 	/* Remove the container */
@@ -363,7 +363,7 @@ void test_ocre_context_create_wait_remove(void)
 	/* Wait for the container to finish */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 
 	/* Check container status */
 
@@ -399,7 +399,7 @@ void test_ocre_context_kill_stopped(void)
 	/* It ends by itself, so it cannot be killed anymore */
 
 	int status = -1;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill(container));
@@ -432,7 +432,7 @@ void test_ocre_context_create_kill_wait_remove(void)
 	/* Wait for the container to finish */
 
 	int status;
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 
 	/* Check container status */
 
@@ -635,7 +635,7 @@ void test_ocre_context_get_containers_info(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	b.info.status = OCRE_CONTAINER_STATUS_STOPPED;
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_containers(context, "b", check_container, &b));
 
@@ -681,7 +681,7 @@ void test_ocre_context_create_container_detached_mode(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(running));
 	TEST_ASSERT_TRUE(ocre_container_is_detached(running));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, running));
 
 	/* Remove the containers */
@@ -741,7 +741,7 @@ void test_ocre_context_auto_remove_detached(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_UNKNOWN, ocre_container_get_status(container));
 	ocre_container_release(container);
 }
@@ -795,7 +795,7 @@ static void end_and_remove(const char *id, unsigned int random)
 	}
 
 	ocre_container_kill(container);
-	ocre_container_wait(container, NULL);
+	ocre_container_wait(container, NULL, -1);
 	ocre_context_remove_container(context, container);
 	ocre_container_release(container);
 }
@@ -886,7 +886,7 @@ static void *wait_thread(void *arg)
 
 	wait_until_running(container);
 
-	return ocre_container_wait(container, NULL) ? NULL : container;
+	return ocre_container_wait(container, NULL, -1) ? NULL : container;
 }
 
 static void *kill_thread(void *arg)

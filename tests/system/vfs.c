@@ -430,7 +430,7 @@ static void expect_success(struct ocre_container *container)
 {
 	int status = -1;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, "The container says what failed");
 }
 
@@ -813,7 +813,7 @@ static void end_waiting_with(const char *operation, const char *device, const ch
 
 			TEST_ASSERT_EQUAL_INT(0,
 					      stop ? ocre_container_stop(container) : ocre_container_kill(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 			TEST_ASSERT_LESS_THAN_INT_MESSAGE(800, (int)((ocre_vfs_now() - start) / 1000000), operation);
 
 			if (stop) {
@@ -1460,7 +1460,7 @@ static int try_memory(const char *device)
 
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
 		if (OCRE_WIFEXITED(status) && OCRE_WEXITSTATUS(status) == 50) {
@@ -1505,7 +1505,7 @@ static void run_hostile(const char **capabilities)
 		int status = -1;
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, OCRE_WEXITSTATUS(status), "Check enum attempt in apps/hostile.c");
 
@@ -1639,7 +1639,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	TEST_ASSERT_FALSE_MESSAGE(hangs, seed_text);
 
@@ -1768,7 +1768,7 @@ void test_no_memory(void)
 
 			TEST_ASSERT_NOT_NULL(container);
 			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+			TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 			TEST_ASSERT_EQUAL_INT(0, opened);
 
@@ -1832,7 +1832,7 @@ void test_no_memory_to_start(void)
 
 		failed_attach = false;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_EQUAL_INT(failed_attach ? OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0) : 0, status);
 		fail_attach = fail_attach < 0 ? 1 : fail_attach + 1;
 	} while (failed_attach);
@@ -1860,7 +1860,7 @@ void test_no_memory_to_start(void)
 
 	fail_attach = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	fail_attach = 0;
 
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0), status);

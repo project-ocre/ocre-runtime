@@ -128,7 +128,7 @@ int main(void)
 		return 1;
 	}
 
-	if (!ocre_container_wait(hello, &status) && OCRE_WIFEXITED(status)) {
+	if (!ocre_container_wait(hello, &status, -1) && OCRE_WIFEXITED(status)) {
 		printf("The container ended with the exit code %d\n", OCRE_WEXITSTATUS(status));
 	}
 
@@ -140,7 +140,7 @@ int main(void)
 }
 ```
 
-This code creates an Ocre context with `/tmp/ocre` as the [working directory](StateInformation.md). Then it creates and starts a container with the image `hello.wasm`, which we will copy from the mini sample. At the end, it reads how the container ended, removes it, and releases everything.
+This code creates an Ocre context with `/tmp/ocre` as the [working directory](StateInformation.md). Then it creates and starts a container with the image `hello.wasm`, which we will copy from the mini sample. At the end, it reads how the container ended, removes it, and releases everything. The last argument of `ocre_container_wait()` can be a file descriptor that ends the wait, for example one end of a pipe. With -1, it always waits until the container has ended.
 
 The arguments of `ocre_context_create_container()` after the image are:
 

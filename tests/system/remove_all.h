@@ -31,7 +31,7 @@ static inline int remove_all_containers(void)
 	for (int i = 0; i < count; i++) {
 		if (ocre_container_get_status(containers[i]) == OCRE_CONTAINER_STATUS_RUNNING) {
 			ocre_container_kill(containers[i]);
-			ocre_container_wait(containers[i], NULL);
+			ocre_container_wait(containers[i], NULL, -1);
 		}
 
 		/* It could have been removed automatically */

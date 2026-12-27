@@ -79,7 +79,7 @@ The exit status given by `ocre_container_wait()` tells how the container ended. 
 ```c
 int status;
 
-if (ocre_container_wait(container, &status) == 0) {
+if (ocre_container_wait(container, &status, -1) == 0) {
     if (OCRE_WIFEXITED(status)) {
         /* It ended by itself */
         printf("exit code %d\n", OCRE_WEXITSTATUS(status));

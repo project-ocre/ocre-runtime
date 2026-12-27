@@ -51,7 +51,16 @@ static int cmd_start(const struct ocre_shell_session *session, int argc, char **
 
 	ocre_container_set_foreground(container, session->io->out, session->io->err);
 
-	if (ocre_container_start_and_wait(container, &exit_status)) {
+	const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel);
+	if (rc > 0) {
+		/* As on Linux. If it does not end, the user can also cancel this. */
+
+		ocre_container_kill(container);
+		ocre_container_wait(container, NULL, session->io->cancel);
+		return OCRE_SHELL_CANCELLED;
+	}
+
+	if (rc) {
 		ocre_shell_message(session, "Failed to start container '%s'\n", argv[1]);
 		return OCRE_SHELL_NOT_STARTED;
 	}
@@ -124,7 +133,12 @@ static int cmd_wait(const struct ocre_shell_session *session, int argc, char **a
 		return -1;
 	}
 
-	if (ocre_container_wait(container, &exit_status)) {
+	const int rc = ocre_container_wait(container, &exit_status, session->io->cancel);
+	if (rc > 0) {
+		return OCRE_SHELL_CANCELLED;
+	}
+
+	if (rc) {
 		ocre_shell_message(session, "Failed to wait for container '%s'\n", argv[1]);
 		return -1;
 	}

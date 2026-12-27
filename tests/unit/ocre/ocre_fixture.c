@@ -71,7 +71,7 @@ int wait_worker(void *container)
 {
 	int exit_code = WAIT_NOTHING;
 
-	return ocre_container_wait(container, &exit_code) ? WAIT_FAILED : exit_code;
+	return ocre_container_wait(container, &exit_code, -1) ? WAIT_FAILED : exit_code;
 }
 
 int start_worker(void *container)

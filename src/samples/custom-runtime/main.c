@@ -46,7 +46,7 @@ static bool print_exit_status(struct ocre_container *container)
 {
 	int status;
 
-	if (ocre_container_wait(container, &status)) {
+	if (ocre_container_wait(container, &status, -1)) {
 		return false;
 	}
 

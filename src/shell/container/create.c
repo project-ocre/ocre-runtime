@@ -264,7 +264,17 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	if (run) {
 		ocre_container_set_foreground(container, session->io->out, session->io->err);
 
-		if (ocre_container_start_and_wait(container, &exit_status)) {
+		const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel);
+		if (rc > 0) {
+			/* As on Linux. If it does not end, the user can also cancel this. */
+
+			ocre_container_kill(container);
+			ocre_container_wait(container, NULL, session->io->cancel);
+			ret = OCRE_SHELL_CANCELLED;
+			goto cleanup;
+		}
+
+		if (rc) {
 			ocre_shell_message(session, "Failed to start container\n");
 			goto cleanup;
 		}

@@ -678,7 +678,7 @@ void test_start_and_remove_while_running(void)
 
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 }
 
@@ -689,7 +689,7 @@ void test_exit_status(void)
 	struct ocre_container *container = ocre_context_create_container(context, "return1.wasm", NULL, false, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 }
@@ -716,7 +716,7 @@ void test_start_not_executed(void)
 			ocre_context_create_container(context, "invalid.wasm", NULL, detached, NULL);
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 		TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 		TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
 		TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
@@ -758,6 +758,80 @@ void test_foreground_client_gone(void)
 
 	struct ocre_container *container = wait_for_status("fg", OCRE_CONTAINER_STATUS_STOPPED);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+}
+
+/* Who has started the container does not wait for it anymore, but wants it to go on */
+static void check_keep(bool crash)
+{
+	int cancel[2], input[2], output[2];
+	int status = -1;
+	char text[64];
+
+	TEST_ASSERT_EQUAL_INT(0, pipe2(cancel, O_CLOEXEC));
+	TEST_ASSERT_EQUAL_INT(0, pipe2(input, O_CLOEXEC));
+	TEST_ASSERT_EQUAL_INT(0, pipe2(output, O_CLOEXEC));
+
+	struct ocre_container *container = ocre_context_create_container(
+		context, "cat.wasm", "fg", false, &(const struct ocre_container_args){.stdin_fd = input[0]});
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, output[1], output[1]));
+
+	if (crash) {
+		pid_t pid = fork();
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
+
+		if (!pid) {
+			_exit(ocre_container_start_and_wait(container, NULL, cancel[0]));
+		}
+
+		wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
+		TEST_ASSERT_EQUAL_INT(0, kill(pid, SIGKILL));
+		TEST_ASSERT_EQUAL_INT(-1, daemon_wait(pid));
+		close(cancel[1]);
+	} else {
+		/* The daemon does not even have the request yet. The container still starts. */
+
+		close(cancel[1]);
+		TEST_ASSERT_EQUAL_INT(1, ocre_container_start_and_wait(container, &status, cancel[0]));
+		TEST_ASSERT_EQUAL_INT(-1, status);
+	}
+
+	/* The daemon closes our files. So now it knows that the client is gone. */
+
+	close(output[1]);
+	TEST_ASSERT_EQUAL_INT(0, read(output[0], text, sizeof(text)));
+
+	/* The other functions can also be cancelled */
+
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_wait(container, &status, cancel[0]));
+	TEST_ASSERT_EQUAL_INT(1, ocre_container_logs(container, true, cancel[0], STDOUT_FILENO, STDERR_FILENO));
+	TEST_ASSERT_EQUAL_INT(-1, status);
+
+	/* The container still does its work, until the end. Its output is in the log. */
+
+	TEST_ASSERT_EQUAL_INT(6, write(input[1], "hello\n", 6));
+	close(input[1]);
+	close(input[0]);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, 0), status);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_EXITED, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs fg", text, sizeof(text)));
+	TEST_ASSERT_EQUAL_STRING("hello\n", text);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
+	close(cancel[0]);
+	close(output[0]);
+}
+
+void test_foreground_cancelled(void)
+{
+	check_keep(false);
+}
+
+void test_foreground_client_crashed_with_keep(void)
+{
+	check_keep(true);
 }
 
 void test_half_closed_client(void)
@@ -982,7 +1056,7 @@ void test_memory_of_containers(void)
 
 	for (int i = 0; i < count; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(containers[i]));
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i], NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(containers[i], NULL, -1));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i]));
 	}
 
@@ -1132,7 +1206,7 @@ void test_kill_blocked_on_stdin(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
 
 	close(fds[0]);
 	close(fds[1]);
@@ -1424,7 +1498,7 @@ void test_daemon_log_file(void)
 	TEST_ASSERT_FALSE(file_contains(old_path, "Response:"));
 
 	TEST_ASSERT_EQUAL_INT(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 
@@ -1925,11 +1999,11 @@ void test_daemon_restart_after_crash(void)
 				 "created\tCREATED\treturn0.wasm\n",
 				 output);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(stopped, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(stopped, &status, -1));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(running));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(running, NULL, -1));
 	TEST_ASSERT_EQUAL_INT(0, daemon_wait(waiter));
 }
 
@@ -2140,7 +2214,7 @@ void test_auto_remove_exit_code(void)
 		_exit(write(in[1], "x", 1) != 1);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
@@ -2621,6 +2695,8 @@ int main(void)
 	RUN_TEST(test_start_not_executed);
 	RUN_TEST(test_multiple_waiters);
 	RUN_TEST(test_foreground_client_gone);
+	RUN_TEST(test_foreground_cancelled);
+	RUN_TEST(test_foreground_client_crashed_with_keep);
 	RUN_TEST(test_half_closed_client);
 	RUN_TEST(test_many_waiters);
 	RUN_TEST(test_too_many_waiters);
