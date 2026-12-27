@@ -16,6 +16,7 @@ menuconfig SYSTEM_OCRE
 	depends on !INTERPRETERS_WAMR
 	select FS_LINKS
 	select LIBC_NETDB
+	select NET_SOCKOPTS
 	select PTHREAD_MUTEX_TYPES
 	---help---
 		Run WebAssembly programs as containers, with the "ocre" command or
@@ -189,7 +190,6 @@ config OCRE_NETWORKING
 	bool "Network"
 	default y if NET_IPv4 && NET_TCP
 	depends on NET_IPv4
-	select NET_SOCKOPTS
 	select NET_TCP_WRITE_BUFFERS if NET_TCP && !NET_TCP_NO_STACK
 	select NET_SOLINGER if NET_TCP && !NET_TCP_NO_STACK
 	---help---
@@ -260,7 +260,6 @@ config OCRE_VFS_TCP_CLIENT
 	bool "Driver 'tcp_client'"
 	default y
 	depends on NET_IPv4 && NET_TCP
-	select NET_SOCKOPTS
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A file which is a connection to a server, or a directory where the
@@ -270,7 +269,6 @@ config OCRE_VFS_TCP_SERVER
 	bool "Driver 'tcp_server'"
 	default y
 	depends on NET_IPv4 && NET_TCP
-	select NET_SOCKOPTS
 	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
@@ -280,7 +278,6 @@ config OCRE_VFS_NET
 	bool "Driver 'net'"
 	default y
 	depends on NET_IPv4 && NET_TCP
-	select NET_SOCKOPTS
 	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
