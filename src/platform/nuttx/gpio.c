@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@ LOG_MODULE_REGISTER(platform_gpio, CONFIG_OCRE_LOG_LEVEL);
  */
 
 struct ocre_platform_gpio {
+	struct ocre_platform_gpio *next;
 	char path[32];
 	int fd;
 
@@ -37,6 +39,11 @@ struct ocre_platform_gpio {
 	bool poll_failed; /* It was already in the log */
 	unsigned int changes;
 };
+
+/* The pins that are in use. Each one has only one owner. */
+
+static struct ocre_platform_gpio *used_pins;
+static pthread_mutex_t used_pins_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int open_device(const char *name, char *path, size_t size)
 {
@@ -79,6 +86,39 @@ static bool is_suitable(enum gpio_pintype_e type, const struct ocre_platform_gpi
 			/* The level can be read from all the ones that are not an output */
 			return type != GPIO_OUTPUT_PIN && type != GPIO_OUTPUT_PIN_OPENDRAIN;
 	}
+}
+
+/* Returns false if somebody already has this pin */
+static bool take_pin(struct ocre_platform_gpio *gpio)
+{
+	pthread_mutex_lock(&used_pins_lock);
+
+	const struct ocre_platform_gpio *other = used_pins;
+	while (other && strcmp(other->path, gpio->path)) {
+		other = other->next;
+	}
+
+	if (!other) {
+		gpio->next = used_pins;
+		used_pins = gpio;
+	}
+
+	pthread_mutex_unlock(&used_pins_lock);
+
+	return !other;
+}
+
+static void release_pin(struct ocre_platform_gpio *gpio)
+{
+	pthread_mutex_lock(&used_pins_lock);
+
+	struct ocre_platform_gpio **position = &used_pins;
+	while (*position != gpio) {
+		position = &(*position)->next;
+	}
+	*position = gpio->next;
+
+	pthread_mutex_unlock(&used_pins_lock);
 }
 
 static int set_type(const struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
@@ -155,11 +195,18 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 	gpio->fd = rc;
 	gpio->edge_fd = -1;
 
+	if (!take_pin(gpio)) {
+		LOG_ERR("A container already has the pin '%s'", options->name);
+		close_files(gpio);
+		free(gpio);
+		return -EBUSY;
+	}
+
 	rc = configure_pin(gpio, options);
 	if (rc) {
-		LOG_ERR("The pin '%s' cannot be used in this way%s: rc=%d", options->name,
-			rc == -EBUSY ? ", because somebody waits for its changes in another way" : "", rc);
+		LOG_ERR("The pin '%s' cannot be used in this way: rc=%d", options->name, rc);
 		close_files(gpio);
+		release_pin(gpio);
 		free(gpio);
 		return rc;
 	}
@@ -176,6 +223,7 @@ void ocre_platform_gpio_close(struct ocre_platform_gpio *pin)
 	}
 
 	close_files(pin);
+	release_pin(pin);
 	free(pin);
 }
 

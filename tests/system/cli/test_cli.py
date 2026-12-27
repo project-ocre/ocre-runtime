@@ -2595,19 +2595,42 @@ class Devices(TestCase):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
 
-    @needs("input_pin")
-    def test_gpio_shared(self):
-        # A pin has only one configuration. While a container waits for its changes, nobody can change it.
-        pin = f"/dev/x=gpio,{target.input_pin}"
-        self.ok(f"ocre create -n a -D {pin},edge=rising cli.wasm")
-        for options in ("edge=falling", "edge=both", "out"):
-            self.fails(f"ocre create -D {pin},{options} cli.wasm",
-                       "Failed to create container")
-        for options in ("", ",edge=rising"):
-            self.ok(f"ocre create -n b -D {pin}{options} cli.wasm")
-            self.ok("ocre rm b")
+    @needs("pins")
+    def test_gpio_one_owner(self):
+        # Until the container is removed, nobody else can have the pin, also with the same options
+        for pin, uses in target.pins.items():
+            for options in uses:
+                self.ok(
+                    f"ocre create -n a -D /dev/x=gpio,{pin}{options} cli.wasm")
+                for others in uses:
+                    self.fails(f"ocre create -D /dev/x=gpio,{pin}{others} cli.wasm",
+                               "Failed to create container")
+                self.ok("ocre rm a")
+
+    @needs("led")
+    def test_gpio_until_removed(self):
+        led = f"gpio,name={target.led},out"
+        # Not twice in the same container. When this fails, the pin is free again.
+        self.fails(f"ocre create -D /dev/x={led} -D /dev/y={led} cli.wasm",
+                   "Failed to create container")
+        self.ok(f"ocre run -d -n a -D /dev/x={led} cli.wasm wait")
+        self.fails(f"ocre create -D /dev/x={led} cli.wasm",
+                   "Failed to create container")
+        self.ok("ocre stop a")
+        self.fails(f"ocre create -D /dev/x={led} cli.wasm",
+                   "Failed to create container")
         self.ok("ocre rm a")
-        self.ok(f"ocre create -n b -D {pin},edge=falling cli.wasm")
+        self.ok(f"ocre create -n b -D /dev/x={led} cli.wasm")
+
+    @needs("gpio_port")
+    def test_gpio_name_and_port(self):
+        # Both are the same pin
+        pins = (f"port={target.gpio_port},pin=0", f"name={target.led}")
+        for one, other in (pins, reversed(pins)):
+            self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli.wasm")
+            self.fails(f"ocre create -D /dev/x=gpio,{other},out cli.wasm",
+                       "Failed to create container")
+            self.ok("ocre rm a")
 
     @needs("has_connected_button")
     def test_gpio_button(self):
@@ -2616,20 +2639,16 @@ class Devices(TestCase):
         self.assertEqual(
             "0\n", self.ok(f"ocre run --rm -D {button} cli.wasm read /dev/button/value"))
         for edge, pressed, released in (("rising", "1\n", "1\n"), ("falling", "", "0\n"), ("both", "1\n", "1\n0\n")):
-            # Several containers can wait for the same pin
-            for name in ("a", "b"):
-                self.ok(f"ocre run -d -n {name} -D {button},edge={edge} cli.wasm open /dev/button/edge out ready "
-                        f"next /dev/button/edge {released.count(chr(10))}")
-                self.wait_for_log(name, "ready\n")
+            # One container waits for what another one does, with another pin
+            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli.wasm open /dev/button/edge out ready "
+                    f"next /dev/button/edge {released.count(chr(10))}")
+            self.wait_for_log("a", "ready\n")
             self.ok(f"{led} 1")
-            for name in ("a", "b"):
-                self.wait_for_log(name, f"ready\n{pressed}")
+            self.wait_for_log("a", f"ready\n{pressed}")
             self.ok(f"{led} 0")
-            for name in ("a", "b"):
-                self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
-                self.assertEqual(f"ready\n{released}",
-                                 self.ok(f"ocre logs {name}"))
-                self.ok(f"ocre rm {name}")
+            self.assertEqual("0\n", self.ok("ocre wait a"))
+            self.assertEqual(f"ready\n{released}", self.ok("ocre logs a"))
+            self.ok("ocre rm a")
         # Reading the level does not take the change away
         go = "/dev/go=messages,topic=go"
         self.ok(f"ocre run -d -n a -D {go} -D {button},edge=both cli.wasm ls /dev/button "
@@ -2646,8 +2665,8 @@ class Devices(TestCase):
         self.ok(f"ocre run -d -n a -D {button},edge=rising cli.wasm "
                 "open /dev/button/edge out ready next /dev/button/edge 1")
         self.wait_for_log("a", "ready\n")
-        for options in ("edge=falling", "out"):
-            self.fails(f"ocre create -D {button},{options} cli.wasm",
+        for options in ("", ",edge=rising", ",edge=falling", ",out"):
+            self.fails(f"ocre create -D {button}{options} cli.wasm",
                        "Failed to create container")
         self.ok(f"{led} 1")
         self.assertEqual("0\n", self.ok("ocre wait a"))

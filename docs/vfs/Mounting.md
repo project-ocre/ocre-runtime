@@ -161,6 +161,7 @@ For the last one, the messages of Ocre say more. Without a daemon, they are in t
 | `Cannot use '...': ...` | The source of a `bind` or of a mount. The number is a negative `errno` value, for example -2 if it does not exist |
 | `Only a directory can be mounted on '/'` | |
 | `The path of a directory cannot have ':': ...` | Only for a directory with [`bind`](drivers/bind.md) |
+| `A container already has ...` | Each pin belongs to [only one container](drivers/gpio.md#one-container-for-each-pin), until it is removed |
 | `Failed to mount the device '...': rc=...` | It is after the ones above. If it is the only one, the driver has a problem: the number is a negative `errno` value |
 | `Failed to initialize the virtual files: rc=12` | On Zephyr, one of the [limits](../ZephyrConfiguration.md#limits) is too small |
 | `'...' needs the virtual files, which are not enabled` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` |
@@ -177,5 +178,5 @@ Each time that the container starts, its files are open for the first time. For 
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
 - Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. The dangerous one is [`mmio`](drivers/mmio.md#security).
-- Ocre does not check if two containers use the same thing, for example the same pin.
+- A pin belongs to [only one container](drivers/gpio.md#one-container-for-each-pin). For everything else, Ocre does not check if two containers use the same thing, for example the same file.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. A symbolic link in that directory leads to the file below, also a link that was already there, and also if the directory is read-only. Mount another directory instead.

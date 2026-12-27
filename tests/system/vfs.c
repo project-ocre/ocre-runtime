@@ -2017,7 +2017,7 @@ void test_gpio_input(void)
 
 	TEST_ASSERT_NOT_NULL(container);
 
-	/* Another one cannot take the changes away from it: three are refused, and the last two change nothing */
+	/* Another one cannot take the changes away from it */
 
 	static const char *const others[] = {
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=rising",
@@ -2029,12 +2029,8 @@ void test_gpio_input(void)
 
 	for (int i = 0; i < 5; i++) {
 		const struct ocre_container_args other_args = {.devices = LIST(others[i])};
-		struct ocre_container *other = create("vfs.wasm", &other_args);
 
-		TEST_ASSERT_TRUE_MESSAGE(!other == (i < 3), others[i]);
-		if (other) {
-			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
-		}
+		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), others[i]);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
@@ -2054,6 +2050,48 @@ void test_gpio_input(void)
 	/* Nobody uses the interrupt anymore */
 
 	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 1));
+}
+
+/* A pin belongs to one container, from when it is created until it is removed. led0 is the pin 0. */
+void test_gpio_one_owner(void)
+{
+	static const char *const devices[] = {
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out",
+		"/dev/x=gpio,name=led0,out",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,edge=both",
+	};
+	const struct ocre_container_args twice = {.devices = LIST(devices[0], "/dev/y=gpio,name=led0,out")};
+	const struct ocre_container_args neighbor = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=1,out")};
+
+	/* Also not twice in the same container. When this fails, the pin is free again. */
+
+	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+
+	for (int i = 0; i < 4; i++) {
+		const struct ocre_container_args args = {.devices = LIST(devices[i])};
+		struct ocre_container *owner = create("vfs.wasm", &args);
+		gpio_flags_t before = 0, after = 0;
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(owner, devices[i]);
+		TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, 0, &before));
+
+		for (int j = 0; j < 4; j++) {
+			const struct ocre_container_args other_args = {.devices = LIST(devices[j])};
+
+			TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), devices[j]);
+			TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, 0, &after));
+			TEST_ASSERT_EQUAL_HEX32(before, after);
+		}
+
+		/* The other pins are free */
+
+		struct ocre_container *other = create("vfs.wasm", &neighbor);
+
+		TEST_ASSERT_NOT_NULL(other);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner));
+	}
 }
 
 /* What the devicetree of the test says about these pins: check boards/native_sim_64.overlay */
@@ -2116,14 +2154,17 @@ void test_gpio_led_strip(void)
 
 	expect_strip(0, 0, 0);
 
-	/* The second container has the same LEDs. It is off again, and each container only knows what it has written.
-	 */
+	/* The LEDs keep their level when the first container is removed. For the second one, they are off again. */
 
 	struct ocre_container *first = create("vfs.wasm", &args);
 	TEST_ASSERT_NOT_NULL(first);
 	expect_strip(0, 0, BRIGHTNESS);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first));
 	expect_success(first);
+	expect_strip(BRIGHTNESS, 0, 0);
+	TEST_ASSERT_NULL(create("vfs.wasm", &args));
+	expect_strip(BRIGHTNESS, 0, 0);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
 	expect_strip(BRIGHTNESS, 0, 0);
 
 	struct ocre_container *second = create("vfs.wasm", &args);
@@ -2133,7 +2174,6 @@ void test_gpio_led_strip(void)
 	expect_success(second);
 	expect_strip(BRIGHTNESS, 0, 0);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, second));
 	expect_strip(BRIGHTNESS, 0, 0);
 
@@ -2544,6 +2584,7 @@ int main(void)
 #ifdef CONFIG_GPIO_EMUL
 	RUN_TEST(test_gpio_output);
 	RUN_TEST(test_gpio_input);
+	RUN_TEST(test_gpio_one_owner);
 	RUN_TEST(test_gpio_name);
 #ifdef CONFIG_OCRE_GPIO_LED_STRIP
 	RUN_TEST(test_gpio_led_strip);

@@ -62,14 +62,15 @@ struct ocre_platform_gpio_options {
 /**
  * @brief Start using a pin
  *
- * An output is then not active. If it fails, the log has the reason.
+ * An output is then not active. Nobody else can have this pin until ocre_platform_gpio_close(). If it fails, the log
+ * has the reason.
  *
  * @param options Which pin, and how to use it. The texts are only valid until this returns
  * @param[out] pin The pin. Release it with ocre_platform_gpio_close()
  *
  * @return 0 on success, or a negative errno value: -ENODEV if there is no such name or port, -EINVAL if the port does
- * not have this pin, -ENOTSUP if the platform or the pin cannot do what the options say, -EBUSY if somebody waits for
- * the changes of this pin with another edge or configuration, and would lose them
+ * not have this pin, -ENOTSUP if the platform or the pin cannot do what the options say, -EBUSY if somebody already
+ * has this pin
  */
 int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin);
 
