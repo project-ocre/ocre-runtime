@@ -2714,6 +2714,35 @@ class TcpServer(TestCase):
         client.sendall(b"hello\n")
         self.assertEqual("hello\n", self.receive(client))
 
+    @needs("other_interface")
+    def test_server_of_another_interface(self):
+        # Who comes over the interface of the test is refused. QEMU itself accepts the connection, and then ends it.
+        self.device += f",interface={target.other_interface}"
+        self.start("c", "open /s out ready accept /s x put x hello")
+        try:
+            answer = self.receive(self.connect())
+        except ConnectionError:
+            answer = ""
+        self.assertEqual("", answer)
+        self.assertStatus("RUNNING", "c")
+        if target.other_interface == "lo":
+            # The programs of the same device can connect
+            self.assertEqual("hello\n", self.ok(
+                f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={self.port} cli.wasm connect /c next /c 1"))
+
+    @needs("other_interface")
+    def test_client_of_another_interface(self):
+        # It cannot reach the server of the test
+        command = "cli.wasm out ready connect /c out connected"
+        address = f"dst={target.server},port={server.port}"
+        device = f"-D /c=tcp_client,{address},interface="
+        self.ok(f"ocre run -d -n c {device}{target.other_interface} {command}")
+        self.wait_until_ready()
+        # This one starts later. So when it has a connection, the first one would have it too.
+        self.assertEqual("ready\nconnected\n", self.ok(
+            f"ocre run --rm {device}{target.interface} {command}"))
+        self.assertEqual("ready\n", self.ok("ocre logs c"))
+
     def test_no_interface(self):
         if target.has_interfaces:
             self.skipTest("This system can choose the interface")

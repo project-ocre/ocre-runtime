@@ -293,6 +293,7 @@ config OCRE_VFS_TCP_CLIENT
 	bool "Driver 'tcp_client'"
 	default y
 	depends on NET_IPv4 && NET_TCP
+	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A file which is a connection to a server, or a directory where the
@@ -303,6 +304,7 @@ config OCRE_VFS_TCP_SERVER
 	default y
 	depends on NET_IPv4 && NET_TCP
 	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
+	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A file which is a server: accept() gives a new file for each client.
@@ -312,6 +314,7 @@ config OCRE_VFS_NET
 	default y
 	depends on NET_IPv4 && NET_TCP
 	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
+	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A directory for the whole network: connections to every server, and

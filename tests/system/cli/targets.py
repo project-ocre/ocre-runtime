@@ -149,6 +149,9 @@ class Target:
     #: The network interface between the test and the containers, if the test knows its name
     interface = None
 
+    #: Another one, which does not lead to the test
+    other_interface = None
+
     #: A GPIO port where pin 0 can be used as an output
     gpio_port = None
 
@@ -212,9 +215,15 @@ class Target:
         return self.open_terminal()
 
 
+def other_interface():
+    """One of this computer that is not the loopback. None if there is no other one."""
+    return next((name for _, name in socket.if_nameindex() if name != "lo"), None)
+
+
 class Linux(Target):
     examples = ("linux",)
     interface = "lo"
+    other_interface = other_interface()
     has_other_context = True
 
     def __init__(self, ocre):
@@ -491,6 +500,7 @@ class OciImage(Daemon):
     examples = ()
     # Its name depends on Docker and Podman
     interface = None
+    other_interface = None
     # The computers of CI that build the image do not have it
     has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
     # There, this is the OCI container, and not this computer
@@ -719,7 +729,6 @@ class Nuttx(Target):
     examples = ("nuttx",)
 
     mode = "monolithic"
-    has_interfaces = False
     led = "led0"
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
@@ -767,7 +776,12 @@ class Nuttx(Target):
             f.write(b"\xff" * (64 if self.is_qemu else 16) * 1024 * 1024)
         if not self.is_qemu:
             self.command = [nuttx]
+            # It uses the sockets of the computer, which also has the interfaces
+            self.interface = Linux.interface
+            self.other_interface = Linux.other_interface
         else:
+            self.interface = "eth0"
+            self.other_interface = "lo"
             # Inside of QEMU, this is the computer
             self.server = "10.0.2.2"
             forwards = "".join(f",hostfwd=tcp:{self.address}:{port}-:{port}"
@@ -870,6 +884,8 @@ class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     has_connected_button = False
     ssh_port = 2222
+    interface = "wlan0"
+    other_interface = "lo"
 
     # pylint: disable-next=super-init-not-called
     def __init__(self, serial, address, server, certificates, connect):
