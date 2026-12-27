@@ -129,8 +129,10 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFI
 
 ## The arguments of create()
 
-| Argument | Meaning | Can be `NULL` |
-|----------|---------|---------------|
+`create()` gets a pointer to a `struct ocre_runtime_create_args`, which has these members:
+
+| Member | Meaning | Can be `NULL` |
+|--------|---------|---------------|
 | `container_id` | Name of the container | No |
 | `img_path` | Path of the image. If the working directory is relative, as the default one on Linux, this is relative too | No |
 | `context_workdir` | [Working directory of the context](#the-context). If you do not need it, ignore it | No |
@@ -143,11 +145,13 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFI
 
 The lists end with `NULL`. A list can also be there, but be empty.
 
-**Most of these pointers are only valid until `create()` returns.** Copy what you need later:
+Ocre sets all the members. If you call the `create()` of another runtime engine yourself, only `img_path` must be there. For the other members, zero is a good default: no list, no memory, and the standard streams of the program. A later version of Ocre can add members, and zero then means the same as before.
 
-| Valid until | Arguments |
-|-------------|-----------|
-| `create()` returns | `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices` |
+**Most of these pointers are only valid until `create()` returns**, and so is the structure. Copy what you need later:
+
+| Valid until | Members |
+|-------------|---------|
+| `create()` returns | The structure, `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
 
 The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.

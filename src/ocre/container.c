@@ -1137,10 +1137,22 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		goto error_sem;
 	}
 
-	container->runtime_context = container->runtime->create(
-		container_id, img_path, context_workdir, (const char **)config->capabilities,
-		(const char **)container->argv, (const char **)container->envp, (const char **)devices, shared_heap,
-		shared_heap_size, stdin_fd, stdout_fd, stderr_fd);
+	const struct ocre_runtime_create_args args = {
+		.container_id = container_id,
+		.img_path = img_path,
+		.context_workdir = context_workdir,
+		.capabilities = (const char **)config->capabilities,
+		.argv = (const char **)container->argv,
+		.envp = (const char **)container->envp,
+		.devices = (const char **)devices,
+		.shared_heap = shared_heap,
+		.shared_heap_size = shared_heap_size,
+		.stdin_fd = stdin_fd,
+		.stdout_fd = stdout_fd,
+		.stderr_fd = stderr_fd,
+	};
+
+	container->runtime_context = container->runtime->create(&args);
 
 	ocre_util_string_array_free(devices);
 
