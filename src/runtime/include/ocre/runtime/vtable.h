@@ -13,6 +13,85 @@
 #include <semaphore.h>
 
 /**
+ * @brief What a runtime engine needs to create an instance
+ * @headerfile vtable.h <ocre/runtime/vtable.h>
+ *
+ * Ocre sets all the members. Who calls the runtime engine without Ocre, for example another runtime engine, only needs
+ * img_path: zero is a good default for all the others. A later version of Ocre can have more members, and zero then
+ * means the same as before.
+ */
+struct ocre_runtime_create_args {
+	/** @brief Name of the container
+	 *
+	 * It is only valid until create() returns.
+	 */
+	const char *container_id;
+
+	/** @brief Path to the image file
+	 *
+	 * It is relative if the working directory of the context is relative, as the default one on Linux is. It is
+	 * only valid until create() returns.
+	 */
+	const char *img_path;
+
+	/** @brief Working directory of the context that the instance belongs to
+	 *
+	 * It can be relative. It is different for each context, and the same for all its containers, also if they run
+	 * in different processes. It is only for what connects the containers of a context, such as some drivers of
+	 * virtual files. With NULL, these do not work. A runtime engine without this ignores it. The container must not
+	 * get access to this directory. The string is only valid until create() returns.
+	 */
+	const char *context_workdir;
+
+	/** @brief A NULL-terminated array of capabilities for the runtime instance
+	 *
+	 * NULL if there are none. It is only valid until create() returns.
+	 */
+	const char **capabilities;
+
+	/** @brief A NULL-terminated array of command line arguments to be passed to the container
+	 *
+	 * NULL if there are none. It is valid until the instance is destroyed.
+	 */
+	const char **argv;
+
+	/** @brief A NULL-terminated array of environment variables to be passed to the container
+	 *
+	 * NULL if there are none. It is valid until the instance is destroyed.
+	 */
+	const char **envp;
+
+	/** @brief A NULL-terminated array of the files and directories for the runtime instance
+	 *
+	 * They are in the form "PATH=DRIVER[,OPTION[=VALUE]]...". NULL if there are none. The mounts, and the root
+	 * directory for the filesystem capability, are here too, as "PATH=bind,src=SOURCE[,ro]". Each path is absolute,
+	 * only there once, and does not have ".", ".." or repeated '/'. If the runtime engine does not support one of
+	 * them, it must fail instead of ignoring it. The array is only valid until create() returns.
+	 */
+	const char **devices;
+
+	/** @brief Memory that the containers with the ocre:shared_heap capability in the same context have in common
+	 *
+	 * It is valid until the instance is destroyed. NULL if the instance does not have this capability.
+	 */
+	void *shared_heap;
+
+	/** @brief Size of shared_heap in bytes, or 0 if it is NULL */
+	size_t shared_heap_size;
+
+	/** @brief File descriptor for the standard input. It should be valid and open. */
+	int stdin_fd;
+
+	/** @brief File descriptor for the standard output. It should be valid and open. 0 for the one of this program.
+	 */
+	int stdout_fd;
+
+	/** @brief File descriptor for the standard error. It should be valid and open. 0 for the one of this program.
+	 */
+	int stderr_fd;
+};
+
+/**
  * @brief Runtime Engine Virtual Table
  * @headerfile vtable.h <ocre/runtime/vtable.h>
  *
@@ -64,36 +143,11 @@ struct ocre_runtime_vtable {
 	 * can be anything managed internally by the runtime engine. It cannot be NULL, as it will indicate
 	 * error. This value is passed as a parameter to the other functions in this interface.
 	 *
-	 * @param container_id Name of the container. Never NULL. It is only valid until this function returns.
-	 * @param img_path Path to the image file. It is relative if the working directory of the context is relative,
-	 * as the default one on Linux is.
-	 * @param context_workdir Working directory of the context that the instance belongs to. Never NULL, but it can
-	 * be relative. It is different for each context, and the same for all its containers, also if they run in
-	 * different processes. It is only for what connects the containers of a context, such as some drivers of
-	 * virtual files. A runtime engine without this ignores it. The container must not get access to this
-	 * directory. The string is only valid until this function returns.
-	 * @param capabilities A NULL-terminated array of capabilities for the runtime instance
-	 * @param argv A NULL-terminated array of command line arguments to be passed to the
-	 * container
-	 * @param envp A NULL-terminated array of environment variables to be passed to the
-	 * container
-	 * @param devices A NULL-terminated array of the files and directories for the runtime instance, in the form
-	 * "PATH=DRIVER[,OPTION[=VALUE]]...". Can be NULL. The mounts, and the root directory for the filesystem
-	 * capability, are here too, as "PATH=bind,src=SOURCE[,ro]". Each path is absolute, only there once, and does
-	 * not have ".", ".." or repeated '/'. If the runtime engine does not support one of them, it must fail instead
-	 * of ignoring it.
-	 * @param shared_heap Memory that the containers with the ocre:shared_heap capability in the same context have
-	 * in common. It is valid until the instance is destroyed. NULL if the instance does not have this capability.
-	 * @param shared_heap_size Size of shared_heap in bytes, or 0 if it is NULL
-	 * @param stdin_fd The file descriptor to use for stdin. Should be valid and open
-	 * @param stdout_fd The file descriptor to use for stdout. Should be valid and open
-	 * @param stderr_fd The file descriptor to use for stderr. Should be valid and open
+	 * @param args What the instance needs. The structure is only valid until this function returns.
 	 *
 	 * @return Pointer to the runtime context on success, NULL on failure
 	 */
-	void *(*create)(const char *container_id, const char *img_path, const char *context_workdir,
-			const char **capabilities, const char **argv, const char **envp, const char **devices,
-			void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd);
+	void *(*create)(const struct ocre_runtime_create_args *args);
 
 	/**
 	 * @brief Destroy a runtime instance

@@ -151,9 +151,7 @@ static bool init_cond(pthread_cond_t *cond)
 	return ok;
 }
 
-static void *script_create(const char *container_id, const char *img_path, const char *context_workdir,
-			   const char **capabilities, const char **argv, const char **envp, const char **devices,
-			   void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+static void *script_create(const struct ocre_runtime_create_args *args)
 {
 	/* The scripts have no use for the arguments, the environment and the input, so these are ignored. But whoever
 	 * asks for a capability or a device expects the container to have it. The mounts are devices too.
@@ -162,7 +160,7 @@ static void *script_create(const char *container_id, const char *img_path, const
 	 * virtual files of Ocre gives it to ocre_vfs_create().
 	 */
 
-	if ((capabilities && *capabilities) || (devices && *devices)) {
+	if ((args->capabilities && *args->capabilities) || (args->devices && *args->devices)) {
 		fprintf(stderr, "Scripts do not support capabilities, mounts and devices\n");
 		return NULL;
 	}
@@ -172,14 +170,16 @@ static void *script_create(const char *container_id, const char *img_path, const
 		return NULL;
 	}
 
-	script->stdout_fd = stdout_fd;
-	script->stderr_fd = stderr_fd;
+	/* Ocre always sets these. Somebody else could leave them at 0. */
+
+	script->stdout_fd = args->stdout_fd ? args->stdout_fd : STDOUT_FILENO;
+	script->stderr_fd = args->stderr_fd ? args->stderr_fd : STDERR_FILENO;
 
 	/* Ocre does not check if the image exists, and the path is not valid after we return */
 
-	script->image = fopen(img_path, "r");
+	script->image = fopen(args->img_path, "r");
 	if (!script->image) {
-		perror(img_path);
+		perror(args->img_path);
 		goto error_script;
 	}
 

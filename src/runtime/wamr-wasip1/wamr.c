@@ -568,14 +568,13 @@ static const char **add_network(const char **devices)
 }
 #endif
 
-static void *instance_create(const char *container_id, const char *img_path, const char *context_workdir,
-			     const char **capabilities, const char **argv, const char **envp, const char **devices,
-			     void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+static void *instance_create(const struct ocre_runtime_create_args *args)
 {
 	struct wamr_context *context = NULL;
+	const char **devices = args->devices;
 	const char **with_network = NULL; /* The devices, if there is one more */
 
-	if (!img_path) {
+	if (!args->img_path) {
 		LOG_ERR("Invalid arguments");
 		return NULL;
 	}
@@ -598,7 +597,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 	 * as the container is guaranteed to only free it after our destruction
 	 */
 
-	context->envp = (char **)envp;
+	context->envp = (char **)args->envp;
 
 	int envn = 0;
 	while (context->envp && context->envp[envn]) {
@@ -610,7 +609,7 @@ static void *instance_create(const char *container_id, const char *img_path, con
 	 */
 
 	int argc = 0;
-	while (argv && argv[argc]) {
+	while (args->argv && args->argv[argc]) {
 		argc++;
 	}
 
@@ -624,18 +623,18 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	memset(context->argv, 0, sizeof(char *) * (argc + 2));
 
-	context->argv[0] = strdup(img_path);
+	context->argv[0] = strdup(args->img_path);
 	if (!context->argv[0]) {
 		goto error;
 	}
 
 	for (int i = 0; i < argc; i++) {
-		context->argv[i + 1] = (char *)argv[i];
+		context->argv[i + 1] = (char *)args->argv[i];
 	}
 
 	/* Memory-map file */
 
-	context->buffer = ocre_platform_load_file(img_path, &context->size);
+	context->buffer = ocre_platform_load_file(args->img_path, &context->size);
 	if (!context->buffer) {
 		LOG_ERR("Failed to load wasm program into buffer errno=%d", errno);
 		goto error;
@@ -656,10 +655,10 @@ static void *instance_create(const char *container_id, const char *img_path, con
 
 	/* Process capabilities */
 
-	for (const char **cap = capabilities; cap && *cap; cap++) {
+	for (const char **cap = args->capabilities; cap && *cap; cap++) {
 		if (!strcmp(*cap, "ocre:shared_heap")) {
 #ifdef CONFIG_OCRE_SHARED_HEAP
-			context->shared_heap = get_shared_heap(shared_heap, shared_heap_size);
+			context->shared_heap = get_shared_heap(args->shared_heap, args->shared_heap_size);
 			if (!context->shared_heap) {
 				goto error;
 			}
@@ -708,13 +707,14 @@ static void *instance_create(const char *container_id, const char *img_path, con
 #endif
 	}
 
-	if (add_devices(context, devices, context_workdir)) {
+	if (add_devices(context, devices, args->context_workdir)) {
 		goto error;
 	}
 
 	wasm_runtime_set_wasi_args_ex(context->module, NULL, 0, (const char **)context->dir_map_list,
-				      context->dir_map_list_len, envp, envn, context->argv, argc + 1, stdin_fd,
-				      stdout_fd, stderr_fd);
+				      context->dir_map_list_len, args->envp, envn, context->argv, argc + 1,
+				      args->stdin_fd, args->stdout_fd ? args->stdout_fd : STDOUT_FILENO,
+				      args->stderr_fd ? args->stderr_fd : STDERR_FILENO);
 
 	free(with_network);
 

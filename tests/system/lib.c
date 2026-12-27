@@ -11,6 +11,8 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -173,9 +175,7 @@ static pthread_t fake_starter;
 static int fake_signal;
 #endif
 
-static void *fake_create(const char *container_id, const char *img_path, const char *context_workdir,
-			 const char **capabilities, const char **argv, const char **envp, const char **devices,
-			 void *shared_heap, size_t shared_heap_size, int stdin_fd, int stdout_fd, int stderr_fd)
+static void *fake_create(const struct ocre_runtime_create_args *args)
 {
 	return &fake_stop;
 }
@@ -427,6 +427,69 @@ void test_ocre_initialize_vtable_init_err_no_deinit(void)
 	TEST_ASSERT_EQUAL_INT(1, fake_deinit_count);
 }
 
+#ifndef __ZEPHYR__
+
+extern const struct ocre_runtime_vtable ocre_wamr_vtable;
+
+/* A runtime engine that uses the built-in one, and only knows the image */
+static void *create_with_image(const struct ocre_runtime_create_args *args)
+{
+	return ocre_wamr_vtable.create(&(const struct ocre_runtime_create_args){.img_path = args->img_path});
+}
+
+void test_runtime_engine_defaults(void)
+{
+	const struct ocre_runtime_vtable runtime = {
+		.runtime_name = "image",
+		.create = create_with_image,
+		.destroy = ocre_wamr_vtable.destroy,
+		.thread_execute = ocre_wamr_vtable.thread_execute,
+		.kill = ocre_wamr_vtable.kill,
+	};
+	const struct ocre_container_args args = {
+		.runtime = "image",
+		.argv = (const char *[]){"Zirigdum", NULL},
+	};
+	static char output[4096];
+	int stdout_pair[2];
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&runtime, NULL}));
+
+	struct ocre_context *context = ocre_create_context(NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "print_args.wasm", NULL, true, &args);
+
+	/* It writes to the output of this program, so this is a socket while it runs */
+
+	fflush(stdout);
+
+	const int saved = dup(STDOUT_FILENO);
+
+	dup2(stdout_pair[1], STDOUT_FILENO);
+
+	const int rc = ocre_container_start(container) || ocre_container_wait(container, &status);
+
+	fflush(stdout);
+	dup2(saved, STDOUT_FILENO);
+	close(saved);
+	close(stdout_pair[1]);
+
+	/* The runtime engine must be valid until here */
+
+	ocre_deinitialize();
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_GREATER_THAN_INT(0, read(stdout_pair[0], output, sizeof(output) - 1));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "argv[0]="), output);
+	TEST_ASSERT_NULL(strstr(output, "Zirigdum"));
+
+	close(stdout_pair[0]);
+}
+
+#endif /* __ZEPHYR__ */
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -440,6 +503,7 @@ int main(void)
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_start_interrupted);
 	RUN_TEST(test_ocre_container_wait_restarted);
+	RUN_TEST(test_runtime_engine_defaults);
 #endif
 	RUN_TEST(test_ocre_container_wait_paused);
 	RUN_TEST(test_ocre_context_destroy_paused);
