@@ -1,0 +1,867 @@
+net: Use the network device of SO_BINDTODEVICE for TCP and UDP.
+
+A TCP server ignored the option, and got the connections of all the devices.
+A TCP client used the device of the route.
+
+https://github.com/apache/nuttx/pull/24241, without its documentation.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/include/sys/socket.h b/include/sys/socket.h
+index 03eb93ef..de6ca8c8 100644
+--- a/include/sys/socket.h
++++ b/include/sys/socket.h
+@@ -225,6 +225,11 @@
+                             * arg: returns an integer value
+                             */
+ #define SO_BINDTODEVICE 70 /* Bind this socket to a specific network device.
++                            * A TCP socket connects over this device, and a
++                            * listening one only gets the connections that
++                            * arrive on it.
++                            * arg: string, the name of the device.  An empty
++                            * string removes the binding.
+                             */
+ #define SO_PEERCRED     71 /* Return the credentials of the peer process
+                             * connected to this socket.
+diff --git a/net/arp/arp.h b/net/arp/arp.h
+index 5e43b39d..a401eb6e 100644
+--- a/net/arp/arp.h
++++ b/net/arp/arp.h
+@@ -251,7 +251,7 @@ void arp_ipin(FAR struct net_driver_s *dev);
+ void arp_out(FAR struct net_driver_s *dev);
+ 
+ /****************************************************************************
+- * Name: arp_send
++ * Name: arp_send and arp_send_dev
+  *
+  * Description:
+  *   The arp_send() call may be to send an ARP request to resolve an IPv4
+@@ -264,7 +264,11 @@ void arp_out(FAR struct net_driver_s *dev);
+  *   the IP address mapping is now in the ARP table, or (2) a configurable
+  *   number of timeouts occur without receiving the ARP replay.
+  *
++ *   arp_send_dev() sends the request on the given device.  arp_send()
++ *   selects it by the route.  They only differ with SO_BINDTODEVICE.
++ *
+  * Input Parameters:
++ *   dev      The device, or NULL to select it by the route.
+  *   ipaddr   The IP address to be queried.
+  *
+  * Returned Value:
+@@ -281,10 +285,14 @@ void arp_out(FAR struct net_driver_s *dev);
+  *
+  ****************************************************************************/
+ 
+-#ifdef CONFIG_NET_ARP_SEND
+-int arp_send(in_addr_t ipaddr);
+-#else
++#ifndef CONFIG_NET_ARP_SEND
+ #  define arp_send(i) (0)
++#elif defined(CONFIG_NET_BINDTODEVICE)
++int arp_send_dev(FAR struct net_driver_s *dev, in_addr_t ipaddr);
++#  define arp_send(i) arp_send_dev(NULL, i)
++#else
++int arp_send(in_addr_t ipaddr);
++#  define arp_send_dev(d,i) arp_send(i)
+ #endif
+ 
+ /****************************************************************************
+diff --git a/net/arp/arp_send.c b/net/arp/arp_send.c
+index 8e598fef..1873cf6d 100644
+--- a/net/arp/arp_send.c
++++ b/net/arp/arp_send.c
+@@ -174,7 +174,7 @@ static uint32_t arp_send_eventhandler(FAR struct net_driver_s *dev,
+  ****************************************************************************/
+ 
+ /****************************************************************************
+- * Name: arp_send
++ * Name: arp_send and arp_send_dev
+  *
+  * Description:
+  *   The arp_send() call may be to send an ARP request to resolve an IP
+@@ -187,7 +187,11 @@ static uint32_t arp_send_eventhandler(FAR struct net_driver_s *dev,
+  *   address mapping is now in the ARP table, or (2) a configurable number
+  *   of timeouts occur without receiving the ARP replay.
+  *
++ *   arp_send_dev() sends the request on the given device.  arp_send()
++ *   selects it by the route.  They only differ with SO_BINDTODEVICE.
++ *
+  * Input Parameters:
++ *   dev      The device, or NULL to select it by the route.
+  *   ipaddr   The IP address to be queried (in network order).
+  *
+  * Returned Value:
+@@ -204,9 +208,15 @@ static uint32_t arp_send_eventhandler(FAR struct net_driver_s *dev,
+  *
+  ****************************************************************************/
+ 
++#ifdef CONFIG_NET_BINDTODEVICE
++int arp_send_dev(FAR struct net_driver_s *dev, in_addr_t ipaddr)
++#else
+ int arp_send(in_addr_t ipaddr)
++#endif
+ {
++#ifndef CONFIG_NET_BINDTODEVICE
+   FAR struct net_driver_s *dev;
++#endif
+   FAR struct arp_send_info_s *info;
+   FAR struct arp_send_s *state;
+   FAR struct arp_notify_s *notify;
+@@ -242,7 +252,13 @@ int arp_send(in_addr_t ipaddr)
+ 
+   /* Get the device that can route this request */
+ 
+-  dev = netdev_findby_ripv4addr(INADDR_ANY, ipaddr);
++#ifdef CONFIG_NET_BINDTODEVICE
++  if (!dev)
++#endif
++    {
++      dev = netdev_findby_ripv4addr(INADDR_ANY, ipaddr);
++    }
++
+   if (!dev)
+     {
+       nerr("ERROR: Unreachable: %08lx\n", (unsigned long)ipaddr);
+diff --git a/net/socket/Kconfig b/net/socket/Kconfig
+index b2ea531e..3ed7f171 100644
+--- a/net/socket/Kconfig
++++ b/net/socket/Kconfig
+@@ -111,9 +111,12 @@ config NET_BINDTODEVICE
+ 	default n
+ 	select NETDEV_IFINDEX
+ 	---help---
+-		Enable support for the NET_BINDTODEVICE socket option.
+-		Linux has SO_BINDTODEVICE but in NuttX this option is instead
+-		specific to the UDP protocol.
++		Enable support for the SO_BINDTODEVICE socket option, which binds
++		a socket to one network device, as on Linux.  The device is used
++		to select where TCP, UDP and ICMP sockets send.  A listening TCP
++		socket only gets the connections that arrive on the device, and a
++		UDP socket only the datagrams.  Sockets that are bound to
++		different devices can listen on the same port.
+ 
+ endif # NET_SOCKOPTS
+ 
+diff --git a/net/socket/setsockopt.c b/net/socket/setsockopt.c
+index 518f6a9d..38dd3528 100644
+--- a/net/socket/setsockopt.c
++++ b/net/socket/setsockopt.c
+@@ -211,6 +211,10 @@ static int psock_socketlevel_option(FAR struct socket *psock, int option,
+        * local address yet. This option can be used to "force" the interface
+        * used to send the UDP traffic in this connection. Note that it does
+        * NOT only apply to broadcast packets.
++       *
++       * A TCP socket connects over the device.  A listening one only gets
++       * the connections that arrive on the device.  A change of the device
++       * is valid from the next SYN.
+        */
+ 
+       case SO_BINDTODEVICE:  /* Bind socket to a specific network device */
+diff --git a/net/tcp/tcp.h b/net/tcp/tcp.h
+index cc849f5b..ec847d36 100644
+--- a/net/tcp/tcp.h
++++ b/net/tcp/tcp.h
+@@ -223,6 +223,16 @@
+ #  error "CONFIG_NET_TCP_RTO must stay within [TCP_RTO_MIN, TCP_RTO_MAX]"
+ #endif
+ 
++/* The device to resolve the address of the peer on.  NULL: the route selects
++ * it, but this can be another device than the one of SO_BINDTODEVICE.
++ */
++
++#ifdef CONFIG_NET_BINDTODEVICE
++#  define TCP_RESOLVE_DEV(conn) ((conn)->dev)
++#else
++#  define TCP_RESOLVE_DEV(conn) NULL
++#endif
++
+ /****************************************************************************
+  * Public Type Definitions
+  ****************************************************************************/
+@@ -452,6 +462,14 @@ struct tcp_conn_s
+   FAR struct tcp_backlog_s *backlog;
+ #endif
+ 
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* The listener that answered the SYN of this connection.  Only compare
++   * it: the listener can be gone.
++   */
++
++  FAR struct tcp_conn_s *listener;
++#endif
++
+ #ifdef CONFIG_NET_TCP_KEEPALIVE
+   /* There fields manage TCP/IP keep-alive.  All times are in units of the
+    * system clock tick.
+@@ -750,7 +768,8 @@ int tcp_local_ipv4_device(FAR struct tcp_conn_s *conn);
+  *
+  * Returned Value:
+  *   Zero (OK) is returned on success.  A negated errno value is returned
+- *   on failure.  -ENETUNREACH is the only expected error value.
++ *   on failure:  -ENETUNREACH, or -ENODEV if the device of SO_BINDTODEVICE
++ *   is gone.
+  *
+  ****************************************************************************/
+ 
+@@ -792,7 +811,8 @@ int tcp_local_ipv6_device(FAR struct tcp_conn_s *conn);
+  *
+  * Returned Value:
+  *   Zero (OK) is returned on success.  A negated errno value is returned
+- *   on failure.  -EHOSTUNREACH is the only expected error value.
++ *   on failure:  -ENETUNREACH, or -ENODEV if the device of SO_BINDTODEVICE
++ *   is gone.
+  *
+  ****************************************************************************/
+ 
+@@ -1399,14 +1419,27 @@ void tcp_stop_timer(FAR struct tcp_conn_s *conn);
+  * Name: tcp_findlistener
+  *
+  * Description:
+- *   Return the connection listener for connections on this port (if any)
++ *   Return the connection listener for connections on this port (if any).
++ *   A listener that is bound to another device (SO_BINDTODEVICE) does not
++ *   match.  One that is bound to this device goes before one that is not
++ *   bound.
++ *
++ * Input Parameters:
++ *   uaddr   - The local address
++ *   portno  - The local port, in network byte order
++ *   domain  - IP domain (PF_INET or PF_INET6)
++ *   ifindex - The index of the device, or 0 for any device
+  *
+  * Assumptions:
+  *   The network is locked
+  *
+  ****************************************************************************/
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
++                                        uint16_t portno, uint8_t domain,
++                                        uint8_t ifindex);
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+ FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
+                                         uint16_t portno,
+                                         uint8_t domain);
+diff --git a/net/tcp/tcp_conn.c b/net/tcp/tcp_conn.c
+index 4c6b64c7..b555fb1d 100644
+--- a/net/tcp/tcp_conn.c
++++ b/net/tcp/tcp_conn.c
+@@ -111,7 +111,7 @@ static uint32_t g_tcp_listid;
+  ****************************************************************************/
+ 
+ /****************************************************************************
+- * Name: tcp_listener
++ * Name: tcp_listener and tcp_listener_on
+  *
+  * Description:
+  *   Given a local port number (in network byte order), find the TCP
+@@ -123,13 +123,28 @@ static uint32_t g_tcp_listid;
+  *   reuse: the new socket has SO_REUSEADDR.  A connection that has it too
+  *   does not count, a listener always does (as Linux).
+  *
++ *   ifindex: the device that the new socket is bound to, or 0 (as
++ *   tcp_listener()).  A socket that is bound to another device does not
++ *   count.
++ *
+  ****************************************************************************/
+ 
++#ifdef CONFIG_NET_BINDTODEVICE
++#  define tcp_listener(d,a,p,r) tcp_listener_on(d,a,p,r,0)
++static FAR struct tcp_conn_s *
++tcp_listener_on(uint8_t domain, FAR const union ip_addr_u *ipaddr,
++                uint16_t portno, bool reuse, uint8_t ifindex)
++#else
++#  define tcp_listener_on(d,a,p,r,i) tcp_listener(d,a,p,r)
+ static FAR struct tcp_conn_s *tcp_listener(uint8_t domain,
+                                            FAR const union ip_addr_u *ipaddr,
+                                            uint16_t portno, bool reuse)
++#endif
+ {
+   FAR struct tcp_conn_s *conn = NULL;
++#ifdef CONFIG_NET_BINDTODEVICE
++  uint8_t boundto;
++#endif
+ 
+   /* Check if this port number is in use by any active UIP TCP connection */
+ 
+@@ -142,6 +157,14 @@ static FAR struct tcp_conn_s *tcp_listener(uint8_t domain,
+         }
+ #endif
+ 
++#ifdef CONFIG_NET_BINDTODEVICE
++      boundto = conn->sconn.s_boundto;
++      if (ifindex != 0 && boundto != 0 && boundto != ifindex)
++        {
++          continue;
++        }
++#endif
++
+       /* Check if this connection is open and the local port assignment
+        * matches the requested port number.
+        */
+@@ -163,7 +186,10 @@ static FAR struct tcp_conn_s *tcp_listener(uint8_t domain,
+  * 0 in the ip_binding_u union, ipaddr can be passed in through directly.
+  */
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++  return tcp_findlistener((FAR union ip_binding_u *)ipaddr,
++                          portno, domain, ifindex);
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+   return tcp_findlistener((FAR union ip_binding_u *)ipaddr,
+                           portno, domain);
+ #else
+@@ -177,7 +203,8 @@ static FAR struct tcp_conn_s *tcp_listener(uint8_t domain,
+  * Description:
+  *   Verify or select the local port of bind().  If both sockets have
+  *   SO_REUSEADDR, a connection on the port (for example in TIME_WAIT)
+- *   does not conflict.  Otherwise as tcp_selectport().
++ *   does not conflict.  Two sockets that are bound to different devices
++ *   do not conflict.  Otherwise as tcp_selectport().
+  *
+  ****************************************************************************/
+ 
+@@ -185,12 +212,18 @@ static int tcp_bindport(FAR struct tcp_conn_s *conn, uint8_t domain,
+                         FAR const union ip_addr_u *ipaddr, uint16_t portno)
+ {
+ #ifdef CONFIG_NET_SOCKOPTS
++  bool reuse = _SO_GETOPT(conn->sconn.s_options, SO_REUSEADDR);
++  uint8_t ifindex = 0;
+   int ret = portno;
+ 
+-  if (portno != 0 && _SO_GETOPT(conn->sconn.s_options, SO_REUSEADDR))
++#  ifdef CONFIG_NET_BINDTODEVICE
++  ifindex = conn->sconn.s_boundto;
++#  endif
++
++  if (portno != 0 && (reuse || ifindex != 0))
+     {
+       tcp_conn_list_lock();
+-      if (tcp_listener(domain, ipaddr, portno, true)
++      if (tcp_listener_on(domain, ipaddr, portno, reuse, ifindex)
+ #  ifdef CONFIG_NET_NAT
+           || nat_port_inuse(domain, IP_PROTO_TCP, ipaddr, portno)
+ #  endif
+@@ -578,6 +611,15 @@ static bool tcp_is_syn_backlog(FAR struct tcp_conn_s *listener,
+       return false;
+     }
+ 
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* A listener on another device can have the same address and port */
++
++  if (conn->listener != listener)
++    {
++      return false;
++    }
++#endif
++
+ #if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+   return tcp_conn_cmp(listener->domain,
+                       (FAR const union ip_addr_u *)&listener->u,
+@@ -1505,6 +1547,7 @@ FAR struct tcp_conn_s *tcp_alloc_accept(FAR struct net_driver_s *dev,
+ #  endif
+ #  ifdef CONFIG_NET_BINDTODEVICE
+       conn->sconn.s_boundto  = listener->sconn.s_boundto;
++      conn->listener         = listener;
+ #  endif
+ #endif
+ 
+@@ -1813,7 +1856,7 @@ int tcp_connect(FAR struct tcp_conn_s *conn, FAR const struct sockaddr *addr)
+     {
+       /* Make sure that the IP address mapping is in the ARP table */
+ 
+-      ret = arp_send(conn->u.ipv4.raddr);
++      ret = arp_send_dev(TCP_RESOLVE_DEV(conn), conn->u.ipv4.raddr);
+     }
+ #endif /* CONFIG_NET_ARP_SEND */
+ 
+@@ -1824,7 +1867,7 @@ int tcp_connect(FAR struct tcp_conn_s *conn, FAR const struct sockaddr *addr)
+     {
+       /* Make sure that the IP address mapping is in the Neighbor Table */
+ 
+-      ret = neighbor_send(NULL, conn->u.ipv6.raddr);
++      ret = neighbor_send(TCP_RESOLVE_DEV(conn), conn->u.ipv6.raddr);
+     }
+ #endif /* CONFIG_NET_NEIGHBOR_SEND */
+ 
+@@ -1832,6 +1875,11 @@ int tcp_connect(FAR struct tcp_conn_s *conn, FAR const struct sockaddr *addr)
+ 
+   if (ret < 0)
+     {
++#ifdef CONFIG_NET_BINDTODEVICE
++      /* SO_BINDTODEVICE can change before the next connect() */
++
++      conn->dev = NULL;
++#endif
+       return ret;
+     }
+ #endif /* CONFIG_NET_ARP_SEND || CONFIG_NET_NEIGHBOR_SEND */
+diff --git a/net/tcp/tcp_finddev.c b/net/tcp/tcp_finddev.c
+index 921c2a44..db3c9579 100644
+--- a/net/tcp/tcp_finddev.c
++++ b/net/tcp/tcp_finddev.c
+@@ -77,19 +77,7 @@ static int tcp_find_ipv4_device(FAR struct tcp_conn_s *conn,
+ 
+   if (net_ipv4addr_cmp(addr, INADDR_ANY))
+     {
+-      if (local)
+-        {
+-#ifdef CONFIG_NET_BINDTODEVICE
+-          if (conn->sconn.s_boundto != 0)
+-            {
+-              conn->dev = netdev_findbyindex(conn->sconn.s_boundto);
+-            }
+-#endif
+-
+-          return OK;
+-        }
+-
+-      return -ECONNREFUSED;
++      return local ? OK : -ECONNREFUSED;
+     }
+ 
+   /* We need to select the device that is going to route the TCP packet
+@@ -139,19 +127,7 @@ static int tcp_find_ipv6_device(FAR struct tcp_conn_s *conn,
+ 
+   if (net_ipv6addr_cmp(addr, g_ipv6_unspecaddr))
+     {
+-      if (local)
+-        {
+-#ifdef CONFIG_NET_BINDTODEVICE
+-          if (conn->sconn.s_boundto != 0)
+-            {
+-              conn->dev = netdev_findbyindex(conn->sconn.s_boundto);
+-            }
+-#endif
+-
+-          return OK;
+-        }
+-
+-      return -ECONNREFUSED;
++      return local ? OK : -ECONNREFUSED;
+     }
+ 
+   /* We need to select the device that is going to route the TCP packet
+@@ -207,13 +183,39 @@ int tcp_local_ipv4_device(FAR struct tcp_conn_s *conn)
+  *
+  * Returned Value:
+  *   Zero (OK) is returned on success.  A negated errno value is returned
+- *   on failure.  -ENETUNREACH is the only expected error value.
++ *   on failure:  -ENETUNREACH, or -ENODEV if the device of SO_BINDTODEVICE
++ *   is gone.
+  *
+  ****************************************************************************/
+ 
+ #ifdef CONFIG_NET_IPv4
+ int tcp_remote_ipv4_device(FAR struct tcp_conn_s *conn)
+ {
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* The device of SO_BINDTODEVICE goes before the route, and before the
++   * device of the address of bind().
++   */
++
++  if (conn->sconn.s_boundto != 0)
++    {
++      FAR struct net_driver_s *dev;
++
++      dev = netdev_findbyindex(conn->sconn.s_boundto);
++      if (dev == NULL)
++        {
++          return -ENODEV;
++        }
++
++      if (!IFF_IS_UP(dev->d_flags) || !NETDEV_HAS_V4ADDR(dev))
++        {
++          return -ENETUNREACH;
++        }
++
++      conn->dev = dev;
++      return OK;
++    }
++#endif
++
+   return tcp_find_ipv4_device(conn, conn->u.ipv4.raddr, false);
+ }
+ #endif
+@@ -254,13 +256,39 @@ int tcp_local_ipv6_device(FAR struct tcp_conn_s *conn)
+  *
+  * Returned Value:
+  *   Zero (OK) is returned on success.  A negated errno value is returned
+- *   on failure.  -EHOSTUNREACH is the only expected error value.
++ *   on failure:  -ENETUNREACH, or -ENODEV if the device of SO_BINDTODEVICE
++ *   is gone.
+  *
+  ****************************************************************************/
+ 
+ #ifdef CONFIG_NET_IPv6
+ int tcp_remote_ipv6_device(FAR struct tcp_conn_s *conn)
+ {
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* The device of SO_BINDTODEVICE goes before the route, and before the
++   * device of the address of bind().
++   */
++
++  if (conn->sconn.s_boundto != 0)
++    {
++      FAR struct net_driver_s *dev;
++
++      dev = netdev_findbyindex(conn->sconn.s_boundto);
++      if (dev == NULL)
++        {
++          return -ENODEV;
++        }
++
++      if (!IFF_IS_UP(dev->d_flags) || !NETDEV_HAS_V6ADDR(dev))
++        {
++          return -ENETUNREACH;
++        }
++
++      conn->dev = dev;
++      return OK;
++    }
++#endif
++
+   return tcp_find_ipv6_device(conn, conn->u.ipv6.raddr, false);
+ }
+ #endif /* CONFIG_NET_IPv6 */
+diff --git a/net/tcp/tcp_input.c b/net/tcp/tcp_input.c
+index 574c2a63..23a38f7f 100644
+--- a/net/tcp/tcp_input.c
++++ b/net/tcp/tcp_input.c
+@@ -1162,7 +1162,10 @@ static void tcp_input(FAR struct net_driver_s *dev, uint8_t domain,
+     }
+ #endif
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++  if ((conn = tcp_findlistener(&uaddr, tmp16, domain,
++                               dev->d_ifindex)) != NULL)
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+   if ((conn = tcp_findlistener(&uaddr, tmp16, domain)) != NULL)
+ #else
+   if ((conn = tcp_findlistener(&uaddr, tmp16)) != NULL)
+diff --git a/net/tcp/tcp_listen.c b/net/tcp/tcp_listen.c
+index 7411ea24..d18a0340 100644
+--- a/net/tcp/tcp_listen.c
++++ b/net/tcp/tcp_listen.c
+@@ -67,18 +67,59 @@ static FAR struct tcp_conn_s *tcp_listenports[CONFIG_NET_MAX_LISTENPORTS];
+  * Private Functions
+  ****************************************************************************/
+ 
++/****************************************************************************
++ * Name: tcp_islistener
++ *
++ * Description:
++ *   Return true if the connection is in the table of listeners
++ *
++ * Assumptions:
++ *   The TCP connection list is locked.
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_BINDTODEVICE
++static bool tcp_islistener(FAR struct tcp_conn_s *conn)
++{
++  int ndx;
++
++  for (ndx = 0; ndx < CONFIG_NET_MAX_LISTENPORTS; ndx++)
++    {
++      if (tcp_listenports[ndx] == conn)
++        {
++          return conn != NULL;
++        }
++    }
++
++  return false;
++}
++#endif
++
+ /****************************************************************************
+  * Name: tcp_findlistener
+  *
+  * Description:
+- *   Return the connection listener for connections on this port (if any)
++ *   Return the connection listener for connections on this port (if any).
++ *   A listener that is bound to another device (SO_BINDTODEVICE) does not
++ *   match.  One that is bound to this device goes before one that is not
++ *   bound.
++ *
++ * Input Parameters:
++ *   uaddr   - The local address
++ *   portno  - The local port, in network byte order
++ *   domain  - IP domain (PF_INET or PF_INET6)
++ *   ifindex - The index of the device, or 0 for any device
+  *
+  * Assumptions:
+  *   This function is called from network logic with the network locked.
+  *
+  ****************************************************************************/
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
++                                        uint16_t portno, uint8_t domain,
++                                        uint8_t ifindex)
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+ FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
+                                         uint16_t portno,
+                                         uint8_t domain)
+@@ -87,6 +128,10 @@ FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
+                                         uint16_t portno)
+ #endif
+ {
++#ifdef CONFIG_NET_BINDTODEVICE
++  FAR struct tcp_conn_s *unbound = NULL;
++  uint8_t boundto;
++#endif
+   int ndx;
+ 
+   /* Examine each connection structure in each slot of the listener list */
+@@ -106,6 +151,21 @@ FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
+       if (tcp_conn_cmp((FAR const union ip_addr_u *)uaddr, portno, conn))
+ #endif
+         {
++#ifdef CONFIG_NET_BINDTODEVICE
++          /* setsockopt() can change the device at any time: read it once */
++
++          boundto = conn->sconn.s_boundto;
++          if (ifindex != 0 && boundto != ifindex)
++            {
++              if (boundto == 0)
++                {
++                  unbound = conn;
++                }
++
++              continue;
++            }
++#endif
++
+           tcp_conn_list_unlock();
+           return conn;
+         }
+@@ -114,7 +174,11 @@ FAR struct tcp_conn_s *tcp_findlistener(FAR union ip_binding_u *uaddr,
+   /* No listener for this port */
+ 
+   tcp_conn_list_unlock();
++#ifdef CONFIG_NET_BINDTODEVICE
++  return unbound;
++#else
+   return NULL;
++#endif
+ }
+ 
+ /****************************************************************************
+@@ -180,6 +244,9 @@ int tcp_unlisten(FAR struct tcp_conn_s *conn)
+ int tcp_listen(FAR struct tcp_conn_s *conn)
+ {
+   FAR struct tcp_conn_s *listener;
++#ifdef CONFIG_NET_BINDTODEVICE
++  uint8_t domain = 0;
++#endif
+   int ndx;
+   int ret;
+ 
+@@ -191,7 +258,18 @@ int tcp_listen(FAR struct tcp_conn_s *conn)
+ 
+   /* First, check if there is already a socket listening on this port */
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* Listeners on one port can be bound to different devices.  Look for this
++   * one first: the device of another one can change after its listen().
++   */
++
++#  if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++  domain   = conn->domain;
++#  endif
++  listener = tcp_islistener(conn) ? conn :
++             tcp_findlistener(&conn->u, conn->lport, domain,
++                              conn->sconn.s_boundto);
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+   listener = tcp_findlistener(&conn->u, conn->lport, conn->domain);
+ #else
+   listener = tcp_findlistener(&conn->u, conn->lport);
+@@ -266,7 +344,18 @@ int tcp_accept_connection(FAR struct net_driver_s *dev,
+ 
+   tcp_conn_list_lock();
+ 
+-#if defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
++#ifdef CONFIG_NET_BINDTODEVICE
++  /* The listener that answered the SYN gets the connection, also if its
++   * device or another listener on the port changed since then.
++   */
++
++  listener = conn->listener;
++  if (!tcp_islistener(listener) || listener->lport != portno)
++    {
++      listener = NULL;
++    }
++
++#elif defined(CONFIG_NET_IPv4) && defined(CONFIG_NET_IPv6)
+   listener = tcp_findlistener(&conn->u, portno, conn->domain);
+ #else
+   listener = tcp_findlistener(&conn->u, portno);
+diff --git a/net/tcp/tcp_send_buffered.c b/net/tcp/tcp_send_buffered.c
+index 83715a6c..40ced4e5 100644
+--- a/net/tcp/tcp_send_buffered.c
++++ b/net/tcp/tcp_send_buffered.c
+@@ -1205,7 +1205,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+     {
+       /* Make sure that the IP address mapping is in the ARP table */
+ 
+-      ret = arp_send(conn->u.ipv4.raddr);
++      ret = arp_send_dev(TCP_RESOLVE_DEV(conn), conn->u.ipv4.raddr);
+     }
+ #endif /* CONFIG_NET_ARP_SEND */
+ 
+@@ -1214,7 +1214,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock, FAR const void *buf,
+     {
+       /* Make sure that the IP address mapping is in the Neighbor Table */
+ 
+-      ret = neighbor_send(NULL, conn->u.ipv6.raddr);
++      ret = neighbor_send(TCP_RESOLVE_DEV(conn), conn->u.ipv6.raddr);
+     }
+ #endif /* CONFIG_NET_NEIGHBOR_SEND */
+ 
+diff --git a/net/tcp/tcp_send_unbuffered.c b/net/tcp/tcp_send_unbuffered.c
+index 718783fb..fb893de8 100644
+--- a/net/tcp/tcp_send_unbuffered.c
++++ b/net/tcp/tcp_send_unbuffered.c
+@@ -540,7 +540,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock,
+     {
+       /* Make sure that the IP address mapping is in the ARP table */
+ 
+-      ret = arp_send(conn->u.ipv4.raddr);
++      ret = arp_send_dev(TCP_RESOLVE_DEV(conn), conn->u.ipv4.raddr);
+     }
+ #endif /* CONFIG_NET_ARP_SEND */
+ 
+@@ -549,7 +549,7 @@ ssize_t psock_tcp_send(FAR struct socket *psock,
+     {
+       /* Make sure that the IP address mapping is in the Neighbor Table */
+ 
+-      ret = neighbor_send(NULL, conn->u.ipv6.raddr);
++      ret = neighbor_send(TCP_RESOLVE_DEV(conn), conn->u.ipv6.raddr);
+     }
+ #endif /* CONFIG_NET_NEIGHBOR_SEND */
+ 
+diff --git a/net/tcp/tcp_sendfile.c b/net/tcp/tcp_sendfile.c
+index 2340fea4..1a692d1b 100644
+--- a/net/tcp/tcp_sendfile.c
++++ b/net/tcp/tcp_sendfile.c
+@@ -443,7 +443,7 @@ ssize_t tcp_sendfile(FAR struct socket *psock, FAR struct file *infile,
+     {
+       /* Make sure that the IP address mapping is in the ARP table */
+ 
+-      ret = arp_send(conn->u.ipv4.raddr);
++      ret = arp_send_dev(TCP_RESOLVE_DEV(conn), conn->u.ipv4.raddr);
+     }
+ #endif /* CONFIG_NET_ARP_SEND */
+ 
+@@ -452,7 +452,7 @@ ssize_t tcp_sendfile(FAR struct socket *psock, FAR struct file *infile,
+     {
+       /* Make sure that the IP address mapping is in the Neighbor Table */
+ 
+-      ret = neighbor_send(NULL, conn->u.ipv6.raddr);
++      ret = neighbor_send(TCP_RESOLVE_DEV(conn), conn->u.ipv6.raddr);
+     }
+ #endif /* CONFIG_NET_NEIGHBOR_SEND */
+ 
+diff --git a/net/udp/udp_conn.c b/net/udp/udp_conn.c
+index 7cac3b8f..a6667d24 100644
+--- a/net/udp/udp_conn.c
++++ b/net/udp/udp_conn.c
+@@ -296,6 +296,38 @@ static bool udp_ipv4_dualstack(FAR struct udp_conn_s *conn,
+ }
+ #endif
+ 
++/****************************************************************************
++ * Name: udp_nextconn_on
++ *
++ * Description:
++ *   Traverse the list of UDP connections, as udp_nextconn(), without the
++ *   ones that are bound to another device than 'dev' (SO_BINDTODEVICE).
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_BINDTODEVICE
++static FAR struct udp_conn_s *udp_nextconn_on(FAR struct net_driver_s *dev,
++                                              FAR struct udp_conn_s *conn)
++{
++  uint8_t boundto;
++
++  while ((conn = udp_nextconn(conn)) != NULL)
++    {
++      /* setsockopt() can change the device at any time: read it once */
++
++      boundto = conn->sconn.s_boundto;
++      if (boundto == 0 || boundto == dev->d_ifindex)
++        {
++          break;
++        }
++    }
++
++  return conn;
++}
++#else
++#  define udp_nextconn_on(dev, conn) udp_nextconn(conn)
++#endif
++
+ /****************************************************************************
+  * Name: udp_ipv4_active
+  *
+@@ -318,7 +350,7 @@ udp_ipv4_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+ #endif
+   FAR struct ipv4_hdr_s *ip = IPv4BUF;
+ 
+-  conn = udp_nextconn(conn);
++  conn = udp_nextconn_on(dev, conn);
+ 
+   while (conn)
+     {
+@@ -380,7 +412,7 @@ udp_ipv4_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+               break;
+             }
+ 
+-          conn = udp_nextconn(conn);
++          conn = udp_nextconn_on(dev, conn);
+           continue;
+         }
+ #endif
+@@ -447,7 +479,7 @@ udp_ipv4_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+ 
+       /* Look at the next active connection */
+ 
+-      conn = udp_nextconn(conn);
++      conn = udp_nextconn_on(dev, conn);
+     }
+ 
+   return conn;
+@@ -473,7 +505,7 @@ udp_ipv6_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+ {
+   FAR struct ipv6_hdr_s *ip = IPv6BUF;
+ 
+-  conn = udp_nextconn(conn);
++  conn = udp_nextconn_on(dev, conn);
+ 
+   while (conn != NULL)
+     {
+@@ -529,7 +561,7 @@ udp_ipv6_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+ 
+       if (conn->domain == PF_INET)
+         {
+-          conn = udp_nextconn(conn);
++          conn = udp_nextconn_on(dev, conn);
+           continue;
+         }
+ #endif
+@@ -597,7 +629,7 @@ udp_ipv6_active(FAR struct net_driver_s *dev, FAR struct udp_conn_s *conn,
+ 
+       /* Look at the next active connection */
+ 
+-      conn = udp_nextconn(conn);
++      conn = udp_nextconn_on(dev, conn);
+     }
+ 
+   return conn;

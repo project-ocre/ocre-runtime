@@ -23,7 +23,7 @@ It works on Linux, Zephyr and NuttX, with the differences of the two other drive
 
 | Option           | What it is                                                    |
 |------------------|---------------------------------------------------------------|
-| `interface=NAME` | Only use this [network interface](tcp_server.md#one-network-interface), for the servers and for the connections. It does not work on NuttX |
+| `interface=NAME` | Only use this [network interface](tcp_server.md#one-network-interface), for the servers and for the connections |
 
 The names of servers are looked up by the system, which can use another interface for this.
 

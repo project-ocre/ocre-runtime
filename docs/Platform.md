@@ -177,6 +177,6 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 **Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](GetStartedNuttx.md#downloads-with-https), with Mbed TLS. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
 
-**Virtual files.** The driver [`gpio`](vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`). The drivers for the network cannot use only one network interface (`socket.c`), because a TCP server of NuttX gets the connections of all of them.
+**Virtual files.** The driver [`gpio`](vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`).
 
 **Options.** The options of Ocre are in the `Kconfig` file of the `system/ocre` application.

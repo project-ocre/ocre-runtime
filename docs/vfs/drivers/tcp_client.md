@@ -24,7 +24,7 @@ It works on Linux, Zephyr and NuttX, with some differences on [Zephyr](#zephyr) 
 |-------------|------------------------------------------------|
 | `dst=HOST`  | The server: a name, or an address              |
 | `port=PORT` | The port, from 1 to 65535. It needs `dst`, and `dst` needs it |
-| `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). It does not work on NuttX. The name of the server is looked up by the system, which can use another interface for this |
+| `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). The name of the server is looked up by the system, which can use another interface for this |
 
 Ocre does not look for the server when the container is created. It does this each time that the file is opened. If a name has several addresses, it tries one after the other.
 
