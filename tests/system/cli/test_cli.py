@@ -4003,7 +4003,7 @@ class Pipes(TestCase):
         first.wait(0.5)
         first.type("hello\r")
         first.expect("hello\n")
-        if target.has_attach_end:
+        if target.has_terminal_end:
             first.type("\x04")
             self.assertTrue(first.finish_command()[1])
         else:
@@ -4042,6 +4042,22 @@ class Attach(TestCase):
         first.type("d")
         self.assertLeft(first)
         self.assertEqual("hello\n\x18x\n", self.ok("ocre logs c"))
+
+    def test_end_of_the_input(self):
+        self.ok("ocre run -d -i -n c cli.wasm cat out end")
+        self.attach(first)
+        first.type("hello\r")
+        first.expect("hello\n")
+        first.expect("hello\n")
+        # In a line, it only sends what is already there
+        first.type("wor\x04")
+        first.expect("worwor")
+        # At the start of a line, it is the end, so the program continues
+        first.type("\x04")
+        first.expect("end\n")
+        self.assertTrue(first.finish_command()[1])
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("hello\nworend\n", self.ok("ocre logs c"))
 
     @needs("has_two_terminals")
     def test_several(self):
@@ -4111,7 +4127,8 @@ class Attach(TestCase):
         self.assertIn("problem\n", self.ok("cat errors.txt"))
         self.ok("rm errors.txt")
 
-    @needs("has_attach_end")
+    @needs("has_redirection")
+    @needs("has_two_terminals")
     def test_streams(self):
         self.ok("ocre run -d -i -n c cli.wasm cat err problem")
         second.start_command("ocre attach c 2> errors.txt")
@@ -4146,7 +4163,8 @@ class Attach(TestCase):
         self.assertGreater(slow, 0)
         self.assertLess(slow, size // 2)
 
-    @needs("has_attach_end")
+    # Only Linux has "yes"
+    @needs("has_users")
     def test_container_does_not_read(self):
         # It has an input, but more arrives than what fits before it. The user can still leave.
         self.ok("ocre run -d -i -n c cli.wasm wait")

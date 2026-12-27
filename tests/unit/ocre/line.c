@@ -74,6 +74,17 @@ static void test_enter(void)
 	assert_line("\n");
 }
 
+/* As the terminals of Linux: it sends what is there, and without anything this is the end of the input */
+static void test_ctrl_d(void)
+{
+	TEST_ASSERT_TRUE(type("ab\x04", 3, "ab"));
+	assert_line("ab");
+	TEST_ASSERT_TRUE(type("\x04", 1, ""));
+	TEST_ASSERT_EQUAL_size_t(0, line.len);
+	TEST_ASSERT_TRUE(type("a\x7f\x04", 3, "a\b \b"));
+	TEST_ASSERT_EQUAL_size_t(0, line.len);
+}
+
 static void test_delete(void)
 {
 	TEST_ASSERT_FALSE(type("\x7f\b", 2, ""));
@@ -118,6 +129,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_line);
 	RUN_TEST(test_enter);
+	RUN_TEST(test_ctrl_d);
 	RUN_TEST(test_delete);
 	RUN_TEST(test_control_characters);
 	RUN_TEST(test_long_line);

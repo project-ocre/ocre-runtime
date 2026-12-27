@@ -29,7 +29,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **`ocre stop`**, which asks a container to end. A program can have a handler for `SIGTERM` to save its data. This also happens when the system shuts down.
 - **`ocre pause`** and `ocre unpause` work, on all the systems.
 - **`ocre logs`**, to see the output of a container.
-- **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it.
+- **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it, until Ctrl-D.
 - **`--rm`**, to remove a container when it exits, also in the background.
 - **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`.
 - **`-v` with a single file**, and with `:ro`, so that the container cannot change it.

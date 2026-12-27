@@ -732,8 +732,19 @@ void test_ocre_container_attach(void)
 	get_logs(container, false, 1, output, sizeof(output));
 	TEST_ASSERT_EQUAL_STRING("hello\n", output);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1));
+	/* With Ctrl-D, the program finds the end of its input. So it ends by itself, and with it the command of the
+	 * user. The program already waits for the input here.
+	 */
+
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+	TEST_ASSERT_EQUAL_INT(1, write(terminal[0], "\004", 1));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(user, NULL));
+	TEST_ASSERT_EQUAL_INT(0, arguments.result);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
+	TEST_ASSERT_EQUAL_INT(0, status);
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	close_pair(terminal);
 }

@@ -28,8 +28,8 @@ struct ocre_line {
  * @param c What was typed
  * @param echo What to show in the terminal, with room for OCRE_LINE_ECHO_MAX characters. A new line is only "\n".
  * @param echo_len Pointer to where to store the length of the echo
- * @return true if the line is complete. Then its text ends with a new line, and the caller has to set the length to
- * zero before the next character.
+ * @return true if the line is complete. Then its text ends with a new line, or without one after Ctrl-D. If it has no
+ * text at all, this is the end of the input. The caller has to set the length to zero before the next character.
  */
 bool ocre_util_line_type(struct ocre_line *line, char c, char *echo, size_t *echo_len);
 

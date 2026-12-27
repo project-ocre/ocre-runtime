@@ -45,7 +45,7 @@ If a container cannot be used anymore, for example because the new firmware does
 - The logs are in RAM.
 - `ocre pull` only supports `https` if it is [enabled in the build](../GetStartedNuttx.md#downloads-with-https).
 - `ocre` has no options to select another daemon, because there is only one.
-- `ocre attach` cannot send the end of the input. So Ctrl-D is a key like any other, and at the end of a file or a pipe, the container still waits for more.
+- After Ctrl-D in `ocre attach`, the container cannot read more. The other differences are in the [command reference](../cli/commands.md#container-attach).
 
 If a command is not supported, it fails with a message.
 

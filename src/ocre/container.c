@@ -106,7 +106,7 @@ struct ocre_container {
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
 	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
-	int input;	   /* Our end of the input for who is attached. -1 if it has none. */
+	int input;	   /* Our end of the input for who is attached. -1 if it has none, or after Ctrl-D. */
 	int container_input;
 	int empty_input; /* What it reads if it is detached and has no input. -1 if it is not. */
 	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
@@ -299,6 +299,9 @@ static void close_log(struct ocre_container *container)
 
 	if (container->input >= 0) {
 		close(container->input);
+	}
+
+	if (container->container_input >= 0) {
 		close(container->container_input);
 	}
 
@@ -1049,6 +1052,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	container->input = -1;
+	container->container_input = -1;
 	container->empty_input = -1;
 	container->own_input = -1;
 	container->references = 1;
@@ -1945,9 +1949,25 @@ struct attached {
 static void send_line(struct attached *attached)
 {
 	struct ocre_line *line = &attached->line;
+	struct ocre_container *container = attached->container;
 
-	ssize_t len = write(attached->container->input, line->text + attached->sent, line->len - attached->sent);
-	attached->sent += len > 0 ? len : 0;
+	lock(container);
+
+	if (container->input < 0) {
+		/* The container never had an input, or somebody has ended it */
+
+		attached->sent = line->len;
+	} else if (!line->len) {
+		/* The container still reads what is left, and then it finds the end */
+
+		close(container->input);
+		container->input = -1;
+	} else {
+		ssize_t len = write(container->input, line->text + attached->sent, line->len - attached->sent);
+		attached->sent += len > 0 ? len : 0;
+	}
+
+	unlock(container);
 
 	if (attached->sent == line->len) {
 		attached->complete = false;
@@ -1972,11 +1992,9 @@ static bool read_raw(struct attached *attached)
 		return is_gone(len);
 	}
 
-	if (attached->container->input >= 0) {
-		line->len = len;
-		attached->complete = true;
-		send_line(attached);
-	}
+	line->len = len;
+	attached->complete = true;
+	send_line(attached);
 
 	return false;
 }
@@ -2006,7 +2024,7 @@ static bool read_keys(struct attached *attached)
 
 		/* What is typed while a line waits for the container is lost, except for the keys above */
 
-		if (attached->container->input < 0 || attached->complete) {
+		if (attached->container->container_input < 0 || attached->complete) {
 			continue;
 		}
 

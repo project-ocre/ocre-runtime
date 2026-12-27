@@ -69,8 +69,8 @@ class Target:
     #: The input and output of a command can be files or other programs
     has_redirection = True
 
-    #: The end of the input of "ocre attach" is also the end of the input of the container
-    has_attach_end = True
+    #: Ctrl-D in a terminal is also the end of the input for "ocre run"
+    has_terminal_end = True
 
     #: It can download images. Otherwise, cli.wasm is already there.
     has_network = True
@@ -589,7 +589,7 @@ class Zephyr(Target):
     can_change_files = False
     has_engine_messages_in_log = False
     has_users = False
-    has_attach_end = False
+    has_terminal_end = False
     log_size = 4096
     has_redirection = False
     has_proxy = False
@@ -720,7 +720,7 @@ class Nuttx(Target):
     can_signal_processes = False
     can_change_files = False
     has_engine_messages_in_log = False
-    has_attach_end = False
+    has_terminal_end = False
     has_users = False
     has_proxy = False
     has_date = False
