@@ -1082,23 +1082,21 @@ static void test_many_servers(void)
 
 /* Between two containers there are processes, which can end or be stopped at any time */
 
-enum role {
-	ROLE_SERVER,
-	ROLE_CLIENT,
-};
+/* What the other process does: connects, and then sends until it is killed. As a client, it is not needed that somebody
+ * listens to it. */
 
-/* Connects, and then sends until it is killed. As a client, it is not needed that somebody listens to it. */
-
-static void run_process(const char *workdir, enum role role, int ready)
+static int run_process(char **args)
 {
-	struct ocre_vfs *vfs = create_files(workdir);
-	struct ocre_vfs_file *server = vfs && role == ROLE_SERVER ? open_file(vfs, "/server") : NULL;
+	const bool is_server = !strcmp(args[3], "server");
+	const int ready = atoi(args[2]);
+	struct ocre_vfs *vfs = create_files(args[1]);
+	struct ocre_vfs_file *server = vfs && is_server ? open_file(vfs, "/server") : NULL;
 	struct ocre_vfs_file *file = NULL;
 
-	if (role == ROLE_SERVER && server) {
+	if (server) {
 		(void)!write(ready, "x", 1);
 		ocre_vfs_accept(server, false, NULL, &file);
-	} else if (vfs && role == ROLE_CLIENT) {
+	} else if (vfs && !is_server) {
 		file = open_file(vfs, "/client");
 		(void)!write(ready, "x", 1);
 	}
@@ -1110,26 +1108,32 @@ static void run_process(const char *workdir, enum role role, int ready)
 		pause();
 	}
 
-	_exit(1);
+	return 1;
 }
 
-static pid_t start_process(const char *workdir, enum role role)
+/* The process runs this program again. A copy made by fork() alone would believe that it has the thread that waits for
+ * the files of the drivers, if this process has it, or if the thread is just ending. */
+
+static pid_t start_process(const char *role)
 {
 	int pipes[2];
+	char fd[12];
 	char byte;
 
 	TEST_ASSERT_EQUAL_INT(0, pipe(pipes));
+	snprintf(fd, sizeof(fd), "%d", pipes[1]);
 
 	pid_t pid = fork();
 	if (!pid) {
-		run_process(workdir, role, pipes[1]);
+		execl("/proc/self/exe", "other", tmp_dir, fd, role, NULL);
+		_exit(1);
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(0, pid);
 	other_process = pid;
+	close(pipes[1]);
 	TEST_ASSERT_EQUAL_INT(1, read(pipes[0], &byte, 1));
 	close(pipes[0]);
-	close(pipes[1]);
 
 	return pid;
 }
@@ -1149,7 +1153,7 @@ static void test_killed_process(void)
 	/* The server. What it left does not stop anybody, and it is removed. */
 
 	for (int i = 0; i < 3; i++) {
-		pid_t pid = start_process(tmp_dir, ROLE_SERVER);
+		pid_t pid = start_process("server");
 		struct ocre_vfs_file *client = i ? open_file(vfs, "/client") : NULL;
 
 		TEST_ASSERT_EQUAL_INT(-EADDRINUSE, try_open(vfs, "/server", RW, false, &file));
@@ -1203,7 +1207,7 @@ static void test_killed_process(void)
 
 	struct ocre_vfs_file *server = open_file(vfs, "/server");
 	TEST_ASSERT_NOT_NULL(server);
-	end_process(start_process(tmp_dir, ROLE_CLIENT));
+	end_process(start_process("client"));
 
 	struct ocre_vfs_file *accepted = accept_file(server);
 	TEST_ASSERT_NOT_NULL(accepted);
@@ -1220,7 +1224,7 @@ static void test_killed_process(void)
 static void test_stopped_process(void)
 {
 	struct ocre_vfs *vfs = create_files(tmp_dir);
-	pid_t pid = start_process(tmp_dir, ROLE_SERVER);
+	pid_t pid = start_process("server");
 	struct ocre_vfs_file *clients[QUEUE + 2];
 	struct ocre_vfs_file *file;
 	int status;
@@ -1322,8 +1326,14 @@ static void test_wait_for_queue(void)
 
 #endif
 
-int main(void)
+int main(int argc, char **argv)
 {
+#ifndef STREAM_IN_MEMORY
+	if (argc > 1) {
+		return run_process(argv);
+	}
+#endif
+
 	UNITY_BEGIN();
 	RUN_TEST(test_options);
 	RUN_TEST(test_open);

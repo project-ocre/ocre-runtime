@@ -99,13 +99,8 @@ target_compile_definitions(test_vfs_stream_memory PRIVATE
     STREAM_IN_MEMORY
 )
 
-# With the core as a firmware has it, which replaces the one of the library. This test starts other processes with
-# fork(), also while the thread that waits for the files of the drivers still exists. Such a process believes that it
-# has the thread, so only the look of the core after one second ends its waits.
 ocre_add_unit_test(vfs_pipe
-    SOURCES
-        pipe.c
-        ../../../src/vfs/vfs.c
+    SOURCES pipe.c
     LIBRARIES OcreTestVfs OcrePlatform
     WRAP fchmod
 )

@@ -1015,37 +1015,6 @@ static void test_no_memory(void)
 
 /* Between two containers there are processes, which can end or be stopped at any time */
 
-static pid_t start_process(int (*function)(struct ocre_vfs *vfs, struct ocre_vfs_file *file))
-{
-	int pipes[2];
-	char byte;
-
-	TEST_ASSERT_EQUAL_INT(0, pipe(pipes));
-
-	pid_t pid = fork();
-	if (!pid) {
-		struct ocre_vfs *vfs = create_files(tmp_dir);
-		struct ocre_vfs_file *file = vfs ? open_file(vfs, "/a") : NULL;
-
-		(void)!write(pipes[1], "x", 1);
-
-		if (file) {
-			function(vfs, file);
-			pause();
-		}
-
-		_exit(1);
-	}
-
-	TEST_ASSERT_GREATER_THAN_INT(0, pid);
-	other_process = pid;
-	TEST_ASSERT_EQUAL_INT(1, read(pipes[0], &byte, 1));
-	close(pipes[0]);
-	close(pipes[1]);
-
-	return pid;
-}
-
 static int send_all(struct ocre_vfs *vfs, struct ocre_vfs_file *file)
 {
 	struct transfer transfer = {.vfs = vfs, .file = file, .seed = 7};
@@ -1053,9 +1022,53 @@ static int send_all(struct ocre_vfs *vfs, struct ocre_vfs_file *file)
 	return send_data(&transfer);
 }
 
-static int do_nothing(struct ocre_vfs *vfs, struct ocre_vfs_file *file)
+/* What the other process does: opens the pipe, and then sends data or nothing, until it is killed */
+
+static int run_process(char **args)
 {
-	return 0;
+	strcpy(tmp_dir, args[1]);
+
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs_file *file = vfs ? open_file(vfs, "/a") : NULL;
+
+	(void)!write(atoi(args[2]), "x", 1);
+
+	if (file) {
+		if (!strcmp(args[3], "send")) {
+			send_all(vfs, file);
+		}
+
+		pause();
+	}
+
+	return 1;
+}
+
+/* The process runs this program again. A copy made by fork() alone would believe that it has the thread that waits for
+ * the files of the drivers, if this process has it, or if the thread is just ending. */
+
+static pid_t start_process(const char *action)
+{
+	int pipes[2];
+	char fd[12];
+	char byte;
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(pipes));
+	snprintf(fd, sizeof(fd), "%d", pipes[1]);
+
+	pid_t pid = fork();
+	if (!pid) {
+		execl("/proc/self/exe", "other", tmp_dir, fd, action, NULL);
+		_exit(1);
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(0, pid);
+	other_process = pid;
+	close(pipes[1]);
+	TEST_ASSERT_EQUAL_INT(1, read(pipes[0], &byte, 1));
+	close(pipes[0]);
+
+	return pid;
 }
 
 static void end_process(pid_t pid)
@@ -1072,7 +1085,7 @@ static void test_killed_process(void)
 
 	/* Alone. The next one is the first side of a new pipe. */
 
-	end_process(start_process(do_nothing));
+	end_process(start_process("open"));
 	file = open_file(vfs, "/a");
 	expect_read(-EAGAIN, file);
 	TEST_ASSERT_EQUAL_INT(W, poll_now(file));
@@ -1085,11 +1098,11 @@ static void test_killed_process(void)
 		pid_t pid;
 
 		if (i) {
-			pid = start_process(send_all);
+			pid = start_process("send");
 			file = open_file(vfs, "/a");
 		} else {
 			file = open_file(vfs, "/a");
-			pid = start_process(send_all);
+			pid = start_process("send");
 		}
 
 		TEST_ASSERT_NOT_NULL(file);
@@ -1137,7 +1150,7 @@ static void test_killed_process(void)
 static void test_stopped_process(void)
 {
 	struct ocre_vfs *vfs = create_files(tmp_dir);
-	pid_t pid = start_process(send_all);
+	pid_t pid = start_process("send");
 	struct ocre_vfs_file *next;
 	int status;
 
@@ -1362,11 +1375,17 @@ static void test_no_descriptors(void)
 
 #endif
 
-int main(void)
+int main(int argc, char **argv)
 {
 	/* As in the threads of the containers */
 
 	signal(SIGPIPE, SIG_IGN);
+
+#ifndef PIPE_IN_MEMORY
+	if (argc > 1) {
+		return run_process(argv);
+	}
+#endif
 
 	UNITY_BEGIN();
 	RUN_TEST(test_options);
