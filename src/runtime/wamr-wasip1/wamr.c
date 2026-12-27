@@ -51,7 +51,11 @@ struct wamr_context {
 	wasm_module_inst_t module_inst; /* NULL if it cannot be killed. Protected by the semaphore. */
 	sem_t sem_inst;			/* Used as a mutex, because these are scarce on Zephyr */
 	char **argv;
+	int argc;
 	char **envp;
+	int envn;
+	int stdout_fd;
+	int stderr_fd;
 #ifdef CONFIG_OCRE_SHARED_HEAP
 	wasm_shared_heap_t shared_heap; /* NULL if it does not have this capability */
 #endif
@@ -98,9 +102,13 @@ static void instance_unlock(struct wamr_context *context)
 	}
 }
 
-static int instance_execute(void *runtime_context, sem_t *sem)
+static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *sem)
 {
-	struct wamr_context *context = runtime_context;
+	/* The instance copies these, and each one has its own input */
+
+	wasm_runtime_set_wasi_args_ex(context->module, NULL, 0, (const char **)context->dir_map_list,
+				      context->dir_map_list_len, (const char **)context->envp, context->envn,
+				      context->argv, context->argc, stdin_fd, context->stdout_fd, context->stderr_fd);
 
 	wasm_module_inst_t module_inst =
 		wasm_runtime_instantiate(context->module, 8192, 8192, context->error_buf, sizeof(context->error_buf));
@@ -228,13 +236,13 @@ static int instance_execute(void *runtime_context, sem_t *sem)
 	return OCRE_W_EXITCODE(exit_code, 0);
 }
 
-static int instance_thread_execute(void *arg, sem_t *sem)
+static int instance_thread_execute(void *arg, int stdin_fd, sem_t *sem)
 {
 	struct wamr_context *context = arg;
 
 	wasm_runtime_init_thread_env();
 
-	int ret = instance_execute(context, sem);
+	int ret = instance_execute(context, stdin_fd, sem);
 
 	wasm_runtime_destroy_thread_env();
 
@@ -599,9 +607,8 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 
 	context->envp = (char **)args->envp;
 
-	int envn = 0;
-	while (context->envp && context->envp[envn]) {
-		envn++;
+	while (context->envp && context->envp[context->envn]) {
+		context->envn++;
 	}
 
 	/* We need to insert argv[0]. We can keep a shallow copy, because
@@ -631,6 +638,10 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 	for (int i = 0; i < argc; i++) {
 		context->argv[i + 1] = (char *)args->argv[i];
 	}
+
+	context->argc = argc + 1;
+	context->stdout_fd = args->stdout_fd ? args->stdout_fd : STDOUT_FILENO;
+	context->stderr_fd = args->stderr_fd ? args->stderr_fd : STDERR_FILENO;
 
 	/* Memory-map file */
 
@@ -710,11 +721,6 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 	if (add_devices(context, devices, args->context_workdir)) {
 		goto error;
 	}
-
-	wasm_runtime_set_wasi_args_ex(context->module, NULL, 0, (const char **)context->dir_map_list,
-				      context->dir_map_list_len, args->envp, envn, context->argv, argc + 1,
-				      args->stdin_fd, args->stdout_fd ? args->stdout_fd : STDOUT_FILENO,
-				      args->stderr_fd ? args->stderr_fd : STDERR_FILENO);
 
 	free(with_network);
 

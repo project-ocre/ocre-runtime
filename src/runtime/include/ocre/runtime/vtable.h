@@ -79,9 +79,6 @@ struct ocre_runtime_create_args {
 	/** @brief Size of shared_heap in bytes, or 0 if it is NULL */
 	size_t shared_heap_size;
 
-	/** @brief File descriptor for the standard input. It should be valid and open. */
-	int stdin_fd;
-
 	/** @brief File descriptor for the standard output. It should be valid and open. 0 for the one of this program.
 	 */
 	int stdout_fd;
@@ -173,13 +170,15 @@ struct ocre_runtime_vtable {
 	 * OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL) if it was killed.
 	 *
 	 * @param runtime_context Pointer to the runtime context returned by create
+	 * @param stdin_fd File descriptor for the standard input of this execution. It is valid and open until this
+	 * function returns. The next time, it can be another one.
 	 * @param sem Pointer to the semaphore to post to when the instance is ready to
 	 * be killed
 	 *
 	 * @return exit status of the container
 	 */
 
-	int (*thread_execute)(void *runtime_context, sem_t *sem);
+	int (*thread_execute)(void *runtime_context, int stdin_fd, sem_t *sem);
 
 	/**
 	 * @brief Stop a runtime instance

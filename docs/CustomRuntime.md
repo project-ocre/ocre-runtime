@@ -141,7 +141,7 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFI
 | `envp` | Environment variables, as `NAME=value` | Yes |
 | `devices` | [Files and directories](#files-and-directories) for the container | Yes |
 | `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
-| `stdin_fd`, `stdout_fd`, `stderr_fd` | File descriptors for the input and output | Never negative |
+| `stdout_fd`, `stderr_fd` | File descriptors for the output. The one for the input is an argument of [`thread_execute()`](#run-a-container) | Never negative |
 
 The lists end with `NULL`. A list can also be there, but be empty.
 
@@ -154,7 +154,7 @@ Ocre sets all the members. If you call the `create()` of another runtime engine 
 | `create()` returns | The structure, `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
 
-The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them.
+The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them. This is also true for the input, if the application gives it.
 
 ### Capabilities
 
@@ -204,7 +204,9 @@ This is the same memory for all the containers in the context that have the `ocr
 
 ## Run a container
 
-`thread_execute()` gets the pointer that `create()` returned, and a semaphore. It must:
+`thread_execute()` gets the pointer that `create()` returned, the file descriptor for the standard input, and a semaphore. The input belongs to this execution: the next one can get another file descriptor, so do not keep it, and do not close it.
+
+It must:
 
 1. Clear what is left from the previous execution, if there was one.
 2. Get ready to be killed.

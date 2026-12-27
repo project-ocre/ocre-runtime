@@ -745,6 +745,17 @@ void test_ocre_container_attach(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1));
 	TEST_ASSERT_EQUAL_INT(0, status);
 
+	/* The end was only for this run */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container));
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+	TEST_ASSERT_EQUAL_INT(7, write(terminal[0], "hello\r\004", 7));
+	memset(output, 0, sizeof(output));
+	read_exactly(terminal[0], output, strlen(expected));
+	TEST_ASSERT_EQUAL_STRING(expected, output);
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(user, NULL));
+	TEST_ASSERT_EQUAL_INT(0, arguments.result);
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container));
 	close_pair(terminal);
 }

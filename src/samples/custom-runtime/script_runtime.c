@@ -87,9 +87,13 @@ static int run(struct script *script)
 	return ferror(script->image) ? OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT) : OCRE_W_EXITCODE(0, 0);
 }
 
-static int script_thread_execute(void *runtime_context, sem_t *sem)
+static int script_thread_execute(void *runtime_context, int stdin_fd, sem_t *sem)
 {
 	struct script *script = runtime_context;
+
+	/* The scripts do not read anything */
+
+	(void)stdin_fd;
 
 	pthread_mutex_lock(&script->mutex);
 	script->running = true;
@@ -153,8 +157,8 @@ static bool init_cond(pthread_cond_t *cond)
 
 static void *script_create(const struct ocre_runtime_create_args *args)
 {
-	/* The scripts have no use for the arguments, the environment and the input, so these are ignored. But whoever
-	 * asks for a capability or a device expects the container to have it. The mounts are devices too.
+	/* The scripts have no use for the arguments and the environment, so these are ignored. But whoever asks for a
+	 * capability or a device expects the container to have it. The mounts are devices too.
 	 *
 	 * context_workdir is only for what connects the containers of a context. A runtime engine that supports the
 	 * virtual files of Ocre gives it to ocre_vfs_create().

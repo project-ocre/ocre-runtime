@@ -54,7 +54,7 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **A pointer to a container** is valid until the container is removed. If this can happen at any time, use the new functions `ocre_context_hold_container()` and `ocre_container_release()`.
 - **`ocre_context_get_containers()`** calls a function for each container, with its image, its status and if it is detached. It can also give a single one.
 - **The files of a container** are in the subdirectory `rootfs` of its directory.
-- **The interface of the runtime engines** (`ocre/runtime/vtable.h`): `create` gets one structure, `struct ocre_runtime_create_args`, instead of a list of parameters. The shared heap is there too, and each context has its own one. The working directory and the mounts are in the list of devices. There are new functions, for example to pause a container.
+- **The interface of the runtime engines** (`ocre/runtime/vtable.h`): `create` gets one structure, `struct ocre_runtime_create_args`, instead of a list of parameters. The standard input is now a parameter of `thread_execute`, because each start of a container can have another one. The shared heap is in the structure too, and each context has its own one. The working directory and the mounts are in the list of devices. There are new functions, for example to pause a container.
 - **The samples `supervisor` and `static_checks` do not exist anymore.** The programs for Linux are in `src/programs`, and the one with the shell for Zephyr is `src/samples/firmware`.
 - The default build for Linux has no container images. Download them, or choose them with `OCRE_SDK_PRELOADED_IMAGES`.
 - `CONFIG_OCRE_NETWORKING` needs `CONFIG_NET_IPV4` or `CONFIG_NET_IPV6`, instead of enabling both.

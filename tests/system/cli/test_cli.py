@@ -4059,6 +4059,47 @@ class Attach(TestCase):
         self.assertEqual("0\n", self.ok("ocre wait c"))
         self.assertEqual("hello\nworend\n", self.ok("ocre logs c"))
 
+    def test_input_of_the_next_start(self):
+        go = "-D /go=messages,topic=go"
+        self.ok(f"ocre run -d -i -n c {go} cli.wasm await /go cat out end")
+        self.wait_until_ready()
+        self.attach(first)
+        first.type("unread\r")
+        first.expect("unread\n")
+        first.type(CTRL_X + "d")
+        self.assertLeft(first)
+        self.ok("ocre kill c")
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        # What the container did not read is lost, and the end is only for one run
+        for previous in ("unread", "end"):
+            with self.subTest(previous):
+                self.ok("ocre start c")
+                self.wait_until_ready()
+                self.ok(f"ocre run --rm {go} cli.wasm write /go go")
+                self.attach(first)
+                first.type("again\r")
+                first.expect("again\n")
+                first.expect("again\n")
+                first.type("\x04")
+                first.expect("end\n")
+                self.assertTrue(first.finish_command()[1])
+                self.assertEqual("ready\nagain\nend\n",
+                                 self.ok("ocre logs c"))
+
+    def test_input_after_a_restart(self):
+        self.ok(
+            "ocre run -d -i -n c --restart always cli.wasm out begin cat out end")
+        self.attach(first)
+        for _ in range(2):
+            first.type("hello\r")
+            first.expect("hello\n")
+            first.expect("hello\n")
+            first.type("\x04")
+            first.expect("end\n")
+            first.expect("begin\n")
+        first.type(CTRL_C)
+        self.assertTrue(first.finish_command()[1])
+
     @needs("has_two_terminals")
     def test_several(self):
         self.ok("ocre run -d -i -n c cli.wasm cat")
