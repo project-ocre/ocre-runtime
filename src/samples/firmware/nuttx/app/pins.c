@@ -137,10 +137,6 @@ static int button_set_type(struct gpio_dev_s *dev, enum gpio_pintype_e type)
 
 	button.dev.gp_pintype = type;
 
-	/* NuttX has disabled it before. It can still be in use. */
-
-	button.enabled = button.callback != NULL;
-
 	return 0;
 }
 

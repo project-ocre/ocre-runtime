@@ -330,10 +330,15 @@ static void test_edge(void)
 	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_DISABLE, fake_gpio.interrupt);
 }
 
-/* Two containers can have the same pin. The interrupt is one for both. */
+/* Two containers can have the same pin. The interrupt is one for both, so the second one cannot change it. */
 
 static void test_shared_pin(void)
 {
+	static const char *const refused[] = {
+		"/g=" PIN ",edge=rising",	"/g=" PIN ",edge=falling", "/g=" PIN ",out",
+		"/g=" PIN ",edge=both,low",	"/g=" PIN ",low",	   "/g=" PIN ",pull=up",
+		"/g=" PIN ",edge=both,pull=up",
+	};
 	const struct ocre_vfs_mount *mount;
 	const char *relative;
 	struct ocre_vfs_file *second_file = NULL;
@@ -342,37 +347,58 @@ static void test_shared_pin(void)
 	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=both"));
 
 	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
-	struct ocre_vfs *second = ocre_vfs_create((const char *[]){"/g=" PIN ",edge=rising", NULL}, NULL, NULL);
 
+	fake_gpio.level = 1;
+
+	for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+		TEST_ASSERT_NULL_MESSAGE(ocre_vfs_create((const char *[]){refused[i], NULL}, NULL, NULL), refused[i]);
+		TEST_ASSERT_EQUAL_INT(1, fake_gpio_callbacks());
+		TEST_ASSERT_EQUAL_INT(1, fake_gpio.level);
+		TEST_ASSERT_EQUAL_HEX32(GPIO_INPUT, fake_gpio.flags);
+		TEST_ASSERT_EQUAL_HEX32(GPIO_INT_EDGE_BOTH, fake_gpio.interrupt);
+	}
+
+	/* It is not configured again, because this could disable the interrupt */
+
+	fake_gpio.configure_error = -EIO;
+	fake_gpio.interrupt_error = -EIO;
+
+	struct ocre_vfs *input = ocre_vfs_create((const char *[]){"/g=" PIN, NULL}, NULL, NULL);
+	struct ocre_vfs *second = ocre_vfs_create((const char *[]){"/g=" PIN ",edge=both", NULL}, NULL, NULL);
+
+	fake_gpio.configure_error = 0;
+	fake_gpio.interrupt_error = 0;
+	TEST_ASSERT_NOT_NULL(input);
+	ocre_vfs_destroy(input);
 	TEST_ASSERT_NOT_NULL(second);
 	ocre_vfs_start(second);
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_INSIDE, ocre_vfs_find(second, "/g", &mount, &relative));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_open(second, mount, relative, OCRE_VFS_READ, true, NULL, &second_file));
-
-	/* The newest one decides the edges */
-
 	TEST_ASSERT_EQUAL_INT(2, fake_gpio_callbacks());
-	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_EDGE_TO_ACTIVE, fake_gpio.interrupt);
-
-	fake_gpio_change(1);
-	fake_gpio_run_work();
-	mounted_expect(file, "1\n");
-	TEST_ASSERT_EQUAL_INT(2, ocre_vfs_read(second_file, buffer, sizeof(buffer), 0, true, NULL));
-
-	/* Without the second container, the first one still gets the changes, and with its own edges again */
-
-	ocre_vfs_close(second_file);
-	ocre_vfs_destroy(second);
-	TEST_ASSERT_EQUAL_INT(1, fake_gpio_callbacks());
-	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_EDGE_BOTH, fake_gpio.interrupt);
 
 	fake_gpio_change(0);
 	fake_gpio_run_work();
 	mounted_expect(file, "0\n");
+	TEST_ASSERT_EQUAL_INT(2, ocre_vfs_read(second_file, buffer, sizeof(buffer), 0, true, NULL));
+
+	/* Without the first container, the second one still gets the changes */
 
 	ocre_vfs_close(file);
 	mounted_destroy();
+	TEST_ASSERT_EQUAL_INT(1, fake_gpio_callbacks());
+	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_EDGE_BOTH, fake_gpio.interrupt);
+
+	fake_gpio_change(1);
+	fake_gpio_run_work();
+	TEST_ASSERT_EQUAL_INT(2, ocre_vfs_read(second_file, buffer, sizeof(buffer), 0, true, NULL));
+
+	/* When nobody waits anymore, the pin can have another edge */
+
+	ocre_vfs_close(second_file);
+	ocre_vfs_destroy(second);
 	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_DISABLE, fake_gpio.interrupt);
+	TEST_ASSERT_TRUE(mounted_create(PIN ",edge=rising"));
+	TEST_ASSERT_EQUAL_HEX32(GPIO_INT_EDGE_TO_ACTIVE, fake_gpio.interrupt);
 }
 
 int main(void)
