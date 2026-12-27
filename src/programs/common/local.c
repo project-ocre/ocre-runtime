@@ -487,22 +487,6 @@ static int remove_unused(const struct local *local, bool image, const char *name
 	return rc;
 }
 
-static void add_image(void *arg, const struct ocre_image *image)
-{
-	char size[32];
-
-	snprintf(size, sizeof(size), "%ju", (uintmax_t)image->size);
-
-	ocre_ipc_add(arg, "name", image->name);
-	ocre_ipc_add(arg, "size", size);
-	ocre_ipc_add(arg, "sha256", image->sha256);
-}
-
-static void add_volume(void *arg, const char *name)
-{
-	ocre_ipc_add(arg, "name", name);
-}
-
 static void wait_until_gone(int client)
 {
 	struct pollfd pfd = {.fd = client};
@@ -1229,10 +1213,10 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 			rc = remove_unused(local, request->request == OCRE_IPC_REMOVE_IMAGE, name, &error);
 			break;
 		case OCRE_IPC_IMAGES:
-			rc = ocre_image_list(local->workdir, name, add_image, answer, &error);
+			rc = ocre_image_list(local->workdir, name, ocre_answer_add_image, answer, &error);
 			break;
 		case OCRE_IPC_VOLUMES:
-			rc = ocre_volume_list(local->workdir, add_volume, answer, &error);
+			rc = ocre_volume_list(local->workdir, ocre_answer_add_volume, answer, &error);
 			break;
 		case OCRE_IPC_PULL:
 			rc = pull(local, request, fds, client, &error);

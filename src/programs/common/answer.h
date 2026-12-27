@@ -9,6 +9,7 @@
 #define OCRE_ANSWER_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -120,6 +121,22 @@ static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, 
 
 	ocre_error_set(error, code, "%s", len ? text : "The reason is not known");
 	free(text);
+}
+
+static inline void ocre_answer_add_image(void *answer, const struct ocre_image *image)
+{
+	char size[32];
+
+	snprintf(size, sizeof(size), "%ju", (uintmax_t)image->size);
+
+	ocre_ipc_add(answer, "name", image->name);
+	ocre_ipc_add(answer, "size", size);
+	ocre_ipc_add(answer, "sha256", image->sha256);
+}
+
+static inline void ocre_answer_add_volume(void *answer, const char *name)
+{
+	ocre_ipc_add(answer, "name", name);
 }
 
 #endif /* OCRE_ANSWER_H */

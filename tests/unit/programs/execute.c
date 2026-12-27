@@ -1,0 +1,635 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The requests of docs/DaemonProtocol.md, executed with the Ocre Library as in the firmware. Only NuttX uses this, but
+ * nothing in it is for a certain system.
+ */
+
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "execute.h"
+#include "fake_stream.h"
+#include "ocre_fixture.h"
+
+#define CTRL_X "\x18"
+
+/* The files of the user: a keyboard, and what they see */
+static int keyboard[2];
+static int screen[2];
+static int errors[2];
+static int fds[3];
+
+/* What the program that waits for the container was told */
+static struct ocre_container *foreground;
+static int foreground_count;
+static bool foreground_kept;
+
+/* What the download does */
+static int pull_result;
+static char pulled[256];
+
+int ocre_context_pull_image(struct ocre_context *ctx, const char *url, const char *name, int messages_fd,
+			    struct ocre_error *error)
+{
+	TEST_ASSERT_EQUAL_PTR(context, ctx);
+	snprintf(pulled, sizeof(pulled), "%s %s", url, name);
+	dprintf(messages_fd, "100%%");
+
+	if (pull_result) {
+		ocre_error_set(error, pull_result > 0 ? OCRE_ERROR_EXISTS : OCRE_ERROR_FAILED, "Problem with '%s'",
+			       name);
+	}
+
+	return pull_result;
+}
+
+static void set_foreground(void *arg, struct ocre_container *container, bool keep)
+{
+	TEST_ASSERT_EQUAL_PTR(&foreground, arg);
+	foreground = container;
+	foreground_kept = foreground_kept || keep;
+	foreground_count++;
+}
+
+/* Send a request, without its first word and the empty line at the end. Returns the answer in the same way. */
+static const char *execute(const char *text)
+{
+	static char result[4096];
+	char message[1024];
+	char *data;
+	size_t len;
+	struct ocre_ipc_message request, answer;
+	const struct ocred_execution execution = {
+		.context = context,
+		.fds = fds,
+		.input = keyboard[0],
+		.set_foreground = set_foreground,
+		.arg = &foreground,
+	};
+
+	const int size = snprintf(message, sizeof(message), "ocre 1 %s\n\n", text);
+
+	TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_OK, ocre_ipc_decode(message, size, false, &request), text);
+	ocred_execute(&execution, &request, &answer);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&answer, true, &data, &len));
+	TEST_ASSERT_LESS_THAN_size_t(sizeof(result), len);
+	snprintf(result, sizeof(result), "%.*s", (int)(len - strlen("ocre 1 \n\n")), data + strlen("ocre 1 "));
+	free(data);
+	ocre_ipc_clear(&request);
+	ocre_ipc_clear(&answer);
+
+	return result;
+}
+
+#define ASSERT_ANSWER(expected, request)    TEST_ASSERT_EQUAL_STRING(expected, execute(request))
+
+/* The reason for the client, and its text for the user */
+#define ASSERT_ERROR(reason, text, request) ASSERT_ANSWER("error " reason "\nmessage=" text, request)
+
+/* The request waits, so it needs a thread */
+
+static char worker_answer[256];
+
+static int execute_worker(void *request)
+{
+	snprintf(worker_answer, sizeof(worker_answer), "%s", execute(request));
+
+	return 0;
+}
+
+static void assert_worker_answer(const char *expected, struct worker *worker)
+{
+	worker_join(worker);
+	TEST_ASSERT_EQUAL_STRING(expected, worker_answer);
+}
+
+static void open_pipe(int ends[2])
+{
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+}
+
+static void close_pipe(int ends[2])
+{
+	close(ends[0]);
+	close(ends[1]);
+}
+
+/* The user is gone: now the input fails. The file descriptor stays open, for tearDown(). */
+static void leave(void)
+{
+	TEST_ASSERT_EQUAL_INT(keyboard[0], dup2(screen[1], keyboard[0]));
+}
+
+/* Wait until exactly this arrives */
+static void expect(int fd, const char *text)
+{
+	char data[256] = "";
+	size_t len = 0;
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	while (len < strlen(text) && poll(&pfd, 1, 5000) > 0) {
+		const ssize_t n = read(fd, data + len, sizeof(data) - 1 - len);
+
+		len += n > 0 ? n : 0;
+	}
+
+	data[len] = '\0';
+	TEST_ASSERT_EQUAL_STRING(text, data);
+}
+
+void setUp(void)
+{
+	foreground = NULL;
+	foreground_count = 0;
+	foreground_kept = false;
+	pull_result = 0;
+	fake_stream_reset();
+	open_pipe(keyboard);
+	open_pipe(screen);
+	open_pipe(errors);
+	fds[0] = keyboard[0];
+	fds[1] = screen[1];
+	fds[2] = errors[1];
+	ocre_fixture_set_up();
+	fake.exit_code = OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL);
+}
+
+void tearDown(void)
+{
+	/* The checks of the fixture end this function after a test that failed, so close everything before them */
+
+	ocre_deinitialize();
+	close_pipe(keyboard);
+	close_pipe(screen);
+	close_pipe(errors);
+	ocre_fixture_tear_down();
+}
+
+static void test_info(void)
+{
+	char expected[256];
+
+	snprintf(expected, sizeof(expected), "ok\nversion=%s\nworkdir=%s", ocre_build_configuration.version,
+		 ocre_context_get_working_directory(context));
+	ASSERT_ANSWER(expected, "info");
+}
+
+static void test_create(void)
+{
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=image.wasm\nid=web\ndetached=1\narg=--port\narg=80\nenv=A=1\\n2\n"
+				    "capability=networking\ncapability=filesystem\ndevice=/dev/null=null");
+
+	const struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_STRING("web", f->id);
+	TEST_ASSERT_EQUAL_STRING("--port", f->argv[0]);
+	TEST_ASSERT_EQUAL_STRING("80", f->argv[1]);
+	TEST_ASSERT_NULL(f->argv[2]);
+	TEST_ASSERT_EQUAL_STRING("A=1\n2", f->envp[0]);
+	TEST_ASSERT_NULL(f->envp[1]);
+	TEST_ASSERT_EQUAL_STRING("networking filesystem", f->capabilities);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(f->devices, " /dev/null=null"), f->devices);
+
+	/* Without an ID, there is another one each time */
+
+	char expected[64];
+	const char *answer = execute("create\nimage=image.wasm");
+
+	snprintf(expected, sizeof(expected), "ok\nid=%s", fake_last()->id);
+	TEST_ASSERT_EQUAL_STRING(expected, answer);
+	TEST_ASSERT_NOT_EQUAL(f, fake_last());
+	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
+
+	/* The input is a socket, for "attach" */
+
+	struct stat input;
+
+	ASSERT_ANSWER("ok\nid=in", "create\nimage=image.wasm\nid=in\ndetached=1\ninteractive=1");
+	ASSERT_ANSWER("ok", "start\nid=in");
+	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
+	TEST_ASSERT_TRUE(S_ISSOCK(input.st_mode));
+	finish_container(ocre_context_get_container_by_id(context, "in", NULL), fake_last());
+}
+
+#define RESTART_NOT_POSSIBLE "Only a detached container that is not automatically removed can have a restart policy"
+
+/* All the settings arrive, also the ones that only change what happens later */
+static void test_create_settings(void)
+{
+	tmp_write("images/image.wasm", "x", 1);
+	ASSERT_ERROR("failed", "There is no runtime engine 'other'", "create\nimage=image.wasm\nid=a\nruntime=other");
+	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE, "create\nimage=image.wasm\nid=a\nrestart=always");
+	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE,
+		     "create\nimage=image.wasm\nid=a\nrestart=always\ndetached=1\nauto_remove=1");
+	ASSERT_ERROR("failed", "Cannot use '/missing': No such file or directory",
+		     "create\nimage=image.wasm\nid=a\nmount=/missing:/data\ncapability=filesystem");
+	ASSERT_ANSWER("ok", "containers");
+
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=image.wasm\nid=a\nauto_remove=1");
+	fake.exit_at_once = true;
+	ASSERT_ANSWER("ok\nsignal=9", "start\nid=a");
+
+	while (ocre_context_get_container_count(context)) {
+		usleep(1000);
+	}
+}
+
+static void test_create_errors(void)
+{
+	create_container("web");
+	ASSERT_ERROR("exists", "Container with ID 'web' already exists", "create\nimage=image.wasm\nid=web");
+	ASSERT_ERROR("failed",
+		     "Invalid characters in container ID 'WEB'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and "
+		     "cannot start with '.' or '-'",
+		     "create\nimage=image.wasm\nid=WEB");
+
+	/* The runtime engine looks for the image, and its reason arrives */
+
+	fake.create_fails = true;
+	ASSERT_ERROR("failed", "The runtime engine 'wamr/wasip1' failed to create the container",
+		     "create\nimage=other.wasm\nid=other");
+	fake.create_error = "Image 'other.wasm' does not exist";
+	ASSERT_ERROR("not_found", "Image 'other.wasm' does not exist", "create\nimage=other.wasm\nid=other");
+	ASSERT_ANSWER("ok\nid=web\nimage=image.wasm\nstatus=created\ndetached=1", "containers");
+}
+
+static void test_containers(void)
+{
+	ASSERT_ANSWER("ok", "containers");
+
+	struct ocre_container *container = start_container("b");
+	struct fake_container *f = fake_last();
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=other.wasm\nid=a");
+
+	/* The oldest is first */
+
+	ASSERT_ANSWER("ok\nid=b\nimage=image.wasm\nstatus=running\ndetached=1\n"
+		      "id=a\nimage=other.wasm\nstatus=created",
+		      "containers");
+	ASSERT_ANSWER("ok\nid=a\nimage=other.wasm\nstatus=created", "containers\nid=a");
+	ASSERT_ERROR("not_found", "Container 'c' does not exist", "containers\nid=c");
+
+	finish_container(container, f);
+	ASSERT_ANSWER("ok\nid=b\nimage=image.wasm\nstatus=exited\ndetached=1", "containers\nid=b");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	ASSERT_ANSWER("ok", "kill\nid=b");
+	ASSERT_ANSWER("ok\nsignal=9", "wait\nid=b");
+	ASSERT_ANSWER("ok\nid=b\nimage=image.wasm\nstatus=stopped\ndetached=1", "containers\nid=b");
+}
+
+/* The files are the ones of the client, and who asked learns which container it is */
+static void test_start(void)
+{
+	struct worker worker;
+
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=image.wasm\nid=a");
+
+	struct fake_container *f = fake_last();
+
+	worker_start(&worker, execute_worker, "start\nid=a");
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_EQUAL_PTR(ocre_context_get_container_by_id(context, "a", NULL), foreground);
+	TEST_ASSERT_TRUE(fake_stream_write(f, 1, "out\n"));
+	TEST_ASSERT_TRUE(fake_stream_write(f, 2, "err\n"));
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+
+	/* Somebody else must not get these files, or kill the container when they leave */
+
+	ASSERT_ERROR("in_use", "Container 'a' is already running", "start\nid=a");
+	TEST_ASSERT_EQUAL_INT(1, foreground_count);
+
+	fake_exit(f, OCRE_W_EXITCODE(7, 0));
+	assert_worker_answer("ok\nexit_code=7", &worker);
+	TEST_ASSERT_NULL(foreground);
+	TEST_ASSERT_EQUAL_INT(2, foreground_count);
+
+	/* Again, and now it is killed. The files are always the ones of the client, so this changes nothing. */
+
+	worker_start(&worker, execute_worker, "start\nid=a\ndirect_stdin=1\ndirect_stdout=1\ndirect_stderr=1");
+	fake_wait_executing(f, 2);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(foreground, NULL));
+	assert_worker_answer("ok\nsignal=9", &worker);
+
+	/* Without "keep", who has told that the user is gone has to kill it. Until then, this waits. */
+
+	TEST_ASSERT_FALSE(foreground_kept);
+	leave();
+	worker_start(&worker, execute_worker, "start\nid=a");
+	fake_wait_executing(f, 3);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(foreground, NULL));
+	assert_worker_answer("ok\nsignal=9", &worker);
+}
+
+/* The container goes on when the user is gone */
+static void test_start_and_keep(void)
+{
+	struct worker worker;
+
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=image.wasm\nid=a");
+
+	struct fake_container *f = fake_last();
+	struct ocre_container *container = ocre_context_get_container_by_id(context, "a", NULL);
+
+	/* If the user stays, there is no difference */
+
+	worker_start(&worker, execute_worker, "start\nid=a\nkeep=1");
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(foreground_kept);
+	fake_exit(f, OCRE_W_EXITCODE(7, 0));
+	assert_worker_answer("ok\nexit_code=7", &worker);
+
+	worker_start(&worker, execute_worker, "start\nid=a\nkeep=1");
+	fake_wait_executing(f, 2);
+	leave();
+	assert_worker_answer("ok", &worker);
+	TEST_ASSERT_NULL(foreground);
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+	ASSERT_STATUS(RUNNING, container);
+
+	finish_container(container, f);
+}
+
+static void test_start_detached(void)
+{
+	static const char *const direct[] = {"start\nid=a\ndirect_stdin=1", "start\nid=a\ndirect_stdout=1",
+					     "start\nid=a\ndirect_stderr=1"};
+	struct ocre_container *container = create_container("a");
+
+	/* A container that writes somewhere else than the user wants would be worse than a failure */
+
+	for (int i = 0; i < 3; i++) {
+		ASSERT_ERROR("failed", "On this system, a detached container cannot use the files of the client",
+			     direct[i]);
+	}
+
+	ASSERT_ANSWER("ok", "start\nid=a");
+	ASSERT_STATUS(RUNNING, container);
+	ASSERT_ERROR("in_use", "Container 'a' is already running", "start\nid=a");
+
+	/* It does not depend on who has started it */
+
+	TEST_ASSERT_EQUAL_INT(0, foreground_count);
+	finish_container(container, fake_last());
+}
+
+static void test_wait(void)
+{
+	struct worker worker;
+	struct ocre_container *container = create_container("a");
+
+	ASSERT_ERROR("not_running", "Container 'a' has not started", "wait\nid=a");
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	worker_start(&worker, execute_worker, "wait\nid=a");
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	fake_exit(fake_last(), OCRE_W_EXITCODE(3, 0));
+	assert_worker_answer("ok\nexit_code=3", &worker);
+	ASSERT_ANSWER("ok\nexit_code=3", "wait\nid=a");
+
+	/* An abandoned wait ends, and the container goes on */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	worker_start(&worker, execute_worker, "wait\nid=a");
+	leave();
+	assert_worker_answer("ok", &worker);
+	ASSERT_STATUS(RUNNING, container);
+	finish_container(container, fake_last());
+}
+
+/* The requests that only a running container can serve */
+static void test_control(void)
+{
+	static const char *const requests[] = {"stop\nid=a", "kill\nid=a", "pause\nid=a", "attach\nid=a"};
+
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=image.wasm\nid=a\ndetached=1\nruntime=wamr/wasip1");
+
+	struct fake_container *f = fake_last();
+
+	for (int i = 0; i < 4; i++) {
+		ASSERT_ERROR("not_running", "Container 'a' is not running", requests[i]);
+	}
+
+	ASSERT_ERROR("not_running", "Container 'a' is not paused", "unpause\nid=a");
+	ASSERT_ANSWER("ok", "start\nid=a");
+	ASSERT_ERROR("not_running", "Container 'a' is not paused", "unpause\nid=a");
+	ASSERT_ANSWER("ok", "pause\nid=a");
+	TEST_ASSERT_EQUAL_INT(1, f->paused);
+	ASSERT_ERROR("not_running", "Container 'a' is not running", "pause\nid=a");
+	ASSERT_ERROR("in_use", "Container 'a' is paused", "start\nid=a");
+	ASSERT_ANSWER("ok\nid=a\nimage=image.wasm\nstatus=paused\ndetached=1", "containers\nid=a");
+	ASSERT_ERROR("in_use", "Container 'a' is paused", "remove\nid=a");
+	ASSERT_ANSWER("ok", "unpause\nid=a");
+	TEST_ASSERT_EQUAL_INT(1, f->unpaused);
+	ASSERT_ERROR("in_use", "Container 'a' is running", "remove\nid=a");
+
+	/* It is running, so this is another problem */
+
+	fake.pause_result = -1;
+	ASSERT_ERROR("failed", "The runtime engine failed to pause container 'a'", "pause\nid=a");
+
+	ASSERT_ANSWER("ok", "stop\nid=a");
+	TEST_ASSERT_EQUAL_INT(1, f->stopped);
+	ASSERT_ANSWER("ok", "kill\nid=a");
+	TEST_ASSERT_EQUAL_INT(1, f->killed);
+	ASSERT_ANSWER("ok\nsignal=9", "wait\nid=a");
+	ASSERT_ANSWER("ok", "remove\nid=a");
+	ASSERT_ANSWER("ok", "containers");
+}
+
+static void test_missing_container(void)
+{
+	static const char *const requests[] = {"start\nid=a",  "wait\nid=a",   "stop\nid=a",
+					       "kill\nid=a",   "pause\nid=a",  "unpause\nid=a",
+					       "remove\nid=a", "attach\nid=a", "logs\nid=a"};
+
+	for (int i = 0; i < 9; i++) {
+		ASSERT_ERROR("not_found", "Container 'a' does not exist", requests[i]);
+	}
+}
+
+static void test_logs(void)
+{
+	struct worker worker;
+	struct ocre_container *container = start_container("a");
+	struct fake_container *f = fake_last();
+
+	fake_stream_write(f, 1, "out\n");
+	fake_stream_write(f, 2, "err\n");
+	ASSERT_ANSWER("ok", "logs\nid=a");
+	expect(screen[0], "out\n");
+	expect(errors[0], "err\n");
+
+	worker_start(&worker, execute_worker, "logs\nid=a\nfollow=1");
+	expect(screen[0], "out\n");
+	fake_stream_write(f, 1, "more\n");
+	expect(screen[0], "more\n");
+
+	leave();
+	assert_worker_answer("ok", &worker);
+
+	finish_container(container, f);
+}
+
+/* The output from before is not shown. So write until something arrives, to know that it is attached. */
+static void start_attach(struct worker *worker, char *request)
+{
+	char data[256];
+
+	worker_start(worker, execute_worker, request);
+
+	do {
+		fake_stream_write(fake_last(), 1, ".");
+		usleep(1000);
+	} while (read(screen[0], data, sizeof(data)) <= 0);
+
+	fake_stream_write(fake_last(), 1, "\n");
+
+	while (read(screen[0], data, sizeof(data)) <= 0 || !strchr(data, '\n')) {
+		memset(data, 0, sizeof(data));
+		usleep(1000);
+	}
+}
+
+static void test_attach(void)
+{
+	char data[256];
+	struct worker worker;
+	struct ocre_container *container = start_container("a");
+	struct fake_container *f = fake_last();
+
+	/* The keys are only special in a terminal. These are the default ones. */
+
+	start_attach(&worker, "attach\nid=a\nterminal=1");
+	TEST_ASSERT_EQUAL_INT(2, write(keyboard[1], CTRL_X "d", 2));
+	assert_worker_answer("ok\nleft=1", &worker);
+	while (read(screen[0], data, sizeof(data)) > 0) {
+	}
+
+	start_attach(&worker, "attach\nid=a\nterminal=1\nkeys=a,b");
+	TEST_ASSERT_EQUAL_INT(2, write(keyboard[1], "ab", 2));
+	assert_worker_answer("ok\nleft=1", &worker);
+	while (read(screen[0], data, sizeof(data)) > 0) {
+	}
+
+	start_attach(&worker, "attach\nid=a\nkeys=a,b");
+	TEST_ASSERT_EQUAL_INT(5, write(keyboard[1], CTRL_X "dab\x03", 5));
+	fake_stream_write(f, 2, "err\n");
+	expect(errors[0], "err\n");
+	usleep(100000);
+	ASSERT_STATUS(RUNNING, container);
+	finish_container(container, f);
+	assert_worker_answer("ok", &worker);
+
+	/* Now it is not running anymore */
+
+	ASSERT_ERROR("not_running", "Container 'a' is not running", "attach\nid=a");
+}
+
+static void test_images(void)
+{
+	/* echo -n abc | sha256sum */
+
+	static const char *const image = "ok\nname=a.wasm\nsize=3\n"
+					 "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+	ASSERT_ANSWER("ok", "images");
+	tmp_write("images/a.wasm", "abc", 3);
+	ASSERT_ANSWER(image, "images");
+	ASSERT_ANSWER(image, "images\nname=a.wasm");
+	ASSERT_ERROR("not_found", "Image 'b.wasm' does not exist", "images\nname=b.wasm");
+
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=a.wasm\nid=web");
+	ASSERT_ERROR("in_use", "Image 'a.wasm' is used by container 'web'", "remove_image\nname=a.wasm");
+	ASSERT_ANSWER("ok", "remove\nid=web");
+	ASSERT_ANSWER("ok", "remove_image\nname=a.wasm");
+	ASSERT_ERROR("not_found", "Image 'a.wasm' does not exist", "remove_image\nname=a.wasm");
+	ASSERT_ERROR("not_found", "Image '../images' does not exist", "remove_image\nname=../images");
+}
+
+static void test_volumes(void)
+{
+	ASSERT_ANSWER("ok", "volumes");
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=a.wasm\nid=web\nmount=data:/data\ncapability=filesystem");
+	ASSERT_ANSWER("ok\nname=data", "volumes");
+	ASSERT_ERROR("in_use", "Volume 'data' is used by container 'web'", "remove_volume\nname=data");
+	ASSERT_ANSWER("ok", "remove\nid=web");
+	ASSERT_ANSWER("ok", "remove_volume\nname=data");
+
+	/* An image with this name is something else */
+
+	tmp_write("images/data", "x", 1);
+	ASSERT_ERROR("not_found", "Volume 'data' does not exist", "remove_volume\nname=data");
+	ASSERT_ANSWER("ok", "volumes");
+}
+
+static void test_pull(void)
+{
+	ASSERT_ANSWER("ok", "pull\nname=a.wasm\nurl=http://host/file");
+	TEST_ASSERT_EQUAL_STRING("http://host/file a.wasm", pulled);
+	expect(errors[0], "100%");
+
+	pull_result = 1;
+	ASSERT_ERROR("exists", "Problem with 'a.wasm'", "pull\nname=a.wasm\nurl=http://host/file");
+
+	pull_result = -1;
+	ASSERT_ERROR("failed", "Problem with 'a.wasm'", "pull\nname=a.wasm\nurl=http://host/file");
+}
+
+/* An answer without one of its fields would be wrong */
+static void test_without_memory(void)
+{
+	create_container("a");
+
+	for (int i = 1;; i++) {
+		struct ocre_ipc_message answer;
+		const struct ocre_ipc_message request = {.request = OCRE_IPC_CONTAINERS};
+		const struct ocred_execution execution = {.context = context};
+
+		fail_alloc_start(i);
+		ocred_execute(&execution, &request, &answer);
+		const bool failed = fail_alloc_stop();
+
+		TEST_ASSERT_EQUAL_INT(failed, answer.failed || answer.error);
+		ocre_ipc_clear(&answer);
+
+		if (!failed) {
+			break;
+		}
+	}
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_info);
+	RUN_TEST(test_create);
+	RUN_TEST(test_create_settings);
+	RUN_TEST(test_create_errors);
+	RUN_TEST(test_containers);
+	RUN_TEST(test_start);
+	RUN_TEST(test_start_and_keep);
+	RUN_TEST(test_start_detached);
+	RUN_TEST(test_wait);
+	RUN_TEST(test_control);
+	RUN_TEST(test_missing_container);
+	RUN_TEST(test_logs);
+	RUN_TEST(test_attach);
+	RUN_TEST(test_images);
+	RUN_TEST(test_volumes);
+	RUN_TEST(test_pull);
+	RUN_TEST(test_without_memory);
+	return UNITY_END();
+}

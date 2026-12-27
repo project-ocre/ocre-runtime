@@ -83,7 +83,7 @@ target_compile_definitions(test_keep_containers PRIVATE
 
 # The logs and attach in the firmware. This container.c replaces the one of the library.
 ocre_add_unit_test(container_log
-    SOURCES container_log.c ../../../src/ocre/container.c
+    SOURCES container_log.c fake_stream.c ../../../src/ocre/container.c
     LIBRARIES OcreTestLibrary OcrePlatform uthash
     WRAP write pthread_create pthread_cond_wait
 )
