@@ -81,6 +81,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `nuttx-esp-rmt-result.patch` | The ESP32-S3 shows two errors at each start, although everything works |
 | `nuttx-esp-rmt-errors.patch` | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
 | `nuttx-esp-ws2812-open.patch` | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
+| `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
 | `apps-webclient-location.patch` ([4491](https://github.com/apache/nuttx-apps/pull/4491)) | `ocre pull` cannot follow a redirection that does not have the complete URL |
 | `nuttx-getopt.patch` ([24204](https://github.com/apache/nuttx/pull/24204)) | The message for an unknown option of `ocre` names a wrong one |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |

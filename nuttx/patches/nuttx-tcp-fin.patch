@@ -1,0 +1,354 @@
+net/tcp: Accept the FIN of a segment only after its data.
+
+If the last data of a server came together with the end of the connection, and
+the device had too few buffers at this moment, the program got the end without
+the data, and no error.
+
+https://github.com/apache/nuttx/pull/24240
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+From 00eaa1acabe5d9863b69bfdfa5026909d365ed04 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sun, 27 Dec 2026 06:19:20 +0100
+Subject: [PATCH] net/tcp: Accept the FIN of a segment only after its data.
+
+The last data of the peer can come in the same segment as its FIN.  This
+data was lost in two cases, and the program saw a normal end of file:
+
+- In ESTABLISHED, one callback gave the data and the close to the
+  application.  When the free I/O buffers are below CONFIG_IOB_THROTTLE,
+  tcp_datahandler() refuses the data, but the FIN was accepted all the
+  same.  A thread that waited in recv() did not see the close at all,
+  because tcp_newdata() cleared TCP_RXCLOSE: it waited for ever.
+- In FIN_WAIT_1 and FIN_WAIT_2, the data was never given to the
+  application.  A program that did shutdown(SHUT_WR) lost the answer of
+  the peer.  The ACK was one byte after the start of the data, so the
+  peer sent the segment again and again.
+
+Give the data to the application first.  Accept the FIN (the new state,
+the ACK of the FIN and TCP_RXCLOSE) only when all the data was taken (RFC
+9293, section 3.10.7.4).  If not, acknowledge only the data that was
+taken: the peer sends the rest and the FIN again.
+
+FIN_WAIT_1 and FIN_WAIT_2 now share their code, because the FIN and the
+data get the same handling in both.  After a close(), data with a FIN
+gets a RST, as data without a FIN does.
+
+The close is now an event of its own after the data.  So a recv() with
+MSG_WAITALL that waits for more data ends at the FIN.  Before, it waited
+for ever when the FIN came with data.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ net/tcp/tcp_input.c    | 159 ++++++++++++++++++++++-------------------
+ net/tcp/tcp_recvfrom.c |  18 ++---
+ 2 files changed, 88 insertions(+), 89 deletions(-)
+
+diff --git a/net/tcp/tcp_input.c b/net/tcp/tcp_input.c
+index db6b8b276fd..574c2a63e1f 100644
+--- a/net/tcp/tcp_input.c
++++ b/net/tcp/tcp_input.c
+@@ -860,6 +860,35 @@ static void tcp_input_dropack(FAR struct net_driver_s *dev,
+   tcp_send(dev, conn, TCP_ACK, tcpiplen);
+ }
+ 
++/****************************************************************************
++ * Name: tcp_input_finready
++ *
++ * Description:
++ *   Check if the FIN of a segment can be accepted after its data went to the
++ *   application: all the data was taken (RFC 9293, 3.10.7.4), and a buffer
++ *   is left for the ACK.  If not, only the data that was taken counts, and
++ *   the peer sends the rest and the FIN again.
++ *
++ * Input Parameters:
++ *   dev    - The device driver structure containing the received TCP packet.
++ *   conn   - The TCP connection of interest
++ *   finseq - The sequence number of the FIN
++ *
++ * Returned Value:
++ *   True if the FIN can be accepted
++ *
++ * Assumptions:
++ *   The network is locked.
++ *
++ ****************************************************************************/
++
++static bool tcp_input_finready(FAR struct net_driver_s *dev,
++                               FAR struct tcp_conn_s *conn, uint32_t finseq)
++{
++  return dev->d_iob != NULL &&
++         TCP_SEQ_GTE(tcp_getsequence(conn->rcvseq), finseq);
++}
++
+ /****************************************************************************
+  * Name: tcp_input
+  *
+@@ -886,9 +915,11 @@ static void tcp_input(FAR struct net_driver_s *dev, uint8_t domain,
+   FAR struct tcp_hdr_s *tcp;
+   union ip_binding_u uaddr;
+   unsigned int tcpiplen;
++  uint32_t finseq;
+   uint32_t result;
+   uint32_t flags;
+   uint16_t tmp16;
++  bool     fin;
+   int      len;
+ 
+ #ifdef CONFIG_NET_STATISTICS
+@@ -1766,6 +1797,13 @@ skip_rtt:
+ #endif
+     }
+ 
++  /* The FIN of the peer comes after the data of its segment.  Keep it here:
++   * the callback can take the packet.
++   */
++
++  fin    = (tcp->flags & TCP_FIN) != 0;
++  finseq = TCP_SEQ_ADD(tcp_getsequence(conn->rcvseq), dev->d_len);
++
+   /* Do different things depending on in what state the connection is. */
+ 
+   switch (conn->tcpstateflags & TCP_STATE_MASK)
+@@ -1960,8 +1998,7 @@ skip_rtt:
+          * the sequence numbers will be screwed up.
+          */
+ 
+-        if ((tcp->flags & TCP_FIN) != 0 &&
+-            (conn->tcpstateflags & TCP_STOPPED) == 0)
++        if (fin && (conn->tcpstateflags & TCP_STOPPED) == 0)
+           {
+             /* Needs to be investigated further.
+              * Windows often sends FIN packets together with the last ACK for
+@@ -1976,17 +2013,26 @@ skip_rtt:
+               }
+ #endif
+ 
+-            /* Update the sequence number and indicate that the connection
+-             * has been closed.
+-             */
++            /* Give the data to the application first: it can be refused */
+ 
+-            flags |= TCP_RXCLOSE;
++            result = 0;
+             if (dev->d_len > 0)
+               {
+-                flags |= TCP_NEWDATA;
++                result = tcp_callback(dev, conn, flags | TCP_NEWDATA);
++                if (!tcp_input_finready(dev, conn, finseq))
++                  {
++                    tcp_appsend(dev, conn, result);
++                    return;
++                  }
++
++                flags = 0;
+               }
+ 
+-            result = tcp_callback(dev, conn, flags);
++            /* Update the sequence number and indicate that the connection
++             * has been closed.
++             */
++
++            result |= tcp_callback(dev, conn, flags | TCP_RXCLOSE);
+ 
+             conn->tcpstateflags = TCP_CLOSE_WAIT;
+             net_incr32(conn->rcvseq, 1); /* ack FIN */
+@@ -2154,35 +2200,18 @@ skip_rtt:
+       case TCP_FIN_WAIT_1:
+         /* The application has closed the connection, but the remote host
+          * hasn't closed its end yet.  Thus we stay in the FIN_WAIT_1 state
+-         * until we receive a FIN from the remote.
++         * until our FIN is acknowledged or we receive a FIN from the remote.
+          */
+ 
+-        if ((tcp->flags & TCP_FIN) != 0)
+-          {
+-            if ((flags & TCP_ACKDATA) != 0 && conn->tx_unacked == 0)
+-              {
+-                conn->tcpstateflags = TCP_TIME_WAIT;
+-                tcp_start_timewait(conn,
+-                                   TCP_TIME_WAIT_TIMEOUT * DSEC_PER_SEC);
+-                ninfo("TCP state: TCP_TIME_WAIT\n");
+-              }
+-            else
+-              {
+-                conn->tcpstateflags = TCP_CLOSING;
+-                ninfo("TCP state: TCP_CLOSING\n");
+-              }
+-
+-            net_incr32(conn->rcvseq, 1); /* ack FIN */
+-            tcp_callback(dev, conn, TCP_RXCLOSE);
+-            tcp_send(dev, conn, TCP_ACK, tcpiplen);
+-            return;
+-          }
+-        else if ((flags & TCP_ACKDATA) != 0 && conn->tx_unacked == 0)
++        if ((flags & TCP_ACKDATA) != 0 && conn->tx_unacked == 0)
+           {
+             conn->tcpstateflags = TCP_FIN_WAIT_2;
+             ninfo("TCP state: TCP_FIN_WAIT_2\n");
+           }
+ 
++        /* Fall through */
++
++      case TCP_FIN_WAIT_2:
+         if (dev->d_len > 0)
+           {
+             /* Per RFC 793 and Linux tcp_rcv_state_process():
+@@ -2198,12 +2227,14 @@ skip_rtt:
+ 
+             if ((conn->shutdown & SHUT_DEAD) != 0)
+               {
+-                nwarn("WARNING: Data received after close in FIN_WAIT_1\n");
++                nwarn("WARNING: Data received after close\n");
+ 
+-                /* The RST strips the peer of its ability to ever send us
+-                 * a FIN (it moves a peer sitting in CLOSE_WAIT straight
+-                 * to CLOSED).  Tear the local end down with it instead
+-                 * of waiting for a FIN that can no longer arrive.
++                /* The RST tells the peer the connection is gone, which also
++                 * strips its ability to ever send us a FIN (an RST moves a
++                 * peer sitting in CLOSE_WAIT straight to CLOSED).  Tear the
++                 * local end down with it instead of waiting for a FIN that
++                 * can no longer arrive, which would hold the port for the
++                 * whole FIN_WAIT_2 timeout.
+                  */
+ 
+                 conn->tcpstateflags = TCP_CLOSED;
+@@ -2213,20 +2244,27 @@ skip_rtt:
+               }
+ 
+             result = tcp_callback(dev, conn, TCP_NEWDATA);
+-            tcp_appsend(dev, conn, result);
+-            return;
++            if (!fin || !tcp_input_finready(dev, conn, finseq))
++              {
++                tcp_appsend(dev, conn, result);
++                return;
++              }
+           }
+ 
+-        goto drop;
+-
+-      case TCP_FIN_WAIT_2:
+-
+-        if ((tcp->flags & TCP_FIN) != 0)
++        if (fin)
+           {
+-            conn->tcpstateflags = TCP_TIME_WAIT;
+-            tcp_start_timewait(conn,
+-                               TCP_TIME_WAIT_TIMEOUT * DSEC_PER_SEC);
+-            ninfo("TCP state: TCP_TIME_WAIT\n");
++            if (conn->tcpstateflags == TCP_FIN_WAIT_2)
++              {
++                conn->tcpstateflags = TCP_TIME_WAIT;
++                tcp_start_timewait(conn,
++                                   TCP_TIME_WAIT_TIMEOUT * DSEC_PER_SEC);
++                ninfo("TCP state: TCP_TIME_WAIT\n");
++              }
++            else
++              {
++                conn->tcpstateflags = TCP_CLOSING;
++                ninfo("TCP state: TCP_CLOSING\n");
++              }
+ 
+             net_incr32(conn->rcvseq, 1); /* ack FIN */
+             tcp_callback(dev, conn, TCP_RXCLOSE);
+@@ -2234,35 +2272,6 @@ skip_rtt:
+             return;
+           }
+ 
+-        if (dev->d_len > 0)
+-          {
+-            /* Same logic as FIN_WAIT_1 - reject data on closed sockets,
+-             * accept on half-closed sockets.
+-             */
+-
+-            if ((conn->shutdown & SHUT_DEAD) != 0)
+-              {
+-                nwarn("WARNING: Data received after close in FIN_WAIT_2\n");
+-
+-                /* The RST tells the peer the connection is gone, which also
+-                 * strips its ability to ever send us a FIN (an RST moves a
+-                 * peer sitting in CLOSE_WAIT straight to CLOSED).  Tear the
+-                 * local end down with it instead of staying in FIN_WAIT_2
+-                 * waiting for a FIN that can no longer arrive, which would
+-                 * hold the port for the whole FIN_WAIT_2 timeout.
+-                 */
+-
+-                conn->tcpstateflags = TCP_CLOSED;
+-                tcp_callback(dev, conn, TCP_ABORT);
+-                tcp_reset(dev, conn);
+-                return;
+-              }
+-
+-            result = tcp_callback(dev, conn, TCP_NEWDATA);
+-            tcp_appsend(dev, conn, result);
+-            return;
+-          }
+-
+         goto drop;
+ 
+       case TCP_TIME_WAIT:
+diff --git a/net/tcp/tcp_recvfrom.c b/net/tcp/tcp_recvfrom.c
+index 82a815e6dac..7d751a71c61 100644
+--- a/net/tcp/tcp_recvfrom.c
++++ b/net/tcp/tcp_recvfrom.c
+@@ -107,19 +107,17 @@ static inline void tcp_update_recvlen(FAR struct tcp_recvfrom_s *pstate,
+  * Input Parameters:
+  *   dev      The structure of the network driver that generated the event
+  *   conn     The TCP connection of interest
+- *   flags    Set of events describing why the callback was invoked
+  *
+  * Returned Value:
+- *   The events, without TCP_RXCLOSE if the data was dropped.
++ *   None
+  *
+  * Assumptions:
+  *   The network is locked.
+  *
+  ****************************************************************************/
+ 
+-static inline uint32_t tcp_newdata(FAR struct net_driver_s *dev,
+-                                   FAR struct tcp_conn_s *conn,
+-                                   uint32_t flags)
++static inline void tcp_newdata(FAR struct net_driver_s *dev,
++                               FAR struct tcp_conn_s *conn)
+ {
+   uint16_t recvlen = 0;
+ 
+@@ -134,12 +132,6 @@ static inline uint32_t tcp_newdata(FAR struct net_driver_s *dev,
+     {
+       nwarn("WARNING: packet data not saved (%d bytes)\n",
+             dev->d_len);
+-
+-      /* Clear the TCP_RXCLOSE because we effectively dropped the FIN as
+-       * well.
+-       */
+-
+-      flags &= ~TCP_RXCLOSE;
+     }
+ 
+   net_incr32(conn->rcvseq, recvlen);
+@@ -147,8 +139,6 @@ static inline uint32_t tcp_newdata(FAR struct net_driver_s *dev,
+   /* Indicate no data in the buffer */
+ 
+   dev->d_len = 0;
+-
+-  return flags;
+ }
+ 
+ /****************************************************************************
+@@ -348,7 +338,7 @@ static uint32_t tcp_recvhandler(FAR struct net_driver_s *dev,
+ 
+           /* Save the data from the packet in the read-ahead buffer */
+ 
+-          flags = tcp_newdata(dev, pstate->ir_conn, flags);
++          tcp_newdata(dev, pstate->ir_conn);
+ 
+           if (iob != NULL)
+             {
+-- 
+2.54.0 (Apple Git-157)
+
