@@ -1,0 +1,24 @@
+tools/Unix.mk: Do not build mksyscall two times at the same time.
+
+With CONFIG_LIB_SYSCALL_WRAPPER, which CONFIG_SIG_SYSCALL_DEFER needs, two rules
+build the program mksyscall. With "make -j", one of them could run it while the
+other one was still writing it, and the build stopped.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/tools/Unix.mk b/tools/Unix.mk
+index f87a826a79e..a229f24244a 100644
+--- a/tools/Unix.mk
++++ b/tools/Unix.mk
+@@ -502,6 +502,11 @@ staging:
+ 	$(Q) $(MAKE) -C $(patsubst %.context,%,$@) TOPDIR="$(TOPDIR)" context
+ 	$(Q) touch $@
+ 
++# wrapper_symbol and syscall/.context both build and run tools/mksyscall.  Do
++# not let a parallel make do this at the same time.
++
++syscall/.context: | wrapper_symbol
++
+ ifeq ($(NEED_MATH_H),y)
+ context: include/math.h
+ endif

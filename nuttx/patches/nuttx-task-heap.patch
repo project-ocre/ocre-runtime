@@ -6,7 +6,8 @@ things that can live longer than it:
 
 - kmm_malloc() is malloc() without CONFIG_MM_KERNEL_HEAP. So a socket or a file
   that another task uses too was in this heap.
-- The buffer of a pipe, and the memory pools, also with CONFIG_MM_KERNEL_HEAP.
+- The memory pools and the buffers of some drivers, also with
+  CONFIG_MM_KERNEL_HEAP.
 
 When the last one freed them, both heaps were damaged. Now they come from the
 heap of the kernel, or from the system heap if there is none.
@@ -18,8 +19,53 @@ There is no pull request for it yet.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
+diff --git a/arch/rh850/src/common/rh850_createstack.c b/arch/rh850/src/common/rh850_createstack.c
+index 008bcd61876..430ad33d249 100644
+--- a/arch/rh850/src/common/rh850_createstack.c
++++ b/arch/rh850/src/common/rh850_createstack.c
+@@ -66,9 +66,10 @@ int up_create_stack(FAR struct tcb_s *tcb, size_t stack_size, uint8_t ttype)
+   if (!tcb->stack_alloc_ptr)
+     {
+ #ifdef CONFIG_TLS_ALIGNED
+-      tcb->stack_alloc_ptr = kumm_memalign(TLS_STACK_ALIGN, stack_size);
++      tcb->stack_alloc_ptr = group_memalign(tcb->group, TLS_STACK_ALIGN,
++                                            stack_size);
+ #else
+-      tcb->stack_alloc_ptr = kumm_malloc(stack_size);
++      tcb->stack_alloc_ptr = group_malloc(tcb->group, stack_size);
+ #endif
+ 
+ #ifdef CONFIG_DEBUG_FEATURES
+diff --git a/arch/rh850/src/common/rh850_releasestack.c b/arch/rh850/src/common/rh850_releasestack.c
+index d206e0aa213..68bf35c71ff 100644
+--- a/arch/rh850/src/common/rh850_releasestack.c
++++ b/arch/rh850/src/common/rh850_releasestack.c
+@@ -52,7 +52,22 @@ void up_release_stack(FAR struct tcb_s *dtcb, uint8_t ttype)
+ {
+   if (dtcb->stack_alloc_ptr && (dtcb->flags & TCB_FLAG_FREE_STACK))
+     {
+-      kumm_free(dtcb->stack_alloc_ptr);
++      /* As for the other architectures, a TCB without a group falls back to
++       * the allocator for its type.
++       */
++
++      if (dtcb->group != NULL)
++        {
++          group_free(dtcb->group, dtcb->stack_alloc_ptr);
++        }
++      else if (ttype == TCB_FLAG_TTYPE_KERNEL)
++        {
++          kmm_free(dtcb->stack_alloc_ptr);
++        }
++      else
++        {
++          kumm_free(dtcb->stack_alloc_ptr);
++        }
+     }
+ 
+   dtcb->flags          &= ~TCB_FLAG_FREE_STACK;
 diff --git a/arch/sim/src/sim/sim_createstack.c b/arch/sim/src/sim/sim_createstack.c
-index e9cca5b9..4b07471f 100644
+index e9cca5b91e3..4b07471f39b 100644
 --- a/arch/sim/src/sim/sim_createstack.c
 +++ b/arch/sim/src/sim/sim_createstack.c
 @@ -118,9 +118,10 @@ int up_create_stack(struct tcb_s *tcb, size_t stack_size, uint8_t ttype)
@@ -36,76 +82,35 @@ index e9cca5b9..4b07471f 100644
      }
  
 diff --git a/arch/sim/src/sim/sim_releasestack.c b/arch/sim/src/sim/sim_releasestack.c
-index 63e6c797..6ded33d6 100644
+index 63e6c797c63..a6c158fd85f 100644
 --- a/arch/sim/src/sim/sim_releasestack.c
 +++ b/arch/sim/src/sim/sim_releasestack.c
-@@ -66,7 +66,7 @@ void up_release_stack(struct tcb_s *dtcb, uint8_t ttype)
+@@ -66,7 +66,22 @@ void up_release_stack(struct tcb_s *dtcb, uint8_t ttype)
  
    if (dtcb->stack_alloc_ptr && (dtcb->flags & TCB_FLAG_FREE_STACK))
      {
 -      kumm_free(dtcb->stack_alloc_ptr);
-+      group_free(dtcb->group, dtcb->stack_alloc_ptr);
++      /* As for the other architectures, a TCB without a group falls back to
++       * the allocator for its type.
++       */
++
++      if (dtcb->group != NULL)
++        {
++          group_free(dtcb->group, dtcb->stack_alloc_ptr);
++        }
++      else if (ttype == TCB_FLAG_TTYPE_KERNEL)
++        {
++          kmm_free(dtcb->stack_alloc_ptr);
++        }
++      else
++        {
++          kumm_free(dtcb->stack_alloc_ptr);
++        }
      }
  
    /* Mark the stack freed */
-diff --git a/drivers/pipes/pipe_common.c b/drivers/pipes/pipe_common.c
-index 896ff02e..b9912ad5 100644
---- a/drivers/pipes/pipe_common.c
-+++ b/drivers/pipes/pipe_common.c
-@@ -98,6 +98,7 @@ static void pipecommon_wakeup(FAR sem_t *sem)
- FAR struct pipe_dev_s *pipecommon_allocdev(size_t bufsize)
- {
-   FAR struct pipe_dev_s *dev;
-+  FAR void *buffer;
- 
-   DEBUGASSERT(bufsize <= CONFIG_DEV_PIPE_MAXSIZE);
- 
-@@ -106,10 +107,15 @@ FAR struct pipe_dev_s *pipecommon_allocdev(size_t bufsize)
-   dev = kmm_zalloc(sizeof(struct pipe_dev_s));
-   if (dev)
-     {
--      /* Initialize the circular buffer */
-+      /* Initialize the circular buffer.  The pipe can live longer than the
-+       * task that creates it: do not let circbuf_init() use its heap.
-+       */
- 
--      if (circbuf_init(&dev->d_buffer, NULL, bufsize) < 0)
-+      buffer = kmm_malloc(bufsize);
-+      if (buffer == NULL ||
-+          circbuf_init(&dev->d_buffer, buffer, bufsize) < 0)
-         {
-+          kmm_free(buffer);
-           kmm_free(dev);
-           return NULL;
-         }
-@@ -134,6 +140,7 @@ void pipecommon_freedev(FAR struct pipe_dev_s *dev)
-   DEBUGASSERT(!rspin_lock_is_locked(&dev->d_bflock));
-   nxsem_destroy(&dev->d_rdsem);
-   nxsem_destroy(&dev->d_wrsem);
-+  kmm_free(dev->d_buffer.base);
-   circbuf_uninit(&dev->d_buffer);
-   kmm_free(dev);
- }
-@@ -1166,7 +1173,7 @@ int pipecommon_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
-             }
- 
-           rspin_unlock_irqrestore(&dev->d_bflock, flags);
--          newbuf = lib_malloc(size);
-+          newbuf = kmm_malloc(size);
-           if (!newbuf)
-             {
-               return -ENOMEM;
-@@ -1176,7 +1183,7 @@ int pipecommon_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
-           oldbuf = circbuf_reinit(&dev->d_buffer, newbuf, size);
-           dev->d_bufsize = size;
-           rspin_unlock_irqrestore(&dev->d_bflock, flags);
--          lib_free(oldbuf);
-+          kmm_free(oldbuf);
-           flags = rspin_lock_irqsave(&dev->d_bflock);
-         }
-         break;
 diff --git a/include/nuttx/kmalloc.h b/include/nuttx/kmalloc.h
-index b3518252..5604ea8a 100644
+index b3518252996..e3383efb4f8 100644
 --- a/include/nuttx/kmalloc.h
 +++ b/include/nuttx/kmalloc.h
 @@ -88,7 +88,31 @@ extern "C"
@@ -115,10 +120,10 @@ index b3518252..5604ea8a 100644
 -#ifndef CONFIG_MM_KERNEL_HEAP
 +#if !defined(CONFIG_MM_KERNEL_HEAP) && defined(CONFIG_MM_TASK_HEAP) && \
 +    defined(CONFIG_BUILD_FLAT)
-+/* There is no kernel heap, and malloc() uses the heap of the task that calls
-+ * it.  This heap is gone when the task ends, but what the kernel allocates
-+ * for a task can live longer: for example a socket or a file that another
-+ * task uses too.  So this memory comes from the system heap.
++/* There is no kernel heap, and malloc() uses the heap of the calling task.
++ * That heap is freed when the task ends, but the memory that the kernel
++ * allocates for a task can live longer (a file or a socket that another
++ * task uses too, for example).  So it comes from the system heap.
 + */
 +
 +#  define kmm_initialize(h,s)    /* Initialization done by kumm_initialize */
@@ -142,49 +147,130 @@ index b3518252..5604ea8a 100644
   * allocators, then the following are defined in userspace.h as macros that
   * call into user-space via a header at the beginning of the user-space blob.
 diff --git a/include/nuttx/mm/mm.h b/include/nuttx/mm/mm.h
-index 2151bef4..c3157fde 100644
+index 2151bef4459..79d0886c8d7 100644
 --- a/include/nuttx/mm/mm.h
 +++ b/include/nuttx/mm/mm.h
-@@ -200,6 +200,11 @@ unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta);
+@@ -200,6 +200,13 @@ unsigned int mm_heap_ref(FAR struct mm_heap_s *heap, int delta);
  #  else
  #    define MM_INTERNAL_HEAP(heap) ((heap) == USR_HEAP || (heap) == g_kmmheap)
  #  endif
 +#elif defined(CONFIG_MM_TASK_HEAP) && defined(CONFIG_BUILD_FLAT)
-+/* USR_HEAP can be the heap of a task, which is not for the kernel */
++/* USR_HEAP can be the heap of a task, which is freed when the task ends.
++ * The kernel uses the system heap.
++ */
 +
 +#  define KNR_HEAP g_mmheap
 +#  define MM_INTERNAL_HEAP(heap) ((heap) == USR_HEAP || (heap) == KNR_HEAP)
  #else
  #  define KNR_HEAP USR_HEAP
  #  if defined(CONFIG_ARCH_ADDRENV) && defined(CONFIG_BUILD_KERNEL)
+diff --git a/libs/libc/misc/lib_circbuf.c b/libs/libc/misc/lib_circbuf.c
+index cfb4ed2143a..773c0a36b8c 100644
+--- a/libs/libc/misc/lib_circbuf.c
++++ b/libs/libc/misc/lib_circbuf.c
+@@ -39,6 +39,22 @@
+ #include <nuttx/circbuf.h>
+ #include <nuttx/lib/lib.h>
+ 
++/****************************************************************************
++ * Pre-processor Definitions
++ ****************************************************************************/
++
++/* In a flat build, the drivers use this file too, and a buffer of a driver
++ * must not be in the heap of a task.
++ */
++
++#if defined(CONFIG_MM_TASK_HEAP) && defined(CONFIG_BUILD_FLAT)
++#  define circbuf_malloc(s) kmm_malloc(s)
++#  define circbuf_free(p)   kmm_free(p)
++#else
++#  define circbuf_malloc(s) lib_malloc(s)
++#  define circbuf_free(p)   lib_free(p)
++#endif
++
+ /****************************************************************************
+  * Private Types
+  ****************************************************************************/
+@@ -80,7 +96,7 @@ int circbuf_init(FAR struct circbuf_s *circ, FAR void *base, size_t bytes)
+ 
+   if (!base && bytes)
+     {
+-      base = lib_malloc(bytes);
++      base = circbuf_malloc(bytes);
+       if (!base)
+         {
+           return -ENOMEM;
+@@ -180,14 +196,14 @@ int circbuf_resize(FAR struct circbuf_s *circ, size_t bytes)
+ 
+   if (bytes)
+     {
+-      tmp = lib_malloc(bytes);
++      tmp = circbuf_malloc(bytes);
+       if (!tmp)
+         {
+           return -ENOMEM;
+         }
+     }
+ 
+-  lib_free(circbuf_reinit(circ, tmp, bytes));
++  circbuf_free(circbuf_reinit(circ, tmp, bytes));
+   circ->external = false;
+   return 0;
+ }
+@@ -231,7 +247,7 @@ void circbuf_uninit(FAR struct circbuf_s *circ)
+ 
+   if (!circ->external)
+     {
+-      lib_free(circ->base);
++      circbuf_free(circ->base);
+     }
+ 
+   memset(circ, 0, sizeof(*circ));
 diff --git a/mm/mempool/mempool.c b/mm/mempool/mempool.c
-index 712b1074..5ff970ae 100644
+index e8ca3015385..b490982eb1a 100644
 --- a/mm/mempool/mempool.c
 +++ b/mm/mempool/mempool.c
-@@ -468,7 +468,7 @@ mempool_memdump_free_callback(FAR struct mempool_s *pool,
+@@ -46,6 +46,16 @@
+  * Pre-processor Definitions
+  ****************************************************************************/
+ 
++/* The default callbacks expand a pool of the kernel from the kernel heap.
++ * In a flat build with task heaps, this file has no __KERNEL__, and the
++ * pools of the kernel must not use the heap of a task.
++ */
++
++#if (defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)) || \
++    (defined(CONFIG_MM_TASK_HEAP) && defined(CONFIG_BUILD_FLAT))
++#  define MEMPOOL_USE_KHEAP 1
++#endif
++
+ /* procfs registration pulls in fs/procfs, a kernel-only library.  Enable it
+  * only where that code links: the kernel side of a protected build, or a
+  * flat build's single address space.  A protected build's user side keeps
+@@ -478,7 +488,7 @@ mempool_memdump_free_callback(FAR struct mempool_s *pool,
  static FAR void *mempool_alloc_callback(FAR struct mempool_s *pool,
                                          size_t size)
  {
 -#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
-+#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
++#ifdef MEMPOOL_USE_KHEAP
    return kmm_malloc(size);
  #else
    return malloc(size);
-@@ -485,7 +485,7 @@ static FAR void *mempool_alloc_callback(FAR struct mempool_s *pool,
+@@ -495,7 +505,7 @@ static FAR void *mempool_alloc_callback(FAR struct mempool_s *pool,
  
  static void mempool_free_callback(FAR struct mempool_s *pool, FAR void *addr)
  {
 -#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
-+#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
++#ifdef MEMPOOL_USE_KHEAP
    kmm_free(addr);
  #else
    free(addr);
-@@ -503,7 +503,7 @@ static void mempool_free_callback(FAR struct mempool_s *pool, FAR void *addr)
+@@ -513,7 +523,7 @@ static void mempool_free_callback(FAR struct mempool_s *pool, FAR void *addr)
  static void mempool_check_callback(FAR struct mempool_s *pool,
                                     FAR void *addr)
  {
 -#if defined(CONFIG_MM_KERNEL_HEAP) && defined(__KERNEL__)
-+#if defined(__KERNEL__) || defined(CONFIG_BUILD_FLAT)
++#ifdef MEMPOOL_USE_KHEAP
    DEBUGASSERT(kmm_heapmember(addr));
  #else
    DEBUGASSERT(umm_heapmember(addr));
