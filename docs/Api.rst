@@ -29,6 +29,14 @@ Container
 
 .. doxygenfile:: container.h
 
+Errors
+------
+
+.. doxygenstruct:: ocre_error
+   :members:
+
+.. doxygenenum:: ocre_error_code
+
 Common
 ------
 

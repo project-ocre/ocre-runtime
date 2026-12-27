@@ -1,0 +1,72 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <ocre/error.h>
+#include <ocre/platform/config.h>
+#include <ocre/platform/log.h>
+
+LOG_MODULE_REGISTER(error, CONFIG_OCRE_LOG_LEVEL);
+
+/* If there is no memory for the reason, then this is probably also the reason. It is never freed. */
+static char no_memory[] = "Not enough memory";
+
+void ocre_error_set(struct ocre_error *error, enum ocre_error_code code, const char *format, ...)
+{
+	va_list args;
+
+	/* It can come from a runtime engine, a driver, or another process. The last one is OCRE_ERROR_FAILED. */
+
+	if (code <= OCRE_ERROR_NONE || code > OCRE_ERROR_FAILED) {
+		code = OCRE_ERROR_FAILED;
+	}
+
+	va_start(args, format);
+	const int len = vsnprintf(NULL, 0, format, args);
+	va_end(args);
+
+	char *text = len < 0 ? NULL : malloc(len + 1);
+	if (text) {
+		va_start(args, format);
+		vsnprintf(text, len + 1, format, args);
+		va_end(args);
+
+		for (char *c = text; *c; c++) {
+			if ((unsigned char)*c < ' ' || *c == 0x7f) {
+				*c = '?';
+			}
+		}
+	} else {
+		text = no_memory;
+	}
+
+	LOG_DBG("%s", text);
+
+	if (error && !error->code) {
+		error->code = code;
+		error->text = text;
+	} else if (text != no_memory) {
+		free(text);
+	}
+}
+
+void ocre_error_clear(struct ocre_error *error)
+{
+	if (!error) {
+		return;
+	}
+
+	if (error->text != no_memory) {
+		free(error->text);
+	}
+
+	*error = (struct ocre_error){0};
+}

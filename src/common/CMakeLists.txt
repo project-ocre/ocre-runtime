@@ -55,6 +55,7 @@ add_library(OcreCommon)
 target_sources(OcreCommon
     PRIVATE
     common.c
+    error.c
     include/build_info.h
     ${OCRE_COMMIT_ID_FILE}
 )
@@ -64,4 +65,10 @@ target_include_directories(OcreCommon
     ${CMAKE_CURRENT_BINARY_DIR}/include
     PUBLIC
     include
+)
+
+# Only for the log
+target_link_libraries(OcreCommon
+    PRIVATE
+    OcrePlatform
 )

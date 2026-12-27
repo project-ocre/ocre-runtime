@@ -52,7 +52,7 @@ endif
 
 SRC = ocre/src
 
-CSRCS += $(SRC)/common/common.c
+CSRCS += $(SRC)/common/common.c $(SRC)/common/error.c
 CSRCS += $(filter-out %pull.c,$(wildcard $(SRC)/ocre/*.c $(SRC)/ocre/util/*.c))
 CSRCS += $(SRC)/ocre/sha256/sha256.c
 CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
