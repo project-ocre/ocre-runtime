@@ -159,6 +159,10 @@ static int run(const struct process_params *params, int messages)
 	signal(SIGTTIN, SIG_IGN);
 	signal(SIGTTOU, SIG_IGN);
 
+	/* This one is only for the output in the supervisor */
+
+	signal(SIGALRM, SIG_DFL);
+
 	/* The runtime engine also writes to the standard output. Keep the messages in order. */
 
 	setvbuf(stdout, NULL, _IOLBF, 0);

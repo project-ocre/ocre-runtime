@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <termios.h>
 #include <unistd.h>
@@ -30,8 +31,11 @@
 
 #define FOLLOW_INTERVAL_MS 100
 
-/* If poll() says that a pipe is writable, then this much does not block */
+/* If poll() says that a pipe is writable, then this much does not block, unless somebody else also writes to it */
 #define CHUNK_SIZE	   4096
+
+/* How long to wait for a target that blocks anyway */
+#define WRITE_TIMEOUT_US   10000
 
 /* A container can write all the time, but the supervisor also has to do other things */
 #define CHUNKS_PER_ROUND   16
@@ -158,27 +162,6 @@ static void write_log(struct ocre_output *output, int input, const char *data, s
 	close_fd(&output->log);
 }
 
-/* Get our own file descriptor for where the output of the container goes */
-static int open_target(int fd)
-{
-	/* A terminal can stop to take the output at any moment, also in the middle of a write, and then the supervisor
-	 * would not answer anybody. The flag must not change the terminal of the user, so this is not a duplicate.
-	 */
-
-	if (isatty(fd)) {
-		char path[32];
-
-		snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-
-		const int own = open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
-		if (own >= 0) {
-			return own;
-		}
-	}
-
-	return fcntl(fd, F_DUPFD_CLOEXEC, 0);
-}
-
 static bool is_ready(int fd, short events)
 {
 	struct pollfd pfd = {.fd = fd, .events = events};
@@ -194,19 +177,34 @@ static void end_input(struct input *input)
 	input->sent = 0;
 }
 
+/* A terminal is writable if it has space for a part of the data, and then a write can still block, for as long as
+ * nobody reads it. O_NONBLOCK is not a solution: the user shares the flags of the file, and a daemon that runs as
+ * another user cannot open the terminal again. So a signal interrupts the write. It is repeated, because the first one
+ * could come just before the write.
+ */
+static ssize_t write_with_timeout(int fd, const char *data, size_t len)
+{
+	const struct timeval interval = {.tv_usec = WRITE_TIMEOUT_US};
+	const struct itimerval timer = {.it_interval = interval, .it_value = interval};
+	const struct itimerval off = {0};
+
+	setitimer(ITIMER_REAL, &timer, NULL);
+	ssize_t written = write(fd, data, len);
+	const int error = errno;
+	setitimer(ITIMER_REAL, &off, NULL);
+	errno = error;
+
+	return written;
+}
+
 /* Returns true if there is nothing left to send */
 static bool send_to_target(const struct ocre_output *output, struct input *input)
 {
-	while (input->sent < input->len) {
-		if (!is_ready(input->target, POLLOUT)) {
-			if (!output->do_not_wait) {
-				return false;
-			}
+	/* If it does not take everything, there are other things to do before the next try */
 
-			break;
-		}
-
-		ssize_t written = write(input->target, input->data + input->sent, input->len - input->sent);
+	if (input->sent < input->len && is_ready(input->target, POLLOUT)) {
+		ssize_t written =
+			write_with_timeout(input->target, input->data + input->sent, input->len - input->sent);
 		if (written < 0 && errno != EINTR && errno != EAGAIN) {
 			/* Let the container know, as if it was writing to it. For example, if the user only wants the
 			 * first lines.
@@ -217,6 +215,10 @@ static bool send_to_target(const struct ocre_output *output, struct input *input
 		}
 
 		input->sent += written > 0 ? written : 0;
+	}
+
+	if (input->sent < input->len && !output->do_not_wait) {
+		return false;
 	}
 
 	input->len = 0;
@@ -481,7 +483,7 @@ int ocre_output_start(struct ocre_output *output, const int targets[2], int ends
 		ends[i] = pair[1];
 
 		if (targets[i] >= 0) {
-			output->inputs[i].target = open_target(targets[i]);
+			output->inputs[i].target = fcntl(targets[i], F_DUPFD_CLOEXEC, 0);
 			if (output->inputs[i].target < 0) {
 				goto error;
 			}
@@ -576,7 +578,7 @@ void ocre_output_get_pfds(const struct ocre_output *output, struct pollfd pfds[O
 	for (int i = 0; i < INPUT_COUNT; i++) {
 		const struct input *input = &output->inputs[i];
 
-		if (input->sent < input->len) {
+		if (input->sent < input->len && !output->do_not_wait) {
 			pfds[i] = (struct pollfd){.fd = input->target, .events = POLLOUT};
 		} else {
 			pfds[i] = (struct pollfd){.fd = input->fd, .events = POLLIN};

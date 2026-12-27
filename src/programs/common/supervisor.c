@@ -69,27 +69,31 @@ static void terminate(int signum)
 	terminated = 1;
 }
 
-static void child_ended(int signum)
+/* Only to interrupt what the process waits for */
+static void interrupt(int signum)
 {
 	(void)signum;
 }
 
-/* These signals are blocked, except while waiting for them */
+/* These signals are blocked, except while waiting for them. SIGALRM is never blocked, whoever started us, because the
+ * output needs it.
+ */
 static void setup_signals(sigset_t *wait_mask)
 {
 	sigset_t signals;
 	const struct sigaction terminate_action = {.sa_handler = terminate};
-	const struct sigaction child_action = {.sa_handler = child_ended};
+	const struct sigaction interrupt_action = {.sa_handler = interrupt};
 
 	sigaction(SIGTERM, &terminate_action, NULL);
 	sigaction(SIGINT, &terminate_action, NULL);
-	sigaction(SIGCHLD, &child_action, NULL);
+	sigaction(SIGCHLD, &interrupt_action, NULL);
+	sigaction(SIGALRM, &interrupt_action, NULL);
 
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGTERM);
 	sigaddset(&signals, SIGINT);
 	sigaddset(&signals, SIGCHLD);
-	sigprocmask(SIG_BLOCK, &signals, wait_mask);
+	sigprocmask(SIG_SETMASK, &signals, wait_mask);
 	sigdelset(wait_mask, SIGTERM);
 	sigdelset(wait_mask, SIGINT);
 	sigdelset(wait_mask, SIGCHLD);
