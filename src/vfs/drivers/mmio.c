@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,11 +23,45 @@ LOG_MODULE_REGISTER(vfs_mmio, CONFIG_OCRE_LOG_LEVEL);
  */
 
 struct mmio_mount {
+	struct mmio_mount *next;
 	uintptr_t address;
 	size_t size;
 	size_t width; /* Of each register, in bytes */
 	bool read_only;
 };
+
+/* All the ones that exist. Each register belongs to only one of them. */
+
+static struct mmio_mount *mounts;
+static pthread_mutex_t mounts_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uintptr_t last_address(const struct mmio_mount *mount)
+{
+	return mount->address + mount->size - 1;
+}
+
+/* Returns false if one of the registers already belongs to somebody */
+static bool take_registers(struct mmio_mount *mount)
+{
+	pthread_mutex_lock(&mounts_lock);
+
+	const struct mmio_mount *other = mounts;
+	while (other && (other->address > last_address(mount) || mount->address > last_address(other))) {
+		other = other->next;
+	}
+
+	if (other) {
+		LOG_ERR("A container already has the registers from 0x%lx to 0x%lx", (unsigned long)other->address,
+			(unsigned long)last_address(other));
+	} else {
+		mount->next = mounts;
+		mounts = mount;
+	}
+
+	pthread_mutex_unlock(&mounts_lock);
+
+	return !other;
+}
 
 static int mmio_mount(const struct ocre_vfs_options *options, void **mnt)
 {
@@ -59,9 +94,30 @@ static int mmio_mount(const struct ocre_vfs_options *options, void **mnt)
 	mount->size = (size_t)size;
 	mount->width = (size_t)width;
 	mount->read_only = read_only != NULL;
+
+	if (!take_registers(mount)) {
+		free(mount);
+		return -EBUSY;
+	}
+
 	*mnt = mount;
 
 	return 0;
+}
+
+static void mmio_unmount(void *mnt)
+{
+	pthread_mutex_lock(&mounts_lock);
+
+	struct mmio_mount **position = &mounts;
+	while (*position != mnt) {
+		position = &(*position)->next;
+	}
+	*position = (*position)->next;
+
+	pthread_mutex_unlock(&mounts_lock);
+
+	free(mnt);
 }
 
 static int mmio_open(void *mnt, const char *path, struct ocre_vfs_file *file)
@@ -167,7 +223,7 @@ const struct ocre_vfs_driver ocre_vfs_mmio_driver = {
 	.name = "mmio",
 	.options = mmio_options,
 	.mount = mmio_mount,
-	.unmount = free,
+	.unmount = mmio_unmount,
 	.open = mmio_open,
 	.read = mmio_read,
 	.write = mmio_write,

@@ -189,6 +189,94 @@ static void test_files(void)
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, ocre_vfs_mmio_driver.open(NULL, "x", NULL));
 }
 
+/* Each register belongs to one container, and only to one of its files */
+
+static void test_one_owner(void)
+{
+	static const struct {
+		long offset;
+		const char *options;
+		bool allowed;
+	} others[] = {
+		{4, "size=8", false},
+		{4, "size=8,ro", false},
+		{4, "size=8,width=1", false},
+		/* Only a part of them */
+		{0, "size=8", false},
+		{8, "size=8", false},
+		{0, "size=5,width=1", false},
+		{11, "size=5,width=1", false},
+		/* One is inside of the other */
+		{4, "size=4", false},
+		{8, "size=4", false},
+		{6, "size=1,width=1", false},
+		{0, "size=16", false},
+		/* They only touch each other */
+		{0, "size=4", true},
+		{12, "size=4", true},
+		{3, "size=1,width=1", true},
+	};
+	static const char *const owners[] = {"/o=mmio,addr=0x%lx,size=8", "/o=mmio,addr=0x%lx,size=8,ro"};
+	char owner[64], other[64];
+
+	for (size_t i = 0; i < 2 * sizeof(others) / sizeof(others[0]); i++) {
+		const uintptr_t first = (uintptr_t)&registers[1];
+
+		snprintf(owner, sizeof(owner), owners[i % 2], (unsigned long)(first + 4));
+		snprintf(other, sizeof(other), "/x=mmio,addr=0x%lx,%s", (unsigned long)(first + others[i / 2].offset),
+			 others[i / 2].options);
+
+		/* In the same container. If this fails, all of them are free again. */
+
+		struct ocre_vfs *both = ocre_vfs_create((const char *[]){owner, other, NULL}, NULL, NULL);
+
+		TEST_ASSERT_TRUE_MESSAGE(others[i / 2].allowed == (both != NULL), other);
+		ocre_vfs_destroy(both);
+
+		/* In two of them */
+
+		struct ocre_vfs *one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL);
+		struct ocre_vfs *two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL);
+
+		TEST_ASSERT_NOT_NULL(one);
+		TEST_ASSERT_TRUE_MESSAGE(others[i / 2].allowed == (two != NULL), other);
+		ocre_vfs_destroy(one);
+
+		if (!two) {
+			two = ocre_vfs_create((const char *[]){other, NULL}, NULL, NULL);
+			TEST_ASSERT_NOT_NULL_MESSAGE(two, other);
+		}
+
+		/* The first one was removed first, and its registers are free */
+
+		if (others[i / 2].allowed) {
+			one = ocre_vfs_create((const char *[]){owner, NULL}, NULL, NULL);
+			TEST_ASSERT_NOT_NULL(one);
+			ocre_vfs_destroy(one);
+		}
+		ocre_vfs_destroy(two);
+	}
+}
+
+/* The last register of the memory: the end of the range does not start again at 0 */
+
+static void test_end_of_memory(void)
+{
+	static const char *const devices[] = {"/a=mmio,addr=0xfffffffffffffff8,size=8",
+					      "/b=mmio,addr=0xfffffffffffffffc,size=4", "/c=mmio,addr=0x1000,size=4"};
+
+	mmio_start = 0x1000;
+	mmio_end = UINTPTR_MAX;
+
+	struct ocre_vfs *last = ocre_vfs_create((const char *[]){devices[0], NULL}, NULL, NULL);
+	struct ocre_vfs *first = ocre_vfs_create((const char *[]){devices[2], NULL}, NULL, NULL);
+
+	TEST_ASSERT_TRUE(last && first);
+	TEST_ASSERT_NULL(ocre_vfs_create((const char *[]){devices[1], NULL}, NULL, NULL));
+	ocre_vfs_destroy(first);
+	ocre_vfs_destroy(last);
+}
+
 int main(void)
 {
 	/* Not with an assertion, which needs a test that it can end */
@@ -201,6 +289,8 @@ int main(void)
 	RUN_TEST(test_options);
 	RUN_TEST(test_access);
 	RUN_TEST(test_files);
+	RUN_TEST(test_one_owner);
+	RUN_TEST(test_end_of_memory);
 
 	return UNITY_END();
 }
