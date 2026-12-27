@@ -11,12 +11,39 @@
 
 #include "tests.h"
 
+#ifdef OCRE_TEST_CLIENT
+#include <sched.h>
+#include <unistd.h>
+
+#include <ocre/ipc/transport.h>
+
+int ocred_main(int argc, char *argv[]);
+
+/* If this fails, the time limit ends the test. The messages tell why. */
+static void start_daemon(void)
+{
+	int s;
+
+	task_create("ocred", CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY, CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE, ocred_main, NULL);
+
+	while ((s = ocre_ipc_connect(CONFIG_OCRE_SOCKET_PATH)) < 0) {
+		usleep(20000);
+	}
+
+	close(s);
+}
+#endif
+
 /* The first program that NuttX starts. Everything is in a tmpfs, that the board mounts at /tmp. */
 int main(void)
 {
 	if (ocre_firmware_preload(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
 		return 1;
 	}
+
+#ifdef OCRE_TEST_CLIENT
+	start_daemon();
+#endif
 
 	return ocre_test_suite();
 }

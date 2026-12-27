@@ -26,4 +26,4 @@ case "$BOARD" in
         ;;
 esac
 
-exec "$(dirname "$0")/../zephyr/run.py" -t "$TIMEOUT" -c "$COMMAND" ${SUITE:+-s "$SUITE.c"}
+exec "$(dirname "$0")/../zephyr/run.py" -t "$TIMEOUT" -c "$COMMAND" ${SUITE:+-s "${SUITE#client_}.c"}

@@ -9,7 +9,8 @@
 # Usage: build.sh BOARD SUITE [BUILD_DIR]
 #
 # BOARD is one of the firmware sample, or the name of a file in the configs directory. SUITE is the name of a test
-# program in tests/system or in this directory, or "cli" for the end-to-end tests, tests/system/cli/test_cli.py.
+# program in tests/system or in this directory, or "cli" for the end-to-end tests, tests/system/cli/test_cli.py. With
+# "client_" before the name, such as "client_context", the test uses the client library and ocred.
 #
 # This uses the script of the firmware sample, and adds the tests and their options.
 
@@ -54,6 +55,10 @@ else
     CONFIG=suite
     IMAGES="return0 return1 sleep5_return0 print_args cat hello-world filesystem"
 
+    OCRE_TEST_CLIENT=
+    [ "$SUITE" = "${SUITE#client_}" ] || OCRE_TEST_CLIENT=1
+    SUITE="${SUITE#client_}"
+
     OCRE_TEST_SOURCE="$SUITE.c"
     [ ! -f "$HERE/$SUITE.c" ] || OCRE_TEST_SOURCE="nuttx/$SUITE.c"
     if [ ! -f "$HERE/../$OCRE_TEST_SOURCE" ]; then
@@ -61,9 +66,10 @@ else
         exit 2
     fi
 
-    # The makefile of the test uses it. The object of the previous suite has the same name.
-    export OCRE_TEST_SOURCE
-    rm -f "$BUILD_DIR/apps/testing/ocre/.built" "$BUILD_DIR"/apps/testing/ocre/suite.c*.o
+    # The makefile of the test uses them. The objects of the previous suite have the same names.
+    export OCRE_TEST_SOURCE OCRE_TEST_CLIENT
+    rm -f "$BUILD_DIR/apps/testing/ocre/.built" "$BUILD_DIR"/apps/testing/ocre/suite.c*.o \
+        "$BUILD_DIR"/apps/testing/ocre/main.c*.o
 
     # The suite of the virtual files has its own programs, and tests the driver of the documentation
     if [ "$SUITE" = vfs ]; then
