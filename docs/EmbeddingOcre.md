@@ -102,6 +102,7 @@ Now replace the `main.c` contents with:
 
 int main(void)
 {
+	struct ocre_error error;
 	int status;
 
 	int rc = ocre_initialize(NULL);
@@ -110,29 +111,32 @@ int main(void)
 		return 1;
 	}
 
-	struct ocre_context *ocre = ocre_create_context("/tmp/ocre");
+	struct ocre_context *ocre = ocre_create_context("/tmp/ocre", &error);
 	if (!ocre) {
-		fprintf(stderr, "Failed to create ocre context\n");
+		fprintf(stderr, "Failed to create ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
 		return 1;
 	}
 
-	struct ocre_container *hello = ocre_context_create_container(ocre, "hello.wasm", NULL, false, NULL);
+	struct ocre_container *hello = ocre_context_create_container(ocre, "hello.wasm", NULL, false, NULL, &error);
 	if (!hello) {
-		fprintf(stderr, "Failed to create container\n");
+		fprintf(stderr, "Failed to create container: %s\n", error.text);
+		ocre_error_clear(&error);
 		return 1;
 	}
 
-	rc = ocre_container_start(hello);
+	rc = ocre_container_start(hello, &error);
 	if (rc) {
-		fprintf(stderr, "Failed to start container\n");
+		fprintf(stderr, "Failed to start container: %s\n", error.text);
+		ocre_error_clear(&error);
 		return 1;
 	}
 
-	if (!ocre_container_wait(hello, &status, -1) && OCRE_WIFEXITED(status)) {
+	if (!ocre_container_wait(hello, &status, -1, NULL) && OCRE_WIFEXITED(status)) {
 		printf("The container ended with the exit code %d\n", OCRE_WEXITSTATUS(status));
 	}
 
-	ocre_context_remove_container(ocre, hello);
+	ocre_context_remove_container(ocre, hello, NULL);
 	ocre_destroy_context(ocre);
 	ocre_deinitialize();
 
@@ -140,7 +144,7 @@ int main(void)
 }
 ```
 
-This code creates an Ocre context with `/tmp/ocre` as the [working directory](StateInformation.md). Then it creates and starts a container with the image `hello.wasm`, which we will copy from the mini sample. At the end, it reads how the container ended, removes it, and releases everything. The last argument of `ocre_container_wait()` can be a file descriptor that ends the wait, for example one end of a pipe. With -1, it always waits until the container has ended.
+This code creates an Ocre context with `/tmp/ocre` as the [working directory](StateInformation.md). Then it creates and starts a container with the image `hello.wasm`, which we will copy from the mini sample. At the end, it reads how the container ended, removes it, and releases everything. The third argument of `ocre_container_wait()` can be a file descriptor that ends the wait, for example one end of a pipe. With -1, it always waits until the container has ended.
 
 The arguments of `ocre_context_create_container()` after the image are:
 
@@ -156,7 +160,8 @@ The arguments of `ocre_context_create_container()` after the image are:
   };
   ```
 
-The header `ocre/context.h` describes all the members.
+  The header `ocre/context.h` describes all the members.
+- Where to put [the reason of a failure](#why-something-failed), or `NULL`.
 
 The [design](Design.md#library-contexts-and-containers) explains contexts, containers and their states. To use your own container image, check [Create and run custom containers](CreateAndRunCustomContainer.md).
 
@@ -175,7 +180,45 @@ Now you can run your application:
 ./app
 ```
 
-It runs the `hello.wasm` container, and then prints its exit code.
+It runs the `hello.wasm` container, and then prints its exit code. Without the image, it prints:
+
+```text
+Failed to create container: Image 'hello.wasm' does not exist
+```
+
+## Why something failed
+
+The functions that can fail because of the user or of the system have a pointer to a `struct ocre_error` as their last parameter. After a failure, it has a code for your program, and a text for the user:
+
+```c
+struct ocre_error error;
+
+if (ocre_context_remove_container(ocre, container, &error)) {
+	if (error.code == OCRE_ERROR_IN_USE) {
+		/* It is still running */
+	}
+
+	fprintf(stderr, "Failed to remove container: %s\n", error.text);
+}
+
+ocre_error_clear(&error);
+```
+
+| Code | Meaning |
+|------|---------|
+| `OCRE_ERROR_NONE` | There is no error, and `text` is `NULL` |
+| `OCRE_ERROR_NOT_FOUND` | There is no such container, image or volume |
+| `OCRE_ERROR_EXISTS` | There is already a container or an image with this name |
+| `OCRE_ERROR_IN_USE` | The container is running, a container uses the image or the volume, or somebody uses the working directory |
+| `OCRE_ERROR_NOT_RUNNING` | Only a running container can do this |
+| `OCRE_ERROR_FAILED` | Everything else. The text has the reason |
+
+- You do not have to initialize the structure. Each function first empties it, without freeing anything. So call `ocre_error_clear()` before you use it again, or the text is lost.
+- After a failure, `text` is never `NULL`. It is one line, without a line feed. It can change in another version of Ocre, so a program must only look at the code.
+- `ocre_error_clear()` frees the text. It is also possible after a success, and more than once.
+- With `NULL` instead of the pointer, you only get the value that the function returns.
+
+The log of Ocre only has the problems of the system, such as a full disk, and what happens when nobody asked for it, for example when a container starts again by itself. A mistake in what your application asks for is not there.
 
 ## Containers after a restart of your application
 

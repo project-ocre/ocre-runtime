@@ -69,13 +69,13 @@ These two options are for detached containers, so that your application does not
 - With `restart` in `struct ocre_container_args`, the container starts again after it exits. The policies are the ones of [`ocre run --restart`](cli/commands.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
 - With `auto_remove` in the same structure, the container is removed when it exits.
 
-Only use one of them. With both, `ocre_context_create_container()` fails and returns `NULL`.
+Only use one of them. With both, `ocre_context_create_container()` fails.
 
 A container with `auto_remove` can be gone at any time after it was started, and then the pointer to it is not valid anymore. If your application needs it later, hold the container **before** you start it:
 
 ```c
 if (!ocre_context_hold_container(context, container)) {
-    ocre_container_start(container);
+    ocre_container_start(container, NULL);
 
     /* The pointer is valid until here, also if the container has already removed itself */
 
@@ -86,13 +86,15 @@ if (!ocre_context_hold_container(context, container)) {
 Or look for the container by its ID, and hold it while you use it:
 
 ```c
-struct ocre_container *container = ocre_context_get_container_by_id(context, "my-container");
+struct ocre_container *container = ocre_context_get_container_by_id(context, "my-container", NULL);
 
 if (container && !ocre_context_hold_container(context, container)) {
-    ocre_container_kill(container);
+    ocre_container_kill(container, NULL);
     ocre_container_release(container);
 }
 ```
+
+The last parameter of these functions is for [the reason of a failure](EmbeddingOcre.md#why-something-failed). `NULL` means that you do not need it.
 
 The same is necessary if several threads use the containers, and one of them can remove what another one is using. The `ocre` command does this too.
 
@@ -109,17 +111,23 @@ With `CONFIG_OCRE_KEEP_CONTAINERS=y`, they are saved in the working directory, e
 So look if a container is already there before you create it:
 
 ```c
-struct ocre_context *context = ocre_create_context(NULL);
+struct ocre_context *context = ocre_create_context(NULL, NULL);
 
 /* Only the first time. Then the container is in the flash. */
 
-if (!ocre_context_get_container_by_id(context, "sensor")) {
+if (!ocre_context_get_container_by_id(context, "sensor", NULL)) {
     const struct ocre_container_args args = {.restart = "always"};
-    struct ocre_container *container = ocre_context_create_container(context, "sensor.wasm", "sensor", true, &args);
+    struct ocre_error error;
+    struct ocre_container *container =
+        ocre_context_create_container(context, "sensor.wasm", "sensor", true, &args, &error);
 
-    if (container) {
-        ocre_container_start(container);
+    if (!container) {
+        printf("Failed to create container: %s\n", error.text);
+    } else {
+        ocre_container_start(container, NULL);
     }
+
+    ocre_error_clear(&error);
 }
 
 /* ... start the network ... */

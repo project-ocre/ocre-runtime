@@ -52,11 +52,11 @@ const struct ocre_runtime_vtable *const runtimes[] = {&ocre_sample_script_vtable
 
 ocre_initialize(runtimes);
 
-struct ocre_context *context = ocre_create_context(NULL);
+struct ocre_context *context = ocre_create_context(NULL, NULL);
 
 const struct ocre_container_args arguments = {.runtime = "sample/script"};
 
-struct ocre_container *container = ocre_context_create_container(context, "hello.script", NULL, true, &arguments);
+struct ocre_container *container = ocre_context_create_container(context, "hello.script", NULL, true, &arguments, NULL);
 ```
 
 - `wamr/wasip1` is always registered too, and it is the first one.
@@ -80,7 +80,7 @@ Use the name of your engine or of your company as the first part, such as `mycom
 
 Ocre does not open the image. It only makes the path, which is `images/NAME` in the [working directory](StateInformation.md), and gives it to the runtime engine. So the format of the file is up to you.
 
-Ocre does not check if the file exists either. If the runtime engine cannot open it, `create()` must fail.
+Ocre does not check if the file exists either. If the runtime engine cannot open it, `create()` must fail. Only it knows this, so it also [tells the user](#tell-the-user-what-is-wrong).
 
 The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.` or `-`.
 
@@ -141,6 +141,7 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFI
 | `envp` | Environment variables, as `NAME=value` | Yes |
 | `devices` | [Files and directories](#files-and-directories) for the container | Yes |
 | `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
+| `error` | [Why it failed](#tell-the-user-what-is-wrong) | Yes |
 | `stdout_fd`, `stderr_fd` | File descriptors for the output. The one for the input is an argument of [`thread_execute()`](#run-a-container) | Never negative |
 
 The lists end with `NULL`. A list can also be there, but be empty.
@@ -151,8 +152,33 @@ Ocre sets all the members. If you call the `create()` of another runtime engine 
 
 | Valid until | Members |
 |-------------|---------|
-| `create()` returns | The structure, `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices` |
+| `create()` returns | The structure, `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices`, `error` |
 | `destroy()` returns | `argv`, `envp`, `shared_heap` |
+
+### Tell the user what is wrong
+
+If `create()` fails, set the reason with `ocre_error_set()` before it returns `NULL`. The application gets it from `ocre_context_create_container()`, and the `ocre` command prints it:
+
+```c
+FILE *script = fopen(args->img_path, "r");
+
+if (!script) {
+	const int code = errno == ENOENT ? OCRE_ERROR_NOT_FOUND : OCRE_ERROR_FAILED;
+
+	ocre_error_set(args->error, code, "Cannot open the script: %s", strerror(errno));
+	return NULL;
+}
+```
+
+- The format is the one of `printf()`. Write one sentence for the user, without a line feed.
+- The code is for programs. Use `OCRE_ERROR_NOT_FOUND` if there is no such image, and `OCRE_ERROR_FAILED` for everything else.
+- `args->error` can be `NULL`, and `ocre_error_set()` accepts this.
+- The first reason stays. So the function that finds the problem sets it, and the ones that call it can still set a more general one.
+- Do not write the same to the log. Ocre does it, at the level for debugging.
+
+Without a reason, the user only gets `The runtime engine 'NAME' failed to create the container`.
+
+### File descriptors
 
 The file descriptors belong to the application. Ocre neither duplicates nor closes them, and it does not check if they are open. Do not close them. The application must keep them open for as long as the container can use them. This is also true for the input, if the application gives it.
 
@@ -165,7 +191,7 @@ Capabilities are strings, and Ocre gives all of them to the runtime engine. It o
 
 On Zephyr and NuttX, this needs `CONFIG_OCRE_FILESYSTEM` and `CONFIG_OCRE_SHARED_HEAP`. The runtime engine must do the rest: give the container access to the directory or to the memory, and to nothing else.
 
-You can define your own capabilities. **If you do not know one, let `create()` fail and write a message.** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime engine does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
+You can define your own capabilities. **If you do not know one, let `create()` fail and [tell the user](#tell-the-user-what-is-wrong).** Ocre does not know which ones exist, so nobody else can tell the user. The built-in runtime engine does not do this: it ignores what it does not know, and the container fails later in a way that is hard to understand.
 
 ### Files and directories
 
@@ -184,7 +210,7 @@ Everything that the container can open is in `devices`. Each one is `PATH=DRIVER
 
 A custom runtime engine cannot use the drivers of Ocre yet: the interface for this is not public, because it still follows what the built-in runtime engine needs. So a custom runtime engine has to serve by itself the devices that its containers can have, such as the directories of `bind`.
 
-If your containers cannot have a device, let `create()` fail and write a message.
+If your containers cannot have a device, let `create()` fail and [tell the user](#tell-the-user-what-is-wrong).
 
 ### The context
 
