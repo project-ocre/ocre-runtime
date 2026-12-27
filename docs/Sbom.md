@@ -68,6 +68,8 @@ scripts/sbom/check.py sbom.spdx.json
 
 The script reads the map that the linker writes, and the files `Make.dep` of NuttX. It does not need debug information, which would make the firmware for the ESP32-S3 larger.
 
+The SSH server needs the crypto of NuttX, which also has DES. Its license wants an acknowledgement in all advertising of the product, so `ssh.conf` leaves it out with `CONFIG_CRYPTO_SW_DES`. If your program needs DES, the check fails.
+
 The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. If there is a security problem in Mbed TLS, check both.
 
 ## The licenses for the users of a firmware

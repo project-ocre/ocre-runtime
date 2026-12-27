@@ -1,0 +1,192 @@
+crypto: Add an option to leave DES out.
+
+The software crypto always had triple DES, although few programs still use it.
+Its files have the SSLeay license, which wants an acknowledgement in all
+advertising that mentions the features or the use of the software. Without the
+new option CRYPTO_SW_DES, they are not compiled. It is on by default, so nothing
+changes.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the change.
+
+diff --git a/crypto/CMakeLists.txt b/crypto/CMakeLists.txt
+index dccf7e3b..eaeccbec 100644
+--- a/crypto/CMakeLists.txt
++++ b/crypto/CMakeLists.txt
+@@ -47,11 +47,13 @@ if(CONFIG_CRYPTO)
+   list(APPEND SRCS blake2s.c)
+   list(APPEND SRCS blf.c)
+   list(APPEND SRCS cast.c)
++
++  if(CONFIG_CRYPTO_SW_DES)
++    list(APPEND SRCS ecb_enc.c ecb3_enc.c set_key.c)
++  endif()
++
+   list(APPEND SRCS chachapoly.c)
+-  list(APPEND SRCS ecb_enc.c)
+-  list(APPEND SRCS ecb3_enc.c)
+   list(APPEND SRCS ecc.c)
+-  list(APPEND SRCS set_key.c)
+   list(APPEND SRCS md5.c)
+   list(APPEND SRCS poly1305.c)
+   list(APPEND SRCS rijndael.c)
+diff --git a/crypto/Kconfig b/crypto/Kconfig
+index 40a49957..cedfa9d0 100644
+--- a/crypto/Kconfig
++++ b/crypto/Kconfig
+@@ -170,6 +170,15 @@ config CRYPTO_SW_AES
+ 		implementations.  This needs to support up_aesinitialize() and
+ 		aes_cypher() per include/nuttx/crypto/crypto.h.
+ 
++config CRYPTO_SW_DES
++	bool "Software DES"
++	default y
++	---help---
++		Triple DES in software, for the software cryptodev. Few programs
++		still need it. Its files have the SSLeay license, which wants an
++		acknowledgement in all advertising of the product. Without this
++		option, they are not in the firmware.
++
+ config CRYPTO_RANDOM_POOL
+ 	bool "Entropy pool and strong random number generator"
+ 	select CRYPTO_IDGEN
+diff --git a/crypto/Makefile b/crypto/Makefile
+index 2893931f..fe84ef76 100644
+--- a/crypto/Makefile
++++ b/crypto/Makefile
+@@ -47,14 +47,16 @@ endif
+ ifeq ($(CONFIG_CRYPTO_SW_AES),y)
+   CRYPTO_CSRCS += aes.c
+ endif
++ifeq ($(CONFIG_CRYPTO_SW_DES),y)
++  CRYPTO_CSRCS += ecb_enc.c
++  CRYPTO_CSRCS += ecb3_enc.c
++  CRYPTO_CSRCS += set_key.c
++endif
+ CRYPTO_CSRCS += blake2s.c
+ CRYPTO_CSRCS += blf.c
+ CRYPTO_CSRCS += cast.c
+ CRYPTO_CSRCS += chachapoly.c
+-CRYPTO_CSRCS += ecb_enc.c
+-CRYPTO_CSRCS += ecb3_enc.c
+ CRYPTO_CSRCS += ecc.c
+-CRYPTO_CSRCS += set_key.c
+ CRYPTO_CSRCS += md5.c
+ CRYPTO_CSRCS += poly1305.c
+ CRYPTO_CSRCS += rijndael.c
+diff --git a/crypto/cryptosoft.c b/crypto/cryptosoft.c
+index 9418fca6..0cf9a1a6 100644
+--- a/crypto/cryptosoft.c
++++ b/crypto/cryptosoft.c
+@@ -1711,9 +1711,11 @@ int swcr_newsession(FAR uint32_t *sid, FAR struct cryptoini *cri)
+ 
+       switch (cri->cri_alg)
+         {
++#ifdef CONFIG_CRYPTO_SW_DES
+           case CRYPTO_3DES_CBC:
+             txf = &enc_xform_3des;
+             goto enccommon;
++#endif
+           case CRYPTO_BLF_CBC:
+             txf = &enc_xform_blf;
+             goto enccommon;
+@@ -3482,7 +3484,9 @@ void swcr_init(void)
+     }
+ 
+   memset(algs, 0, sizeof(algs));
++#ifdef CONFIG_CRYPTO_SW_DES
+   algs[CRYPTO_3DES_CBC] = CRYPTO_ALG_FLAG_SUPPORTED;
++#endif
+   algs[CRYPTO_BLF_CBC] = CRYPTO_ALG_FLAG_SUPPORTED;
+   algs[CRYPTO_CAST_CBC] = CRYPTO_ALG_FLAG_SUPPORTED;
+   algs[CRYPTO_MD5_HMAC] = CRYPTO_ALG_FLAG_SUPPORTED;
+diff --git a/crypto/xform.c b/crypto/xform.c
+index 6a61554b..3557a6f7 100644
+--- a/crypto/xform.c
++++ b/crypto/xform.c
+@@ -89,7 +89,9 @@
+ #include <crypto/poly1305.h>
+ #include <nuttx/crc32.h>
+ 
+-#include "des_locl.h"
++#ifdef CONFIG_CRYPTO_SW_DES
++#  include "des_locl.h"
++#endif
+ 
+ /****************************************************************************
+  * Pre-processor Definitions
+@@ -107,7 +109,9 @@
+  * Public Functions
+  ****************************************************************************/
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ int des3_setkey(FAR void *, FAR uint8_t *, int);
++#endif
+ int blf_setkey(FAR void *, FAR uint8_t *, int);
+ int cast5_setkey(FAR void *, FAR uint8_t *, int);
+ int aes_setkey_xform(FAR void *, FAR uint8_t *, int);
+@@ -118,7 +122,9 @@ int aes_xts_setkey(FAR void *, FAR uint8_t *, int);
+ int aes_ofb_setkey(FAR void *, FAR uint8_t *, int);
+ int null_setkey(FAR void *, FAR uint8_t *, int);
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ void des3_encrypt(FAR void *, FAR uint8_t *, size_t);
++#endif
+ void blf_encrypt(FAR void *, FAR uint8_t *, size_t);
+ void cast5_encrypt(FAR void *, FAR uint8_t *, size_t);
+ void aes_encrypt_xform(FAR void *, FAR uint8_t *, size_t);
+@@ -128,7 +134,9 @@ void aes_ofb_encrypt(FAR void *, FAR uint8_t *, size_t);
+ void aes_cfb8_encrypt(FAR void *, FAR uint8_t *, size_t);
+ void aes_cfb128_encrypt(FAR void *, FAR uint8_t *, size_t);
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ void des3_decrypt(FAR void *, FAR uint8_t *, size_t);
++#endif
+ void blf_decrypt(FAR void *, FAR uint8_t *, size_t);
+ void cast5_decrypt(FAR void *, FAR uint8_t *, size_t);
+ void aes_decrypt_xform(FAR void *, FAR uint8_t *, size_t);
+@@ -227,6 +235,7 @@ void aes_xts_crypt(FAR struct aes_xts_ctx *, FAR uint8_t *, u_int);
+ 
+ /* Encryption instances */
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ const struct enc_xform enc_xform_3des =
+ {
+   CRYPTO_3DES_CBC, "3DES",
+@@ -236,6 +245,7 @@ const struct enc_xform enc_xform_3des =
+   des3_setkey,
+   NULL
+ };
++#endif
+ 
+ const struct enc_xform enc_xform_blf =
+ {
+@@ -624,6 +634,7 @@ const struct auth_hash auth_hash_crc32 =
+ 
+ /* Encryption wrapper routines. */
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ void des3_encrypt(FAR void *key, FAR uint8_t *blk, size_t len)
+ {
+   FAR uint8_t *ks = key;
+@@ -650,6 +661,7 @@ int des3_setkey(FAR void *sched, FAR uint8_t *key, int len)
+ 
+   return 0;
+ }
++#endif
+ 
+ void blf_encrypt(FAR void *key, FAR uint8_t *blk, size_t len)
+ {
+diff --git a/include/crypto/xform.h b/include/crypto/xform.h
+index afd60032..7a3ef5aa 100644
+--- a/include/crypto/xform.h
++++ b/include/crypto/xform.h
+@@ -100,7 +100,9 @@ union authctx
+   AES_GMAC_CTX aes_gmac_ctx;
+ };
+ 
++#ifdef CONFIG_CRYPTO_SW_DES
+ extern const struct enc_xform enc_xform_3des;
++#endif
+ extern const struct enc_xform enc_xform_blf;
+ extern const struct enc_xform enc_xform_cast5;
+ extern const struct enc_xform enc_xform_aes;
