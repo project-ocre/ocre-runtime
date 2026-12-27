@@ -2365,6 +2365,46 @@ void test_attach_client_gone_with_a_full_terminal(void)
 	attach_run(OCRE_CLI " kill id > /dev/null", "");
 }
 
+/* A download writes the progress, and there is no space for it */
+void test_pull_client_gone_with_a_full_terminal(void)
+{
+	int fds[2];
+	char request[128];
+	const char *const temporary = WORKDIR "/images/.pulled.wasm";
+	const int port = http_server_start("\0asm", 5);
+	struct pollfd pfd = {.events = POLLOUT};
+
+	unlink(temporary);
+	open_full_terminal(fds);
+	pfd.fd = fds[1];
+
+	while (poll(&pfd, 1, 0) == 1) {
+		TEST_ASSERT_EQUAL_INT(1, write(fds[1], "x", 1));
+	}
+
+	snprintf(request, sizeof(request), "ocre 1 pull\nname=pulled.wasm\nurl=http://127.0.0.1:%d/stall\n\n", port);
+	int s = raw_connect();
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, strlen(request), (const int[]){fds[1], fds[1], fds[1]}, 3));
+
+	for (int i = 0; i < POLL_COUNT && access(temporary, F_OK); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	usleep(1500000);
+	TEST_ASSERT_EQUAL_INT(0, access(temporary, F_OK));
+	close(s);
+
+	for (int i = 0; i < POLL_COUNT && count_daemon_children(); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, count_daemon_children());
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(temporary, F_OK));
+	http_server_stop();
+	close(fds[0]);
+	close(fds[1]);
+}
+
 /* Start a daemon that is not root, as in the packages, instead of the one of the test. The other user must be able to
  * use its working directory.
  */
@@ -2631,6 +2671,7 @@ int main(void)
 	RUN_TEST(test_pull);
 	RUN_TEST(test_logs_client_gone);
 	RUN_TEST(test_attach_client_gone_with_a_full_terminal);
+	RUN_TEST(test_pull_client_gone_with_a_full_terminal);
 	RUN_TEST(test_output_that_nobody_reads);
 	RUN_TEST(test_slow_terminal);
 	return UNITY_END();

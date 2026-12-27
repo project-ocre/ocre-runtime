@@ -494,10 +494,20 @@ static void wait_until_gone(int client)
 	}
 }
 
-/* If the client is gone, end the download in the same way as if the user had interrupted it */
+/* If the client is gone, end the download in the same way as if the user had interrupted it. The argument is the
+ * client, and the file for the messages.
+ */
 static void *cancel_download(void *arg)
 {
-	wait_until_gone((int)(intptr_t)arg);
+	const int *files = arg;
+
+	wait_until_gone(files[0]);
+
+	/* The download could be blocked while it writes a message to a terminal that nobody reads. The signal does not
+	 * end this: dprintf() tries again.
+	 */
+
+	dup2(open("/dev/null", O_WRONLY | O_CLOEXEC), files[1]);
 
 	for (;;) {
 		/* The download could be about to start. After it, the signal is ignored. */
@@ -515,13 +525,18 @@ static enum ocre_ipc_error pull(const struct local *local, const struct ocre_ipc
 	pthread_t thread;
 
 	if (client >= 0) {
+		static int files[2];
+
 		/* This process is only for this request, so the thread ends together with it. Also give up if the
 		 * daemon ends.
 		 */
 
 		prctl(PR_SET_PDEATHSIG, SIGTERM);
 
-		if (pthread_create(&thread, NULL, cancel_download, (void *)(intptr_t)client)) {
+		files[0] = client;
+		files[1] = fds[STDERR_FILENO];
+
+		if (pthread_create(&thread, NULL, cancel_download, files)) {
 			fprintf(stderr, "Failed to create a thread\n");
 			return OCRE_IPC_ERROR_FAILED;
 		}
