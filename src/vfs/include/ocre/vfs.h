@@ -230,6 +230,7 @@ void ocre_vfs_notify(struct ocre_vfs_file *file);
  *
  * To be used by poll(), for a driver that uses sockets or files of the host. It happens only once: poll() is called
  * again after it, and can call this again. There is only one file descriptor for each file: another call replaces it.
+ * If this leaves out an event, ocre_vfs_notify() is called too, because another thread can wait for it.
  *
  * @param file The file that poll() got
  * @param fd File descriptor of the host. Call ocre_vfs_unwatch() before closing it

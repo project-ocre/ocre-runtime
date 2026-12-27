@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -347,8 +348,14 @@ static void test_replace(void)
 	uint32_t generation = ocre_vfs_generation(mounted_vfs);
 
 	ocre_vfs_watch(file, other[1], OCRE_VFS_WRITE, &timeout);
-	while (ocre_vfs_generation(mounted_vfs) == generation) {
+
+	/* Once because of the new descriptor, see test_shared(), and once because it can be written */
+
+	for (int i = 0; i < 500 && ocre_vfs_generation(mounted_vfs) != generation + 2; i++) {
+		usleep(10000);
 	}
+
+	TEST_ASSERT_EQUAL_UINT32(generation + 2, ocre_vfs_generation(mounted_vfs));
 
 	/* Only once: after this, nobody is interested in it */
 
@@ -364,6 +371,48 @@ static void test_replace(void)
 	close(other[0]);
 	close(other[1]);
 	ocre_vfs_close(file);
+}
+
+/* Several threads can wait for the same file, for different events. What one of them does not need anymore can be what
+ * another one waits for. */
+
+static void test_shared(void)
+{
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	int64_t timeout = OCRE_VFS_FOREVER;
+	int ends[2], other[2];
+	char data[4096] = "";
+
+	/* None of the events can happen here */
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, ends));
+	TEST_ASSERT_EQUAL_INT(0, pipe(other));
+
+	while (write(ends[0], data, sizeof(data)) > 0) {
+	}
+
+	const uint32_t generation = ocre_vfs_generation(mounted_vfs);
+
+	ocre_vfs_watch(file, ends[0], OCRE_VFS_READ, &timeout);
+	ocre_vfs_watch(file, ends[0], OCRE_VFS_READ | OCRE_VFS_WRITE, &timeout);
+	ocre_vfs_watch(file, ends[0], OCRE_VFS_READ | OCRE_VFS_WRITE, &timeout);
+	TEST_ASSERT_EQUAL_UINT32(generation, ocre_vfs_generation(mounted_vfs));
+
+	/* The driver sees that it can be written now, before the thread does. Who waits for this has to look again. */
+
+	ocre_vfs_watch(file, ends[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_EQUAL_UINT32(generation + 1, ocre_vfs_generation(mounted_vfs));
+	ocre_vfs_watch(file, ends[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_EQUAL_UINT32(generation + 1, ocre_vfs_generation(mounted_vfs));
+	ocre_vfs_watch(file, other[0], OCRE_VFS_READ, &timeout);
+	TEST_ASSERT_EQUAL_UINT32(generation + 2, ocre_vfs_generation(mounted_vfs));
+
+	ocre_vfs_close(file);
+
+	for (int i = 0; i < 2; i++) {
+		close(ends[i]);
+		close(other[i]);
+	}
 }
 
 /* If there are not enough resources, the core asks the driver often enough */
@@ -606,6 +655,7 @@ int main(void)
 	RUN_TEST(test_wakes_up);
 	RUN_TEST(test_several_files);
 	RUN_TEST(test_replace);
+	RUN_TEST(test_shared);
 	RUN_TEST(test_no_thread);
 	RUN_TEST(test_no_event);
 	RUN_TEST(test_no_memory);

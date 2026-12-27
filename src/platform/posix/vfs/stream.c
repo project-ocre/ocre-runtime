@@ -756,6 +756,7 @@ static int poll_pipe(struct ocre_vfs_stream *stream, int64_t *timeout)
 			if (fd >= 0) {
 				close_end(stream, &stream->fd);
 				stream->fd = fd;
+				ocre_vfs_notify(stream->file);
 			}
 		}
 	}
