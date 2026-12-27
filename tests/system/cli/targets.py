@@ -591,7 +591,7 @@ class OciImage(Daemon):
 
 
 class Zephyr(Target):
-    mode = "firmware"
+    mode = "monolithic"
     has_shutdown = False
     can_signal_processes = False
     can_change_files = False
