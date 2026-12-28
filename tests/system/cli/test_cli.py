@@ -1556,6 +1556,20 @@ class ExitStatus(TestCase):
             with self.subTest(command):
                 self.assertEqual(expected, self.status(
                     f"{target.ocre} -H ./missing.sock {command}"))
+                self.assertEqual(expected, self.status(
+                    f"{target.ocre} -H unix://./missing.sock {command}"))
+                # Nobody can have this port
+                self.assertEqual(expected, self.status(
+                    f"{target.ocre} -H tcp://127.0.0.1:0 {command}"))
+
+    @needs("has_socket_option")
+    def test_options_of_the_client(self):
+        # They can come in any order
+        self.ok("ocre --allow-tcp-without-key ps")
+        self.ok(f"{target.ocre} --allow-tcp-without-key {target.options} -v ps")
+        for options in ("-H", "-H ''", "-H http://a", "-H tcp://a:x", "-H tcp://192.0.2.1:1"):
+            with self.subTest(options):
+                self.assertEqual(1, self.status(f"{target.ocre} {options} ps"))
 
     @needs("has_workdir_option")
     def test_no_working_directory(self):
@@ -2653,7 +2667,7 @@ class TcpServer(TestCase):
 
     def test_same_device(self):
         # Not the port that QEMU forwards. Through the computer, this would also work without a loopback in the device.
-        port = self.port + 1
+        port = targets.Target.choose_port(target)
         self.device = f"-D /s=tcp_server,port={port}"
         self.start("server", "open /s out ready serve /s 1")
         self.assertEqual("hello\n", self.ok(
@@ -4825,8 +4839,11 @@ def main():
         "ocre", help="path of the command line without a daemon")
 
     daemon = programs.add_parser("daemon")
-    daemon.add_argument("ocre", help="path of the command line")
-    daemon.add_argument("ocred", help="path of the daemon")
+    daemon_tcp = programs.add_parser(
+        "daemon-tcp", help="with a TCP address for all the commands")
+    for arguments in (daemon, daemon_tcp):
+        arguments.add_argument("ocre", help="path of the command line")
+        arguments.add_argument("ocred", help="path of the daemon")
 
     oci = programs.add_parser("oci")
     oci.add_argument("ocre", help="path of the command line")
@@ -4882,6 +4899,8 @@ def main():
         target = targets.Daemonless(args.ocre)
     elif args.target == "daemon":
         target = targets.Daemon(args.ocre, args.ocred)
+    elif args.target == "daemon-tcp":
+        target = targets.DaemonTcp(args.ocre, args.ocred)
     elif args.target == "oci":
         target = targets.OciImage(args.ocre, args.image)
     elif args.target == "nuttx":

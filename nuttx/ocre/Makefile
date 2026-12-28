@@ -145,6 +145,7 @@ STACKSIZE = $(CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE)
 MAINSRC = $(SRC)/programs/nuttx/ocred.c
 
 CSRCS += $(SRC)/ipc/protocol.c $(SRC)/ipc/transport.c $(SRC)/programs/common/execute.c
+CSRCS += $(SRC)/ipc/address.c $(SRC)/ipc/remote_none.c
 CSRCS += $(SRC)/programs/monolithic/server.c
 CSRCS += $(SRC)/platform/posix/local.c $(SRC)/platform/posix/terminal.c
 CSRCS += $(SRC)/platform/nuttx/local_server.c $(SRC)/platform/nuttx/peer.c

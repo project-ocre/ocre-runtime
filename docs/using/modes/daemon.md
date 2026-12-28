@@ -67,7 +67,7 @@ The daemon does not start if the working directory, the control socket, or the P
 
 The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of who connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
 
-If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come first, or from the `OCRE_SOCKET` environment variable:
+If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come before the command, or from the `OCRE_SOCKET` environment variable:
 
 ```sh
 ./src/programs/daemon/ocre -H /run/ocre.sock ps
@@ -75,6 +75,8 @@ OCRE_SOCKET=/run/ocre.sock ./src/programs/daemon/ocre ps
 ```
 
 Whoever can connect to the control socket can run containers and mount directories with the permissions of the daemon. For this reason, only the user that runs the daemon and root can connect to it, unless there is a group for it. The daemon does not check who connects: the system does it, with the permissions of the socket. The [package](../Packages.md#security-of-the-daemon) has a user and a group only for this.
+
+To control the daemon from another computer, see [Remote control](../RemoteControl.md).
 
 ## Input and output of the containers
 

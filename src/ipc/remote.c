@@ -1,0 +1,362 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <ocre/ipc/channel.h>
+#include <ocre/ipc/remote.h>
+#include <ocre/ipc/tcp.h>
+
+/* The largest list. A daemon that sends more is not one of ours, and we would need all the memory for it. */
+#define ANSWER_MAX	       (16 * 1024 * 1024)
+
+#define CONNECT_TIMEOUT_MS     10000
+
+/* While we are in the background, look so often if this has changed */
+#define BACKGROUND_INTERVAL_MS 500
+
+struct call {
+	const struct ocre_ipc_address *address;
+	struct ocre_ipc_wait *wait;
+	struct ocre_error *error;
+	struct ocre_ipc_channel channel;
+
+	/* The request, and how much of it was sent */
+	char *data;
+	size_t len;
+	size_t sent;
+};
+
+static int64_t get_time(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* Wait until the connection is there. Returns an error number, or -1 if something else has ended the wait. */
+static int wait_for_connection(int socket, struct ocre_ipc_wait *wait)
+{
+	int error = 0;
+	socklen_t len = sizeof(error);
+	const int64_t deadline = get_time() + CONNECT_TIMEOUT_MS;
+
+	for (;;) {
+		struct pollfd pfds[] = {
+			{.fd = socket, .events = POLLOUT},
+			{.fd = wait ? wait->cancel_fd : -1, .events = POLLIN},
+		};
+		const int64_t left = deadline - get_time();
+
+		if (left <= 0) {
+			return ETIMEDOUT;
+		}
+
+		const struct timespec timeout = {.tv_sec = left / 1000, .tv_nsec = left % 1000 * 1000000};
+		const int rc = ppoll(pfds, 2, &timeout, wait ? wait->mask : NULL);
+
+		if (rc < 0 && (errno != EINTR || (wait && wait->mask))) {
+			return errno;
+		}
+
+		if (rc > 0 && wait && pfds[1].revents) {
+			wait->cancelled = true;
+			return -1;
+		}
+
+		if (rc > 0) {
+			return getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &len) ? errno : error;
+		}
+	}
+}
+
+static int connect_daemon(const struct ocre_ipc_address *address, struct ocre_ipc_wait *wait, struct ocre_error *error)
+{
+	int s = -1;
+	int reason = 0;
+
+	struct addrinfo *list = ocre_ipc_address_resolve(address, 0, error);
+	if (!list) {
+		return -1;
+	}
+
+	/* A name can have several addresses, for example one for IPv6 that does not work here */
+
+	for (const struct addrinfo *info = list; info && s < 0 && reason >= 0; info = info->ai_next) {
+		s = socket(info->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+		reason = s < 0 || connect(s, info->ai_addr, info->ai_addrlen) ? errno : 0;
+
+		if (s >= 0 && reason == EINPROGRESS) {
+			reason = wait_for_connection(s, wait);
+		}
+
+		if (s >= 0 && reason) {
+			close(s);
+			s = -1;
+		}
+	}
+
+	freeaddrinfo(list);
+
+	if (s >= 0) {
+		ocre_ipc_tcp_prepare(s);
+	} else if (reason == EINTR) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Interrupted by a signal");
+	} else if (reason > 0) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to connect to the daemon at 'tcp://%s:%s': %s%s",
+			       address->host, address->port, strerror(reason),
+			       reason == ECONNREFUSED ? ". Is it running?" : "");
+	}
+
+	return s;
+}
+
+/* The terminal is not for us now. If we read it, the system would stop us. */
+static bool is_background_terminal(int fd)
+{
+	const pid_t foreground = fd >= 0 && isatty(fd) ? tcgetpgrp(fd) : -1;
+
+	return foreground >= 0 && foreground != getpgrp();
+}
+
+/* Somebody has closed our output, for example "head". We continue without it, and tell it to the daemon. */
+static void discard_sigpipe(void)
+{
+	sigset_t signals;
+	const struct timespec now = {0};
+
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+
+	while (sigtimedwait(&signals, NULL, &now) < 0 && errno == EINTR) {
+	}
+}
+
+/* Copy everything until there is a message, and until what came before it is written */
+static int wait_for_message(struct call *call)
+{
+	struct ocre_ipc_channel *channel = &call->channel;
+	const sigset_t *mask = call->wait ? call->wait->mask : NULL;
+	bool first = true;
+
+	while (!channel->has_message || !ocre_ipc_channel_is_written(channel)) {
+		struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS + 1];
+		const struct timespec none = {0};
+		const struct timespec interval = {.tv_nsec = BACKGROUND_INTERVAL_MS * 1000000};
+
+		call->sent += ocre_ipc_channel_send(channel, call->data + call->sent, call->len - call->sent);
+		ocre_ipc_channel_get_events(channel, pfds);
+		pfds[OCRE_IPC_CHANNEL_PFDS] =
+			(struct pollfd){.fd = call->wait ? call->wait->cancel_fd : -1, .events = POLLIN};
+
+		const bool background = is_background_terminal(pfds[1].fd);
+
+		if (background) {
+			pfds[1].fd = -1;
+		}
+
+		/* The first time, there can be something that came together with the last message */
+
+		const int rc = ppoll(pfds, OCRE_IPC_CHANNEL_PFDS + 1,
+				     first	  ? &none
+				     : background ? &interval
+						  : NULL,
+				     mask);
+
+		first = false;
+
+		if (rc < 0 && errno == EINTR && !mask) {
+			continue;
+		}
+
+		if (rc < 0) {
+			if (errno == EINTR) {
+				ocre_error_set(call->error, OCRE_ERROR_FAILED, "Interrupted by a signal");
+			} else {
+				ocre_error_set(call->error, OCRE_ERROR_FAILED, "Failed to wait for the answer: %s",
+					       strerror(errno));
+			}
+
+			return -1;
+		}
+
+		if (call->wait && pfds[OCRE_IPC_CHANNEL_PFDS].revents) {
+			call->wait->cancelled = true;
+			return -1;
+		}
+
+		const int failed = ocre_ipc_channel_handle(channel, pfds);
+
+		discard_sigpipe();
+
+		if (failed) {
+			const char *reason = channel->error == EPROTO
+						     ? "The daemon has sent something that is not valid"
+					     : channel->error ? strerror(channel->error)
+							      : "It was closed before the answer";
+
+			ocre_error_set(call->error, OCRE_ERROR_FAILED, "Lost the connection to 'tcp://%s:%s': %s",
+				       call->address->host, call->address->port, reason);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static int decode_answer(const struct call *call, struct ocre_ipc_message *answer)
+{
+	if (ocre_ipc_decode(call->channel.message, call->channel.message_len, true, answer)) {
+		const char *reason = ocre_ipc_get(answer, "message");
+
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Invalid answer: %s",
+			       reason ? reason : "not enough memory");
+		ocre_ipc_clear(answer);
+		return -1;
+	}
+
+	return 0;
+}
+
+/* Get what to send. The daemon has to know what our files are, because it cannot look at them. */
+static int encode_request(struct call *call, const struct ocre_ipc_message *request, const int *fds)
+{
+	const char *field = NULL;
+	struct ocre_ipc_message copy = {.request = request->request};
+	const bool shows_output = request->request == OCRE_IPC_START;
+	const bool shows_messages = shows_output || request->request == OCRE_IPC_PULL;
+
+	while ((field = ocre_ipc_next(request, field))) {
+		char name[32] = {0};
+		const char *value = strchr(field, '=') + 1;
+
+		/* All the names in the table are shorter. Other ones are refused anyway. */
+
+		strncpy(name, field, sizeof(name) - 1);
+		name[strcspn(name, "=")] = '\0';
+		ocre_ipc_add(&copy, name, value);
+	}
+
+	if (fds) {
+		ocre_ipc_add(&copy, "streams", "inside");
+		ocre_ipc_add(&copy, "terminal_stdout", shows_output && isatty(fds[1]) ? "1" : NULL);
+		ocre_ipc_add(&copy, "terminal_stderr", shows_messages && isatty(fds[2]) ? "1" : NULL);
+	}
+
+	const enum ocre_ipc_error rc = ocre_ipc_encode(&copy, false, &call->data, &call->len);
+
+	ocre_ipc_clear(&copy);
+
+	if (rc) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Failed to send the request: %s",
+			       rc == OCRE_IPC_ERROR_TOO_LARGE ? "it is too large" : "not enough memory");
+	}
+
+	return rc ? -1 : 0;
+}
+
+static int exchange(struct call *call, const struct ocre_ipc_message *request, const int *fds,
+		    struct ocre_ipc_message *answer)
+{
+	/* Only these have an input. The others give any file for it. */
+
+	const bool has_input = request->request == OCRE_IPC_START || request->request == OCRE_IPC_ATTACH;
+
+	if (encode_request(call, request, fds) || wait_for_message(call) || decode_answer(call, answer)) {
+		return -1;
+	}
+
+	if (!fds) {
+		return 0;
+	}
+
+	if (answer->error == OCRE_IPC_ERROR_UNKNOWN_FIELD) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED,
+			       "The daemon at 'tcp://%s:%s' cannot do this over the network, or it is too old",
+			       call->address->host, call->address->port);
+		return -1;
+	}
+
+	if (answer->error) {
+		return 0;
+	}
+
+	/* The request was accepted. Now the streams come, and then the actual answer. */
+
+	const int files[OCRE_IPC_STDIO_COUNT] = {has_input ? fds[0] : -1, fds[1], fds[2]};
+
+	ocre_ipc_clear(answer);
+
+	if (ocre_ipc_channel_start(&call->channel, files, true)) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	return wait_for_message(call) || decode_answer(call, answer) ? -1 : 0;
+}
+
+int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const struct ocre_ipc_message *request, const int *fds,
+			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	int ret = -1;
+	sigset_t signals, old_signals;
+
+	*answer = (struct ocre_ipc_message){0};
+
+	if (ocre_ipc_get(request, "direct_stdin") || ocre_ipc_get(request, "direct_stdout") ||
+	    ocre_ipc_get(request, "direct_stderr")) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "A container cannot use the files of a remote client itself");
+		return -1;
+	}
+
+	/* It has the buffers, so it is large for the stack of a thread */
+
+	struct call *call = calloc(1, sizeof(struct call));
+	if (!call) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	const int s = connect_daemon(address, wait, error);
+	if (s < 0) {
+		free(call);
+		return -1;
+	}
+
+	call->address = address;
+	call->wait = wait;
+	call->error = error;
+	ocre_ipc_channel_open(&call->channel, s, ANSWER_MAX);
+
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
+
+	ret = exchange(call, request, fds, answer);
+
+	pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
+
+	ocre_ipc_channel_close(&call->channel);
+	free(call->data);
+	free(call);
+	close(s);
+
+	return ret;
+}

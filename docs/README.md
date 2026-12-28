@@ -38,6 +38,7 @@ For users: install Ocre, configure it, and run containers.
 - [Firmware of a release](building/samples/firmware.md#the-firmware-of-a-release): ready to flash, for the boards with NuttX or Zephyr
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
 - [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
+- [Remote control](using/RemoteControl.md): the `ocre` command on your computer, for the containers of another system
 
 ### Operating modes
 

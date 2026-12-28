@@ -481,6 +481,9 @@ class Daemon(Linux):
     has_socket_option = True
     verbose_message = ": start (id=c)\nhello\nResponse: ok\n"
 
+    #: Options for the daemon, before the local socket. So if this one is there, the others are too.
+    other_addresses = ()
+
     def __init__(self, ocre, ocred):
         super().__init__(ocre)
         self.ocred = os.path.abspath(ocred)
@@ -515,7 +518,14 @@ class Daemon(Linux):
                 f"ocred ended with status {status} {problems}. Its log:\n{log}")
 
     def daemons(self):
-        return {self.process.pid}
+        # Each client also has a process, and this one has a child if the client is in the network. The sanitizer for
+        # leaks also creates one when it ends. The processes of a container are different: they have their own session.
+        processes = {self.process.pid}
+        for process, parent in self.processes().items():
+            with contextlib.suppress(ProcessLookupError):
+                if parent == self.process.pid and os.getsid(process) != process:
+                    processes.add(process)
+        return processes
 
     @contextlib.contextmanager
     def run_as(self, prefix, directory):
@@ -530,7 +540,7 @@ class Daemon(Linux):
 
     def start_daemon(self, path):
         self.process = subprocess.Popen(
-            [self.ocred, "-w", self.workdir, "-H", path,
+            [self.ocred, "-w", self.workdir, *self.other_addresses, "-H", path,
                 "-P", os.path.join(self.directory, "pid")],
             stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
         self.wait_for_daemon(self.process, path)
@@ -557,6 +567,17 @@ class Daemon(Linux):
         finally:
             self.log.close()
             super().stop()
+
+
+class DaemonTcp(Daemon):
+    """The commands go to a TCP address. The daemon also has the local socket."""
+    system = "daemon-tcp"
+
+    def start(self):
+        address = f"tcp://127.0.0.1:{self.choose_port()}"
+        self.other_addresses = ("-H", address, "--allow-tcp-without-key")
+        super().start()
+        self.options = f"-H {address}"
 
 
 class OciImage(Daemon):

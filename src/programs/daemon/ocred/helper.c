@@ -14,9 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 #include <ocre/platform/local.h>
 
@@ -179,10 +181,10 @@ static void run_bridge(int client, int helper, const struct ocre_ipc_message *re
 	}
 }
 
-/* The streams are in the connection of the client. So let another process copy them, and send the request to us with
- * files, as any other client. Returns our new client, or negative on failure.
+/* The client cannot send files. So let another process copy its streams, and send the request to us with files, as any
+ * other client. The request is NULL if it was not received yet. Returns our new client, or negative on failure.
  */
-static int start_bridge(int client, const struct ocre_ipc_message *request)
+static int start_bridge(int client, const struct ocre_ipc_message *request, pid_t *bridge)
 {
 	int ends[2];
 
@@ -193,16 +195,16 @@ static int start_bridge(int client, const struct ocre_ipc_message *request)
 
 	fflush(NULL);
 
-	const pid_t pid = fork();
+	*bridge = fork();
 
-	if (pid < 0) {
+	if (*bridge < 0) {
 		perror("fork");
 		close(ends[0]);
 		close(ends[1]);
 		return -1;
 	}
 
-	if (!pid) {
+	if (!*bridge) {
 		close(ends[0]);
 		run_bridge(client, ends[1], request);
 		exit(0);
@@ -214,7 +216,8 @@ static int start_bridge(int client, const struct ocre_ipc_message *request)
 }
 
 /* Replace the client by its bridge if the request needs one. Returns an error if this is not possible. */
-static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *request, int *fds, size_t *fd_count)
+static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *request, int *fds, size_t *fd_count,
+				      pid_t *pid)
 {
 	if (!ocre_ipc_get(request, "streams")) {
 		return OCRE_IPC_OK;
@@ -227,7 +230,7 @@ static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *requ
 		return request->error;
 	}
 
-	const int bridge = start_bridge(*client, request);
+	const int bridge = start_bridge(*client, request, pid);
 
 	ocre_ipc_clear(request);
 
@@ -243,16 +246,38 @@ static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *requ
 	return receive_request(*client, request, fds, fd_count);
 }
 
-void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose)
+void ocred_helper_run(struct local *local, int client, bool remote, bool can_wait, bool verbose)
 {
+	pid_t bridge = 0;
 	int fds[OCRE_IPC_STDIO_COUNT];
 	size_t fd_count = 0;
 	struct ocre_ipc_message request = {0};
 	struct ocre_ipc_message answer = {0};
 
-	alarm(CLIENT_TIMEOUT_S);
+	if (remote) {
+		ocre_ipc_tcp_prepare(client);
+
+		const int local_client = start_bridge(client, NULL, &bridge);
+
+		close(client);
+
+		if (local_client < 0) {
+			return;
+		}
+
+		client = local_client;
+	}
+
+	/* A bridge has its own limits, and is gone if the client is too slow */
+
+	alarm(remote ? 0 : CLIENT_TIMEOUT_S);
+
 	enum ocre_ipc_error error = receive_request(client, &request, fds, &fd_count);
-	error = error ? error : use_bridge(&client, &request, fds, &fd_count);
+
+	if (!error && !remote) {
+		error = use_bridge(&client, &request, fds, &fd_count, &bridge);
+	}
+
 	alarm(0);
 
 	const char *name = ocre_ipc_get_info(request.request)->name;
@@ -284,4 +309,10 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 	close(client);
+
+	/* The place of this client is only free after it has the answer */
+
+	if (bridge > 0) {
+		waitpid(bridge, NULL, 0);
+	}
 }

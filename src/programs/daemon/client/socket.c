@@ -10,15 +10,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ocre/ipc/address.h>
+#include <ocre/ipc/remote.h>
 #include <ocre/ipc/transport.h>
 
 #include "connection.h"
 
-/** Environment variable with the path of the control socket of the daemon */
-#define SOCKET_PATH_ENV "OCRE_SOCKET"
+/** Environment variable with the address of the daemon */
+#define ADDRESS_ENV	      "OCRE_SOCKET"
+
+/** Environment variable to connect to a TCP address without a key. Its value is 1. */
+#define ALLOW_WITHOUT_KEY_ENV "OCRE_ALLOW_TCP_WITHOUT_KEY"
 
 struct connection {
-	char *socket_path;
+	char *text; /**< The address, as the user has written it */
+	struct ocre_ipc_address address;
 };
 
 static bool verbose;
@@ -29,15 +35,31 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 
 	(void)workdir;
 
-	const char *socket_path = getenv(SOCKET_PATH_ENV);
-	if (!socket_path || socket_path[0] == '\0') {
-		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
+	const char *allow = getenv(ALLOW_WITHOUT_KEY_ENV);
+	const char *text = getenv(ADDRESS_ENV);
+	if (!text || text[0] == '\0') {
+		text = OCRE_IPC_DEFAULT_SOCKET_PATH;
 	}
 
-	struct connection *connection = malloc(sizeof(struct connection));
-	if (!connection || !(connection->socket_path = strdup(socket_path))) {
+	struct connection *connection = calloc(1, sizeof(struct connection));
+	if (!connection || !(connection->text = strdup(text))) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		free(connection);
+		return NULL;
+	}
+
+	if (ocre_ipc_address_parse(connection->text, &connection->address, error)) {
+		ocre_connection_close(connection);
+		return NULL;
+	}
+
+	if (!connection->address.path && !ocre_ipc_address_is_loopback(&connection->address) &&
+	    (!allow || strcmp(allow, "1"))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Everybody in the network could read and change what goes to '%s'. If this is what you "
+			       "want, use --allow-tcp-without-key",
+			       text);
+		ocre_connection_close(connection);
 		return NULL;
 	}
 
@@ -46,7 +68,7 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 
 void ocre_connection_close(struct connection *connection)
 {
-	free(connection->socket_path);
+	free(connection->text);
 	free(connection);
 }
 
@@ -56,11 +78,13 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
 	if (verbose) {
 		const char *id = ocre_ipc_get(request, "id");
 
-		fprintf(stderr, "Request to '%s': %s (id=%s)\n", connection->socket_path,
+		fprintf(stderr, "Request to '%s': %s (id=%s)\n", connection->text,
 			ocre_ipc_get_info(request->request)->name, id ? id : "none");
 	}
 
-	int rc = ocre_ipc_call(connection->socket_path, request, fds, wait, answer, error);
+	const char *path = connection->address.path;
+	const int rc = path ? ocre_ipc_call(path, request, fds, wait, answer, error)
+			    : ocre_ipc_remote_call(&connection->address, request, fds, wait, answer, error);
 
 	if (verbose && !rc) {
 		fprintf(stderr, "Response: %s\n", answer->error ? "error" : "ok");

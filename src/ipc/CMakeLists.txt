@@ -37,7 +37,10 @@ if(NOT ZEPHYR_BASE)
 
     target_sources(OcreRemote
         PRIVATE
+        address.c
         channel.c
+        remote.c
+        tcp.c
     )
 
     target_link_libraries(OcreRemote

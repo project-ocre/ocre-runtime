@@ -26,7 +26,7 @@ Daemon: <!-- only: website -->
 <!-- only: daemon -->
 
 ```
-ocre [-H SOCKET_PATH] [-v] COMMAND [ARG...]
+ocre [-H ADDRESS] [--allow-tcp-without-key] [-v] COMMAND [ARG...]
 ```
 
 <!-- end -->
@@ -82,9 +82,10 @@ On NuttX and Zephyr, there are no users. Everybody who can use a shell of the de
 
 ## Options
 
-These come before the command.<!-- only: daemon --> `-H` must be the first one.<!-- end --><!-- only: daemonless --> `-w` must be the first one.<!-- end -->
+These come before the command.<!-- only: daemon --> `-v` must be the last one.<!-- end --><!-- only: daemonless --> `-w` must be the first one.<!-- end -->
 
-- `ocre -H SOCKET_PATH`:<!-- only: website --> Only the daemon.<!-- end --> The control socket of the daemon. The default is `/run/ocre/ocre.sock`. <!-- only: daemon -->
+- `ocre -H ADDRESS`:<!-- only: website --> Only the daemon.<!-- end --> Where the daemon listens: `unix://PATH`, only the path, or `tcp://HOST:PORT`. The default is `/run/ocre/ocre.sock`. [Remote control](../RemoteControl.md) explains the last one. <!-- only: daemon -->
+- `ocre --allow-tcp-without-key`:<!-- only: website --> Only the daemon.<!-- end --> Everybody in the network between you and the daemon can read and change what you send and get. Without this option, `ocre` only uses `tcp://` for `127.0.0.1` and `[::1]`. <!-- only: daemon -->
 - `ocre -w WORKDIR`:<!-- only: website --> Only daemonless.<!-- end --> The working directory, with the images, the containers and the volumes. Without it, the environment variable `OCRE_WORKDIR` is used, and then the [default](#files). <!-- only: daemonless -->
 - `ocre -v`: Writes more to the standard error.<!-- only: daemon --> With the daemon, these are the requests to it, and its responses. The messages of the runtime engine are in the log of the daemon.<!-- end --><!-- only: daemonless --> Without a daemon, these are the messages of Ocre and of the runtime engine, until the container starts.<!-- end --><!-- only: nuttx, zephyr --> On NuttX and Zephyr, it shows nothing more: the messages are where `ocred` was started, or in the log of Zephyr.<!-- end -->
 
@@ -638,7 +639,8 @@ Daemon: <!-- only: website -->
 
 | Variable | What it is |
 |----------|------------|
-| `OCRE_SOCKET` | The control socket of the daemon, if there is no `-H` |
+| `OCRE_SOCKET` | Where the daemon listens, if there is no `-H` |
+| `OCRE_ALLOW_TCP_WITHOUT_KEY` | With `1`, it is the same as `--allow-tcp-without-key` |
 
 The daemon downloads the images. So the variables for the proxy and for the certificates are the ones of [`ocred`](ocred.md#environment), and not the ones of this command.
 

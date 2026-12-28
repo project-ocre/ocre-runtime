@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <getopt.h>
 #include <grp.h>
 #include <poll.h>
 #include <pthread.h>
@@ -23,6 +24,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <ocre/ipc/address.h>
+#include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 
 #include "../../common/local.h"
@@ -35,6 +38,11 @@
 
 /* Each client has a helper for as long as it is connected. Half of them can wait for containers. */
 #define MAX_HELPERS	    1024
+
+/* Of these, the ones for clients in the network. So they cannot take the places of the local ones. */
+#define MAX_REMOTE_HELPERS  64
+
+#define MAX_LISTENERS	    8
 
 #define ACCEPT_RETRY_MS	    100
 #define KILL_RETRY_MS	    50
@@ -50,8 +58,9 @@ static int usage(const char *argv0)
 	fprintf(stderr, "\nOptions:\n");
 	fprintf(stderr, "  -v                       Enable verbose logging\n");
 	fprintf(stderr, "  -w WORKDIR               Specifies a working directory\n");
-	fprintf(stderr, "  -H SOCKET_PATH           Listen on this UNIX domain socket (default: %s)\n",
-		OCRE_IPC_DEFAULT_SOCKET_PATH);
+	fprintf(stderr, "  -H ADDRESS               Listen on unix://PATH, a path, or tcp://HOST:PORT. It can be\n");
+	fprintf(stderr, "                           given several times (default: %s)\n", OCRE_IPC_DEFAULT_SOCKET_PATH);
+	fprintf(stderr, "  --allow-tcp-without-key  Let everybody who can reach a tcp:// address control the daemon\n");
 	fprintf(stderr, "  -G GROUP                 The members of this group can also use the socket\n");
 	fprintf(stderr, "  -P PID_FILE              Write the process ID to this file (default: none)\n");
 	fprintf(stderr, "  -l LOG_FILE              Append the messages of the daemon to this file\n");
@@ -156,12 +165,118 @@ static void setup_signals(sigset_t *wait_mask)
 	signal(SIGTTOU, SIG_IGN);
 }
 
-/* The PIDs of the helpers. The other children are the supervisors of the containers, which
- * have lost their parent.
- */
-struct helpers {
-	pid_t pids[MAX_HELPERS];
+struct listener {
+	int fd;
+	struct ocre_ipc_address address;
+};
+
+/* Where we wait for clients */
+struct listeners {
+	struct listener items[MAX_LISTENERS];
 	int count;
+};
+
+static void print_address(const struct ocre_ipc_address *address)
+{
+	const bool brackets = strchr(address->host, ':');
+
+	if (address->path) {
+		fprintf(stderr, "'%s'", address->path);
+	} else {
+		fprintf(stderr, "'tcp://%s%s%s:%s'", brackets ? "[" : "", address->host, brackets ? "]" : "",
+			address->port);
+	}
+}
+
+static int listen_on(struct listener *listener, gid_t group)
+{
+	struct ocre_error error = {0};
+	struct server server = {.listener = -1};
+
+	if (listener->address.path) {
+		const int rc = ocred_server_listen(&server, listener->address.path, group);
+
+		listener->fd = server.listener;
+
+		return rc;
+	}
+
+	listener->fd = ocre_ipc_tcp_listen(&listener->address, &error);
+
+	if (listener->fd < 0) {
+		fprintf(stderr, "%s\n", error.text);
+		ocre_error_clear(&error);
+		return -1;
+	}
+
+	return 0;
+}
+
+static void close_listeners(const struct listeners *listeners)
+{
+	for (int i = 0; i < listeners->count; i++) {
+		close(listeners->items[i].fd);
+	}
+}
+
+/* First the paths: after a socket is closed, another daemon can already have its own one there */
+static void stop_listening(struct listeners *listeners)
+{
+	for (int i = 0; i < listeners->count; i++) {
+		if (listeners->items[i].address.path) {
+			unlink(listeners->items[i].address.path);
+		}
+	}
+
+	close_listeners(listeners);
+	listeners->count = 0;
+}
+
+/* Wait for clients on all the addresses, or on none */
+static int start_listening(struct listeners *listeners, gid_t group)
+{
+	const int count = listeners->count;
+
+	for (listeners->count = 0; listeners->count < count; listeners->count++) {
+		if (listen_on(&listeners->items[listeners->count], group)) {
+			stop_listening(listeners);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static int add_address(struct listeners *listeners, const char *text)
+{
+	struct ocre_error error = {0};
+
+	if (listeners->count == MAX_LISTENERS) {
+		fprintf(stderr, "There are more than %d addresses\n\n", MAX_LISTENERS);
+		return -1;
+	}
+
+	if (ocre_ipc_address_parse(text, &listeners->items[listeners->count].address, &error)) {
+		fprintf(stderr, "%s\n\n", error.text);
+		ocre_error_clear(&error);
+		return -1;
+	}
+
+	listeners->count++;
+
+	return 0;
+}
+
+struct helper {
+	pid_t pid;
+	bool remote; /* The client is in the network */
+};
+
+/* The other children are the supervisors of the containers, which have lost their parent */
+struct helpers {
+	struct helper items[MAX_HELPERS];
+	int count;
+	int remote_count;
 };
 
 static void collect_children(struct helpers *helpers)
@@ -170,16 +285,17 @@ static void collect_children(struct helpers *helpers)
 
 	while ((pid = waitpid(-1, NULL, WNOHANG)) > 0) {
 		for (int i = 0; i < helpers->count; i++) {
-			if (helpers->pids[i] == pid) {
-				helpers->pids[i] = helpers->pids[--helpers->count];
+			if (helpers->items[i].pid == pid) {
+				helpers->remote_count -= helpers->items[i].remote;
+				helpers->items[i] = helpers->items[--helpers->count];
 				break;
 			}
 		}
 	}
 }
 
-static void start_helper(struct server *server, struct local *local, struct helpers *helpers, const sigset_t *wait_mask,
-			 int client)
+static void start_helper(const struct listeners *listeners, struct local *local, struct helpers *helpers,
+			 const sigset_t *wait_mask, int client, bool remote)
 {
 	/* Leave some for the clients that can kill the containers */
 
@@ -194,13 +310,14 @@ static void start_helper(struct server *server, struct local *local, struct help
 	}
 
 	if (pid) {
-		helpers->pids[helpers->count++] = pid;
+		helpers->items[helpers->count++] = (struct helper){.pid = pid, .remote = remote};
+		helpers->remote_count += remote;
 		return;
 	}
 
 	/* A new daemon can use the directory and the socket, even if we are still waiting for a container */
 
-	close(server->listener);
+	close_listeners(listeners);
 	ocre_local_unlock(local);
 
 	/* The signals of the terminal are for the daemon, which kills the containers. Then the client still gets the
@@ -213,39 +330,62 @@ static void start_helper(struct server *server, struct local *local, struct help
 	signal(SIGCHLD, SIG_DFL);
 	pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
 
-	ocred_helper_run(local, client, can_wait, verbose);
+	ocred_helper_run(local, client, remote, can_wait, verbose);
 	ocre_local_close(local);
 
 	exit(0);
 }
 
-static void serve(struct server *server, struct local *local, struct helpers *helpers, const sigset_t *wait_mask)
+/* Returns false if we have to wait before the next try */
+static bool accept_client(const struct listeners *listeners, const struct listener *listener, struct local *local,
+			  struct helpers *helpers, const sigset_t *wait_mask)
+{
+	const int client = accept4(listener->fd, NULL, NULL, SOCK_CLOEXEC);
+
+	if (client >= 0) {
+		start_helper(listeners, local, helpers, wait_mask, client, !listener->address.path);
+		close(client);
+		return true;
+	}
+
+	if (errno == EAGAIN || errno == EINTR || errno == ECONNABORTED) {
+		return true;
+	}
+
+	/* Probably out of file descriptors. Avoid a busy loop. */
+
+	perror("accept");
+
+	return false;
+}
+
+static void serve(const struct listeners *listeners, struct local *local, struct helpers *helpers,
+		  const sigset_t *wait_mask)
 {
 	bool wait = false;
 
 	while (!stop_requested) {
 		const struct timespec retry = {.tv_nsec = ACCEPT_RETRY_MS * 1000000};
-		struct pollfd pfd = {.fd = helpers->count < MAX_HELPERS && !wait ? server->listener : -1,
-				     .events = POLLIN};
+		struct pollfd pfds[MAX_LISTENERS];
 
-		int rc = ppoll(&pfd, 1, wait ? &retry : NULL, wait_mask);
+		for (int i = 0; i < listeners->count; i++) {
+			const struct listener *listener = &listeners->items[i];
+			const bool full = helpers->count == MAX_HELPERS ||
+					  (!listener->address.path && helpers->remote_count == MAX_REMOTE_HELPERS);
+
+			pfds[i] = (struct pollfd){.fd = full || wait ? -1 : listener->fd, .events = POLLIN};
+		}
+
+		const int rc = ppoll(pfds, listeners->count, wait ? &retry : NULL, wait_mask);
 
 		collect_children(helpers);
 		wait = false;
 
-		if (rc <= 0 || !pfd.revents) {
-			continue;
-		}
-
-		int client = accept4(server->listener, NULL, NULL, SOCK_CLOEXEC);
-		if (client >= 0) {
-			start_helper(server, local, helpers, wait_mask, client);
-			close(client);
-		} else if (errno != EAGAIN && errno != EINTR && errno != ECONNABORTED) {
-			/* Probably out of file descriptors. Avoid a busy loop. */
-
-			perror("accept");
-			wait = true;
+		for (int i = 0; rc > 0 && i < listeners->count && helpers->count < MAX_HELPERS; i++) {
+			if (pfds[i].revents &&
+			    !accept_client(listeners, &listeners->items[i], local, helpers, wait_mask)) {
+				wait = true;
+			}
 		}
 	}
 }
@@ -276,16 +416,22 @@ int main(int argc, char *argv[])
 	const char *pid_file = NULL;
 	const char *log_file = NULL;
 	sigset_t wait_mask;
-	const char *socket_path = NULL;
 	const char *group = NULL;
 	gid_t gid = -1;
+	int allow_without_key = 0;
+	bool remote = false;
+	static struct listeners listeners;
+	const struct option long_options[] = {
+		{"allow-tcp-without-key", no_argument, &allow_without_key, 1},
+		{0},
+	};
 
-	struct server server = {.listener = -1};
-
-	while ((opt = getopt(argc, argv, "+hvw:H:G:P:l:")) != -1) {
+	while ((opt = getopt_long(argc, argv, "+hvw:H:G:P:l:", long_options, NULL)) != -1) {
 		int rc = 0;
 
 		switch (opt) {
+			case 0:
+				break;
 			case 'v':
 				verbose = true;
 				break;
@@ -293,7 +439,7 @@ int main(int argc, char *argv[])
 				rc = set_option(&workdir, "Working directory");
 				break;
 			case 'H':
-				rc = set_option(&socket_path, "Control socket");
+				rc = add_address(&listeners, optarg);
 				break;
 			case 'G':
 				rc = set_option(&group, "Group");
@@ -322,8 +468,19 @@ int main(int argc, char *argv[])
 		return usage(argv[0]);
 	}
 
-	if (!socket_path) {
-		socket_path = OCRE_IPC_DEFAULT_SOCKET_PATH;
+	if (!listeners.count && add_address(&listeners, OCRE_IPC_DEFAULT_SOCKET_PATH)) {
+		return 1;
+	}
+
+	for (int i = 0; i < listeners.count; i++) {
+		remote = remote || !listeners.items[i].address.path;
+	}
+
+	if (remote && !allow_without_key) {
+		fprintf(stderr,
+			"Everybody who can reach a tcp:// address could control this daemon. If this is what you "
+			"want, use --allow-tcp-without-key\n");
+		return 1;
 	}
 
 	if (ocred_server_reserve_stdio()) {
@@ -351,7 +508,7 @@ int main(int argc, char *argv[])
 
 	/* Do this before touching the working directory, as it could be in use by another daemon */
 
-	if (ocred_server_listen(&server, socket_path, gid)) {
+	if (start_listening(&listeners, gid)) {
 		goto finish_pid_file;
 	}
 
@@ -373,11 +530,24 @@ int main(int argc, char *argv[])
 
 	ocre_local_boot(local);
 
-	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", socket_path);
+	fprintf(stderr, "Ocre daemon started, listening on ");
+
+	for (int i = 0; i < listeners.count; i++) {
+		fprintf(stderr, i ? ", " : "");
+		print_address(&listeners.items[i].address);
+	}
+
+	fprintf(stderr, "\n");
+
+	if (remote) {
+		fprintf(stderr,
+			"Warning: there is no key, so everybody who can reach the tcp:// address can control this "
+			"daemon\n");
+	}
 
 	static struct helpers helpers;
 
-	serve(&server, local, &helpers, &wait_mask);
+	serve(&listeners, local, &helpers, &wait_mask);
 
 	fprintf(stderr, "Ocre daemon stopping\n");
 
@@ -385,12 +555,9 @@ int main(int argc, char *argv[])
 
 	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
 
-	/* Before the socket is closed. After that, another daemon can already have its own one with this path, and the
-	 * containers can take some seconds to stop.
-	 */
+	/* The containers can take some seconds to stop, and nobody should start another one */
 
-	unlink(socket_path);
-	close(server.listener);
+	stop_listening(&listeners);
 	stop_containers(local, &helpers);
 
 	ocre_local_close(local);
@@ -399,7 +566,7 @@ int main(int argc, char *argv[])
 	return 0;
 
 finish_socket:
-	unlink(socket_path);
+	stop_listening(&listeners);
 
 finish_pid_file:
 	ocred_pid_file_release();
