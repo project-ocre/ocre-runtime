@@ -21,7 +21,7 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
-| The simulators of NuttX and Zephyr, with the `ocre` of the computer over [TCP](../../using/RemoteControl.md) | [`--remote OCRE`](#with-the-remote-control) | Two pseudo-terminals | Yes |
+| NuttX and Zephyr, with the `ocre` of the computer over [TCP](../../using/RemoteControl.md) | [`--remote OCRE`](#with-the-remote-control) | Two pseudo-terminals | The simulators, and NuttX in QEMU |
 | Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and SSH | Yes |
 | Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
 
@@ -112,6 +112,26 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build --remote build/client/s
 ```
 
 The test creates a new key each time, and writes it in the console. If the firmware was built with `CONFIG_OCRE_REMOTE_WITHOUT_KEY`, there is no key. For this, add the options to the command that builds it: `build/sim-cli -c FILE` for NuttX, and `-DCONFIG_OCRE_REMOTE_WITHOUT_KEY=y` for Zephyr.
+
+A [real board](#on-a-real-board) can do it too, if it has a network. Add the remote control when you build the firmware. For NuttX:
+
+```sh
+tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli build -c src/samples/firmware/nuttx/remote.conf
+```
+
+And for Zephyr:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w -DCONFIG_OCRE_REMOTE=y
+```
+
+Then add `--remote` to the command with the addresses of the board and of your computer. It also needs `--connect`:
+
+```sh
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt --remote build/client/src/programs/daemon/ocre
+```
+
+The test only uses the serial port to restart the board, to connect it to the network, and to write the key. It removes the key at the end, so nobody can control the board after it. The tests that need more commands at the same time than the firmware allows are skipped. If your firmware has another value for `CONFIG_OCRE_REMOTE_MAX_CLIENTS` than 2, add it with `--clients`.
 
 ## On a real board
 

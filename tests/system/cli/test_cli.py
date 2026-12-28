@@ -4411,8 +4411,12 @@ class Crash(TestCase):
     def crash_and_wait(self, expected):
         """Returns when the containers that have to start are running"""
         self.crash(open_second=False)
-        # Until then, the user can remove a container that resets the device each time
-        self.assertRunning([])
+        if target.is_faster_than_start:
+            # Until then, the user can remove a container that resets the device each time
+            self.assertRunning([])
+        else:
+            self.wait_for_log("removed", "hello\n")
+            self.ok("ocre kill removed")
         self.ok("ocre rm removed")
         for _ in range(50):
             if "RUNNING" in (status for status, _ in self.containers().values()):
@@ -5072,7 +5076,7 @@ def main():
     board = programs.add_parser("board", help="with the firmware for Zephyr")
     nuttx_board = programs.add_parser(
         "nuttx-board", help="with the firmware for NuttX")
-    for arguments in (firmware, nuttx):
+    for arguments in (firmware, nuttx, board, nuttx_board):
         arguments.add_argument(
             "--remote", metavar="OCRE",
             help="path of the command line of this computer, to use it for all the commands, over the network")
@@ -5093,6 +5097,9 @@ def main():
             "--connect", metavar="FILE", type=argparse.FileType("r", encoding="utf-8"),
             help="file with the commands that connect the board to the network, one in each line. The tests that restart "
             "the board need it.")
+        arguments.add_argument(
+            "--clients", metavar="N", type=int, default=2,
+            help="CONFIG_OCRE_REMOTE_MAX_CLIENTS of the firmware, for --remote")
 
     image = programs.add_parser("image")
     image.add_argument(
@@ -5132,14 +5139,18 @@ def main():
         parser.error("--certificates needs --address")
     elif args.target in ("board", "nuttx-board") and args.connect and not args.address:
         parser.error("--connect needs --address")
-    elif args.target == "nuttx-board":
-        target = targets.NuttxBoard(
-            args.serial, args.address, args.server, args.certificates,
-            args.connect and args.connect.read().splitlines(), args.published)
-    elif args.target == "board":
-        target = targets.Board(
-            args.serial, args.address, args.server, args.certificates,
-            args.connect and args.connect.read().splitlines(), args.published)
+    elif args.target in ("board", "nuttx-board") and args.remote and not args.connect:
+        parser.error("--remote needs --address and --connect")
+    elif args.target in ("board", "nuttx-board"):
+        arguments = (args.serial, args.address, args.server, args.certificates,
+                     args.connect and args.connect.read().splitlines(), args.published)
+        nuttx = args.target == "nuttx-board"
+        if args.remote:
+            board = targets.NuttxBoardRemote if nuttx else targets.ZephyrBoardRemote
+            target = board(*arguments, args.remote, args.clients)
+        else:
+            target = (targets.NuttxBoard if nuttx else targets.Board)(
+                *arguments)
     else:
         firmware = targets.ZephyrRemote if args.remote else targets.Firmware
         target = firmware(args.build_dir, args.published,
