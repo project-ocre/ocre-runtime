@@ -11,16 +11,25 @@
 #include <pthread.h>
 #include <sched.h>
 
-/* The system allocates the threads that the containers create, and frees them itself. Check the one of posix. */
+/**
+ * @brief Nothing is needed here
+ *
+ * The system allocates the threads that the containers create, and frees them itself. Check the one of posix.
+ */
 static inline void ocre_platform_wait_container_threads(void)
 {
 }
 
-/* The thread of a container has the priority of the thread that created it, and this lower one while the program of the
- * container runs. Returns the one before, for ocre_platform_set_priority().
+/**
+ * @brief Lower the priority of this thread, for the program of a container
+ *
+ * The thread of a container has the priority of the thread that created it, and this lower one while the program of the
+ * container runs.
  *
  * NuttX always runs the thread with the highest priority. So a container that never waits only gets the time that who
  * controls it does not need. The threads that a container creates get its priority: check thread.c.
+ *
+ * @return The priority before, for ocre_platform_set_priority(), or negative on failure
  */
 static inline int ocre_platform_lower_priority(void)
 {
@@ -38,6 +47,11 @@ static inline int ocre_platform_lower_priority(void)
 	return param.sched_priority;
 }
 
+/**
+ * @brief Set the priority of this thread
+ *
+ * @param priority What ocre_platform_lower_priority() returned. If it is negative, this does nothing.
+ */
 static inline void ocre_platform_set_priority(int priority)
 {
 	if (priority >= 0) {

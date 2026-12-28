@@ -12,8 +12,9 @@
 #include <stddef.h>
 #include <string.h>
 
-/*
- * Messages between the client, the daemon, and the supervisors of the containers
+/**
+ * @file
+ * @brief Messages between the client, the daemon, and the supervisors of the containers
  *
  * A message is text: a first line, one "name=value" on each line, and an empty line.
  * docs/how-it-works/ControlProtocol.md describes it, and all the requests with their fields.
@@ -34,8 +35,9 @@
 /** stdin, stdout and stderr */
 #define OCRE_IPC_STDIO_COUNT 3
 
+/** What a client can ask for. docs/how-it-works/ControlProtocol.md describes each request. */
 enum ocre_ipc_request {
-	OCRE_IPC_NONE,
+	OCRE_IPC_NONE, /**< Not a request, but for example an answer */
 	OCRE_IPC_INFO,
 	OCRE_IPC_CONTAINERS,
 	OCRE_IPC_CREATE,
@@ -53,7 +55,7 @@ enum ocre_ipc_request {
 	OCRE_IPC_REMOVE_IMAGE,
 	OCRE_IPC_VOLUMES,
 	OCRE_IPC_REMOVE_VOLUME,
-	OCRE_IPC_REQUEST_COUNT,
+	OCRE_IPC_REQUEST_COUNT, /**< How many values there are before this one */
 };
 
 /** Reasons for which a request could not be served */
@@ -81,14 +83,14 @@ struct ocre_ipc_message {
 	 * check ocre_container_config_encode().
 	 */
 	char *fields;
-	size_t size;
+	size_t size; /**< Of all the fields together, in bytes */
 
 	bool failed; /**< There was no memory for a field */
 };
 
 /** What there is to know about a request */
 struct ocre_ipc_info {
-	const char *name;
+	const char *name; /**< As it is in the first line of the message */
 
 	/** The fields that it can have. "NAME*" can be there more than once. "NAME=1" can only have this value. */
 	const char *fields[13];

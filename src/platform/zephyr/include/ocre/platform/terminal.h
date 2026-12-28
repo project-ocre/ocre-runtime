@@ -17,31 +17,51 @@
 
 #include <ocre/platform/stream.h>
 
-/* The shell already gives every key immediately, and there are no signals. Check the other file with this name. */
+/**
+ * @file
+ * @brief The shell already gives every key immediately, and there are no signals. Check the other file with this name.
+ */
 
+/** The shell of the user, while they are attached to a container */
 struct ocre_platform_terminal {
-	int input;
-	bool raw;
-	sigset_t wait_mask;
+	int input;	    /**< What the container can read */
+	bool raw;	    /**< Somebody can type in it */
+	sigset_t wait_mask; /**< Only for ocre_platform_wait(), which ignores it */
 };
 
-/* A shell where somebody types is a stream. Without a user, for example with MCUmgr, there is no input. */
+/**
+ * @brief Find out if somebody can type in this shell
+ *
+ * A shell where somebody types is a stream. Without a user, for example with MCUmgr, there is no input.
+ */
 static inline bool ocre_platform_is_terminal(int fd)
 {
 	return ocre_platform_is_stream(fd);
 }
 
+/**
+ * @brief Only fill the structure. There is nothing to change in the shell.
+ */
 static inline void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd)
 {
 	*terminal = (struct ocre_platform_terminal){.input = fd, .raw = ocre_platform_is_terminal(fd)};
 }
 
+/**
+ * @brief There is nothing to restore
+ */
 static inline void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
 {
 	(void)terminal;
 }
 
-/* A stream never blocks. For everything else, there is nothing to read. */
+/**
+ * @brief Read what is there, without waiting
+ *
+ * A stream never blocks. For everything else, there is nothing to read.
+ *
+ * @return Same as read(). If there is nothing yet, -1, and errno is EAGAIN.
+ */
 static inline ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
 {
 	if (!ocre_platform_is_stream(fd)) {

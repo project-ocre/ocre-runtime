@@ -12,9 +12,12 @@
 
 #include "container_config.h"
 
-/*
- * The containers that are kept in the working directory. Each one has a directory in <workdir>/containers with its ID
- * as the name, and with a file for its settings. Without this file, it is not a container.
+/**
+ * @file
+ * @brief The containers that are kept in the working directory
+ *
+ * Each one has a directory in `<workdir>/containers` with its ID as the name, and with a file for its settings. Without
+ * this file, it is not a container.
  *
  * The format is described in docs/how-it-works/StateInformation.md. These functions do not print anything. They set
  * errno.

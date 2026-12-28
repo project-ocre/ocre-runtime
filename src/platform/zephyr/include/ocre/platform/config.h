@@ -5,4 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Zephyr includes autoconf.h automatically */
+/**
+ * @file
+ * @brief There is nothing here: Zephyr includes autoconf.h automatically
+ */

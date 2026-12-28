@@ -13,8 +13,9 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-/*
- * A connection between the client and the server on the same system. The client can send its files along.
+/**
+ * @file
+ * @brief A connection between the client and the server on the same system. The client can send its files along.
  *
  * On Linux and NuttX, it is a local socket with a path. On Zephyr, both ends are in the same firmware, and there is
  * only one server, so the path is ignored.
@@ -82,6 +83,12 @@ void ocre_platform_local_discard(int fd);
  *
  * One of them can also be a file descriptor of ocre_platform_open_stream(). As poll() cannot wait for it, this reads
  * from it. So only use it if it does not matter what can be read.
+ *
+ * @param pfds What to wait for, as for poll()
+ * @param count How many there are
+ * @param mask The signals to block while waiting. Zephyr has no signals, and ignores it.
+ *
+ * @return Same as ppoll()
  */
 int ocre_platform_wait(struct pollfd *pfds, size_t count, const sigset_t *mask);
 

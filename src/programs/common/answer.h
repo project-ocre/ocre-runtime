@@ -16,8 +16,16 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
 
-/* What who runs the containers writes in more than one place. The client reads it. */
+/**
+ * @file
+ * @brief What who runs the containers writes in more than one place. The client reads it.
+ */
 
+/**
+ * @brief Get the name of a status in the protocol
+ *
+ * OCRE_CONTAINER_STATUS_UNKNOWN has the same name as OCRE_CONTAINER_STATUS_ERROR.
+ */
 static inline const char *ocre_answer_status_name(ocre_container_status_t status)
 {
 	static const char *const names[] = {
@@ -30,7 +38,12 @@ static inline const char *ocre_answer_status_name(ocre_container_status_t status
 	return names[status];
 }
 
-/* The status of a container that does not run */
+/**
+ * @brief Get the status of a container that does not run
+ *
+ * @param started If it was ever started
+ * @param stopped If the last run has ended with stop or kill, and not by itself
+ */
 static inline ocre_container_status_t ocre_answer_get_status(bool started, bool stopped)
 {
 	if (!started) {
@@ -40,6 +53,11 @@ static inline ocre_container_status_t ocre_answer_get_status(bool started, bool 
 	return stopped ? OCRE_CONTAINER_STATUS_STOPPED : OCRE_CONTAINER_STATUS_EXITED;
 }
 
+/**
+ * @brief Add the fields about a container
+ *
+ * @param answer The answer. A request for a list has these fields once for each container.
+ */
 static inline void ocre_answer_add_container(struct ocre_ipc_message *answer, const char *id, const char *image,
 					     ocre_container_status_t status, bool detached)
 {
@@ -49,6 +67,11 @@ static inline void ocre_answer_add_container(struct ocre_ipc_message *answer, co
 	ocre_ipc_add(answer, "detached", detached ? "1" : NULL);
 }
 
+/**
+ * @brief Add how a container has ended: the field "signal" if it was killed, and otherwise "exit_code"
+ *
+ * @param exit_status In the format of ocre_container_wait()
+ */
 static inline void ocre_answer_add_exit_status(struct ocre_ipc_message *answer, int exit_status)
 {
 	char number[16];
@@ -58,8 +81,10 @@ static inline void ocre_answer_add_exit_status(struct ocre_ipc_message *answer, 
 	ocre_ipc_add(answer, killed ? "signal" : "exit_code", number);
 }
 
-/* Tell a client why its request has failed, with the error of a function of the library. This replaces what is already
- * in the answer. Without an error, it does nothing.
+/**
+ * @brief Tell a client why its request has failed, with the error of a function of the library
+ *
+ * This replaces what is already in the answer. Without an error, it does nothing.
  */
 static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const struct ocre_error *error)
 {
@@ -79,7 +104,11 @@ static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const 
 	}
 }
 
-/* The opposite, for who gets the answer. Without a failure, it does nothing. */
+/**
+ * @brief The opposite of ocre_answer_set_error(), for who gets the answer. Without a failure, it does nothing.
+ *
+ * @param error Check ocre_error_set()
+ */
 static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	enum ocre_error_code code = OCRE_ERROR_FAILED;
@@ -123,6 +152,11 @@ static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, 
 	free(text);
 }
 
+/**
+ * @brief Add the fields about an image. This can be the function for ocre_context_get_images().
+ *
+ * @param answer A struct ocre_ipc_message
+ */
 static inline void ocre_answer_add_image(void *answer, const struct ocre_image *image)
 {
 	char size[32];
@@ -134,6 +168,11 @@ static inline void ocre_answer_add_image(void *answer, const struct ocre_image *
 	ocre_ipc_add(answer, "sha256", image->sha256);
 }
 
+/**
+ * @brief Add the field about a volume. This can be the function for ocre_context_get_volumes().
+ *
+ * @param answer A struct ocre_ipc_message
+ */
 static inline void ocre_answer_add_volume(void *answer, const char *name)
 {
 	ocre_ipc_add(answer, "name", name);

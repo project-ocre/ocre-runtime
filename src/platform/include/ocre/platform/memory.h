@@ -10,8 +10,11 @@
 
 #include <stddef.h>
 
-/* The memory of the images and of the containers. A platform can take it from another place than malloc(), such as an
- * external RAM.
+/**
+ * @file
+ * @brief The memory of the images and of the containers
+ *
+ * A platform can take it from another place than malloc(), such as an external RAM.
  */
 
 /**
@@ -23,6 +26,8 @@ void *ocre_platform_malloc(size_t size);
 
 /**
  * @brief Release memory of ocre_platform_malloc() or ocre_platform_realloc()
+ *
+ * @param p The memory. NULL does nothing.
  */
 void ocre_platform_free(void *p);
 

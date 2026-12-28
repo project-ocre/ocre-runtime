@@ -12,19 +12,24 @@
 
 #include "../../ocre/container_config.h"
 
-/*
- * What is kept on the disk for each container, in <workdir>/containers/<id>:
+/**
+ * @file
+ * @brief What is kept on the disk for each container
  *
- *   config    The settings of the container. It is locked by the supervisor of the container for as long as it exists,
- * so this is also how to know if there is one. Without this file, it is not a container. status    Exit status of the
- * last run, in the format of ocre_container_wait(), or -1 if it did not end properly. After a space, there is "stopped"
- * if the user or the system has stopped or killed the container. Missing if it was never started.
- *   ctl       Control socket of the process of the container
- *   log       Output of the container since the user last started it. The oldest part is in log.old. Check output.h.
- *   restart   Only if the container has a restart policy, and the user wants it to be running. It is empty.
- *   rootfs/   Root filesystem of the container. Only with the "filesystem" capability.
+ * It is in `<workdir>/containers/<id>`:
+ *
+ * - config: The settings of the container. It is locked by the supervisor of the container for as long as it exists, so
+ *   this is also how to know if there is one. Without this file, it is not a container.
+ * - status: Exit status of the last run, in the format of ocre_container_wait(), or -1 if it did not end properly.
+ *   After a space, there is "stopped" if the user or the system has stopped or killed the container. Missing if it was
+ *   never started.
+ * - ctl: Control socket of the supervisor of the container
+ * - log: Output of the container since the user last started it. The oldest part is in log.old. Check output.h.
+ * - restart: Only if the container has a restart policy, and the user wants it to be running. It is empty.
+ * - rootfs: Directory with the root filesystem of the container. Only with the "filesystem" capability.
  */
 
+/** Name of the control socket, in the directory of the container */
 #define STORE_CONTROL_FILE   "ctl"
 
 /** Instead of the exit status, while the container runs. So also if its process crashed, or if the system restarted. */
@@ -32,13 +37,13 @@
 
 /** How the last run has ended */
 struct store_status {
-	int exit_status;
-	bool stopped; /**< With stop or kill, and not by itself */
+	int exit_status; /**< In the format of ocre_container_wait(), or STORE_STATUS_UNKNOWN */
+	bool stopped;	 /**< With stop or kill, and not by itself */
 };
 
 /** An open container. Both are file descriptors. */
 struct store_entry {
-	int dir;
+	int dir;    /**< The directory of the container */
 	int config; /**< Owns the lock, together with its duplicates in other processes */
 };
 
@@ -54,6 +59,11 @@ char *ocre_store_path(const char *dir, const char *name);
  */
 int ocre_store_open(const char *containers_dir, const char *id, struct store_entry *entry);
 
+/**
+ * @brief Close a container. This releases the lock, if no other process has a duplicate of it.
+ *
+ * It can be called again for the same entry.
+ */
 void ocre_store_close(struct store_entry *entry);
 
 /**

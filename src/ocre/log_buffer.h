@@ -11,26 +11,37 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/*
- * Log of a container in memory
+/**
+ * @file
+ * @brief Log of a container in memory
  *
  * It keeps the end of the output, and which stream each part comes from. Any number of threads can read it, also while
  * another one writes.
  */
 
+/** The log of one container */
 struct ocre_log_buffer;
 
 /** Where a reader is. Set it to zero to begin with the oldest output. */
 struct ocre_log_position {
-	uint64_t record;
-	size_t done;
+	uint64_t record; /**< Which part of the output. It only grows. */
+	size_t done;	 /**< How many bytes of this part were already read */
 };
 
 /**
+ * @brief Create an empty log
+ *
  * @param size How much memory to use for the output, in bytes. A part of it is for which stream the output comes from.
+ *
+ * @return The log, or NULL if there is no memory. It has to be freed with ocre_log_buffer_destroy().
  */
 struct ocre_log_buffer *ocre_log_buffer_create(size_t size);
 
+/**
+ * @brief Free a log. Nobody can be reading it anymore.
+ *
+ * @param log The log. NULL does nothing.
+ */
 void ocre_log_buffer_destroy(struct ocre_log_buffer *log);
 
 /**
@@ -38,6 +49,13 @@ void ocre_log_buffer_destroy(struct ocre_log_buffer *log);
  */
 void ocre_log_buffer_reset(struct ocre_log_buffer *log);
 
+/**
+ * @brief Add output of the container
+ *
+ * It never fails, and does not wait for the readers. If there is no room, the oldest output is overwritten.
+ *
+ * @param stream Where it comes from: 1 for stdout, and 2 for stderr. It is stored in one byte.
+ */
 void ocre_log_buffer_write(struct ocre_log_buffer *log, int stream, const void *data, size_t len);
 
 /**

@@ -13,13 +13,16 @@
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
 
-/*
- * Executes the requests with the Ocre Library, for a daemon that runs the containers itself. On Linux, they have their
- * own processes, so local.h does this there.
+/**
+ * @file
+ * @brief Executes the requests with the Ocre Library, for a daemon that runs the containers itself
+ *
+ * On Linux, the containers have their own processes, so local.h does this there.
  */
 
+/** What a request needs, besides the message */
 struct ocred_execution {
-	struct ocre_context *context;
+	struct ocre_context *context; /**< Where the containers are. All the requests can use the same one. */
 
 	const int *fds; /**< The standard streams of the client, if the request needs them */
 
@@ -38,7 +41,7 @@ struct ocred_execution {
 	 * call returns.
 	 */
 	void (*set_foreground)(void *arg, struct ocre_container *container, bool keep);
-	void *arg;
+	void *arg; /**< For set_foreground() */
 };
 
 /**

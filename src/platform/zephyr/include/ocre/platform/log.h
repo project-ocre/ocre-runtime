@@ -8,6 +8,11 @@
 #ifndef OCRE_PLATFORM_LOG_H
 #define OCRE_PLATFORM_LOG_H
 
+/**
+ * @file
+ * @brief The messages of Ocre are the ones of Zephyr
+ */
+
 #include <zephyr/logging/log.h>
 
 #endif /* OCRE_PLATFORM_LOG_H */

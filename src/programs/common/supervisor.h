@@ -12,8 +12,9 @@
 
 #include "store.h"
 
-/*
- * The supervisor of a container
+/**
+ * @file
+ * @brief The supervisor of a container
  *
  * This is a process that exists for as long as the container runs. It starts the process of the container, which has
  * the runtime engine, and waits until it ends, for whatever reason. Then it saves the exit status and, if the container

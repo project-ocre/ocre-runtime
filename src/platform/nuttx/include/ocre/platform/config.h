@@ -8,7 +8,10 @@
 #ifndef OCRE_PLATFORM_NUTTX_H
 #define OCRE_PLATFORM_NUTTX_H
 
-/* The options are defined by the Kconfig file of the application, in system/ocre of the NuttX applications */
+/**
+ * @file
+ * @brief The options are defined by the Kconfig file of the application, in system/ocre of the NuttX applications
+ */
 
 #include <nuttx/config.h>
 

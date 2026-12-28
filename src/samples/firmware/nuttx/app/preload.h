@@ -10,16 +10,21 @@
 
 #include <stddef.h>
 
+/** An image that is a part of the firmware */
 struct ocre_firmware_image {
-	const char *name;
+	const char *name; /**< As in the working directory */
 	const unsigned char *data;
-	size_t size;
+	size_t size; /**< In bytes */
 };
 
-/* The last one has no name. They are in images.c, which is created by build.sh. */
+/** The last one has no name. They are in images.c, which is created by build.sh. */
 extern const struct ocre_firmware_image ocre_firmware_images[];
 
-/* Create the working directory, with the images that are not there yet. Returns non-zero on failure, with a message. */
+/**
+ * @brief Create the working directory, with the images that are not there yet
+ *
+ * @return Non-zero on failure, after showing a message
+ */
 int ocre_firmware_preload(const char *working_directory);
 
 #endif /* OCRE_FIRMWARE_PRELOAD_H */

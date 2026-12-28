@@ -27,7 +27,7 @@ struct ocre_platform_stream {
 	/** Called when the last file descriptor for it is closed. Can be NULL. */
 	void (*close)(void *arg);
 
-	void *arg;
+	void *arg; /**< For the functions */
 };
 
 /**

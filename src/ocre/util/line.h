@@ -11,14 +11,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/** Size of a line, with the new line at its end. What is typed after this is ignored. */
 #define OCRE_LINE_MAX	   128
+
+/** How many characters ocre_util_line_type() can give to show in the terminal */
 #define OCRE_LINE_ECHO_MAX 4
 
-/* A line that the user is typing in a terminal. On Linux, the kernel does this. */
+/** A line that the user is typing in a terminal. On Linux, the kernel does this. */
 struct ocre_line {
-	char text[OCRE_LINE_MAX];
+	char text[OCRE_LINE_MAX]; /**< Without a zero byte at the end */
 	size_t len;
-	bool after_return;
+	bool after_return; /**< The last character was a carriage return, so a new line after it is the same key */
 };
 
 /**

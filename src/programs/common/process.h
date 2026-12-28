@@ -19,15 +19,17 @@
 
 #include "../../ocre/container_config.h"
 
-/*
- * The process of a container
+/**
+ * @file
+ * @brief The process of a container
  *
  * It loads the container, runs it with the runtime engine, and ends. Everything else is done by its supervisor.
  */
 
+/** What the process needs. It gets a copy of everything with the fork. */
 struct process_params {
 	const char *workdir; /**< Absolute path of the working directory */
-	const char *id;
+	const char *id;	     /**< The ID of the container */
 	const struct ocre_container_config *config;
 	bool is_new; /**< It was not saved yet. Check ocre_context_load_container(). */
 
@@ -42,9 +44,10 @@ struct process_params {
 
 /** What the process sends to the pipe */
 struct process_message {
+	/** What has happened */
 	enum {
-		PROCESS_STARTED,
-		PROCESS_EXITED,
+		PROCESS_STARTED, /**< The container runs */
+		PROCESS_EXITED,	 /**< The container has ended, and the process ends too */
 		PROCESS_FAILED, /**< It did not start. The text of the error is everything until the end of the pipe. */
 	} type;
 	int exit_status;	   /**< Only for PROCESS_EXITED */
@@ -54,7 +57,7 @@ struct process_message {
 /** The text of an error, as far as it was received */
 struct process_text {
 	char *text; /**< It ends with a zero byte. NULL if there is nothing yet. To be freed. */
-	size_t len;
+	size_t len; /**< Without the zero byte */
 };
 
 /**
@@ -86,6 +89,9 @@ static inline ssize_t ocre_process_read_text(int fd, struct process_text *text)
  * It has its own session, and only the standard streams and these file descriptors.
  *
  * @param keep File descriptors to keep. Can be NULL if there are none.
+ * @param count How many there are
+ *
+ * @return Same as fork()
  */
 pid_t ocre_process_fork(const int *keep, int count);
 
