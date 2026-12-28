@@ -182,11 +182,16 @@ class Target:
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
+    #: The test can change the level of the button, which has this name: change_pin(). It is also pin 1 of the port.
+    can_change_pins = False
+    button = None
+
     #: Pins that a test can use, and how: the options which say what it is, and the ones that are possible with them
     pins = {}
 
-    #: The driver mmio, and the board mps2
+    #: The driver mmio, and registers that a test can use: 0x24 bytes from this address. It never reads or writes them.
     has_mmio = False
+    registers = 0x50302000  # The LEDs, the buttons and the counters of the board mps2
 
     #: There can be containers in another working directory at the same time
     has_other_context = False
@@ -247,6 +252,10 @@ def other_interface():
     return next((name for _, name in socket.if_nameindex() if name != "lo"), None)
 
 
+# Only gpio_sim.sh creates this. The test never looks for other pins, because they can be connected to something.
+SIMULATED_PINS = "/sys/kernel/config/gpio-sim/ocre-test"
+
+
 class Linux(Target):
     examples = ("linux",)
     interface = "lo"
@@ -256,6 +265,35 @@ class Linux(Target):
 
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
+        if not self.has_linux_devices:
+            return
+        if os.path.exists(SIMULATED_PINS):
+            self.use_simulated_pins()
+        # For a virtual machine: nobody can know which registers of a computer are free
+        address = os.environ.get("OCRE_TEST_REGISTERS")
+        if address:
+            self.registers = int(address, 0)
+            self.has_mmio = True
+
+    def use_simulated_pins(self):
+        self.examples = ("linux", "linux-gpio")
+        self.gpio_port = "ocre-test"
+        self.led = "ocre-led0"
+        self.has_gpio_inputs = True
+        self.can_change_pins = True
+        self.button = "ocre-sw0"
+        uses = ("", ",out", ",edge=both")
+        self.pins = {f"port={self.gpio_port},pin=0": uses,
+                     f"name={self.led}": uses}
+
+    def change_pin(self, level):
+        """As if somebody outside of the computer pressed the button, or released it"""
+        chip = pathlib.Path(SIMULATED_PINS)
+        device = (chip / "dev_name").read_text(encoding="utf-8").strip()
+        name = (chip / "bank0/chip_name").read_text(encoding="utf-8").strip()
+        pull = pathlib.Path("/sys/devices/platform",
+                            device, name, "sim_gpio1/pull")
+        pull.write_text("pull-up" if level else "pull-down", encoding="utf-8")
 
     def start(self):
         self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
