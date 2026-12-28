@@ -244,7 +244,7 @@ Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. 
 | `CONFIG_OCRE_VFS_TIMER`, `CONFIG_OCRE_VFS_TIMERFD` | Yes |
 | `CONFIG_OCRE_VFS_BIND` | With `CONFIG_OCRE_FILESYSTEM` |
 | `CONFIG_OCRE_VFS_TCP_CLIENT`, `CONFIG_OCRE_VFS_TCP_SERVER`, `CONFIG_OCRE_VFS_NET` | With `CONFIG_NET_TCP`. NuttX also needs `CONFIG_NET_IPv4` |
-| `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 connections and servers for each option `-D`, and 2 clients that wait for each server. Check the [limits](drivers/tcp_server.md#differences-between-the-systems) |
+| `CONFIG_OCRE_VFS_NET_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 connections and servers for each option `-D`, and 2 clients that wait for each server. Check the [limits](drivers/tcp_server.md#differences-between-the-systems) |
 | `CONFIG_OCRE_VFS_MESSAGES` | Yes |
 | `CONFIG_OCRE_VFS_MESSAGES_SIZE`, `CONFIG_OCRE_VFS_MESSAGES_QUEUE` | 1024 bytes for a message, and 16 messages for each reader. Check the [limits](drivers/messages.md#differences-between-the-systems) |
 | `CONFIG_OCRE_VFS_STREAM`, `CONFIG_OCRE_VFS_PIPE` | Yes |

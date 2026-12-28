@@ -133,7 +133,7 @@ On Linux, the driver is always there, and there is nothing to configure.
 | | NuttX | Zephyr |
 |---|---|---|
 | The driver | `CONFIG_OCRE_VFS_TCP_CLIENT`. Enabled by default with TCP and IPv4 | The same option. Enabled by default with TCP |
-| Connections for each option `-D` | `CONFIG_OCRE_VFS_TCP_SOCKETS`. They also count for the [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs | The same option. They also count for the [limits](../../../building/application/ZephyrConfiguration.md#limits) of all the containers and the application together |
+| Connections for each option `-D` | `CONFIG_OCRE_VFS_NET_SOCKETS`. They also count for the [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs | The same option. They also count for the [limits](../../../building/application/ZephyrConfiguration.md#limits) of all the containers and the application together |
 | Names of servers. They also need the address of a DNS server, but numbers always work | `CONFIG_NETDB_DNSCLIENT` | `CONFIG_DNS_RESOLVER`, which the driver enables by default |
 | `127.0.0.1` and `localhost` | `CONFIG_NET_LOOPBACK`, which our firmware has. Without it, use the address of the device. In the simulator, `127.0.0.1` is the computer | Nothing. In the simulator with [NSOS](../../../building/boards/zephyr/simulator.md#network), it is the computer |
 | Notice a server that has disappeared | `CONFIG_NET_TCP_KEEPALIVE`, which the driver enables | The same option, which the driver enables by default |

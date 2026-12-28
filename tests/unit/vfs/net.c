@@ -1101,7 +1101,7 @@ static void test_net(void)
 
 static void test_limit(void)
 {
-	static struct ocre_vfs_file *files[CONFIG_OCRE_VFS_TCP_SOCKETS];
+	static struct ocre_vfs_file *files[CONFIG_OCRE_VFS_NET_SOCKETS];
 	const int port = find_port();
 	struct ocre_vfs_file *file;
 	char path[32];
@@ -1114,7 +1114,7 @@ static void test_limit(void)
 
 	set_gate(true);
 
-	for (int i = 1; i < CONFIG_OCRE_VFS_TCP_SOCKETS; i++) {
+	for (int i = 1; i < CONFIG_OCRE_VFS_NET_SOCKETS; i++) {
 		TEST_ASSERT_EQUAL_INT(0, open_path("tcp/name:1", true, &files[i]));
 	}
 
@@ -1129,7 +1129,7 @@ static void test_limit(void)
 	files[1] = accept_client(files[0]);
 	set_gate(false);
 
-	for (int i = 0; i < CONFIG_OCRE_VFS_TCP_SOCKETS; i++) {
+	for (int i = 0; i < CONFIG_OCRE_VFS_NET_SOCKETS; i++) {
 		ocre_vfs_close(files[i]);
 	}
 
