@@ -42,3 +42,14 @@ ocre_add_unit_test(pid_file
 target_include_directories(test_pid_file PRIVATE
     ../../../src/programs/daemon/ocred
 )
+
+ocre_add_unit_test(server
+    SOURCES
+        server.c
+        ../../../src/programs/daemon/ocred/server.c
+    LIBRARIES OcreIpc OcrePlatform uthash
+)
+
+target_include_directories(test_server PRIVATE
+    ../../../src/programs/daemon/ocred
+)

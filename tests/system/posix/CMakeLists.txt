@@ -169,6 +169,18 @@ add_custom_command(
     VERBATIM
 )
 
+add_custom_command(
+    OUTPUT test_samples.testpass
+    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_samples.%p.profraw
+        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_samples ocre
+        sh ${CMAKE_CURRENT_LIST_DIR}/samples.sh $<TARGET_FILE:ocre_demo> $<TARGET_FILE:ocre_custom_runtime>
+    DEPENDS
+        ocre_demo
+        ocre_custom_runtime
+        samples.sh
+    VERBATIM
+)
+
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS
@@ -180,4 +192,5 @@ add_custom_target(run-systests
         test_vfs.testpass
         test_docs.testpass
         test_install.testpass
+        test_samples.testpass
 )

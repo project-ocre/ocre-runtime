@@ -56,8 +56,8 @@ The total at the end of the report is not the coverage of all of `src`. It is th
 
 | Code | In the report |
 |------|---------------|
-| The library, the programs for Linux, the command line, the control protocol, the virtual files, and the platform code for Linux in `src/platform/posix` | Yes |
+| The library, the programs for Linux, the command line, the control protocol, the virtual files, the platform code for Linux in `src/platform/posix`, and the samples that run on Linux | Yes |
 | Code that only NuttX and Zephyr use, and that has unit tests on Linux: the drivers `gpio` and `mmio`, the drivers `messages`, `stream` and `pipe` in memory, `file_alloc_read.c`, `src/programs/common/execute.c`, and the downloads, the pins and the lock of Zephyr | Yes, but only from the unit tests. The files for Zephyr are compiled with fake headers, so the real calls of Zephyr are not measured |
-| The rest of `src/platform/zephyr`, all of `src/platform/nuttx`, the server for both systems in `src/programs/monolithic`, the programs in `src/programs/nuttx`, the command and the start of the server in `src/programs/zephyr`, and the samples | No |
+| The rest of `src/platform/zephyr`, all of `src/platform/nuttx`, the server for both systems in `src/programs/monolithic`, the programs in `src/programs/nuttx`, the command and the start of the server in `src/programs/zephyr`, and the `firmware` sample | No |
 
 The [system](SystemTests.md) and [end-to-end](EndToEndTests.md) tests on NuttX and Zephyr execute the code of the last row, but their builds do not measure it. So a file without a number is not a file without a test.
