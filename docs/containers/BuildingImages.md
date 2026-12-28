@@ -40,7 +40,7 @@ If the compiler made a component (WASI preview 2), this fails. Build the program
 
 ## With ocre-image
 
-`ocre-image` is one file with a Python program, in the [Ocre SDK](https://github.com/project-ocre/ocre-sdk). It uses nothing but Python. In a clone of `ocre-runtime`, it is already there, in the submodule `ocre-sdk`. From the root of the repository:
+[`ocre-image`](../using/cli/ocre-image.md) is one file with a Python program, in the [Ocre SDK](https://github.com/project-ocre/ocre-sdk). It uses nothing but Python. In a clone of `ocre-runtime`, it is already there, in the submodule `ocre-sdk`. From the root of the repository:
 
 ```sh
 export PATH="$PATH:$PWD/ocre-sdk/tools"
@@ -76,46 +76,15 @@ Note: These protocols are experimental, and can change in a later Ocre: pin
 sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6
 ```
 
-| Option | What it does |
-|---|---|
-| `-t NAME`, `--tag` | The name of the image. Needed. More names are possible later, with [`ocre image tag`](../using/Images.md#give-a-long-name-a-short-one) |
-| `-o FILE`, `--output` | The file for the image. Without it, the standard output, but not a terminal |
-| `--need NAME:NEED` | Something that the program [needs](#say-what-the-program-needs) |
-| `--memory SIZE` | The memory that the container needs, such as `2M`. The same as `--need memory:memory=SIZE` |
-| `--capability NAME` | A capability that it needs. The same as `--need NAME:capability=NAME`. In the name of the need, each `:` and `_` is a `-`, as in `ocre-shared-heap`. Add `,optional` if the program also works without it |
-| `--runtime ENGINE/INTERFACE` | The only [runtime engine](ImageFormat.md#the-runtime-engine) that can run it, such as `wamr/wasip1`. Usually not necessary |
-| `--platform PLATFORM` | The [platform](ImageFormat.md#platform). The default is `wasip1/wasm` |
-| `--platform PLATFORM=FILE` | One program of [several](#several-platforms) |
-| `-e NAME=VALUE`, `--env` | An environment variable. The user can replace it |
-| `--volume PATH` | A directory where the program [writes](ImageFormat.md#volumes) |
-| `--file PATH=FILE` | Another file in the image, which the program can [only read](ImageFormat.md#files-of-an-image). If `FILE` is a directory, this is everything in it |
-| `--expose PORT` | A port of a server, such as `80` or `53/udp`. It is only information |
-| `--version`, `--license`, `--source`, `--description` | Information for the user, in the usual labels of OCI. The license is one of the names of SPDX |
-| `--label NAME=VALUE` | Any other label |
-| `--compression none`, `--compression gzip` | If the layer is compressed. The default is `none`, which is [right for a board](ImageFormat.md#layers) |
-| `--artifact` | Makes a Wasm OCI Artifact, for other programs that only read this format. It has no settings. So of the other options, only `--version`, `--license`, `--source` and `--description` are possible, and the program cannot have arguments |
-| `--sign-key FILE`, `--sign-with PROGRAM` | [Signs the image](#sign-an-image) |
-| `--from FILE.toml` | Reads the options [from a file](#options-in-a-file) |
-| `--output-storage DIR` | Writes the image into a working directory of Ocre, and not to a file. The builds of the firmware use it |
+The page of the command has [all the options](../using/cli/ocre-image.md#ocre-image-build), and [what to do](../using/cli/ocre-image.md#if-ocre-image-build-fails) if something is not right. In short:
 
-The options that add something can be used more than once: `--need`, `--capability`, `--platform`, `--env`, `--volume`, `--file`, `--expose` and `--label`.
-
-The time in the image is always `1970-01-01`, so that it does not change the digest. To write another one, set the environment variable `SOURCE_DATE_EPOCH` to a number of seconds since then.
-
-If something is not right, there is no file, and the message says why:
-
-| Message | What to do |
-|---|---|
-| `'hello.wasm' is a component (wasip2). Ocre runs modules: build it for wasip1` | Compile the program for `wasm32-wasip1` |
-| `'hello' is a program for Linux, not WebAssembly` | Use the compiler of the [WASI SDK](WritingContainers.md#build-an-image) |
-| `'hello.aot' is a compiled file (AOT), so its platform needs the processor: for example --platform wasip1/arm/v8m=hello.aot` | Give its [platform](#several-platforms) |
-| `The need 'led' is not valid: ...` | Correct the [need](ImageFormat.md#the-labels-of-a-need) |
-| `The need 'led' has something that Ocre does not know: ...` | Check the spelling. The rest of the message has the protocols, or the words of this one |
-| `'...' belongs to Ocre. Use --need, --memory, --capability or --runtime` | For the labels that begin with `org.project-ocre.`, there are these options, because they check the value |
+- The program must be a module for WASI preview 1. With `clang`, this is the target `wasm32-wasip1`.
+- By default, the layer is not compressed, which is [right for a board](ImageFormat.md#layers).
+- The same options and files always give the same digest. So the time in the image is always `1970-01-01`.
 
 ### Options in a file
 
-With `--from`, the options are in a file in the format TOML. Their names are the long ones of the options, such as `tag`. `program` and `arguments` are the end of the command. This needs Python 3.11 or newer:
+With `--from`, the options are in a file in the format TOML. This needs Python 3.11 or newer:
 
 ```toml
 tag = "ghcr.io/user/hello:1.0"
@@ -135,9 +104,7 @@ need = [
 ocre-image build --from hello.toml -o hello.tar
 ```
 
-- The paths are relative to the directory of this file.
-- An option in the command replaces the one in the file. For the options that can be used more than once, both count.
-- The file describes the image, and not where it goes. So `output` is not possible in it.
+[Options in a file](../using/cli/ocre-image.md#options-in-a-file) has the names and the rules.
 
 ### With CMake
 
@@ -158,7 +125,7 @@ ocre_image(TARGET hello.wasm
 It makes `hello.tar` in the build directory, together with everything else that `make` builds.
 
 - `TARGET` and `NAME` are needed. The compiler must be the one of the WASI SDK, with its toolchain file.
-- `OPTIONS` can have every other option of `ocre-image build`.
+- `OPTIONS` can have every other option of [`ocre-image build`](../using/cli/ocre-image.md#ocre-image-build).
 - `CMD` is the last one: everything after it is for the program.
 - `OUTPUT` is another name for the file. The default is the name of the target, with `.tar` and not `.wasm`.
 
@@ -281,7 +248,7 @@ With `clang -mcpu=lime1`, the program uses more instructions of WebAssembly, and
 
 ## Push it to a registry
 
-The name of the image must begin with the registry:
+`ocre` itself cannot push an image: it only downloads them. `ocre-image` pushes the file that it has built. The name of the image must begin with the registry, and you have to [log in](#log-in-to-push) before:
 
 ```sh
 ocre-image push hello.tar
@@ -293,15 +260,50 @@ This sends all the images of the file, each one to its name, and prints the name
 ocre-image push hello.tar ghcr.io/user/hello:1.0 ghcr.io/user/hello:latest
 ```
 
-The file can also come from Docker, Podman, skopeo or `ocre save`. For a registry without https, add `--plain-http`.
+The file can also come from Docker, Podman, skopeo or `ocre save`. For a registry without https, add `--plain-http`. The page of the command has [the errors](../using/cli/ocre-image.md#if-ocre-image-push-fails).
 
-The login is the one of `docker login` or `podman login`. Without these programs, give the user in the command and the password on the standard input. There is no option for the password, because everybody on the computer could read it:
+A new package on GitHub can be private. Then make it public in its settings, so that Ocre can pull it without a password.
+
+With Docker, `docker buildx build --push` also works. Replace the option `--output` with `--output type=registry,compression=uncompressed,name=ghcr.io/user/hello:1.0`.
+
+### Log in to push
+
+There are three ways to give `ocre-image push` your user and password:
+
+| Way | When |
+|---|---|
+| [The login of Docker or Podman](#with-docker-or-podman) | On your computer, if you have one of them |
+| [The password on the standard input](#with-the-standard-input) | Without these programs, or in a script |
+| [The token of the workflow](#in-github-actions) | In GitHub Actions |
+
+For `ghcr.io`, the user is your name on GitHub, and the password is a token with the permission `write:packages`, and not the password of your account.
+
+`ocre login` is not for this. It saves a password for `ocre pull`, which should only be able to read.
+
+#### With Docker or Podman
+
+Log in once. `ocre-image` then finds the password, also if it is in the keychain of your computer:
+
+```sh
+docker login ghcr.io
+ocre-image push hello.tar
+```
+
+`podman login ghcr.io` works in the same way.
+
+#### With the standard input
+
+Give the user in the command, and the password on the standard input. Nothing is saved:
 
 ```sh
 ocre-image push -u USER --password-stdin hello.tar < password.txt
 ```
 
-For `ghcr.io`, the password is a token of GitHub with the permission `write:packages`. In a workflow of GitHub Actions:
+There is no option for the password itself, because everybody on the computer could read it in the list of processes.
+
+#### In GitHub Actions
+
+Each workflow gets a token, so you do not have to create one. It needs the permission to write packages:
 
 ```yaml
 permissions:
@@ -311,10 +313,6 @@ steps:
     env:
       TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
-
-A new package on GitHub can be private. Then make it public in its settings, so that Ocre can pull it without a password.
-
-With Docker, `docker buildx build --push` also works. Replace the option `--output` with `--output type=registry,compression=uncompressed,name=ghcr.io/user/hello:1.0`.
 
 ## Sign an image
 
@@ -369,7 +367,7 @@ It prints the commands for the board, with the address of your computer, and run
 ocre pull --plain-http 192.168.1.10:5000/user/hello:1.0
 ```
 
-The name is the one of the image, with your computer as the registry. The port is 5000, or the one of `--port`. By default, it listens on all the addresses of the computer, and `--address` chooses one. Everybody in the network can read the images, but nobody can change them.
+The name is the one of the image, with your computer as the registry. The [options](../using/cli/ocre-image.md#ocre-image-serve) choose another port or address. Everybody in the network can read the images, but nobody can change them.
 
 To load the file without a registry, a [web server](../using/Images.md#to-a-device) is enough.
 

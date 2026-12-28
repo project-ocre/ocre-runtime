@@ -92,7 +92,7 @@ Where the input and the output go depends on how the container is started:
 |---|---|---|
 | Not detached, on Linux and NuttX | The ones of the `ocre` command, and the log | The one of the `ocre` command |
 | Not detached, on Zephyr | The shell where the command was typed, and the log | None: it is always at the end |
-| Detached (`-d`) | Only the log. [`ocre logs`](../using/cli/ocre.md#container-logs) and [`ocre attach`](../using/cli/ocre.md#container-attach) show it | None. With `-i`, what is typed in `ocre attach` |
+| Detached (`-d`) | Only the log. [`ocre logs`](../using/cli/ocre.md#ocre-container-logs) and [`ocre attach`](../using/cli/ocre.md#ocre-container-attach) show it | None. With `-i`, what is typed in `ocre attach` |
 
 An application that uses the [Ocre Library](../building/application/OcreLibrary.md) takes the place of the command. It can also give its own file descriptors to a container. Without them, a detached container never reads the standard input of the application.
 

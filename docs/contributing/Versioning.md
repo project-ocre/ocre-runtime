@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page explains where the version of Ocre comes from, and how a program can read it. It is for anyone who builds or releases Ocre, and for anyone who uses the Ocre Library.
 
-The [`ocre version`](../using/cli/ocre.md#version) command prints these values.
+The [`ocre version`](../using/cli/ocre.md#ocre-version) command prints these values.
 
 ## Source components
 

@@ -79,8 +79,8 @@ flowchart LR
 
 - The images, the volumes and the files of the containers are in a file system in the flash. They are still there after a restart.
 - The settings of the containers are there too, so the same containers are there after a [restart](../building/samples/firmware.md#after-a-restart-of-the-device). They are only written when somebody creates, removes, starts or stops a container, and never when a container exits or starts again by itself, because this would wear out the flash. For your own application, this is an [option](../building/application/ContainerLifetime.md#containers-after-a-restart).
-- If a container has a [restart policy](../using/cli/ocre.md#container-create), it starts again by itself. There is no other thread that watches the containers.
-- The [logs](../using/cli/ocre.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
+- If a container has a [restart policy](../using/cli/ocre.md#ocre-container-create), it starts again by itself. There is no other thread that watches the containers.
+- The [logs](../using/cli/ocre.md#ocre-container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context, which is in the server. The `ocre` command only sends [requests](ControlProtocol.md) to it, as on Linux. So a container that was started in the console can be stopped in the one over the network, with SSH.
 - The containers have a lower [priority](../using/modes/monolithic.md#priority) than the server. So one that computes all the time does not block it. On NuttX, this is also true for the shell. On Zephyr, the shell and the containers have the same priority, and share the processor.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](../containers/WritingContainers.md#aot-images) for which they do not work.

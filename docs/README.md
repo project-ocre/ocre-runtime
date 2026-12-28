@@ -57,8 +57,9 @@ There are four ways to use Ocre, with the same containers and images. The first 
 
 - [ocre](using/cli/ocre.md): the command, with everything that only one mode or system has
 - [ocred](using/cli/ocred.md): the daemon for Linux
+- [ocre-image](using/cli/ocre-image.md): builds images on your computer, and pushes them
 
-They are also the manual pages of the packages, such as `man ocre`.
+The first two are also manual pages of the packages, such as `man ocre`.
 
 ### Virtual files
 

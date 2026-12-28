@@ -11,7 +11,7 @@ This page is for developers of an application that uses the [Ocre Library](OcreL
 
 With these two options, your application does not have to take care of a container after it has started it:
 
-- With `restart` in `struct ocre_container_args`, the container starts again after it exits. This needs a detached container. The policies are the ones of [`ocre run --restart`](../../using/cli/ocre.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
+- With `restart` in `struct ocre_container_args`, the container starts again after it exits. This needs a detached container. The policies are the ones of [`ocre run --restart`](../../using/cli/ocre.md#ocre-container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
 - With `auto_remove` in the same structure, the container is removed when it exits.
 
 Only use one of them. With both, `ocre_context_create_container()` fails.

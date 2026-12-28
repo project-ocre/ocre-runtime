@@ -57,7 +57,7 @@ When the daemon starts, it first starts the containers that [should start at boo
 
 ## Start and stop it
 
-The package has a [service](../Packages.md#start-with-the-system) for it. Without the package, start `ocred` before the first `ocre` command. It does not go to the background by itself. To stop it, send a `SIGTERM` to it, or press Ctrl-C if you did not start it with `&`. This also stops all the running containers, as [`ocre stop`](../cli/ocre.md#container-stop) does. So it can take 10 seconds, if a container does not end by itself.
+The package has a [service](../Packages.md#start-with-the-system) for it. Without the package, start `ocred` before the first `ocre` command. It does not go to the background by itself. To stop it, send a `SIGTERM` to it, or press Ctrl-C if you did not start it with `&`. This also stops all the running containers, as [`ocre stop`](../cli/ocre.md#ocre-container-stop) does. So it can take 10 seconds, if a container does not end by itself.
 
 The page of [`ocred`](../cli/ocred.md#options) has its options and signals.
 
@@ -89,7 +89,7 @@ ocre run cat < input.txt | ocre run count
 
 If nobody reads the output of a container anymore, writing to it fails. If the `ocre` command is interrupted, for example with [Ctrl-C](#ctrl-c), the container is killed.
 
-A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/ocre.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, Ctrl-C kills it, and Ctrl-D ends its input. At the end of a file or a pipe, the container still waits for more. Use [`ocre logs`](../cli/ocre.md#container-logs) to see it. The output of the other containers is also in their logs.
+A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/ocre.md#ocre-container-attach) to connect to it. There, Ctrl-X and then D leaves it running, Ctrl-C kills it, and Ctrl-D ends its input. At the end of a file or a pipe, the container still waits for more. Use [`ocre logs`](../cli/ocre.md#ocre-container-logs) to see it. The output of the other containers is also in their logs.
 
 The supervisor of the container receives its output, and writes it to the log and to where it should go. If this is a terminal, or only the log, then the container also writes to a terminal, so each line appears immediately. Otherwise it is a pipe, and many programs only write when they have a large block, or when they exit.
 

@@ -282,7 +282,7 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 | The [threads](#threads) that the containers can create | `CONFIG_OCRE_CONTAINER_THREADS` times `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` and 184 bytes | Static RAM of the firmware |
 
-A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack. The stack of the last container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
+A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#ocre-container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack. The stack of the last container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
 
 The program is in RAM until the container is removed, not only while it runs. If two containers use the same image, it is there twice.
 

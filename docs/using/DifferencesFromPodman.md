@@ -115,7 +115,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `inspect` | A container or an image, as JSON | `ocre image inspect`, as text. There is none for a container | `-f FIELD` prints one field |
 | `ps --format`, `images --format` | A template | There is no such option | [`--porcelain`](cli/ocre.md#output-for-programs) |
 | `images -q` | Prints the IDs | Prints the names, or the digest if an image has none | |
-| `build` | Builds an image | There is no such command | [`ocre-image build`](../containers/BuildingImages.md), or `podman build` |
+| `build` | Builds an image | There is no such command | [`ocre-image build`](cli/ocre-image.md), or `podman build` |
 | `push` | Sends an image to a registry | There is no such command | [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `podman push` |
 | `exec` | Runs another program in the container | There is no such command, because an image has only one program | |
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |

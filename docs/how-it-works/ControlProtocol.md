@@ -110,7 +110,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `attach`           | `id`, `terminal`, `keys`, `streams` | yes | [below](#attach)                        | The container keeps running            |
 | `logs`             | `id`, `follow`, `streams`    | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
 | `images`           | `name`: only this one        |       | For each name of an image: `name`, `digest`, `platform`, `size` in bytes, `created`. An image without a name has an empty `name` | |
-| `inspect_image`    | `name`                       |       | All the [fields](../using/cli/ocre.md#image-inspect) of the image | |
+| `inspect_image`    | `name`                       |       | All the [fields](../using/cli/ocre.md#ocre-image-inspect) of the image | |
 | `pull`             | `name`, `plain_http`, `platform`, `streams`, `terminal_stderr` | yes | `digest`, and `warning` for each warning, when the image is complete | The download is cancelled |
 | `load`             | `name`, `url`, `platform`, `streams`, `terminal_stderr` | yes | [below](#load-and-save)                 | Nothing is stored                      |
 | `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
@@ -152,7 +152,7 @@ These are the same names as in the [`config` file](StateInformation.md#settings-
 | `device`      | As in the option `-D`. A list                                     |
 | `no_need`     | As in the option `--no-need`. A list                              |
 
-The options are in the [reference of the commands](../using/cli/ocre.md#container-create).
+The options are in the [reference of the commands](../using/cli/ocre.md#ocre-container-create).
 
 If the image needs more than what is given, the answer is `error failed`, with a `message` for each line of the [list](../using/Images.md#what-an-image-needs). `warning` in the answer is a text for the user, without the word `Warning:` at the beginning.
 

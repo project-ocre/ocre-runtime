@@ -29,7 +29,7 @@ The structure of this directory is described below. Currently it holds these dir
 
 There can also be these files:
 
-- `auth.json`: what [`ocre login`](../using/cli/ocre.md#login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
+- `auth.json`: what [`ocre login`](../using/cli/ocre.md#ocre-login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
 - `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is `/etc/ocre/registries`
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
@@ -63,10 +63,10 @@ images/
 | `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
 | `layers/HEX.gz` | On Linux, the same layer as it came, if it was compressed. `ocre save` needs it |
 
-- The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#image-load), or [`ocre-image build --output-storage`](../containers/BuildingImages.md#build) for a new directory that no Ocre uses yet.
+- The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#ocre-image-load), or [`ocre-image build --output-storage`](../using/cli/ocre-image.md#ocre-image-build) for a new directory that no Ocre uses yet.
 - While an image is downloaded, its files have names that begin with a `.`. If the power is lost, they are removed at the next start.
 - An image without a name stays as long as a container uses it.
-- To back up an image, use [`ocre save`](../using/cli/ocre.md#image-save).
+- To back up an image, use [`ocre save`](../using/cli/ocre.md#ocre-image-save).
 - **A `.wasm` file in this directory** comes from a version before 0.9.0. It is not an image anymore. `ocre images` ends with a line about it, and `ocre image rm NAME.wasm` removes it. The containers that used it have the status `ERROR`. [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and create the containers again:
 
   ```text
@@ -100,8 +100,8 @@ In the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemon
 - `config`: The settings of the container. Check their [format](#settings-of-a-container). The supervisor of the container locks this file for as long as it exists.
 - `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. If the container was stopped or killed, the word `stopped` follows after a space. It is -1 while the container runs, so this is also what is left if its supervisor is killed, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
 - `ctl`: Control socket, only while the container runs.
-- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](../using/cli/ocre.md#container-logs) to read them.
-- `restart`: Only if the container has a [restart policy](../using/cli/ocre.md#container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](../using/cli/ocre.md#start-at-boot).
+- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](../using/cli/ocre.md#ocre-container-logs) to read them.
+- `restart`: Only if the container has a [restart policy](../using/cli/ocre.md#ocre-container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](../using/cli/ocre.md#start-at-boot).
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.

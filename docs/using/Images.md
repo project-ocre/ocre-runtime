@@ -295,7 +295,7 @@ signature: my-company.pem
 warning: The protocol 'pin' is experimental
 ```
 
-The page of the command has [all the fields](cli/ocre.md#image-inspect).
+The page of the command has [all the fields](cli/ocre.md#ocre-image-inspect).
 
 ## Remove an image
 

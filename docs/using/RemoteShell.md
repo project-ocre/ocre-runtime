@@ -100,7 +100,7 @@ ssh USER@ADDRESS
 - **On the ESP32-S3, connect the Wi-Fi before you create the key,** because the chip only has good random numbers while its radio is on.
 - It has a [cost](../building/application/ZephyrConfiguration.md#ssh): flash and memory, also if nobody starts it.
 - The key is in the flash, and it is not encrypted there.
-- It is not possible to copy files with `scp`. Use [`ocre pull`](cli/ocre.md#image-pull), or `ocre load` with the URL of a [web server](Images.md#to-a-device).
+- It is not possible to copy files with `scp`. Use [`ocre pull`](cli/ocre.md#ocre-image-pull), or `ocre load` with the URL of a [web server](Images.md#to-a-device).
 - To stop the server, type `net sshd stop` in the console.
 - In the simulator and in QEMU, others can predict the key of the server, because there are no good random numbers. Only use the server for tests there.
 

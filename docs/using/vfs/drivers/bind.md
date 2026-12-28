@@ -71,7 +71,7 @@ If everything that a container has are directories without `ro`, from `bind`, `-
 
 - The directories that lead to a mounted one do not exist for the container. For example, with only `/srv/data`, it cannot list `/` or `/srv`. It also does not see `data` in the list of a directory that is mounted on `/srv`, but it can open `/srv/data`.
 - A [symbolic link](#symbolic-links) in `src` is followed again each time that the container starts.
-- If the source does not exist when the container starts, it always ends with the exit code 127. So a [restart policy](../../cli/ocre.md#container-create) tries it again, for example until a USB stick is there.
+- If the source does not exist when the container starts, it always ends with the exit code 127. So a [restart policy](../../cli/ocre.md#ocre-container-create) tries it again, for example until a USB stick is there.
 
 ## Devices
 

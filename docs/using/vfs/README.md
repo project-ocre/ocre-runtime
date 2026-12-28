@@ -147,7 +147,7 @@ tick 2
 
 ## What an image needs
 
-The image of this example does not say that it needs a timer. So who forgets the option only gets the error of the program. An image can [say what it needs](../../containers/BuildingImages.md#say-what-the-program-needs). Then Ocre checks it when the container is created, and tells the user what is missing.
+The image of this example does not say that it needs a timer. So whoever forgets the option only gets the error of the program. An image can [say what it needs](../../containers/BuildingImages.md#say-what-the-program-needs). Then Ocre checks it when the container is created, and tells the user what is missing.
 
 For this, each driver has a *protocol*: what the program can do with the file. The image names the protocol, and you can choose every driver that has it. For example, the drivers `tcp_client`, `stream` and `pipe` all give a [`connection`](protocols/connection.md). [Protocols](protocols/README.md) has the list.
 

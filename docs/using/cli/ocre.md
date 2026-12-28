@@ -55,9 +55,44 @@ ocre [-v] COMMAND [ARG...]
 
 `ocre` runs WebAssembly containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is WebAssembly. [Differences from Podman and Docker](../DifferencesFromPodman.md) has the complete list.
 
-Most commands have a short form, and the documentation normally uses it: `ocre run` is the same as `ocre container run`. [Shortcuts](#shortcuts) has the list.
+## Commands
 
-### Users and permissions
+| Command | Short form | What it does |
+|---------|------------|--------------|
+| [`ocre container create`](#ocre-container-create) | `ocre create` | Creates a container, and does not start it |
+| [`ocre container run`](#ocre-container-run) | `ocre run` | Creates a container and starts it |
+| [`ocre container start`](#ocre-container-start) | `ocre start` | Starts a container that exists |
+| [`ocre container stop`](#ocre-container-stop) | `ocre stop` | Asks a container to end |
+| [`ocre container kill`](#ocre-container-kill) | `ocre kill` | Ends a container immediately |
+| [`ocre container pause`](#ocre-container-pause) | `ocre pause` | Suspends a container |
+| [`ocre container unpause`](#ocre-container-unpause) | `ocre unpause` | Continues it |
+| [`ocre container wait`](#ocre-container-wait) | `ocre wait` | Waits until a container has ended, and prints its exit code |
+| [`ocre container logs`](#ocre-container-logs) | `ocre logs` | Shows the output of a container |
+| [`ocre container attach`](#ocre-container-attach) | `ocre attach` | Connects the terminal to a container |
+| [`ocre container ps`](#ocre-container-ps) | `ocre ps` | Lists the containers |
+| [`ocre container rm`](#ocre-container-rm) | `ocre rm` | Removes a container |
+| [`ocre image ls`](#ocre-image-ls) | `ocre images` | Lists the images |
+| [`ocre image pull`](#ocre-image-pull) | `ocre pull` | Downloads an image from a registry |
+| [`ocre image load`](#ocre-image-load) | `ocre load` | Loads an image from a file or a URL |
+| [`ocre image save`](#ocre-image-save) | `ocre save` | Saves an image to a file |
+| [`ocre image inspect`](#ocre-image-inspect) | | Shows what an image is, and what it needs |
+| [`ocre image tag`](#ocre-image-tag) | | Gives an image another name, such as a short one |
+| [`ocre image rm`](#ocre-image-rm) | | Removes an image |
+| [`ocre image prune`](#ocre-image-prune) | | Removes the images that nobody uses |
+| [`ocre login`](#ocre-login) | | Saves the password for a registry |
+| [`ocre logout`](#ocre-logout) | | Removes it |
+| [`ocre volume ls`](#ocre-volume-ls) | | Lists the volumes |
+| [`ocre volume rm`](#ocre-volume-rm) | | Removes a volume |
+| [`ocre boot`](#ocre-boot) | | For the service of the system: starts the containers <!-- only: daemonless --> |
+| [`ocre shutdown`](#ocre-shutdown) | | For the service of the system: stops the containers <!-- only: daemonless --> |
+| [`ocre version`](#ocre-version) | | Shows the version |
+| [`ocre help`](#ocre-help) | | Shows all the commands |
+
+The documentation normally uses the short form. Both are the same.
+
+Images are built and pushed with another program, [`ocre-image`](ocre-image.md).
+
+## Users and permissions
 
 Daemon: <!-- only: website -->
 
@@ -92,7 +127,7 @@ These come before the command.<!-- only: daemon --> `-v` must be the last one.<!
 
 ## General commands
 
-### `help`
+### ocre help
 
 Shows all the commands.
 
@@ -100,7 +135,7 @@ Usage: `ocre help`
 
 There is also `ocre container help`, `ocre image help` and `ocre volume help`, for the commands of a group. If the arguments of a command are missing, it shows its own help, for example `ocre run`.
 
-### `version`
+### ocre version
 
 Shows the version of Ocre, and how it was built.
 
@@ -116,7 +151,7 @@ It prints:
 
 ## Containers
 
-### `container create`
+### ocre container create
 
 Creates a container in the Ocre context.
 
@@ -198,21 +233,21 @@ With the daemon, this happens each time that `ocred` starts. A container that is
 
 On NuttX, it also happens each time that `ocred` starts, and not only after a restart of the device. <!-- only: nuttx -->
 
-Without a daemon, a service of the system has to run [`ocre boot`](#boot). <!-- only: daemonless -->
+Without a daemon, a service of the system has to run [`ocre boot`](#ocre-boot). <!-- only: daemonless -->
 
-### `container run`
+### ocre container run
 
 Creates and starts a container in the Ocre context.
 
 Usage: `ocre container run [options] IMAGE [ARG...]`
 
-The options are the same as for [`container create`](#container-create), which also explains the policies of `--restart`.
+The options are the same as for [`container create`](#ocre-container-create), which also explains the policies of `--restart`.
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
 Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: zephyr --> On Zephyr, it has [no input](../modes/monolithic.md#input-and-output).<!-- end -->
 
-### `container start`
+### ocre container start
 
 Starts a container in the Ocre context.
 
@@ -224,7 +259,7 @@ If the container was created with `-d`, this prints its ID, and succeeds as soon
 
 If the container cannot be executed after it is started, for example because the host directory of a mount does not exist, it exits with code 127. For a container with `-d`, use `container wait` to get it.
 
-### `container stop`
+### ocre container stop
 
 Asks a container to end, and kills it if it takes too long.
 
@@ -238,9 +273,9 @@ The container gets an emulated `SIGTERM`. A program can have a [handler](../../c
 
 This returns when the container has ended. As with `container kill`, it does not start again because of its `--restart` policy.
 
-### `container kill`
+### ocre container kill
 
-Kills a container in the Ocre context. It ends immediately, without a chance to save anything. Use [`container stop`](#container-stop) if it should have one.
+Kills a container in the Ocre context. It ends immediately, without a chance to save anything. Use [`container stop`](#ocre-container-stop) if it should have one.
 
 Usage: `ocre container kill CONTAINER`
 
@@ -248,7 +283,7 @@ The container must be in RUNNING or PAUSED status to be killed, or be about to s
 
 This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, this can happen with [AOT images](../../containers/WritingContainers.md#aot-images). With MCUmgr on Zephyr there is no keyboard, so the command gives up by itself after 10 seconds. `container stop` does the same after it has killed the container.<!-- end -->
 
-### `container pause`
+### ocre container pause
 
 Suspends a container that is running, until `container unpause`.
 
@@ -260,13 +295,13 @@ The program does not notice this. For example, a `read()` that waits does not fa
 
 On NuttX and Zephyr, there is a limit for [AOT images](../../containers/WritingContainers.md#aot-images). <!-- only: nuttx, zephyr -->
 
-### `container unpause`
+### ocre container unpause
 
 Continues a container that is paused.
 
 Usage: `ocre container unpause CONTAINER`
 
-### `container wait`
+### ocre container wait
 
 Waits for a container to exit. This also ends if the container is going to start again because of its `--restart` policy.
 
@@ -285,7 +320,7 @@ Prints how the container ended, once it has finished executing:
 
 Press Ctrl-C to stop waiting. The container keeps running.
 
-### `container logs`
+### ocre container logs
 
 Shows the output of a container.
 
@@ -305,13 +340,13 @@ On Linux, the logs of a detached container also have the errors of the runtime e
 
 Press Ctrl-C to stop `-f`. This only ends the command, and the container keeps running.<!-- only: zephyr --> With MCUmgr on Zephyr there is no keyboard, so `-f` is not possible.<!-- end -->
 
-### `container attach`
+### ocre container attach
 
 Connects your terminal to a container that is running or paused.
 
 Usage: `ocre container attach [--detach-keys KEYS] CONTAINER`
 
-It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#container-logs). It ends when the container stops. If the container is paused, there is no new output until `container unpause`, but the keys below still work.
+It shows the new output of the container, and sends what you type to it. To see what the container wrote before, use [`container logs`](#ocre-container-logs). It ends when the container stops. If the container is paused, there is no new output until `container unpause`, but the keys below still work.
 
 | Keys | What they do |
 |------|--------------|
@@ -334,7 +369,7 @@ The standard output and the standard error are separate, so for example `ocre at
 
 There are some differences on NuttX and Zephyr:
 
-- Who types a line sees it immediately, and the others only see what the container answers.
+- Whoever types a line sees it immediately, and the others only see what the container answers.
 - A line can have at most 127 characters.
 - After Ctrl-D, the container cannot read anything more until it starts again, also if somebody else is attached. On Linux, it can read again after it.
 - On Zephyr, the output and the errors are both written to the shell.
@@ -352,7 +387,7 @@ ocre attach --detach-keys ctrl-p,ctrl-q my_cat
 
 They are not the default, because they do not always arrive: inside `docker exec -it`, Docker takes them for itself, and `screen` does not send Ctrl-Q to a serial console.
 
-### `container ps`
+### ocre container ps
 
 Lists containers in the Ocre context.
 
@@ -366,16 +401,16 @@ The status is one of these:
 |--------|---------------|
 | `CREATED` | It was never started.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, also if it does not run after a restart<!-- end --> |
 | `RUNNING` | It is running |
-| `PAUSED` | It is suspended by [`container pause`](#container-pause) |
+| `PAUSED` | It is suspended by [`container pause`](#ocre-container-pause) |
 | `EXITED` | It has ended by itself, also because of an error |
-| `STOPPED` | It has ended because of [`container stop`](#container-stop), [`container kill`](#container-kill) or Ctrl-C, or on Linux because <!-- only: daemon -->the daemon or <!-- end -->the system was stopped |
+| `STOPPED` | It has ended because of [`container stop`](#ocre-container-stop), [`container kill`](#ocre-container-kill) or Ctrl-C, or on Linux because <!-- only: daemon -->the daemon or <!-- end -->the system was stopped |
 | `ERROR` | It cannot be used anymore, for example because the new version of Ocre does not have an option that it needs. It can only be removed |
 
-`EXITED` and `STOPPED` stay until the next start. [`container wait`](#container-wait) prints the exit code.
+`EXITED` and `STOPPED` stay until the next start. [`container wait`](#ocre-container-wait) prints the exit code.
 
 In a script, use [`--porcelain`](#output-for-programs).
 
-### `container rm`
+### ocre container rm
 
 Removes a non-running, non-paused container from the Ocre context.
 
@@ -387,7 +422,7 @@ The container must be in EXITED, STOPPED, CREATED or ERROR status to be removed.
 
 An image is a WebAssembly program with its settings. [Images](../Images.md) explains their names, what they need, and what to do if one is refused. In these commands, `IMAGE` can be a name, or the digest of an image that is here: `sha256:` and at least the first 12 digits.
 
-### `image ls`
+### ocre image ls
 
 Lists the images in the local storage.
 
@@ -410,7 +445,7 @@ When called without arguments, lists all images. When called with an image, show
 
 In a script, use [`--porcelain`](#output-for-programs).
 
-### `image pull`
+### ocre image pull
 
 Downloads an image from a registry to the local storage, and prints its digest.
 
@@ -460,13 +495,13 @@ If the reason is the image and not the network, check [this list](../Images.md#i
 
 | Reason | What to do |
 |--------|------------|
-| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not allowed to see it. If it is private, use [`ocre login`](#login) |
+| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not allowed to see it. If it is private, use [`ocre login`](#ocre-login) |
 | `'ghcr.io' does not accept this user and password` | Use `ocre login` again. A token can have expired, or have no permission to read this image |
 | `Line 2 of '...' is not valid: '...'` | Correct the file [`registries`](../Images.md#certificates-mirrors-and-http) |
 | `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
 | `The registry has no image for this name anymore` | The tag was removed while Ocre downloaded it. Try it again |
 | `The data does not match its digest` | An error in the network, or somebody has changed the data. Try it again |
-| `The image needs 156 KB, and only 96 KB are free in '...'` | Remove [images](#image-rm) and [volumes](#volume-rm) that you do not need |
+| `The image needs 156 KB, and only 96 KB are free in '...'` | Remove [images](#ocre-image-rm) and [volumes](#ocre-volume-rm) that you do not need |
 | `The URL is not valid`, or `Only http and https are supported` | Write the complete URL, such as `http://example.com/hello.tar` |
 | `Only http is supported. This firmware has no https` | On [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https), enable https in the build <!-- only: nuttx, zephyr --> |
 | `Failed to find the address of '...'` | Check the name of the server, and if the system has a DNS server |
@@ -510,7 +545,7 @@ SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull registry.example.com/hello:1.0
 
 With the daemon, it is the daemon that downloads the image. So set this variable and the ones of the proxy [for its service](../Packages.md#security-of-the-daemon), and not for the `ocre` command. <!-- only: daemon -->
 
-### `image load`
+### ocre image load
 
 Loads one or more images from a file with the image layout of OCI, and prints a line for each one, such as `Loaded hello:1.0`.
 
@@ -520,7 +555,7 @@ Options:
 
 - `-i FILE`: The same as `FILE`, as in Docker.
 - `-t NAME`: The name for the image, instead of the one in the file. Only for a file with one image.
-- `--platform PLATFORM`: Stores the program for another platform, as for [`image pull`](#image-pull).
+- `--platform PLATFORM`: Stores the program for another platform, as for [`image pull`](#ocre-image-pull).
 
 Without a file, it reads the standard input, except if this is a terminal. With `http://` or `https://`, it downloads the file. [Load an image from a file](../Images.md#load-an-image-from-a-file) says which programs make such files.
 
@@ -528,7 +563,7 @@ With the daemon, `ocre` opens the file, so it is on your computer, and your own 
 
 On Zephyr, the standard input is not possible. <!-- only: zephyr -->
 
-### `image save`
+### ocre image save
 
 Saves one or more images in one file, with the image layout of OCI.
 
@@ -542,7 +577,7 @@ An image that is given with its digest has no name in the file. [Save an image](
 
 On Zephyr, `-o` is always necessary. <!-- only: zephyr -->
 
-### `image inspect`
+### ocre image inspect
 
 Shows what an image says about itself, before a container uses it.
 
@@ -576,15 +611,15 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 
 A line feed in a value is written as `\n`, and `\` as `\\`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
 
-### `image tag`
+### ocre image tag
 
-Gives another name to an image that is here.
+Gives another name to an image that is here, for example [a short one](../Images.md#give-a-long-name-a-short-one).
 
 Usage: `ocre image tag IMAGE NAME`
 
 If another image has this name, it loses it.
 
-### `image rm`
+### ocre image rm
 
 Removes names of images from the local storage. The last name also removes the image.
 
@@ -594,7 +629,7 @@ If a container uses the image, its last name cannot be removed, even if the cont
 
 With a digest, this removes the image with all its names.
 
-### `image prune`
+### ocre image prune
 
 Removes the images that have no name anymore, and that no container uses. It prints each one, and then how many they are and their size.
 
@@ -609,7 +644,7 @@ It does not ask before.
 
 ## Registries
 
-### `login`
+### ocre login
 
 Saves the user and the password for a registry, for [private images](../Images.md#a-private-registry). It first asks the registry if they are right.
 
@@ -626,7 +661,7 @@ With the daemon, everybody who can control it uses the same password. A client t
 
 On Zephyr, `--password-stdin` is not possible. <!-- only: zephyr -->
 
-### `logout`
+### ocre logout
 
 Removes the user and the password for a registry.
 
@@ -640,7 +675,7 @@ A volume is a directory managed by Ocre, to keep files that must outlive a conta
 ocre run -v my-data:/data my-image
 ```
 
-### `volume ls`
+### ocre volume ls
 
 Lists the volumes.
 
@@ -648,7 +683,7 @@ Usage: `ocre volume ls [--porcelain]`
 
 In a script, use [`--porcelain`](#output-for-programs).
 
-### `volume rm`
+### ocre volume rm
 
 Removes a volume and all the files in it.
 
@@ -672,15 +707,15 @@ They are for the system, and not for the user. The service `ocre@USER.service` u
 sudo systemctl enable --now ocre@alice.service
 ```
 
-### `boot`
+### ocre boot
 
 Starts the containers that should be running, according to their [`--restart` policy](#start-at-boot). It prints which ones it starts, and does nothing with the ones that are already running. If one of them fails, it starts the others anyway, and the command fails.
 
 Usage: `ocre boot`
 
-### `shutdown`
+### ocre shutdown
 
-Stops all the containers, as [`container stop`](#container-stop) does, and returns when all of them have ended. But the next `ocre boot` starts the ones with the policies `always` and `unless-stopped` again.
+Stops all the containers, as [`container stop`](#ocre-container-stop) does, and returns when all of them have ended. But the next `ocre boot` starts the ones with the policies `always` and `unless-stopped` again.
 
 Usage: `ocre shutdown`
 
@@ -704,7 +739,7 @@ There is one line for each entry, and no header. Without any entry, there is no 
 | `ocre image ls --porcelain [IMAGE]` | Name, size in bytes, digest, platform, and when it was created, such as `2026-12-28T12:00:00Z`. The name is empty for an image without a name |
 | `ocre volume ls --porcelain` | Name |
 
-The [status](#container-ps) is `CREATED`, `RUNNING`, `PAUSED`, `EXITED`, `STOPPED` or `ERROR`.
+The [status](#ocre-container-ps) is `CREATED`, `RUNNING`, `PAUSED`, `EXITED`, `STOPPED` or `ERROR`.
 
 A new version can add fields at the end of a line, and other words for the status. So ignore the fields that you do not know. The order of the lines has no meaning. If the command fails, its [exit status](#exit-status) is not 0, and the message is in the standard error.
 
@@ -719,7 +754,7 @@ What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, o
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
 | 130 | The user ended the command with Ctrl-C.<!-- only: nuttx --> On NuttX, this is 1.<!-- end --> |
 
-`run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#container-wait) prints:
+`run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#ocre-container-wait) prints:
 
 | Value | Meaning |
 |-------|---------|
@@ -881,6 +916,7 @@ ocre rm mycontainer
 ## See also
 
 - [`ocred`](ocred.md), the daemon <!-- only: daemon -->
+- [`ocre-image`](ocre-image.md), the program that builds images
 - [Images](../Images.md), with their names, their needs, and the messages if one is refused
 - [Using virtual files](../vfs/README.md), with the option `-D`
 - [Install on Linux](../Packages.md), for the services, the users and the security
