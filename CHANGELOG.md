@@ -37,7 +37,8 @@ This is compared to the code that already had the version 0.7.0 in December 2025
 - **[AOT images](docs/WritingContainers.md#aot-images)**, which are compiled to native code.
 - `ocre wait` tells how a container ended: exit code, error, or killed.
 - **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the programs, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/cli/commands.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
-- The `ocre` command works in all the shells of Zephyr, such as telnet and MCUmgr, and answers in the one where it was typed. Ctrl-C ends a command that waits for a container.
+- **SSH in the firmware for Zephyr**, for a shell over the network. Create a key and start the server in the console first.
+- The `ocre` command works in all the shells of Zephyr, such as SSH and MCUmgr, and answers in the one where it was typed. Ctrl-C ends a command that waits for a container.
 - `ocre version` tells if this is the daemon, daemonless or the firmware, and `ocre -v` shows more messages.
 - **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/cli/commands.md#output-for-programs).
 - **A [protocol](docs/DaemonProtocol.md) of plain text for the daemon**, on Linux and NuttX, so a client can be written in any language, or in a shell script. On NuttX, there is also a [client library](docs/programs/nuttx.md#client-library) for other applications of the firmware, and the `ocre` command can be left out.

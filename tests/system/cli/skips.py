@@ -42,6 +42,8 @@ SKIPS = (
      "The daemon is the one of the target 'daemon'"),
     ("has_gpio_inputs", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX),
      "Only the simulator of Zephyr has pins that can be an output and an input at the same time"),
+    ("has_kill_without_terminal", (*LINUX, *NUTTX),
+     "There, the end of a terminal does not depend on the command that runs in it"),
     ("has_linux_devices", ("oci", *FIRMWARE),
      "The example uses a serial port of this computer"),
     ("has_localhost", ("oci", "zephyr-qemu", "zephyr-board", *NUTTX),

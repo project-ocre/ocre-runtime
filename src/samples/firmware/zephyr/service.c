@@ -11,6 +11,7 @@
 
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
 
 #include <ocre/ocre.h>
 #include <ocre/shell/zephyr.h>
@@ -19,6 +20,12 @@ static struct ocre_context *context;
 
 static int ocre_service_init(void)
 {
+	/* The command "net ssh_key" saves the keys there, but does not open it */
+
+	if (IS_ENABLED(CONFIG_SETTINGS) && settings_subsys_init()) {
+		fprintf(stderr, "Failed to open the settings: the keys of SSH cannot be saved\n");
+	}
+
 	/* Initialize Ocre Library */
 
 	if (ocre_initialize(NULL)) {

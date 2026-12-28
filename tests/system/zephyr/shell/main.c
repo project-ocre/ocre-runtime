@@ -27,7 +27,7 @@
 
 static struct ocre_context *ocre;
 
-/* A complete shell, like the one of telnet, where the test is the user */
+/* A complete shell, like the one of SSH, where the test is the user */
 struct user {
 	const struct shell *sh;
 	shell_transport_handler_t handler;
@@ -37,6 +37,8 @@ struct user {
 	size_t keys_len;
 	char screen[4096];
 	size_t screen_len;
+	bool is_stuck; /* It does not take more output */
+	bool is_gone;  /* The connection was lost */
 };
 
 static int user_init(const struct shell_transport *transport, const void *config, shell_transport_handler_t handler,
@@ -67,6 +69,12 @@ static int user_write(const struct shell_transport *transport, const void *data,
 
 	k_mutex_lock(&user->mutex, K_FOREVER);
 
+	if (user->is_stuck) {
+		k_mutex_unlock(&user->mutex);
+		*written = 0;
+		return 0;
+	}
+
 	size_t count = MIN(len, sizeof(user->screen) - 1 - user->screen_len);
 
 	memcpy(user->screen + user->screen_len, data, count);
@@ -86,6 +94,11 @@ static int user_read(const struct shell_transport *transport, void *data, size_t
 	struct user *user = transport->ctx;
 
 	k_mutex_lock(&user->mutex, K_FOREVER);
+
+	if (user->is_gone) {
+		k_mutex_unlock(&user->mutex);
+		return -EINVAL;
+	}
 
 	*len = MIN(size, user->keys_len);
 	memcpy(data, user->keys, *len);
@@ -460,6 +473,100 @@ static void test_ctrl_c(void)
 	expect(&bob, "bob:~$ ");
 }
 
+static void set_stuck(struct user *user, bool is_stuck)
+{
+	k_mutex_lock(&user->mutex, K_FOREVER);
+	user->is_stuck = is_stuck;
+	k_mutex_unlock(&user->mutex);
+
+	if (!is_stuck) {
+		user->handler(SHELL_TRANSPORT_EVT_TX_RDY, user->context);
+	}
+}
+
+/* If a terminal does not take the output, its container continues, and the others can control it */
+static void test_stuck_terminal(void)
+{
+	start_users();
+
+	type(&bob, "ocre run -n id cli.wasm tick\r");
+	expect(&bob, "tick 001");
+	set_stuck(&bob, true);
+
+	/* Until it waits for the terminal */
+
+	k_msleep(1000);
+
+	assert_contains("id\tRUNNING", run("ocre ps", 0));
+	assert_contains("id", run("ocre kill id", 0));
+	assert_contains("137", run("ocre wait id", 0));
+
+	set_stuck(&bob, false);
+	expect(&bob, "bob:~$ ");
+
+	/* The rest of the output of the first command is not here */
+
+	type(&bob, "ocre rm id\r");
+	expect(&bob, "\nid\r\n");
+	expect(&bob, "bob:~$ ");
+
+	/* The output comes back together with the terminal, also after the time when it is thrown away */
+
+	type(&bob, "ocre run --rm cli.wasm tick\r");
+	expect(&bob, "tick 001");
+	set_stuck(&bob, true);
+	k_msleep(7000);
+	set_stuck(&bob, false);
+	expect(&bob, "tick 0");
+	expect(&bob, "tick 0");
+	type(&bob, "\003");
+	expect(&bob, "bob:~$ ");
+}
+
+/* The shell of a lost connection can only end after its command */
+static void test_lost_terminal(void)
+{
+	start_users();
+
+	type(&bob, "ocre run -n id cli.wasm tick\r");
+	expect(&bob, "tick 001");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = true;
+	k_mutex_unlock(&bob.mutex);
+
+	expect(&bob, "bob:~$ ");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = false;
+	k_mutex_unlock(&bob.mutex);
+
+	assert_contains("137", run("ocre wait id", 0));
+	assert_contains("id", run("ocre rm id", 0));
+
+	/* A detached container continues */
+
+	type(&bob, "ocre run -d -n id cli.wasm tick\r");
+	expect(&bob, "\nid\r\n");
+	expect(&bob, "bob:~$ ");
+	type(&bob, "ocre logs -f id\r");
+	expect(&bob, "tick 001");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = true;
+	k_mutex_unlock(&bob.mutex);
+
+	expect(&bob, "bob:~$ ");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = false;
+	k_mutex_unlock(&bob.mutex);
+
+	assert_contains("id\tRUNNING", run("ocre ps", 0));
+	assert_contains("id", run("ocre kill id", 0));
+	assert_contains("id", run("ocre rm id", 0));
+}
+
 /* Without a keyboard, there would be no way to leave */
 static void test_no_keyboard(void)
 {
@@ -506,5 +613,7 @@ int main(void)
 	RUN_TEST(test_follow_logs);
 	RUN_TEST(test_foreground);
 	RUN_TEST(test_ctrl_c);
+	RUN_TEST(test_stuck_terminal);
+	RUN_TEST(test_lost_terminal);
 	return UNITY_END();
 }
