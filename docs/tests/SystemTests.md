@@ -126,7 +126,7 @@ These tests use the finished programs, or the firmware, in the same way as a use
 | `firmware` sample, on a [real board](#on-a-real-board) | The serial port, and telnet if the board has a network |
 | [`ocred` on NuttX](../programs/nuttx.md), in its simulator | The console, and SSH |
 | `ocred` on NuttX, on an emulated Arm Cortex-A7 in QEMU | The console, and SSH |
-| `ocred` on NuttX, on a [real board](#on-a-real-board) | Only the serial port with the console |
+| `ocred` on NuttX, on a [real board](#on-a-real-board) | The serial port with the console, and SSH if the board has a network |
 
 It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
@@ -224,13 +224,23 @@ With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md
 tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
 ```
 
-Flash `build/firmware/nuttx.uf2`, as the page of the board describes, connect the Wi-Fi in the console, and run the test:
+Flash `build/firmware/nuttx.uf2`, or `nuttx.bin` for the ESP32-S3, as the page of the board describes. The board restarts during the test, so write the commands that connect it to the network into a file, and delete it after the test, because it has your password:
 
-```sh
-tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates
+```
+ifup wlan0
+wapi psk wlan0 "PASSWORD" 3 2
+wapi essid wlan0 "NETWORK" 1
+sleep 3
+renew wlan0
 ```
 
-It takes about 8 minutes, because writing to the flash is slow. The tests with a second terminal are skipped, and without the addresses, also the ones that need a network.
+Connect it once by hand, to see its address with `ifconfig`, and run the test:
+
+```sh
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt
+```
+
+It takes about 20 minutes, because writing to the flash is slow. The second terminal is SSH: the test adds the user `test` with a random password, starts the SSH server, and removes the user at the end. Without `--connect`, the tests that restart the board are skipped. Without the addresses, the ones that need a network or a second terminal are skipped, and `--connect` is not necessary.
 
 ### Add a case
 

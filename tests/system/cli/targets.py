@@ -55,8 +55,12 @@ class Target:
     #: The test can send a signal to the daemon, to the supervisor of a container and to its process
     can_signal_processes = True
 
-    #: The test can change the files of the working directory, and the directories of the mounts, behind Ocre
+    #: The test can change the files of the working directory, and the directories of the mounts, behind Ocre,
+    #: and Ocre looks at them each time that a container starts
     can_change_files = True
+
+    #: A terminal that stops to take the output only stops the command there
+    has_separate_terminals = True
 
     #: The log of a container is large, and it also has what the runtime engine tells about an error
     has_engine_messages_in_log = True
@@ -600,6 +604,8 @@ class Zephyr(Target):
     has_date = False
     has_long_urls = False
     has_persistent_terminals = True
+    # Nobody has tried it yet
+    has_separate_terminals = False
     keeps_containers = False
     keeps_results = False
 
@@ -720,7 +726,9 @@ class Nuttx(Target):
     has_connected_button = True
     container_port = 2324
     has_shutdown = False
+    # All the containers are threads of ocred
     can_signal_processes = False
+    # "ocre create" loads the image and looks at the mounts, and not "ocre start"
     can_change_files = False
     has_engine_messages_in_log = False
     has_terminal_end = False
@@ -776,10 +784,13 @@ class Nuttx(Target):
         self.console = NuttxConsoleTerminal(self.command, self.build_dir)
         self.console_used = False
         if not self.password:
-            self.password = f"aA1-{secrets.token_hex(16)}"
-            output, success = self.console.run(f"useradd test {self.password}")
-            assert success, output
+            self.add_user()
         self.start_ssh_server()
+
+    def add_user(self):
+        self.password = f"aA1-{secrets.token_hex(16)}"
+        output, success = self.console.run(f"useradd test {self.password}")
+        assert success, output
 
     def start_ssh_server(self):
         # It writes a message for each connection
@@ -830,7 +841,7 @@ class Nuttx(Target):
         return self.log_in("test", self.password)
 
     def log_in(self, user, password):
-        return NuttxSshTerminal(self.ssh_port, self.known_hosts, user, password)
+        return NuttxSshTerminal(self.address, self.ssh_port, self.known_hosts, user, password)
 
     def make_directory(self, terminal, name):
         path = f"/tmp/{name}"
@@ -858,26 +869,88 @@ class Nuttx(Target):
 class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     has_connected_button = False
-    # Only the console
-    has_two_terminals = False
-    can_crash = False
-    # Nobody resets it
-    start_delay = None
+    ssh_port = 2222
 
     # pylint: disable-next=super-init-not-called
-    def __init__(self, serial, address, server, certificates):
+    def __init__(self, serial, address, server, certificates, connect):
         self.has_https = certificates is not None
         self.certificates = certificates
         self.serial = serial
+        # The commands that connect it to the network. Without them, the test cannot do this after a restart.
+        self.connect_commands = connect
+        self.can_crash = address is None or connect is not None
+        if not self.can_crash:
+            self.start_delay = None
         self.address = address
         self.has_network = address is not None
+        # The console, and SSH
+        self.has_two_terminals = self.has_network
         self.server = server
         self.is_qemu = False
         self.scripts = 0
+        self.password = None
+        self.known_hosts = None
+        # start() does it, and a reset ends it
+        self.has_connection = True
 
     def start(self):
         self.console = NuttxSerialTerminal(self.serial)
         self.console_used = False
+        if not self.has_two_terminals:
+            return
+        self.connect()
+        # The key of the board stays, but this computer should not know it after the test
+        # pylint: disable-next=consider-using-with
+        self.known_hosts_file = tempfile.NamedTemporaryFile()
+        self.known_hosts = self.known_hosts_file.name
+        # It can be there from a test that did not finish
+        self.console.run("userdel test")
+        self.add_user()
+        self.start_ssh_server()
+
+    def connect(self):
+        if not self.connect_commands:
+            return
+        for _ in range(3):
+            for command in self.connect_commands:
+                try:
+                    self.console.run(command, timeout=60)
+                except AssertionError:
+                    # The message would have the password of the network
+                    raise AssertionError(
+                        "A command for the network does not end") from None
+            if f"inet addr:{self.address} " in self.console.run("ifconfig")[0]:
+                return
+        raise AssertionError("The board does not get its address")
+
+    def start_ssh_server(self):
+        # It can also run already, and then the port is in use
+        if not self.console.run("pidof dropbear")[1]:
+            super().start_ssh_server()
+
+    def crash(self, first, second):
+        """There is no network yet, so this only returns the console. open_terminal() does the rest."""
+        # NuttX does not stop anything before. The console can be busy.
+        (second or first).type("reboot\r")
+        (second or first).wait(1)
+        if second:
+            second.close()
+        self.console.close()
+        self.console = NuttxSerialTerminal(self.serial)
+        self.has_connection = False
+        return self.console, None
+
+    def open_terminal(self):
+        if self.console_used and not self.has_connection:
+            self.connect()
+            self.start_ssh_server()
+            self.has_connection = True
+        return super().open_terminal()
 
     def stop(self):
-        """The terminals are already closed"""
+        """The terminals are already closed. Nobody should be able to log in after the test."""
+        if self.has_two_terminals:
+            console = NuttxSerialTerminal(self.serial)
+            output, success = console.run("userdel test")
+            console.close()
+            assert success, output

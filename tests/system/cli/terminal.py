@@ -137,9 +137,13 @@ class ProcessTerminal(Terminal):
         if not select.select([self.fd], [], [], timeout)[0]:
             return b""
         try:
-            return os.read(self.fd, 65536)
+            data = os.read(self.fd, 65536)
         except OSError as e:
             raise Ended(f"The program ended: {self.screen!r}") from e
+        if not data:
+            # This is how macOS tells it
+            raise Ended(f"The program ended: {self.screen!r}")
+        return data
 
     def write(self, data):
         # As fast as a person who pastes something. A serial port has no flow control.
@@ -152,10 +156,12 @@ class ProcessTerminal(Terminal):
             return
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # It has ended. macOS returns the second one.
             pass
-        self.process.wait()
+        # On macOS, it cannot end before somebody has read its output, or closes this
         os.close(self.fd)
+        self.process.wait()
 
 
 class LinuxTerminal(ProcessTerminal):
@@ -345,12 +351,18 @@ class NuttxSerialTerminal(NuttxShell, SerialPort):
 class NuttxSshTerminal(NuttxShell, ProcessTerminal):
     """A session of its SSH server"""
 
-    def __init__(self, port, known_hosts, user, password):
-        # Nothing of the user of this computer is used
+    def __init__(self, address, port, known_hosts, user, password):
+        # Nothing of the user of this computer is used. A board that just got its address can need some seconds.
         super().__init__(["ssh", "-F", "/dev/null", "-tt", "-e", "none", "-p", str(port), "-l", user,
+                          "-o", "ConnectionAttempts=10",
                           "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1",
                           "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + known_hosts,
-                          "-o", "LogLevel=ERROR", "127.0.0.1"], raw=True)
-        self.expect("password: ")
-        self.type(password + "\n")
-        self.setup()
+                          "-o", "LogLevel=ERROR", address], raw=True)
+        try:
+            self.expect("password: ")
+            self.type(password + "\n")
+            self.setup()
+        except BaseException:
+            # Nobody gets this object, so nobody else can close it
+            self.close()
+            raise
