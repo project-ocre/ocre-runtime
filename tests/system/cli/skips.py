@@ -1,0 +1,115 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Every reason to skip a test, in one list. If a target does not have something, and it is not here, the test fails.
+
+The names are the ones that needs() uses in test_cli.py. targets.py describes them.
+"""
+
+LINUX = ("daemonless", "daemon", "oci")
+ZEPHYR = ("zephyr-sim", "zephyr-qemu", "zephyr-board")
+NUTTX = ("nuttx-sim", "nuttx-qemu", "nuttx-board")
+BOARDS = ("zephyr-board", "nuttx-board")
+FIRMWARE = ZEPHYR + NUTTX
+
+# What the test does not have, where, and why
+SKIPS = (
+    ("can_change_files", FIRMWARE,
+     "The image and the mounts are only read when the container is created"),
+    ("can_change_files", ("oci",),
+     "The daemon is the one of the target 'daemon'"),
+    ("can_signal_processes", FIRMWARE,
+     "The containers are threads, and not processes"),
+    ("can_signal_processes", ("oci",),
+     "The processes are in the OCI container. The target 'daemon' has the same ones."),
+    ("examples", ("oci",),
+     "The daemon does not see the files in /tmp and the devices of this computer"),
+    ("flash_file", LINUX, "There is no flash"),
+    ("flash_file", ("zephyr-qemu", *BOARDS),
+     "The test cannot read the flash. The simulators have the same code."),
+    ("gpio_port", LINUX, "There are no pins"),
+    ("gpio_port", NUTTX,
+     "NuttX has a name for each pin, and no ports"),
+    ("gpio_port", ("zephyr-board",),
+     "Pin 0 can be the one of the serial port"),
+    ("has_connected_button", (*LINUX, *ZEPHYR, "nuttx-board"),
+     "Only the simulators of NuttX have a button that a container can press"),
+    ("has_engine_messages_in_log", FIRMWARE,
+     "The messages of the runtime engine are in the console"),
+    ("has_engine_messages_in_log", ("oci",),
+     "The daemon is the one of the target 'daemon'"),
+    ("has_gpio_inputs", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX),
+     "Only the simulator of Zephyr has pins that can be an output and an input at the same time"),
+    ("has_linux_devices", ("oci", *FIRMWARE),
+     "The example uses a serial port of this computer"),
+    ("has_localhost", ("oci", "zephyr-qemu", "zephyr-board", *NUTTX),
+     "There, 'localhost' is not this computer, or the system does not know this name"),
+    ("has_mmio", (*LINUX, "zephyr-sim", "zephyr-board", *NUTTX),
+     "The test needs the registers of the board mps2, which is in QEMU"),
+    ("has_no_interfaces", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX),
+     "The system can choose the network interface, and other tests check this"),
+    ("has_other_context", ("oci", *FIRMWARE),
+     "There is only one working directory"),
+    ("has_preemption", ("zephyr-sim",),
+     "In this simulator, no time passes while a program runs. So nothing can interrupt it."),
+    ("has_proxy", FIRMWARE, "The download of a firmware has no option for a proxy"),
+    ("has_redirection", ZEPHYR,
+     "The shell of Zephyr has no pipes and no redirection"),
+    ("has_shutdown", FIRMWARE,
+     "Nothing tells a firmware that the power goes away"),
+    ("has_socket_option", ("daemonless", *FIRMWARE),
+     "Only the daemon of Linux has a socket that the user can choose"),
+    ("has_users", ("oci", *FIRMWARE),
+     "There is only one user"),
+    ("has_workdir_option", ("daemon", "oci", *FIRMWARE),
+     "Only the command without a daemon chooses the working directory"),
+    ("interface", ("oci",),
+     "The name depends on Docker and Podman"),
+    ("interface", ("zephyr-sim",),
+     "It uses the sockets of this computer, and they do not have this option on Zephyr"),
+    ("interface", ("zephyr-board",),
+     "The name depends on the board"),
+    ("is_nuttx", LINUX + ZEPHYR,
+     "Only on NuttX, the daemon is a program that the user starts in the shell"),
+    ("keeps_images", ("zephyr-qemu",),
+     "The flash of this QEMU is only in its memory"),
+    ("led", LINUX, "There is no LED"),
+    ("other_interface", ("oci",),
+     "The name depends on Docker and Podman"),
+    ("other_interface", ZEPHYR,
+     "The test only knows one interface"),
+    ("pins", LINUX, "There are no pins"),
+    ("start_delay", LINUX,
+     "The containers start at once. test_start_at_boot checks it."),
+    ("start_delay", ("zephyr-qemu",),
+     "The flash of this QEMU is only in its memory, so there are no containers after a restart"),
+    ("variable", FIRMWARE,
+     "The shell has no environment variables"),
+)
+
+# The same, but it depends on the board or on the computer. So these tests can also run.
+SOMETIMES = (
+    ("can_crash", BOARDS,
+     "After a restart, somebody has to connect the board to the network. This needs --connect."),
+    ("has_https", BOARDS, "This needs --certificates"),
+    ("has_network", BOARDS, "This needs --address"),
+    ("has_two_terminals", BOARDS,
+     "The second terminal needs --address"),
+    ("has_wasi_sdk", LINUX + FIRMWARE,
+     "It compiles the examples. The computers of CI have it, but not the ones that build the OCI image."),
+    ("other_interface", ("daemonless", "daemon", "nuttx-sim"),
+     "This computer can have no other one"),
+    ("start_delay", BOARDS, "As can_crash"),
+)
+
+
+def compare(target, missing):
+    """missing: the names that the target does not have. Returns what is different from the lists."""
+    allowed = {name for name, names, _ in SKIPS if target in names}
+    sometimes = {name for name, names, _ in SOMETIMES if target in names}
+    return [f"{target} does not have {name}. If this is right, add the reason to skips.py."
+            for name in sorted(missing - allowed - sometimes)] + [
+                f"{target} has {name}, so remove it from skips.py"
+                for name in sorted(allowed - missing)]
