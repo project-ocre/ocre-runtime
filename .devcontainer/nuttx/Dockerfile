@@ -59,11 +59,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     gperf \
     kconfig-frontends-nox \
+    libcurl4-openssl-dev \
     libelf-dev \
     libfdt1 \
     libglib2.0-0t64 \
     libnewlib-arm-none-eabi \
     libslirp0 \
+    libssl-dev \
     openssh-client \
     openssl \
     python3 \

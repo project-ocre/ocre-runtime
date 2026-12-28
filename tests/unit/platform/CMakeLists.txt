@@ -140,3 +140,14 @@ ocre_add_random_test_zephyr(simulator CONFIG_CSPRNG_ENABLED CONFIG_FAKE_ENTROPY_
     SECURE_RESULT=-ENOTSUP SECURE_CONTENT="ppp-")
 ocre_add_random_test_zephyr(timer CONFIG_TEST_CSPRNG_GENERATOR SECURE_RESULT=-ENOTSUP SECURE_CONTENT="ppp-")
 ocre_add_random_test_zephyr(test CONFIG_OCRE_VFS_RANDOM_TEST SECURE_RESULT=0 SECURE_CONTENT="ppp-")
+
+# For a firmware without encryption
+ocre_add_unit_test(tls_none
+    SOURCES
+        tls_none.c
+        ../../../src/platform/common/tls_none.c
+)
+
+target_include_directories(test_tls_none PRIVATE
+    ../../../src/platform/include
+)

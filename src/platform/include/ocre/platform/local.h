@@ -74,6 +74,17 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
 ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, size_t *fd_count);
 
 /**
+ * @brief Create a pipe whose ends can be sent along. This is only for the monolithic mode.
+ *
+ * Each end can be closed after it was sent, and has its own O_NONBLOCK.
+ *
+ * @param[out] ends The first one is for reading, and the second one for writing
+ *
+ * @return 0 on success, negative on failure. In this case errno is set.
+ */
+int ocre_platform_local_pipe(int ends[2]);
+
+/**
  * @brief Throw away what is written to a received file descriptor from now on, because the client is gone
  */
 void ocre_platform_local_discard(int fd);

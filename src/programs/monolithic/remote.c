@@ -1,0 +1,332 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <ocre/ipc/address.h>
+#include <ocre/ipc/key.h>
+#include <ocre/ipc/tcp.h>
+#include <ocre/platform/config.h>
+#include <ocre/platform/event.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/log.h>
+
+#include "../common/bridge.h"
+#include "remote.h"
+#include "server.h"
+
+LOG_MODULE_REGISTER(ocre_remote, CONFIG_OCRE_LOG_LEVEL);
+
+#define PLACES	       CONFIG_OCRE_REMOTE_MAX_CLIENTS
+
+/* If poll() fails, for example because there is no memory */
+#define RETRY_DELAY_US 100000
+
+struct client {
+	struct ocre_bridge *bridge; /* NULL if this place is free */
+	struct ocre_bridge_ops ops;
+	char address[INET6_ADDRSTRLEN];
+};
+
+/* On NuttX, these keep their values after the program ends, so they are initialized each time that it starts */
+static struct client clients[PLACES];
+static const char *server_path;
+static int listener = -1;
+static int wake;
+static pthread_t thread;
+static volatile bool stopping;
+
+static int64_t get_time_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int connect_server(void *arg)
+{
+	(void)arg;
+
+	return ocre_platform_local_connect(server_path);
+}
+
+static int open_pipe(void *arg, int ends[2], bool terminal)
+{
+	(void)arg;
+	(void)terminal; /* The output of a container comes at once anyway */
+
+	return ocre_platform_local_pipe(ends);
+}
+
+static void print_client(void *arg, enum ocre_platform_tls_status status)
+{
+	const struct client *client = arg;
+
+	/* Not the name of its key: without the right key, it can be anything */
+
+	if (status == OCRE_PLATFORM_TLS_READY) {
+		LOG_INF("A client has connected from %s", client->address);
+	} else {
+		LOG_WRN("Refused a client from %s: %s", client->address,
+			status == OCRE_PLATFORM_TLS_REFUSED  ? "it has no valid key"
+			: status == OCRE_PLATFORM_TLS_NO_TLS ? "it does not use a key"
+							     : "it did not finish the encryption");
+	}
+}
+
+#ifdef CONFIG_OCRE_REMOTE_WITHOUT_KEY
+
+static struct ocre_platform_tls *open_tls(int s)
+{
+	(void)s;
+
+	return NULL;
+}
+
+static bool needs_tls(void)
+{
+	return false;
+}
+
+static int check_key_file(struct ocre_error *error)
+{
+	(void)error;
+
+	return 0;
+}
+
+#else
+
+/* The file is read each time. So a key that was removed does not work anymore, without a restart. */
+static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *key)
+{
+	(void)arg;
+
+	struct ocre_error error = {0};
+	const int rc = ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, name, key, &error);
+
+	if (rc < 0) {
+		LOG_ERR("%s", error.text);
+		ocre_error_clear(&error);
+	}
+
+	return rc;
+}
+
+static struct ocre_platform_tls *open_tls(int s)
+{
+	return ocre_platform_tls_open(s, NULL, find_key, NULL);
+}
+
+static bool needs_tls(void)
+{
+	return true;
+}
+
+static int check_key_file(struct ocre_error *error)
+{
+	return ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, NULL, NULL, error);
+}
+
+#endif
+
+static void accept_client(struct client *client)
+{
+	struct sockaddr_storage address;
+	socklen_t len = sizeof(address);
+	struct ocre_platform_tls *tls = NULL;
+
+	const int s = accept(listener, (struct sockaddr *)&address, &len);
+	if (s < 0) {
+		return;
+	}
+
+	const void *number = address.ss_family == AF_INET6 ? (void *)&((struct sockaddr_in6 *)&address)->sin6_addr
+							   : (void *)&((struct sockaddr_in *)&address)->sin_addr;
+
+	if (!inet_ntop(address.ss_family, number, client->address, sizeof(client->address))) {
+		strcpy(client->address, "?");
+	}
+
+	ocre_ipc_tcp_prepare(s);
+
+	if (needs_tls()) {
+		tls = open_tls(s);
+	}
+
+	client->ops = (struct ocre_bridge_ops){
+		.connect = connect_server,
+		.open_pipe = open_pipe,
+		.checked = print_client,
+		.arg = client,
+	};
+
+	if (tls || !needs_tls()) {
+		client->bridge = ocre_bridge_create(&client->ops, s, tls, NULL, get_time_ms());
+	}
+
+	if (!client->bridge) {
+		LOG_ERR("Not enough memory for a client from %s", client->address);
+		close(s);
+	}
+}
+
+/* Wait until something happens, and take care of it. Returns false when there is nothing more to do. */
+static bool process(void)
+{
+	bool active = false;
+	struct client *free_place = NULL;
+	int64_t deadline = INT64_MAX;
+	struct pollfd pfds[2 + PLACES * OCRE_BRIDGE_PFDS];
+
+	const bool end = stopping;
+
+	for (int i = 0; i < PLACES; i++) {
+		struct pollfd *own = &pfds[2 + i * OCRE_BRIDGE_PFDS];
+
+		if (clients[i].bridge) {
+			const int64_t next = ocre_bridge_get_events(clients[i].bridge, own);
+
+			deadline = next < deadline ? next : deadline;
+			active = true;
+		} else {
+			free_place = &clients[i];
+
+			for (int j = 0; j < OCRE_BRIDGE_PFDS; j++) {
+				own[j] = (struct pollfd){.fd = -1};
+			}
+		}
+	}
+
+	if (end && !active) {
+		return false;
+	}
+
+	/* If there is no place, new clients have to wait */
+
+	pfds[0] = (struct pollfd){.fd = free_place && !end ? listener : -1, .events = POLLIN};
+	pfds[1] = (struct pollfd){.fd = end ? -1 : wake, .events = POLLIN};
+
+	const int64_t left = deadline == INT64_MAX ? -1 : deadline - get_time_ms();
+	const int timeout = deadline == INT64_MAX ? -1 : left < 0 ? 0 : left > INT_MAX ? INT_MAX : (int)left;
+
+	if (poll(pfds, sizeof(pfds) / sizeof(pfds[0]), timeout) < 0) {
+		usleep(RETRY_DELAY_US);
+
+		for (size_t i = 0; i < sizeof(pfds) / sizeof(pfds[0]); i++) {
+			pfds[i].revents = 0;
+		}
+	}
+
+	for (int i = 0; i < PLACES; i++) {
+		if (clients[i].bridge &&
+		    !ocre_bridge_handle(clients[i].bridge, &pfds[2 + i * OCRE_BRIDGE_PFDS], get_time_ms())) {
+			ocre_bridge_destroy(clients[i].bridge);
+			clients[i].bridge = NULL;
+		}
+	}
+
+	if (pfds[1].revents) {
+		ocre_platform_event_drain(wake);
+	}
+
+	if (pfds[0].revents) {
+		accept_client(free_place);
+	}
+
+	return true;
+}
+
+static void *remote_thread(void *arg)
+{
+	(void)arg;
+
+	while (process()) {
+	}
+
+	return NULL;
+}
+
+static int start(struct ocre_ipc_address *address, struct ocre_error *error)
+{
+	if (check_key_file(error)) {
+		return -1;
+	}
+
+	const int s = ocre_ipc_tcp_listen(address, error);
+	if (s < 0) {
+		return -1;
+	}
+
+	memset(clients, 0, sizeof(clients));
+	stopping = false;
+	wake = ocre_platform_event_create();
+	listener = s;
+
+	if (wake < 0 || ocred_create_thread(&thread, remote_thread, NULL)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+
+		if (wake >= 0) {
+			close(wake);
+		}
+
+		close(listener);
+		listener = -1;
+		return -1;
+	}
+
+	return 0;
+}
+
+void ocred_remote_start(const char *path)
+{
+	struct ocre_error error = {0};
+	struct ocre_ipc_address address;
+
+	server_path = path;
+	listener = -1;
+
+	if (ocre_ipc_address_parse(CONFIG_OCRE_REMOTE_ADDRESS, &address, &error) || start(&address, &error)) {
+		fprintf(stderr, "There is no remote control: %s\n", error.text);
+		ocre_error_clear(&error);
+		return;
+	}
+
+	fprintf(stderr, "The remote control listens on port %s of '%s'\n", address.port, address.host);
+
+	if (!needs_tls()) {
+		fprintf(stderr, "Warning: there is no key, so everybody who can reach it can control this device\n");
+	}
+}
+
+void ocred_remote_stop(void)
+{
+	if (listener < 0) {
+		return;
+	}
+
+	stopping = true;
+	ocre_platform_event_raise(wake);
+	pthread_join(thread, NULL);
+	close(wake);
+	close(listener);
+	listener = -1;
+}

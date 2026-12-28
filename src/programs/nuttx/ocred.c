@@ -21,6 +21,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 
+#include "../monolithic/remote.h"
 #include "../monolithic/server.h"
 
 static void terminate(int signum)
@@ -80,6 +81,10 @@ static int run(const char *workdir)
 	}
 
 	fprintf(stderr, "Ocre daemon started, listening on '%s'\n", CONFIG_OCRE_SOCKET_PATH);
+
+#ifdef CONFIG_OCRE_REMOTE
+	ocred_remote_start(CONFIG_OCRE_SOCKET_PATH);
+#endif
 
 	ocred_server_run(context);
 
@@ -159,6 +164,10 @@ int main(int argc, char *argv[])
 	const int rc = run(workdir);
 
 	ocred_server_close();
+
+#ifdef CONFIG_OCRE_REMOTE
+	ocred_remote_stop();
+#endif
 
 	return rc ? EXIT_FAILURE : EXIT_SUCCESS;
 }
