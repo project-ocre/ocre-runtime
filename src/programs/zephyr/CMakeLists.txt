@@ -33,6 +33,29 @@ target_link_libraries(OcreServer
 
 add_dependencies(OcreServer zephyr_generated_headers)
 
+# The remote control
+if(CONFIG_OCRE_REMOTE)
+    target_sources(OcreIpc
+        PRIVATE
+        ../../ipc/address.c
+        ../../ipc/channel.c
+        ../../ipc/key.c
+        ../../ipc/tcp.c
+    )
+
+    target_compile_definitions(OcreIpc
+        PUBLIC
+        OCRE_IPC_STREAM_WINDOW=2048
+        OCRE_IPC_STREAM_CHUNK=1024
+    )
+
+    target_sources(OcreServer
+        PRIVATE
+        ../common/bridge.c
+        ../monolithic/remote.c
+    )
+endif()
+
 # The command for the shell of Zephyr. It is a part of the library that the application links to for the command line,
 # and has the client library.
 target_sources(OcreShell

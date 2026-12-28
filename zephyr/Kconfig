@@ -556,6 +556,87 @@ config OCRE_START_DELAY
         If a container resets the device each time that it runs, the user has this time to remove it with "ocre rm".
         With 0, the containers start immediately.
 
+config OCRE_REMOTE
+    bool "Remote control"
+    default n
+    depends on NET_TCP
+    depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
+    select NET_SOCKETS
+    imply NET_TCP_KEEPALIVE
+    help
+        The firmware also listens on a TCP port, so that the "ocre" command of a computer can control the containers of
+        this device, with the options -H and -K. The connection is encrypted, and needs a key.
+
+        It only listens if the file with the keys is there when the device starts.
+
+if OCRE_REMOTE
+
+config OCRE_REMOTE_WITHOUT_KEY
+    bool "Allow the remote control without a key"
+    default n
+    help
+        Only for tests. There is no encryption, and everybody who can reach the device controls it.
+
+config OCRE_REMOTE_TLS
+    def_bool !OCRE_REMOTE_WITHOUT_KEY
+    select PSA_CRYPTO
+    select MBEDTLS
+    select MBEDTLS_CIPHERSUITE_TLS1_3_AES_128_GCM_SHA256
+    select MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
+    select PSA_WANT_ALG_ECDH
+    select PSA_WANT_ALG_HMAC
+    select PSA_WANT_ECC_SECP_R1_256
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+    select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+    select ENTROPY_GENERATOR
+
+config OCRE_REMOTE_ADDRESS
+    string "Address"
+    default "tcp://0.0.0.0:7376"
+    help
+        Where the firmware listens. 0.0.0.0 is for all the networks of the device.
+
+config OCRE_REMOTE_KEY_FILE
+    string "File with the keys"
+    default "/lfs/ocre.key"
+    depends on OCRE_REMOTE_TLS
+    help
+        Each line is NAME:KEY, for one client. The key has 64 hexadecimal digits. It is read again for each connection.
+
+config OCRE_REMOTE_MAX_CLIENTS
+    int "Remote commands at the same time"
+    default 2
+    range 1 16
+    help
+        Including the ones that wait for a container. The others wait until one of them has finished. Each one is also
+        a command of OCRE_MAX_COMMANDS, so with less than this, the shell of the device can always run commands.
+
+        Each one needs up to MBEDTLS_SSL_IN_CONTENT_LEN + MBEDTLS_SSL_OUT_CONTENT_LEN + 20 KB of the C library heap
+        while it is connected, 10 file descriptors, and a socket of NET_MAX_CONTEXTS and NET_MAX_CONN.
+
+# The thread, the server, and what each client needs: the connection, 3 pipes with two ends, the connection to the server
+# with two ends, and the input for the container
+
+config ZVFS_EVENTFD_ADD_SIZE_OCRE_REMOTE
+    int
+    default 1
+
+config ZVFS_OPEN_ADD_SIZE_OCRE_REMOTE
+    int
+    default 21 if OCRE_REMOTE_MAX_CLIENTS <= 2
+    default 41 if OCRE_REMOTE_MAX_CLIENTS <= 4
+    default 161
+
+# The thread waits for all the clients together. Each one can need 6 of these.
+config ZVFS_POLL_MAX
+    default 14 if OCRE_REMOTE_MAX_CLIENTS <= 2
+    default 26 if OCRE_REMOTE_MAX_CLIENTS <= 4
+    default 98
+
+endif # OCRE_REMOTE
+
 endif # OCRE_SHELL
 
 config OCRE_DOWNLOAD_HTTPS
@@ -633,8 +714,8 @@ config MBEDTLS_AES_ROM_TABLES
 endif # OCRE_DOWNLOAD_HTTPS
 
 config OCRE_TLS_TEST_RANDOM
-    bool "Allow https with random numbers that can be predicted, only in a simulator"
-    depends on OCRE_DOWNLOAD_HTTPS
+    bool "Allow TLS with random numbers that can be predicted, only in a simulator"
+    depends on OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS
     depends on ARCH_POSIX || QEMU_TARGET
     depends on FAKE_ENTROPY_NATIVE_SIM || (TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED)
     default n

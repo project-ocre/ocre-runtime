@@ -4573,6 +4573,7 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_test_options")
+    @needs("has_foreground_input")
     def test_large_output(self):
         # Nothing is lost, even if it is slow to read, and more than what the log keeps
         self.ok(f"seq {target.log_size // 3} > large.txt")
@@ -4592,6 +4593,7 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_test_options")
+    @needs("has_foreground_input")
     def test_reader_gone(self):
         # The program is told that nobody reads its output, and exits
         self.assertEqual("y\n", self.ok(
@@ -4601,6 +4603,7 @@ class Pipes(TestCase):
     @needs("has_redirection")
     @needs("has_two_terminals")
     @needs("has_test_options")
+    @needs("has_foreground_input")
     def test_kill_with_endless_output(self):
         second.start_command("yes | ocre run -n c cli.wasm cat > /dev/null")
         second.wait(1)
@@ -4620,6 +4623,7 @@ class Pipes(TestCase):
         self.ok("rm out.txt")
 
     @needs("has_redirection")
+    @needs("has_foreground_input")
     def test_redirection_and_pipe(self):
         # The files are only for the first command
         self.ok("ocre run --rm cli.wasm out one > in.txt")
@@ -4651,9 +4655,16 @@ class Pipes(TestCase):
         self.assertEqual("c\n", self.ok("ocre kill c"))
         self.assertEqual("137\n", self.ok("ocre wait c"))
         second.finish_command()
+        # The same with the other way to end it
+        second.start_command("ocre start c")
+        first.wait(2)
+        self.assertEqual("c\n", self.ok("ocre stop c"))
+        self.assertEqual("143\n", self.ok("ocre wait c"))
+        second.finish_command()
 
     @needs("has_redirection")
     @needs("has_test_options")
+    @needs("has_foreground_input")
     def test_kill_with_blocked_output(self):
         # Nobody reads it, but the pipe is open
         write = target.group(first, "yes | ocre run -n c cli.wasm cat")
@@ -4662,6 +4673,7 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_two_terminals")
+    @needs("has_foreground_input")
     def test_follow_until_removed(self):
         write = target.group(first, "sleep 1", "echo one",
                              "sleep 1", "echo two")
@@ -4673,6 +4685,7 @@ class Pipes(TestCase):
         self.assertEqual({}, self.containers())
 
     @needs("has_redirection")
+    @needs("has_foreground_input")
     def test_input_of_each_start(self):
         # The container is the same, but the input is the one of the command that starts it
         self.ok("ocre create -n c cli.wasm cat")
@@ -4684,6 +4697,7 @@ class Pipes(TestCase):
         self.assertEqual("three\n", self.ok("echo three | ocre start c"))
 
     @needs("has_redirection")
+    @needs("has_foreground_input")
     def test_input_from_the_terminal(self):
         first.start_command(
             f"ocre run -n c cli.wasm {'cat' if target.has_terminal_end else 'line'}")
@@ -5058,9 +5072,10 @@ def main():
     board = programs.add_parser("board", help="with the firmware for Zephyr")
     nuttx_board = programs.add_parser(
         "nuttx-board", help="with the firmware for NuttX")
-    nuttx.add_argument(
-        "--remote", metavar="OCRE",
-        help="path of the command line of this computer, to use it for all the commands, over the network")
+    for arguments in (firmware, nuttx):
+        arguments.add_argument(
+            "--remote", metavar="OCRE",
+            help="path of the command line of this computer, to use it for all the commands, over the network")
     for arguments in (firmware, nuttx, board, nuttx_board):
         arguments.add_argument(
             "--published", action="store_true",
@@ -5126,7 +5141,9 @@ def main():
             args.serial, args.address, args.server, args.certificates,
             args.connect and args.connect.read().splitlines(), args.published)
     else:
-        target = targets.Firmware(args.build_dir, args.published)
+        firmware = targets.ZephyrRemote if args.remote else targets.Firmware
+        target = firmware(args.build_dir, args.published,
+                          *([args.remote] if args.remote else []))
 
     differences = skips.compare(
         target.system, {name for name in needed if not getattr(target, name)}, getattr(args, "published", False))

@@ -17,6 +17,7 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/sys/fdtable.h>
 
+#include <ocre/platform/access.h>
 #include <ocre/platform/local.h>
 #include <ocre/platform/peer.h>
 #include <ocre/platform/stream.h>
@@ -24,7 +25,8 @@
 /*
  * The client and the server are in the same firmware, so a connection is only a structure in the memory. Zephyr also
  * has socketpair(), but both of its ends wait forever if one is closed while the other one is written to or closed. It
- * also cannot tell that the other end was closed if there is nothing to read.
+ * also cannot tell that the other end was closed if there is nothing to read. For the same reasons, this also has the
+ * pipes for the streams of a client in the network.
  */
 
 #define BUFFER_SIZE	 256
@@ -34,6 +36,7 @@
 
 struct end {
 	struct connection *connection;
+	atomic_t count; /* How many file descriptors it has. Only the ends of a pipe can have several. */
 	struct end *other;
 	bool closed;
 	bool nonblocking;
@@ -66,6 +69,11 @@ struct connection {
 	int files[OCRE_PLATFORM_LOCAL_FILES];
 	size_t files_count;
 
+	/* If one of them is the end of a pipe, the server gets the end itself. Then the client can close its own file
+	 * descriptor. Otherwise NULL.
+	 */
+	struct end *pipes[OCRE_PLATFORM_LOCAL_FILES];
+
 	atomic_t references; /* The two ends, and the files of the server */
 };
 
@@ -80,9 +88,19 @@ static struct k_poll_signal new_client = K_POLL_SIGNAL_INITIALIZER(new_client);
 static struct connection *waiting;
 static bool listening;
 
+static int connection_close(void *obj);
+
 static void release(struct connection *connection)
 {
 	if (atomic_dec(&connection->references) == 1) {
+		/* The server did not receive these */
+
+		for (size_t i = 0; i < ARRAY_SIZE(connection->pipes); i++) {
+			if (connection->pipes[i]) {
+				connection_close(connection->pipes[i]);
+			}
+		}
+
 		free(connection);
 	}
 }
@@ -223,6 +241,10 @@ static int connection_close(void *obj)
 {
 	struct end *end = obj;
 	struct connection *connection = end->connection;
+
+	if (atomic_dec(&end->count) > 1) {
+		return 0;
+	}
 
 	if (end == &connection->client) {
 		/* If the server uses one of the files now, this waits until it has finished */
@@ -466,19 +488,18 @@ int ocre_platform_local_accept(int listener)
 	return fd;
 }
 
-int ocre_platform_local_connect(const char *path)
+static struct connection *create_connection(void)
 {
-	ARG_UNUSED(path);
-
 	struct connection *connection = calloc(1, sizeof(*connection));
 	if (!connection) {
 		errno = ENOMEM;
-		return -1;
+		return NULL;
 	}
 
 	struct end *const ends[] = {&connection->client, &connection->server};
 
 	for (size_t i = 0; i < ARRAY_SIZE(ends); i++) {
+		atomic_set(&ends[i]->count, 1);
 		ends[i]->connection = connection;
 		ends[i]->other = ends[1 - i];
 		k_poll_signal_init(&ends[i]->readable);
@@ -491,6 +512,50 @@ int ocre_platform_local_connect(const char *path)
 	k_condvar_init(&connection->changed);
 	atomic_set(&connection->references, ARRAY_SIZE(ends));
 	update(connection);
+
+	return connection;
+}
+
+int ocre_platform_local_pipe(int ends[2])
+{
+	struct connection *connection = create_connection();
+	if (!connection) {
+		return -1;
+	}
+
+	ends[0] = zvfs_reserve_fd();
+	ends[1] = zvfs_reserve_fd();
+
+	if (ends[0] < 0 || ends[1] < 0) {
+		for (int i = 0; i < 2; i++) {
+			if (ends[i] >= 0) {
+				zvfs_free_fd(ends[i]);
+			}
+		}
+
+		free(connection);
+		errno = ENFILE;
+		return -1;
+	}
+
+	/* There are no signals to end a write() that waits */
+
+	connection->server.nonblocking = true;
+
+	zvfs_finalize_fd(ends[0], &connection->client, &connection_vtable.fd_vtable);
+	zvfs_finalize_fd(ends[1], &connection->server, &connection_vtable.fd_vtable);
+
+	return 0;
+}
+
+int ocre_platform_local_connect(const char *path)
+{
+	ARG_UNUSED(path);
+
+	struct connection *connection = create_connection();
+	if (!connection) {
+		return -1;
+	}
 
 	const int fd = zvfs_reserve_fd();
 	if (fd < 0) {
@@ -546,7 +611,14 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
 	k_mutex_lock(&end->connection->mutex, K_FOREVER);
 
 	for (size_t i = 0; i < fd_count; i++) {
+		struct end *pipe = zvfs_get_fd_obj(fds[i], &connection_vtable.fd_vtable, EBADF);
+
+		if (pipe) {
+			atomic_inc(&pipe->count);
+		}
+
 		end->connection->files[i] = fds[i];
+		end->connection->pipes[i] = pipe;
 	}
 
 	end->connection->files_count = fd_count;
@@ -614,6 +686,21 @@ static void close_borrowed(void *arg)
 	free(borrowed);
 }
 
+/* The file descriptor takes the place of the one that the client had */
+static int open_end(struct end *end)
+{
+	const int fd = zvfs_reserve_fd();
+
+	if (fd < 0) {
+		connection_close(end);
+		return -1;
+	}
+
+	zvfs_finalize_fd(fd, end, &connection_vtable.fd_vtable);
+
+	return fd;
+}
+
 static int borrow(struct connection *connection, int fd)
 {
 	struct borrowed *borrowed = malloc(sizeof(*borrowed));
@@ -645,6 +732,7 @@ static int borrow(struct connection *connection, int fd)
 ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, size_t *fd_count)
 {
 	int files[OCRE_PLATFORM_LOCAL_FILES];
+	struct end *pipes[OCRE_PLATFORM_LOCAL_FILES];
 	struct end *end = zvfs_get_fd_obj(s, &connection_vtable.fd_vtable, EBADF);
 
 	if (!end) {
@@ -663,6 +751,8 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 	const size_t count = connection->files_count;
 
 	memcpy(files, connection->files, sizeof(files));
+	memcpy(pipes, connection->pipes, sizeof(pipes));
+	memset(connection->pipes, 0, sizeof(connection->pipes));
 	connection->files_count = 0;
 
 	k_mutex_unlock(&connection->mutex);
@@ -671,11 +761,17 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 
 	for (size_t i = 0; i < count; i++) {
 		if (*fd_count == OCRE_PLATFORM_LOCAL_FILES) {
+			for (; i < count; i++) {
+				if (pipes[i]) {
+					connection_close(pipes[i]);
+				}
+			}
+
 			errno = EPROTO;
 			return -1;
 		}
 
-		fds[*fd_count] = borrow(connection, files[i]);
+		fds[*fd_count] = pipes[i] ? open_end(pipes[i]) : borrow(connection, files[i]);
 		*fd_count += fds[*fd_count] >= 0 ? 1 : 0;
 	}
 
@@ -761,4 +857,11 @@ char *ocre_platform_explain_access(const char *path)
 	ARG_UNUSED(path);
 
 	return NULL;
+}
+
+bool ocre_platform_is_private(int fd)
+{
+	ARG_UNUSED(fd);
+
+	return true;
 }

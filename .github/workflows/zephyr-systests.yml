@@ -81,7 +81,7 @@ jobs:
 
   cli:
     name: Command Line
-    timeout-minutes: 25
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
@@ -128,6 +128,16 @@ jobs:
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/cli/test_cli.py firmware build
+
+      # With the same firmware, and the ocre command of this computer
+      - name: Run test with the remote control
+        if: startsWith(matrix.board, 'native_sim')
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          cmake -S ocre-runtime -B build.client
+          cmake --build build.client --target ocre_cli -j "$(nproc)"
+          ocre-runtime/tests/system/cli/test_cli.py firmware build \
+            --remote build.client/src/programs/daemon/ocre
 
       - name: Collect the coverage
         if: startsWith(matrix.board, 'native_sim')

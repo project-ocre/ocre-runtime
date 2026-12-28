@@ -7,9 +7,26 @@
 
 #include <pthread.h>
 
+#include <zephyr/toolchain.h>
+
 #include <ocre/shell/zephyr.h>
 
+#include "../monolithic/remote.h"
 #include "../monolithic/server.h"
+
+#ifdef CONFIG_OCRE_REMOTE
+/* What it waits for: a new client, the end, and for each client at most 6 events */
+BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 2 + 6 * CONFIG_OCRE_REMOTE_MAX_CLIENTS,
+	     "Set CONFIG_ZVFS_POLL_MAX to at least 2 + 6 * CONFIG_OCRE_REMOTE_MAX_CLIENTS");
+#endif
+
+/* The generator of native_sim always gives the same numbers, as for the downloads with https */
+
+#if defined(CONFIG_OCRE_REMOTE_TLS) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM) &&                                        \
+	(!defined(CONFIG_CSPRNG_ENABLED) || defined(CONFIG_TEST_CSPRNG_GENERATOR) ||                                   \
+	 defined(CONFIG_FAKE_ENTROPY_NATIVE_SIM))
+#error "CONFIG_OCRE_REMOTE needs a source of random numbers in the hardware (zephyr,entropy in the devicetree)"
+#endif
 
 int ocre_shell_zephyr_listen(void)
 {
@@ -18,7 +35,11 @@ int ocre_shell_zephyr_listen(void)
 
 void ocre_shell_zephyr_serve(struct ocre_context *context)
 {
-	/* Nothing stops it */
+	/* Nothing stops them */
+
+#ifdef CONFIG_OCRE_REMOTE
+	ocred_remote_start(NULL);
+#endif
 
 	ocred_server_run(context);
 }
