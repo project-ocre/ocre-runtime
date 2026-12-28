@@ -125,6 +125,7 @@ An application gets its [images](../../using/Images.md) with these functions. Cr
 | `ocre_context_inspect_image()` | Calls a function for each [field](../../using/cli/ocre.md#image-inspect) of an image, with its name and its value. So your application can show to a user what an image needs, and ask |
 | `ocre_context_tag_image()` | Gives an image another name |
 | `ocre_context_remove_image()` | Removes a name, and with the last one the image |
+| `ocre_context_prune_images()` | Removes all the images that nobody uses, as [`ocre image prune`](../../using/cli/ocre.md#image-prune), and calls a function for each one |
 
 This is how to download an image if it is not there yet:
 
@@ -140,6 +141,7 @@ if (ocre_context_get_images(ocre, "ghcr.io/user/hello:1.0", NULL, NULL, NULL)) {
 
 - The third argument of `ocre_context_pull_image()` is a `struct ocre_image_options`, with `platform` and `plain_http`, as in [`ocre pull`](../../using/cli/ocre.md#image-pull). `ocre_context_load_image()` has it too. `NULL` means the defaults. The next one is a terminal for the progress on Linux, or -1.
 - `ocre_context_pull_image()` needs one more library or option: on Linux, link `OcrePull`. On NuttX, enable `CONFIG_NETUTILS_WEBCLIENT`. On Zephyr, enable `CONFIG_OCRE_DOWNLOAD`, and link `OcrePull`. The other functions are always there.
+- The [trusted keys](../../using/Images.md#only-run-signed-images), the file [`registries`](../../using/Images.md#certificates-mirrors-and-http) and `auth.json` are used in the same way as with the `ocre` command. There is no function to change them, so that only someone who can write these files decides whom the device trusts.
 - If your application has its image in its own memory, as the [mini](../samples/mini.md) sample, write it to a file, and load this.
 - The same image can be loaded as often as you want. What is already here is not stored twice.
 

@@ -428,7 +428,9 @@ With https, the certificate of the server and its name are always verified, and 
 - A redirection to another server is followed, at most 10 times. If the first server has https, it never goes to http.
 - The registry can send a warning to the user, for example that an image is old. The command prints it.
 - The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds.
-- If the connection is lost, the download fails. Nothing is left of it, and the next one starts at the beginning.
+- If the connection is lost, the command connects again and continues where it was, up to 5 times. After this, the download fails. Nothing is left of it, and the next one starts at the beginning.
+- What is special about a registry, such as a mirror or a certificate, is in the file [`registries`](../Images.md#certificates-mirrors-and-http).
+- If there are trusted keys, the image must have a [signature](../Images.md#only-run-signed-images).
 
 #### Differences between the systems
 
@@ -458,7 +460,9 @@ If the reason is the image and not the network, check [this list](../Images.md#i
 
 | Reason | What to do |
 |--------|------------|
-| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not logged in |
+| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not allowed to see it. If it is private, use [`ocre login`](#login) |
+| `'ghcr.io' does not accept this user and password` | Use `ocre login` again. A token can have expired, or have no permission to read this image |
+| `Line 2 of '...' is not valid: '...'` | Correct the file [`registries`](../Images.md#certificates-mirrors-and-http) |
 | `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
 | `The registry has no image for this name anymore` | The tag was removed while Ocre downloaded it. Try it again |
 | `The data does not match its digest` | An error in the network, or somebody has changed the data. Try it again |
@@ -567,6 +571,7 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 | `port` | The ports of `EXPOSE`, such as `80/tcp` |
 | `need` | What it [needs](../Images.md#what-an-image-needs), as `NAME=TEXT`. The text is the one of the [label](../../containers/ImageFormat.md#the-labels-of-a-need) |
 | `label` | All the other labels, as `NAME=VALUE` |
+| `signature` | The file of the trusted key with which the image is signed. It is missing if there is no valid signature, or no trusted key |
 | `warning` | What `ocre create` would say, and what is still experimental |
 
 A line feed in a value is written as `\n`, and `\` as `\\`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
@@ -588,6 +593,44 @@ Usage: `ocre image rm IMAGE...`
 If a container uses the image, its last name cannot be removed, even if the container is not running, because it could not be started again. Remove the container first.
 
 With a digest, this removes the image with all its names.
+
+### `image prune`
+
+Removes the images that have no name anymore, and that no container uses. It prints each one, and then how many they are and their size.
+
+Usage: `ocre image prune [-a] [-n]`
+
+Options:
+
+- `-a`: Also removes the images that have a name, if no container uses them.
+- `-n`: Removes nothing, and only prints what it would remove.
+
+It does not ask before.
+
+## Registries
+
+### `login`
+
+Saves the user and the password for a registry, for [private images](../Images.md#a-private-registry). It first asks the registry if they are right.
+
+Usage: `ocre login -u USER [--password-stdin] REGISTRY`
+
+Options:
+
+- `-u USER`: The name of the user. Needed.
+- `--password-stdin`: Reads the password from the standard input. Without it, the command asks for it in the terminal, and does not show what you type.
+
+If there is already one for this registry, it is replaced. There is no option for the password itself, because other users could see it. The password is not encrypted in the file, so use a token that can only read.
+
+With the daemon, everybody who can control it uses the same password. A client that connects over the network without encryption cannot send one. <!-- only: daemon -->
+
+On Zephyr, `--password-stdin` is not possible. <!-- only: zephyr -->
+
+### `logout`
+
+Removes the user and the password for a registry.
+
+Usage: `ocre logout REGISTRY`
 
 ## Volumes
 
@@ -804,6 +847,8 @@ Daemonless: <!-- only: website -->
 | Path | What it is |
 |------|------------|
 | `~/.local/share/ocre` | The default working directory. It is created if it does not exist. Only this user can read it |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemonless.md#working-directory), the default working directory is `./src/ocre/var/lib/ocre`.
 

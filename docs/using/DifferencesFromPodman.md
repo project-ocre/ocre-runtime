@@ -23,9 +23,9 @@ The tables say `Podman` for both, except where Docker does something else.
 |---|---|---|---|
 | Platform | `linux/amd64`, `linux/arm64` and others | `wasip1/wasm`, `wasip1/wasm/lime1`, and [compiled programs](../containers/ImageFormat.md#aot) for the processor. `linux/...` is refused before the download | Build the program for `wasip1/wasm` |
 | A component (WASI preview 2) | `crun` decides | Refused | Build a module, with the target `wasm32-wasip1` |
-| An image of `FROM alpine` or another system | Usual | Refused, because its files are not one WebAssembly program | Use `FROM scratch` |
+| An image of `FROM alpine` or another system | Usual | Refused, because its platform is `linux/...` and its program is not WebAssembly | Use `FROM scratch` |
 | Programs in an image | Any number | One | Make one image for each program |
-| Other files in an image | Yes | Refused | Give them with `-v`, or put them in the program |
+| Other files in an image | Yes | Yes, at most 4096 on Linux and 256 on a board | |
 | Layers with zstd | Yes | Refused | `compression=gzip`, or `uncompressed` for boards |
 | Layers with gzip | Usual | Yes. On a board, they need more memory, and cannot be saved | `compression=uncompressed` |
 | Wasm OCI Artifact, as from `wkg` or `oras` | `podman load` refuses it | Yes, without settings | |
@@ -53,9 +53,14 @@ The tables say `Podman` for both, except where Docker does something else.
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
-| Files without any option | The container has the files of the image, and can write everywhere | There are no files, and nothing can be written | `-v`, or `-k filesystem` for its own directory |
-| `VOLUME /data` without `-v` | Creates a volume without a name | Creates nothing. There is a warning, and the directory does not exist | `-v NAME:/data` |
-| `VOLUME /data` with `-k filesystem` | There is no such option | A directory of the container, which is deleted with it | |
+| Files of the image | The container can change them. The changes are lost with the container | Read-only. A write fails with `EROFS` | `VOLUME`, with `-v` or `-k filesystem` |
+| Files that are not in the image | The container can write everywhere | Nothing can be written | `-v`, or `-k filesystem` for its own directory |
+| Links in the image | Yes | Yes, at most 8 one after the other | |
+| Devices and named pipes in the image | Yes | Refused | [Drivers](vfs/README.md) |
+| `VOLUME /data` with `-v NAME:/data` | A new volume gets a copy of the files of the image | The same | |
+| `VOLUME /data` without `-v` | Creates a volume without a name | Creates nothing. There is a warning, and `/data` is read-only | `-v NAME:/data` |
+| `VOLUME /data` with `-k filesystem` | There is no such option | Its own copy for the container, which is deleted with it | |
+| `-v NAME:/web` without `VOLUME /web` | A new volume gets a copy of the files of the image | It stays empty | Add `VOLUME /web` to the image |
 | `-v` on `/` | Not allowed | The same | [`-D /=bind,src=...`](vfs/drivers/bind.md) |
 | `-v /srv/data:/data`, and `/srv/data` does not exist | Podman: an error. Docker: creates it | An error | Create it first |
 | Options of `-v` | `ro`, `rw`, `z`, `Z`, `U` and others | Only `ro` | |
@@ -115,6 +120,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `exec` | Runs another program in the container | There is no such command, because an image has only one program | |
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
 | `volume create` | Creates a volume | There is no such command. `-v NAME:/PATH` creates it | |
+| `image prune` | `-a` also removes the images with a name. It asks before | The same, but it does not ask. `-n` only shows what it would remove | |
 | `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same | |
 | `--memory`, `--cpus` and other limits | Yes | They do not exist | The [program itself](../containers/WritingContainers.md#memory) can have a maximum memory |
 
@@ -133,6 +139,20 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `load -t NAME` | It does not exist | The name for the image | |
 | `save` in the format of OCI | Podman: only with `--format oci-archive` | Always | |
 | The digest after `save` | Podman: another one, except with `--uncompressed` for an image that is not compressed. Docker: the same | Always the same. On a board, an image that was compressed cannot be saved | `compression=uncompressed` |
+
+## Registries and signatures
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `login` | `-u`, `-p`, `--password-stdin` | `-u` and `--password-stdin`. There is no `-p`, because others can see it | |
+| Where the login is saved | Podman: `$XDG_RUNTIME_DIR/containers/auth.json`. Docker: `~/.docker/config.json` | `auth.json` in the working directory, in the same format. On Linux, the two others are read too | |
+| Programs for passwords, `credHelpers` | Yes | No | `ocre login` |
+| Mirrors, http, and certificates of a registry | Podman: `registries.conf` and `certs.d`. Docker: `daemon.json` and `certs.d` | The file [`registries`](Images.md#certificates-mirrors-and-http), and `/etc/containers/certs.d` on Linux | |
+| A list of registries for names without one | Podman: `unqualified-search-registries` | There is none | Write the full name |
+| Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](Images.md#only-run-signed-images) in a directory | |
+| Signatures with an account and the public log of Sigstore | Podman: yes | No, only with a key pair | `cosign sign --key` |
+| Without any setting | Everything is accepted | The same | |
+| The signature after `save` | Lost | Kept | |
 
 ## Run the same image in both
 

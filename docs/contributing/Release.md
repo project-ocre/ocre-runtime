@@ -129,6 +129,8 @@ Do the same for the [images of the samples](#the-images-of-the-samples). Each on
 | `0.9`, `latest` | With each release. The documentation uses `0.9` |
 | `edge` | With each change of the main branch |
 
+The workflow also signs them, with the [key of the project](../containers/BuildingImages.md#the-key-of-the-ocre-project), and adds an SBOM. The private key is a secret of the organization on GitHub, and only this workflow can use it.
+
 So release `ocre-sdk` before Ocre, and then check the first command of the [quick start](../using/QuickStart.md#linux) on a computer that is not logged in.
 
 ## The files

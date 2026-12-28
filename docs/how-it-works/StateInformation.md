@@ -24,7 +24,13 @@ The structure of this directory is described below. Currently it holds these dir
 - `images`
 - `containers`
 - `volumes`, once there is a volume
+- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/Images.md#only-run-signed-images) that sign images. On Linux, this is `/etc/ocre/trust`
 - `buses`, on Linux, once a container used the driver [`messages`](../using/vfs/drivers/messages.md), was a server with [`stream`](../using/vfs/drivers/stream.md), or used [`pipe`](../using/vfs/drivers/pipe.md)
+
+There can also be these files:
+
+- `auth.json`: what [`ocre login`](../using/cli/ocre.md#login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
+- `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is `/etc/ocre/registries`
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
 
@@ -41,6 +47,7 @@ images/
     index
     manifest
     config
+    signature
     info
   layers/
     7d59d4245d3a...
@@ -51,6 +58,7 @@ images/
 | `names` | A line `NAME=DIGEST` for each name, such as `ghcr.io/user/hello:1.0=sha256:4f1d...`. Two names can have the same digest |
 | `sha256-HEX` | A directory for each image. `HEX` are the 64 digits of its digest |
 | `index`, `manifest`, `config` | The JSON files of the image, exactly as they came. `index` is only there if the image has one |
+| `signature` | The [signature](../containers/ImageFormat.md#signatures), as it came. Only if the image has one |
 | `info` | What Ocre needs from them, as a list of `name=value` in the format of the [settings of a container](#settings-of-a-container). It is written last. A directory without it is not an image |
 | `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
 | `layers/HEX.gz` | On Linux, the same layer as it came, if it was compressed. `ocre save` needs it |
@@ -128,7 +136,7 @@ A new version of Ocre must be able to load the containers that an old one saved.
 
 ### `volumes`
 
-Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. More than one container can use the same volume, also at the same time.
+Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. If the image has a [volume](../containers/ImageFormat.md#volumes) at this path, its files are copied then. They are first in a hidden directory, so after a power loss the volume is complete or not there. More than one container can use the same volume, also at the same time.
 
 Ocre never removes a volume by itself. Use `ocre volume rm`, which refuses to remove a volume that a container uses.
 

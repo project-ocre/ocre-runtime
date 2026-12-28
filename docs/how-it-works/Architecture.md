@@ -163,6 +163,6 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 What this does not do:
 
 - There is no limit for the time of the processor, or for the space in a volume. A container can make the others slow.
-- An error in the runtime engine could allow a container to leave it. On Linux it would then have the permissions of the user that runs Ocre, and on a microcontroller, access to everything. So only run images from somebody that you trust, and keep Ocre up to date.
+- An error in the runtime engine could allow a container to leave it. On Linux it would then have the permissions of the user that runs Ocre, and on a microcontroller, access to everything. So only run images from somebody that you trust, and keep Ocre up to date. With [signatures](../using/Images.md#only-run-signed-images), Ocre checks who has made an image.
 
 If you find a problem of this type, please [report it in private](../../.github/SECURITY.md).

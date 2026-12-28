@@ -32,6 +32,8 @@ ocre run -v /srv/data:/data my-image
 - With `:ro` or the option `ro`, only a need with `ro` fits.
 - `-k filesystem` fits too, if the image has a [`VOLUME`](../../../containers/ImageFormat.md#volumes) with the same path. Without `VOLUME`, the directory would not exist in the root directory of the container.
 
+The [files of the image](../../../containers/ImageFormat.md#files-of-an-image) fit only a need with `ro`. So such a need is never missing if the image has the directory itself, and says nothing new.
+
 `VOLUME /data` alone is the optional form: without a volume, there is only a warning. With the need, the container is not created.
 
 What the program can do is in the section [A directory](../drivers/bind.md#a-directory) of the driver, and in [Files](../../../containers/WritingContainers.md#files).

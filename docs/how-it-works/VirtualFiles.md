@@ -105,6 +105,15 @@ Each container has these. They are always taken in this order:
 
 A file has a counter of its users. A function that is using it keeps it alive, also if another thread closes it. The driver is told with `close()` when nobody uses it anymore.
 
+## The files of an image
+
+The driver `image`, in `src/vfs/drivers/image.c`, serves the [files of an image](../containers/ImageFormat.md#files-of-an-image) from its layers. It cannot be chosen with `-D`: Ocre mounts it by itself, once for each entry at the top of the image.
+
+- When the container is created, and again when it is loaded or started in its own process, the driver reads the headers of all the layers. It makes a table with the path, the layer, the position and the size of each file. A later layer replaces the entries of the ones before.
+- `read()` reads from the position in the tar file. So nothing is stored twice, and littlefs and FAT do not limit the names: `A` and `a` are two files.
+- A symbolic link is followed in the table. So it cannot lead out of the image, and `..` stops at the top.
+- A [volume](../containers/ImageFormat.md#volumes) gets its copy from the same table, with the functions for a directory of the host. Before a file is written, its path is checked again. Links are copied as the files to which they lead.
+
 ## Between containers
 
 Some drivers connect containers, such as [`messages`](../using/vfs/drivers/messages.md), [`stream`](../using/vfs/drivers/stream.md) and [`pipe`](../using/vfs/drivers/pipe.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on what they send.

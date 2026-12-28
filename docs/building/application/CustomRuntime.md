@@ -118,6 +118,7 @@ Ocre reads the image, checks its digest, and gives the engine the place of the p
 
 - It is a part of a larger file, because the layer stays a tar file. It begins at the byte `img_offset` of the file `img_path`, and has `img_size` bytes. The offset is a multiple of 512.
 - The file does not change while the container exists. Open it only for reading.
+- If the image has [other files](../../containers/ImageFormat.md#files-of-an-image), your engine does not get them, because only the built-in one can serve them. Whoever creates the container gets a warning. The copy in a volume works with every engine.
 - Ocre only checks the first bytes of the program for its own platforms. Yours can have any content, so do not trust it.
 
 If the program is not valid, `create()` must fail, and [tell the user](#tell-the-user-what-is-wrong) why.

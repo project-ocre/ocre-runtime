@@ -129,6 +129,7 @@ Some relevant build-time variables are described below:
 - `OCRE_PRELOADED_IMAGES`: List of absolute paths of images (`.tar`) to be added to the state information directory. [`ocre-image`](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes them. A `.wasm` file is an error.
 - `OCRE_SDK_PRELOADED_IMAGES`: List of examples of the ocre-sdk submodule, such as `hello-world`. The build makes an image of each one, with the same name, and adds it to the state information directory.
 - `OCRE_HTTPS_CA_FILES`: List of absolute paths of the [certificates to trust](../building/application/ZephyrConfiguration.md#trusted-certificates) for downloads with https. For `native_sim` and QEMU, the `firmware` sample has a [default](../building/samples/firmware.md#https-with-zephyr).
+- `OCRE_TRUST_FILES`: List of absolute paths of the public keys that [sign the images](../building/application/ZephyrConfiguration.md#images).
 
 ### Storage partition
 

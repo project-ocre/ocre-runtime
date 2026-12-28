@@ -37,7 +37,7 @@ For users: install Ocre, configure it, and run containers.
 - [Ocre in Docker and Podman](using/OciImage.md): Ocre itself in a container, to try it or for a server
 - [Firmware of a release](building/samples/firmware.md#the-firmware-of-a-release): ready to flash, for the boards with NuttX or Zephyr
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
-- [Images](using/Images.md): their names, how to get them, what they need, and what to do if one is refused
+- [Images](using/Images.md): their names, how to get them, what they need, who has signed them, and what to do if one is refused
 - [Differences from Podman and Docker](using/DifferencesFromPodman.md): for anyone who knows one of them
 - [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
 - [Remote control](using/RemoteControl.md): the `ocre` command on your computer, for the containers of another system

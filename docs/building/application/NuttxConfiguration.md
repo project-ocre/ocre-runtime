@@ -219,10 +219,12 @@ The last one is for `renew`, which asks the router for an address. After a resta
 
 ### Images
 
-The code that reads an [image](../../using/Images.md) is always in the firmware. One part is an option:
+The code that reads an [image](../../using/Images.md) is always in the firmware. These parts are options:
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
+| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/Images.md#only-run-signed-images) that are a part of the firmware: absolute paths of `.pem` files, separated by spaces. With one or more, only signed images are accepted. It needs `CONFIG_CRYPTO_MBEDTLS` |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
 While an image is pulled or loaded, Ocre also needs about 5 KB of the heap, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB.

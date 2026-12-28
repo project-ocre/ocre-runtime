@@ -129,9 +129,12 @@ These are the fields of the config. In a Containerfile, they are the words in th
 
 | The user gives | What `/data` is in the container |
 |---|---|
-| `-v NAME:/data`, or `-v /srv/data:/data` | The volume, or the directory of the host |
-| `-k filesystem` | A directory in the container's own root directory. It is deleted with the container |
-| Neither | It does not exist, and there is a warning |
+| `-v NAME:/data` | The volume. If it is new and empty, it first gets a copy of the files that the image has in `/data` |
+| `-v /srv/data:/data` | The directory of the host, without a copy |
+| `-k filesystem` | Its own copy of these files, in the container's own root directory. It is deleted with the container |
+| Neither | The [files of the image](#files-of-an-image), which are read-only. If it has none there, `/data` does not exist. In both cases, there is a warning |
+
+The copy is made only once: when the volume or the container is created. A new version of the image does not change the files that are already in a volume.
 
 To require it, add a [need](#needs) for the same path: `LABEL org.project-ocre.need.data="/data=directory"`. Then the container is not created without `-v` or `-k filesystem`.
 
@@ -141,10 +144,25 @@ To require it, add a [need](#needs) for the same path: `LABEL org.project-ocre.n
 - **For a board, do not use compression.** To unpack gzip, Ocre needs 41 KB more memory during the download, and `ocre save` then does not work [on a board](../using/Images.md#save-an-image).
 - `./` and `/` at the beginning of a path, and a second `/`, are removed. If a path has `..`, the image is refused.
 - If two layers have the same file, the one of the last layer is used.
+- A file with the name `.wh.NAME` hides `NAME` of the layers before it, and `.wh..wh..opq` hides everything in its directory. These are the rules of OCI for files that a later layer removes.
 
-**An image has exactly one program, and no other files.** An image with other files is refused: `The image has other files, for example '/web/index.html'. This is not supported yet`. Directories are allowed.
+Ocre keeps the tar file as it is, and reads from it. Nothing of a layer becomes a file in the file system of the device, except for the copy in a [volume](#volumes).
 
-Nothing of a layer becomes a file in the file system of the device. Ocre keeps the tar file as it is, and reads from it.
+## Files of an image
+
+An image has one program, and it can have other files, such as the pages of a web server. The container sees them at the same path, without any option:
+
+- **They are read-only.** The program gets the error `EROFS` if it tries to change one. `VOLUME` is for what it [writes](#volumes).
+- They need no right, because they are nothing from outside. All the containers of an image read the same data, so it is stored only once.
+- Each entry at the top of the image, such as `/web`, is one [virtual file or directory](../using/vfs/README.md). `/` itself stays free, so `-k filesystem` works as always.
+- If the user gives something for a longer path, it is inside of it: with `-v uploads:/web/upload`, only this directory of `/web` can be written. If it is the same path, the files of the image are hidden.
+- Links work, also symbolic ones, and at most 8 one after the other. A link never leads out of the image.
+- Ocre ignores the owner, the permissions and the time of a file, because the container does not see users. A device, a named pipe and a sparse file are refused.
+- The program is in the image too, so the container can read it.
+
+If the files are in the image, a need for `directory` or `file` with the word `ro` is already there.
+
+On NuttX and Zephyr, this needs the virtual files, which are enabled in our firmware.
 
 ## Needs
 
@@ -219,6 +237,8 @@ A [protocol](../using/vfs/protocols/README.md) says what the program can do with
 - it serves this protocol, and
 - it has all the words of the need. Without words in the need, only the name of the protocol counts.
 
+The [files of the image](#files-of-an-image) serve `file,ro` and `directory,ro`. So a need without `ro` still asks for a volume.
+
 These words have their own rule:
 
 | Word | Rule |
@@ -252,6 +272,19 @@ Some files give a container nothing from outside. So nobody has to allow them. I
 - It costs memory and an open file, as every virtual file. To prevent it, use [`--no-need NAME`](../using/Images.md#switch-off-a-need).
 - If it is not possible, for example because the driver is not in the firmware or the system has no good random numbers, this counts as not given.
 
+## Signatures
+
+A signature says that the owner of a key has accepted exactly this image. [Images](../using/Images.md#only-run-signed-images) explains how a user chooses the keys, and [Building images](BuildingImages.md#sign-an-image) how to sign. This is the format, which is the one of [cosign](https://github.com/sigstore/cosign) 3 with a key pair:
+
+- The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
+- It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.
+- In a registry, Ocre finds it with the referrers API. If the registry does not have this, it reads the tag `sha256-HEX`, as the specification of OCI says. `HEX` are the digits of the digest.
+- In a file, it is one more entry of `index.json`.
+
+Ocre checks that one of the trusted keys has made the signature, and that the digest in the text is the one of the image. It ignores everything else, such as certificates, annotations and the time.
+
+**A signature does not contain the name or the version of the image.** Somebody who controls the registry can give an older signed image for a tag, or another one that was signed with the same key.
+
 ## Labels of Ocre
 
 | Label | Meaning |
@@ -275,6 +308,7 @@ The data comes from the network, so Ocre checks everything. An image is refused 
 | A key that Ocre reads, twice in the same object | Not allowed, because two programs could understand it differently |
 | Layers | 32 |
 | Manifests in an index | 64 |
+| Files in an image | 4096 on Linux. 256 on NuttX and Zephyr, with an option of the build |
 | A layer after it is unpacked | On Linux 1 GB. On a board, the free space |
 | Digests | Only `sha256` |
 | Sizes | Each file must have exactly the size that the manifest says |

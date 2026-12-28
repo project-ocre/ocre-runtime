@@ -55,7 +55,7 @@ The built-in runtime engine replaces the functions of WASI for files, in `src/ru
 
 ## Images
 
-An image is never unpacked. A layer stays a tar file, and the runtime engine gets the position of the program in it. This has three reasons:
+An image is not unpacked. A layer stays a tar file. The runtime engine gets the position of the program in it, and [a driver](VirtualFiles.md#the-files-of-an-image) serves the other files. This has three reasons:
 
 - The program is only stored once, and `ocre save` gives an image with the same digest.
 - Nothing from an image becomes a file of the system. So a path with `..`, a link or a device in it cannot do any harm.
@@ -65,9 +65,10 @@ This is the order of a download. What is large comes last:
 
 1. The index, if there is one. It is used to choose the [platform](../containers/ImageFormat.md#which-platform-of-an-index).
 2. The manifest and the config. Ocre checks the platform, the runtime engine, and if the labels are valid.
-3. The space: the size of all the new layers, and a reserve of 4 blocks.
-4. The layers that are not here yet. The digest is calculated while the data arrives.
-5. The files with the settings, and at the end the name. Only then the image exists.
+3. The signature, if there are trusted keys.
+4. The space: the size of all the new layers, and a reserve of 4 blocks.
+5. The layers that are not here yet. The digest is calculated while the data arrives.
+6. The files with the settings, and at the end the name. Only then the image exists.
 
 ## Life of a container
 

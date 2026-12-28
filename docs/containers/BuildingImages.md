@@ -88,15 +88,17 @@ sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6
 | `--platform PLATFORM=FILE` | One program of [several](#several-platforms) |
 | `-e NAME=VALUE`, `--env` | An environment variable. The user can replace it |
 | `--volume PATH` | A directory where the program [writes](ImageFormat.md#volumes) |
+| `--file PATH=FILE` | Another file in the image, which the program can [only read](ImageFormat.md#files-of-an-image). If `FILE` is a directory, this is everything in it |
 | `--expose PORT` | A port of a server, such as `80` or `53/udp`. It is only information |
 | `--version`, `--license`, `--source`, `--description` | Information for the user, in the usual labels of OCI. The license is one of the names of SPDX |
 | `--label NAME=VALUE` | Any other label |
 | `--compression none`, `--compression gzip` | If the layer is compressed. The default is `none`, which is [right for a board](ImageFormat.md#layers) |
 | `--artifact` | Makes a Wasm OCI Artifact, for other programs that only read this format. It has no settings. So of the other options, only `--version`, `--license`, `--source` and `--description` are possible, and the program cannot have arguments |
+| `--sign-key FILE`, `--sign-with PROGRAM` | [Signs the image](#sign-an-image) |
 | `--from FILE.toml` | Reads the options [from a file](#options-in-a-file) |
 | `--output-storage DIR` | Writes the image into a working directory of Ocre, and not to a file. The builds of the firmware use it |
 
-The options that add something can be used more than once: `--need`, `--capability`, `--platform`, `--env`, `--volume`, `--expose` and `--label`.
+The options that add something can be used more than once: `--need`, `--capability`, `--platform`, `--env`, `--volume`, `--file`, `--expose` and `--label`.
 
 The time in the image is always `1970-01-01`, so that it does not change the digest. To write another one, set the environment variable `SOURCE_DATE_EPOCH` to a number of seconds since then.
 
@@ -204,6 +206,21 @@ ocre load hello.tar
 
 `--uncompressed` keeps the layer and its digest as they are. Without it, Podman always compresses the layer.
 
+### Other files
+
+An image can have more than the program, for example the pages of a web server:
+
+```dockerfile
+FROM scratch
+COPY server.wasm /
+COPY web /web
+ENTRYPOINT ["/server.wasm"]
+```
+
+With `ocre-image`, this is `--file /web=web`. The program opens the files at their path, such as `/web/index.html`. **It cannot change them.** For a directory where it writes, add `VOLUME`, or `--volume`: [Volumes](ImageFormat.md#volumes) explains what the user then has to do, and what happens with the files that are already in it.
+
+On a board, everything in the image needs space in the flash, also what the program never reads.
+
 ### Compile in the build
 
 A first stage can compile the program, so nobody needs the WASI SDK. It has to run on the platform of your computer, and not on `wasip1/wasm`:
@@ -297,6 +314,45 @@ steps:
 A new package on GitHub can be private. Then make it public in its settings, so that Ocre can pull it without a password.
 
 With Docker, `docker buildx build --push` also works. Replace the option `--output` with `--output type=registry,compression=uncompressed,name=ghcr.io/user/hello:1.0`.
+
+## Sign an image
+
+With a signature, a user can be sure that the image comes from you. [Only run signed images](../using/Images.md#only-run-signed-images) explains how Ocre checks it.
+
+First create a key pair, once. This asks for a new password:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes256 -out release.key
+openssl pkey -in release.key -pubout -out release.pem
+```
+
+`release.key` is the private key. Keep it secret, and keep a copy: without it, you cannot sign new versions for the devices that trust it. `release.pem` is the public key, for everybody who should trust your images.
+
+Then sign the image when you build it, and push both:
+
+```sh
+ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key release.key hello.wasm
+ocre-image push hello.tar
+```
+
+- `ocre-image` never reads the private key. It gives the name of the file to `openssl`, which asks for the password.
+- With `--sign-with cosign`, it uses the program `cosign` instead. Then `--sign-key` can also be the address of a key in a cloud or on a USB device, as `cosign` accepts it.
+- The signature is for the digest. After each change of the image, sign it again.
+
+An image that is already in a registry, for example one that you built with Docker, can be signed with [cosign](https://github.com/sigstore/cosign) 3. Use the digest, and not the tag:
+
+```sh
+openssl pkey -in release.key -out plain.key
+cosign import-key-pair --key plain.key --output-key-prefix release-cosign
+rm plain.key
+cosign sign --key release-cosign.key --use-signing-config=false --tlog-upload=false ghcr.io/user/hello@sha256:DIGEST
+```
+
+The first three commands are only needed once: `cosign` has its own format for a key with a password, so it needs the key without one for a moment. The two options of the last one mean that there is no entry in a public log, which a key of your own does not need.
+
+### The key of the Ocre project
+
+The images in `ghcr.io/project-ocre/ocre-runtime/samples` are signed. The public key is in the file [`ocre.pem`](https://github.com/project-ocre/ocre-sdk/blob/main/ocre.pem) of the Ocre SDK. It is only for these images.
 
 ## A registry for tests
 

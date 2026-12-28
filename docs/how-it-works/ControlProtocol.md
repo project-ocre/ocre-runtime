@@ -116,6 +116,9 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
 | `tag_image`        | `name`, `new_name`           |       | When it is done                         |                                        |
 | `remove_image`     | `name`                       |       | When it is done                         |                                        |
+| `prune_images`     | `all`, `dry_run`             |       | For each image: `name`, or its digest, and `size` | |
+| `login`            | `registry`, `user`, `password` |     | When the registry has accepted it       | Nothing is saved                       |
+| `logout`           | `registry`                   |       | When it is done                         |                                        |
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
 
@@ -127,7 +130,7 @@ In a list, the first field of the answer in the table begins the next entry.
 
 A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
 
-`follow` and `plain_http` can only be `1`. `logs`, `pull` and `save` do not read the first file. `pull` writes the progress to the third one, if it is a terminal.
+`follow`, `plain_http`, `all` and `dry_run` can only be `1`. The daemon never writes a `password` to its log, and refuses `login` if the connection is not local and not encrypted. `logs`, `pull` and `save` do not read the first file. `pull` writes the progress to the third one, if it is a terminal.
 
 ### create
 

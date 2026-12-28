@@ -67,6 +67,8 @@ These are the defaults of the package:
 |------|------------|
 | `/var/lib/ocre` | The working directory. Only the user `ocre` and root can see it |
 | `/run/ocre/ocre.sock` | The control socket |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemon.md#build-it-from-the-source), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`.
 

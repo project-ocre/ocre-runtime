@@ -28,6 +28,7 @@ ocre run -v /srv/app.conf:/etc/app.conf:ro my-image
 
 - If the source is a directory or a device, the need does not fit.
 - With `:ro` or the option `ro`, only a need with `ro` fits.
+- If the [image has this file](../../../containers/ImageFormat.md#files-of-an-image), a need with `ro` is already there. The user can still replace it with another one.
 - Ocre does not look at the content of the file.
 
 What the program can do with it is in the section [A file](../drivers/bind.md#a-file) of the driver. The program can change the content, but it cannot remove or rename the file.

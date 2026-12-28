@@ -116,11 +116,13 @@ A container that asks for `ocre:shared_heap` is also not created if the build do
 
 ## Files
 
-A container without the `filesystem` capability, without mounts and without [virtual files](#virtual-files) has no files at all: every `open()` fails.
+A container without the `filesystem` capability, without mounts and without [virtual files](#virtual-files) has only the files of its image: every other `open()` fails.
+
+The [files of the image](ImageFormat.md#files-of-an-image) are there without any option, but only to read.
 
 With `filesystem`:
 
-- `/` is a directory that belongs to this container only. It is empty when the container is created, except for the [volumes of the image](ImageFormat.md#volumes), which are empty directories. An image cannot have other files than the program.
+- `/` is a directory that belongs to this container only. It is empty when the container is created, except for the [volumes of the image](ImageFormat.md#volumes), which have the files of the image.
 - It is also the current directory, so relative paths work.
 - The files are kept when the container exits, and are there when it starts again.
 - They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, all its containers are removed, unless they are kept (`CONFIG_OCRE_KEEP_CONTAINERS`). The [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs on Linux, and the [firmware](../building/samples/firmware.md) samples for NuttX and Zephyr, keep them until `ocre rm`.

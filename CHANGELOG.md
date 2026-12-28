@@ -22,6 +22,10 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **[Protocols](docs/using/vfs/protocols/README.md)** say what a program can do with a virtual file. An image names one of them, and the user chooses a driver that serves it.
 - **`ocre load` and `ocre save`**, for images in files. `ocre load` also takes a URL. `ocre image inspect` shows what an image has and needs, and `ocre image tag` gives it another name.
 - **[`ocre-image`](docs/containers/BuildingImages.md)** in the Ocre SDK makes an image from a `.wasm` file, pushes it to a registry, and can be a registry for tests. It only needs Python. A Containerfile also works.
+- **An image can have [other files](docs/containers/ImageFormat.md#files-of-an-image)** than its program, and default files for a volume.
+- **[Signed images](docs/using/Images.md#only-run-signed-images):** with trusted keys, Ocre refuses everything that they have not signed. The format is the one of `cosign`.
+- **`ocre login` and `ocre logout`** for private images, and a [file](docs/using/Images.md#certificates-mirrors-and-http) for the mirrors and certificates of registries.
+- **`ocre image prune`** removes the images that nobody uses.
 - The [instructions of Lime1](docs/containers/BuildingImages.md#lime1).
 - **[Ocre in Docker and Podman](docs/using/OciImage.md):** an OCI image with the daemon.
 - **Manual pages** in the packages: `man ocre`, `man ocred`, and `man ocre-vfs` with one page for each driver of the virtual files. They are made from the documentation, so they say the same.
