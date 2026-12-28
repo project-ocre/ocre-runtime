@@ -66,6 +66,14 @@
  * The last pages cannot be used: the runtime engine protects 3 to detect when the stack is full, and the C library
  * another one.
  */
-#define CONFIG_OCRE_CONTAINER_STACK_SIZE (256 * 1024 + 4 * (size_t)sysconf(_SC_PAGESIZE))
+#define CONFIG_OCRE_CONTAINER_STACK_SIZE   (256 * 1024 + 4 * (size_t)sysconf(_SC_PAGESIZE))
+
+/**
+ * @brief Stack of the interpreter for each thread of a container, in bytes
+ *
+ * The functions of an interpreted container have their variables and calls in it. 8 KB, as on the devices, is not
+ * enough for some programs, for example ones in Rust that print formatted text.
+ */
+#define CONFIG_OCRE_INTERPRETER_STACK_SIZE (64 * 1024)
 
 #endif /* OCRE_PLATFORM_POSIX_H */

@@ -129,6 +129,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Random numbers for keys | `getrandom(2)` with `GRND_NONBLOCK` | `getrandom(2)`, if the [options](../building/application/NuttxConfiguration.md#random-numbers) have a good source | `sys_csrand_get()`, if there is [hardware](../building/application/ZephyrConfiguration.md#random-numbers) for it |
 | Lock of the working directory | `flock(2)`, on the file `.lock` in it | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` | A list in memory |
 | Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](../building/application/ZephyrConfiguration.md#stacks) |
+| Stack of the interpreter, for each thread of a container | `CONFIG_OCRE_INTERPRETER_STACK_SIZE`: 64 KB | The same option: 8 KB | The same option: 8 KB |
 | Threads that the containers create | Allocated by the system | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](../building/application/ZephyrConfiguration.md#threads) |
 | Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
 | Download of the images | libcurl | The web client of the NuttX applications, with `CONFIG_NETUTILS_WEBCLIENT` | The HTTP client of Zephyr, with `CONFIG_OCRE_DOWNLOAD` |
@@ -143,7 +144,7 @@ This platform is for POSIX systems. Other ones than Linux may not need `-pthread
 
 **Stack of the containers.** The runtime engine writes to the whole stack of each thread that runs a container, to be sure that it is available. So all of it is really used, and it matters that it is not larger than needed: with the usual default of 8 MB, each container would use 8 MB more. `CONFIG_OCRE_CONTAINER_STACK_SIZE`, in `config.h`, sets the size of these stacks. It is 256 KB, and 4 more pages that cannot be used because they detect when the stack is full. The comment there tells how much was measured. If it is not defined, the containers have the default size of the system.
 
-The calls inside of an interpreted container do not use this stack, but the 8 KB operand stack of the runtime engine. The ones of a container compiled ahead of time do. In both cases, a container with too many nested calls is aborted, and its exit status is not zero.
+The calls inside of an interpreted container do not use this stack, but the operand stack of the runtime engine. `CONFIG_OCRE_INTERPRETER_STACK_SIZE` sets its size, which is 64 KB. The ones of a container compiled ahead of time do. In both cases, a container with too many nested calls is aborted, and its exit status is not zero.
 
 **Container loading.** `mmap(2)` is the recommended way, because the image can then be used where it is, without a copy. If a system does not have it, there are two other implementations: `file_alloc_read.c`, with the functions of POSIX, and `file_alloc_fread.c`, with file streams.
 
