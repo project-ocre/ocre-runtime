@@ -69,6 +69,7 @@ target_link_libraries(OcreContainerProcess
     OcreOutput
     OcrePlatformDownload
     OcreRuntimeWamr
+    OcreVfs
     PUBLIC
     OcreCommon
     OcreIpc

@@ -613,8 +613,10 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,name=led4,out",
 #endif
 #else
-		/* Linux does not have the driver, and on NuttX a pin only has a name */
-		"/dev/x=gpio,port=gpio0,pin=0",
+		/* On NuttX a pin only has a name. On Linux this could never be a chip. */
+		"/dev/x=gpio,port=missing/chip,pin=0",
+		"/dev/x=gpio",
+		"/dev/x=gpio,name=missing/pin,out,edge=both",
 #endif
 #ifdef CONFIG_OCRE_VFS_MMIO
 		"/dev/x=mmio",
@@ -630,8 +632,9 @@ void test_invalid_devices(void)
 		"/dev/x=mmio,addr=0,size=4",
 		"/dev/x=mmio,addr=0x20000000,size=0xfffffffffffffffc",
 #else
-		/* The driver is not in the build */
-		"/dev/x=mmio,addr=0x20000000,size=4",
+		/* The driver is not in the build. If it is, on Linux, these are still wrong, and use no hardware. */
+		"/dev/x=mmio,addr=0x20000000",
+		"/dev/x=mmio,addr=0x20000002,size=4",
 #endif
 	};
 

@@ -75,18 +75,54 @@ if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_STREAM OR CONFIG_OCRE_VFS_PIPE)
     endif()
 endif()
 
-if(CONFIG_OCRE_VFS_GPIO)
-    target_sources(OcreVfs
-        PRIVATE
-        drivers/gpio.c
-    )
+if(ZEPHYR_BASE)
+    if(CONFIG_OCRE_VFS_GPIO)
+        target_sources(OcreVfs
+            PRIVATE
+            drivers/gpio.c
+        )
+    endif()
+
+    if(CONFIG_OCRE_VFS_MMIO)
+        target_sources(OcreVfs
+            PRIVATE
+            drivers/mmio.c
+        )
+    endif()
+else()
+    # Nobody holds the devices of a container that does not run
+    target_compile_definitions(OcreVfs PRIVATE CONFIG_OCRE_VFS_CONFLICT=1)
 endif()
 
-if(CONFIG_OCRE_VFS_MMIO)
-    target_sources(OcreVfs
-        PRIVATE
-        drivers/mmio.c
-    )
+# The other POSIX systems do not have what these need
+if(NOT ZEPHYR_BASE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(OCRE_VFS_GPIO "The driver gpio of the virtual files, for the pins of the board" ON)
+    option(OCRE_VFS_MMIO "The driver mmio of the virtual files, for the registers of a device" ON)
+
+    if(OCRE_VFS_GPIO)
+        include(CheckSymbolExists)
+        check_symbol_exists(GPIO_V2_GET_LINE_IOCTL linux/gpio.h OCRE_HAS_GPIO_V2)
+        if(NOT OCRE_HAS_GPIO_V2)
+            message(FATAL_ERROR "The driver gpio needs the headers of Linux 5.10 or newer. "
+                "To build without it, use -DOCRE_VFS_GPIO=OFF")
+        endif()
+
+        target_compile_definitions(OcreVfs PRIVATE CONFIG_OCRE_VFS_GPIO=1)
+        target_sources(OcreVfs
+            PRIVATE
+            drivers/gpio.c
+            ../platform/linux/gpio.c
+        )
+    endif()
+
+    if(OCRE_VFS_MMIO)
+        target_compile_definitions(OcreVfs PRIVATE CONFIG_OCRE_VFS_MMIO=1 CONFIG_OCRE_VFS_MMIO_MAP=1)
+        target_sources(OcreVfs
+            PRIVATE
+            drivers/mmio.c
+            ../platform/linux/mmio.c
+        )
+    endif()
 endif()
 
 target_link_libraries(OcreVfs

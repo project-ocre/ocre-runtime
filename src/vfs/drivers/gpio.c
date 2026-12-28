@@ -153,6 +153,21 @@ static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platfor
 	return 0;
 }
 
+#ifdef CONFIG_OCRE_VFS_CONFLICT
+static int gpio_conflict(const struct ocre_vfs_options *options, const struct ocre_vfs_options *other,
+			 struct ocre_error *error)
+{
+	struct ocre_platform_gpio_options pin = {0};
+	struct ocre_platform_gpio_options other_pin = {0};
+
+	if (parse_pin(options, &pin, NULL) || parse_pin(other, &other_pin, NULL)) {
+		return 0;
+	}
+
+	return ocre_platform_gpio_conflict(&pin, &other_pin, error);
+}
+#endif
+
 static int gpio_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
 	static const char *const edges[] = {"rising", "falling", "both", NULL}; /* As in ocre_platform_gpio_edge */
@@ -324,6 +339,7 @@ static ssize_t gpio_read(struct ocre_vfs_file *file, void *buffer, size_t size, 
 	return size;
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static ssize_t gpio_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
 {
 	const struct gpio_file *data = file->data;
@@ -379,6 +395,7 @@ static int gpio_poll(struct ocre_vfs_file *file, int64_t *timeout)
 	return OCRE_VFS_READ | (mount->output ? OCRE_VFS_WRITE : 0);
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int gpio_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
 	const int type = find_type(mnt, path);
@@ -427,4 +444,7 @@ const struct ocre_vfs_driver ocre_vfs_gpio_driver = {
 	.poll = gpio_poll,
 	.stat = gpio_stat,
 	.readdir = gpio_readdir,
+#ifdef CONFIG_OCRE_VFS_CONFLICT
+	.conflict = gpio_conflict,
+#endif
 };
