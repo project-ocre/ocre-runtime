@@ -11,7 +11,7 @@ You do not need a board to try Ocre on Zephyr. QEMU emulates a computer with an 
 |---|---|
 | Name in Zephyr | `mps2/an521/cpu0` |
 | What it is | An emulated computer with an Arm Cortex-M33 |
-| Samples | [`firmware`](../../samples/firmware.md), with the script of our tests |
+| Samples | [`firmware`](../../samples/firmware.md) |
 | Memory | The one of the emulated board |
 | Images, volumes and containers | A flash of 8 MB with littlefs. **It is in the RAM, so everything is lost at the end** |
 | Network | An own one, inside of QEMU. There, your computer is `10.0.2.2` |
@@ -20,10 +20,10 @@ The same for NuttX is [QEMU with NuttX](../nuttx/qemu.md).
 
 ## Build
 
-Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. The sample has no files for this board, but the tests have them. Their script builds the same firmware, with a few more options. Run it from the directory of the west workspace, which is the parent of `ocre-runtime`, with an image to try it:
+Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with an image to try it:
 
 ```sh
-ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0 -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -p always -b mps2/an521/cpu0 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
 ```
 
 [Images for Zephyr](../../samples/firmware.md#images-for-zephyr) has more about the images.
@@ -64,7 +64,9 @@ QEMU has its own network, where your computer is `10.0.2.2`. For example, downlo
 ocre:~$ ocre pull http://10.0.2.2:8000/hello-world.wasm
 ```
 
-Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The script forwards two ports of your computer:
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the firmware says when it starts: check the [limitations](#limitations).
+
+Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The sample forwards two ports of your computer:
 
 - 2223, for a second terminal with [SSH](../../../using/RemoteShell.md#zephyr).
 - 2324, for a container that is a server on the port 2324.
@@ -78,4 +80,4 @@ CI uses QEMU for the [system tests on Zephyr](../../../contributing/tests/System
 ## Limitations
 
 - There is no hardware: no sensors, no button, and no LED except for the two emulated pins.
-- There is no source of random numbers in QEMU, so https is not secure. Only use it for tests.
+- QEMU has no source of random numbers for this board, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU with NuttX](../nuttx/qemu.md) has good random numbers.

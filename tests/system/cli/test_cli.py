@@ -2799,6 +2799,37 @@ class PublicServer(TestCase):
         self.assertGreater(self.images()["license"][1], 10000)
 
 
+class RandomNumbers(TestCase):
+    """A device without a source of random numbers"""
+
+    def start_again(self):
+        global first, second
+        first, second = target.crash(first, second)
+
+    @needs("has_random_device")
+    def test_missing_device(self):
+        # It tells what is missing, and nothing uses numbers that others can predict
+        self.addCleanup(self.start_again)
+        terminal, start = target.start_without_random(second)
+        self.addCleanup(terminal.close)
+        self.assertIn("There are no random numbers, so https, SSH and containers without a name do not work. Start QEMU "
+                      "with this option: -device virtio-rng-device,bus=virtio-mmio-bus.1\n", start)
+        output, success = terminal.run(
+            f"ocre pull https://{target.server}:{server.port}/cli.wasm")
+        self.assertFalse(success, output)
+        self.assertIn("': Failed to prepare https: ", output)
+        # What does not need them still works
+        output, success = terminal.run(f"ocre pull {server.url('cli.wasm')}")
+        self.assertTrue(success, output)
+        output, success = terminal.run("ocre create cli.wasm")
+        self.assertFalse(success, output)
+        output, success = terminal.run(
+            "ocre create -n c -D /dev/random=random cli.wasm")
+        self.assertFalse(success, output)
+        self.assertEqual(("hello\n", True), terminal.run(
+            "ocre run --rm -n c cli.wasm out hello"))
+
+
 @needs("has_test_options")
 class SharedMemory(TestCase):
     """Containers with the ocre:shared_heap capability"""
@@ -4845,7 +4876,7 @@ def main():
     elif args.target == "oci":
         target = targets.OciImage(args.ocre, args.image)
     elif args.target == "nuttx":
-        target = targets.Nuttx(args.board, args.build_dir)
+        target = targets.Nuttx(args.board, args.build_dir, args.published)
     elif args.target in ("board", "nuttx-board") and (args.address is None) != (args.server is None):
         parser.error("--address and --server need each other")
     elif args.target in ("board", "nuttx-board") and args.certificates and not args.address:
@@ -4861,7 +4892,7 @@ def main():
             args.serial, args.address, args.server, args.certificates,
             args.connect and args.connect.read().splitlines(), args.published)
     else:
-        target = targets.Firmware(args.build_dir)
+        target = targets.Firmware(args.build_dir, args.published)
 
     differences = skips.compare(
         target.system, {name for name in needed if not getattr(target, name)}, getattr(args, "published", False))

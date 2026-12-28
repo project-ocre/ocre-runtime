@@ -198,7 +198,7 @@ On a real board, do this with the firmware of a release, or with the one from CI
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --published --address 192.168.1.10 --server 192.168.1.2 --connect network.txt
 ```
 
-Such a firmware only trusts public certificate authorities. So here, the test of https downloads a file from GitHub, and needs a connection to the internet. **Only a real board shows if its memory is enough for this,** because the simulators have more.
+A firmware for the users only trusts public certificate authorities. So here, the test of https downloads a file from GitHub, and needs a connection to the internet, also in the simulators and in QEMU. **Only a real board shows if its memory is enough for this,** because the simulators have more.
 
 The cases that need the other options are skipped.
 

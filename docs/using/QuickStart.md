@@ -59,6 +59,8 @@ nsh> ocre run hello-world.wasm
 nsh> poweroff
 ```
 
+`ocre pull` can also download images with http and https, for example from GitHub. The simulator uses the network of your computer. But [https is not secure](../building/boards/nuttx/simulator.md#limitations) there, so only use it for tests.
+
 The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
 
 ## Zephyr
@@ -82,7 +84,7 @@ west update
 Build the firmware, together with an image for a first container, and start it:
 
 ```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
 west build -t run
 ```
 
@@ -91,6 +93,8 @@ In the shell that appears:
 ```
 ocre:~$ ocre run hello-world.wasm
 ```
+
+`ocre pull` can also download images with http and https, for example from GitHub. The last option of the build is for this: the simulator then uses the [network of your computer](../building/boards/zephyr/simulator.md#network). But [https is not secure](../building/boards/zephyr/simulator.md#limitations) there, so only use it for tests.
 
 Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the images and the containers are still there when you start it again.
 

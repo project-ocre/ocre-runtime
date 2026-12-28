@@ -61,7 +61,7 @@ CERTIFICATES=$(grep '^/' src/samples/firmware/certificates.conf | paste -s -d ';
 west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
 ```
 
-The files are in the Devcontainers. The build fails if one of them is missing.
+The files are in the Devcontainers. The build fails if one of them is missing. For the simulator and QEMU, this list is the default.
 
 ## NuttX
 
@@ -82,7 +82,7 @@ The last argument is the board. The [supported ones](../Nuttx.md#boards) have a 
 | Option | What it does |
 |--------|--------------|
 | `-i IMAGE` | Puts an [image](#images-for-nuttx) in the firmware |
-| `-t FILE` | Trusts the certificates in a file, for [downloads with https](#https-with-nuttx) |
+| `-t FILE` | Trusts the certificates in a file, for [downloads with https](#https-with-nuttx). The simulator and QEMU do not need it |
 | `-c FILE` | Adds options of NuttX, one in each line, as in `CONFIG_OCRE_MAX_COMMANDS=16`. If one is there more than once, the last one is used |
 | `-a DIR` | Adds your own applications to the firmware. The directory is like the one of the NuttX applications: for example, it has `examples/my_app`. Enable their options with `-c` |
 
@@ -118,7 +118,12 @@ For more information about build customization, please refer to the [NuttX build
 
 ### https with NuttX
 
-`ocre pull` supports http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the real boards, and the certificates of the authorities that you trust. Without them, all the downloads with https fail. For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
+`ocre pull` supports http and https. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+
+- **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it at its end. If you choose some, it only takes yours.
+- **For a real board,** choose them, because each one needs memory during a download.
+
+For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
 
 ```sh
 src/samples/firmware/nuttx/build.sh -t /absolute/path/isrgrootx1.pem -t /absolute/path/isrg-root-x2.pem esp32s3-devkit
@@ -200,7 +205,12 @@ For more information about build customization, please refer to the [Zephyr buil
 
 ### https with Zephyr
 
-`ocre pull` supports http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the real boards, and the certificates of the authorities that you trust. Without them, all the downloads with https fail. For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
+`ocre pull` supports http and https. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+
+- **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it after the configuration. If you choose some, it only takes yours.
+- **For a real board,** choose them, because each one needs memory during a download.
+
+For example, for a server with a certificate from Let's Encrypt, download [its root certificates](https://letsencrypt.org/certificates/), and add them when you build it:
 
 ```sh
 west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ -- "-DOCRE_HTTPS_CA_FILES=/absolute/path/isrgrootx1.pem;/absolute/path/isrg-root-x2.pem"

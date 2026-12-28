@@ -26,7 +26,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **[Pins](docs/using/vfs/drivers/gpio.md) and [registers](docs/using/vfs/drivers/mmio.md) on Linux too,** for example on a Raspberry Pi, with the same images as on NuttX and Zephyr.
 - **Restart policies:** `--restart` with `no`, `on-failure[:MAX_RETRIES]`, `always` and `unless-stopped`.
 - **Containers after a restart of the system:** they are still there, also on devices, and the ones with the policies `always` and `unless-stopped` start again. In your own application, this is an [option of the build](docs/building/application/ContainerLifetime.md#containers-after-a-restart).
-- **`ocre pull` with https**, also on devices.
+- **`ocre pull` with https**, also on devices, and in the simulators and QEMU to try it.
 - **`ocre stop`**, which asks a container to end. A program can have a handler for `SIGTERM` to save its data. This also happens when the system shuts down.
 - **`ocre pause`** and `ocre unpause` work, on all the systems.
 - **`ocre logs`**, to see the output of a container.

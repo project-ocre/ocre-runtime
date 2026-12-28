@@ -45,7 +45,7 @@ if [ "$SUITE" = cli ]; then
 
     # The others download it. A real board could have no network.
     case "$BOARD" in
-        sim | qemu-*) HTTPS="-c $HERE/../../../src/samples/firmware/nuttx/https.conf -c $HERE/configs/random.conf $HTTPS" ;;
+        sim | qemu-*) ;;
         *)
             IMAGES="$BUILD_DIR/cli.wasm"
             "$HERE/../cli/test_cli.py" image "$IMAGES"

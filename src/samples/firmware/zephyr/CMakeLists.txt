@@ -17,9 +17,46 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_LIST_DIR})
 # append the fstab overlay file to the list of DTC overlay files
 list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
+# It can also come from the environment, and Zephyr only reads that later
+set(OCRE_FIRMWARE_BOARD "${BOARD}")
+if(NOT OCRE_FIRMWARE_BOARD)
+    set(OCRE_FIRMWARE_BOARD "$ENV{BOARD}")
+endif()
+
+# In a simulator, https should work without more options. Its memory is large enough for all the authorities of a release.
+# For a board, the user chooses them.
+if(NOT DEFINED OCRE_HTTPS_CA_FILES AND OCRE_FIRMWARE_BOARD MATCHES "^(native_sim|mps2/an521)")
+    set(OCRE_HTTPS_CA_FILES)
+    set(OCRE_FIRMWARE_MISSING_CA_FILES)
+    file(STRINGS ../certificates.conf OCRE_FIRMWARE_CA_FILES REGEX "^/")
+    foreach(file ${OCRE_FIRMWARE_CA_FILES})
+        if(EXISTS "${file}")
+            list(APPEND OCRE_HTTPS_CA_FILES "${file}")
+        else()
+            list(APPEND OCRE_FIRMWARE_MISSING_CA_FILES "${file}")
+        endif()
+    endforeach()
+    set(OCRE_FIRMWARE_DEFAULT_CA_FILES TRUE)
+endif()
+
+# In QEMU, load also the images, and not only the program
+if(OCRE_FIRMWARE_BOARD MATCHES "^mps2/an521")
+    set(QEMU_KERNEL_OPTION "-device;loader,file=${CMAKE_BINARY_DIR}/zephyr/merged.hex")
+endif()
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project (ocre_sample_firmware)
+
+if(OCRE_FIRMWARE_DEFAULT_CA_FILES AND CONFIG_OCRE_DOWNLOAD_HTTPS)
+    list(LENGTH OCRE_HTTPS_CA_FILES count)
+    set(text "It trusts ${count} certificate authorities for https, from src/samples/firmware/certificates.conf")
+    list(LENGTH OCRE_FIRMWARE_MISSING_CA_FILES count)
+    if(count)
+        string(APPEND text ". This computer does not have the files of ${count} others")
+    endif()
+    message(STATUS "${text}")
+endif()
 
 target_sources(app
     PRIVATE

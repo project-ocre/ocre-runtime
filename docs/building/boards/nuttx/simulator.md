@@ -74,6 +74,8 @@ The simulator uses the sockets of your computer. So `127.0.0.1` is your computer
 nsh> ocre pull http://127.0.0.1:8000/hello-world.wasm
 ```
 
+The simulator finds the servers in the internet by their names, with the DNS servers in the file `/etc/resolv.conf` of your computer. It only reads the file when it starts. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
 A container that is a server uses the port of your computer. There are only sockets for TCP and UDP, without `ifconfig` and `ping`.
 
 For a second terminal, use [SSH](../../../using/RemoteShell.md#nuttx). Its port 2222 is a port of your computer:
@@ -90,5 +92,5 @@ CI uses `sim` for the [system tests on NuttX](../../../contributing/tests/System
 
 - The simulator only runs on Linux.
 - There is no hardware: no sensors, and no LED and button except for the two connected pins.
-- `ocre pull` only supports http, because there is no hardware for the random numbers that https needs. For the same reason, others can predict the key of the SSH server, so only use the server for tests.
+- There is no source of random numbers, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU](qemu.md) has good random numbers.
 - If you stop the SSH server, it cannot start again until you restart the simulator.

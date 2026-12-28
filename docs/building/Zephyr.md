@@ -179,7 +179,7 @@ Please refer to the board specific instructions for more details:
 | [Pimoroni Pico Plus 2 W](boards/zephyr/pico_plus2_w.md) | `pico_plus2/rp2350b/m33_0/w` |
 | [ST B-U585I-IOT02A](boards/zephyr/b_u585i_iot02a.md) | `b_u585i_iot02a` |
 
-The three samples can be built for all of them, except for `mps2/an521/cpu0`, which only the tests and the `firmware` sample use. For another board of Zephyr, check [Add a Zephyr board](boards/AddZephyrBoard.md).
+The three samples can be built for all of them, except for `mps2/an521/cpu0`, which only the `firmware` sample and the tests use. For another board of Zephyr, check [Add a Zephyr board](boards/AddZephyrBoard.md).
 
 ## Your own application
 

@@ -132,7 +132,7 @@ The build script makes the configuration again when one of its files changes, an
 3. `https.conf`, if the file of the board enables the downloads with https
 4. The file of the board, in the directory `boards`
 5. The files of `-c`
-6. The certificates of `-t`, and what the script of the board adds
+6. The certificates of `-t`, or the [default](../building/samples/firmware.md#https-with-nuttx) for the simulator and QEMU, and what the script of the board adds
 
 If a file of `-c` disables https or SSH, the script also removes the options of `https.conf` or `ssh.conf`.
 
