@@ -321,6 +321,7 @@ class TestCase(unittest.TestCase):
     def setUp(self):
         self.pulled = []
         self.addCleanup(self.clean)
+        target.before_test()
 
     def skipTest(self, reason):
         self.skipped = True

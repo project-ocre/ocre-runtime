@@ -197,6 +197,9 @@ class Target:
     #: ocred is a program that the user can start and stop in the shell
     is_nuttx = False
 
+    def before_test(self):
+        """Called before each case"""
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -855,6 +858,8 @@ class Nuttx(Target):
     leave_command = r"printf \\x18 d \\n"
     keeps_results = False
     start_delay = 5
+    #: ocred writes its messages to a file, and not to the console where it was started
+    has_messages_in_file = False
 
     def __init__(self, board, build_dir):
         self.build_dir = os.path.abspath(build_dir)
@@ -908,6 +913,7 @@ class Nuttx(Target):
         self.console = NuttxConsoleTerminal(
             self.command, self.build_dir, self.has_coverage)
         self.console_used = False
+        self.has_messages_in_file = False
         if not self.password:
             self.add_user()
         self.start_ssh_server()
@@ -924,15 +930,34 @@ class Nuttx(Target):
         self.console.expect("listening on port")
         self.console.synchronize()
 
+    def before_test(self):
+        # The system has started ocred, and its messages are in the console. If one comes while the shell writes, both
+        # are mixed. Only the options for the tests disable these messages.
+        if not self.has_test_options and not self.has_messages_in_file:
+            self.stop_daemon()
+            self.has_messages_in_file = True
+            self.start_daemon()
+
     def start_daemon(self):
-        self.console.start_command("ocred &")
-        self.console.expect("Ocre daemon started")
+        if not self.has_messages_in_file:
+            self.console.start_command("ocred &")
+            self.console.expect("Ocre daemon started")
+            self.console.synchronize()
+            return
+        self.console.start_command("ocred 2> /tmp/ocred.txt &")
+        self.console.wait(0.5)
         self.console.synchronize()
+        deadline = time.monotonic() + 60
+        while not self.console.run("ocre ps")[1]:
+            if time.monotonic() > deadline:
+                raise AssertionError("ocred does not start")
+            self.console.wait(0.5)
 
     def stop_daemon(self):
         """Returns when it has ended"""
         self.console.start_command("pkill -15 ocred")
-        self.console.expect("Ocre daemon stopping")
+        if not self.has_messages_in_file:
+            self.console.expect("Ocre daemon stopping")
         deadline = time.monotonic() + 60
         while True:
             # The commands that wait for a container also end now, and their output can be in the middle of a command
@@ -1067,6 +1092,7 @@ class NuttxBoard(Nuttx):
             second.close()
         self.console.close()
         self.console = NuttxSerialTerminal(self.serial)
+        self.has_messages_in_file = False
         self.has_connection = False
         return self.console, None
 
