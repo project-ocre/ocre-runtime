@@ -86,7 +86,7 @@ The container is not created if the options are wrong, if the addresses are not 
 
 ## Security
 
-Who can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So on Linux, use a UIO device, and give it to the user of Ocre. Do not run Ocre as root only for this. The permission of `/dev/mem` alone is not enough for another user: the kernel also wants the capability `CAP_SYS_RAWIO`, and who has it can change the whole system.
+Whoever can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So on Linux, use a UIO device, and give it to the user of Ocre. Do not run Ocre as root only for this. The permission of `/dev/mem` alone is not enough for another user: the kernel also wants the capability `CAP_SYS_RAWIO`, and who has it can change the whole system.
 
 <!-- only: nuttx, zephyr -->
 

@@ -52,7 +52,7 @@ Each time that the file is opened, it is another timer. If there is an option, i
 | `every TIME` | Starts it, to expire again and again |
 | `every TIME after TIME` | The same, but the first time is different. The second time in the command is the first one that passes |
 | `once TIME` | Starts it, to expire once |
-| `stop` | Stops it. Who waits in `read()` then gets the end of the file |
+| `stop` | Stops it. Whoever waits in `read()` then gets the end of the file |
 
 A time has the same form as in the options, such as `every 10s after 250ms`. There is exactly one space between the words. An end of the line after the command is allowed. A new command replaces the one before, also what has expired and was not read yet.
 

@@ -157,4 +157,4 @@ The exit codes and the logs are not saved, because this would be a write each ti
 
 If the flash is full, `ocre_context_create_container()` fails and nothing is left. If the power is lost in the middle, the container is there completely or not at all.
 
-**The settings are not encrypted.** The environment variables are a part of them. NuttX and Zephyr have no users, so who can read the flash can also read the passwords and keys that are there. On Linux, only the user of your application can read these files.
+**The settings are not encrypted.** The environment variables are a part of them. NuttX and Zephyr have no users, so whoever can read the flash can also read the passwords and keys that are there. On Linux, only the user of your application can read these files.

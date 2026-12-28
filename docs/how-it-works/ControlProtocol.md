@@ -47,7 +47,7 @@ You can shut down your side of the connection after the request. But if you clos
 
 With TCP, it is different: do not shut down your side, and close the connection as soon as you have the answer. The side that closes first has to remember the connection for some time, and a small device only has a few of them. If you do not close it, the daemon does it after half a second.
 
-There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
+There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Whoever can connect can run containers, and mount directories with the permissions of the daemon.
 
 On Linux, a client must check who listens before it sends its files, with `SO_PEERCRED`. Any user can create a socket in `/tmp`. Trust your own user and root. At `/run/ocre/ocre.sock`, also trust the owner of `/run/ocre`, if others cannot write there.
 

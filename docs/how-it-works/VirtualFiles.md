@@ -134,7 +134,7 @@ The driver gets the working directory of the context in `mount()`, [from the run
 
 On NuttX and Zephyr, all the containers are in one process. The text is only a name. Each driver has one list in memory with everybody who is on any bus, and one mutex for it.
 
-- **`messages`:** a message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
+- **`messages`:** a message is there once, and counts how many readers still need it. Whoever sends calls `ocre_vfs_notify()` for each reader.
 - **`stream`:** the list has the servers, and the clients that wait because a queue is full. A connection is not in it. It is one block of memory with two ring buffers, and the last side that closes it frees it. Each side calls `ocre_vfs_notify()` for the other one when there is data or room, or when a direction ends.
 - **`pipe`:** this is the same block of memory, but the first side creates it, and the second one comes later. The sides are in the list too, to find a pipe that waits for its second side.
 
@@ -182,7 +182,7 @@ buses/default/.0011223344556677.back
 
 - **Keeping the data.** The kernel keeps the data of a FIFO while somebody has it open. So the first side also opens the end for reading of the FIFO that it writes to. When the second side is there, it closes this end. From then on, it gets `EPIPE` if the second side leaves.
 - **Who is there.** The first side has the lock of a member. The second one has another type of lock (`F_OFD_SETLK`) on the same file, and sets a permission bit of it as a mark. The mark stays if the second side crashes. So a pipe with the mark and without both locks is an old one, and nobody joins it anymore.
-- **Both at the same time.** The two sides have to find each other, and not create two pipes. So who opens a pipe has a lock on the directory of the bus while it looks for the other side. This only takes a moment. If somebody else has the lock, `open()` tries again, as with the full queue of `stream`. A container that is paused in this moment keeps the others waiting until it continues or ends.
+- **Both at the same time.** The two sides have to find each other, and not create two pipes. So whoever opens a pipe has a lock on the directory of the bus while it looks for the other side. This only takes a moment. If somebody else has the lock, `open()` tries again, as with the full queue of `stream`. A container that is paused in this moment keeps the others waiting until it continues or ends.
 - **The end.** A FIFO only tells that nobody writes to it anymore if there was somebody since it was opened for reading. So the second side opens each direction for writing once, also if it never writes.
 - **Packets.** The size and the packet are written together, and are smaller than `PIPE_BUF`. So the kernel never splits them.
 - **Waiting.** `ocre_vfs_watch()` can only watch one descriptor for each file. If a pipe waits for both FIFOs, this is an `epoll` descriptor with both of them.
@@ -213,11 +213,11 @@ If a process crashes, the kernel gives everything back.
 
 ### A container that does not run
 
-A container that is stopped has no process, so nothing holds its pin. Only its [settings](StateInformation.md#settings-of-a-container) are there. So who creates a container compares its devices with the settings of all the others, in `create_container()` of `src/programs/common/local.c`. There is no other list, so nothing has to be cleaned up when a container is removed, or after a crash.
+A container that is stopped has no process, so nothing holds its pin. Only its [settings](StateInformation.md#settings-of-a-container) are there. So whoever creates a container compares its devices with the settings of all the others, in `create_container()` of `src/programs/common/local.c`. There is no other list, so nothing has to be cleaned up when a container is removed, or after a crash.
 
 - **The driver compares,** with its function `conflict()`. Only `gpio` knows that `name=GPIO17` and `port=gpiochip0,pin=17` can be the same pin. It looks for both at this moment, because the kernel can change the numbers. `ocre_vfs_conflict()` calls it, and the programs do not know the options.
 - **What cannot be found is not compared,** for example the pin of a USB adapter that is not there. Otherwise, one old container would prevent all the new ones. If the adapter comes back, the kernel decides which container gets the pin.
-- **Two at the same time.** Who creates a container has a shared lock on the directory of the containers. With one of these drivers, it is an exclusive one, until the settings are saved. Otherwise, two of them would not find each other. So the others that create a container wait for this, as they do while an image is removed.
+- **Two at the same time.** Whoever creates a container has a shared lock on the directory of the containers. With one of these drivers, it is an exclusive one, until the settings are saved. Otherwise, two of them would not find each other. So the others that create a container wait for this, as they do while an image is removed.
 - **Only one working directory.** Nobody knows the settings in another one, so there the kernel decides when the container starts.
 
 ## Add a driver to Ocre
