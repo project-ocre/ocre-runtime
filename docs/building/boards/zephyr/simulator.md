@@ -62,7 +62,7 @@ The simulator uses the file `build/flash.bin` again the next time. So the images
 
 ## LED and button
 
-There is no real LED or button, but there is a port `gpio0` with simulated [pins](../../../using/vfs/drivers/gpio.md), if the firmware is built with `-DCONFIG_GPIO=y`. Its pin 0 has the name `led0`, as on a board, so a container can [blink](../../../using/vfs/drivers/gpio.md#blink) a LED that nobody can see. There is no name for a button, and nothing changes the level of an input.
+There is no real LED or button, but there is a port `gpio0` with simulated [pins](../../../using/vfs/drivers/gpio.md). Its pin 0 has the name `led0`, as on a board, so a container can [blink](../../../using/vfs/drivers/gpio.md#blink) a LED that nobody can see. There is no name for a button, and nothing changes the level of an input.
 
 ## Network
 
@@ -105,7 +105,7 @@ And with NSOS:
 Interface net0 (0x4c1988) (<unknown type>) [1]
 =========================================
 MTU       : 1500
-Flags     : AUTO_START,IPv4,IPv6
+Flags     : AUTO_START,IPv4
 Device    : nsos_socket (0x4c0008)
 Status    : oper=UP, admin=UP, carrier=ON
 IPv4 unicast addresses (max 1):
@@ -118,12 +118,7 @@ With NSOS, a web server on your computer has the address `127.0.0.1`:
 ocre:~$ ocre pull http://127.0.0.1:8000/hello-world.wasm
 ```
 
-For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so choose another one than 22, and disable IPv6, because the server would use the same port twice:
-
-```text
-CONFIG_SSH_PORT=2222
-CONFIG_NET_IPV6=n
-```
+For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so it is 2222 and not 22. There is no IPv6 with NSOS, because the server would use this port twice.
 
 ## Memory
 

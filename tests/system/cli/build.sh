@@ -32,7 +32,7 @@ set -- "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES" "$@"
 
 case "$BOARD" in
     native_sim*)
-        set -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;$CLI/firmware.conf;$CLI/native_sim.conf" "$@"
+        set -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;$CLI/firmware.conf" "$@"
         ;;
     mps2/an521/*)
         # QEMU
