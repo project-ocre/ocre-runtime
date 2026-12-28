@@ -89,7 +89,7 @@ ocre ps
 ## Use
 
 ```sh
-ocre run -d -n hello ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre run -d -n hello ghcr.io/project-ocre/samples/hello-world:0.9
 ocre ps
 ocre logs hello
 ```

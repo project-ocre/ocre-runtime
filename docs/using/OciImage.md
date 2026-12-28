@@ -40,7 +40,7 @@ docker exec ocre ocre ps
 Run a first program in it. This downloads its image:
 
 ```sh
-docker exec ocre ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+docker exec ocre ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 Or write your own, in the file `hello.c`:

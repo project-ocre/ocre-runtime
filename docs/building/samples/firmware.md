@@ -259,7 +259,7 @@ cat:latest          84bf32fd1ecb  wasip1/wasm  12 KB  1970-01-01
 hello-world:latest  8632daf513a6  wasip1/wasm  19 KB  1970-01-01
 ```
 
-If there are no images, use the full names in the next commands, such as `ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9`. Then Ocre downloads them. This needs https in the firmware. [Images](../../using/Images.md) has all the ways to get an image.
+If there are no images, use the full names in the next commands, such as `ghcr.io/project-ocre/samples/hello-world:0.9`. Then Ocre downloads them. This needs https in the firmware. [Images](../../using/Images.md) has all the ways to get an image.
 
 Start a container with the `hello-world` image:
 

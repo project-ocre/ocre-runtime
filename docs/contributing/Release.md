@@ -121,7 +121,7 @@ Do the same for the [images of the samples](#the-images-of-the-samples). Each on
 
 ### The images of the samples
 
-`ghcr.io/project-ocre/ocre-runtime/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk), and its workflow pushes them:
+`ghcr.io/project-ocre/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk), and its workflow pushes them:
 
 | Tag | When it moves |
 |-----|---------------|

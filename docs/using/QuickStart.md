@@ -29,7 +29,7 @@ alias ocre=./src/programs/daemonless/ocre
 And run a first container. This downloads its [image](Images.md) from our registry:
 
 ```sh
-ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ocre ps
 ocre images
 ```
@@ -84,7 +84,7 @@ nsh> ocre run hello-world
 nsh> poweroff
 ```
 
-This also works with images from a registry, for example `ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9`. The simulator uses the network of your computer. But [https is not secure](../building/boards/nuttx/simulator.md#limitations) there, so only use it for tests.
+This also works with images from a registry, for example `ocre run ghcr.io/project-ocre/samples/hello-world:0.9`. The simulator uses the network of your computer. But [https is not secure](../building/boards/nuttx/simulator.md#limitations) there, so only use it for tests.
 
 The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
 
@@ -119,7 +119,7 @@ In the shell that appears:
 ocre:~$ ocre run hello-world
 ```
 
-This also works with images from a registry, for example `ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9`. The last option of the build is for this: the simulator then uses the [network of your computer](../building/boards/zephyr/simulator.md#network). But [https is not secure](../building/boards/zephyr/simulator.md#limitations) there, so only use it for tests.
+This also works with images from a registry, for example `ocre run ghcr.io/project-ocre/samples/hello-world:0.9`. The last option of the build is for this: the simulator then uses the [network of your computer](../building/boards/zephyr/simulator.md#network). But [https is not secure](../building/boards/zephyr/simulator.md#limitations) there, so only use it for tests.
 
 Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the images and the containers are still there when you start it again.
 

@@ -352,7 +352,7 @@ The first three commands are only needed once: `cosign` has its own format for a
 
 ### The key of the Ocre project
 
-The images in `ghcr.io/project-ocre/ocre-runtime/samples` are signed. The public key is in the file [`ocre.pem`](https://github.com/project-ocre/ocre-sdk/blob/main/ocre.pem) of the Ocre SDK. It is only for these images.
+The images in `ghcr.io/project-ocre/samples` are signed. The public key is in the file [`ocre.pem`](https://github.com/project-ocre/ocre-sdk/blob/main/ocre.pem) of the Ocre SDK. It is only for these images.
 
 ## A registry for tests
 

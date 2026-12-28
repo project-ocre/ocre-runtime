@@ -116,7 +116,7 @@ cmake -B build
 make -C build -j4
 cd build
 alias ocre=./src/programs/daemonless/ocre
-ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ocre ps
 ```
 

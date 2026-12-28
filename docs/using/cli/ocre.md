@@ -860,13 +860,13 @@ On NuttX and Zephyr, the [state information](../../how-it-works/StateInformation
 
 ```sh
 # Pull an image
-ocre pull ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
 
 # List images
 ocre images
 
 # Create and run a container
-ocre run -d -n mycontainer -e ENV_VAR=value ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre run -d -n mycontainer -e ENV_VAR=value ghcr.io/project-ocre/samples/hello-world:0.9
 
 # List containers
 ocre ps

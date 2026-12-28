@@ -139,7 +139,7 @@ For more information about the `demo` sample, refer to the [demo sample document
 To run a container from the command line, use the name of its image in a registry, or one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
 
 ```sh
-./src/programs/daemonless/ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+./src/programs/daemonless/ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 The page of [`ocre`](../using/cli/ocre.md) has all the commands.

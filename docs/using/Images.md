@@ -14,7 +14,7 @@ If you know Docker or Podman, also check [what is different](DifferencesFromPodm
 An image has a WebAssembly program and its settings: the arguments, the environment, and what the program needs. It is a normal [OCI image](../containers/ImageFormat.md), so every registry can store it, such as `ghcr.io` or Docker Hub.
 
 ```sh
-ocre run --rm ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
+ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 This downloads the image if it is not here yet, creates a container, and runs it. The next time, it uses the image that is here.
@@ -243,10 +243,10 @@ ocre images
 ```
 
 ```text
-NAME                                                       DIGEST        PLATFORM     SIZE   CREATED
-ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9  5be0a1c94d27  wasip1/wasm  19 KB  1970-01-01
-hello:1.0                                                  4f1d6c1fb1a6  wasip1/wasm  27 KB  1970-01-01
-<none>                                                     9b0c5e2a7d31  wasip1/wasm  27 KB  2026-12-20
+NAME                                          DIGEST        PLATFORM     SIZE   CREATED
+ghcr.io/project-ocre/samples/hello-world:0.9  5be0a1c94d27  wasip1/wasm  19 KB  1970-01-01
+hello:1.0                                     4f1d6c1fb1a6  wasip1/wasm  27 KB  1970-01-01
+<none>                                        9b0c5e2a7d31  wasip1/wasm  27 KB  2026-12-20
 ```
 
 `<none>` is an old version that a container still uses. `CREATED` is what the image says. `ocre-image` writes `1970-01-01`, so that the same files always make the same image.
