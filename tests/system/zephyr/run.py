@@ -62,7 +62,21 @@ def main():
     parser.add_argument("-s", "--source",
                         help="fail if no test is from this file, such as context.c: "
                         "the program could be the one of another suite")
+    parser.add_argument("-e", "--ends", action="store_true",
+                        help="the program ends by itself after the result, so wait for this")
     args = parser.parse_args()
+
+    # The simulator directly, because west would end before it. Then there is no time to write the data of the coverage.
+    simulator = os.path.abspath(os.path.join(
+        args.build_dir, "zephyr", "zephyr.exe"))
+    command = ["west", "build", "-d", args.build_dir, "-t", "run"]
+    directory = None
+    if args.command:
+        command = args.command
+    elif os.path.exists(simulator):
+        # The flash is a file in the current directory
+        command = [simulator]
+        directory = args.build_dir
 
     test = args.source and re.compile(
         rb"(^|[^\w.-])" + TEST % re.escape(args.source.encode()))
@@ -71,7 +85,8 @@ def main():
     # With a terminal, the simulator prints each line immediately
     parent, child = pty.openpty()
     process = subprocess.Popen(
-        args.command or ["west", "build", "-d", args.build_dir, "-t", "run"],
+        command,
+        cwd=directory,
         stdin=subprocess.DEVNULL,
         stdout=child,
         stderr=child,
@@ -93,6 +108,11 @@ def main():
         timed_out = not timer.is_alive()
     finally:
         timer.cancel()
+        if result and args.ends:
+            try:
+                process.wait(10)
+            except subprocess.TimeoutExpired:
+                print("\nThe program did not end")
         stop(process, signal.SIGTERM)
         try:
             process.wait(5)

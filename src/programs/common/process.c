@@ -253,7 +253,7 @@ finish:
 }
 
 /* Not in all the builds: these are from the coverage, and from the address sanitizer */
-extern int __llvm_profile_write_file(void) __attribute__((weak));
+extern void __gcov_dump(void) __attribute__((weak));
 extern void __lsan_do_leak_check(void) __attribute__((weak));
 
 void ocre_process_end(int status)
@@ -262,8 +262,8 @@ void ocre_process_end(int status)
 
 	/* exit() would do this */
 
-	if (__llvm_profile_write_file) {
-		__llvm_profile_write_file();
+	if (__gcov_dump) {
+		__gcov_dump();
 	}
 
 	if (__lsan_do_leak_check) {

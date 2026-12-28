@@ -3,14 +3,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# The tests on Linux. The script report.sh also makes a report together with the ones in the simulators.
+
 cmake_minimum_required(VERSION 3.20.0)
 
 project(OcreTestSourceCoverage LANGUAGES NONE)
 
-find_program(LLVM_PROFDATA NAMES llvm-profdata REQUIRED)
-find_program(LLVM_COV NAMES llvm-cov REQUIRED)
+# Not clang, as for the other builds of the tests. Its report only has one version of each function, but a function can
+# be different on each system. The threads of a process count at the same time.
+find_program(COVERAGE_COMPILER NAMES gcc REQUIRED)
+set(COVERAGE_C_FLAGS "--coverage -fprofile-update=atomic")
 
-set(COVERAGE_C_FLAGS "-fprofile-instr-generate -fcoverage-mapping")
+# The programs that do not end with exit() call this function, but only if it is there
+set(COVERAGE_LINKER_FLAGS "-Wl,-u,__gcov_dump")
 
 # Each group of tests is a separate build, because all of them build Ocre in their own way. The targets after the first
 # one run programs that are not tests, such as the samples.
@@ -21,24 +26,21 @@ function(add_coverage_tests name directory target)
 
     add_custom_target(${name}-configure
         COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_LIST_DIR}/../${directory} -B ${name}
-            -DCMAKE_C_FLAGS=${COVERAGE_C_FLAGS} -DSANITIZER=OFF
+            -DCMAKE_C_COMPILER=${COVERAGE_COMPILER} -DCMAKE_C_FLAGS=${COVERAGE_C_FLAGS}
+            -DCMAKE_EXE_LINKER_FLAGS=${COVERAGE_LINKER_FLAGS} -DSANITIZER=OFF
         DEPENDS ${previous}
         VERBATIM
     )
 
-    # One after the other, because they use the same working directory of Ocre. They would all write default.profraw
-    # there, so each process gets its own file.
+    # One after the other, because they use the same working directory of Ocre
     set(others)
     foreach(other ${ARGN})
-        list(APPEND others
-            COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/${name}/${other}.%m.profraw
-                $(MAKE) -C ${name} ${other}
-        )
+        list(APPEND others COMMAND $(MAKE) -C ${name} ${other})
     endforeach()
 
     add_custom_target(${name}
         COMMAND $(MAKE) -C ${name}
-        COMMAND $(MAKE) -C ${name} ${target}
+        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_COVERAGE=1 $(MAKE) -C ${name} ${target}
         ${others}
         DEPENDS ${name}-configure
         VERBATIM
@@ -54,47 +56,16 @@ add_coverage_tests(OcreUnitTests unit run-unittests)
 
 get_property(OCRE_COVERAGE_TESTS GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
 
-# Third-party code is not interesting
-list(APPEND OCRE_COVERAGE_ARGS
-    -instr-profile=default.profdata
-    -ignore-filename-regex=/uthash/
-    @objects.txt
-    --sources ${CMAKE_CURRENT_LIST_DIR}/../../src
-)
-
-# Each process creates its own file, including the daemon and the command line
-add_custom_target(default.profdata
-    COMMAND find ${OCRE_COVERAGE_TESTS} -name "*.profraw" > profraw.txt
-    COMMAND ${LLVM_PROFDATA} merge -sparse -f profraw.txt -o default.profdata
+# What the tests have executed, for a report with the other systems
+add_custom_target(coverage.json
+    COMMAND ${CMAKE_CURRENT_LIST_DIR}/report.sh collect coverage.json ${OCRE_COVERAGE_TESTS}
     DEPENDS ${OCRE_COVERAGE_TESTS}
     VERBATIM
 )
 
-# All the programs that contain the code to be reported, so that a new test cannot be forgotten. A program is only in
-# the report if it has one of these names: the tests, the programs for the user, and the samples.
-add_custom_target(objects.txt
-    COMMAND find ${OCRE_COVERAGE_TESTS} -type f -executable
-        "(" -name "test_*" -o -name ocre -o -name ocred -o -name "ocre_*" ")"
-        -printf "--object=%p\\n" > objects.txt
-    DEPENDS ${OCRE_COVERAGE_TESTS}
-    VERBATIM
-)
-
+# A report with only these tests
 add_custom_target(coverage ALL
-    COMMAND ${LLVM_COV} show -format=html -output-dir=coverage -show-branches=count ${OCRE_COVERAGE_ARGS}
-    DEPENDS default.profdata objects.txt
+    COMMAND ${CMAKE_CURRENT_LIST_DIR}/report.sh report coverage coverage.json
+    DEPENDS coverage.json
     VERBATIM
-)
-
-add_custom_target(report.md
-    COMMAND echo "```" > report.md
-    COMMAND ${LLVM_COV} report ${OCRE_COVERAGE_ARGS} >> report.md
-    COMMAND echo "```" >> report.md
-    DEPENDS default.profdata objects.txt
-    VERBATIM
-)
-
-# To get both, use this target. With "make coverage report.md", the tests would run twice.
-add_custom_target(reports
-    DEPENDS coverage report.md
 )

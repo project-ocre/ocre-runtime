@@ -44,6 +44,7 @@ ARG USER_GID=$USER_UID
 ARG WASI_SDK_VERSION=29
 ARG ESP_GCC_VERSION=14.2.0_20241119
 ARG ESPTOOL_VERSION=5.3.1
+ARG GCOVR_VERSION=8.9
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -109,6 +110,11 @@ ENV PATH="${PATH}:/opt/xtensa-esp-elf/bin"
 RUN python3 -m venv /opt/esptool && \
     /opt/esptool/bin/pip install --no-cache-dir "esptool==$ESPTOOL_VERSION" && \
     ln -s /opt/esptool/bin/esptool /opt/esptool/bin/esptool.py /usr/local/bin/
+
+# For the coverage of the tests in the simulator
+RUN python3 -m venv /opt/gcovr && \
+    /opt/gcovr/bin/pip install --no-cache-dir "gcovr==$GCOVR_VERSION" && \
+    ln -s /opt/gcovr/bin/gcovr /usr/local/bin/
 
 COPY --from=qemu /opt/qemu/bin/qemu-system-arm /usr/local/bin/
 

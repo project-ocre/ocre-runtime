@@ -5,7 +5,10 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-set(CMAKE_C_COMPILER /usr/bin/clang)
+# The coverage reports need another one
+if(NOT CMAKE_C_COMPILER)
+    set(CMAKE_C_COMPILER /usr/bin/clang)
+endif()
 
 # It is only disabled by the coverage reports
 set(SANITIZER ON CACHE STRING "Sanitizer for the tests: OFF, ON or thread")
@@ -74,8 +77,7 @@ function(ocre_add_unit_test name)
 
     add_custom_command(
         OUTPUT test_${name}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${name}.%m.profraw
-            sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh test_${name} . ./test_${name}
+        COMMAND sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh test_${name} . ./test_${name}
         DEPENDS
             test_${name}
         VERBATIM

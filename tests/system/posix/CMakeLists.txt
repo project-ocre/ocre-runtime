@@ -5,7 +5,10 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-set(CMAKE_C_COMPILER /usr/bin/clang)
+# The coverage reports need another one
+if(NOT CMAKE_C_COMPILER)
+    set(CMAKE_C_COMPILER /usr/bin/clang)
+endif()
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "return0.wasm"
@@ -69,8 +72,7 @@ foreach(test ${OCRE_TESTS})
 
     add_custom_command(
         OUTPUT test_${test}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${test}.%p.profraw
-            sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
+        COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}
         VERBATIM
@@ -133,8 +135,7 @@ target_link_libraries(docs_driver PRIVATE OcreCore OcreVfs)
 
 add_custom_command(
     OUTPUT test_docs.testpass
-    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_docs.%p.profraw
-        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_docs ocre
+    COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_docs ocre
         python3 ${CMAKE_CURRENT_LIST_DIR}/../docs/examples.py check library=../docs_library main=../docs_driver
     DEPENDS
         docs_library
@@ -154,8 +155,7 @@ add_custom_command(
     COMMAND ${CMAKE_C_COMPILER} ${OCRE_INSTALL_C_FLAGS} -I${OCRE_INSTALLED}/include
         ${CMAKE_CURRENT_LIST_DIR}/install.c -o test_install -L${OCRE_INSTALLED}/lib
         -lOcreCore -lOcreRuntimeWamr -lOcreVfs -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread
-    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_install.%p.profraw
-        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_install ocre ../test_install
+    COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_install ocre ../test_install
     DEPENDS
         install.c
         OcreCore
@@ -171,8 +171,7 @@ add_custom_command(
 
 add_custom_command(
     OUTPUT test_samples.testpass
-    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_samples.%p.profraw
-        sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_samples ocre
+    COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_samples ocre
         sh ${CMAKE_CURRENT_LIST_DIR}/samples.sh $<TARGET_FILE:ocre_demo> $<TARGET_FILE:ocre_custom_runtime>
     DEPENDS
         ocre_demo

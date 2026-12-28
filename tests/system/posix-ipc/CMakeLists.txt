@@ -7,7 +7,10 @@ cmake_minimum_required(VERSION 3.20.0)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(CMAKE_C_COMPILER /usr/bin/clang)
+# The coverage reports need another one
+if(NOT CMAKE_C_COMPILER)
+    set(CMAKE_C_COMPILER /usr/bin/clang)
+endif()
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "return0.wasm"
@@ -73,8 +76,7 @@ foreach(source ${OCRE_TESTS})
     # the profile unique. With %m, all the processes of a program merge their profiles into one file.
     add_custom_command(
         OUTPUT test_${test}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_${test}.%m.profraw
-            sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
+        COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}
             ocred
@@ -92,8 +94,7 @@ target_sources(test_ocred PRIVATE
 add_custom_command(
     OUTPUT test_cli.testpass
     # It has many cases, and most of them have to wait for something. So it needs more time than the other tests.
-    COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_cli.%m.profraw
-        OCRE_TEST_TIMEOUT=600
+    COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_TIMEOUT=600
         sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli ocre
         python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemon $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred>
     DEPENDS

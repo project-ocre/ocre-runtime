@@ -37,6 +37,9 @@ flowchart LR
     devzephyr --> workspace[zephyr-workspace.yml]
     workspace --> zephyr[zephyr.yml]
     workspace --> zephyrsystests[zephyr-systests.yml]
+    linux --> coverage[coverage.yml]
+    nuttxsystests --> coverage
+    zephyrsystests --> coverage
 ```
 
 Two more workflows are only for a [release](Release.md). Each one calls one of the workflows above:
@@ -58,14 +61,15 @@ They are in `.github/workflows`:
 | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts), and for the trusted certificates |
 | `docs.yml` | [Renders the documentation](RenderDocs.md), and builds the [manual pages](RenderDocs.md#manual-pages) |
-| `linux.yml` | Five jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), leaks, and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Coverage:** the report of the coverage. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
+| `linux.yml` | Five jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), leaks, and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Coverage:** the same tests again, to measure which lines they execute. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
 | `packages.yml` | Builds the [packages for Linux](../using/Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
 | `oci-image.yml` | Builds the [OCI image](../using/OciImage.md) for x86-64 and Arm, and [tests](tests/PackageTests.md#oci-image) it with Docker and Podman. Also runs the [end-to-end tests](tests/EndToEndTests.md#with-the-oci-image) with it. With the input `publish`, which is only for a release, it also writes it to the registry |
 | `nuttx.yml` | Builds the `firmware`, `mini` and `demo` samples for NuttX, for the `pimoroni-pico-plus-2-w` and the `esp32s3-devkit`. Creates the [SBOM](Sbom.md) of `firmware`, checks the licenses, and collects their texts. Builds `mini` and `demo` for the simulator, and runs them there. Builds `firmware` for the simulator and QEMU, and [tests it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users) |
-| `nuttx-systests.yml` | [System tests on NuttX](tests/SystemTests.md#nuttx), in its simulator and in QEMU: the library on `mps2-an521`, and the end-to-end tests on `qemu-armv7a`. The simulator runs both, in two jobs |
+| `nuttx-systests.yml` | [System tests on NuttX](tests/SystemTests.md#nuttx), in its simulator and in QEMU: the library on `mps2-an521`, and the end-to-end tests on `qemu-armv7a`. The simulator runs both, in two jobs, which also measure the [coverage](tests/CoverageReports.md#nuttx-and-zephyr) |
 | `zephyr-workspace.yml` | Downloads Zephyr, its modules, and the libraries for the Wi-Fi of the ESP32-S3 once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a`, `pico_plus2/rp2350b/m33_0/w` and `esp32s3_devkitc/esp32s3/procpu`. Runs `mini` and `demo` on `native_sim/native/64`, and [tests the `firmware` for it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users). Creates the [SBOM](Sbom.md) of `firmware` for the real boards, checks the licenses, and collects their texts |
-| `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/EndToEndTests.md) with the `firmware` sample on both, in the jobs with the name "Command Line" |
+| `coverage.yml` | Puts together what `linux.yml`, `nuttx-systests.yml` and `zephyr-systests.yml` have measured, in one [coverage report](tests/CoverageReports.md) |
+| `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/EndToEndTests.md) with the `firmware` sample on both, in the jobs with the name "Command Line". The ones on `native_sim` also measure the [coverage](tests/CoverageReports.md#nuttx-and-zephyr) |
 | `release.yml` | When somebody starts it from the "Actions" tab: checks the version, runs all of `main.yml`, and creates the draft of a [release](Release.md) with the packages, the firmware and the source code |
 | `publish-release.yml` | When a signed version tag is pushed: publishes the draft, and then the OCI image with `oci-image.yml`. Start it again from the tag if [the image fails](Release.md#if-the-oci-image-fails) |
 | `hardware-bu585.yml` | [Tests on a real board](../../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
@@ -91,6 +95,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | `Zephyr workspace / Download` | `zephyr-workspace.yml` |
 | `Zephyr / Build`, for each board. `Zephyr / Run`, for each sample | `zephyr.yml` |
 | `Zephyr System Tests`, with `Build and Run System Tests` or `Command Line`, for each board | `zephyr-systests.yml` |
+| `Coverage / Report` | `coverage.yml` |
 
 The runs of the two workflows for a release have these jobs:
 
@@ -109,7 +114,7 @@ These artifacts are at the bottom of the page of the run:
 
 | Artifact | Content |
 |----------|---------|
-| `ocre-coverage` | [Coverage report](tests/CoverageReports.md), in HTML |
+| `ocre-coverage` | [Coverage report](tests/CoverageReports.md) for all the systems, in HTML |
 | `ocre-packages-<format>-<architecture>` | The packages for Linux, and their SBOM |
 | `ocre-docs` | The documentation as a website. Open `index.html` |
 | `ocre-nuttx-<board>-<sample>` | The firmware of each sample. For `sim` and `qemu-armv7a`, there is only `firmware`. For `firmware` on a real board, also its SBOM and [all the licenses](Sbom.md#the-licenses-for-the-users-of-a-firmware) |
@@ -117,7 +122,7 @@ These artifacts are at the bottom of the page of the run:
 | `release-files` | Only from `release.yml`: all the files of the release. `release-notes` and `release-source` are its text and the archive of the source code, for the other jobs of the same run |
 | `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
 
-`linux.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork.
+`coverage.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork. It is also in the summary of the run.
 
 ## Images of the Devcontainers
 

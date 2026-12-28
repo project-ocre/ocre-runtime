@@ -58,9 +58,25 @@ jobs:
           rm zephyr-workspace.tar.gz
 
       - name: Build and run
+        env:
+          OCRE_TEST_COVERAGE: ${{ startsWith(matrix.board, 'native_sim') && '1' || '' }}
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/zephyr/run_suites.sh ${{ matrix.board }} ${{ matrix.suites }}
+
+      - name: Collect the coverage
+        if: startsWith(matrix.board, 'native_sim')
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          ocre-runtime/tests/coverage/report.sh collect "coverage-${{ strategy.job-index }}.json" build/*
+
+      - name: Upload the data of the coverage
+        if: startsWith(matrix.board, 'native_sim')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: coverage-zephyr-${{ strategy.job-index }}
+          path: coverage-*.json
+          retention-days: 1
 
   cli:
     name: Command Line
@@ -101,6 +117,8 @@ jobs:
           rm zephyr-workspace.tar.gz
 
       - name: Build
+        env:
+          OCRE_TEST_COVERAGE: ${{ startsWith(matrix.board, 'native_sim') && '1' || '' }}
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/cli/build.sh ${{ matrix.board }}
@@ -109,3 +127,17 @@ jobs:
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/cli/test_cli.py firmware build
+
+      - name: Collect the coverage
+        if: startsWith(matrix.board, 'native_sim')
+        run: |
+          . /opt/zephyr-venv/bin/activate
+          ocre-runtime/tests/coverage/report.sh collect "coverage-cli.json" build
+
+      - name: Upload the data of the coverage
+        if: startsWith(matrix.board, 'native_sim')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: coverage-zephyr-cli
+          path: coverage-*.json
+          retention-days: 1

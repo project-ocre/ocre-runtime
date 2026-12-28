@@ -2574,10 +2574,9 @@ static void start_daemon_without_permissions(const char *workdir)
 
 	daemon_pid = fork();
 	if (!daemon_pid) {
-		/* It cannot write the profiles of the coverage where the others are */
+		/* It cannot write the data of the coverage where the others are */
 
-		snprintf(command, sizeof(command), "%s/%%m.profraw", workdir);
-		setenv("LLVM_PROFILE_FILE", command, 1);
+		setenv("GCOV_PREFIX", workdir, 1);
 
 		/* Who starts it can have blocked any signal */
 

@@ -1724,12 +1724,13 @@ class NuttxDaemon(TestCase):
         self.ok("ocre run -d -n busy cli.wasm out ready busy")
         self.wait_until_ready("busy")
         self.ok("ocre run -d -n threads threads.wasm")
-        # The second one creates another thread
+        # The second one creates another thread. ocred can also have more threads of its own now, if a command took longer.
+        server, = set(daemon.values())
         for _ in range(20):
             first.wait(0.5)
             threads, _ = self.priorities()
-            containers = [threads[thread]
-                          for thread in threads if thread not in daemon]
+            containers = [threads[thread] for thread in threads
+                          if thread not in daemon and threads[thread] != server]
             if len(containers) == 3:
                 break
         self.assertEqual(3, len(containers))
