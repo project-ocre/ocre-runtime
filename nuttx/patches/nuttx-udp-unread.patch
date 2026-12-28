@@ -1,0 +1,102 @@
+net/udp: Leave IOBs for others when nobody reads a UDP socket.
+
+A UDP socket that is not read kept all the datagrams that arrive, until no I/O
+buffer was free. Then nothing else could use the network: the other programs did
+not receive anything, and TCP connections stopped.
+https://github.com/apache/nuttx/pull/24335
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/Kconfig b/net/Kconfig
+index 2a2de5b7..86d1b529 100644
+--- a/net/Kconfig
++++ b/net/Kconfig
+@@ -178,6 +178,8 @@ config NET_RECV_BUFSIZE
+ 		This is the default value for receive buffer size.  With 0, a TCP
+ 		connection uses 1/8 of the IOBs above IOB_THROTTLE, and at least
+ 		one segment of the largest MSS; other sockets have no limit.
++		With any value, a UDP socket never keeps more IOBs than the ones
++		that are still free above IOB_THROTTLE, except for one datagram.
+ 
+ config NET_MAX_RECV_BUFSIZE
+ 	int "Net Max Receive buffer size"
+diff --git a/net/udp/udp_callback.c b/net/udp/udp_callback.c
+index f4b8171e..5d5768ce 100644
+--- a/net/udp/udp_callback.c
++++ b/net/udp/udp_callback.c
+@@ -27,11 +27,13 @@
+ #include <nuttx/config.h>
+ #if defined(CONFIG_NET) && defined(CONFIG_NET_UDP)
+ 
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <string.h>
+ #include <nuttx/debug.h>
+ #include <sys/time.h>
+ 
++#include <nuttx/mm/iob.h>
+ #include <nuttx/net/netconfig.h>
+ #include <nuttx/net/netdev.h>
+ #include <nuttx/net/netstats.h>
+@@ -45,6 +47,43 @@
+  * Private Functions
+  ****************************************************************************/
+ 
++/****************************************************************************
++ * Name: udp_readahead_full
++ *
++ * Description:
++ *   Check if the read-ahead of the connection has no room for one more
++ *   datagram.  The first datagram always has room.
++ *
++ *   A socket that nobody reads must not take the IOBs of all others.  So
++ *   the IOBs in its read-ahead can only be as many as the ones that stay
++ *   free: one socket gets at most a half of them, two sockets a third each,
++ *   and there is always room for others, such as a TCP connection.
++ *
++ * Assumptions:
++ *   The connection is locked.
++ *
++ ****************************************************************************/
++
++static bool udp_readahead_full(FAR struct udp_conn_s *conn,
++                               FAR struct iob_s *iob)
++{
++  if (conn->readahead == NULL)
++    {
++      return false;
++    }
++
++#if CONFIG_NET_RECV_BUFSIZE > 0
++  if (conn->readahead->io_pktlen > conn->rcvbufs)
++    {
++      return true;
++    }
++#endif
++
++  /* Count IOBs and not bytes: a short datagram can take a whole IOB */
++
++  return iob_count(conn->readahead) + iob_count(iob) > iob_navail(true);
++}
++
+ /****************************************************************************
+  * Name: udp_datahandler
+  *
+@@ -68,8 +107,7 @@ static uint16_t udp_datahandler(FAR struct net_driver_s *dev,
+   int pos;
+ 
+   conn_lock(&conn->sconn);
+-#if CONFIG_NET_RECV_BUFSIZE > 0
+-  if (conn->readahead && conn->readahead->io_pktlen > conn->rcvbufs)
++  if (udp_readahead_full(conn, dev->d_iob))
+     {
+       /* The read-ahead buffer is full, drop the datagram. */
+ 
+@@ -83,7 +121,6 @@ static uint16_t udp_datahandler(FAR struct net_driver_s *dev,
+       netdev_iob_release(dev);
+       return 0;
+     }
+-#endif
+ 
+   iob = dev->d_iob;
+ 

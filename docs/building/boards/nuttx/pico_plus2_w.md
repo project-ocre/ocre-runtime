@@ -50,6 +50,8 @@ probe-rs reset --chip RP235x
 
 Both ways only write the firmware, which takes less than a minute. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
 
+If the board had [our firmware with Zephyr](../zephyr/pico_plus2_w.md) before, remove everything from this part of the flash. Both systems use it for their files, but not in the same place, so one can damage the files of the other.
+
 To remove everything from it, type this in the [console](#serial-console), and reset the board:
 
 ```
