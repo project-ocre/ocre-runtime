@@ -283,9 +283,11 @@ On NuttX, the three samples for the Pico Plus 2 W and for the ESP32-S3 also use 
 
 ### Stacks
 
-`CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container, and for the thread of the server for each `ocre` command. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](../../containers/WritingContainers.md#limits), but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.
+`CONFIG_DYNAMIC_THREAD_STACK_SIZE` is for the thread of each container, and for the thread of the server for each `ocre` command. The default of Zephyr is only 1 KB for most boards, so always set it. The functions of a WebAssembly container do not use this stack, because they have [another one](../../containers/WritingContainers.md#limits), the one of the interpreter, but the ones of an AOT image do. It is also used by the runtime engine, and by Zephyr when a container uses files or the network.
 
 In the measurement above, a simple container used 2 KB of the 8 KB. To check yours, enable `CONFIG_THREAD_ANALYZER` and `CONFIG_THREAD_NAME`.
+
+`CONFIG_OCRE_INTERPRETER_STACK_SIZE` is for the calls and variables of the functions of a container that is not compiled ahead of time. It is 8192 bytes by default, for each thread of the container, and it is with the memory of the containers, not in the system heap. If it is too small, the container is aborted with `wasm operand stack overflow`.
 
 ## Limits
 

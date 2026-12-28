@@ -110,8 +110,10 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 				      context->dir_map_list_len, (const char **)context->envp, context->envn,
 				      context->argv, context->argc, stdin_fd, context->stdout_fd, context->stderr_fd);
 
-	wasm_module_inst_t module_inst =
-		wasm_runtime_instantiate(context->module, 8192, 8192, context->error_buf, sizeof(context->error_buf));
+	/* Its threads get a stack of the same size. The other size is the one of the internal heap. */
+
+	wasm_module_inst_t module_inst = wasm_runtime_instantiate(context->module, CONFIG_OCRE_INTERPRETER_STACK_SIZE,
+								  8192, context->error_buf, sizeof(context->error_buf));
 	if (!module_inst) {
 		LOG_ERR("Failed to instantiate module: %s, for context %p", context->error_buf, context);
 

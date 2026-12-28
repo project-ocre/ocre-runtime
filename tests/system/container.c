@@ -523,6 +523,52 @@ void test_ocre_container_recursion(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
+/* On Linux, this is not an option */
+#ifndef CONFIG_OCRE_INTERPRETER_STACK_SIZE
+#define CONFIG_OCRE_INTERPRETER_STACK_SIZE (64 * 1024)
+#endif
+
+/* The number of nested calls that has to be possible depends on the stack of the interpreter */
+void test_ocre_container_nested_calls(void)
+{
+	/* The second function calls itself as many times as its argument says. The number has two bytes, and is set
+	 * below:
+	 *
+	 * (module
+	 *   (memory (export "memory") 1)
+	 *   (func (export "_start") (drop (call 1 (i32.const 0))))
+	 *   (func (param i32) (result i32)
+	 *     (if (result i32) (i32.eqz (local.get 0))
+	 *       (then (i32.const 0))
+	 *       (else (i32.add (call 1 (i32.sub (local.get 0) (i32.const 1))) (i32.const 1))))))
+	 */
+
+	uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x09, 0x02, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7f,
+		0x01, 0x7f, 0x03, 0x03, 0x02, 0x00, 0x01, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 0x6d,
+		0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x06, 0x5f, 0x73, 0x74, 0x61, 0x72, 0x74, 0x00, 0x00, 0x0a,
+		0x20, 0x02, 0x08, 0x00, 0x41, 0x80, 0x00, 0x10, 0x01, 0x1a, 0x0b, 0x15, 0x00, 0x20, 0x00, 0x45, 0x04,
+		0x7f, 0x41, 0x00, 0x05, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01, 0x41, 0x01, 0x6a, 0x0b, 0x0b,
+	};
+	const size_t position = 56;
+
+	/* Each call of such a small function needs less than 256 bytes */
+
+	const unsigned int calls = CONFIG_OCRE_INTERPRETER_STACK_SIZE / 256;
+
+	TEST_ASSERT_LESS_THAN(8192, calls);
+	module[position] |= calls & 0x7f;
+	module[position + 1] = calls >> 7;
+
+	struct ocre_container *container = create_from_bytes("calls.wasm", module, sizeof(module), NULL);
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(0, status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
 /* It needs the name "localhost". This suite has no network on Zephyr, and Zephyr only knows the names of a DNS server.
  * The purpose is the stack that the C library of Linux needs for this.
  */
@@ -990,6 +1036,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_kill_right_after_start);
 #endif
 	RUN_TEST(test_ocre_container_recursion);
+	RUN_TEST(test_ocre_container_nested_calls);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);

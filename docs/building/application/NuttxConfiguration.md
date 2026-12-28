@@ -261,7 +261,7 @@ It is allocated for each context, when a container needs it. To give the registe
 
 A container can create threads, if its image was [built for them](../../containers/WritingContainers.md#limits). There is no option for this: NuttX allocates each thread when the container creates it.
 
-**Memory.** Each thread needs a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE`, and at least the 8 KB of its own [stack of the interpreter](../../containers/WritingContainers.md#limits). Both are in the heap, and only while the thread exists.
+**Memory.** Each thread needs a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE`, and `CONFIG_OCRE_INTERPRETER_STACK_SIZE` for its own [stack of the interpreter](../../containers/WritingContainers.md#limits). Both are in the heap, and only while the thread exists.
 
 **Limits.** One container cannot create more than 4. Then `pthread_create()` fails with `EAGAIN`.
 
@@ -345,6 +345,7 @@ They are in the file of each board in `src/samples/firmware/nuttx/boards`, so th
 | Option | Default | What it is for |
 |--------|---------|----------------|
 | `CONFIG_OCRE_CONTAINER_STACK_SIZE` | 8192, or 65536 in the simulator | Each thread of a container, in bytes |
+| `CONFIG_OCRE_INTERPRETER_STACK_SIZE` | 8192 | The calls and variables of the functions of a container that is not compiled ahead of time, in bytes. Each of its threads has one, in the heap. If it is too small, the container is aborted with `wasm operand stack overflow` |
 | `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more | `ocred`. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start |
 | `CONFIG_OCRE_COMMAND_STACK_SIZE` | 8192, or 65536 in the simulator | The thread in `ocred` for each `ocre` command. It stays for the next command, so there are as many as there were commands at the same time |
 | `CONFIG_SYSTEM_OCRE_STACKSIZE` | 4096, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more | The `ocre` command. In our tests, it used up to 2640 on an ESP32-S3 |
