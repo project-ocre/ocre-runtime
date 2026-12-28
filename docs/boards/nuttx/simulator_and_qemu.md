@@ -11,7 +11,7 @@ You do not need a board to try the [firmware](../../samples/firmware.md#nuttx) f
 |---|---|---|
 | Name in NuttX | `sim` | `qemu-armv7a` |
 | What it is | A program for Linux. It is the quickest to build and to debug | An emulated computer with an Arm Cortex-A7 |
-| Memory | The one of your computer | 128 MB |
+| Memory | The one of your computer | 128 MB, in one heap for NuttX and for the containers |
 | Images, volumes and containers | A flash of 16 MB with littlefs, in the file `flash.bin` | A flash of 64 MB with littlefs. **Without a [file](#keep-the-flash), everything is lost at the end** |
 | Network | The one of your computer | An own one, inside of QEMU. There, your computer is `10.0.2.2` |
 

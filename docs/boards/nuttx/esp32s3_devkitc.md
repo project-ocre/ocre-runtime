@@ -12,7 +12,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | Two Xtensa LX7 cores | One is used |
 | Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 512 KB of internal RAM | Used by NuttX |
-| 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the containers |
+| 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
 | Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not used |
 | LED with colors, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
@@ -70,6 +70,19 @@ nsh> ocre run hello-world.wasm
 It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi). The chip only supports 2.4 GHz.
 
 While it connects, the console can show many lines with `heap_caps_free: ... routing to free()`. They come from the libraries of Espressif, and are harmless.
+
+## Memory
+
+The chip has internal RAM, and the module has a larger external one, which is slower:
+
+| Memory | What is there |
+|--------|---------------|
+| External RAM | The heap of the programs: everything of `ocred` and of the containers, such as the images that are loaded, the linear memory, the logs, and also the stacks |
+| Internal RAM | NuttX with its drivers, the network and the Wi-Fi |
+
+`CONFIG_ESP32S3_SPIRAM_USER_HEAP` in the file of the board does this. So a container needs almost nothing of the internal RAM: with our small test program, which has 128 KB of linear memory, each one used 252 KB of the external RAM and 0.5 KB of the internal one. With the Wi-Fi connected, 186 KB of the internal RAM were free.
+
+How much a container needs depends on its image. To reduce it, check [Writing containers](../../WritingContainers.md#memory). The command `free` shows both heaps: `Umem` is the external RAM, and `Kmem` the internal one.
 
 ## LED and button
 

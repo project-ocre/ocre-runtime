@@ -12,7 +12,8 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | Two Arm Cortex-M33 cores | One is used |
 | Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
 | 16 MB of flash | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
-| 520 KB of internal RAM and 8 MB of external RAM (PSRAM) | One heap together, for NuttX and for the containers |
+| 520 KB of internal RAM | Used by NuttX |
+| 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
 | Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not supported by NuttX |
 | LED, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
@@ -104,6 +105,21 @@ python3 -m http.server 8000
 ```
 
 You can also use the shell over the network, with [SSH](../../programs/nuttx.md#ssh).
+
+## Memory
+
+The board has two kinds of RAM. The external one is much larger, but slower:
+
+| Memory | What is there |
+|--------|---------------|
+| External RAM | The heap of the programs: everything of `ocred` and of the containers, such as the images that are loaded, the linear memory, the logs, and also the stacks |
+| Internal RAM | NuttX with its drivers, the network and the Wi-Fi |
+
+`CONFIG_RP23XX_PSRAM_HEAP_USER` in the file of the board does this. With our small test program, which has 128 KB of linear memory, each container used 252 KB of the external RAM. While three of them ran, 360 KB of the internal RAM were free.
+
+NuttX can also use both together as one heap, with `CONFIG_RP23XX_PSRAM_HEAP_SINGLE` and `CONFIG_MM_REGIONS=2`, and without `CONFIG_MM_KERNEL_HEAP`. Then the first containers can be in the internal RAM, which is faster: a test that writes 5000 lines took 2.4 instead of 3.2 seconds. But NuttX decides where each one is, and the containers and the network take the internal RAM from each other.
+
+How much a container needs depends on its image. To reduce it, check [Writing containers](../../WritingContainers.md#memory). The command `free` shows both heaps: `Umem` is the external RAM, and `Kmem` the internal one.
 
 ## LED and button
 
