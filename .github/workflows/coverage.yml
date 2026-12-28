@@ -55,3 +55,7 @@ jobs:
         with:
           GITHUB_TOKEN: ${{ secrets.TOKEN_WRITE_PR }}
           path: coverage/summary.md
+
+      # At the end, so that the report is also there if this fails
+      - name: Check that the tests execute all functions
+        run: tests/coverage/report.sh check data/*/*.json
