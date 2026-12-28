@@ -24,7 +24,7 @@ endif()
 if(NOT ZEPHYR_BASE OR CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET)
     target_sources(OcreVfs
         PRIVATE
-        drivers/tcp.c
+        drivers/net.c
     )
 endif()
 
