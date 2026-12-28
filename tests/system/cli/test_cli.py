@@ -190,6 +190,18 @@ class ImageServer:
                 self.end_headers()
                 self.wfile.write(data or b"")
 
+            def finish(self):
+                # Without a version in the request, Python 3.14 does not read the empty line after it. If this arrives
+                # when the connection is closed, the client loses the answer. So wait until the client closes it.
+                if getattr(self, "request_version", None) == "HTTP/0.9":
+                    with contextlib.suppress(OSError):
+                        self.wfile.flush()
+                        self.connection.shutdown(socket.SHUT_WR)
+                        self.connection.settimeout(5)
+                        while self.connection.recv(1000):
+                            pass
+                super().finish()
+
             def log_message(self, *args):
                 pass
 
@@ -1879,6 +1891,9 @@ class NuttxDaemon(TestCase):
         # damaged the memory. It only allows 6 of them.
         global second
         second.close()
+        # The session has the same name. If it ends while pkill runs, pkill fails.
+        while len(self.ok("pidof dropbear").split()) > 1:
+            first.wait(0.1)
         for _ in range(8):
             self.ok("pkill -15 dropbear")
             while first.run("pidof dropbear")[1]:
@@ -2003,7 +2018,11 @@ class NuttxDaemon(TestCase):
                 "ocre run -d -n c cli.wasm on-stop ignore out ready wait")
             for command in commands:
                 first.start_command(command)
-                first.wait(0.5)
+                if command.startswith("ocre run"):
+                    # Before it starts, nobody would remove the container
+                    first.expect("ready\n")
+                else:
+                    first.wait(0.5)
                 first.type(CTRL_C)
                 first.finish_command()
             self.ok("ocre wait c")
@@ -3897,9 +3916,17 @@ class Logs(TestCase):
 class Crash(TestCase):
     """Everything ends at any moment, as if the system crashed or lost its power"""
 
-    def crash(self):
+    def crash(self, open_second=True):
         global first, second
         first, second = target.crash(first, second)
+        if open_second:
+            self.open_second()
+
+    def open_second(self):
+        # A board needs some time for this
+        global second
+        if not second and target.has_two_terminals:
+            second = target.open_terminal()
 
     @needs("can_crash")
     def test_containers(self):
@@ -3965,7 +3992,7 @@ class Crash(TestCase):
 
     def crash_and_wait(self, expected):
         """Returns when the containers that have to start are running"""
-        self.crash()
+        self.crash(open_second=False)
         # Until then, the user can remove a container that resets the device each time
         self.assertRunning([])
         self.ok("ocre rm removed")
@@ -3978,6 +4005,7 @@ class Crash(TestCase):
         for name in expected:
             # The log of the last time is gone
             self.wait_for_log(name, "hello\n")
+        self.open_second()
 
     @needs("start_delay")
     def test_start_after_reset(self):
@@ -4190,7 +4218,8 @@ class Pipes(TestCase):
             "yes | ocre run -d -n c cli.wasm wait"))
         self.assertStatus("RUNNING", "c")
 
-    @needs("can_signal_processes")
+    @needs("has_two_terminals")
+    @needs("has_separate_terminals")
     def test_terminal_does_not_read(self):
         # The terminal of the user can stop to take the output at any moment. Only this container waits for it.
         second.start_command("ocre run -n c cli.wasm repeat 500000")
@@ -4608,6 +4637,11 @@ def main():
         arguments.add_argument(
             "--certificates", help="directory from build.sh, if the board has a network and https")
 
+    nuttx_board.add_argument(
+        "--connect", metavar="FILE", type=argparse.FileType("r", encoding="utf-8"),
+        help="file with the commands of NuttX that connect the board to the network, one in each line. The tests that "
+        "restart the board need it.")
+
     image = programs.add_parser("image")
     image.add_argument(
         "file", help="where to write the image for a board without a network")
@@ -4638,9 +4672,12 @@ def main():
         parser.error("--address and --server need each other")
     elif args.target in ("board", "nuttx-board") and args.certificates and not args.address:
         parser.error("--certificates needs --address")
+    elif args.target == "nuttx-board" and args.connect and not args.address:
+        parser.error("--connect needs --address")
     elif args.target == "nuttx-board":
         target = targets.NuttxBoard(
-            args.serial, args.address, args.server, args.certificates)
+            args.serial, args.address, args.server, args.certificates,
+            args.connect and args.connect.read().splitlines())
     elif args.target == "board":
         target = targets.Board(
             args.serial, args.address, args.server, args.certificates)
