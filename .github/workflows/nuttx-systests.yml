@@ -64,4 +64,5 @@ jobs:
         with:
           name: coverage-nuttx-${{ strategy.job-index }}
           path: coverage-*.json
-          retention-days: 1
+          # As long as "Re-run failed jobs" is possible
+          retention-days: 30

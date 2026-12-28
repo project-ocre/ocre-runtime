@@ -89,6 +89,8 @@ For `native_sim`, the board is `native_sim/native/64`.
 
 CI cannot do this, so do it if your change depends on the hardware. It works with any board that has the `firmware` sample. It only needs Python and the serial port.
 
+**The test removes all the containers and volumes on the board**, also the ones that it did not create, and it can remove images. So do not use a board with something that you need.
+
 1. Build the firmware. For NuttX, from the root of the repository. The test needs a few more commands in the firmware, which this script adds:
 
    ```sh
