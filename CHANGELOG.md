@@ -38,6 +38,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - `ocre wait` tells how a container ended: exit code, error, or killed.
 - **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the modes, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/using/cli/ocre.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
 - **SSH in the firmware for Zephyr**, for a [shell over the network](docs/using/RemoteShell.md#zephyr). Create a key and start the server in the console first.
+- The command `kernel reboot` in the firmware for Zephyr. The one for NuttX has `reboot`.
 - The `ocre` command works in all the shells of Zephyr, such as SSH and MCUmgr, and answers in the one where it was typed. Ctrl-C ends a command that waits for a container.
 - `ocre version` tells the mode, which is `daemon`, `daemonless` or `monolithic`, and `ocre -v` shows more messages.
 - **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/using/cli/ocre.md#output-for-programs).

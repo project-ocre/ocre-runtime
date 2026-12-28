@@ -121,7 +121,7 @@ On Zephyr, a server for IPv4 and IPv6 needs `CONFIG_NET_IPV4_MAPPING_TO_IPV6`, w
 The server, each connection and each client that waits also count for the limits of the system:
 
 - **NuttX:** the [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs together, and `CONFIG_NET_TCPBACKLOG_CONNS` for the clients that wait for all the servers.
-- **Zephyr:** `CONFIG_NET_MAX_CONTEXTS`, which is 6 by default, and `CONFIG_NET_MAX_CONN`. If there is none left, a new client is refused. Increase them together with `CONFIG_OCRE_VFS_TCP_SOCKETS`. A connection that the server has closed still needs one for `CONFIG_NET_TCP_TIME_WAIT_DELAY`, which is 1.5 seconds. If many clients only connect for a short time, a smaller value helps too. Check the other [limits](../../../building/application/ZephyrConfiguration.md#limits) too.
+- **Zephyr:** `CONFIG_NET_MAX_CONTEXTS` and `CONFIG_NET_MAX_CONN`. Our firmware has 16 of both, and the default of Zephyr is 6 or less. If there is none left, a new client is refused. Increase them together with `CONFIG_OCRE_VFS_TCP_SOCKETS`. A connection that the server has closed still needs one for `CONFIG_NET_TCP_TIME_WAIT_DELAY`, which is 1.5 seconds. If many clients only connect for a short time, a smaller value helps too. Check the other [limits](../../../building/application/ZephyrConfiguration.md#limits) too.
 
 <!-- end -->
 

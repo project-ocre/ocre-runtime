@@ -50,7 +50,7 @@ On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exi
 | Pico Plus 2 W | `led0`, which is on the Wi-Fi chip | `sw0` | [Yes](../../../building/boards/nuttx/pico_plus2_w.md#led-and-button) | [Yes](../../../building/boards/zephyr/pico_plus2_w.md#led) |
 | ESP32-S3-DevKitC-1 | `led0`, which can have any color. Here, it is white | `sw0` | [Yes](../../../building/boards/nuttx/esp32s3_devkitc.md#led-and-button) | [Yes](../../../building/boards/zephyr/esp32s3_devkitc.md#led) |
 | B-U585I-IOT02A | `led0`, `led1` | `sw0` | No | [Yes](../../../building/boards/zephyr/b_u585i_iot02a.md#leds-and-button) |
-| Simulator and QEMU | `led0`, which nobody can see | `sw0`, which is connected to `led0` | [Yes](../../../building/boards/nuttx/simulator.md#led-and-button) | Only `led0`, in the [simulator](../../../building/boards/zephyr/simulator.md#led-and-button) with `-DCONFIG_GPIO=y` in the build, and in [QEMU](../../../building/boards/zephyr/qemu.md#led-and-button) |
+| Simulator and QEMU | `led0`, which nobody can see | `sw0`, which is connected to `led0` | [Yes](../../../building/boards/nuttx/simulator.md#led-and-button) | Only `led0`, in the [simulator](../../../building/boards/zephyr/simulator.md#led-and-button) and in [QEMU](../../../building/boards/zephyr/qemu.md#led-and-button) |
 
 `1` means that the LED is on, or that the button is pressed, and the same command works on every board.
 
@@ -138,7 +138,7 @@ The container is not created if there is no such name, port or pin, if the pin c
 | `out` or `edge`, and the pin has another type | - | Not every pin can be [changed](#names-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
 | Two names for the [same pin](#one-container-for-each-pin) | - | Ocre does not see it | Ocre refuses the second one |
 | How many files `edge` of a pin can be open | - | `CONFIG_DEV_GPIO_NPOLLWAITERS` less one. The firmware sample has 8, and the default of NuttX is 1 | No limit |
-| In the simulator and in QEMU | - | `led0`, which is connected to `sw0` | `led0`, and in the simulator also the other pins of the port `gpio0`. The simulator needs `-DCONFIG_GPIO=y` in the build |
+| In the simulator and in QEMU | - | `led0`, which is connected to `sw0` | `led0`, and in the simulator also the other pins of the port `gpio0`. |
 | Option of the build | - | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_DEV_GPIO`, if `CONFIG_DEV_GPIO_NPOLLWAITERS` is not 0 | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_GPIO` |
 
 So with a [`name`](#names), the same command works on both systems. With `port` and `pin`, it only works on Zephyr. The [firmware](../../../building/samples/firmware.md) sample has the driver on all the real boards.
@@ -201,7 +201,7 @@ The LED is 1
 The LED is 0
 ```
 
-In the simulator of Zephyr, build the firmware of the [first example](../README.md#the-first-example) with `-DCONFIG_GPIO=y`. There, `led0` is the pin 0 of the port `gpio0`, so this is the same LED:
+In the simulator of Zephyr, use the firmware of the [first example](../README.md#the-first-example). There, `led0` is the pin 0 of the port `gpio0`, so this is the same LED:
 
 <!-- run: firmware -->
 
