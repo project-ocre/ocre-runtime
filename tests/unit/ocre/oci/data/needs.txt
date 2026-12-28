@@ -1,0 +1,182 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Cases for the needs of an image: the label org.project-ocre.need.NAME=VALUE. The tests of ocre-image and of Ocre use the
+# same file, so change both together.
+#
+# RESULT NAME VALUE PARSED, with a tab between them. %XX is one byte.
+#
+# ok     PARSED is KIND|SUBJECT|PROTOCOL|WORDS|required or optional|ABOUT
+# newer  The same, but this version does not know a kind, a protocol or a word
+# none   The value is empty, which removes the need
+# error  It is not valid
+
+# The examples of the documentation
+ok	server	/dev/server=connection,about=Where to send the values	mount|/dev/server|connection||required|Where to send the values
+ok	led	/dev/led=pin,out,optional	mount|/dev/led|pin|out|optional|
+ok	tick	/dev/tick=timer	mount|/dev/tick|timer||required|
+ok	token	env=TOKEN,about=Key of the service	env|TOKEN|||required|Key of the service
+ok	sockets	capability=networking,optional	capability|networking|||optional|
+ok	memory	memory=2M	memory|2097152|||required|
+ok	ocre	ocre=0.9.0	ocre|0.9.0|||required|
+
+# Each protocol with its words
+ok	x	/x=null	mount|/x|null||required|
+ok	x	/x=random	mount|/x|random||required|
+ok	x	/x=timer	mount|/x|timer||required|
+ok	x	/x=timerfd	mount|/x|timerfd||required|
+ok	x	/x=connection,ro,half-close	mount|/x|connection|ro half-close|required|
+ok	x	/x=server,half-close	mount|/x|server|half-close|required|
+ok	x	/x=packets	mount|/x|packets||required|
+ok	x	/x=packet-server	mount|/x|packet-server||required|
+ok	x	/x=network,connect,listen	mount|/x|network|connect listen|required|
+ok	x	/x=network,connect,udp	mount|/x|network|connect udp|required|
+ok	x	/x=topic,ro,lost	mount|/x|topic|ro lost|required|
+ok	x	/x=topics,wo,lost	mount|/x|topics|wo lost|required|
+ok	x	/x=pin,in,edge	mount|/x|pin|in edge|required|
+ok	x	/x=registers,width=4	mount|/x|registers|width=4|required|
+ok	x	/x=file,ro	mount|/x|file|ro|required|
+ok	x	/x=directory,ro	mount|/x|directory|ro|required|
+ok	x	/x=device,ro	mount|/x|device|ro|required|
+ok	x	/x=connection,wo	mount|/x|connection|wo|required|
+ok	x	/x=registers,width=1	mount|/x|registers|width=1|required|
+ok	x	/x=registers,width=2	mount|/x|registers|width=2|required|
+ok	x	/x=registers,ro,width=2	mount|/x|registers|ro width=2|required|
+
+# The name
+ok	a	/x=null	mount|/x|null||required|
+ok	0-9	/x=null	mount|/x|null||required|
+ok	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	/x=null	mount|/x|null||required|
+error		/x=null
+error	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	/x=null
+error	A	/x=null
+error	a.b	/x=null
+error	a_b	/x=null
+error	%c3%a4	/x=null
+
+# The path
+ok	x	/=directory	mount|/|directory||required|
+ok	x	//dev/./x//=null	mount|/dev/x|null||required|
+ok	x	/a,b=null	mount|/a,b|null||required|
+ok	x	/a\=b\\c=null	mount|/a=b\c|null||required|
+ok	x	/..a/b..=null	mount|/..a/b..|null||required|
+ok	x	/%c3%a4=null	mount|/%c3%a4|null||required|
+error	x	/../x=null
+error	x	/a/..=null
+error	x	/a/../b=null
+error	x	/x
+error	x	/x=
+error	x	/x=,ro
+error	x	dev/x=null
+error	x	=null
+
+# The protocol. One with a dot is from the driver of an application, and nobody else knows its words
+ok	x	/x=com.example.camera,fast,size=10,optional	mount|/x|com.example.camera|fast size=10|optional|
+ok	x	/x=com.example.camera/2,ro,wo	mount|/x|com.example.camera/2|ro wo|required|
+newer	x	/x=http	mount|/x|http||required|
+newer	x	/x=http,optional,tls,ro,wo	mount|/x|http|tls ro wo|optional|
+newer	x	/x=timer/2	mount|/x|timer/2||required|
+error	x	/x=Timer
+error	x	/x=2timer
+error	x	/x=timer/
+error	x	/x=timer/0
+error	x	/x=timer/12345
+error	x	/x=.timer
+error	x	/x=timer.
+error	x	/x=com..x
+error	x	/x=timer=1
+error	x	/x= timer
+
+# The words
+ok	x	/x=connection,optional,ro,about=a,half-close	mount|/x|connection|ro half-close|optional|a
+ok	x	/x=null,about=a\, b \\ c = d	mount|/x|null||required|a, b \ c = d
+ok	x	/x=null,about=	mount|/x|null||required|
+ok	x	/x=null,about=%c3%a4%20%e2%82%ac	mount|/x|null||required|%c3%a4 %e2%82%ac
+ok	x	/x=null,about=a\	mount|/x|null||required|a\
+newer	x	/x=null,ro	mount|/x|null|ro|required|
+newer	x	/x=connection,tls	mount|/x|connection|tls|required|
+newer	x	/x=registers,width=8	mount|/x|registers|width=8|required|
+newer	x	/x=registers,width	mount|/x|registers|width|required|
+newer	x	/x=connection,ro=1	mount|/x|connection|ro=1|required|
+newer	x	/x=null,optional=no	mount|/x|null|optional=no|required|
+newer	x	/x=null,about	mount|/x|null|about|required|
+error	x	/x=null,
+error	x	/x=null,,optional
+error	x	/x=null,optional,optional
+error	x	/x=null,about=a,about=b
+error	x	/x=connection,ro,ro
+error	x	/x=connection,ro,wo
+error	x	/x=pin,out,edge,in
+error	x	/x=registers,width=1,width=2
+error	x	/x=null,RO
+error	x	/x=null,about\=a
+error	x	/x=registers,wid\=th=1
+error	x	/x=null,=1
+error	x	/x=http,tls,tls
+
+# Variables, capabilities, memory and versions
+ok	x	env=_a9	env|_a9|||required|
+error	x	env=
+error	x	env=9a
+error	x	env=A-B
+error	x	env=A B
+error	x	env=%c3%a4
+ok	x	capability=ocre:shared_heap	capability|ocre:shared_heap|||required|
+error	x	capability=
+error	x	capability=-a
+error	x	capability=Networking
+ok	x	memory=1	memory|1|||required|
+ok	x	memory=512K	memory|524288|||required|
+ok	x	memory=1G	memory|1073741824|||required|
+ok	x	memory=007	memory|7|||required|
+ok	x	memory=18446744073709551615	memory|18446744073709551615|||required|
+ok	x	memory=17179869183G	memory|18446744072635809792|||required|
+error	x	memory=
+error	x	memory=0
+error	x	memory=0M
+error	x	memory=M
+error	x	memory=2m
+error	x	memory=2MB
+error	x	memory=-1
+error	x	memory=+1
+error	x	memory= 1
+error	x	memory=1.5M
+error	x	memory=0x10
+error	x	memory=18446744073709551616
+error	x	memory=17179869184G
+error	x	memory=99999999999999999999999
+ok	x	ocre=10.20.99999,optional	ocre|10.20.99999|||optional|
+error	x	ocre=
+error	x	ocre=1
+error	x	ocre=1.2
+error	x	ocre=1.2.3.4
+error	x	ocre=1.2.x
+error	x	ocre=1.2.
+error	x	ocre=01.2.3
+error	x	ocre=1.2.3-rc1
+error	x	ocre=1.2.100000
+newer	x	env=A,ro	env|A||ro|required|
+
+# Other kinds
+newer	x	gpu=2,optional,fast	gpu|2||fast|optional|
+error	x	gpu
+error	x	gpu=
+error	x	Gpu=1
+error	x	env
+error	x	about=a
+error	x	optional
+
+# Everything else
+none	x	
+ok	x	/x=null,about=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	mount|/x|null||required|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error	x	/x=null,about=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error	x	/x=null,about=a%0ab
+error	x	/x=null,about=%7f
+error	x	/%01=null
+error	x	/x=null,about=%ff
+error	x	/x=null,about=%c3
+error	x	/x=null,about=%c0%80
+error	x	/x=null,about=%ed%a0%80
+error	x	/x=null,about=%f4%90%80%80
