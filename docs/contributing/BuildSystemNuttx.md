@@ -55,6 +55,8 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
 | `nuttx-tcp-bindtodevice.patch` ([24241](https://github.com/apache/nuttx/pull/24241)) | A container can use the [other network interfaces](../using/vfs/drivers/tcp_server.md#one-network-interface) too, although the option `interface` names one |
 | `nuttx-tcp-pollout.patch` | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
+| `nuttx-udp-unread.patch` ([24335](https://github.com/apache/nuttx/pull/24335)) | If a program does not read its UDP socket, the packets for it take all the network buffers. Then nothing else can use the network |
+| `nuttx-rp2-wifi-down.patch` | On the Pico Plus 2 W, `ifdown wlan0` stops the whole device, or the network does not work after the next `ifup wlan0` |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
 | `nuttx-mksyscall-parallel.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, `make -j` can stop with "Permission denied" |
