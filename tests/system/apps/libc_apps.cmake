@@ -31,6 +31,16 @@ ocre_libc_app(vfs_threads ${OCRE_LIBC_THREADS})
 ocre_libc_app(vfs_random_threads ${OCRE_LIBC_THREADS})
 ocre_libc_app(vfs_race ${OCRE_LIBC_THREADS})
 
+# The test of the POSIX timers of ocre-sdk, which use "timerfd"
+set(OCRE_TIMER_DIR ${CMAKE_CURRENT_LIST_DIR}/../../../ocre-sdk)
+execute_process(
+    COMMAND /opt/wasi-sdk/bin/clang -Os -s ${OCRE_LIBC_THREADS} -D_WASI_EMULATED_SIGNAL
+        -I${OCRE_TIMER_DIR}/ocre-sdk/include-timer -I${OCRE_TIMER_DIR}/ocre-sdk/include
+        -o ${OCRE_LIBC_APPS_DIR}/posix_timers.wasm ${OCRE_TIMER_DIR}/testing/timer/main.c
+        ${OCRE_TIMER_DIR}/ocre-sdk/timer.c ${OCRE_TIMER_DIR}/ocre-sdk/timerfd.c -lwasi-emulated-signal
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 # The programs in the pages about virtual files, also the ones for the host. They are tested as they are there.
 set(OCRE_DOCS_EXAMPLES_DIR ${CMAKE_BINARY_DIR}/docs_examples)
 find_program(OCRE_DOCS_PYTHON NAMES python3 REQUIRED)
@@ -44,6 +54,7 @@ file(GLOB_RECURSE OCRE_DOCS_PAGES ${CMAKE_CURRENT_LIST_DIR}/../../../docs/vfs/*.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OCRE_DOCS_PAGES})
 
 list(APPEND OCRE_PRELOADED_IMAGES
+    ${OCRE_LIBC_APPS_DIR}/posix_timers.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_race.wasm
     ${OCRE_LIBC_APPS_DIR}/vfs_random.wasm
