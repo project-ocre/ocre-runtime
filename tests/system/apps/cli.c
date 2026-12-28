@@ -18,6 +18,7 @@
  * read FILE           Write the content of a file to the output
  * talk FILE TEXT      Write a line and an empty one to a file, and then its answer to the output
  * ls DIR              Write the names in a directory, one in each line
+ * mkdir FD NAME       Create a directory in the one with this number, and write "ok" or "error N" to the output
  * open FILE           Open a file for reading, and keep it open for next
  * next FILE COUNT     Read this many times from a file that is open, and write what each read returns to the output
  * size FILE           Read once from a file that is open, and write how many bytes this returns
@@ -96,6 +97,7 @@ IMPORT(fd_prestat_dir_name) int32_t fd_prestat_dir_name(int32_t fd, char *path, 
 IMPORT(path_open)
 int32_t path_open(int32_t fd, uint32_t dirflags, const char *path, uint32_t path_len, uint32_t oflags, uint64_t base,
 		  uint64_t inheriting, uint32_t fdflags, int32_t *opened);
+IMPORT(path_create_directory) int32_t path_create_directory(int32_t fd, const char *path, uint32_t path_len);
 IMPORT(fd_readdir)
 int32_t fd_readdir(int32_t fd, void *buf, uint32_t buf_len, uint64_t cookie, uint32_t *used);
 IMPORT(sock_accept) int32_t sock_accept(int32_t fd, uint32_t flags, int32_t *client);
@@ -298,6 +300,17 @@ static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
 	}
 
 	return fd;
+}
+
+/* The numbers of the errors are the ones of WASI */
+static void create_directory(int32_t fd, const char *name)
+{
+	const int32_t error = path_create_directory(fd, name, length(name));
+	char text[] = "error 00";
+
+	text[6] = (char)('0' + error / 10 % 10);
+	text[7] = (char)('0' + error % 10);
+	write_line(1, error ? text : "ok");
 }
 
 static void list(int32_t fd)
@@ -579,6 +592,9 @@ void _start(void)
 			list(fd);
 			fd_close(fd);
 			i++;
+		} else if (equal(strings[i], "mkdir") && i + 2 < count) {
+			create_directory(number(next), strings[i + 2]);
+			i += 2;
 		} else if (equal(strings[i], "open")) {
 			keep(next, open_file(next, 0, RIGHT_READ));
 			i++;
