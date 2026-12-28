@@ -198,6 +198,9 @@ class Target:
     #: Pins that a test can use, and how: the options which say what it is, and the ones that are possible with them
     pins = {}
 
+    #: After a restart, the test is there before the containers start again. It has start_delay seconds for this.
+    is_faster_than_start = True
+
     #: The driver mmio, and registers that a test can use: 0x24 bytes from this address. It never reads or writes them.
     has_mmio = False
     registers = 0x50302000  # The LEDs, the buttons and the counters of the board mps2
@@ -1259,9 +1262,9 @@ class RemoteDevice:
         """Create a file for a client. Returns its path."""
         return write_key_file(os.path.join(self.directory, file), *keys)
 
-    def use_port(self, port):
+    def use_port(self, port, address="127.0.0.1"):
         """This is where the device listens now"""
-        self.remote_address = f"tcp://127.0.0.1:{port}"
+        self.remote_address = f"tcp://{address}:{port}"
         self.options = f"-H {self.remote_address}"
         if self.remote_key:
             self.options += f" -K {self.write_key('client', self.remote_key)}"
@@ -1466,3 +1469,117 @@ class NuttxBoard(Nuttx):
             output, success = console.run("userdel test")
             console.close()
             assert success, output
+
+
+class RemoteBoard(RemoteDevice):
+    """A real board that is controlled over its network. Only the console uses the serial port."""
+    remote_port = 7376
+    remote_key = ("test", secrets.token_hex(32))
+    # First it has to connect to the network
+    is_faster_than_start = False
+
+    def prepare_board(self, ocre, clients):
+        self.has_key_file = False
+        self.prepare(ocre, f"CONFIG_OCRE_REMOTE_MAX_CLIENTS={clients}\n")
+
+    def wait_for_remote_control(self):
+        """It listens before there is a network, but the first packets can be lost"""
+        self.use_port(self.remote_port, self.address)
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                socket.create_connection(
+                    (self.address, self.remote_port), 5).close()
+                return
+            except OSError as e:
+                if time.monotonic() > deadline:
+                    raise AssertionError(
+                        f"The remote control does not answer: {e.strerror}") from None
+                time.sleep(0.5)
+
+    def restart_board(self):
+        """Nothing is stopped before. Returns when the console works again."""
+        raise NotImplementedError
+
+    def crash(self, first, second):
+        self.restart_board()
+        # A client only notices it when the board answers again. The test does not wait for this.
+        for terminal in (first, second):
+            terminal.type("\x03")
+        self.connect()
+        self.wait_for_remote_control()
+        for terminal in (first, second):
+            terminal.type("stty sane -echo\n")
+            terminal.synchronize()
+        return first, second
+
+
+class NuttxBoardRemote(RemoteBoard, NuttxBoard):
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def __init__(self, serial, address, server, certs, connect, published, ocre, clients):
+        NuttxBoard.__init__(self, serial, address, server,
+                            certs, connect, published)
+        self.prepare_board(ocre, clients)
+
+    type_keys = NuttxRemote.type_keys
+    add_user = NuttxRemote.add_user
+
+    def start_ssh_server(self):
+        # There is no SSH here
+        if not self.has_key_file:
+            self.write_device_keys(
+                ("other", secrets.token_hex(32)), self.remote_key)
+            self.has_key_file = True
+            self.stop_daemon()
+            self.start_daemon()
+        self.wait_for_remote_control()
+
+    def restart_board(self):
+        self.console.type("reboot\r")
+        self.console.wait(1)
+        self.console.close()
+        self.console = NuttxSerialTerminal(self.serial)
+        self.has_messages_in_file = False
+
+    def stop(self):
+        # Nobody should be able to control it after the test
+        output, success = self.console.run("rm /data/ocre.key")
+        self.console.close()
+        shutil.rmtree(self.directory)
+        assert success, output
+
+
+class ZephyrBoardRemote(RemoteBoard, Board):
+    # It never reads what the user types
+    has_terminal_end = False
+
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def __init__(self, serial, address, server, certs, connect, published, ocre, clients):
+        Board.__init__(self, serial, address, server,
+                       certs, connect, published)
+        self.prepare_board(ocre, clients)
+
+    type_keys = ZephyrRemote.type_keys
+
+    def start(self):
+        self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
+        self.console = SerialTerminal(self.serial)
+        self.write_device_keys(
+            ("other", secrets.token_hex(32)), self.remote_key)
+        # It only looks for the file when it starts
+        self.restart_board()
+        self.connect()
+        self.wait_for_remote_control()
+
+    def restart_board(self):
+        self.console.type("kernel reboot\r")
+        self.console.wait(1)
+        self.console.close()
+        self.console = SerialTerminal(self.serial)
+
+    def stop(self):
+        # Nobody should be able to control it after the test
+        output, success = self.console.run("fs rm /lfs/ocre.key")
+        self.console.close()
+        shutil.rmtree(self.directory)
+        assert success, output

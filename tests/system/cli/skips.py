@@ -12,11 +12,12 @@ THIS_COMPUTER = ("daemonless", "daemon", "daemon-tcp", "daemon-key")
 LINUX = (*THIS_COMPUTER, "oci")
 ZEPHYR = ("zephyr-sim", "zephyr-qemu", "zephyr-board")
 NUTTX = ("nuttx-sim", "nuttx-qemu", "nuttx-board")
-BOARDS = ("zephyr-board", "nuttx-board")
+BOARDS = ("zephyr-board", "nuttx-board",
+          "zephyr-board-remote", "nuttx-board-remote")
 # A firmware with the commands of its shell, and with the ones of another computer
 SHELLS = ZEPHYR + NUTTX
-NUTTX_REMOTE = ("nuttx-sim-remote", "nuttx-qemu-remote")
-ZEPHYR_REMOTE = ("zephyr-sim-remote",)
+NUTTX_REMOTE = ("nuttx-sim-remote", "nuttx-qemu-remote", "nuttx-board-remote")
+ZEPHYR_REMOTE = ("zephyr-sim-remote", "zephyr-board-remote")
 REMOTE = NUTTX_REMOTE + ZEPHYR_REMOTE
 FIRMWARE = SHELLS + REMOTE
 
@@ -47,32 +48,33 @@ SKIPS = (
     ("gpio_port", ("oci",), PINS_OF_DAEMON),
     ("gpio_port", NUTTX + NUTTX_REMOTE,
      "NuttX has a name for each pin, and no ports"),
-    ("gpio_port", ("zephyr-board",),
+    ("gpio_port", ("zephyr-board", "zephyr-board-remote"),
      "Pin 0 can be the one of the serial port"),
-    ("has_connected_button", (*LINUX, *ZEPHYR, *ZEPHYR_REMOTE, "nuttx-board"),
+    ("has_connected_button", (*LINUX, *ZEPHYR, *ZEPHYR_REMOTE, "nuttx-board",
+                              "nuttx-board-remote"),
      "Only the simulators of NuttX have a button that a container can press"),
     ("has_engine_messages_in_log", FIRMWARE,
      "The messages of the runtime engine are in the console"),
     ("has_engine_messages_in_log", ("oci",),
      "The daemon is the one of the target 'daemon'"),
     ("has_gpio_inputs", ("oci",), PINS_OF_DAEMON),
-    ("has_gpio_inputs", ("zephyr-qemu", "zephyr-board", *NUTTX, *NUTTX_REMOTE),
+    ("has_gpio_inputs", ("zephyr-qemu", "zephyr-board", "zephyr-board-remote", *NUTTX, *NUTTX_REMOTE),
      "Of the firmware, only the simulator of Zephyr has pins that can be an output, and then an input"),
     ("has_kill_without_terminal", (*LINUX, *NUTTX, *REMOTE),
      "There, the end of a terminal does not depend on the command that runs in it"),
     ("has_linux_devices", ("oci", *FIRMWARE),
      "The example uses a serial port of this computer"),
-    ("has_localhost", ("oci", "zephyr-qemu", "zephyr-board", *NUTTX, *NUTTX_REMOTE),
+    ("has_localhost", ("oci", "zephyr-qemu", "zephyr-board", "zephyr-board-remote", *NUTTX, *NUTTX_REMOTE),
      "There, 'localhost' is not this computer, or the system does not know this name"),
     ("has_mmio", ("oci",),
      "The daemon is the one of the target 'daemon'"),
     ("has_mmio", ("zephyr-sim", "zephyr-board", *NUTTX, *REMOTE),
      "The test needs the registers of the board mps2, which is in QEMU"),
-    ("has_no_interfaces", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX, *NUTTX_REMOTE),
+    ("has_no_interfaces", (*LINUX, "zephyr-qemu", "zephyr-board", "zephyr-board-remote", *NUTTX, *NUTTX_REMOTE),
      "The system can choose the network interface, and other tests check this"),
     ("has_other_context", ("oci", *FIRMWARE),
      "There is only one working directory"),
-    ("has_preemption", ("zephyr-sim", *ZEPHYR_REMOTE),
+    ("has_preemption", ("zephyr-sim", "zephyr-sim-remote"),
      "In this simulator, no time passes while a program runs. So nothing can interrupt it."),
     ("has_proxy", FIRMWARE, "The download of a firmware has no option for a proxy"),
     ("has_foreground_input", (*ZEPHYR, *ZEPHYR_REMOTE),
@@ -91,9 +93,9 @@ SKIPS = (
      "Only the command without a daemon chooses the working directory"),
     ("interface", ("oci",),
      "The name depends on Docker and Podman"),
-    ("interface", ("zephyr-sim", *ZEPHYR_REMOTE),
+    ("interface", ("zephyr-sim", "zephyr-sim-remote"),
      "It uses the sockets of this computer, and they do not have this option on Zephyr"),
-    ("interface", ("zephyr-board",),
+    ("interface", ("zephyr-board", "zephyr-board-remote"),
      "The name depends on the board"),
     ("is_nuttx", LINUX + ZEPHYR + REMOTE,
      "Only on NuttX, the daemon is a program that the user starts in the shell"),
