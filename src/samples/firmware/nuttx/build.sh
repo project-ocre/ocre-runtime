@@ -126,8 +126,9 @@ link_tree "$ROOT/nuttx/ocre" "$OCRE"
 link_tree "$HERE/app" "$FIRMWARE"
 mkdir -p "$OCRE/ocre"
 if [ ! -e "$OCRE/ocre/.git" ]; then
-    # The application only downloads the sources without this. It is also for the commit in "ocre version".
-    ln -s "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null || echo "$ROOT")" "$OCRE/ocre/.git"
+    # The application only downloads the sources without this. It is also for the commit in "ocre version". In the source
+    # archive, any file will do. Not a directory, because the build can be inside it.
+    ln -s "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null || echo "$HERE/build.sh")" "$OCRE/ocre/.git"
 fi
 for DIR in src tests wasm-micro-runtime; do
     link_tree "$ROOT/$DIR" "$OCRE/ocre/$DIR"
@@ -211,7 +212,11 @@ add_options
 # everything again.
 
 cd "$BUILD_DIR"
-cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig apps/testing/*/Kconfig > configured.new
+# The ones of the tests are links. NuttX writes others next to them, which are not there before the first configuration.
+{
+    cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig
+    find apps/testing -mindepth 2 -maxdepth 2 -name Kconfig -type l -exec cat {} +
+} > configured.new
 
 if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
     rm -f configured

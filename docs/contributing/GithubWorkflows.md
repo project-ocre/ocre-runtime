@@ -62,7 +62,7 @@ They are in `.github/workflows`:
 | `packages.yml` | Builds the [packages for Linux](../using/Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
 | `oci-image.yml` | Builds the [OCI image](../using/OciImage.md) for x86-64 and Arm, and [tests](tests/PackageTests.md#oci-image) it with Docker and Podman. Also runs the [end-to-end tests](tests/EndToEndTests.md#with-the-oci-image) with it. With the input `publish`, which is only for a release, it also writes it to the registry |
 | `nuttx.yml` | Builds the `firmware`, `mini` and `demo` samples for NuttX, for the `pimoroni-pico-plus-2-w` and the `esp32s3-devkit`. Creates the [SBOM](Sbom.md) of `firmware`, checks the licenses, and collects their texts. Builds `mini` and `demo` for the simulator, and runs them there. Builds `firmware` for the simulator and QEMU, and [tests it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users) |
-| `nuttx-systests.yml` | [System tests on NuttX](tests/SystemTests.md#nuttx), in its simulator and in QEMU: the library on `mps2-an521`, and the end-to-end tests on `qemu-armv7a`. The simulator runs both |
+| `nuttx-systests.yml` | [System tests on NuttX](tests/SystemTests.md#nuttx), in its simulator and in QEMU: the library on `mps2-an521`, and the end-to-end tests on `qemu-armv7a`. The simulator runs both, in two jobs |
 | `zephyr-workspace.yml` | Downloads Zephyr, its modules, and the libraries for the Wi-Fi of the ESP32-S3 once, for the next two |
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a`, `pico_plus2/rp2350b/m33_0/w` and `esp32s3_devkitc/esp32s3/procpu`. Runs `mini` and `demo` on `native_sim/native/64`, and [tests the `firmware` for it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users). Creates the [SBOM](Sbom.md) of `firmware` for the real boards, checks the licenses, and collects their texts |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/EndToEndTests.md) with the `firmware` sample on both, in the jobs with the name "Command Line" |
@@ -87,7 +87,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | `Packages / Build and test`, for each format and architecture | `packages.yml` |
 | `OCI image / Build and test`, for each architecture and for Docker and Podman. `OCI image / Publish`, only for a release | `oci-image.yml` |
 | `NuttX / Build`, for each board. `NuttX / Run`, for `mini` and `demo` in the simulator | `nuttx.yml` |
-| `NuttX System Tests / Build and Run System Tests`, for each board | `nuttx-systests.yml` |
+| `NuttX System Tests / Build and Run System Tests`, for each board and its suites | `nuttx-systests.yml` |
 | `Zephyr workspace / Download` | `zephyr-workspace.yml` |
 | `Zephyr / Build`, for each board. `Zephyr / Run`, for each sample | `zephyr.yml` |
 | `Zephyr System Tests`, with `Build and Run System Tests` or `Command Line`, for each board | `zephyr-systests.yml` |
@@ -99,7 +99,7 @@ The runs of the two workflows for a release have these jobs:
 | `Check the version`, `Tests`, `Source code`, `Collect the files` and `Create the draft`. `Tests` is `main.yml`, so its checks are there with `Tests /` before their names | `release.yml` |
 | `Publish`, and `OCI image` with the jobs of `oci-image.yml` | `publish-release.yml` |
 
-In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board, which builds all the samples. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The end of the log of `nuttx-systests.yml` and `zephyr-systests.yml` shows which suites failed. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
+In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board in `nuttx.yml`, which builds all the samples. In `nuttx-systests.yml`, the suites of the library are in one job, and the end-to-end tests in another one, because each of the two is a separate build of NuttX. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The end of the log of `nuttx-systests.yml` and `zephyr-systests.yml` shows which suites failed. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
 
 If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
 
