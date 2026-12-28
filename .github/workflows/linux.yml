@@ -171,6 +171,43 @@ jobs:
       - name: Run with sanitizer
         run: make -C build-sanitizer run-systests
 
+  pins:
+    name: Pins
+    timeout-minutes: 20
+    # Not in the container, because the chip with the pins is in the kernel of the computer
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      # The other jobs get the image without this, because they run in it
+      - name: Login to Github Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          registry: ghcr.io
+
+      - name: Create the pins
+        run: sudo tests/system/cli/gpio_sim.sh create
+
+      - name: Build and run
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+        run: |
+          docker run --rm --privileged -v /dev:/dev -v /sys/kernel/config:/sys/kernel/config \
+            -v "$PWD:/work" -w /work "$IMAGE" sh -ec '
+              git config --global --add safe.directory /work
+              cmake -S . -B build
+              make -C build -j "$(nproc)" ocre ocred ocre_cli
+              programs=build/src/programs
+              python3 tests/system/cli/test_cli.py daemonless $programs/daemonless/ocre Devices Documentation
+              python3 tests/system/cli/test_cli.py daemon $programs/daemon/ocre $programs/daemon/ocred/ocred \
+                Devices Documentation
+            '
+
   static-analysis:
     name: Static analysis
     timeout-minutes: 10

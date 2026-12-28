@@ -87,7 +87,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | `Linux devcontainer`, `NuttX devcontainer` or `Zephyr devcontainer`, with `Necessary?`, `Build and push` or `Docker manifest` | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` or `devcontainer-zephyr.yml` |
 | `Formatting checks / Formatting checks` | `formatting-checks.yml` |
 | `Documentation / Render` | `docs.yml` |
-| `Linux`, with `Library`, `Daemon`, `Daemonless`, `Static analysis` or `Coverage` | `linux.yml` |
+| `Linux`, with `Library`, `Daemon`, `Daemonless`, `Pins`, `Static analysis` or `Coverage` | `linux.yml` |
 | `Packages / Build and test`, for each format and architecture | `packages.yml` |
 | `OCI image / Build and test`, for each architecture and for Docker and Podman. `OCI image / Publish`, only for a release | `oci-image.yml` |
 | `NuttX / Build`, for each board. `NuttX / Run`, for `mini` and `demo` in the simulator | `nuttx.yml` |
