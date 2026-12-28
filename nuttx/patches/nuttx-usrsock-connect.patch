@@ -1,0 +1,31 @@
+net/usrsock: A socket that still connects cannot be written.
+
+poll() returned POLLOUT at once for a socket that does not block, because the
+flag from the creation of the socket was still set. So a program believed that
+it was connected, also if the server never answered. Of the boards of Ocre,
+only the simulator has these sockets, which use the network of the computer.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/usrsock/usrsock_connect.c b/net/usrsock/usrsock_connect.c
+index 0baa1c2..c62376b 100644
+--- a/net/usrsock/usrsock_connect.c
++++ b/net/usrsock/usrsock_connect.c
+@@ -239,6 +239,15 @@ int usrsock_connect(FAR struct socket *psock,
+       /* Request not completed and socket is non-blocking. */
+ 
+       ret = -EINPROGRESS;
++
++      /* It can be written when it is connected, and there is an event for
++       * this.  Until then, the flag is the one of the new socket.
++       */
++
++      if (conn->state == USRSOCK_CONN_STATE_CONNECTING)
++        {
++          conn->flags &= ~USRSOCK_EVENT_SENDTO_READY;
++        }
+     }
+ 
+ errout_teardown:

@@ -93,6 +93,7 @@ git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
 | `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
+| `nuttx-usrsock-connect.patch` | In the simulator, a container believes that it is connected while the server has not answered yet |
 
 1. Copy the application of Ocre from this repository, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 
