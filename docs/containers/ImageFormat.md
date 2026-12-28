@@ -199,6 +199,8 @@ VERSION    = three numbers with "." between them, such as 0.9.0
 WORD       = word of the protocol / "optional" / "about=" TEXT
 ```
 
+An image can have [several needs with the same protocol](#several-needs-with-the-same-protocol).
+
 | Subject | What the program needs | When it is there |
 |---|---|---|
 | `PATH=PROTOCOL` | A file or directory at this path, which works like the [protocol](../using/vfs/protocols/README.md) says | A `-D`, `-v` or `-k` gives this path, and [the protocol fits](#when-a-protocol-fits) |
@@ -219,6 +221,19 @@ WORD       = word of the protocol / "optional" / "about=" TEXT
 If a need is not valid, the image is refused, and the message has the reason: `The need 'led' is not valid: 'Pin' is not the name of a protocol`.
 
 The Ocre SDK has a list of [valid and wrong needs](https://github.com/project-ocre/ocre-sdk/blob/main/tools/needs.txt), and one of [names of images](https://github.com/project-ocre/ocre-sdk/blob/main/tools/references.txt), to test another program.
+
+### Several needs with the same protocol
+
+There is one label for each file, and not one for each protocol. So a program that uses two connections has two needs with the protocol `connection`. Each one has its own name and its own path:
+
+```dockerfile
+LABEL org.project-ocre.need.upstream="/dev/upstream=connection,about=Server for the values"
+LABEL org.project-ocre.need.log="/dev/log=connection,optional,about=Server for the log"
+```
+
+Ocre checks each need alone. The user gives each path its own driver, and they can be different: [one option for each](../using/Images.md#several-files-with-the-same-protocol). One can also be optional, as here.
+
+It is the same for the variables: one label for each `env=NAME`.
 
 ### Required and optional
 

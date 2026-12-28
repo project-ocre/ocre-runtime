@@ -353,6 +353,25 @@ For something optional, there is only a warning, and the container is created:
 Warning: The image can also use 'led': /dev/led, pin,out
 ```
 
+### Several files with the same protocol
+
+An image can need the same protocol more than once, for example a server for its values and one for its log. The message has a line for each file, and the name and the path say which one it is:
+
+```text
+Failed to create container: The image needs more than what was given.
+  log        /dev/log        connection   Server for the log
+  upstream   /dev/upstream   connection   Server for the values
+For example:
+  ocre run -D /dev/log=tcp_client,dst=HOST,port=PORT -D /dev/upstream=tcp_client,dst=HOST,port=PORT ghcr.io/user/hello:1.0
+```
+
+Give one option for each path. The drivers can be different: here the values go to a server in the network, and the log to another container of this device:
+
+```sh
+ocre run -D /dev/upstream=tcp_client,dst=192.168.1.7,port=5000 \
+    -D /dev/log=stream,name=log ghcr.io/user/hello:1.0
+```
+
 ### If the driver does not fit
 
 If you give something, it must be what the program expects. Otherwise the container is not created:

@@ -22,6 +22,15 @@ ocre run -D /dev/server=tcp_client,dst=192.168.1.7,port=5000 my-image
 ocre run -D /dev/server=stream,name=server my-image
 ```
 
+A program can use the same protocol for several files. Then the image has one label for each file, with another name and another path:
+
+```dockerfile
+LABEL org.project-ocre.need.upstream="/dev/upstream=connection"
+LABEL org.project-ocre.need.log="/dev/log=connection"
+```
+
+The user gives a driver for [each of them](../../Images.md#several-files-with-the-same-protocol).
+
 If the driver serves another protocol, the container is [not created](../../Images.md#what-an-image-needs).
 
 ## The protocols

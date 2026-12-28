@@ -250,6 +250,7 @@ The program opens `/dev/server`, but only you know this. If the image says it, t
 | Needs a password | `token:env=TOKEN` | `org.project-ocre.need.token="env=TOKEN"` |
 
 - Choose the [protocol](../using/vfs/protocols/README.md) that has everything that the program does, and not more. Then the user has the most ways to run it.
+- Use one need for each file, also if the protocol is the same. For example, a program with two servers has `--need upstream:/dev/upstream=connection` and `--need log:/dev/log=connection`.
 - Add `about=TEXT` if the user has to know something, for example which server it is.
 - Use the same paths in all your programs: `/net` for the network, and names in `/dev` for the rest.
 - **Never put a password or a key in an image.** Everybody who has the image can read it. Use `env=NAME` for it.
