@@ -1393,21 +1393,23 @@ class Containers(TestCase):
     def test_list_while_containers_disappear(self):
         # A container with "--rm" can be gone at any moment. This is not an error.
         self.ok("ocre create -n c cli.wasm")
-        # The shell of NuttX has no loops
+        # The shell of NuttX has no loops. The containers have a lower priority than the commands, so without the second
+        # one, which waits, there could be too many of them for the memory of a device.
+        commands = ["ocre run -d --rm cli.wasm", "ocre run --rm cli.wasm"]
         second.start_command(target.group(
-            second, *["ocre run -d --rm cli.wasm"] * 40, "echo done"))
+            second, *commands * 20, "echo done"))
         deadline = time.monotonic() + 120
         while "done\n" not in second.screen:
-            self.assertLess(time.monotonic(), deadline)
+            self.assertLess(time.monotonic(), deadline, second.screen)
             lines = self.ok("ocre ps").splitlines()
             self.assertEqual("ID\tSTATUS\tIMAGE", lines[0])
             for line in lines[1:]:
                 self.assertRegex(line, r"^[a-z0-9]+\t[A-Z]+ *\tcli\.wasm$")
             self.assertIn("c\tCREATED\tcli.wasm", lines)
             second.wait(0.01)
-        # Every one was started, and printed its ID. NuttX does not tell if a script succeeded.
+        # Every one was started, and the detached ones printed their ID. NuttX does not tell if a script succeeded.
         output, _ = second.finish_command()
-        self.assertRegex(output, r"^([a-z0-9]+\n){40}done\n$")
+        self.assertRegex(output, r"^([a-z0-9]+\n){20}done\n$")
 
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
