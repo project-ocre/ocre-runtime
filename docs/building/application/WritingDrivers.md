@@ -465,6 +465,7 @@ static int shared_mount(const struct ocre_vfs_options *options, void **mnt, stru
 
 The comments in `src/vfs/include/ocre/vfs.h` describe all the functions and types. They are also in the [API reference](../../contributing/RenderDocs.md) of the rendered documentation. Beyond this example, a driver can have:
 
+- **A number for an open file**, with `file_stat()` and its `id`. The container gets it with `fstat()` in `st_ino`, for example to find the file in a directory of the driver. Without it, Ocre makes a number from the path. The driver [`net`](../../using/vfs/drivers/net.md#sockets-the-own-and-the-other-address) uses it.
 - **Directories**, with `stat()` and `readdir()`. The path in `open()` then says which file it is.
 - **Files that take time to open**, such as connections. `open()` returns `-EAGAIN`, and is called again.
 - **Servers**, with `accept()`, such as [`tcp_server`](../../using/vfs/drivers/tcp_server.md).
