@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Client library
 
-With the client library, your program controls the containers of `ocred`, as the `ocre` command does. The containers belong to `ocred`: this is the [daemon](../../using/modes/daemon.md) on Linux, and the server of the [monolithic mode](../../using/modes/nuttx.md) on NuttX. So they are still there when your program ends, and the user can see them with `ocre ps`. The client library works on Linux and NuttX. Zephyr has no `ocred`: there, your application has the containers itself.
+With the client library, your program controls the containers of `ocred`, as the `ocre` command does. The containers belong to `ocred`: this is the [daemon](../../using/modes/daemon.md) on Linux, and the server of the [monolithic mode](../../using/modes/monolithic.md#on-nuttx) on NuttX. So they are still there when your program ends, and the user can see them with `ocre ps`. The client library works on Linux and NuttX. Zephyr has no `ocred`: there, your application has the containers itself.
 
 If your own program should run the containers, without a daemon, use the [Ocre Library](OcreLibrary.md). It has the same functions. So a program can change from one to the other without another source code: only the build is different.
 

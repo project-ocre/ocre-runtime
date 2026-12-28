@@ -44,7 +44,7 @@ There is no serial port: the console is the terminal where you started it. This 
 ocre:~$ ocre run hello-world.wasm
 ```
 
-The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic for Zephyr](../../../using/modes/zephyr.md) has what is different from Linux.
+The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
 
 To end QEMU, type Ctrl-A, and then X.
 
@@ -66,7 +66,7 @@ ocre:~$ ocre pull http://10.0.2.2:8000/hello-world.wasm
 
 Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The script forwards two ports of your computer:
 
-- 2323, for a second terminal with [telnet](../../samples/firmware.md#shells-of-zephyr). It has no password.
+- 2223, for a second terminal with [SSH](../../../using/RemoteShell.md#zephyr).
 - 2324, for a container that is a server on the port 2324.
 
 Only programs of your own computer can use them, because they are forwarded from `127.0.0.1`.

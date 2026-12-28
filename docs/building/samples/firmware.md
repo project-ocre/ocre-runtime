@@ -13,7 +13,7 @@ There are three ways to get it: the [firmware of a release](#the-firmware-of-a-r
 |---|-------|--------|
 | Source | `src/samples/firmware/nuttx` | `src/samples/firmware/zephyr` |
 | Boards | [These ones](../Nuttx.md#boards), or [add yours](../boards/AddNuttxBoard.md) | [These ones](../Zephyr.md#boards), or [add yours](../boards/AddZephyrBoard.md) |
-| [Mode of Ocre](../../using/modes/monolithic.md) | [Monolithic](../../using/modes/nuttx.md): `ocred`, which the firmware starts, has the containers | [Monolithic](../../using/modes/zephyr.md): a thread of the firmware has the containers |
+| [Mode of Ocre](../../using/modes/monolithic.md) | [Monolithic](../../using/modes/monolithic.md#on-nuttx): `ocred`, which the firmware starts, has the containers | [Monolithic](../../using/modes/monolithic.md#on-zephyr): a thread of the firmware has the containers |
 | Where the images are | `/data/ocre/images` | `/lfs/ocre/images` |
 
 No image is preloaded by default. Choose them when you build it, for [NuttX](#images-for-nuttx) or for [Zephyr](#images-for-zephyr).
@@ -65,7 +65,7 @@ The files are in the Devcontainers. The build fails if one of them is missing.
 
 ## NuttX
 
-The firmware has the [`ocred` and `ocre`](../../using/modes/nuttx.md) programs. At the start, it mounts the flash in `/data`, writes the images that you have chosen, starts `ocred`, and then the shell.
+The firmware has the [`ocred` and `ocre`](../../using/modes/monolithic.md#on-nuttx) programs. At the start, it mounts the flash in `/data`, writes the images that you have chosen, starts `ocred`, and then the shell.
 
 ### Build it for NuttX
 
@@ -128,11 +128,11 @@ src/samples/firmware/nuttx/build.sh -t /absolute/path/isrgrootx1.pem -t /absolut
 
 ### Shells of NuttX
 
-The shell is in the console of the board. The `ocre` command works in all the shells of NuttX, for example in the console and with SSH at the same time. [Ctrl-C](../../using/modes/nuttx.md#ctrl-c-and-ctrl-d) kills a container that is not detached. The input and the output of a command can also be [files and pipes](../../using/modes/nuttx.md#files-and-pipes).
+The shell is in the console of the board. The `ocre` command works in all the shells of NuttX, for example in the console and with SSH at the same time. [Ctrl-C](../../using/modes/monolithic.md#ctrl-c-and-ctrl-d) kills a container that is not detached. The input and the output of a command can also be [files and pipes](../../using/modes/monolithic.md#files-and-pipes).
 
 ### SSH with NuttX
 
-The firmware has an SSH server, for the shell over the network. The firmware of a release has it too. There is no user in it, so nobody can log in until you create one in the serial console. You also start the server yourself. [SSH](../../using/modes/nuttx.md#ssh) explains how to do both.
+The firmware has an SSH server, for the shell over the network. The firmware of a release has it too. There is no user in it, so nobody can log in until you create one in the serial console. You also start the server yourself. [SSH](../../using/RemoteShell.md#nuttx) explains how to do both.
 
 #### Without SSH
 
@@ -210,20 +210,16 @@ west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ 
 
 ### Shells of Zephyr
 
-The shell is in the console of the board. The `ocre` command works in all the shells of Zephyr, for example in the console and with telnet at the same time, and also with the shell commands of MCUmgr. The page of the [monolithic mode](../../using/modes/monolithic.md#differences-to-the-daemon) explains what is special there.
+The shell is in the console of the board. The `ocre` command works in all the shells of Zephyr, for example in the console and with SSH at the same time, and also with the shell commands of MCUmgr. The page of the [monolithic mode](../../using/modes/monolithic.md#differences-to-the-daemon) explains what is special there.
 
 Ocre loads the containers from the flash before the shell starts, so the shell needs longer to answer. For example, this was 3.3 seconds on the Pico Plus 2 W with eight containers, two of them with large images, and 0.9 seconds without containers.
 
-To use the shell over the network, enable telnet in Zephyr. It has no password and no encryption, so only do this in a network that you trust:
+To use the shell over the network, start the [SSH server](../../using/RemoteShell.md#zephyr). To build the firmware without it, disable these options:
 
 ```
-CONFIG_SHELL_BACKEND_TELNET=y
-CONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
+CONFIG_SSH_SERVER=n
+CONFIG_SETTINGS=n
 ```
-
-Without `CONFIG_SHELL_TELNET_SUPPORT_COMMAND`, only complete lines are sent, so it is not possible to leave `ocre attach`. The standard port is 23. If you choose another one with `CONFIG_SHELL_TELNET_PORT`, most telnet clients need a minus sign before it to send each key immediately, for example `telnet 192.168.1.10 -2323`.
-
-Zephyr only accepts one telnet connection at the same time. If it is lost while it was attached to a container, the next one continues there.
 
 ## Using the ocre command
 
@@ -328,4 +324,4 @@ The containers also stay if you update the firmware, unless you replace their st
 
 **The settings of the containers are in the flash, and they are not encrypted.** This includes the environment variables. Who has the device can read them, so be careful with passwords and keys.
 
-With NuttX, it is the same if only `ocred` is [stopped and started again](../../using/modes/nuttx.md#after-a-restart).
+With NuttX, it is the same if only `ocred` is [stopped and started again](../../using/modes/monolithic.md#after-a-restart).

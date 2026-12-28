@@ -91,7 +91,7 @@ SSH = """
 The firmware has an SSH server, for the shell over the network. There is no user in it, so nobody can
 log in until you create one with "useradd", in the serial console. This page explains it:
 
-{url}/docs/using/modes/nuttx.md#ssh
+{url}/docs/using/RemoteShell.md#nuttx
 """
 
 

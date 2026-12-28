@@ -52,7 +52,7 @@ There is no serial port: the console is the terminal where you started it. This 
 ocre:~$ ocre run hello-world.wasm
 ```
 
-The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic for Zephyr](../../../using/modes/zephyr.md) has what is different from Linux.
+The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
 
 To end the simulator, type Ctrl-C.
 
@@ -118,10 +118,10 @@ With NSOS, a web server on your computer has the address `127.0.0.1`:
 ocre:~$ ocre pull http://127.0.0.1:8000/hello-world.wasm
 ```
 
-For a second terminal, build the firmware with [telnet](../../samples/firmware.md#shells-of-zephyr). With NSOS, its port is a port of your computer, so choose another one than 23, and disable IPv6, because telnet would use the same port twice:
+For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so choose another one than 22, and disable IPv6, because the server would use the same port twice:
 
 ```text
-CONFIG_SHELL_TELNET_PORT=2323
+CONFIG_SSH_PORT=2222
 CONFIG_NET_IPV6=n
 ```
 

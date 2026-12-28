@@ -13,7 +13,7 @@ You need it to run something that `wamr/wasip1` cannot run, for example scripts,
 
 You do not need it to give files, the network or shared memory to a WebAssembly container. Check [Writing containers](../../containers/WritingContainers.md) for what it can already use.
 
-It only works in your own application, with the [Ocre Library](OcreLibrary.md). [Daemonless](../../using/modes/daemonless.md) and the [daemon](../../using/modes/daemon.md) on Linux, and [`ocred`](../../using/modes/nuttx.md) on NuttX, always use `wamr/wasip1`, and there is no option to load another one.
+It only works in your own application, with the [Ocre Library](OcreLibrary.md). [Daemonless](../../using/modes/daemonless.md) and the [daemon](../../using/modes/daemon.md) on Linux, and [`ocred`](../../using/modes/monolithic.md#on-nuttx) on NuttX, always use `wamr/wasip1`, and there is no option to load another one.
 
 ## The sample
 

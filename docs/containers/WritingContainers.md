@@ -85,7 +85,7 @@ Where the input and the output go depends on how the container is started:
 
 An application that uses the [Ocre Library](../building/application/OcreLibrary.md) takes the place of the command. It can also give its own file descriptors to a container. Without them, a detached container never reads the standard input of the application.
 
-The details are in the pages of the modes, for [Linux](../using/modes/daemon.md#input-and-output-of-the-containers), [NuttX](../using/modes/nuttx.md#files-and-pipes) and [Zephyr](../using/modes/zephyr.md#input-and-output). On NuttX and Zephyr, the log is an option, `CONFIG_OCRE_CONTAINER_LOG_SIZE`: check it for [NuttX](../building/application/NuttxConfiguration.md#logs-of-the-containers) and for [Zephyr](../building/application/ZephyrConfiguration.md#logs-of-the-containers). Without it, a detached container also writes to the console.
+The details are in the pages of the modes, for [Linux](../using/modes/daemon.md#input-and-output-of-the-containers), [NuttX](../using/modes/monolithic.md#files-and-pipes) and [Zephyr](../using/modes/monolithic.md#input-and-output). On NuttX and Zephyr, the log is an option, `CONFIG_OCRE_CONTAINER_LOG_SIZE`: check it for [NuttX](../building/application/NuttxConfiguration.md#logs-of-the-containers) and for [Zephyr](../building/application/ZephyrConfiguration.md#logs-of-the-containers). Without it, a detached container also writes to the console.
 
 ## Capabilities
 
@@ -261,7 +261,7 @@ So it is the same on Linux, NuttX and Zephyr: the operating system does not need
 - Only the main thread gets the signal. If it waits for another thread, for example in `pthread_join()`, it does not get it until this ends.
 - Without a handler, or without these options, the container ends immediately. With the options, the C library also writes `Program received termination signal: Terminated`.
 
-On Linux, the container also gets `SIGTERM` when the system shuts down, or when the daemon is stopped. Check [Signals of the operating system](../using/modes/daemonless.md#signals-of-the-operating-system). On NuttX, it gets it when [`ocred` is stopped](../using/modes/nuttx.md#ocred).
+On Linux, the container also gets `SIGTERM` when the system shuts down, or when the daemon is stopped. Check [Signals of the operating system](../using/modes/daemonless.md#signals-of-the-operating-system). On NuttX, it gets it when [`ocred` is stopped](../using/modes/monolithic.md#ocred).
 
 ## Limits
 

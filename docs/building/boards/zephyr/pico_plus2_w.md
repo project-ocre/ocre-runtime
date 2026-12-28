@@ -125,7 +125,7 @@ python3 -m http.server 8000
 
 The channels and the power of the radio depend on the country. The default of Zephyr is Australia. Choose yours in the build, for example with `-DCONFIG_WHD_WIFI_COUNTRY=\"WHD_COUNTRY_GERMANY\"`. The names are in `whd_types.h` of `hal_infineon`.
 
-To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#shells-of-zephyr).
+To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
 ### Download from GitHub
 
@@ -175,9 +175,9 @@ The board has two kinds of RAM. The external one is much larger, but slower:
 | External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
 | Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stacks, with 8 KB for each container that runs and for each `ocre` command that runs at the same time |
 
-So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 13 containers of a small test program. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../application/ZephyrConfiguration.md#limits) before.
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 13 containers of a small test program, and for 11 while a user of SSH had a second shell. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../application/ZephyrConfiguration.md#limits) before.
 
-About 220 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 13 containers run.
+About 190 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 13 containers run.
 
 [Memory](../../application/ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 

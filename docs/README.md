@@ -37,6 +37,7 @@ For users: install Ocre, configure it, and run containers.
 - [Install on Linux](using/Packages.md): packages for Debian, Ubuntu, Raspberry Pi OS and Fedora
 - [Firmware of a release](building/samples/firmware.md#the-firmware-of-a-release): ready to flash, for the boards with NuttX or Zephyr
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
+- [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
 
 ### Operating modes
 
@@ -46,7 +47,7 @@ There are four ways to use Ocre, with the same containers and images. The first 
 |------|------------|-------|
 | [Daemon for Linux](using/modes/daemon.md) | `ocred` controls the containers, each one has its own process, and `ocre` sends requests to `ocred` | Linux |
 | [Daemonless for Linux](using/modes/daemonless.md) | Only `ocre`, which does the work itself. Each container has its own process | Linux |
-| [Monolithic](using/modes/monolithic.md) | Everything is in one program, and each container is a thread. The details are in [Monolithic for NuttX](using/modes/nuttx.md) and [Monolithic for Zephyr](using/modes/zephyr.md) | NuttX and Zephyr |
+| [Monolithic](using/modes/monolithic.md) | Everything is in one program, and each container is a thread | NuttX and Zephyr |
 | [Library](using/modes/library.md) | Your own application runs the containers, without `ocre` | Linux, NuttX and Zephyr |
 
 ### Command reference

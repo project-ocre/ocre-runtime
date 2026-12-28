@@ -51,13 +51,13 @@ NuttShell (NSH)
 nsh> ocre run hello-world.wasm
 ```
 
-The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic for NuttX](../../../using/modes/nuttx.md) has what is different from Linux.
+The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-nuttx) has what is different from Linux.
 
 To end QEMU, type Ctrl-A, and then X.
 
 ## Keep the flash
 
-Without a file for the flash, it is empty each time. To keep the images, the volumes and the [containers](../../../using/modes/nuttx.md#after-a-restart), create a file once. It must have exactly 64 MB:
+Without a file for the flash, it is empty each time. To keep the images, the volumes and the [containers](../../../using/modes/monolithic.md#after-a-restart), create a file once. It must have exactly 64 MB:
 
 ```sh
 dd if=/dev/zero bs=1M count=64 | tr '\000' '\377' > flash.bin
@@ -90,7 +90,7 @@ QEMU has its own network, where your computer is `10.0.2.2`. For example, downlo
 nsh> ocre pull http://10.0.2.2:8000/hello-world.wasm
 ```
 
-Nobody can connect to QEMU, unless you forward a port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html). For example, for a second terminal with [SSH](../../../using/modes/nuttx.md#ssh), replace `-netdev user,id=net` with this:
+Nobody can connect to QEMU, unless you forward a port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html). For example, for a second terminal with [SSH](../../../using/RemoteShell.md#nuttx), replace `-netdev user,id=net` with this:
 
 ```sh
 -netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:2222

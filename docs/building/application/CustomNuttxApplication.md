@@ -70,7 +70,7 @@ Two rules are special for NuttX:
 - **Only one program can use the library at a time.** So your application cannot run together with `ocred`. Disable `CONFIG_SYSTEM_OCRE_DAEMON`. If you need both, let `ocred` run the containers, and use the [client library](ClientLibrary.md#nuttx) in your application.
 - The containers are threads of your application. When it ends, they end too, and their memory is not released. So call `ocre_deinitialize()` before.
 
-The `ocre` command line needs no code: enable `CONFIG_SYSTEM_OCRE_DAEMON`, and start [`ocred &`](../../using/modes/nuttx.md#ocred) in the shell, or in the startup script of NuttX, `/etc/init.d/rcS`.
+The `ocre` command line needs no code: enable `CONFIG_SYSTEM_OCRE_DAEMON`, and start [`ocred &`](../../using/modes/monolithic.md#ocred) in the shell, or in the startup script of NuttX, `/etc/init.d/rcS`.
 
 The images have to be in the `images` directory of the [working directory](../../how-it-works/StateInformation.md). Copy them there, or your application downloads them with `ocre_context_pull_image()`, which needs `CONFIG_NETUTILS_WEBCLIENT`.
 

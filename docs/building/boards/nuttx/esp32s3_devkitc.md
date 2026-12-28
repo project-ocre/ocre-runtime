@@ -96,7 +96,7 @@ There are [two versions of the board](../zephyr/esp32s3_devkitc.md#led), and the
 
 ## Random numbers
 
-The random numbers come from the hardware. Espressif [only guarantees](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) that nobody can predict them while Wi-Fi or Bluetooth is running, because the noise of the radio is their main source. For the downloads with https, this is always so, because they use Wi-Fi. The [SSH server](../../../using/modes/nuttx.md#ssh) creates its key when it starts for the first time, so connect the board before. If your own application creates keys, also do it while Wi-Fi is running.
+The random numbers come from the hardware. Espressif [only guarantees](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) that nobody can predict them while Wi-Fi or Bluetooth is running, because the noise of the radio is their main source. For the downloads with https, this is always so, because they use Wi-Fi. The [SSH server](../../../using/RemoteShell.md#nuttx) creates its key when it starts for the first time, so connect the board before. If your own application creates keys, also do it while Wi-Fi is running.
 
 ## Storage
 

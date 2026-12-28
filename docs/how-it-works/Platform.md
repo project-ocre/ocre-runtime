@@ -153,7 +153,7 @@ Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the appli
 
 - Only one program can use the Ocre Library at a time.
 - The containers are threads of the program that started them. When it exits, they end too, and their memory is not released. So call `ocre_deinitialize()` before.
-- There is no `fork()`, so the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs for Linux, which start a process for each container, do not work. NuttX has [its own `ocred`](../using/modes/nuttx.md), where the containers are threads.
+- There is no `fork()`, so the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs for Linux, which start a process for each container, do not work. NuttX has [its own `ocred`](../using/modes/monolithic.md#on-nuttx), where the containers are threads.
 
 **Runtime engine.** Ocre builds the version of its own submodule, with the options that the containers need. The package of the NuttX applications for the same runtime engine (`CONFIG_INTERPRETERS_WAMR`) has other options, and cannot be used at the same time.
 

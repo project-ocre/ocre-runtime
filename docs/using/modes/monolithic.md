@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Monolithic
 
-In this mode, everything is in one program: the containers, the [`ocre`](../cli/ocre.md) command, and usually the operating system. This is how Ocre works in the shell of NuttX and of Zephyr. This page is for both. [Monolithic for NuttX](nuttx.md) and [Monolithic for Zephyr](zephyr.md) have what is only there.
+In this mode, everything is in one program: the containers, the [`ocre`](../cli/ocre.md) command, and usually the operating system. This is how Ocre works in the shell of NuttX and of Zephyr. Most of this page is for both. What is only on one of them is in [On NuttX](#on-nuttx) and [On Zephyr](#on-zephyr).
 
 ## When to use it
 
@@ -51,13 +51,13 @@ The commands are the same, and so is the code of the client. The main difference
 
 NuttX and Zephyr are also different from each other:
 
-| | [NuttX](nuttx.md) | [Zephyr](zephyr.md) |
+| | [NuttX](#on-nuttx) | [Zephyr](#on-zephyr) |
 |---|---|---|
 | The server | The program `ocred`, which can be stopped and started again | A thread of the firmware, which is always there |
 | The `ocre` command | A program | A command of the shell. It runs in the thread of the shell |
-| The input and output of a command | [Files and pipes](nuttx.md#files-and-pipes) are possible | Only the shell |
+| The input and output of a command | [Files and pipes](#files-and-pipes) are possible | Only the shell |
 | The input of a container that is not detached | The one of the command | It has none |
-| The shell over the network | [SSH](nuttx.md#ssh) | [telnet](../../building/samples/firmware.md#shells-of-zephyr), which has no encryption |
+| The shell over the network | [SSH](../RemoteShell.md#nuttx) | [SSH](../RemoteShell.md#zephyr) |
 | Another program can control the containers | Yes, with the [client library](../../building/application/ClientLibrary.md) | Your application has the context itself, and calls the functions of the [Ocre Library](../../building/application/OcreLibrary.md) |
 
 ## Priority
@@ -69,7 +69,81 @@ NuttX and Zephyr always run the thread with the highest priority that does not w
 
 The containers have the same priority as each other. This is also true for the threads that they create.
 
+## On NuttX
+
+The program `ocred` has all the containers, and the `ocre` command controls it. The threads and the files of a program of NuttX end with it. So the containers have to belong to a program that does not end, and this is `ocred`. It is not the [daemon for Linux](daemon.md), which has the same name: that one starts a process for each container.
+
+### ocred
+
+Our firmware starts it. In your own system, start it once, before the first `ocre` command:
+
+```text
+nsh> ocred &
+```
+
+| Option | What it does |
+|--------|--------------|
+| `-w WORKDIR` | The [working directory](../../how-it-works/StateInformation.md). The default is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` |
+| `-h` | Shows the options |
+
+It writes its messages, such as the problems of the system, to the terminal where it was started. If a command fails, `ocre` itself says why. To stop it, use `pkill -15 ocred`, or Ctrl-C if you started it without `&`. If somebody is downloading an image, it waits until this is finished. Do not use another signal, because then NuttX does not get back the memory of the containers.
+
+### After a restart
+
+If only `ocred` was stopped, it is the same as [after a restart of the device](../../building/samples/firmware.md#after-a-restart-of-the-device): when `ocred` starts again, the containers are still there, and the ones that should run start after 5 seconds.
+
+This needs a working directory in the flash, and not in RAM. **We test it with littlefs, and recommend it.** Its files are complete also if the power is lost at any moment. Other file systems of NuttX can work, but FAT, for example, can be damaged by a loss of power.
+
+If a container is shown as `ERROR`, `ocred` writes the reason to its terminal.
+
+### Files and pipes
+
+The input and the output of a command can be files and other programs, [as on Linux](daemon.md#input-and-output-of-the-containers):
+
+```text
+nsh> ocre run cat.wasm < input.txt > output.txt
+nsh> cat input.txt | ocre run cat.wasm | ocre run count.wasm
+```
+
+Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these bugs in its shell. Our builds correct them, with [patches](../../contributing/BuildSystemNuttx.md#changes-in-nuttx). Without the patches:
+
+- `2> FILE` and `2>&1` have no effect for programs that are a part of the firmware, such as `ocre`.
+- In `a | b`, `a` is not told when `b` ends. For example, `yes | head -n 1` leaves `yes` there forever.
+- In `a < FILE | b`, `b` also reads `FILE`, and not the output of `a`. It is the same with `>` and `2>`.
+
+### Ctrl-C and Ctrl-D
+
+They do the same [as on Linux](daemon.md#ctrl-c), in the serial console and with SSH, also if the command is a part of a pipeline. There are two differences: the exit status after Ctrl-C is 1, and `ocred` finishes a download, although you get the shell back at once. Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
+
+### Your own programs
+
+Another application of the device can control the containers too, with the [client library](../../building/application/ClientLibrary.md#nuttx).
+
+## On Zephyr
+
+`ocre` is a command of the shell, and a thread of the firmware has all the containers. There is nothing to start. The command is there as soon as the shell is ready.
+
+### Shells
+
+The command works in all the shells at the same time, such as the console, [SSH](../RemoteShell.md#zephyr) and MCUmgr. Each command answers in the shell where it was typed. While a container that is not detached runs, its shell cannot be used for anything else.
+
+At most 4 commands can run at the same time. To change this, set [`CONFIG_OCRE_MAX_COMMANDS`](../../building/application/ZephyrConfiguration.md#limits).
+
+With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not possible, and Ctrl-C cannot end a command. Use another shell, for example for `ocre kill`.
+
+### Input and output
+
+- The output and the errors of a container both go to the shell. Files and pipes as input and output are not possible.
+- A container that is not detached has no input, so it reads the end of the input at once. Create it with `-d -i`, and use [`ocre attach`](../cli/ocre.md#container-attach).
+
+### Ctrl-C
+
+It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command.
+
+A download with `ocre pull` cannot be interrupted.
+
 ## See also
 
 - [Firmware sample](../../building/samples/firmware.md): how to build it, and how to use the command in it
+- [Shell over the network](../RemoteShell.md): SSH, for a second terminal, or without a cable
 - Configuration for [NuttX](../../building/application/NuttxConfiguration.md) and for [Zephyr](../../building/application/ZephyrConfiguration.md): the options, the memory and the limits
