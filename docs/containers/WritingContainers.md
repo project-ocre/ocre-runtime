@@ -89,7 +89,7 @@ The details are in the pages of the modes, for [Linux](../using/modes/daemon.md#
 
 ## Capabilities
 
-By default, a container can compute, read the clocks, get random numbers, and use its standard input, output and error. Files, network addresses and shared memory need a capability, a mount or a [virtual file](../using/vfs/README.md):
+By default, a container can compute, read the clocks, get random numbers, and use its standard input, output and error. For keys, use the driver [`random`](../using/vfs/drivers/random.md#this-file-or-getentropy). Files, network addresses and shared memory need a capability, a mount or a [virtual file](../using/vfs/README.md):
 
 | Capability | What it gives | NuttX and Zephyr option |
 |------------|---------------|-------------------------|

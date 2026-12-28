@@ -48,11 +48,15 @@ Check the files in `src/platform/*/memory.c` for reference implementations.
 
 ## Random numbers
 
-They are used for the containers that are created without a name. The following function must be available in the platform:
+The following function must be available in the platform. It is used for the containers that are created without a name:
 
 - `int ocre_platform_random(void *buffer, size_t size)`: should fill the buffer with random numbers, and return 0. This is usually implemented as `getrandom(2)`. If the numbers are the same after each boot, Ocre still works.
 
-Check the files in `src/platform/*/random.c` for reference implementations.
+The driver [`random`](../using/vfs/drivers/random.md) of the virtual files needs another one:
+
+- `int ocre_platform_random_try(void *buffer, size_t size, bool secure)`: the same for a container, but it never waits until the system is ready. With `secure`, it must not return numbers that others can predict: it fails with `-EAGAIN` if the system is not ready yet, and with `-ENOTSUP` if it never will be.
+
+Check the files `random.c` and `random_try.c` in `src/platform/*` for reference implementations.
 
 ## Other functions
 
@@ -122,6 +126,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Container loading | `mmap(2)`, in `file_mmap.c` | `open(2)`, `malloc(3)` and `read(2)`, in `file_alloc_read.c` | The same as on NuttX |
 | User memory | `malloc(3)`, `realloc(3)` and `free(3)` | `malloc(3)`, `realloc(3)` and `free(3)` | `aligned_alloc(3)`, `realloc(3)` and `free(3)`, or the [shared multi heap](#zephyr) |
 | Random numbers | `getrandom(2)` | `getrandom(2)`. Check [below](#nuttx) | `sys_rand_get()` |
+| Random numbers for keys | `getrandom(2)` with `GRND_NONBLOCK` | `getrandom(2)`, if the [options](../building/application/NuttxConfiguration.md#random-numbers) have a good source | `sys_csrand_get()`, if there is [hardware](../building/application/ZephyrConfiguration.md#random-numbers) for it |
 | Lock of the working directory | `flock(2)`, on the file `.lock` in it | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` | A list in memory |
 | Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](../building/application/ZephyrConfiguration.md#stacks) |
 | Threads that the containers create | Allocated by the system | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](../building/application/ZephyrConfiguration.md#threads) |

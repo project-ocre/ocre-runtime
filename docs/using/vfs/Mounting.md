@@ -172,6 +172,7 @@ Failed to create container: There is no driver 'timr'
 | `A container already has ...` | Each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed |
 | `Cannot use '/dev/...': Permission denied` | On Linux, the user of Ocre cannot use the [chip](drivers/gpio.md#names-and-ports-on-linux) or the [registers](drivers/mmio.md#where-the-registers-come-from-on-linux) |
 | `Pin ... of '...' is in use by '...'` | On Linux, the kernel or another program already has this [pin](drivers/gpio.md#names-and-ports-on-linux) |
+| `This system has no random numbers that are good enough for keys. ...` | Check the [driver `random`](drivers/random.md#errors) <!-- only: nuttx, zephyr --> |
 | `Cannot mount '...': ...` | The driver did not tell more than this |
 | `Failed to initialize the virtual files: ...` | On Zephyr, one of the [limits](../../building/application/ZephyrConfiguration.md#limits) is too small <!-- only: nuttx, zephyr --> |
 | `'...' needs the virtual files, which are not enabled. ...` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` <!-- only: nuttx, zephyr --> |
