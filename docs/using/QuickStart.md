@@ -34,6 +34,13 @@ ocre ps
 ocre images
 ```
 
+The name of the image is long. [Give it a short one](Images.md#give-a-long-name-a-short-one):
+
+```sh
+ocre image tag ghcr.io/project-ocre/samples/hello-world:0.9 hello
+ocre run hello
+```
+
 ### Your own container
 
 This needs no registry and no account. Write the program in the file `hello.c`:

@@ -19,7 +19,25 @@ ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 
 This downloads the image if it is not here yet, creates a container, and runs it. The next time, it uses the image that is here.
 
+The name is long, but you can [give it a short one](#give-a-long-name-a-short-one).
+
 Ocre only runs WebAssembly. An image with a program for Linux, as most of the ones on Docker Hub, is [refused](#if-an-image-is-refused) before anything large is downloaded.
+
+## Give a long name a short one
+
+`ocre image tag` gives an image that is here one more name. For example, this is `hello` for a sample of Ocre:
+
+```sh
+ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+ocre image tag ghcr.io/project-ocre/samples/hello-world:0.9 hello
+ocre run hello
+```
+
+Both names are the same image, and it is stored only once. `hello` is a [local name](#full-names-and-local-names). The new name can also be a full one.
+
+**The short name does not follow the long one.** It stays at this version. If you pull the long name again, and the registry has a newer version, only the long name gets it. To move the short name too, type the command with `tag` again. Until then, both versions are here and need space.
+
+The short name is only on this device, and Ocre never downloads it. So in a script for several devices, use the long name.
 
 ## Names
 
@@ -278,14 +296,6 @@ warning: The protocol 'pin' is experimental
 ```
 
 The page of the command has [all the fields](cli/ocre.md#image-inspect).
-
-## Give an image another name
-
-```sh
-ocre image tag ghcr.io/user/hello:1.0 hello
-```
-
-Both names are the same image, and it is stored only once. The new name can be a local name or a full name.
 
 ## Remove an image
 

@@ -78,7 +78,7 @@ sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6
 
 | Option | What it does |
 |---|---|
-| `-t NAME`, `--tag` | The name of the image. Needed. More names are possible later, with [`ocre image tag`](../using/Images.md#give-an-image-another-name) |
+| `-t NAME`, `--tag` | The name of the image. Needed. More names are possible later, with [`ocre image tag`](../using/Images.md#give-a-long-name-a-short-one) |
 | `-o FILE`, `--output` | The file for the image. Without it, the standard output, but not a terminal |
 | `--need NAME:NEED` | Something that the program [needs](#say-what-the-program-needs) |
 | `--memory SIZE` | The memory that the container needs, such as `2M`. The same as `--need memory:memory=SIZE` |
