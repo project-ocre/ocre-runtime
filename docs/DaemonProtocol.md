@@ -286,7 +286,7 @@ There, the containers are threads of `ocred`, and a device has less memory and n
 - `attach`: Ctrl-D at the start of a line ends the input of the container until it starts again. If the first file is a terminal and its connection is lost, the request ends.
 - `pull`: if you close the connection, `ocred` still finishes the download.
 
-On Zephyr, the `ocre` command and the containers are in one program, so there is nothing to send.
+On Zephyr, the `ocre` command sends the same messages to the server in the [firmware](CustomZephyrApplication.md#the-ocre-command). But the connection is only in the memory of the firmware, not a socket, so other programs cannot use it. The limits are the ones of NuttX.
 
 ## Supervisors
 

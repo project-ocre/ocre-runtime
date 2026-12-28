@@ -21,6 +21,8 @@
 #include <unity.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/local_address.h>
 
 #define DIRECTORY  "/tmp/ocre-test-system"
 #define OTHER_PATH DIRECTORY "/other.sock"
@@ -84,8 +86,9 @@ static pid_t start_daemon(const char *path, uid_t user)
 
 		int s = socket(AF_UNIX, SOCK_STREAM, 0);
 
-		if (ocre_ipc_address(path, &address) || bind(s, (struct sockaddr *)&address, sizeof(address)) ||
-		    listen(s, 1) || write(ready[1], "", 1) != 1) {
+		if (ocre_platform_local_address(path, &address) ||
+		    bind(s, (struct sockaddr *)&address, sizeof(address)) || listen(s, 1) ||
+		    write(ready[1], "", 1) != 1) {
 			_exit(UNEXPECTED);
 		}
 
@@ -94,7 +97,7 @@ static pid_t start_daemon(const char *path, uid_t user)
 			_exit(0);
 		}
 
-		ocre_ipc_send(client, answer, sizeof(answer) - 1, NULL, 0);
+		ocre_platform_local_send(client, answer, sizeof(answer) - 1, NULL, 0);
 		_exit(1);
 	}
 

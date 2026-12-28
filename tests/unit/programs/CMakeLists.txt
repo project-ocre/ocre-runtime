@@ -31,7 +31,6 @@ ocre_add_unit_test(client_error
     SOURCES
         client_error.c
         ../../../src/programs/daemon/client/client.c
-        ../../../src/programs/daemon/client/terminal.c
         ../../../src/ocre/container_config.c
         ../../../src/ocre/util/string_array.c
     LIBRARIES OcreIpc OcreCommon OcrePlatform uthash

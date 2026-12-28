@@ -5,17 +5,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef OCRE_CLIENT_TERMINAL_H
-#define OCRE_CLIENT_TERMINAL_H
+#ifndef OCRE_PLATFORM_TERMINAL_H
+#define OCRE_PLATFORM_TERMINAL_H
 
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <sys/types.h>
 #include <termios.h>
 
-#define OCRE_CLIENT_TERMINAL_SIGNALS 4
+#define OCRE_PLATFORM_TERMINAL_SIGNALS 4
 
 /* The terminal of the user, while they are attached to a container */
-struct ocre_client_terminal {
+struct ocre_platform_terminal {
 	int input; /**< What the container can read. Negative if we are in the background, because then it is not for
 		      us. */
 	bool raw;  /**< It is a terminal, and gives every key immediately */
@@ -25,21 +27,33 @@ struct ocre_client_terminal {
 
 	sigset_t old_mask;
 	struct termios old;
-	struct sigaction old_actions[OCRE_CLIENT_TERMINAL_SIGNALS];
+	struct sigaction old_actions[OCRE_PLATFORM_TERMINAL_SIGNALS];
 };
 
 /**
  * @brief If this is a terminal, let it give every key immediately. Close it in any case with
- * ocre_client_terminal_close().
+ * ocre_platform_terminal_close().
  *
  * From now on, the signals that would end the process only end what waits with the mask, so that the terminal can be
  * restored.
  */
-void ocre_client_terminal_open(struct ocre_client_terminal *terminal, int fd);
+void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd);
 
 /**
  * @brief Restore the terminal and the signals
  */
-void ocre_client_terminal_close(const struct ocre_client_terminal *terminal);
+void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal);
 
-#endif /* OCRE_CLIENT_TERMINAL_H */
+/**
+ * @brief Find out if this is a terminal
+ */
+bool ocre_platform_is_terminal(int fd);
+
+/**
+ * @brief Read what is there, without waiting, from a file descriptor that can also block
+ *
+ * @return Same as read(). If there is nothing yet, -1, and errno is EAGAIN.
+ */
+ssize_t ocre_platform_read_available(int fd, void *data, size_t size);
+
+#endif /* OCRE_PLATFORM_TERMINAL_H */

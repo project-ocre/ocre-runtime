@@ -16,7 +16,6 @@ target_sources(OcreClient
     ../../../ocre/util/string_array.c
     client.c
     socket.c
-    terminal.c
 )
 
 target_include_directories(OcreClient
@@ -28,6 +27,7 @@ target_include_directories(OcreClient
 target_link_libraries(OcreClient
     PRIVATE
     OcreIpc
+    OcrePlatform
     uthash
     Threads::Threads
     PUBLIC

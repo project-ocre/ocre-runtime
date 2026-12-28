@@ -11,7 +11,6 @@ project (ocre_daemonless LANGUAGES C)
 add_library(OcreDaemonless
     connection.c
     ../daemon/client/client.c
-    ../daemon/client/terminal.c
 )
 
 target_link_libraries(OcreDaemonless PUBLIC OcreContainerProcess)

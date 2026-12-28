@@ -24,6 +24,7 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/lock.h>
 #include <ocre/platform/log.h>
@@ -328,7 +329,7 @@ static int connect_supervisor(const struct store_entry *entry)
 
 	snprintf(control, sizeof(control), "/proc/self/fd/%d/" STORE_CONTROL_FILE, entry->dir);
 
-	return ocre_ipc_connect(control);
+	return ocre_platform_local_connect(control);
 }
 
 /* Nobody has removed the container if its process crashed, or if the system restarted. The caller has the lock, so

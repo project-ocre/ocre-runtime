@@ -97,3 +97,8 @@ These are not in ``<ocre/ocre.h>`` either. They run the commands of ``ocre`` in 
 A Zephyr application can use this one instead, from ``<ocre/shell/zephyr.h>``:
 
 .. doxygenfunction:: ocre_shell_zephyr
+
+The command needs a server in the same application. It has the context with the containers:
+
+.. doxygenfunction:: ocre_shell_zephyr_listen
+.. doxygenfunction:: ocre_shell_zephyr_serve

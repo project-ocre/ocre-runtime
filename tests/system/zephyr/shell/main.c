@@ -7,6 +7,7 @@
 
 /* The "ocre" command of the firmware. It has to answer in the shell where it was typed, and not in the console. */
 
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -17,13 +18,14 @@
 #include <unity.h>
 
 #include <ocre/ocre.h>
+#include <ocre/shell/zephyr.h>
 
 #include "../../apps/cli_wasm.h"
 #include "../../apps/image.h"
 
 #define TIMEOUT_MS 20000
 
-struct ocre_context *ocre_global_context;
+static struct ocre_context *ocre;
 
 /* A complete shell, like the one of telnet, where the test is the user */
 struct user {
@@ -152,10 +154,6 @@ static const struct shell *sh;
 
 void setUp(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
-	ocre_global_context = ocre_create_context(NULL, NULL);
-	TEST_ASSERT_NOT_NULL(ocre_global_context);
-
 	sh = shell_backend_dummy_get_ptr();
 
 	/* It starts in its own thread, and does not print anything before that */
@@ -191,8 +189,6 @@ static void start_users(void)
 
 void tearDown(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(ocre_global_context));
-	ocre_deinitialize();
 }
 
 /* Returns what the command wrote to its shell. It is valid until the next command. */
@@ -342,7 +338,7 @@ static void test_follow_logs(void)
 {
 	start_users();
 
-	write_image(ocre_global_context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+	write_image(ocre, "cli.wasm", cli_wasm, sizeof(cli_wasm));
 	type(&alice, "ocre run -d -n id cli.wasm tick\r");
 	expect(&alice, "\nid\r\n");
 	expect(&alice, "alice:~$ ");
@@ -406,7 +402,7 @@ static void test_ctrl_c(void)
 {
 	start_users();
 
-	write_image(ocre_global_context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+	write_image(ocre, "cli.wasm", cli_wasm, sizeof(cli_wasm));
 	type(&bob, "ocre create -n id cli.wasm tick\r");
 	expect(&bob, "\nid\r\n");
 	expect(&bob, "bob:~$ ");
@@ -475,9 +471,31 @@ static void test_no_keyboard(void)
 	assert_contains("id", run("ocre rm id", 0));
 }
 
+static void *serve(void *arg)
+{
+	ocre_shell_zephyr_serve(arg);
+
+	return NULL;
+}
+
+/* As the firmware does it. Nothing stops the server. */
+static void test_start_server(void)
+{
+	pthread_t thread;
+
+	assert_contains("Failed to connect", run("ocre ps", 1));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+	ocre = ocre_create_context(NULL, NULL);
+	TEST_ASSERT_NOT_NULL(ocre);
+	TEST_ASSERT_EQUAL_INT(0, ocre_shell_zephyr_listen());
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, serve, ocre));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
+	RUN_TEST(test_start_server);
 	RUN_TEST(test_result);
 	RUN_TEST(test_errors);
 	RUN_TEST(test_long_message);

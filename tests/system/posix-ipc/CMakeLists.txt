@@ -65,6 +65,7 @@ foreach(source ${OCRE_TESTS})
         OcreCommon
         OcreClient
         OcreIpc
+        OcrePlatform
         Unity
     )
 

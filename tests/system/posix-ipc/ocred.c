@@ -31,6 +31,8 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/local_address.h>
 
 #include "../../unit/common/capture.h"
 #include "../../unit/common/http_server.h"
@@ -69,7 +71,7 @@ void tearDown(void)
 
 static int raw_connect(void)
 {
-	int s = ocre_ipc_connect(daemon_socket);
+	int s = ocre_platform_local_connect(daemon_socket);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
 
 	/* A missing response should fail the test instead of blocking it */
@@ -107,7 +109,7 @@ static struct ocre_ipc_message raw_answer(int s)
 static int raw_request(const char *text)
 {
 	int s = raw_connect();
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, text, strlen(text), NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, text, strlen(text), NULL, 0));
 
 	return s;
 }
@@ -303,7 +305,7 @@ void test_error_start_without_stdio(void)
 	assert_refused("ocre 1 start\nid=id\n\n", OCRE_IPC_ERROR_MALFORMED, "Expected 3 file descriptors, but got 0");
 }
 
-/* ocre_ipc_send() refuses to send this many */
+/* ocre_platform_local_send() refuses to send this many */
 static void send_with_fds(int s, const char *data, size_t len, int fd_count)
 {
 	union {
@@ -382,7 +384,7 @@ static pid_t start_fake_daemon(const char *text)
 	struct sockaddr_un address;
 
 	snprintf(path, sizeof(path), "%s.fake", daemon_socket);
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(path, &address));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(path, &address));
 
 	int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, listener);
@@ -396,7 +398,8 @@ static pid_t start_fake_daemon(const char *text)
 		char request[256];
 
 		int s = accept(listener, NULL, NULL);
-		bool ok = recv(s, request, sizeof(request), 0) > 0 && !ocre_ipc_send(s, text, strlen(text), NULL, 0);
+		bool ok = recv(s, request, sizeof(request), 0) > 0 &&
+			  !ocre_platform_local_send(s, text, strlen(text), NULL, 0);
 		_exit(ok ? 0 : 1);
 	}
 
@@ -568,7 +571,7 @@ void test_partial_request(void)
 	int s = raw_connect();
 
 	for (size_t i = 0; i < sizeof(request) - 1; i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, &request[i], 1, NULL, 0));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, &request[i], 1, NULL, 0));
 		usleep(POLL_INTERVAL_US);
 	}
 
@@ -1612,7 +1615,7 @@ void test_daemon_of_another_user(void)
 
 		alarm(10);
 
-		if (setuid(65534) || ocre_ipc_address(path, &address) ||
+		if (setuid(65534) || ocre_platform_local_address(path, &address) ||
 		    bind(s, (struct sockaddr *)&address, sizeof(address)) || listen(s, 1) ||
 		    write(ready[1], "", 1) != 1) {
 			_exit(2);
@@ -1819,7 +1822,7 @@ void test_attach_protocol(void)
 		const int fds[] = {input[0], output[1], output[1]};
 		int s = raw_connect();
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, sizeof(request) - 1, fds, 3));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, request, sizeof(request) - 1, fds, 3));
 		close(input[0]);
 		close(output[1]);
 
@@ -1876,7 +1879,7 @@ void test_attach_client_gone_while_writing(void)
 	int s = raw_connect();
 	const int fds[] = {null_fd, output[1], output[1]};
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, sizeof(request) - 1, fds, 3));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, request, sizeof(request) - 1, fds, 3));
 	close(null_fd);
 	close(output[1]);
 
@@ -2122,7 +2125,7 @@ static int connect_as(uid_t user, gid_t group)
 			_exit(255);
 		}
 
-		_exit(ocre_ipc_connect(daemon_socket) < 0 ? errno : 0);
+		_exit(ocre_platform_local_connect(daemon_socket) < 0 ? errno : 0);
 	}
 
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
@@ -2154,7 +2157,7 @@ void test_socket_of_a_group(void)
 	TEST_ASSERT_EQUAL_INT(0, posix_spawn(&daemon_pid, OCRED_PATH, NULL, NULL, argv, environ));
 
 	int s = -1;
-	for (int i = 0; i < POLL_COUNT && (s = ocre_ipc_connect(daemon_socket)) < 0; i++) {
+	for (int i = 0; i < POLL_COUNT && (s = ocre_platform_local_connect(daemon_socket)) < 0; i++) {
 		usleep(POLL_INTERVAL_US);
 	}
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
@@ -2468,9 +2471,9 @@ void test_attach_client_gone_with_a_full_terminal(void)
 	for (int i = 0; i < 3; i++) {
 		TEST_ASSERT_EQUAL_INT(0, openpty(&terminals[i][0], &terminals[i][1], NULL, NULL, NULL));
 		sockets[i] = raw_connect();
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[i], request, sizeof(request) - 1,
-						       (const int[]){terminals[i][1], terminals[i][1], terminals[i][1]},
-						       3));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(
+						 sockets[i], request, sizeof(request) - 1,
+						 (const int[]){terminals[i][1], terminals[i][1], terminals[i][1]}, 3));
 	}
 
 	usleep(3000000);
@@ -2513,7 +2516,8 @@ void test_pull_client_gone_with_a_full_terminal(void)
 
 	snprintf(request, sizeof(request), "ocre 1 pull\nname=pulled.wasm\nurl=http://127.0.0.1:%d/stall\n\n", port);
 	int s = raw_connect();
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(s, request, strlen(request), (const int[]){fds[1], fds[1], fds[1]}, 3));
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_platform_local_send(s, request, strlen(request), (const int[]){fds[1], fds[1], fds[1]}, 3));
 
 	for (int i = 0; i < POLL_COUNT && access(temporary, F_OK); i++) {
 		usleep(POLL_INTERVAL_US);
@@ -2572,7 +2576,7 @@ static void start_daemon_without_permissions(const char *workdir)
 	}
 
 	int s = -1;
-	for (int i = 0; i < POLL_COUNT && (s = ocre_ipc_connect(daemon_socket)) < 0; i++) {
+	for (int i = 0; i < POLL_COUNT && (s = ocre_platform_local_connect(daemon_socket)) < 0; i++) {
 		usleep(POLL_INTERVAL_US);
 	}
 
@@ -2628,8 +2632,8 @@ void test_output_that_nobody_reads(void)
 			  "id", "id");
 
 		const int started = raw_connect();
-		TEST_ASSERT_EQUAL_INT(
-			0, ocre_ipc_send(started, start, sizeof(start) - 1, (const int[]){zero_fd, fds[1], fds[1]}, 3));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(started, start, sizeof(start) - 1,
+								  (const int[]){zero_fd, fds[1], fds[1]}, 3));
 
 		/* Until there is some output, and then until there is no space left */
 
@@ -2686,8 +2690,8 @@ void test_slow_terminal(void)
 
 	assert_ok(raw_request("ocre 1 create\nid=id\nimage=cat.wasm\n\n"), "id", "id");
 	const int started = raw_connect();
-	TEST_ASSERT_EQUAL_INT(
-		0, ocre_ipc_send(started, start, sizeof(start) - 1, (const int[]){input, fds[1], fds[1]}, 3));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(started, start, sizeof(start) - 1,
+							  (const int[]){input, fds[1], fds[1]}, 3));
 
 	while (next <= last) {
 		struct pollfd pfd = {.fd = fds[0], .events = POLLIN};

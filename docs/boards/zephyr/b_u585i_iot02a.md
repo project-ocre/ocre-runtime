@@ -188,9 +188,9 @@ The chip has 768 KB of internal RAM, and the board has 8 MB of external RAM, whi
 | Memory | What is there |
 |--------|---------------|
 | External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
-| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stack of each container that runs, with 8 KB |
+| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stacks, with 8 KB for each container that runs and for each `ocre` command that runs at the same time |
 
-So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. On the [Pico Plus 2 W](pico_plus2.md#memory), the same size was enough for 14 containers of a small test program. After this, more than 500 KB of the internal RAM are left for everything else, so there is room for a larger value.
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. On the [Pico Plus 2 W](pico_plus2.md#memory), the same size was enough for 13 containers of a small test program. After this, more than 500 KB of the internal RAM are left for everything else, so there is room for a larger value.
 
 The `mini` and `demo` samples do not enable the external RAM on this board. With them, everything is in the internal RAM.
 

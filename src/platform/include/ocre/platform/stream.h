@@ -24,6 +24,9 @@ struct ocre_platform_stream {
 	 */
 	ssize_t (*read)(void *arg, void *data, size_t size);
 
+	/** Called when the last file descriptor for it is closed. Can be NULL. */
+	void (*close)(void *arg);
+
 	void *arg;
 };
 
@@ -39,5 +42,10 @@ struct ocre_platform_stream {
  * @return The file descriptor, or -1 on failure. It should be closed with close().
  */
 int ocre_platform_open_stream(const struct ocre_platform_stream *stream);
+
+/**
+ * @brief Find out if a file descriptor is one of these. This is only available on Zephyr.
+ */
+bool ocre_platform_is_stream(int fd);
 
 #endif /* OCRE_PLATFORM_STREAM_H */

@@ -170,11 +170,11 @@ The chip has internal RAM, and the module can have a larger external one, which 
 | Memory | What is there |
 |--------|---------------|
 | External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
-| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stack of each container that runs, with 8 KB |
+| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stacks, with 8 KB for each container that runs and for each `ocre` command that runs at the same time |
 
-So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 96 KB of it for the stacks. This was enough for 9 containers of a small test program, with the Wi-Fi connected. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 96 KB of it for the stacks. This was enough for 8 containers of a small test program, with the Wi-Fi connected. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
 
-About 97 KB of the internal RAM are left for everything else, and a download with https needs about 60 KB of them. **So do not only increase the size for the stacks:** with 128 KB, 13 containers can run, but then https can fail. If you do not need https, this is fine.
+About 97 KB of the internal RAM are left for everything else, and a download with https needs about 60 KB of them. **So do not only increase the size for the stacks:** with 128 KB, more containers can run, but then https can fail. If you do not need https, this is fine.
 
 With a module without external RAM, only the `mini` sample can be used. There, everything is in the internal RAM.
 

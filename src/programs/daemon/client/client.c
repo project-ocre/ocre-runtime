@@ -20,11 +20,12 @@
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/terminal.h>
 
 #include "../../../ocre/container_config.h"
 #include "../../common/answer.h"
 #include "connection.h"
-#include "terminal.h"
 
 /*
  * Implementation of the Ocre Library API that sends everything as requests to where the containers are. Check
@@ -525,7 +526,7 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name, st
 }
 
 /* Send a request together with the files. This clears the request. It is not possible to send a closed file descriptor,
- * so it is replaced by /dev/null. This is common if we are run by another daemon.
+ * so it is replaced by one that does nothing. This is common if we are run by another daemon.
  */
 static enum ocre_ipc_error call_with_files(const struct ocre_context *context, struct ocre_ipc_message *request,
 					   const int fds[OCRE_IPC_STDIO_COUNT], struct ocre_ipc_wait *wait,
@@ -533,16 +534,16 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 {
 	int files[OCRE_IPC_STDIO_COUNT];
 
-	const int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+	const int null_fd = ocre_platform_open_null();
 	if (null_fd < 0) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open '/dev/null': %s", strerror(errno));
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open the files: %s", strerror(errno));
 		*answer = (struct ocre_ipc_message){0};
 		ocre_ipc_clear(request);
 		return OCRE_IPC_ERROR_FAILED;
 	}
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		files[i] = fds[i] == null_fd || fcntl(fds[i], F_GETFD) < 0 ? null_fd : fds[i];
+		files[i] = fds[i] == null_fd || fcntl(fds[i], F_GETFL) < 0 ? null_fd : fds[i];
 	}
 
 	const enum ocre_ipc_error rc = call(context, request, files, wait, answer, error);
@@ -956,7 +957,7 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys, struct ocre_error *error)
 {
-	struct ocre_client_terminal terminal;
+	struct ocre_platform_terminal terminal;
 	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_ATTACH};
 
@@ -971,7 +972,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 
 	/* Who runs the containers copies the data, and looks for the keys */
 
-	ocre_client_terminal_open(&terminal, stdin_fd);
+	ocre_platform_terminal_open(&terminal, stdin_fd);
 
 	const int fds[OCRE_IPC_STDIO_COUNT] = {terminal.input, stdout_fd, stderr_fd};
 	struct ocre_ipc_wait wait = {.mask = &terminal.wait_mask, .cancel_fd = -1};
@@ -985,7 +986,7 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 	const bool left = ocre_ipc_get(&answer, "left");
 
 	ocre_ipc_clear(&answer);
-	ocre_client_terminal_close(&terminal);
+	ocre_platform_terminal_close(&terminal);
 
 	return rc ? -1 : left ? 1 : 0;
 }

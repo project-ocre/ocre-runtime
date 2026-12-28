@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 
 static int usage(void)
 {
@@ -62,7 +63,7 @@ int main(int argc, char *argv[])
 		return usage();
 	}
 
-	const int s = ocre_ipc_connect(CONFIG_OCRE_SOCKET_PATH);
+	const int s = ocre_platform_local_connect(CONFIG_OCRE_SOCKET_PATH);
 	if (s < 0) {
 		perror("connect");
 		return EXIT_FAILURE;
@@ -77,16 +78,16 @@ int main(int argc, char *argv[])
 		*c = *c == '%' ? '\n' : *c;
 	}
 
-	int rc = size ? ocre_ipc_send(s, text, size, files, count) : 0;
+	int rc = size ? ocre_platform_local_send(s, text, size, files, count) : 0;
 
 	memset(data, 'a', sizeof(data));
 
 	for (int left = padding; !rc && left > 0; left -= sizeof(data)) {
-		rc = ocre_ipc_send(s, data, left < (int)sizeof(data) ? left : (int)sizeof(data), NULL, 0);
+		rc = ocre_platform_local_send(s, data, left < (int)sizeof(data) ? left : (int)sizeof(data), NULL, 0);
 	}
 
 	if (!rc && padding) {
-		ocre_ipc_send(s, "\n\n", 2, NULL, 0);
+		ocre_platform_local_send(s, "\n\n", 2, NULL, 0);
 	}
 
 	usleep(delay_ms * 1000);

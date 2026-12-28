@@ -17,7 +17,7 @@ target_compile_definitions(test_protocol PRIVATE
 
 ocre_add_unit_test(transport
     SOURCES transport.c
-    LIBRARIES OcreIpc
+    LIBRARIES OcreIpc OcrePlatform
     WRAP sendmsg recvmsg
 )
 

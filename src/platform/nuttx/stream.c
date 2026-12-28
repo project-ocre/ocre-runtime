@@ -44,7 +44,13 @@ static ssize_t stream_write(struct file *filep, const char *buffer, size_t size)
 /* The copies of the file descriptor have the same file, so this is only called for the last one */
 static int stream_close(struct file *filep)
 {
-	free(filep->f_priv);
+	struct ocre_platform_stream *stream = filep->f_priv;
+
+	if (stream->close) {
+		stream->close(stream->arg);
+	}
+
+	free(stream);
 
 	return 0;
 }

@@ -24,6 +24,8 @@
 #include <unity.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/local_address.h>
 
 #include "files.h"
 #include "worker.h"
@@ -143,8 +145,8 @@ static void test_send_and_receive(void)
 	int fds[OCRE_IPC_STDIO_COUNT];
 	size_t fd_count = 0;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
-	TEST_ASSERT_EQUAL_INT(5, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(5, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
 	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 	TEST_ASSERT_EQUAL_size_t(0, fd_count);
 }
@@ -155,9 +157,10 @@ static void test_receive_in_parts(void)
 	int fds[OCRE_IPC_STDIO_COUNT];
 	size_t fd_count = 0;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
-	TEST_ASSERT_EQUAL_INT(2, ocre_ipc_receive(sockets[1], buffer, 2, fds, &fd_count));
-	TEST_ASSERT_EQUAL_INT(3, ocre_ipc_receive(sockets[1], buffer + 2, sizeof(buffer) - 2, fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(2, ocre_platform_local_receive(sockets[1], buffer, 2, fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(3,
+			      ocre_platform_local_receive(sockets[1], buffer + 2, sizeof(buffer) - 2, fds, &fd_count));
 	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 }
 
@@ -172,8 +175,9 @@ static void test_send_fds(void)
 		int received[OCRE_IPC_STDIO_COUNT];
 		size_t fd_count = 0;
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, sent, count));
-		TEST_ASSERT_EQUAL_INT(1, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, count));
+		TEST_ASSERT_EQUAL_INT(
+			1, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
 		TEST_ASSERT_EQUAL_size_t(count, fd_count);
 
 		for (size_t i = 0; i < count; i++) {
@@ -190,7 +194,8 @@ static void test_send_too_many_fds_fails(void)
 	uint8_t buffer[4];
 
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, fds, OCRE_IPC_STDIO_COUNT + 1));
+	TEST_ASSERT_LESS_THAN_INT(
+		0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, fds, OCRE_IPC_STDIO_COUNT + 1));
 	TEST_ASSERT_NOT_EQUAL(0, errno);
 	TEST_ASSERT_EQUAL_INT(-1, recv(sockets[1], buffer, sizeof(buffer), MSG_DONTWAIT));
 }
@@ -207,13 +212,14 @@ static void test_receive_too_many_fds(void)
 
 	/* 2, then 3 more. Only 1 of these fits. */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"x", 1, sent, 2));
-	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, 2));
+	TEST_ASSERT_EQUAL_INT(1, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
 	TEST_ASSERT_EQUAL_size_t(2, fd_count);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"y", 1, sent, 3));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"y", 1, sent, 3));
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
+	TEST_ASSERT_LESS_THAN_INT(0,
+				  ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
 	TEST_ASSERT_EQUAL_INT(EPROTO, errno);
 
 	/* The caller has to close the ones that it got */
@@ -240,7 +246,7 @@ static int send_worker(void *arg)
 {
 	const struct transfer *t = arg;
 
-	return ocre_ipc_send(t->fd, t->data, t->len, t->fds, t->fd_count);
+	return ocre_platform_local_send(t->fd, t->data, t->len, t->fds, t->fd_count);
 }
 
 /* It does not fit in the buffer of the socket, so it has to block and continue later */
@@ -266,7 +272,8 @@ static void check_large_send(size_t size)
 	worker_start(&sender, send_worker, &t);
 
 	while (total < size) {
-		ssize_t n = ocre_ipc_receive(sockets[1], received + total, size - total, received_fds, &fd_count);
+		ssize_t n = ocre_platform_local_receive(sockets[1], received + total, size - total, received_fds,
+							&fd_count);
 		if (n <= 0) {
 			break;
 		}
@@ -307,11 +314,11 @@ static void test_interrupted_by_signals(void)
 	size_t fd_count = 0;
 
 	interrupts = 3;
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
 	TEST_ASSERT_EQUAL_INT(0, interrupts);
 
 	interrupts = 3;
-	TEST_ASSERT_EQUAL_INT(5, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(5, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
 	TEST_ASSERT_EQUAL_INT(0, interrupts);
 	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 }
@@ -324,15 +331,15 @@ static void test_closed_by_the_peer(void)
 
 	/* What was sent before is still there, and then the end */
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_send(sockets[0], (const uint8_t *)"bye", 3, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"bye", 3, NULL, 0));
 	close_socket(0);
-	TEST_ASSERT_EQUAL_INT(3, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(3, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
 
 	/* This must fail, and not kill the process with a SIGPIPE */
 
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_send(sockets[1], (const uint8_t *)"x", 1, NULL, 0));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_send(sockets[1], (const uint8_t *)"x", 1, NULL, 0));
 	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
 }
 
@@ -343,7 +350,7 @@ static void test_receive_error(void)
 	size_t fd_count = 0;
 
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_receive(-1, buffer, sizeof(buffer), fds, &fd_count));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_receive(-1, buffer, sizeof(buffer), fds, &fd_count));
 	TEST_ASSERT_EQUAL_INT(EBADF, errno);
 	TEST_ASSERT_EQUAL_size_t(0, fd_count);
 }
@@ -356,28 +363,28 @@ static void test_address(void)
 	char longest[sizeof(address.sun_path)];
 	char too_long[sizeof(address.sun_path) + 1];
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address("/tmp/x.sock", &address));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address("/tmp/x.sock", &address));
 	TEST_ASSERT_EQUAL_INT(AF_UNIX, address.sun_family);
 	TEST_ASSERT_EQUAL_STRING("/tmp/x.sock", address.sun_path);
 
 	memset(longest, 'a', sizeof(longest));
 	longest[sizeof(longest) - 1] = '\0';
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(longest, &address));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(longest, &address));
 	TEST_ASSERT_EQUAL_STRING(longest, address.sun_path);
 
 	memset(too_long, 'a', sizeof(too_long));
 	too_long[sizeof(too_long) - 1] = '\0';
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address(too_long, &address));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address(too_long, &address));
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address("", &address));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_address(NULL, &address));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address("", &address));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address(NULL, &address));
 }
 
 static int listen_at(const char *path)
 {
 	struct sockaddr_un address;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address(path, &address));
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(path, &address));
 
 	int s = socket(AF_UNIX, SOCK_STREAM, 0);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
@@ -392,20 +399,20 @@ static void test_connect_errors(void)
 	char too_long[200];
 
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(tmp_path("missing")));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(tmp_path("missing")));
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 
 	/* The daemon crashed, and the socket is still there */
 
 	close(listen_at(tmp_path("socket")));
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(tmp_path("socket")));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(tmp_path("socket")));
 	TEST_ASSERT_EQUAL_INT(ECONNREFUSED, errno);
 
 	memset(too_long, 'a', sizeof(too_long));
 	too_long[sizeof(too_long) - 1] = '\0';
 	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_connect(too_long));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(too_long));
 	TEST_ASSERT_NOT_EQUAL(0, errno);
 }
 
@@ -433,7 +440,8 @@ static int daemon_worker(void *arg)
 	}
 
 	while (!ocre_ipc_find_end(buffer, received)) {
-		ssize_t n = ocre_ipc_receive(s, buffer + received, sizeof(buffer) - received, d->fds, &d->fd_count);
+		ssize_t n = ocre_platform_local_receive(s, buffer + received, sizeof(buffer) - received, d->fds,
+							&d->fd_count);
 		if (n <= 0) {
 			close(s);
 			return -1;

@@ -34,6 +34,12 @@ config ZVFS_EVENTFD_ADD_SIZE_OCRE
 	int "Number of eventfds used by OCRE"
 	default POSIX_THREAD_THREADS_MAX
 
+# The server of the commands is woken up with another one
+config ZVFS_EVENTFD_ADD_SIZE_OCRE_SHELL
+	int
+	depends on OCRE_SHELL
+	default 1
+
 config ZVFS_OPEN_ADD_SIZE_OCRE
 	int "Number of file descriptors used by OCRE"
 	default ZVFS_EVENTFD_ADD_SIZE_OCRE
@@ -499,6 +505,18 @@ config OCRE_SHELL
     default n
     help
         Enable the OCRE Shell for dynamic configuration management.
+
+if OCRE_SHELL
+
+config OCRE_MAX_COMMANDS
+    int "Commands at the same time"
+    default 4
+    range 2 32
+    help
+        Including the ones that wait for a container, in all the shells. Each one uses 8 file descriptors, and a thread
+        with CONFIG_DYNAMIC_THREAD_STACK_SIZE bytes of stack from the system heap. The thread stays for the next command.
+
+endif # OCRE_SHELL
 
 config OCRE_DOWNLOAD_HTTPS
     bool "Enable https for downloading images"

@@ -9,7 +9,7 @@ On Zephyr and NuttX, `ocre` is a command of the shell of the system. The command
 
 | | Zephyr | NuttX |
 |---|--------|-------|
-| What it is | A command of the Zephyr shell, in the [firmware](../samples/firmware.md) sample | A program of the NuttX shell. It needs [`ocred`](../programs/nuttx.md), which runs the containers |
+| What it is | A command of the Zephyr shell, in the [firmware](../samples/firmware.md) sample. A thread of the firmware runs the containers | A program of the NuttX shell. It needs [`ocred`](../programs/nuttx.md), which runs the containers |
 | How to start | Nothing to do | `ocred &`, once |
 | A container is | A thread of the firmware | A thread of `ocred` |
 
@@ -36,7 +36,7 @@ There is only one set of containers. So there are no options to choose a daemon 
 
 Only on Zephyr:
 
-- The command works in all the shells at the same time, such as the console, telnet and MCUmgr. With MCUmgr there is no keyboard, so `ocre attach` is not possible, and `ocre logs -f` cannot be stopped.
+- The command works in all the shells at the same time, such as the console, telnet and MCUmgr. At most 4 commands can run at the same time. With more, they fail and say that `ocred` is busy. To change this, set `CONFIG_OCRE_MAX_COMMANDS`. With MCUmgr there is no keyboard, so `ocre attach` is not possible, and `ocre logs -f` cannot be stopped.
 - Ctrl-C works as on Linux for the commands that wait for a container. Such a command also reads all the other keys, so what you type after its first second is lost.
 - The output and the errors of a container both go to the shell. Pipes and files as input and output are not possible.
 

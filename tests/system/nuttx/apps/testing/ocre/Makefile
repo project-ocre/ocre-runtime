@@ -13,6 +13,7 @@ PROGNAME = yes seq head tail request
 STACKSIZE = $(CONFIG_DEFAULT_TASK_STACKSIZE)
 MAINSRC = tools/yes.c tools/seq.c tools/head.c tools/tail.c tools/request.c
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ipc/include
+CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/platform/include
 endif
 
 # build.sh sets OCRE_TEST_SOURCE and OCRE_TEST_CLIENT. The suite is not in Kconfig, because NuttX builds everything again if its
