@@ -149,6 +149,26 @@ CSRCS += $(SRC)/ipc/address.c $(SRC)/ipc/remote_none.c
 CSRCS += $(SRC)/programs/monolithic/server.c
 CSRCS += $(SRC)/platform/posix/local.c $(SRC)/platform/posix/terminal.c
 CSRCS += $(SRC)/platform/nuttx/local_server.c $(SRC)/platform/nuttx/peer.c
+
+# The remote control
+
+ifeq ($(CONFIG_OCRE_REMOTE),y)
+CSRCS += $(foreach name,channel key tcp,$(SRC)/ipc/$(name).c)
+CSRCS += $(SRC)/programs/common/bridge.c $(SRC)/programs/monolithic/remote.c
+CFLAGS += -DOCRE_IPC_STREAM_WINDOW=2048 -DOCRE_IPC_STREAM_CHUNK=1024
+
+ifeq ($(CONFIG_OCRE_REMOTE_WITHOUT_KEY),y)
+CSRCS += $(SRC)/platform/common/tls_none.c
+else
+CSRCS += $(SRC)/platform/common/tls_mbedtls.c
+endif
+
+# The virtual files for the network have it too
+ifeq ($(filter %/keep_alive.c,$(CSRCS)),)
+CSRCS += $(SRC)/platform/nuttx/keep_alive.c
+endif
+endif
+
 CLIENT_SRCS = $(foreach name,client socket,$(SRC)/programs/daemon/client/$(name).c)
 
 ifeq ($(CONFIG_SYSTEM_OCRE_CLI),y)

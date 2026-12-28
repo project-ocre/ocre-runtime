@@ -17,7 +17,7 @@ on:
 jobs:
   build-nuttx:
     name: Build
-    timeout-minutes: 15
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}
@@ -83,6 +83,10 @@ jobs:
           name: ocre-nuttx-${{ matrix.board }}-demo
           include-hidden-files: true
           path: build/firmware
+
+      # Nobody gets this one. The Wi-Fi of a board has its own crypto, which the tests in the simulator do not have.
+      - name: Build firmware with the remote control
+        run: src/samples/firmware/nuttx/build.sh -c src/samples/firmware/nuttx/remote.conf ${{ matrix.board }}
 
   run-nuttx:
     name: Run (sim, ${{ matrix.app }})

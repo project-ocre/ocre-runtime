@@ -1,0 +1,130 @@
+arch/xtensa, arch/risc-v: Compile the locks of the Mbed TLS for Wi-Fi.
+
+The Wi-Fi of Espressif has its own copy of Mbed TLS, but it uses the same
+options as the one of nuttx-apps. With CONFIG_MBEDTLS_THREADING_C, its
+functions also use locks. The file with these locks was not compiled, so
+NuttX did not link:
+
+  undefined reference to `esp_mbedtls_mutex_lock'
+
+The functions of this copy have the prefix esp_, but its global locks do not.
+With both copies in the firmware, they were there twice.
+
+Without CONFIG_MBEDTLS_THREADING_C, nothing changes.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/risc-v/src/common/espressif/Wireless.cmake b/arch/risc-v/src/common/espressif/Wireless.cmake
+index 7909a826..f9f977dd 100644
+--- a/arch/risc-v/src/common/espressif/Wireless.cmake
++++ b/arch/risc-v/src/common/espressif/Wireless.cmake
+@@ -182,6 +182,15 @@ if(CONFIG_ESPRESSIF_WIFI)
+   target_compile_definitions(
+     arch PRIVATE TF_PSA_CRYPTO_USER_CONFIG_FILE=\"mbedtls/esp_config.h\")
+ 
++  # The functions of this library have the prefix esp_, but not its locks. Mbed
++  # TLS in nuttx-apps has the same ones.
++  foreach(lock gmtime key_slot psa_globaldata psa_rngdata readdir)
++    target_compile_definitions(
++      arch
++      PRIVATE
++        mbedtls_threading_${lock}_mutex=esp_mbedtls_threading_${lock}_mutex)
++  endforeach()
++
+   # Ensure PSA crypto initialization is included in the build
+   target_link_options(nuttx PRIVATE
+                       "SHELL:-u mbedtls_psa_crypto_init_include_impl")
+@@ -236,7 +245,8 @@ if(CONFIG_ESPRESSIF_WIFI)
+       ${MBEDTLS_BUILTIN_DIR}/psa_crypto_rsa.c
+       ${MBEDTLS_BUILTIN_DIR}/psa_crypto_cipher.c
+       ${MBEDTLS_BUILTIN_DIR}/psa_crypto_mac.c
+-      ${MBEDTLS_BUILTIN_DIR}/psa_crypto_hash.c)
++      ${MBEDTLS_BUILTIN_DIR}/psa_crypto_hash.c
++      ${MBEDTLS_BUILTIN_DIR}/threading.c)
+ 
+   # TF-PSA crypto core (Wireless.mk lines 105–114)
+   set(TF_PSA_CORE_SRCS
+diff --git a/arch/risc-v/src/common/espressif/Wireless.mk b/arch/risc-v/src/common/espressif/Wireless.mk
+index 717d565c..1d8444ff 100644
+--- a/arch/risc-v/src/common/espressif/Wireless.mk
++++ b/arch/risc-v/src/common/espressif/Wireless.mk
+@@ -122,6 +122,15 @@ INCLUDES += $(INCDIR_PREFIX)$(ARCH_SRCDIR)$(DELIM)chip$(DELIM)$(ESP_HAL_3RDPARTY
+ 
+ CFLAGS += $(DEFINE_PREFIX)MBEDTLS_CONFIG_FILE="<mbedtls/esp_config.h>"
+ 
++# The functions of this library have the prefix esp_, but not its locks.
++# Mbed TLS in nuttx-apps has the same ones.
++
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_gmtime_mutex=esp_mbedtls_threading_gmtime_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_key_slot_mutex=esp_mbedtls_threading_key_slot_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_psa_globaldata_mutex=esp_mbedtls_threading_psa_globaldata_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_psa_rngdata_mutex=esp_mbedtls_threading_psa_rngdata_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_readdir_mutex=esp_mbedtls_threading_readdir_mutex
++
+ VPATH += chip$(DELIM)$(ESP_HAL_3RDPARTY_REPO)$(DELIM)components$(DELIM)mbedtls$(DELIM)mbedtls$(DELIM)tf-psa-crypto$(DELIM)drivers$(DELIM)builtin$(DELIM)src
+ 
+ CHIP_CSRCS += aes.c
+@@ -168,6 +177,7 @@ CHIP_CSRCS += psa_crypto_rsa.c
+ CHIP_CSRCS += psa_crypto_cipher.c
+ CHIP_CSRCS += psa_crypto_mac.c
+ CHIP_CSRCS += psa_crypto_hash.c
++CHIP_CSRCS += threading.c
+ 
+ VPATH += chip$(DELIM)$(ESP_HAL_3RDPARTY_REPO)$(DELIM)components$(DELIM)mbedtls$(DELIM)mbedtls$(DELIM)tf-psa-crypto$(DELIM)core
+ 
+diff --git a/arch/xtensa/src/common/espressif/Wireless.cmake b/arch/xtensa/src/common/espressif/Wireless.cmake
+index 6ef3bf81..fac44520 100644
+--- a/arch/xtensa/src/common/espressif/Wireless.cmake
++++ b/arch/xtensa/src/common/espressif/Wireless.cmake
+@@ -161,6 +161,7 @@ if(CONFIG_ESPRESSIF_WIFI)
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_cipher.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_mac.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_hash.c
++    ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/threading.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/core/psa_crypto_client.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/core/psa_crypto_driver_wrappers_no_static.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/mbedtls/tf-psa-crypto/core/psa_crypto_slot_management.c
+@@ -173,6 +174,15 @@ if(CONFIG_ESPRESSIF_WIFI)
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/port/esp_hardware.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/port/esp_mem.c
+     ${ESP_HAL_3RDPARTY_REPO}/components/mbedtls/port/esp_timing.c)
++  # The functions of this library have the prefix esp_, but not its locks. Mbed
++  # TLS in nuttx-apps has the same ones.
++  foreach(lock gmtime key_slot psa_globaldata psa_rngdata readdir)
++    target_compile_definitions(
++      arch
++      PRIVATE
++        mbedtls_threading_${lock}_mutex=esp_mbedtls_threading_${lock}_mutex)
++  endforeach()
++
+   # Ensure PSA crypto initialization is included in the build
+   target_link_options(nuttx PRIVATE
+                       "SHELL:-u mbedtls_psa_crypto_init_include_impl")
+diff --git a/arch/xtensa/src/common/espressif/Wireless.mk b/arch/xtensa/src/common/espressif/Wireless.mk
+index 2cab205f..006f2d1c 100644
+--- a/arch/xtensa/src/common/espressif/Wireless.mk
++++ b/arch/xtensa/src/common/espressif/Wireless.mk
+@@ -86,6 +86,15 @@ INCLUDES += $(INCDIR_PREFIX)$(ARCH_SRCDIR)$(DELIM)chip$(DELIM)$(ESP_HAL_3RDPARTY
+ 
+ CFLAGS += $(DEFINE_PREFIX)MBEDTLS_CONFIG_FILE="<mbedtls/esp_config.h>"
+ 
++# The functions of this library have the prefix esp_, but not its locks.
++# Mbed TLS in nuttx-apps has the same ones.
++
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_gmtime_mutex=esp_mbedtls_threading_gmtime_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_key_slot_mutex=esp_mbedtls_threading_key_slot_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_psa_globaldata_mutex=esp_mbedtls_threading_psa_globaldata_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_psa_rngdata_mutex=esp_mbedtls_threading_psa_rngdata_mutex
++CFLAGS += $(DEFINE_PREFIX)mbedtls_threading_readdir_mutex=esp_mbedtls_threading_readdir_mutex
++
+ VPATH += chip$(DELIM)$(ESP_HAL_3RDPARTY_REPO)$(DELIM)components$(DELIM)mbedtls$(DELIM)mbedtls$(DELIM)tf-psa-crypto$(DELIM)drivers$(DELIM)builtin$(DELIM)src
+ 
+ CHIP_CSRCS += aes.c
+@@ -132,6 +141,7 @@ CHIP_CSRCS += psa_crypto_rsa.c
+ CHIP_CSRCS += psa_crypto_cipher.c
+ CHIP_CSRCS += psa_crypto_mac.c
+ CHIP_CSRCS += psa_crypto_hash.c
++CHIP_CSRCS += threading.c
+ 
+ VPATH += chip$(DELIM)$(ESP_HAL_3RDPARTY_REPO)$(DELIM)components$(DELIM)mbedtls$(DELIM)mbedtls$(DELIM)tf-psa-crypto$(DELIM)core
+ 

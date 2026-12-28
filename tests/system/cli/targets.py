@@ -21,7 +21,7 @@ import tempfile
 import time
 
 import certificates
-from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
+from terminal import (ConsoleTerminal, Ended, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
                       SerialTerminal, ZephyrSshTerminal)
 
 
@@ -1035,6 +1035,7 @@ class Nuttx(Target):
         self.has_https = not published
         self.has_public_server = published
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
+        self.config = config
         self.is_qemu = board != "sim"
         self.has_random_device = self.is_qemu
         self.has_secure_random = self.is_qemu
@@ -1197,6 +1198,139 @@ class Nuttx(Target):
         output, success = terminal.run(f"ls -l {name}")
         assert success, output
         return int(output.split()[2])
+
+
+class RemoteDevice:
+    """The commands are the ones of this computer, and go to a device in the network. Together with the class of the
+    device, which has the console."""
+    mode = Daemon.mode
+    reader = Daemon.reader
+    variable = Daemon.variable
+    verbose_message = Daemon.verbose_message
+    interrupted_status = Target.interrupted_status
+    leave_command = Target.leave_command
+    has_socket_option = True
+    has_redirection = True
+    has_terminal_end = True
+    has_kill_without_terminal = False
+    is_nuttx = False
+
+    write_command = Linux.write_command
+    open_terminal = Linux.open_terminal
+    file_size = Linux.file_size
+    group = Target.group
+    reopen_terminal = Target.reopen_terminal
+
+    def prepare(self, ocre, config):
+        """The first argument is the program of this computer, and the second one is the configuration of the device"""
+        self.ocre = os.path.abspath(ocre)
+        self.system += "-remote"
+        # They are for the shell of the device
+        self.examples = ()
+        self.directory = None
+        self.written_keys = set()
+        self.remote_places = int(
+            re.search("^CONFIG_OCRE_REMOTE_MAX_CLIENTS=(.*)", config, re.MULTILINE)[1])
+        if "CONFIG_OCRE_REMOTE_WITHOUT_KEY=y\n" not in config:
+            self.remote_key = ("test", secrets.token_hex(32))
+        # It is known when the device is running
+        self.remote_address = "tcp://127.0.0.1:1"
+
+    def write_device_keys(self, *keys):
+        """Change which keys the device accepts"""
+        self.written_keys.update(key for _, key in keys)
+        try:
+            self.type_keys(*keys)
+        except AssertionError:
+            # Its text has what is on the screen
+            raise AssertionError(
+                "Failed to write the file with the keys") from None
+
+    def type_keys(self, *keys):
+        """Create the file with them in the console"""
+        raise NotImplementedError
+
+    def write_key(self, file, *keys):
+        """Create a file for a client. Returns its path."""
+        return write_key_file(os.path.join(self.directory, file), *keys)
+
+    def use_port(self, port):
+        """This is where the device listens now"""
+        self.remote_address = f"tcp://127.0.0.1:{port}"
+        self.options = f"-H {self.remote_address}"
+        if self.remote_key:
+            self.options += f" -K {self.write_key('client', self.remote_key)}"
+        self.write_command()
+
+    def start(self):
+        if not self.directory:
+            self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
+        super().start()
+
+    def stop(self):
+        if self.failed:
+            # Nobody has read it during the commands
+            with contextlib.suppress(Ended):
+                self.console.wait(0.5)
+        super().stop()
+        shutil.rmtree(self.directory)
+        if self.failed:
+            text = self.console.raw.decode(errors="replace")
+            for key in self.written_keys:
+                text = text.replace(key, "KEY")
+            print(f"\nThe console:\n{text}", file=sys.stderr)
+
+    def crash(self, first, second):
+        self.console.close()
+        self.start()
+        # "ocre attach" could not restore the terminal
+        for terminal in (first, second):
+            terminal.type("stty sane -echo\n")
+            terminal.synchronize()
+        return first, second
+
+    def make_directory(self, terminal, name):
+        return super().make_directory(self.console, name)
+
+    def run_without_network(self, terminal, command):
+        return self.console.run(command)
+
+
+class NuttxRemote(RemoteDevice, Nuttx):
+    #: Inside of QEMU. The simulator uses the network of this computer, so it takes a free port and tells it.
+    port_in_qemu = 7376
+
+    def __init__(self, board, build_dir, published, ocre):
+        super().__init__(board, build_dir, published)
+        self.prepare(ocre, self.config)
+        self.has_key_file = False
+        if self.is_qemu:
+            self.port = Target.choose_port(self)
+            i = self.command.index("-netdev") + 1
+            ports = f"{self.port}-:{self.port_in_qemu}"
+            self.command[i] += f",hostfwd=tcp:127.0.0.1:{ports}"
+
+    def type_keys(self, *keys):
+        for i, (name, key) in enumerate(keys):
+            output, success = self.console.run(
+                f'echo "{name}:{key}" {">>" if i else ">"} /data/ocre.key')
+            assert success, output
+
+    def add_user(self):
+        # There is no SSH here
+        self.password = "none"
+
+    def start_ssh_server(self):
+        if self.remote_key and not self.has_key_file:
+            self.write_device_keys(
+                ("other", secrets.token_hex(32)), self.remote_key)
+            self.has_key_file = True
+            self.stop_daemon()
+            self.start_daemon()
+        ports = re.findall(
+            rb"remote control listens on port (\d+)", self.console.raw)
+        assert ports, self.console.raw
+        self.use_port(self.port if self.is_qemu else int(ports[-1]))
 
 
 class NuttxBoard(Nuttx):

@@ -6,11 +6,12 @@
 
 # Build one of the system tests for NuttX.
 #
-# Usage: build.sh BOARD SUITE [BUILD_DIR]
+# Usage: build.sh BOARD SUITE [BUILD_DIR [OPTION...]]
 #
 # BOARD is one of the firmware sample, or the name of a file in the configs directory. SUITE is the name of a test
 # program in tests/system or in this directory, or "cli" for the end-to-end tests, tests/system/cli/test_cli.py. With
-# "client_" before the name, such as "client_context", the test uses the client library and ocred.
+# "client_" before the name, such as "client_context", the test uses the client library and ocred. The options are the ones
+# of the script of the firmware sample, for example "-c FILE".
 #
 # This uses the script of the firmware sample, and adds the tests and their options. With OCRE_TEST_COVERAGE=1, which is
 # only for the simulator, the tests also write which lines they execute. Check tests/coverage/report.sh.
@@ -18,13 +19,14 @@
 set -e
 
 if [ $# -lt 2 ]; then
-    echo "Usage: $0 BOARD SUITE [BUILD_DIR]"
+    echo "Usage: $0 BOARD SUITE [BUILD_DIR [OPTION...]]"
     exit 2
 fi
 
 BOARD="$1"
 SUITE="$2"
 BUILD_DIR="${3:-build}"
+shift "$(($# > 3 ? 3 : $#))"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -45,7 +47,10 @@ if [ "$SUITE" = cli ]; then
 
     # The others download it. A real board could have no network.
     case "$BOARD" in
-        sim | qemu-*) ;;
+        sim | qemu-*)
+            HTTPS="-c $HERE/../../../src/samples/firmware/nuttx/remote.conf -c $HERE/configs/remote.conf $HTTPS"
+            [ "$BOARD" != sim ] || HTTPS="$HTTPS -c $HERE/configs/remote-sim.conf"
+            ;;
         *)
             IMAGES="$BUILD_DIR/cli.wasm"
             "$HERE/../cli/test_cli.py" image "$IMAGES"
@@ -81,13 +86,13 @@ else
     fi
 fi
 
-set --
 [ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -c "$HERE/configs/coverage.conf"
 [ ! -f "$HERE/configs/$BOARD.conf" ] || set -- "$@" -c "$HERE/configs/$BOARD.conf"
 for IMAGE in $IMAGES; do
     set -- "$@" -i "$IMAGE"
 done
 
+# The options of the caller have to be the last ones, because the last value of an option of NuttX is used
 # shellcheck disable=SC2086 # these are several arguments
-exec "$HERE/../../../src/samples/firmware/nuttx/build.sh" "$@" $HTTPS -c "$HERE/configs/$CONFIG.conf" -a "$HERE/apps" \
+exec "$HERE/../../../src/samples/firmware/nuttx/build.sh" $HTTPS -c "$HERE/configs/$CONFIG.conf" -a "$HERE/apps" "$@" \
     "$BOARD" "$BUILD_DIR"

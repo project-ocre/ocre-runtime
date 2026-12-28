@@ -8,6 +8,8 @@
 #
 # Usage: run_suites.sh BOARD [SUITE...]
 #
+# "cli-remote" is the same as "cli", with the ocre command of this computer, over the network.
+#
 # Without suites, it runs all the ones for this board. If one fails, the others still run. The last lines show the result of each one.
 
 if [ $# -lt 1 ]; then
@@ -23,10 +25,15 @@ shift
 if [ $# -eq 0 ]; then
     case "$BOARD" in
         mps2-an521) set -- lib ocre context container client_context client_container input_output programs download ;;
-        qemu-armv7a) set -- cli ;;
-        *) set -- lib ocre context container client_context client_container input_output programs download cli ;;
+        qemu-armv7a) set -- cli cli-remote ;;
+        *) set -- lib ocre context container client_context client_container input_output programs download cli cli-remote ;;
     esac
 fi
+
+# The ocre command of this computer
+build_client() {
+    cmake -S "$DIRECTORY/../../.." -B build/client && cmake --build build/client --target ocre_cli
+}
 
 RESULTS=""
 STATUS=0
@@ -34,17 +41,19 @@ STATUS=0
 for suite in "$@"; do
     # The command line has another configuration. In the same directory, NuttX would build everything again.
     case "$suite" in
-        cli) build="build/$BOARD-cli" ;;
+        cli | cli-remote) build="build/$BOARD-cli" ;;
         *) build="build/$BOARD" ;;
     esac
 
     printf '\n===== %s: build =====\n' "$suite"
-    if ! "$DIRECTORY/build.sh" "$BOARD" "$suite" "$build"; then
+    if ! "$DIRECTORY/build.sh" "$BOARD" "${suite%-remote}" "$build" || { [ "$suite" = cli-remote ] && ! build_client; }; then
         result="FAILED to build"
     else
         printf '\n===== %s: run =====\n' "$suite"
         if [ "$suite" = cli ]; then
             "$DIRECTORY/../cli/test_cli.py" nuttx "$BOARD" "$build"
+        elif [ "$suite" = cli-remote ]; then
+            "$DIRECTORY/../cli/test_cli.py" nuttx "$BOARD" "$build" --remote build/client/src/programs/daemon/ocre
         else
             "$DIRECTORY/run.sh" "$BOARD" "$build" 120 "$suite"
         fi

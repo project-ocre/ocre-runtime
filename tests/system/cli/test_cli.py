@@ -2065,6 +2065,8 @@ class NuttxDaemon(TestCase):
         self.ok("pkill -15 ocred")
         while target.is_daemon_running():
             first.wait(0.2)
+        remote = r"(There is no remote control: .+\n|" \
+            r"The remote control listens on port \d+ of '.+'\n(Warning: there is no key, .+\n)?)?"
         self.assertRegex(self.ok("cat /tmp/ocred.txt"),
                          rf"^Ocre daemon started, listening on '.+'\n{remote}Ocre daemon stopping\n$")
         self.ok("rm /tmp/ocred.txt")
@@ -5056,6 +5058,9 @@ def main():
     board = programs.add_parser("board", help="with the firmware for Zephyr")
     nuttx_board = programs.add_parser(
         "nuttx-board", help="with the firmware for NuttX")
+    nuttx.add_argument(
+        "--remote", metavar="OCRE",
+        help="path of the command line of this computer, to use it for all the commands, over the network")
     for arguments in (firmware, nuttx, board, nuttx_board):
         arguments.add_argument(
             "--published", action="store_true",
@@ -5103,7 +5108,9 @@ def main():
     elif args.target == "oci":
         target = targets.OciImage(args.ocre, args.image)
     elif args.target == "nuttx":
-        target = targets.Nuttx(args.board, args.build_dir, args.published)
+        nuttx = targets.NuttxRemote if args.remote else targets.Nuttx
+        target = nuttx(args.board, args.build_dir, args.published,
+                       *([args.remote] if args.remote else []))
     elif args.target in ("board", "nuttx-board") and (args.address is None) != (args.server is None):
         parser.error("--address and --server need each other")
     elif args.target in ("board", "nuttx-board") and args.certificates and not args.address:

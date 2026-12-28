@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 
+#include <ocre/platform/access.h>
 #include <ocre/platform/peer.h>
 
 char *ocre_platform_explain_access(const char *path)
@@ -16,4 +17,11 @@ char *ocre_platform_explain_access(const char *path)
 	(void)path;
 
 	return NULL;
+}
+
+bool ocre_platform_is_private(int fd)
+{
+	(void)fd;
+
+	return true;
 }
