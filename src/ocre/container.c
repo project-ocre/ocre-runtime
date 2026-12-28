@@ -28,6 +28,7 @@
 #include <ocre/platform/log.h>
 #include <ocre/platform/path.h>
 #include <ocre/platform/stream.h>
+#include <ocre/platform/threads.h>
 #include <ocre/runtime/vtable.h>
 
 #include "ocre.h"
@@ -612,7 +613,14 @@ static void *container_thread(void *arg)
 	/* The first time, ocre_container_start() has the mutex until the runtime engine is ready */
 
 	while (runs) {
-		int result = run_container(container);
+		/* Only the program of the container has the lower priority. The rest is work of Ocre, and who waits for
+		 * the container needs it.
+		 */
+
+		const int priority = ocre_platform_lower_priority();
+		const int result = run_container(container);
+
+		ocre_platform_set_priority(priority);
 
 		lock(container);
 
@@ -1369,6 +1377,13 @@ static int create_thread(struct ocre_container *container)
 	}
 
 	rc = pthread_attr_setstacksize(&attr, CONFIG_OCRE_CONTAINER_STACK_SIZE);
+
+	/* It lowers its priority itself while the container runs. Check container_thread(). */
+
+	if (!rc) {
+		rc = pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED);
+	}
+
 	if (!rc) {
 		rc = pthread_create(&container->thread, &attr, container_thread, container);
 	}

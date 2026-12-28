@@ -66,10 +66,10 @@ CSRCS += $(SRC)/platform/posix/lstat.c $(SRC)/platform/posix/memory.c
 CSRCS += $(SRC)/platform/posix/path.c $(SRC)/platform/posix/random.c
 CSRCS += $(SRC)/platform/nuttx/stream.c
 
-# This one includes the file of WAMR that it replaces
+# These include the file of WAMR that they replace
 
-CSRCS := $(filter-out posix_blocking_op.c,$(CSRCS))
-CSRCS += $(SRC)/platform/nuttx/blocking_op.c
+CSRCS := $(filter-out posix_blocking_op.c posix_thread.c,$(CSRCS))
+CSRCS += $(SRC)/platform/nuttx/blocking_op.c $(SRC)/platform/nuttx/thread.c
 CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/shared/platform/common/posix
 
 ifeq ($(CONFIG_NETUTILS_WEBCLIENT),y)

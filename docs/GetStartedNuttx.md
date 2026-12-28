@@ -128,7 +128,7 @@ These options of NuttX are needed:
 | `CONFIG_DEV_NULL` | Input of the detached containers. It is enabled if `CONFIG_DEFAULT_SMALL` is not |
 | `CONFIG_INTERPRETERS_WAMR` | **It must be disabled**, because Ocre brings its own version of this runtime engine |
 | `CONFIG_FS_LOCK_BUCKET_SIZE` | Lock of the working directory. For example, `8` |
-| `CONFIG_RR_INTERVAL` | Milliseconds. If it is 0, a container that only computes never lets anything else run. For example, `10` |
+| `CONFIG_RR_INTERVAL` | Milliseconds. If it is 0, a container that only computes never lets another container run. For example, `10` |
 
 And these ones for the `ocre` command:
 

@@ -8,6 +8,8 @@
 #ifndef OCRE_PLATFORM_THREADS_H
 #define OCRE_PLATFORM_THREADS_H
 
+#include <zephyr/kernel.h>
+
 /* Wait until the threads that the containers created have ended in the system. The runtime engine calls it when no
  * container runs anymore, before it is destroyed.
  *
@@ -21,5 +23,27 @@ static inline void ocre_platform_wait_container_threads(void)
 {
 }
 #endif
+
+/* The thread of a container has the priority of the thread that created it, and this lower one while the program of the
+ * container runs. Returns the one before, for ocre_platform_set_priority().
+ *
+ * Zephyr always runs the thread with the highest priority. The shell has the lowest one for applications, so a
+ * container has to have it too. Then a container that never waits shares the processor with the shell, with
+ * CONFIG_TIMESLICING, and everything else goes first. The threads that a container creates also have it: check
+ * thread.c.
+ */
+static inline int ocre_platform_lower_priority(void)
+{
+	const int priority = k_thread_priority_get(k_current_get());
+
+	k_thread_priority_set(k_current_get(), K_LOWEST_APPLICATION_THREAD_PRIO);
+
+	return priority;
+}
+
+static inline void ocre_platform_set_priority(int priority)
+{
+	k_thread_priority_set(k_current_get(), priority);
+}
 
 #endif /* OCRE_PLATFORM_THREADS_H */

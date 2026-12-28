@@ -18,4 +18,18 @@ static inline void ocre_platform_wait_container_threads(void)
 {
 }
 
+/* For the priority of the thread while the program of a container runs. Nothing is needed here, because the system
+ * shares the processor among all the threads.
+ */
+
+static inline int ocre_platform_lower_priority(void)
+{
+	return 0;
+}
+
+static inline void ocre_platform_set_priority(int priority)
+{
+	(void)priority;
+}
+
 #endif /* OCRE_PLATFORM_THREADS_H */
