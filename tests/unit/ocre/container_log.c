@@ -330,25 +330,34 @@ static void test_follow_until_the_last_restart(void)
 	ASSERT_EXIT_CODE(0, container);
 }
 
-/* Follow a detached container that removes itself. It has ended, but the user has not read everything yet. Returns how
- * much was written before.
- */
-static size_t follow_until_blocked(struct worker *worker, struct ocre_context *in, bool auto_remove,
-				   struct ocre_container **container)
+/* Nothing more fits after this, and a writer gets an error instead of waiting. Returns how much there is to read. */
+static size_t fill_screen(void)
 {
 	char data[1024];
 	size_t size = 0;
-
-	*container = ocre_context_create_container(
-		in, "image.wasm", "c", true, &(const struct ocre_container_args){.auto_remove = auto_remove}, NULL);
-	TEST_ASSERT_NOT_NULL(*container);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(in, *container));
 
 	memset(data, '.', sizeof(data));
 	fcntl(screen[1], F_SETFL, O_NONBLOCK);
 	while (write(screen[1], data, sizeof(data)) == sizeof(data)) {
 		size += sizeof(data);
 	}
+
+	return size;
+}
+
+/* Follow a detached container that removes itself. It has ended, but the user has not read everything yet. Returns how
+ * much was written before.
+ */
+static size_t follow_until_blocked(struct worker *worker, struct ocre_context *in, bool auto_remove,
+				   struct ocre_container **container)
+{
+	*container = ocre_context_create_container(
+		in, "image.wasm", "c", true, &(const struct ocre_container_args){.auto_remove = auto_remove}, NULL);
+	TEST_ASSERT_NOT_NULL(*container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_hold_container(in, *container));
+
+	const size_t size = fill_screen();
+
 	fcntl(screen[1], F_SETFL, 0);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(*container, NULL));
@@ -361,14 +370,18 @@ static size_t follow_until_blocked(struct worker *worker, struct ocre_context *i
 	return size;
 }
 
-static void read_all(struct worker *worker, size_t size)
+static void read_screen(size_t size)
 {
 	char data[1024];
 
 	while (size) {
 		size -= read(screen[0], data, sizeof(data));
 	}
+}
 
+static void read_all(struct worker *worker, size_t size)
+{
+	read_screen(size);
 	expect(screen[0], "text\n");
 	TEST_ASSERT_EQUAL_INT(0, worker_join(worker));
 }
@@ -761,6 +774,71 @@ static void test_foreground_is_closed(void)
 
 	TEST_ASSERT_EQUAL_INT(0, logs(container));
 	expect(screen[0], "out\n");
+}
+
+/* A thread of the container that writes. The runtime engine cannot interrupt our functions, so its kill() has to wait
+ * until they return. The one of the fake waits for this mutex.
+ */
+static int write_worker(void *container)
+{
+	pthread_mutex_lock(&fake.mutex);
+	const bool written = fake_stream_write(container, 1, "text\n");
+	pthread_mutex_unlock(&fake.mutex);
+
+	return written;
+}
+
+static struct ocre_container *start_with_full_screen(struct worker *start, struct worker *writer, size_t *size)
+{
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL, NULL);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	*size = fill_screen();
+	worker_start(start, start_worker, container);
+	fake_wait_executing(fake_last(), 1);
+	TEST_ASSERT_TRUE(worker_wait_blocked(start));
+	worker_start(writer, write_worker, fake_last());
+
+	return container;
+}
+
+/* If the file does not block, the container still waits for its reader, and nothing is lost */
+static void test_foreground_is_slow(void)
+{
+	size_t size;
+	struct worker start, writer;
+
+	start_with_full_screen(&start, &writer, &size);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&writer));
+	read_screen(size);
+	expect(screen[0], "text\n");
+	TEST_ASSERT_EQUAL_INT(true, worker_join(&writer));
+
+	fake_exit(fake_last(), 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+}
+
+/* Nobody reads the output, and nobody will */
+static void test_kill_with_blocked_foreground(void)
+{
+	size_t size;
+	struct worker start, writer;
+	struct ocre_container *container = start_with_full_screen(&start, &writer, &size);
+
+	TEST_ASSERT_TRUE(worker_wait_blocked(&writer));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(true, worker_join(&writer));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
+
+	/* The text is only in the log */
+
+	fcntl(screen[1], F_SETFL, 0);
+
+	read_screen(size);
+	expect_nothing(screen[0]);
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "text\n");
 }
 
 /* What the container reads now. There is no more after this. */
@@ -1323,6 +1401,8 @@ int main(void)
 	RUN_TEST(test_foreground_of_the_next_run);
 	RUN_TEST(test_foreground_after_a_failed_start);
 	RUN_TEST(test_foreground_is_closed);
+	RUN_TEST(test_foreground_is_slow);
+	RUN_TEST(test_kill_with_blocked_foreground);
 	RUN_TEST(test_set_input);
 	RUN_TEST(test_input_of_detached_containers);
 	RUN_TEST(test_set_input_of_others);

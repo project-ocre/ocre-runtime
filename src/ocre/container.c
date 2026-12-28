@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -60,6 +61,9 @@ LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 /* For a container that has ended, but its thread did not tell this yet */
 #define EXIT_TIMEOUT_MS		1000
 
+/* While nobody reads the output, look so often if the container has to end */
+#define READER_INTERVAL_MS	100
+
 /* An output stream that is logged */
 struct logged_stream {
 	struct ocre_container *container;
@@ -105,6 +109,7 @@ struct ocre_container {
 	bool thread_ended;	     /* It has ended, but nobody has joined its thread yet */
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
+	bool ending;	   /* Somebody is telling it to end, so its output does not wait for a reader */
 	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
 	int stdin_fd;	   /* What it reads. If it is interactive, this is a new one for each run. */
 	bool interactive;  /* It reads what is typed by who is attached */
@@ -175,6 +180,21 @@ static void close_input_locked(struct ocre_container *container)
 	}
 }
 
+/* After EAGAIN, wait until there is space for more output, or until the container has to end. The runtime engine cannot
+ * interrupt our functions, so it waits for them. Returns false if there is no space.
+ */
+static bool wait_for_reader(int fd, const bool *ending)
+{
+	int rc;
+	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+
+	do {
+		rc = poll(&pfd, 1, READER_INTERVAL_MS);
+	} while (!rc && !(ending && __atomic_load_n(ending, __ATOMIC_RELAXED)));
+
+	return rc > 0 && (pfd.revents & (POLLOUT | POLLHUP));
+}
+
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 
 #define CAN_ATTACH true
@@ -199,6 +219,10 @@ static bool log_output(void *arg, const void *data, size_t len)
 		}
 
 		ssize_t written = write(fd, bytes, len);
+		if (written < 0 && errno == EAGAIN && wait_for_reader(fd, &container->ending)) {
+			continue;
+		}
+
 		if (written <= 0) {
 			return written == 0 || errno != EPIPE;
 		}
@@ -1765,7 +1789,9 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
 	} else {
 		LOG_INF("Sending %s signal to container '%s'", kill ? "kill" : "stop", container->id);
 
+		__atomic_store_n(&container->ending, true, __ATOMIC_RELAXED);
 		ret = end_locked(container, kill ? container->runtime->kill : container->runtime->stop, error);
+		__atomic_store_n(&container->ending, false, __ATOMIC_RELAXED);
 	}
 
 	if (!ret && by_user) {
@@ -1921,6 +1947,10 @@ static int write_all(int fd, const char *data, size_t len, struct ocre_error *er
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
+		if (written < 0 && errno == EAGAIN && wait_for_reader(fd, NULL)) {
+			continue;
+		}
+
 		if (written < 0 && errno == EPIPE) {
 			return READER_IS_GONE;
 		}
