@@ -98,7 +98,7 @@ This has a cost, which was measured with our firmware. The RAM is always used, a
 |---|---|---|
 | Flash | About 39 KB | About 70 KB |
 | Internal RAM | About 28 KB | About 28 KB |
-| Time to create the key, in one test | 1 minute | 3 minutes and 22 seconds |
+| Time to create the key, which is random | 1 minute, in one test | Between 2 and 5 minutes, in three tests |
 
 These options have a default that is usually right:
 
@@ -134,7 +134,9 @@ This has a cost. For the `firmware` sample, it is about:
 | `pico_plus2/rp2350b/m33_0/w` | 114 KB | 4 KB |
 | `esp32s3_devkitc` | 144 KB | 3 KB |
 
-During a download, it also needs between 30 KB and 46 KB of the C library heap, depending on the certificates, and 4.5 KB of the stack of the thread that runs the command (`CONFIG_DYNAMIC_THREAD_STACK_SIZE`). The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
+During a download, it also needs between 30 KB and 60 KB of the C library heap, depending on the certificates, and 4.5 KB of the stack of the thread that runs the command (`CONFIG_DYNAMIC_THREAD_STACK_SIZE`). The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
+
+The C library heap is in the internal RAM. If there is not enough, a download can fail with the message that the certificate is not trusted. On the ESP32 chips with [external RAM](#external-ram), `CONFIG_OCRE_TLS_EXTERNAL_RAM` puts this memory there, for the whole firmware. It is on by default. The keys of the connections are then in the external RAM too, so somebody who can open the device could read them there.
 
 #### Trusted certificates
 
