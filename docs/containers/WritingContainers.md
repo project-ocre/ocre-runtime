@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Writing containers
 
-This page is for who writes a program that runs as an Ocre container. It explains how to build it, what it can access, and which limits it has. The same image runs on Linux, NuttX and Zephyr.
+This page is for anyone who writes a program that runs as an Ocre container. It explains how to build it, what it can access, and which limits it has. The same image runs on Linux, NuttX and Zephyr.
 
 To build and run one of the samples step by step, check [Create and run containers](../using/CreateAndRunContainers.md).
 

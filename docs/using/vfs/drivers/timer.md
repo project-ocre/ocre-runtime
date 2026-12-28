@@ -69,7 +69,7 @@ Each line is one command. If a `write()` has several lines, the first one runs, 
 - The timer can be late, for example if the system is busy, but it is never early. The next times do not move because of this.
 - The number in the line is at most 2147483647 on a processor with 32 bits.
 
-## For who knows timerfd
+## For anyone who knows timerfd
 
 It works like a `timerfd` of Linux, but with text instead of numbers, and without `timerfd_settime()`. While it is not running, a read returns the end of the file instead of waiting. A program that already uses `timerfd` does not have to change: give it the driver [`timerfd`](timerfd.md).
 

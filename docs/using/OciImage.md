@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # OCI image
 
-This page is for who wants to use Ocre with Docker, Podman or another program that runs OCI containers. The OCI image has Ocre ready to use. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
+This page is for anyone who wants to use Ocre with Docker, Podman or another program that runs OCI containers. The OCI image has Ocre ready to use. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
 
 On a small device, [install a package](Packages.md) instead. Then nothing else is necessary.
 

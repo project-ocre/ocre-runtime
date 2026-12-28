@@ -226,7 +226,7 @@ The options `-v` and `-k` do not change, also where they are a short form of a d
 | To send values or events to other containers, or to get them | The driver [`messages`](drivers/messages.md) |
 | To ask another container, or to send data to it that must arrive complete | The driver [`pipe`](drivers/pipe.md) for two containers, and [`stream`](drivers/stream.md) for a server with several clients |
 | A pin | The driver [`gpio`](drivers/gpio.md) |
-| A device without a driver | The driver [`mmio`](drivers/mmio.md), if you trust who creates the containers |
+| A device without a driver | The driver [`mmio`](drivers/mmio.md), if you trust whoever creates the containers |
 
 They can be used together. A container can also have virtual files without any capability.
 
@@ -271,4 +271,4 @@ The [limits](../../building/application/ZephyrConfiguration.md#limits) say what 
 - [From `ocre:api` to virtual files](../../containers/FromOcreApi.md), for containers that were written for older versions
 - [Virtual files in the library](../../building/application/VirtualFiles.md), for your own application
 - [Writing a VFS driver](../../building/application/WritingDrivers.md), also for your own application
-- [Virtual files (VFS)](../../how-it-works/VirtualFiles.md): how they work inside, for who changes Ocre
+- [Virtual files (VFS)](../../how-it-works/VirtualFiles.md): how they work inside, for anyone who changes Ocre

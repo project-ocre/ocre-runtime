@@ -421,7 +421,7 @@ The strings that a driver gets are only valid until the function returns.
 
 ### Keep the contexts separate
 
-Only a driver that connects containers needs this. A context is a working directory with its containers, for example the ones of one daemon. Who creates containers in one of them does not expect that the containers of another one can reach them.
+Only a driver that connects containers needs this. A context is a working directory with its containers, for example the ones of one daemon. Whoever creates containers in one of them does not expect that the containers of another one can reach them.
 
 In the driver of this page, all the containers get the same temperature, so there is nothing to separate. But if one container could write a value for others, each context would need its own value. `ocre_vfs_context_workdir()` tells which one it is:
 

@@ -76,7 +76,7 @@ The name only says which pin it is. So if it is active when it is low, or needs 
 
 The user of Ocre has to be able to read and write the device of the chip. Raspberry Pi OS has a group for this: `sudo usermod -aG gpio $USER`. For the [daemon](../../modes/daemon.md), this is the user of the daemon. If your system has no such group, [create it](../../Packages.md#security-of-the-daemon).
 
-This needs Linux 5.10 or newer. A pin that the kernel or another program already uses cannot be used, and the reason has the name of who has it. For example, the LED of the board belongs to a driver of the kernel.
+This needs Linux 5.10 or newer. A pin that the kernel or another program already uses cannot be used, and the reason has the name of whoever has it. For example, the LED of the board belongs to a driver of the kernel.
 
 <!-- only: nuttx, zephyr -->
 

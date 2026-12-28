@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Platform
 
-This page is for who wants to run Ocre on another operating system, or to change how it uses the current ones. It lists what Ocre needs from the system, and the functions that each platform must provide. The code is in `src/platform`, and the headers of these functions in `src/platform/include/ocre/platform`.
+This page is for anyone who wants to run Ocre on another operating system, or to change how it uses the current ones. It lists what Ocre needs from the system, and the functions that each platform must provide. The code is in `src/platform`, and the headers of these functions in `src/platform/include/ocre/platform`.
 
 Ocre targets a POSIX-like operating system and makes heavy use of the POSIX API.
 
@@ -75,7 +75,7 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
 | `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
-| `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of who controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
+| `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of whoever controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
 | `socket.h` | `ocre_platform_bind_to_interface()`, `ocre_platform_keep_alive()` | For the drivers of the virtual files for the network |
 | `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](../using/vfs/drivers/gpio.md). On Linux, there is also `ocre_platform_gpio_conflict()`, because nobody [holds the pin](VirtualFiles.md#a-container-that-does-not-run) of a container that does not run |
 | `mmio.h` | `ocre_platform_mmio_open()`, `ocre_platform_mmio_close()` | The registers of a device, for the driver [`mmio`](../using/vfs/drivers/mmio.md). Only on Linux, in `src/platform/linux`, because there a program has to map them first |

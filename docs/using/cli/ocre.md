@@ -74,7 +74,7 @@ Daemonless: <!-- only: website -->
 <!-- only: daemonless -->
 
 - The containers run as the user who starts them. So the directories and files of `-v` are the ones that this user can read.
-- Each user has a different working directory, also root. So `sudo ocre` shows the containers of root, and not the ones of who types it. Do not use `sudo` for your own containers.
+- Each user has a different working directory, also root. So `sudo ocre` shows the containers of root, and not the ones of whoever types it. Do not use `sudo` for your own containers.
 
 <!-- end -->
 

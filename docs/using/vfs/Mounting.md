@@ -190,6 +190,6 @@ Each time that the container starts, its files are open for the first time. For 
 ## Security
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
-- Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. With [`mmio`](drivers/mmio.md#security), who can use the registers of a device can control the whole system.
+- Whoever can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. With [`mmio`](drivers/mmio.md#security), who can use the registers of a device can control the whole system.
 - Ocre does not prevent that two containers use the same thing, for example the same file. But each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. A symbolic link in that directory leads to the file below, also a link that was already there, and also if the directory is read-only. Mount another directory instead.

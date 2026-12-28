@@ -56,7 +56,7 @@ The container is not created if:
 | `The system cannot give random numbers: ...` | The generator of the system does not work |
 | `The only option is nowait, which has no value` | Write only `nowait` |
 
-## For who knows /dev/random
+## For anyone who knows /dev/random
 
 - Linux accepts what is written, and mixes it into its numbers. Here it is discarded, because a container must not influence the numbers of the others. A program that saves a seed and writes it back still works.
 - Linux returns more than 256 bytes for one read, and it accepts `lseek()` and `pread()`, which have no use for random numbers.

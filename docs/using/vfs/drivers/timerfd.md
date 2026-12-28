@@ -17,7 +17,7 @@ WASI has no `timerfd_create()`, so the C library does not have it either. The [O
 | `timerfd_settime()` | [Sets the timer](#set-the-timer) |
 | `timerfd_gettime()` | [`fstat()`](#get-the-time-that-is-left) |
 
-The rest is only for who writes such a library for another language, or uses the file without one.
+The rest is only for anyone who writes such a library for another language, or uses the file without one.
 
 The Ocre SDK also has the [POSIX timers](#posix-timers), such as `timer_create()`, which use the same file.
 

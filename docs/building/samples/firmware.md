@@ -332,6 +332,6 @@ The flash is only written when you create, remove, start or stop a container. [W
 
 The containers also stay if you update the firmware, unless you replace their storage. If the new firmware cannot run one of them, because an option is missing, it is shown as `ERROR`, and the reason is in the console of NuttX, or in the log of Zephyr. It works again with a firmware that has the option, or you can remove it.
 
-**The settings of the containers are in the flash, and they are not encrypted.** This includes the environment variables. Who has the device can read them, so be careful with passwords and keys.
+**The settings of the containers are in the flash, and they are not encrypted.** This includes the environment variables. Whoever has the device can read them, so be careful with passwords and keys.
 
 With NuttX, it is the same if only `ocred` is [stopped and started again](../../using/modes/monolithic.md#after-a-restart).

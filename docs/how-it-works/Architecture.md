@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Architecture
 
-This page is for who wants to understand Ocre before using or changing it. It explains how the parts work together while containers run, on a microcontroller with NuttX or Zephyr, and on Linux. [Design](Design.md) is about the inside of the Ocre Library, and the life of a container in it.
+This page is for anyone who wants to understand Ocre before using or changing it. It explains how the parts work together while containers run, on a microcontroller with NuttX or Zephyr, and on Linux. [Design](Design.md) is about the inside of the Ocre Library, and the life of a container in it.
 
 ## The idea
 
@@ -156,7 +156,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by who creates it.
+- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it.
 
 What this does not do:
 

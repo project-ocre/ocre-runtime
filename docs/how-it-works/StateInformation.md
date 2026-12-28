@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # State information
 
-This page describes the files that Ocre keeps, and where. It is for who uses the Ocre Library, or wants to know what the `ocre` command writes.
+This page describes the files that Ocre keeps, and where. It is for anyone who uses the Ocre Library, or wants to know what the `ocre` command writes.
 
 The state information directory holds the data that an Ocre context keeps: the images, the volumes and the files of the containers. The other pages call it the **working directory**. It is the same directory.
 

@@ -65,7 +65,7 @@ The page of [`ocred`](../cli/ocred.md#options) has its options and signals.
 
 The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, give each one its own `-w` and `-H`. The default socket is `/run/ocre/ocre.sock` in the package, and `/tmp/ocre.sock` in a build from the source.
 
-The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of who connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
+The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of whoever connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
 
 If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come before the command, or from the `OCRE_SOCKET` environment variable:
 
@@ -121,7 +121,7 @@ If the terminal is gone, for example because a connection was lost, `ocre attach
 
 ## Build it from the source
 
-This is for who does not use the package.
+This is for anyone who does not use the package.
 
 Make sure you are using the [Devcontainer](../../building/Devcontainers.md) or have the necessary
 tools for Linux described in the [Building for Linux](../../building/Linux.md) guide.

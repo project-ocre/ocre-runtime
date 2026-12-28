@@ -45,7 +45,7 @@ The same topic or bus can be mounted many times, also in one container. It is th
 | `close()` | Messages that were not read are lost |
 
 - Several buffers of `writev()` are one message. With the functions of `stdio.h`, call `fflush()` after each message.
-- If nobody has the topic open for reading, the message is lost, and this is not an error. Nothing is saved for who opens it later.
+- If nobody has the topic open for reading, the message is lost, and this is not an error. Nothing is saved for anyone who opens it later.
 - A container that has the topic open for reading also gets what it sends itself. To talk in both directions, use two topics.
 - What a container sends to one topic arrives in the same order. There is no order between the messages of different containers.
 
@@ -53,7 +53,7 @@ The same topic or bus can be mounted many times, also in one container. It is th
 
 **Each open file has its own queue of 16 messages. If it is full, the oldest one is lost.** So a container that is slow, or paused, only loses its own messages. The others, and who sends, do not notice it.
 
-If a message must never be lost, a topic is not the right thing. Use the driver [`stream`](stream.md): there, who writes waits for who reads.
+If a message must never be lost, a topic is not the right thing. Use the driver [`stream`](stream.md): there, the program that writes waits for the one that reads.
 
 ### Lost messages
 
