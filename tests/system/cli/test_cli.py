@@ -31,6 +31,7 @@ import time
 import unittest
 
 import certificates
+import skips
 import targets
 from documented import Drivers, Page
 from terminal import Ended, Terminal
@@ -273,15 +274,26 @@ def tearDownModule():
     server.stop()
 
 
+#: What needs() asks for
+needed = set()
+
+
 def needs(name):
-    """Skip a test if the target does not have this"""
-    def decorator(function):
+    """Skip a test, or all the ones of a class, if the target does not have this. skips.py has the reasons."""
+    needed.add(name)
+
+    def decorator(item):
+        function = item.setUp if isinstance(item, type) else item
+
         @functools.wraps(function)
         def wrapper(self):
             if not getattr(target, name):
                 self.skipTest(f"This target does not have {name}")
             function(self)
-        return wrapper
+        if not isinstance(item, type):
+            return wrapper
+        item.setUp = wrapper
+        return item
     return decorator
 
 
@@ -1609,12 +1621,11 @@ class CtrlC(TestCase):
         self.assertStatus("RUNNING", "c")
 
 
+@needs("is_nuttx")
 class NuttxDaemon(TestCase):
     """ocred in NuttX, which is a program that the user starts"""
 
     def setUp(self):
-        if not isinstance(target, targets.Nuttx):
-            self.skipTest("Only for NuttX")
         super().setUp()
         self.addCleanup(self.start_if_needed)
 
@@ -2564,13 +2575,12 @@ class Network(TestCase):
             "-k networking -k filesystem sockets.wasm"))
 
 
+@needs("has_network")
 class TcpServer(TestCase):
     """Containers that accept connections, with the drivers of the virtual files"""
 
     def setUp(self):
         super().setUp()
-        if not target.has_network:
-            self.skipTest("This needs a network")
         self.port = target.choose_port()
         self.device = f"-D /s=tcp_server,port={self.port}"
 
@@ -2743,9 +2753,8 @@ class TcpServer(TestCase):
             f"ocre run --rm {device}{target.interface} {command}"))
         self.assertEqual("ready\n", self.ok("ocre logs c"))
 
+    @needs("has_no_interfaces")
     def test_no_interface(self):
-        if target.has_interfaces:
-            self.skipTest("This system can choose the interface")
         for options in ("tcp_client", "tcp_server,port=80", "net"):
             with self.subTest(options):
                 self.refuses(f"ocre create -D /x={options},interface=eth0 cli.wasm",
@@ -3091,15 +3100,13 @@ class Devices(TestCase):
         self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli.wasm")
 
 
+@needs("has_wasi_sdk")
+@needs("examples")
 class Documentation(TestCase):
     """The examples of the virtual files, as they are in docs/vfs"""
 
     def setUp(self):
         super().setUp()
-        if not target.has_wasi_sdk:
-            self.skipTest("This needs the WASI SDK")
-        if not target.examples:
-            self.skipTest("This target cannot run them")
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.port = target.choose_port()
@@ -3163,9 +3170,8 @@ class Documentation(TestCase):
                     self.run_example(example)
         self.assertGreater(count, 0)
 
+    @needs("has_linux_devices")
     def test_serial_port(self):
-        if "linux" not in target.examples:
-            self.skipTest("This needs the devices of Linux")
         master, slave = os.openpty()
         example, = (
             run for run in self.examples.runs if "serial" in run.targets)
@@ -4219,9 +4225,8 @@ class Crash(TestCase):
 
     @needs("can_crash")
     @needs("has_network")
+    @needs("keeps_images")
     def test_pull(self):
-        if not target.keeps_images:
-            self.skipTest("There would be nothing left to check")
         before = self.images()
         first.start_command(f"ocre pull {server.url('slow.wasm')}")
         first.wait(2)
@@ -4719,11 +4724,10 @@ def main():
             "--server", help="address of this computer, if the board has a network")
         arguments.add_argument(
             "--certificates", help="directory from build.sh, if the board has a network and https")
-
-    nuttx_board.add_argument(
-        "--connect", metavar="FILE", type=argparse.FileType("r", encoding="utf-8"),
-        help="file with the commands of NuttX that connect the board to the network, one in each line. The tests that "
-        "restart the board need it.")
+        arguments.add_argument(
+            "--connect", metavar="FILE", type=argparse.FileType("r", encoding="utf-8"),
+            help="file with the commands that connect the board to the network, one in each line. The tests that restart "
+            "the board need it.")
 
     image = programs.add_parser("image")
     image.add_argument(
@@ -4755,7 +4759,7 @@ def main():
         parser.error("--address and --server need each other")
     elif args.target in ("board", "nuttx-board") and args.certificates and not args.address:
         parser.error("--certificates needs --address")
-    elif args.target == "nuttx-board" and args.connect and not args.address:
+    elif args.target in ("board", "nuttx-board") and args.connect and not args.address:
         parser.error("--connect needs --address")
     elif args.target == "nuttx-board":
         target = targets.NuttxBoard(
@@ -4763,12 +4767,19 @@ def main():
             args.connect and args.connect.read().splitlines())
     elif args.target == "board":
         target = targets.Board(
-            args.serial, args.address, args.server, args.certificates)
+            args.serial, args.address, args.server, args.certificates,
+            args.connect and args.connect.read().splitlines())
     else:
         target = targets.Firmware(args.build_dir)
 
-    # The slowest target needs about 8 minutes
-    seconds = int(os.environ.get("OCRE_CLI_TIMEOUT", "1800"))
+    differences = skips.compare(
+        target.system, {name for name in needed if not getattr(target, name)})
+    if differences:
+        sys.exit("\n".join(differences))
+
+    # A real board with NuttX can need 30 minutes, and the others less than 10
+    limit = 3600 if args.target in ("board", "nuttx-board") else 1800
+    seconds = int(os.environ.get("OCRE_CLI_TIMEOUT", limit))
     timer = threading.Timer(seconds, give_up, [seconds])
     timer.daemon = True
     timer.start()

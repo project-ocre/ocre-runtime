@@ -134,7 +134,7 @@ Only the tests for the network and for the shared memory use other programs from
 
 The differences between the targets are in `targets.py`. For example, the shell of Zephyr has no pipes. If something else is different, a test fails.
 
-The test ends after 30 minutes, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this.
+The test ends after 30 minutes, or after an hour on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this.
 
 The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
 
@@ -216,7 +216,16 @@ ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1
 
 Without `--certificates`, the tests of https are skipped. The firmware needs [`CONFIG_OCRE_DOWNLOAD_HTTPS`](../ZephyrConfiguration.md#downloads-with-https) for them.
 
-If the board has [Wi-Fi](../boards/zephyr/pico_plus2.md#wi-fi), connect it in its console before you run the test.
+If the board has [Wi-Fi](../boards/zephyr/pico_plus2.md#wi-fi), connect it in its console before you run the test. `net ipv4` shows its address.
+
+Some tests restart the board. After this, somebody has to connect it to the network again. So write the commands for this into a file, give it to the test, and delete it after the test, because it has your password:
+
+```sh
+echo 'wifi connect -s "NETWORK" -k 1 -p "PASSWORD"' > network.txt
+ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build.certificates --connect network.txt
+```
+
+Without `--connect`, the tests that restart the board are skipped. Without the addresses, `--connect` is not necessary.
 
 With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md) or the [ESP32-S3-DevKitC-1](../boards/nuttx/esp32s3_devkitc.md). The test needs a few more commands in the firmware, so build it with:
 
@@ -224,7 +233,7 @@ With NuttX, the board can be the [Pico Plus 2 W](../boards/nuttx/pico_plus2_w.md
 tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
 ```
 
-Flash `build/firmware/nuttx.uf2`, or `nuttx.bin` for the ESP32-S3, as the page of the board describes. The board restarts during the test, so write the commands that connect it to the network into a file, and delete it after the test, because it has your password:
+Flash `build/firmware/nuttx.uf2`, or `nuttx.bin` for the ESP32-S3, as the page of the board describes. The file with the commands that connect it to the network has more lines:
 
 ```
 ifup wlan0
@@ -240,13 +249,19 @@ Connect it once by hand, to see its address with `ifconfig`, and run the test:
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt
 ```
 
-It takes about 20 minutes, because writing to the flash is slow. The second terminal is SSH: the test adds the user `test` with a random password, starts the SSH server, and removes the user at the end. Without `--connect`, the tests that restart the board are skipped. Without the addresses, the ones that need a network or a second terminal are skipped, and `--connect` is not necessary.
+It takes 20 to 30 minutes, because writing to the flash is slow. The second terminal is SSH: the test adds the user `test` with a random password, starts the SSH server, and removes the user at the end. `--connect` and the addresses are as for Zephyr.
+
+### Skipped tests
+
+Not every target has everything, so each one skips some tests. `tests/system/cli/skips.py` has all the reasons, in one list. If a target does not have something, and the list does not say it, the test fails at the start. It also fails if the list has a reason that is not right anymore.
+
+Some reasons depend on your computer or your board, for example if there is no WASI SDK. They are in the second list of this file.
 
 ### Add a case
 
 Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After `first.run()`, `first.status` is the exit status of the command. After each case, the containers and volumes are removed.
 
-If only some targets have a feature, add an attribute to `targets.py`, and `@needs("...")` before the function.
+If only some targets have a feature, add an attribute to `targets.py`, `@needs("...")` before the function, and the reason to `skips.py`. Use `needs()` for all of this, and not `skipTest()`.
 
 The test uses everything that the pages of the command line document. These are [the commands](../cli/commands.md), and the options of each program: [`ocre` with the daemon](../cli/daemon.md), [`ocre` without a daemon](../cli/daemonless.md) and [`ocre` in the firmware](../cli/firmware.md). When all the cases have passed, it reads these pages, and compares them with the commands that the cases have typed. It fails in these cases:
 

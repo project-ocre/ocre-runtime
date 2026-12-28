@@ -28,7 +28,11 @@ class Target:
     #: The examples in docs/vfs that can run on it. Check tests/system/docs/examples.py.
     examples = ()
 
-    # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails.
+    #: Its name in skips.py
+    system = None
+
+    # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails. If
+    # tests are skipped because of it, skips.py has the reason.
 
     #: What "ocre version" shows
     mode = None
@@ -143,8 +147,8 @@ class Target:
     #: Where the test finds the servers in the containers
     address = "127.0.0.1"
 
-    #: The virtual files for the network have the option "interface"
-    has_interfaces = True
+    #: The virtual files for the network do not have the option "interface"
+    has_no_interfaces = False
 
     #: The network interface between the test and the containers, if the test knows its name
     interface = None
@@ -172,6 +176,12 @@ class Target:
 
     #: There can be containers in another working directory at the same time
     has_other_context = False
+
+    #: The containers can use the devices of this computer
+    has_linux_devices = False
+
+    #: ocred is a program that the user can start and stop in the shell
+    is_nuttx = False
 
     def start(self):
         """Start it, with no images and no containers"""
@@ -225,6 +235,7 @@ class Linux(Target):
     interface = "lo"
     other_interface = other_interface()
     has_other_context = True
+    has_linux_devices = True
 
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
@@ -382,6 +393,7 @@ class Linux(Target):
 
 
 class Daemonless(Linux):
+    system = "daemonless"
     mode = "daemonless"
     variable = "OCRE_WORKDIR"
     verbose_message = "\n<inf> "
@@ -403,6 +415,7 @@ class Daemonless(Linux):
 
 
 class Daemon(Linux):
+    system = "daemon"
     mode = "daemon"
     variable = "OCRE_SOCKET"
     has_socket_option = True
@@ -489,16 +502,14 @@ class Daemon(Linux):
 class OciImage(Daemon):
     """The daemon is in the OCI image, and the command line is in this computer. It is used as docs/OciImage.md says."""
 
-    # Its processes are in the OCI container. The test of the daemon has these cases.
+    system = "oci"
     can_signal_processes = False
-    # Nobody has tried these two with the image yet. The directories are in this computer, and the daemon is the same.
     can_change_files = False
     has_engine_messages_in_log = False
     has_users = False
     has_other_context = False
-    # The daemon does not see the files in /tmp and the devices of this computer
+    has_linux_devices = False
     examples = ()
-    # Its name depends on Docker and Podman
     interface = None
     other_interface = None
     # The computers of CI that build the image do not have it
@@ -614,8 +625,6 @@ class Zephyr(Target):
     has_date = False
     has_long_urls = False
     has_persistent_terminals = True
-    # Nobody has tried it yet
-    has_separate_terminals = False
     keeps_containers = False
     keeps_results = False
 
@@ -646,10 +655,9 @@ class Firmware(Zephyr):
             build_dir, "..", "build.certificates")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
-        # The simulator uses the sockets of the computer, which do not support this
-        self.has_interfaces = qemu
+        self.system = "zephyr-qemu" if qemu else "zephyr-sim"
+        self.has_no_interfaces = not qemu
         self.interface = "eth0" if qemu else None
-        # In the simulator, no time passes while a program runs. So nothing can interrupt one that never waits.
         self.has_preemption = qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
@@ -695,17 +703,19 @@ class Firmware(Zephyr):
 
 
 class Board(Zephyr):
+    system = "zephyr-board"
     examples = ("firmware",)
     # Not gpio_port, because pin 0 can be the serial port
     led = "led0"
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     port = 23
-    can_crash = False
+    keeps_containers = True
+    start_delay = 5
 
     has_localhost = False
 
-    def __init__(self, serial, address, server, certificates):
+    def __init__(self, serial, address, server, certificates, connect):
         self.serial = serial
         self.has_https = certificates is not None
         self.certificates = certificates
@@ -713,14 +723,53 @@ class Board(Zephyr):
         self.has_network = address is not None
         self.has_two_terminals = address is not None
         self.server = server
+        # As for NuttxBoard
+        self.connect_commands = connect
+        self.can_crash = address is None or connect is not None
+        if not self.can_crash:
+            self.start_delay = None
+        self.has_connection = True
 
     def start(self):
         self.console_used = False
 
+    def connect(self):
+        for _ in range(3):
+            for command in self.connect_commands:
+                try:
+                    self.console.run(command, timeout=60)
+                except AssertionError:
+                    # The message would have the password of the network
+                    raise AssertionError(
+                        "A command for the network does not end") from None
+            # The address comes later
+            for _ in range(20):
+                self.console.synchronize()
+                if f"{self.address}/" in self.console.run("net ipv4")[0]:
+                    return
+                self.console.wait(1)
+        raise AssertionError("The board does not get its address")
+
+    def crash(self, first, second):
+        """There is no network yet, so this only returns the console. open_terminal() does the rest."""
+        # Zephyr does not stop anything before. The console can be busy.
+        (second or first).type("kernel reboot\r")
+        (second or first).wait(1)
+        if second:
+            second.close()
+        self.console.close()
+        self.console = SerialTerminal(self.serial)
+        self.has_connection = False
+        return self.console, None
+
     def open_terminal(self):
         if not self.console_used:
             self.console_used = True
-            return SerialTerminal(self.serial)
+            self.console = SerialTerminal(self.serial)
+            return self.console
+        if not self.has_connection:
+            self.connect()
+            self.has_connection = True
         return TelnetTerminal(self.address, self.port)
 
 
@@ -729,15 +778,14 @@ class Nuttx(Target):
     examples = ("nuttx",)
 
     mode = "monolithic"
+    is_nuttx = True
     led = "led0"
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     has_connected_button = True
     container_port = 2324
     has_shutdown = False
-    # All the containers are threads of ocred
     can_signal_processes = False
-    # "ocre create" loads the image and looks at the mounts, and not "ocre start"
     can_change_files = False
     has_engine_messages_in_log = False
     has_terminal_end = False
@@ -759,6 +807,7 @@ class Nuttx(Target):
         nuttx = os.path.join(self.build_dir, "nuttx", "nuttx")
         self.certificates = os.path.join(self.build_dir, "certificates")
         self.is_qemu = board != "sim"
+        self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
             self.pins = {**self.pins, "name=gpio1": ("", ",out")}
@@ -882,6 +931,7 @@ class Nuttx(Target):
 
 class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
+    system = "nuttx-board"
     has_connected_button = False
     ssh_port = 2222
     interface = "wlan0"
