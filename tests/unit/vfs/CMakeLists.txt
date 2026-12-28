@@ -41,6 +41,11 @@ ocre_add_unit_test(vfs_null
     LIBRARIES OcreTestVfs OcrePlatform
 )
 
+ocre_add_unit_test(vfs_random
+    SOURCES random.c
+    LIBRARIES OcreTestVfs OcrePlatform
+)
+
 ocre_add_unit_test(vfs_timer
     SOURCES timer.c
     LIBRARIES OcreTestVfs OcrePlatform

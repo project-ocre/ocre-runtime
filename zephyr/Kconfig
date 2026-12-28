@@ -307,6 +307,27 @@ config OCRE_VFS_NULL
     help
       A file which is always empty, and that discards what is written to it.
 
+config OCRE_VFS_RANDOM
+    bool "Driver 'random'"
+    default y
+    imply CSPRNG_NEEDED
+    help
+      A file with random numbers, for keys and everything else that nobody may
+      predict.
+
+      It enables CSPRNG_NEEDED, to use the generator of the hardware. Without
+      one, the driver only works with its option "nowait", and the numbers
+      can be predicted.
+
+config OCRE_VFS_RANDOM_TEST
+    bool "Driver 'random' for tests, with numbers that can be predicted"
+    default n
+    depends on OCRE_VFS_RANDOM
+    help
+      Only for tests, for example in the simulator: the driver also works
+      without its option "nowait" if the numbers can be predicted. Never use
+      this in a device.
+
 config OCRE_VFS_TIMER
     bool "Driver 'timer'"
     default y

@@ -96,6 +96,7 @@ endif
 ifeq ($(CONFIG_OCRE_VFS),y)
 CSRCS += $(SRC)/vfs/vfs.c $(SRC)/vfs/watch.c
 CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
+CSRCS-$(CONFIG_OCRE_VFS_RANDOM) += $(SRC)/vfs/drivers/random.c $(SRC)/platform/nuttx/random_try.c
 # Both drivers are in this file
 ifneq ($(CONFIG_OCRE_VFS_TIMER)$(CONFIG_OCRE_VFS_TIMERFD),)
 CSRCS += $(SRC)/vfs/drivers/timer.c

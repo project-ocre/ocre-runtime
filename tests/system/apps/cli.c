@@ -20,6 +20,7 @@
  * ls DIR              Write the names in a directory, one in each line
  * open FILE           Open a file for reading, and keep it open for next
  * next FILE COUNT     Read this many times from a file that is open, and write what each read returns to the output
+ * size FILE           Read once from a file that is open, and write how many bytes this returns
  * send FILE COUNT     Open a file, and write "line N" to it this many times
  * connect FILE        Open a file for reading and writing, and keep it open for next and the ones below
  * accept FILE NAME    Accept a client of a file that is open, and keep it open with this name
@@ -464,6 +465,25 @@ static void read_next(const char *path, int32_t count)
 	}
 }
 
+static void read_size(const char *path)
+{
+	static char message[2048];
+	const struct buffer buffer = {message, sizeof(message)};
+	char text[] = "0000";
+	uint32_t n = 0;
+
+	if (fd_read(kept[find_kept(path)].fd, &buffer, 1, &n)) {
+		proc_exit(107);
+	}
+
+	for (int i = 3; i >= 0; i--) {
+		text[i] = (char)('0' + n % 10);
+		n /= 10;
+	}
+
+	write_line(1, text);
+}
+
 static void repeat(int32_t fd, int32_t count)
 {
 	for (int32_t n = 1; n <= count; n++) {
@@ -594,6 +614,9 @@ void _start(void)
 		} else if (equal(strings[i], "next") && i + 2 < count) {
 			read_next(next, number(strings[i + 2]));
 			i += 2;
+		} else if (equal(strings[i], "size")) {
+			read_size(next);
+			i++;
 		} else if (equal(strings[i], "send") && i + 2 < count) {
 			const int32_t fd = open_file(next, 0, RIGHT_WRITE);
 

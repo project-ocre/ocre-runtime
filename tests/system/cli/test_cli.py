@@ -2854,6 +2854,22 @@ class Devices(TestCase):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "cli.wasm read /dev/null"))
 
+    def test_random(self):
+        for options in ("random,nowait", "random"):
+            with self.subTest(options):
+                # What is written is discarded. A read never returns more than this, on all the systems.
+                command = f"-D /dev/random={options} cli.wasm write /dev/random seed " \
+                    "open /dev/random size /dev/random size /dev/random"
+                if options == "random" and not target.has_secure_random:
+                    self.refuses(f"ocre create {command}",
+                                 "Failed to create container: This system has no random numbers that are good enough "
+                                 "for keys. With the option nowait, the container gets numbers that can be predicted")
+                    continue
+                self.assertEqual("0256\n0256\n",
+                                 self.ok(f"ocre run --rm {command}"))
+        self.refuses("ocre create -D /dev/random=random,nowait=1 cli.wasm",
+                     "Failed to create container: The only option is nowait, which has no value")
+
     def test_errors(self):
         # The messages are the ones of docs/using/vfs/Mounting.md
         one = target.make_directory(first, "one")
