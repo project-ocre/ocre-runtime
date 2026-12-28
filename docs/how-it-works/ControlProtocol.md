@@ -28,7 +28,7 @@ Normally, the daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
 | `ocred -H PATH`         | `PATH`                |
 | NuttX                   | `/var/run/ocre.sock`, or `CONFIG_OCRE_SOCKET_PATH` |
 
-With `ocred -H tcp://HOST:PORT`, it is a TCP connection with the same messages. There, a request that needs files has to use [`streams=inside`](#streams-inside-the-connection). [Remote control](../using/RemoteControl.md) tells who can use it.
+With `ocred -H tcp://HOST:PORT`, or with `CONFIG_OCRE_REMOTE` on NuttX and Zephyr, it is a TCP connection with the same messages. There, a request that needs files has to use [`streams=inside`](#streams-inside-the-connection). [Remote control](../using/RemoteControl.md) tells who can use it.
 
 With `ocred -K`, there is TLS in this connection:
 
@@ -171,7 +171,7 @@ The daemon never closes your files, only its own copies, before it sends the ans
 
 ## Streams inside the connection
 
-A client that cannot send file descriptors, for example because the connection is forwarded by SSH, sends the field `streams=inside` instead. Then the three streams travel in the connection. This is possible on Linux.
+A client that cannot send file descriptors, for example because the connection is forwarded by SSH, sends the field `streams=inside` instead. Then the three streams travel in the connection. This is possible on Linux, and in TCP connections.
 
 1. The client sends the request.
 2. The daemon answers `ok`, or an error, and then closes the connection. This `ok` only means that the request is accepted.
@@ -343,7 +343,7 @@ A real client also checks who listens, as described above.
 
 There, the containers are threads of `ocred`, and a device has less memory and no users. So this is different, besides the [limits](#limits):
 
-- `streams=inside` is not possible on the socket.
+- [`streams=inside`](#streams-inside-the-connection) is only possible in a TCP connection, and not on the socket.
 - Every program of the firmware can connect to the socket, and there is nothing to check.
 - `start`: a detached container cannot use your files, so it fails with `direct_stdin`, `direct_stdout` or `direct_stderr`. For any other container, these fields change nothing: it always uses your files, and the output is also in the log.
 - `attach`: if the first file is a terminal and its connection is lost, the request ends. After Ctrl-D, the container cannot read anything more until it starts again, also from the other clients.
