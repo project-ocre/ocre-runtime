@@ -81,7 +81,7 @@ The container is not created if the options are wrong, if the addresses are not 
 
 **Only choose addresses from the manual of the processor.** The driver cannot know if there is something at an address. If there is nothing, or if the clock of the device is not enabled:
 
-- On Linux, this depends on the processor. On Arm, the container hangs, and uses one processor completely. End it with `ocre kill`. The other containers continue.
+- On Linux, this depends on the processor. On Arm, the process of the container ends with the [exit code](../../cli/ocre.md#exit-status) 134. The other containers continue.
 - On NuttX and Zephyr, the processor stops with a fault, and with it the whole device. <!-- only: nuttx, zephyr -->
 
 ## Security
