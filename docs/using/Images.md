@@ -423,10 +423,12 @@ An image that Ocre cannot run is refused when it is pulled or loaded. These are 
 | `The image does not say which program to run. Add to the Containerfile: ENTRYPOINT ["/hello.wasm"]` | Do this, and build the image again |
 | `The image runs a shell, '/bin/sh -c'. Write the entrypoint as a list: ENTRYPOINT ["/hello.wasm"]` | The same. Without the brackets, Docker adds a shell, and there is none |
 | `The image has no file '/hello.wasm'. It has: '/app/hello.wasm'` | Correct the path in `ENTRYPOINT` or in `COPY` |
-| `The image has 300 files, and this Ocre can use 256` | Put fewer files in it, or build the firmware with a larger [limit](../building/application/NuttxConfiguration.md#images) |
+| `The image has too many files. This Ocre can use 256` | Put fewer files in it, or build the firmware with a larger [limit](../building/application/NuttxConfiguration.md#images) |
 | `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](../containers/BuildingImages.md#sign-an-image) with your own key |
 | `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](#only-run-signed-images) |
 | `Layer 1 is compressed with zstd. Build the image with 'compression=gzip' or 'compression=uncompressed'` | Do this. It is an option of the [output](../containers/BuildingImages.md#with-a-containerfile). A firmware can also be [built without gzip](../building/application/NuttxConfiguration.md#images). The message is then nearly the same |
+| `Layer 1 has the type '...', which Ocre does not read` | The image is in another format. For example, a component (WASI preview 2) can have its own type. Look for another image, or [build it](../containers/BuildingImages.md) |
+| `This is not an image of a container, but '...'` | A registry can also store other things, such as signatures. Check the name |
 | `The image needs the runtime engine 'wasmtime/wasip1'. This Ocre has: wamr/wasip1` | The image was made for exactly this engine. `-r` with another one tries it anyway |
 | `The program is compiled for 'wamr-7', and this Ocre runs 'wamr-6'. Compile it again with the compiler of this version` | This is an [AOT](../containers/WritingContainers.md#aot-images) image for another version of Ocre |
 | `The need 'led' is not valid: 'Pin' is not the name of a protocol` | The [label](../containers/ImageFormat.md#the-labels-of-a-need) has a mistake. Tell the author |

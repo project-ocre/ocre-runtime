@@ -369,6 +369,8 @@ ocre pull --plain-http 192.168.1.10:5000/user/hello:1.0
 
 The name is the one of the image, with your computer as the registry. The [options](../using/cli/ocre-image.md#ocre-image-serve) choose another port or address. Everybody in the network can read the images, but nobody can change them.
 
+Docker can pull from it too. If it says `server gave HTTP response to HTTPS client`, add the address to `insecure-registries` in its `daemon.json`.
+
 To load the file without a registry, a [web server](../using/Images.md#to-a-device) is enough.
 
 ## Run it in other programs

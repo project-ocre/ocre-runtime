@@ -33,7 +33,7 @@ The digest of an image is the one of its index. If it has no index, it is the on
 | Format | How to recognize it | Use |
 |---|---|---|
 | OCI image | The type of the config is `application/vnd.oci.image.config.v1+json` | Recommended |
-| The same with the types of Docker | The types begin with `application/vnd.docker.` | The content is the same. Older tools write it |
+| The same with the types of Docker | The types begin with `application/vnd.docker.` | The content is the same. Docker writes it with `oci-mediatypes=false`, and older tools do |
 | Wasm OCI Artifact | The type of the config is `application/vnd.wasm.config.v0+json`, and there is one layer with the type `application/wasm` | It has only the program, without settings and needs |
 | The same without a config | `artifactType` is `application/vnd.wasm.config.v0+json`, and the config is empty | As the artifact. `oras push --artifact-type` writes it |
 
@@ -60,7 +60,7 @@ The platform says what the program needs to run. As in every OCI image, it is `o
 
 When Ocre reads an image, `wasi` means `wasip1`, and `wasm32` means `wasm`. Older images have these names. Do not write them.
 
-The platform is in the config of the image. If there is an index, it is there too, and both must be the same. If an image without an index has no platform in its config, it is refused.
+The platform is in the config of the image. If there is an index, it is there too, and both must be the same. An index with only one image can be without it, as Docker, Podman and skopeo write it for a file. If the config has no platform, the image is refused. A Wasm OCI Artifact is different: some tools write a wrong platform, so Ocre does not compare it, and only looks at the program.
 
 ### AOT
 
@@ -144,6 +144,7 @@ To require it, add a [need](#needs) for the same path: `LABEL org.project-ocre.n
 - **For a board, do not use compression.** To unpack gzip, Ocre needs 41 KB more memory during the download, and `ocre save` then does not work [on a board](../using/Images.md#save-an-image).
 - `./` and `/` at the beginning of a path, and a second `/`, are removed. If a path has `..`, the image is refused.
 - If two layers have the same file, the one of the last layer is used.
+- A file cannot be inside of another file or of a link. For example, if `link` is a symbolic link to a directory, a layer with `link/x` is refused. Write the real path.
 - A file with the name `.wh.NAME` hides `NAME` of the layers before it, and `.wh..wh..opq` hides everything in its directory. These are the rules of OCI for files that a later layer removes.
 
 Ocre keeps the tar file as it is, and reads from it. Nothing of a layer becomes a file in the file system of the device, except for the copy in a [volume](#volumes).
@@ -323,9 +324,11 @@ The data comes from the network, so Ocre checks everything. An image is refused 
 | A key that Ocre reads, twice in the same object | Not allowed, because two programs could understand it differently |
 | Layers | 32 |
 | Manifests in an index | 64 |
-| Files in an image | 4096 on Linux. 256 on NuttX and Zephyr, with an option of the build |
+| Files in an image | 4096 on Linux. 256 on NuttX and Zephyr, with an option of the build. Each directory, link and file of each layer counts, also if a later layer replaces or removes it |
+| The path of a file, and the target of a link | 1024 bytes |
+| Arguments, variables, labels, volumes and ports | 256 of each |
 | A layer after it is unpacked | On Linux 1 GB. On a board, the free space |
 | Digests | Only `sha256` |
 | Sizes | Each file must have exactly the size that the manifest says |
 
-If one of them is not met, the message begins with `The image is not valid:`, and says what is wrong.
+If one of them is not met, the message usually begins with `The image is not valid:`, and says what is wrong. [If an image is refused](../using/Images.md#if-an-image-is-refused) has the other ones.
