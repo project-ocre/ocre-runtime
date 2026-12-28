@@ -118,6 +118,8 @@ With NSOS, a web server on your computer has the address `127.0.0.1`:
 ocre:~$ ocre pull http://127.0.0.1:8000/hello-world.wasm
 ```
 
+In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
 For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so it is 2222 and not 22. There is no IPv6 with NSOS, because the server would use this port twice.
 
 ## Memory
@@ -132,3 +134,4 @@ CI uses `native_sim` for the [system tests on Zephyr](../../../contributing/test
 
 - The simulator only runs on Linux.
 - There is no hardware: no sensors, and no LED and button except for the simulated pins.
+- There is no source of random numbers, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`.

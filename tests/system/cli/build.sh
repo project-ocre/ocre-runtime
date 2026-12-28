@@ -37,10 +37,7 @@ case "$BOARD" in
         ;;
     mps2/an521/*)
         # QEMU
-        FILES="$ROOT/tests/system/zephyr/shell/boards/mps2_an521_cpu0"
-        set -- "-DEXTRA_CONF_FILE=$FILES.conf;$CLI/firmware.conf;$CLI/qemu.conf" \
-            "-DEXTRA_DTC_OVERLAY_FILE=$FILES.overlay" \
-            "-DQEMU_KERNEL_OPTION=-device;loader,file=$PWD/build/zephyr/merged.hex" "$@"
+        set -- "-DEXTRA_CONF_FILE=$CLI/firmware.conf;$CLI/qemu.conf" "$@"
         ;;
     *)
         # The image is in the firmware, because a board can have no network

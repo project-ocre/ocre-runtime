@@ -118,6 +118,9 @@ class Target:
     #: It trusts the authorities of a release, and has a network. The test uses a server in the internet for this.
     has_public_server = False
 
+    #: Its random numbers come from a device of QEMU, which can be missing: start_without_random()
+    has_random_device = False
+
     #: It can find the address of "localhost"
     has_localhost = True
 
@@ -725,7 +728,7 @@ class Zephyr(Target):
 class Firmware(Zephyr):
     has_secure_random = False
 
-    def __init__(self, build_dir):
+    def __init__(self, build_dir, published):
         self.build_dir = build_dir
         # Inside of QEMU, this is the computer
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
@@ -738,7 +741,7 @@ class Firmware(Zephyr):
         self.known_hosts = os.path.join(build_dir, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
-        # Check qemu.conf
+        # Check the options of the board in the sample
         self.ssh_port = 2223 if qemu else int(
             re.search("^CONFIG_SSH_PORT=(.*)", config, re.MULTILINE)[1])
         self.system = "zephyr-qemu" if qemu else "zephyr-sim"
@@ -747,17 +750,20 @@ class Firmware(Zephyr):
         self.has_preemption = qemu
         self.has_test_options = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
         self.has_coverage = "CONFIG_COVERAGE=y\n" in config
-        self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
-        if not self.has_https:
-            self.only_http = "Only http is supported. This firmware has no https"
+        # The firmware for the users only trusts public authorities
+        self.has_https = not published
+        self.has_public_server = published
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
         self.has_gpio_inputs = not qemu
         # On both, led0 is also the pin 0
         self.pins = {f"port={self.gpio_port},pin=0": (",out",) if qemu else ("", ",out", ",edge=both"),
                      "name=led0": (",out",)}
-        self.has_mmio = qemu
-        self.examples = ("firmware", "qemu") if qemu else ("firmware",)
+        # The firmware for the users does not have the driver
+        self.has_mmio = qemu and not published
+        self.examples = ("firmware",)
+        if self.has_mmio:
+            self.examples += ("qemu",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
         self.keeps_containers = not qemu
@@ -778,7 +784,7 @@ class Firmware(Zephyr):
         self.console.close()
 
     def choose_port(self):
-        # QEMU only forwards this one. Check qemu.conf.
+        # QEMU only forwards this one. Check the options of the board in the sample.
         return 2324 if self.is_qemu else super().choose_port()
 
     def crash(self, first, second):
@@ -883,7 +889,6 @@ class Nuttx(Target):
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     has_connected_button = True
-    has_secure_random = False
     container_port = 2324
     has_shutdown = False
     can_signal_processes = False
@@ -905,18 +910,20 @@ class Nuttx(Target):
     #: ocred writes its messages to a file, and not to the console where it was started
     has_messages_in_file = False
 
-    def __init__(self, board, build_dir):
+    def __init__(self, board, build_dir, published):
         self.build_dir = os.path.abspath(build_dir)
         nuttx = os.path.join(self.build_dir, "nuttx", "nuttx")
         self.certificates = os.path.join(self.build_dir, "certificates")
         with open(os.path.join(self.build_dir, "nuttx", ".config"), encoding="utf-8") as f:
             config = f.read()
         self.has_test_options = "CONFIG_OCRE_TEST_COMMANDS=y\n" in config
-        self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
-        if not self.has_https:
-            self.only_http = "Only http is supported. This firmware has no https"
+        # The firmware for the users only trusts public authorities
+        self.has_https = not published
+        self.has_public_server = published
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
         self.is_qemu = board != "sim"
+        self.has_random_device = self.is_qemu
+        self.has_secure_random = self.is_qemu
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
@@ -945,12 +952,15 @@ class Nuttx(Target):
             self.server = "10.0.2.2"
             forwards = "".join(f",hostfwd=tcp:{self.address}:{port}-:{port}"
                                for port in (self.container_port, self.ssh_port))
-            self.command = [
+            self.minimal_command = [
                 "qemu-system-arm", "-M", "virt,virtualization=off,gic-version=2", "-cpu", "cortex-a7", "-m", "128",
-                "-nographic", "-global", "virtio-mmio.force-legacy=false",
+                "-nographic", "-global", "virtio-mmio.force-legacy=false", "-kernel", nuttx]
+            self.command = [
+                *self.minimal_command,
                 "-netdev", f"user,id=net{forwards}",
                 "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0",
-                "-drive", f"if=pflash,unit=1,format=raw,file={self.flash_file}", "-kernel", nuttx]
+                "-device", "virtio-rng-device,bus=virtio-mmio-bus.1",
+                "-drive", f"if=pflash,unit=1,format=raw,file={self.flash_file}"]
         self.scripts = 0
 
     def start(self):
@@ -961,6 +971,17 @@ class Nuttx(Target):
         if not self.password:
             self.add_user()
         self.start_ssh_server()
+
+    def start_without_random(self, second):
+        """Start one without the source of random numbers, and with an empty flash. Returns its terminal, and what it
+        wrote before the shell. This one ends first, because QEMU needs several GB of memory: crash() starts it
+        again."""
+        second.close()
+        self.console.close()
+        terminal = NuttxConsoleTerminal([
+            *self.minimal_command, "-netdev", "user,id=net",
+            "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0"], self.build_dir)
+        return terminal, terminal.raw.decode("utf-8", "replace").replace("\r", "")
 
     def add_user(self):
         self.password = f"aA1-{secrets.token_hex(16)}"
@@ -1068,7 +1089,6 @@ class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     system = "nuttx-board"
     has_connected_button = False
-    has_secure_random = True
     ssh_port = 2222
     interface = "wlan0"
     other_interface = "lo"

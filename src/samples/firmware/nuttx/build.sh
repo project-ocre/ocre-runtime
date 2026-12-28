@@ -12,7 +12,8 @@
 #
 #   -i IMAGE  Put an image in the firmware: the name of one of ocre-sdk, such as hello-world, or the path of a file
 #   -c FILE   Add options of NuttX. If one is there more than once, the last one is used
-#   -t FILE   Trust the certificates in a file, for downloads with https
+#   -t FILE   Trust the certificates in a file, for downloads with https. Without this, a board trusts none, and the
+#             simulator and QEMU trust the ones of ../certificates.conf that this computer has
 #   -a DIR    Add the applications of a directory, which is like the one of the NuttX applications
 #
 # The options can be used several times. The result is in the directory "firmware" of BUILD_DIR.
@@ -192,12 +193,41 @@ done
 printf 'const struct ocre_firmware_image ocre_firmware_images[] = {\n%s\t{0}};\n' "$NAMES" >> "$IMAGES"
 cmp -s "$IMAGES" "$FIRMWARE/images.c" || cp "$IMAGES" "$FIRMWARE/images.c"
 
+# The last value of an option counts
+
+is_enabled() {
+    grep "$1[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"
+}
+
+# In a simulator, https should work without more options. Its memory is large enough for all the authorities of a release.
+# For a board, the user chooses them.
+
+TRUSTED=
+if [ -z "$CERTIFICATES" ] && is_enabled CONFIG_OCRE_DOWNLOAD_HTTPS && ! grep -q "^CONFIG_OCRE_HTTPS_CA_FILES=" "$CONFIG"; then
+    case "$BOARD" in
+        sim | qemu-*)
+            FOUND=0
+            MISSING=0
+            for FILE in $(grep '^/' "$HERE/../certificates.conf"); do
+                if [ -f "$FILE" ]; then
+                    CERTIFICATES="$CERTIFICATES $FILE"
+                    FOUND=$((FOUND + 1))
+                else
+                    MISSING=$((MISSING + 1))
+                fi
+            done
+            TRUSTED="It trusts $FOUND certificate authorities for https, from src/samples/firmware/certificates.conf"
+            [ "$MISSING" -eq 0 ] || TRUSTED="$TRUSTED. This computer does not have the files of $MISSING others"
+            ;;
+    esac
+fi
+
 [ -z "$CERTIFICATES" ] || echo "CONFIG_OCRE_HTTPS_CA_FILES=\"${CERTIFICATES# }\"" >> "$CONFIG"
 
 # If somebody has disabled https or SSH with -c, the options that it needs are not there
 
 remove_unless() {
-    if ! grep "$1[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"; then
+    if ! is_enabled "$1"; then
         grep -vxFf "$HERE/$2" "$CONFIG" > "$CONFIG.new"
         mv "$CONFIG.new" "$CONFIG"
     fi
@@ -249,3 +279,4 @@ mkdir firmware
 cp nuttx/nuttx nuttx/.config firmware/
 finish
 echo "The firmware is in $BUILD_DIR/firmware"
+[ -z "$TRUSTED" ] || echo "$TRUSTED"

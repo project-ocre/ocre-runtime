@@ -74,7 +74,7 @@ A container can always call `getentropy()` and `arc4random()`, or what its langu
 | | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|---|---|---|
 | Where good numbers come from | The kernel | A generator in the hardware, or the [entropy pool](../../../building/application/NuttxConfiguration.md#random-numbers) if the board fills it when it starts | A generator [in the hardware](../../../building/application/ZephyrConfiguration.md#random-numbers) |
-| Systems without them | None | The simulator, QEMU, and microcontrollers without a generator | The same <!-- only: nuttx, zephyr --> |
+| Systems without them | None | The simulator, and microcontrollers without a generator. QEMU has them, with a [device](../../../building/boards/nuttx/qemu.md#start) | The simulator, QEMU, and microcontrollers without a generator <!-- only: nuttx, zephyr --> |
 | Can a read wait | Only just after the computer starts | No | No <!-- only: nuttx, zephyr --> |
 | Numbers with `nowait`, if there are no good ones | From the kernel, which is not ready yet | Calculated. They can be the same after each start | From the timer, or always the same in the simulator <!-- only: nuttx, zephyr --> |
 | Option of the build | None, it is always there | `CONFIG_OCRE_VFS_RANDOM`. Enabled by default | The same <!-- only: nuttx, zephyr --> |
@@ -139,7 +139,7 @@ The key has 32 bytes
 
 <!-- only: nuttx, zephyr -->
 
-It is the same on a board with a generator. The simulators and QEMU have none, so there it only works with `nowait`. Others can predict this key, so only use it for tests:
+It is the same on a board with a generator, and in QEMU with NuttX. The simulators, and QEMU with Zephyr, have none, so there it only works with `nowait`. Others can predict this key, so only use it for tests:
 
 <!-- run: firmware, nuttx -->
 

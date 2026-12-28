@@ -34,6 +34,11 @@ static int ocre_service_init(void)
 
 	fprintf(stderr, "Initialized Ocre\n");
 
+	if (IS_ENABLED(CONFIG_OCRE_TLS_TEST_RANDOM)) {
+		fprintf(stderr,
+			"Others can predict the random numbers of this simulator, so https is not secure here\n");
+	}
+
 	/* Create a context, in the directory of CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY */
 
 	struct ocre_error error;

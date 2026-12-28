@@ -445,7 +445,7 @@ The command prints `Failed to download 'URL'`, and after it the reason.<!-- only
 | `Another download is still running` | On NuttX and Zephyr, there can only be one. Wait until it has ended <!-- only: nuttx, zephyr --> |
 | `Failed to use the trusted certificates`, or `Failed to configure TLS` | On Zephyr, there are not enough resources. Stop a container, and try it again <!-- only: zephyr --> |
 | `Failed to create a socket` | The same <!-- only: zephyr --> |
-| `Failed to prepare https` | The same on NuttX. The number is the one of Mbed TLS <!-- only: nuttx --> |
+| `Failed to prepare https` | The same on NuttX. In QEMU, check if it has the [device for random numbers](../../building/boards/nuttx/qemu.md#start). The number is the one of Mbed TLS <!-- only: nuttx --> |
 
 On Linux, there can also be other texts, which come from `libcurl`.
 

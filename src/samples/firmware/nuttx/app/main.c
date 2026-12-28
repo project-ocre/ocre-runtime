@@ -30,6 +30,11 @@
 #include <nuttx/mtd/mtd.h>
 #endif
 
+/* The simulator has the network of the computer, and so its DNS servers */
+#if defined(CONFIG_NETDB_RESOLVCONF) && defined(CONFIG_SIM_HOSTFS)
+#define COPY_NAME_SERVERS
+#endif
+
 #include "pins.h"
 #include "preload.h"
 
@@ -37,6 +42,7 @@
 
 /* Where the files of the computer are, for the simulator */
 #define HOST_DIRECTORY	  "/host"
+#define HOST_ETC	  "/host-etc"
 
 int nsh_main(int argc, char *argv[]);
 int ocred_main(int argc, char *argv[]);
@@ -50,6 +56,55 @@ static void mount_temporary(void)
 		printf("Failed to mount '%s': %s\n", CONFIG_LIBC_TMPDIR, strerror(errno));
 	}
 }
+
+#ifdef COPY_NAME_SERVERS
+
+/* A copy, so that nothing in the simulator can change the file of the computer */
+static void copy_name_servers(void)
+{
+	char data[256];
+	ssize_t size;
+
+	if (mount(NULL, HOST_ETC, "hostfs", 0, "fs=/etc")) {
+		return;
+	}
+
+	const int from = open(HOST_ETC "/resolv.conf", O_RDONLY | O_CLOEXEC);
+	const int to = open(CONFIG_NETDB_RESOLVCONF_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+
+	while (from >= 0 && to >= 0 && (size = read(from, data, sizeof(data))) > 0) {
+		if (write(to, data, size) != size) {
+			break;
+		}
+	}
+
+	if (from >= 0) {
+		close(from);
+	}
+
+	if (to >= 0) {
+		close(to);
+	}
+
+	umount(HOST_ETC);
+}
+
+#endif
+
+#ifdef CONFIG_DRIVERS_VIRTIO_RNG
+
+/* The generator is an option of QEMU. Without it, there are no numbers at all, and not some that others can predict. */
+static void check_random_numbers(void)
+{
+	struct stat st;
+
+	if (stat("/dev/urandom", &st)) {
+		printf("There are no random numbers, so https, SSH and containers without a name do not work. "
+		       "Start QEMU with this option: -device virtio-rng-device,bus=virtio-mmio-bus.1\n");
+	}
+}
+
+#endif
 
 #ifdef CONFIG_OCRE_FIRMWARE_FLASH_FILE
 
@@ -205,6 +260,15 @@ int main(int argc, char *argv[])
 	mount_temporary();
 #ifdef CONFIG_DEV_GPIO
 	ocre_firmware_register_pins();
+#endif
+#ifdef COPY_NAME_SERVERS
+	copy_name_servers();
+#endif
+#ifdef CONFIG_DRIVERS_VIRTIO_RNG
+	check_random_numbers();
+#endif
+#if defined(CONFIG_OCRE_DOWNLOAD_HTTPS) && defined(CONFIG_OCRE_TLS_TEST_RANDOM)
+	printf("Others can predict the random numbers of this simulator, so https is not secure here\n");
 #endif
 
 	/* If something fails, the user can still find out more in the shell */

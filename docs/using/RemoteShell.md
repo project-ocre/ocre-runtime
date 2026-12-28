@@ -43,7 +43,7 @@ scp -O -P 2222 hello-world.wasm USER@ADDRESS:/data/ocre/images/
 - If you have forgotten the password, remove the file with the passwords in the console, and create the user again.
 - To stop the server, type `pkill -15 dropbear` in the console. You can start it again with `dropbear &`, except in the [simulator](../building/boards/nuttx/simulator.md#limitations).
 - It has a [cost](../building/application/NuttxConfiguration.md#ssh): flash, and memory while the server runs.
-- In the simulator and in QEMU, others can [predict the key](../building/application/NuttxConfiguration.md#ssh) of the server, because there are no good random numbers. Only use the server for tests there.
+- In the simulator, others can [predict the key](../building/application/NuttxConfiguration.md#ssh) of the server, because there are no good random numbers. Only use the server for tests there. QEMU has them, with a [device](../building/boards/nuttx/qemu.md#start).
 
 ### If the connection is lost with NuttX
 

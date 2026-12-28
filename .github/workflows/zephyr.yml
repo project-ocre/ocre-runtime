@@ -105,10 +105,12 @@ jobs:
         run: |
           . /opt/zephyr-venv/bin/activate
           CERTIFICATES=$(grep '^/' ocre-runtime/src/samples/firmware/certificates.conf | paste -s -d ';' -)
-          set -- -DCONFIG_BUILD_OUTPUT_META=y "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
+          set -- -DCONFIG_BUILD_OUTPUT_META=y
           case "${{ matrix.board }}" in
-            # With the network of the computer. Otherwise, it needs a special network interface.
+            # With the network of the computer. Otherwise, it needs a special network interface. It trusts the same
+            # certificates by default.
             native_sim*) set -- "$@" -DEXTRA_CONF_FILE=boards/overlay-nsos.conf ;;
+            *) set -- "$@" "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES" ;;
           esac
           west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr -- "$@"
 

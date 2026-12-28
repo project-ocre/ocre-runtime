@@ -171,7 +171,7 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 **User memory.** If the board has external RAM, NuttX can add it to the heap. Check [Adding a NuttX board](../building/boards/AddNuttxBoard.md#memory).
 
-**Random numbers.** `getrandom(2)` reads `/dev/urandom`. If NuttX has a driver for the hardware generator of the chip, the numbers come from it. **Otherwise, they are the same after each boot,** also for the containers, so do not use them for keys. The simulator and QEMU have no generator.
+**Random numbers.** `getrandom(2)` reads `/dev/urandom`. If NuttX has a driver for the hardware generator of the chip, the numbers come from it. **Otherwise, they are the same after each boot,** also for the containers, so do not use them for keys. The simulator has no generator. QEMU has one, with a [device](../building/boards/nuttx/qemu.md#start).
 
 **Logs of the containers.** `stream.c` makes the file descriptor that the container writes to, in the same way as NuttX does for `eventfd()`. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log. With 0, there are no logs, and the containers write directly to the console.
 

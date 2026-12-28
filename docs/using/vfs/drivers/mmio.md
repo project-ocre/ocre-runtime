@@ -173,7 +173,7 @@ qemu-system-arm -M mps2-an521 -nographic -kernel build/firmware/nuttx
 With Zephyr, build the firmware with the driver from the directory of the west workspace, and start it:
 
 ```sh
-ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0 -DCONFIG_OCRE_VFS_MMIO=y
+west build -p always -b mps2/an521/cpu0 ocre-runtime/src/samples/firmware/zephyr -- -DCONFIG_OCRE_VFS_MMIO=y
 west build -t run
 ```
 

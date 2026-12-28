@@ -39,8 +39,11 @@ Start it from the root of the repository:
 ```sh
 qemu-system-arm -M virt,virtualization=off,gic-version=2 -cpu cortex-a7 -m 128 -nographic \
     -global virtio-mmio.force-legacy=false -netdev user,id=net \
-    -device virtio-net-device,netdev=net,bus=virtio-mmio-bus.0 -kernel build/firmware/nuttx
+    -device virtio-net-device,netdev=net,bus=virtio-mmio-bus.0 \
+    -device virtio-rng-device,bus=virtio-mmio-bus.1 -kernel build/firmware/nuttx
 ```
+
+The last device gives the random numbers of your computer to NuttX, for [https](#network) and for keys. If it is missing, the firmware says so when it starts. Then https, the SSH server and containers without a name do not work, because there are no random numbers at all.
 
 There is no serial port: the console is the terminal where you started it. This is the shell of NuttX. `ocred` is already running:
 
@@ -90,6 +93,8 @@ QEMU has its own network, where your computer is `10.0.2.2`. For example, downlo
 nsh> ocre pull http://10.0.2.2:8000/hello-world.wasm
 ```
 
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+
 Nobody can connect to QEMU, unless you forward a port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html). For example, for a second terminal with [SSH](../../../using/RemoteShell.md#nuttx), replace `-netdev user,id=net` with this:
 
 ```sh
@@ -111,4 +116,3 @@ CI uses `qemu-armv7a` for the [end-to-end tests](../../../contributing/tests/End
 ## Limitations
 
 - There is no hardware: no sensors, and no LED and button except for the two connected pins.
-- `ocre pull` only supports http, because there is no hardware for the random numbers that https needs. For the same reason, others can predict the key of the SSH server, so only use the server for tests.

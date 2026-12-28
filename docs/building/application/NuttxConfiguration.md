@@ -146,7 +146,7 @@ CONFIG_PIPES=y
 
 The two files must be in a file system that is still there after a restart. The directories must exist. By default, both files are in `/etc`, which cannot be written on most boards.
 
-The server creates its key when it starts for the first time. This is only secure with [good random numbers](#random-numbers), as for https. **The simulator and QEMU have none, so others can predict the key there.** Only use the server for tests there.
+The server creates its key when it starts for the first time. This is only secure with [good random numbers](#random-numbers), as for https. **The simulator has none, so others can predict the key there.** Only use the server for tests there. QEMU has them, with a [device](../boards/nuttx/qemu.md#start).
 
 This has a cost, which was measured with our firmware:
 
@@ -194,7 +194,7 @@ CONFIG_ARP_SEND_DELAYMSEC=200
 
 ### Downloads with https
 
-By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware for real boards uses. The certificates come from the option `-t` of its script, and the check of the date is off:
+By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware uses. The certificates come from the option `-t` of its script, and the check of the date is off:
 
 | Option | What it is |
 |--------|------------|
@@ -214,7 +214,7 @@ This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of 
 
 The certificate of the server and its name are always verified. NuttX has no list of certificate authorities, so you have to choose the ones that you trust. Without any, every download with https fails.
 
-Give their files to the build with `CONFIG_OCRE_HTTPS_CA_FILES`: absolute paths, separated by spaces. Each one is in the PEM or DER format. For our firmware, the option `-t` of the script does it. For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
+Give their files to the build with `CONFIG_OCRE_HTTPS_CA_FILES`: absolute paths, separated by spaces. Each one is in the PEM or DER format. For our firmware, the option `-t` of the script does it, and the simulator and QEMU have a [default](../samples/firmware.md#https-with-nuttx). For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
 
 ```sh
 src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem esp32s3-devkit
@@ -232,7 +232,7 @@ This option is on by default in NuttX. It is off in our samples, because the boa
 
 #### Random numbers
 
-TLS is not secure if the random numbers can be predicted. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator and in QEMU. It needs a driver for the hardware (`CONFIG_DEV_URANDOM_ARCH`), or the entropy pool of NuttX (`CONFIG_DEV_URANDOM_RANDOM_POOL`). For tests, there is `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
+TLS is not secure if the random numbers can be predicted. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator. It needs a driver for the hardware (`CONFIG_DEV_URANDOM_ARCH`), or the entropy pool of NuttX (`CONFIG_DEV_URANDOM_RANDOM_POOL`). In QEMU, this is `CONFIG_DRIVERS_VIRTIO_RNG`, which gets the numbers of your computer. For the simulator, there is `CONFIG_OCRE_TLS_TEST_RANDOM`, which allows https without security. It does not exist for a device.
 
 The driver [`random`](../../using/vfs/drivers/random.md) has the same problem, and decides it for itself. Without its option `nowait`, it needs one of these:
 

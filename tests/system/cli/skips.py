@@ -65,6 +65,8 @@ SKIPS = (
     ("has_preemption", ("zephyr-sim",),
      "In this simulator, no time passes while a program runs. So nothing can interrupt it."),
     ("has_proxy", FIRMWARE, "The download of a firmware has no option for a proxy"),
+    ("has_random_device", (*LINUX, *ZEPHYR, "nuttx-sim", "nuttx-board"),
+     "Only QEMU with NuttX gets its random numbers from a device that can be missing"),
     ("has_redirection", ZEPHYR,
      "The shell of Zephyr has no pipes and no redirection"),
     ("has_shutdown", FIRMWARE,
@@ -111,7 +113,7 @@ SOMETIMES = (
      "This needs OCRE_TEST_REGISTERS, and is only for a virtual machine"),
     ("has_network", BOARDS, "This needs --address"),
     ("has_public_server", LINUX + FIRMWARE,
-     "Only for the firmware for the boards, with --published"),
+     "Only for the firmware for the users, with --published"),
     ("has_two_terminals", BOARDS,
      "The second terminal needs --address"),
     ("has_wasi_sdk", LINUX + FIRMWARE,
@@ -125,10 +127,10 @@ SOMETIMES = (
 
 # Only for a firmware that is built as for the users, with --published
 PUBLISHED = (
-    ("has_https", ("zephyr-sim", "nuttx-sim", "nuttx-qemu"),
-     "Only the firmware for the boards has https"),
-    ("has_https", BOARDS,
+    ("has_https", FIRMWARE,
      "It only trusts public authorities, and not the ones of the test. test_public_server checks it."),
+    ("has_mmio", ("zephyr-qemu",),
+     "It does not have the driver"),
     ("has_test_options", FIRMWARE,
      "It does not have them"),
 )
