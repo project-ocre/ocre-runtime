@@ -1,0 +1,28 @@
+libs/libc: Only accept a directory in openat() and the similar functions.
+
+These functions take the file descriptor of a directory, and a path that starts
+there. NuttX also accepted other files, for example a pipe, and then used a
+wrong path. Now they fail with ENOTDIR, as POSIX requires.
+https://github.com/apache/nuttx/commit/eae229c9 and
+https://github.com/apache/nuttx/commit/b3d2669e
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/libs/libc/misc/lib_getfullpath.c b/libs/libc/misc/lib_getfullpath.c
+index f4625290..34fca19d 100644
+--- a/libs/libc/misc/lib_getfullpath.c
++++ b/libs/libc/misc/lib_getfullpath.c
+@@ -96,6 +96,13 @@ int lib_getfullpath(int dirfd, FAR const char *path,
+           return -get_errno();
+         }
+ 
++      /* A directory fd path always ends with '/' */
++
++      if (fullpath[0] == '\0' || fullpath[strlen(fullpath) - 1] != '/')
++        {
++          return -ENOTDIR;
++        }
++
+       strlcat(fullpath, path, fulllen);
+       return 0;
+     }

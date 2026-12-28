@@ -1392,6 +1392,13 @@ class Containers(TestCase):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "-k filesystem cli.wasm read /a.txt"))
 
+    def test_stream_is_not_a_directory(self):
+        # 54 is ENOTDIR, and 76 says that the stream does not have this right
+        for fd in range(3):
+            output, _ = self.run_and_wait(
+                f"-k filesystem cli.wasm mkdir {fd} ocre-test-directory")
+            self.assertIn(output, ("error 54\n", "error 76\n"))
+
     def test_automatic_removal(self):
         self.assertEqual("hello\n", self.ok(
             "ocre run --rm -n c cli.wasm out hello"))

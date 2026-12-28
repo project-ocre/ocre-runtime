@@ -57,6 +57,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-tcp-pollout.patch` | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
 | `nuttx-udp-unread.patch` ([24335](https://github.com/apache/nuttx/pull/24335)) | If a program does not read its UDP socket, the packets for it take all the network buffers. Then nothing else can use the network |
 | `nuttx-rp2-wifi-down.patch` | On the Pico Plus 2 W, `ifdown wlan0` stops the whole device, or the network does not work after the next `ifup wlan0` |
+| `nuttx-dirfd-type.patch` ([eae229c9](https://github.com/apache/nuttx/commit/eae229c9), [b3d2669e](https://github.com/apache/nuttx/commit/b3d2669e)) | `openat()` and the similar functions accept a file that is not a directory, and use a wrong path |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
 | `nuttx-mksyscall-parallel.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, `make -j` can stop with "Permission denied" |
