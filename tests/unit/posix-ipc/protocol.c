@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Messages of the IPC, as defined in <ocre/ipc/protocol.h> and in docs/DaemonProtocol.md */
+/* Messages of the IPC, as defined in <ocre/ipc/protocol.h> and in docs/how-it-works/ControlProtocol.md */
 
 #include <stdint.h>
 #include <stdio.h>

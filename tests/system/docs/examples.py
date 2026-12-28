@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The examples in docs/vfs, to test that they work as they are there.
+"""The examples in the pages about virtual files, to test that they work as they are there.
 
 A comment in the page, which readers do not see, says what the next block is:
 
@@ -26,7 +26,17 @@ import re
 import subprocess
 import sys
 
-PAGES = pathlib.Path(__file__).resolve().parents[3] / "docs/vfs"
+DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs"
+INDEX = DOCS / "using/vfs/README.md"
+
+# The pages about virtual files. The ones for users are together. Each other one is in the group of its readers.
+PAGES = {
+    *INDEX.parent.rglob("*.md"),
+    DOCS / "containers/FromOcreApi.md",
+    DOCS / "building/application/VirtualFiles.md",
+    DOCS / "building/application/WritingDrivers.md",
+    DOCS / "how-it-works/VirtualFiles.md",
+}
 
 # This image does not exist. It is for the lines that only explain an option.
 ANY_IMAGE = "my-image.wasm"
@@ -48,22 +58,21 @@ class Examples:
         self.builds = []
         self.runs = []
         self.outputs = {}
-        self.links = {PAGES / "README.md"}
-        pages = set(PAGES.rglob("*.md"))
-        for path in sorted(pages):
+        self.links = {INDEX}
+        for path in sorted(PAGES):
             self.read(path)
-        if pages != self.links:
+        if PAGES != self.links:
             raise ValueError("Pages that are missing, or without a link: "
-                             f"{sorted(map(str, pages ^ self.links))}")
+                             f"{sorted(map(str, PAGES ^ self.links))}")
         for run in self.runs:
             if run.output is None:
                 raise ValueError(f"{run.page}: no output for {run.commands}")
 
     def read(self, path):
         text = path.read_text(encoding="utf-8")
-        for link in re.findall(r"\]\(([\w./]+\.md)[#)]", text):
+        for link in re.findall(r"\]\(([\w./-]+\.md)[#)]", text):
             other = (path.parent / link).resolve()
-            if PAGES in other.parents and other != path:
+            if other != path and (other in PAGES or INDEX.parent in other.parents):
                 self.links.add(other)
         files = {}
         last_run = None
@@ -81,7 +90,7 @@ class Examples:
                 previous = files.get(value)
                 files[value] = f"{previous}\n{block}" if previous else block
             elif kind == "run":
-                last_run = Run(str(path.relative_to(PAGES)), value.split(", "),
+                last_run = Run(str(path.relative_to(DOCS)), value.split(", "),
                                block.splitlines())
                 self.runs.append(last_run)
             elif kind == "output":

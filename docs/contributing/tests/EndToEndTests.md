@@ -1,0 +1,187 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# End-to-end tests
+
+These tests type commands in a terminal, as a user does, and check what appears there. They use the finished programs, or the firmware, and do not call any code of Ocre.
+
+This page is for everybody who changes Ocre. It shows how to run these tests, and how to add one. The [test overview](README.md) explains which tests a change needs.
+
+`tests/system/cli/test_cli.py` is the test of the `ocre` command. It has the same cases for every mode and system:
+
+| Target | How to run it | Terminals | In CI |
+|--------|---------------|-----------|-------|
+| Daemon, on Linux | [`test_cli.py daemon`](#on-linux) | Two pseudo-terminals | Yes |
+| Daemonless, on Linux | [`test_cli.py daemonless`](#on-linux) | Two pseudo-terminals | Yes |
+| Daemon in the [OCI image](../../using/OciImage.md), with the `ocre` of the host | [`test_cli.py oci`](#with-the-oci-image) | Two pseudo-terminals | Yes |
+| [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
+| Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
+| Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
+| Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and telnet | Yes |
+| Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and telnet if the board has a network | No |
+
+The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
+
+## How it works
+
+It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+
+Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
+
+The differences between the targets are in `targets.py`. For example, on NuttX and Zephyr only 4096 bytes of the output of a container are kept, and on Zephyr the commands cannot use pipes or files as their input and output. If something else is different, a test fails.
+
+The test ends after 30 minutes, or after an hour on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this.
+
+## On Linux
+
+It is one of the system tests of the [daemon](SystemTests.md#daemon-and-client) and of [daemonless](SystemTests.md#daemonless), so `make run-systests` also runs it. Its name there is `test_cli`.
+
+To only run some tests, give the path of the program, and the names of the classes or of the cases. Here, Ocre was built in the directory `build`, as in [Building for Linux](../../building/Linux.md):
+
+```sh
+python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Attach Logs.test_follow
+```
+
+For the daemon, the arguments are `daemon`, and the paths of `ocre` and of `ocred`.
+
+## With the OCI image
+
+The daemon runs in the OCI image, and `ocre` on the computer, as described in [Use it from the host](../../using/OciImage.md#use-it-from-the-host). The test takes the command that starts it from that page. This is the only target that uses the C library of Alpine Linux, which is musl.
+
+It needs Linux, and Docker or Podman. Set `CONTAINER_ENGINE` to choose one:
+
+```sh
+packages/oci/build.sh ocre:test
+cmake -S . -B build/client
+cmake --build build/client --target ocre_cli
+tests/system/cli/test_cli.py oci build/client/src/programs/daemon/ocre ocre:test
+```
+
+## On NuttX
+
+From the root of the repository, with the [tools for NuttX](../../building/Nuttx.md#tools):
+
+```sh
+tests/system/nuttx/build.sh sim cli build/sim-cli
+tests/system/cli/test_cli.py nuttx sim build/sim-cli
+```
+
+The flash is the file `flash.bin` in the build directory. Each run begins with a new one. The tests end the simulator or QEMU at any moment, and start it again with the same file, as if the device had lost its power.
+
+For QEMU, the board is `qemu-armv7a`. The other tests use `mps2-an521`, but NuttX has no driver for its network.
+
+## On Zephyr
+
+From the directory of the west workspace:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0
+ocre-runtime/tests/system/cli/test_cli.py firmware build
+```
+
+For `native_sim`, the board is `native_sim/native/64`.
+
+`build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. It also adds [the ones of a release](../../building/samples/firmware.md#the-firmware-of-a-release), which are in the Devcontainers and in the package `ca-certificates`, to test that Mbed TLS accepts them. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
+
+## On a real board
+
+CI cannot do this, so do it if your change depends on the hardware. It works with any board that has the `firmware` sample. It only needs Python and the serial port.
+
+1. Build the firmware. For NuttX, from the root of the repository. The test needs a few more commands in the firmware, which this script adds:
+
+   ```sh
+   tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli
+   ```
+
+   For Zephyr, from the directory of the west workspace:
+
+   ```sh
+   ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w
+   ```
+
+2. Flash it. How to do this is in the page of the board. The file is in the table below.
+
+3. Close all the programs that use the serial port, and run the test. For NuttX:
+
+   ```sh
+   tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0
+   ```
+
+   And for Zephyr:
+
+   ```sh
+   ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0
+   ```
+
+These are the files to flash. They have the firmware and the image for the containers:
+
+| Board | With NuttX | With Zephyr |
+|-------|------------|-------------|
+| Pico Plus 2 W | [`build/firmware/nuttx.uf2`](../../building/boards/nuttx/pico_plus2_w.md#flash) | [`build/zephyr/merged.hex`](../../building/boards/zephyr/pico_plus2_w.md) |
+| ESP32-S3-DevKitC-1 | [`build/firmware/nuttx.bin`](../../building/boards/nuttx/esp32s3_devkitc.md#flash) | [`build/zephyr/merged.bin`](../../building/boards/zephyr/esp32s3_devkitc.md) |
+| B-U585I-IOT02A | Not supported | [`build/zephyr/merged.hex`](../../building/boards/zephyr/b_u585i_iot02a.md#flash) |
+
+The tests that need a network or a second terminal are skipped. If the board has a network, give the addresses of the board and of your computer. If the network is Wi-Fi, connect it in the console of the board before you run the test. The page of the board has the commands for this. `ifconfig` shows the address with NuttX, and `net ipv4` with Zephyr.
+
+Some tests restart the board, and then somebody has to connect it to the network again. So write the commands for this into a file, for example `network.txt`, and delete it after the test, because it has your password. With NuttX, it looks like this:
+
+```
+ifup wlan0
+wapi psk wlan0 "PASSWORD" 3 2
+wapi essid wlan0 "NETWORK" 1
+sleep 3
+renew wlan0
+```
+
+And with Zephyr:
+
+```
+wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
+```
+
+Then run the test. With NuttX, the second terminal is SSH: the test adds the user `test` with a random password, starts the SSH server, and removes the user at the end:
+
+```sh
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt
+```
+
+With Zephyr, the second terminal is telnet, so build the firmware with it:
+
+```sh
+ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w -DCONFIG_SHELL_BACKEND_TELNET=y -DCONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
+ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build.certificates --connect network.txt
+```
+
+Without `--connect`, the tests that restart the board are skipped. It is not necessary for a board without a network. Without `--certificates`, the tests of https are skipped. The firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS` for them, with [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and with [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https).
+
+The test takes 20 to 30 minutes with NuttX, because writing to the flash is slow.
+
+## Skipped tests
+
+Not every target has everything, so each one skips some tests. `tests/system/cli/skips.py` has all the reasons, in one list. If a target does not have something, and the list does not say it, the test fails at the start. It also fails if the list has a reason that is not right anymore.
+
+Some reasons depend on your computer or your board, for example if there is no WASI SDK. They are in the second list of this file.
+
+## Add a case
+
+Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After `first.run()`, `first.status` is the exit status of the command. After each case, the containers and volumes are removed.
+
+If only some targets have a feature, add an attribute to `targets.py`, `@needs("...")` before the function, and the reason to `skips.py`. Use `needs()` for all of this, and not `skipTest()`.
+
+The test uses everything that the page of [the `ocre` command](../../using/cli/ocre.md) documents for the target. When all the cases have passed, it reads this page, and compares it with the commands that the cases have typed. It fails in these cases:
+
+- A command, a shortcut or an option is documented, but was never used with success. So if you add an option, document it and add a case. The same is true for the [drivers](../../using/vfs/README.md#the-drivers) of the virtual files, with the options in the table of each page in `docs/using/vfs/drivers`.
+- One was used, but is not documented.
+
+For example, if there is no case for `-r`:
+
+```text
+The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target does not have it, say it in the page, or use an attribute in targets.py, and NOT_EVERYWHERE:
+  ocre container create -r RUNTIME
+```
+
+The pages are read by `documented.py`. It finds the headings with the name of a command, the lines with `Usage:`, the lists of options, and the shortcuts. So write new ones in the same way as the others there. If only some modes or systems have a command or an option, [a comment in the page](../RenderDocs.md#text-for-some-readers) says it. If only one build does not have it, one attribute of its target must say it: `NOT_EVERYWHERE` in `test_cli.py` has the list.
+
+This does not check the values of the options, or what the text says. And there is no comparison if you only run some of the cases.

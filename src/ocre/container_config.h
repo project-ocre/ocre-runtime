@@ -34,7 +34,7 @@ struct ocre_container_config {
  *
  * The format is a list of "name=value", where each one ends with a zero byte. An array has the same name more than
  * once. What has the default value, which is NULL or false, is left out, and also the empty arrays. It is described in
- * docs/StateInformation.md.
+ * docs/how-it-works/StateInformation.md.
  *
  * @param config The settings
  * @param len Pointer to where the length will be stored

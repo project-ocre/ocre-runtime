@@ -21,7 +21,7 @@ function(ocre_libc_app name)
 endfunction()
 
 
-# With the handler for SIGTERM, check docs/WritingContainers.md
+# With the handler for SIGTERM, check docs/containers/WritingContainers.md
 ocre_libc_app(vfs --target=wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal -Wl,--export=raise)
 ocre_libc_app(vfs_random --target=wasm32-wasip1)
 
@@ -50,7 +50,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
-file(GLOB_RECURSE OCRE_DOCS_PAGES ${CMAKE_CURRENT_LIST_DIR}/../../../docs/vfs/*.md)
+file(GLOB_RECURSE OCRE_DOCS_PAGES ${CMAKE_CURRENT_LIST_DIR}/../../../docs/*.md)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OCRE_DOCS_PAGES})
 
 list(APPEND OCRE_PRELOADED_IMAGES

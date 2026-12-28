@@ -7,7 +7,7 @@
 
 /*
  * The server for NuttX and Zephyr. It runs the containers with the Ocre Library, and serves the requests of the ocre
- * command and of other clients. docs/DaemonProtocol.md describes them, and execute.c executes them.
+ * command and of other clients. docs/how-it-works/ControlProtocol.md describes them, and execute.c executes them.
  *
  * Each request has its own thread, because it can take as long as a container runs. The main thread waits for new
  * clients, and for the ones that are gone.

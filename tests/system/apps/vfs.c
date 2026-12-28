@@ -292,7 +292,7 @@ static int test_timer(void)
 	return 0;
 }
 
-/* What timerfd_settime() of the Ocre SDK writes. Check docs/vfs/drivers/timerfd.md */
+/* What timerfd_settime() of the Ocre SDK writes. Check docs/using/vfs/drivers/timerfd.md */
 
 static int set_timerfd(int fd, bool absolute, int64_t first, int64_t period)
 {
@@ -372,7 +372,7 @@ static int test_timerfd(void)
 	return 0;
 }
 
-/* What the documentation says about every file that is not a regular one (docs/vfs/Mounting.md) */
+/* What the documentation says about every file that is not a regular one (docs/using/vfs/Mounting.md) */
 
 static int check_every_device(const char *path, mode_t type)
 {

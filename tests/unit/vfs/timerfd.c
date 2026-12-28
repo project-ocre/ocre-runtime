@@ -21,7 +21,7 @@
 #define S	  (1000 * MS)
 #define FOREVER	  INT64_MAX
 
-/* The numbers of the format, as in docs/vfs/drivers/timerfd.md */
+/* The numbers of the format, as in docs/using/vfs/drivers/timerfd.md */
 
 #define ABSOLUTE  1
 #define REALTIME  0

@@ -15,8 +15,8 @@
 /*
  * Messages between the client, the daemon, and the supervisors of the containers
  *
- * A message is text: a first line, one "name=value" on each line, and an empty line. docs/DaemonProtocol.md describes
- * it, and all the requests with their fields.
+ * A message is text: a first line, one "name=value" on each line, and an empty line.
+ * docs/how-it-works/ControlProtocol.md describes it, and all the requests with their fields.
  *
  * This file does not do any I/O. Check transport.h for that.
  */

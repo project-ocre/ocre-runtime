@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Publishes the draft that release.yml created, when somebody pushes its signed tag, and then the OCI image. Check
-# docs/Release.md.
+# docs/contributing/Release.md.
 #
 # If the image fails, the release is already public. Then start this again from the tag. It does not change the release.
 

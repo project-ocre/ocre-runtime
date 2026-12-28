@@ -6,7 +6,7 @@
  */
 
 /*
- * Functions that each platform has to provide, as defined in docs/Platform.md. This is built once for each
+ * Functions that each platform has to provide, as defined in docs/how-it-works/Platform.md. This is built once for each
  * implementation of ocre_platform_load_file().
  */
 

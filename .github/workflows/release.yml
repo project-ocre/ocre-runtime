@@ -3,8 +3,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Prepares a release: tests everything, and creates a draft with all the files. Check docs/Release.md. There is no tag
-# until a person has looked at the draft. Then publish-release.yml does the rest.
+# Prepares a release: tests everything, and creates a draft with all the files. Check
+# docs/contributing/Release.md. There is no tag until a person has looked at the draft. Then publish-release.yml does the
+# rest.
 #
 # Started from another branch than main, it does the same but creates no draft, to try the workflow.
 

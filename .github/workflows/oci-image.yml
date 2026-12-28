@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds and tests the OCI image of Ocre. Only a release also publishes it. Check docs/OciImage.md.
+# Builds and tests the OCI image of Ocre. Only a release also publishes it. Check docs/using/OciImage.md.
 
 name: OCI image
 

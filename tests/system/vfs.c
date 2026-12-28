@@ -742,7 +742,7 @@ static void expect_output(const char *text)
 	TEST_ASSERT_EQUAL_STRING(text, buffer);
 }
 
-/* The driver of docs/vfs/WritingDrivers.md */
+/* The driver of docs/building/application/WritingDrivers.md */
 void test_documentation_driver(void)
 {
 	static const struct {
@@ -2259,7 +2259,7 @@ void test_gpio_more(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
-/* The program of docs/vfs/drivers/gpio.md. The button connects the pin to the ground. */
+/* The program of docs/using/vfs/drivers/gpio.md. The button connects the pin to the ground. */
 void test_documentation_button(void)
 {
 	static const char *const expected[] = {"pressed 1\n", "pressed 2\n", "pressed 3\n"};

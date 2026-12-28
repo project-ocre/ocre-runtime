@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# The list of everything that is in the programs for Linux, with the licenses. Check docs/Sbom.md.
+# The list of everything that is in the programs for Linux, with the licenses. Check docs/contributing/Sbom.md.
 
 option(OCRE_SBOM "Add what is needed to create the SBOM of the programs, with the target sbom" OFF)
 

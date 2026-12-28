@@ -6,7 +6,7 @@
 
 """Check that the licenses of all the files of an SBOM are accepted.
 
-The accepted ones are in licenses.conf. Check docs/Sbom.md.
+The accepted ones are in licenses.conf. Check docs/contributing/Sbom.md.
 """
 
 import argparse
@@ -54,7 +54,8 @@ def main():
         print(f"{number:6} files: {license}")
     if failures:
         print("\n".join(failures))
-        sys.exit("The licenses are not all accepted. Check docs/Sbom.md.")
+        sys.exit(
+            "The licenses are not all accepted. Check docs/contributing/Sbom.md.")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 """Test the OCI image, in the way that its documentation says to use it.
 
-Check docs/tests/PackageTests.md.
+Check docs/contributing/tests/PackageTests.md.
 """
 
 import argparse

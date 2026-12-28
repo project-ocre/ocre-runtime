@@ -7,6 +7,7 @@
 # the manual pages.
 
 import re
+import sys
 from pathlib import Path
 
 from docutils import nodes
@@ -15,6 +16,10 @@ from sphinx.transforms import SphinxTransform
 from sphinx.writers.manpage import ManualPageTranslator
 
 DOCS = Path(__file__).resolve().parent
+sys.path.insert(0, str(DOCS))
+
+from guards import select  # noqa: E402
+
 GITHUB = "https://github.com/project-ocre/ocre-runtime/blob/main"
 
 project = "Ocre"
@@ -29,33 +34,63 @@ extensions = ["breathe", "myst_parser", "sphinxcontrib.mermaid"]
 exclude_patterns = ["README.md"]
 
 # The manual pages of a package for Linux, with "-t man", and "-t daemon" or "-t daemonless". They are the page of each
-# program, with all the commands in it, and the pages of the virtual files, with the drivers that work on Linux.
-# manual_names has the name of the manual page of each of these pages, such as "ocre-vfs-timer(7)".
+# program, and the pages of the virtual files, with the drivers that work on Linux. What is only for other readers is
+# not there: check guards.py. manual_names has the name of each manual page, such as "ocre-vfs-timer(7)".
 manual_names = {}
 
 if tags.has("man"):  # noqa: F821, Sphinx defines it
     package = "daemon" if tags.has("daemon") else "daemonless"  # noqa: F821
     how = "with the Ocre daemon" if package == "daemon" else "without a daemon"
-    man_pages = [(f"cli/{package}", "ocre",
+    man_pages = [("using/cli/ocre", "ocre",
                   f"run WebAssembly containers, {how}", "", 1)]
     if package == "daemon":
-        man_pages.append(("cli/ocred", "ocred", "the Ocre daemon", "", 8))
+        man_pages.append(
+            ("using/cli/ocred", "ocred", "the Ocre daemon", "", 8))
     man_pages += [
-        ("vfs/README", "ocre-vfs", "virtual files for the containers of Ocre", "", 7),
-        ("vfs/Mounting", "ocre-vfs-mounting",
+        ("using/vfs/README", "ocre-vfs",
+         "virtual files for the containers of Ocre", "", 7),
+        ("using/vfs/Mounting", "ocre-vfs-mounting",
          "how to give virtual files to a container of Ocre", "", 7),
     ]
 
-    # The table of the drivers says which ones work on Linux
-    for driver, systems in re.findall(r"^\| \[`(\w+)`\]\(drivers/\w+\.md\) *\|[^|]*\|([^|]*)\|",
-                                      (DOCS / "vfs/README.md").read_text(encoding="utf-8"), re.MULTILINE):
-        if "Linux" in systems:
-            man_pages.append((f"vfs/drivers/{driver}", f"ocre-vfs-{driver}",
+    # The table with the differences between the systems says which drivers work on Linux
+    for driver, linux in re.findall(r"^\| \[`(\w+)`\]\(drivers/\w+\.md#[\w-]+\) *\| *(\w+) *\|",
+                                    (DOCS / "using/vfs/README.md").read_text(encoding="utf-8"), re.MULTILINE):
+        if linux == "Yes":
+            man_pages.append((f"using/vfs/drivers/{driver}", f"ocre-vfs-{driver}",
                               f"the driver {driver} for the virtual files of Ocre", "", 7))
 
     manual_names = {
         page: f"{name}({section})" for page, name, _, _, section in man_pages}
-    manual_names["cli/commands"] = "ocre(1)"
+
+    def manual_text(page):
+        """What is in the manual page of a page"""
+        try:
+            text = (DOCS / f"{page}.md").read_text(encoding="utf-8")
+            text = select(text, package)
+        except ValueError as error:
+            raise ValueError(f"{page}.md, {error}") from None
+
+        # Only the ones of Linux are left
+        for old, new in (("# Differences between the systems\n", "# On Linux\n"),
+                         ("#differences-between-the-systems)", "#on-linux)")):
+            text = text.replace(old, new)
+        text = re.sub(r"\bOn Linux, (\w)",
+                      lambda match: match[1].upper(), text)
+
+        # Without the addresses of links, and without code. A program can use a function of another system.
+        plain = re.sub(r"(?ms)^```.*?^```", "", text)
+        plain = re.sub(r"\]\([^)]*\)", "]", plain)
+        for line in plain.splitlines():
+            if re.search(r"NuttX|Zephyr|[Mm]onolithic|MCUmgr|Kconfig|CONFIG_", line):
+                raise ValueError(
+                    f"{page}.md: this does not exist on Linux: {line}")
+        return text
+
+    manual_texts = {page: manual_text(page) for page in manual_names}
+    manual_anchors = {page: {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+                             for heading in re.findall(r"^#+ (.*)$", text, re.MULTILINE)}
+                      for page, text in manual_texts.items()}
 
     # Only these pages are read. The links to the other ones go to GitHub.
     extensions = ["myst_parser"]
@@ -83,6 +118,21 @@ html_theme_options = {
         "color-brand-primary": "#f0c617",
         "color-brand-content": "#f0c617",
     },
+    # The logo of GitHub is in the page itself, so nothing comes from another server. It has the color of the text.
+    "footer_icons": [
+        {
+            "name": "Ocre on GitHub",
+            "url": "https://github.com/project-ocre/ocre-runtime",
+            "html": """<svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 16 16"><path
+fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38
+0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01
+1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95
+0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09
+2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65
+3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg>""",
+            "class": "",
+        },
+    ],
 }
 
 # Read the Markdown files in the same way as GitHub
@@ -96,6 +146,17 @@ breathe_default_project = "ocre"
 breathe_domain_by_extension = {"h": "c"}
 
 
+def navigation():
+    """The groups of README.md: the level of the heading, its text, and the links to pages in this group"""
+    readme = (DOCS / "README.md").read_text(encoding="utf-8")
+
+    for level, section in re.findall(r"^(###?) (.*?)(?=^###? |\Z)", readme, flags=re.DOTALL | re.MULTILINE):
+        # The text of a link is the name of the page there. It is shorter than the title if the group already says a part.
+        pages = re.findall(r"\[([^\]]*)\]\((\w[^):]*)\.md\)", section)
+        if pages:
+            yield len(level), section.splitlines()[0], pages
+
+
 def add_navigation(app, docname, source):
     """Make the navigation from the links of README.md, so there is only one list of pages.
 
@@ -103,15 +164,49 @@ def add_navigation(app, docname, source):
     if docname != "index":
         return
 
-    readme = (DOCS / "README.md").read_text(encoding="utf-8")
-
-    for section in readme.split("\n## ")[1:]:
-        caption = section.splitlines()[0]
-        pages = re.findall(r"\]\((\w[^):]*)\.md\)", section)
-        if not pages:
-            continue
+    for _, caption, pages in navigation():
         source[0] += f"\n.. toctree::\n   :hidden:\n   :caption: {caption}\n\n"
-        source[0] += "".join(f"   {page}\n" for page in pages)
+        source[0] += "".join(f"   {name} <{page}>\n" for name, page in pages)
+
+
+def nest_navigation(app, pagename, templatename, context, doctree):
+    """Put the groups with a small heading inside of the ones with a large heading.
+
+    Sphinx makes a flat list, with one caption for each group. The small ones become an entry of the list before them,
+    with their pages below it. The theme then adds what is necessary to open and close them."""
+    if "toctree" not in context:
+        return
+
+    # The theme needs it, but the manual pages do not
+    from bs4 import BeautifulSoup
+
+    small = {caption for level, caption, _ in navigation() if level == 3}
+    flat = context["toctree"]
+
+    def nested(**options):
+        soup = BeautifulSoup(flat(**options), "html.parser")
+        for caption in soup.find_all("p", class_="caption"):
+            text = caption.get_text()
+            if text not in small:
+                continue
+
+            pages = caption.find_next_sibling("ul")
+            group = soup.new_tag("li", attrs={"class": ["toctree-l1"]})
+            if pages.find("li", class_="current"):
+                group["class"].append("current")
+            anchor = nodes.make_id(text)
+            link = soup.new_tag("a", attrs={"class": "reference internal",
+                                            "href": f"{context['pathto']('index')}#{anchor}"})
+            link.string = text
+
+            caption.find_previous_sibling("ul").append(group)
+            group.extend([link, pages.extract()])
+            for page in pages.find_all("li", class_="toctree-l1"):
+                page["class"][page["class"].index("toctree-l1")] = "toctree-l2"
+            caption.decompose()
+        return str(soup)
+
+    context["toctree"] = nested
 
 
 def prepare_manual(app, docname, source):
@@ -122,19 +217,12 @@ def prepare_manual(app, docname, source):
     # Sphinx makes the section NAME from the title. What comes before the first section is the description, but the page
     # of a program already has one, after its synopsis.
     title, introduction, sections = re.fullmatch(
-        r"(.*?\n# [^\n]*\n)(.*?)(\n## .*)", source[0], flags=re.DOTALL).groups()
-    if docname != root_doc:
-        source[0] = f"{title}\n## Description\n{introduction}{sections}"
-        return
-
-    # Replace the link to the commands with the commands themselves
-    commands = (DOCS / "cli/commands.md").read_text(encoding="utf-8")
-    commands = commands[commands.index("\n## "):].rstrip()
-    sections, count = re.subn(r"\n## Commands\n.*?(?=\n## )", lambda match: commands + "\n", sections, count=1,
-                              flags=re.DOTALL)
-    if not count:
-        raise ValueError(f"{docname} has no section 'Commands'")
-    source[0] = title + sections
+        r"(.*?\n# [^\n]*\n)(.*?)(\n## .*)", manual_texts[docname], flags=re.DOTALL).groups()
+    if "\n## Description\n" in sections:
+        introduction = ""
+    else:
+        title += "\n## Description\n"
+    source[0] = title + introduction + sections
 
 
 class LinkToGitHub(SphinxTransform):
@@ -163,13 +251,17 @@ class LinkToGitHub(SphinxTransform):
                 continue
 
             name = manual_names.get(node["reftarget"])
-            text = node.children
-            while len(text) == 1 and type(text[0]) is nodes.inline:
-                text = text[0].children
+            anchor = node.get("reftargetid")
+            if name and anchor and anchor not in manual_anchors[node["reftarget"]]:
+                raise ValueError(f"{self.env.docname}.md has a link to {node['reftarget']}.md#{anchor}, which is not in "
+                                 "this manual page")
             if name == this:
                 # It is in this manual page
                 node.replace_self(node.children)
-            elif name and len(text) == 1 and isinstance(text[0], nodes.literal):
+            elif name and node.get("reftargetid") and self.is_in_table(node) and self.is_code(node):
+                # A link to a section, such as the one of an option. The name would make the column too wide.
+                node.replace_self(node.children)
+            elif name and self.is_code(node):
                 # The text is only the name of a program or of a driver
                 node.replace_self(nodes.strong("", name))
             elif name:
@@ -183,6 +275,13 @@ class LinkToGitHub(SphinxTransform):
                     url += f"#{node['reftargetid']}"
                 node.replace_self(nodes.reference(
                     "", "", *node.children, refuri=url))
+
+    @staticmethod
+    def is_code(node):
+        """If the text of a link is only code, such as the name of a driver"""
+        while len(node.children) == 1 and not isinstance(node, nodes.literal):
+            node = node.children[0]
+        return isinstance(node, nodes.literal)
 
     @staticmethod
     def is_in_table(node):
@@ -274,6 +373,8 @@ class ManualTranslator(ManualPageTranslator):
 
 def setup(app):
     app.connect("source-read", add_navigation)
+    # The theme uses the priority 500, and must see the result
+    app.connect("html-page-context", nest_navigation, priority=400)
     app.connect("source-read", prepare_manual)
     app.add_transform(LinkToGitHub)
     app.set_translator("man", ManualTranslator)

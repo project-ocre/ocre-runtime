@@ -17,7 +17,7 @@
 /* Longer than the first line of any message that we know */
 #define FIRST_LINE_MAX 128
 
-/* The same table is in docs/DaemonProtocol.md. A test compares them. */
+/* The same table is in docs/how-it-works/ControlProtocol.md. A test compares them. */
 static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 	[OCRE_IPC_NONE] = {"none", {NULL}, 0, false, false},
 	[OCRE_IPC_INFO] = {"info", {NULL}, 0, false, false},

@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the scripts for a release, without GitHub. Check docs/Release.md."""
+"""Test the scripts for a release, without GitHub. Check docs/contributing/Release.md."""
 
 import hashlib
 import json
@@ -118,7 +118,7 @@ class CheckReleaseTest(Test):
             "[there](https://example.com/a) or [below](#below)", text)
         self.assertNotIn("Something old", text)
         self.assertIn(
-            f"]({url}/docs/OciImage.md) `ghcr.io/somebody/ocre/ocre:{VERSION}`", text)
+            f"]({url}/docs/using/OciImage.md) `ghcr.io/somebody/ocre/ocre:{VERSION}`", text)
 
     def test_tag_exists(self):
         self.git("tag", f"v{VERSION}0")
@@ -283,9 +283,15 @@ class FilesTest(Test):
                 # What it refers to exists
                 pages = [text.split()[0]
                          for text in readme.split(f"/blob/v{VERSION}/")[1:]]
-                self.assertEqual(2, len(pages))
+                # Only the firmware for NuttX has an SSH server, with a link to its section
+                self.assertEqual(
+                    3 if firmware.system == "nuttx" else 2, len(pages))
                 for page in pages:
-                    self.assertTrue((ROOT / page).is_file(), page)
+                    path, _, section = page.partition("#")
+                    self.assertTrue((ROOT / path).is_file(), page)
+                    if section:
+                        self.assertIn(f"\n## {section}\n", (ROOT / path).read_text(
+                            encoding="utf-8").lower())
 
         # The same files give the same archives
         before = {path: path.read_bytes() for path in self.files.iterdir()}

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the pages of docs/cli and docs/vfs document, to find out what the test never used.
+"""What the pages of docs/using/cli and docs/using/vfs document, to find out what the test never used.
 
 Everything has a name, as in "ocre ps", "ocre -v", "ocre container run -k CAPABILITY", or "-D timer,every=TIME".
 """
@@ -124,7 +124,7 @@ class Page:
 
 
 class Drivers:
-    """The drivers in the table of docs/vfs/README.md, and the options in the table of each page"""
+    """The drivers in the table of docs/using/vfs/README.md, and the options in the table of each page"""
 
     def __init__(self, directory):
         self.names = set()

@@ -1,0 +1,103 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Quick start
+
+This page is the shortest way to a running container on [Linux](#linux), [NuttX](#nuttx) and [Zephyr](#zephyr). You only need a computer: for NuttX and Zephyr, it uses their simulators.
+
+## Linux
+
+You need [Docker](https://docs.docker.com/engine/install/), or the [tools on your computer](../building/Linux.md#tools-for-ubuntu). This uses our image with all the tools:
+
+```sh
+git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
+cd ocre-runtime
+docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-linux bash
+```
+
+Build Ocre, together with an image for a first container:
+
+```sh
+cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+make -C build -j4
+cd build
+alias ocre=./src/programs/daemonless/ocre
+```
+
+And run it:
+
+```sh
+ocre run hello-world.wasm
+ocre ps
+ocre images
+```
+
+## NuttX
+
+This runs the firmware in the simulator of NuttX, so you do not need a board. You need Docker, or a Linux computer with [the tools](../building/Nuttx.md#tools). This uses our image with all the tools:
+
+```sh
+git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
+cd ocre-runtime
+docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx bash
+```
+
+Build the firmware, together with an image for a first container, and start it:
+
+```sh
+src/samples/firmware/nuttx/build.sh -i hello-world sim /tmp/ocre
+cd /tmp/ocre
+firmware/nuttx
+```
+
+In the shell that appears:
+
+```
+nsh> ocre run hello-world.wasm
+nsh> poweroff
+```
+
+The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
+
+## Zephyr
+
+This runs the firmware in the simulator of Zephyr, so you do not need a board. You need Docker, or a Linux computer with [the tools](../building/Zephyr.md#tools). This uses our image with all the tools. It is only for x86-64: on another processor, Docker has to emulate it, which is slower:
+
+```sh
+git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
+cd ocre-runtime
+docker run --rm -it --init -v "$PWD:/workspace/ocre-runtime" -w /workspace ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr bash
+```
+
+Get Zephyr. This takes some minutes. It is in the container of Docker, so it is gone when you leave it:
+
+```sh
+. /opt/zephyr-venv/bin/activate
+west init -l ocre-runtime
+west update
+```
+
+Build the firmware, together with an image for a first container, and start it:
+
+```sh
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -t run
+```
+
+In the shell that appears:
+
+```
+ocre:~$ ocre run hello-world.wasm
+```
+
+Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the images and the containers are still there when you start it again.
+
+## What is next
+
+- To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, install a [package](Packages.md) for Debian, Ubuntu, Raspberry Pi OS or Fedora. There is also an [OCI image](OciImage.md) with Ocre inside, for Docker and Podman.
+- To use it on a board, flash the [firmware of a release](../building/samples/firmware.md#the-firmware-of-a-release), or [build the firmware](../building/samples/firmware.md) for [NuttX](../building/samples/firmware.md#nuttx) or [Zephyr](../building/samples/firmware.md#zephyr).
+- Read about [all the commands](cli/ocre.md).
+- [Create and run containers](CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it.
+- [Write your own container](../containers/WritingContainers.md).

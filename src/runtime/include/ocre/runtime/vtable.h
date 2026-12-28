@@ -107,7 +107,7 @@ struct ocre_runtime_create_args {
  * These functions are guaranteed to be operated according to the Ocre Container lifecycle
  * specification.
  *
- * Please refer to docs/CustomRuntime.md for more details, and for a small example.
+ * Please refer to docs/building/application/CustomRuntime.md for more details, and for a small example.
  *
  * Refer to the wamr engine implementation for an example of how to implement this interface.
  */
@@ -118,7 +118,7 @@ struct ocre_runtime_vtable {
 	 * This is the name of the runtime engine. Should be a zero-terminated string.
 	 *
 	 * It should be unique among all registered runtime engines. Please refer to
-	 * docs/CustomRuntime.md for the list of assigned runtime engine names.
+	 * docs/building/application/CustomRuntime.md for the list of assigned runtime engine names.
 	 */
 	const char *const runtime_name;
 

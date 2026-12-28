@@ -7,7 +7,7 @@
 """Test the ocre command line, in the same way for all the programs that have it.
 
 The test types commands in a terminal, and checks what appears there. The
-images come from a web server of the test. Check docs/tests/SystemTests.md.
+images come from a web server of the test. Check docs/contributing/tests/EndToEndTests.md.
 """
 
 import argparse
@@ -37,9 +37,11 @@ from documented import Drivers, Page
 from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-sys.path.append(str(ROOT / "tests/system/docs"))
+sys.path += [str(ROOT / "tests/system/docs"), str(ROOT / "docs")]
 
 import examples  # noqa: E402 pylint: disable=wrong-import-position
+from guards import select  # noqa: E402 pylint: disable=wrong-import-position
+
 APPS = ROOT / "tests/system/apps"
 
 CTRL_C = "\x03"
@@ -497,7 +499,7 @@ class General(TestCase):
     @needs("has_network")
     def test_examples(self):
         # The ones at the end of the page, in this order
-        page = (ROOT / "docs/cli/commands.md").read_text(encoding="utf-8")
+        page = (ROOT / "docs/using/cli/ocre.md").read_text(encoding="utf-8")
         section = page.split("\n## Examples\n")[1]
         commands = [line for line in section.split("```sh\n")[1].split("```")[0].splitlines()
                     if line.startswith("ocre ")]
@@ -1269,7 +1271,7 @@ class Containers(TestCase):
 
     def test_ocre_api(self):
         # It does not exist anymore, so tell the user what to use instead. The messages are the ones of
-        # docs/vfs/FromOcreApi.md.
+        # docs/containers/FromOcreApi.md.
         for command in ("create -n c -k ocre:api", "run -n c -k ocre:api", "run -d -n c -k filesystem -k ocre:api"):
             with self.subTest(command):
                 self.refuses(f"ocre {command} cli.wasm out hello",
@@ -1470,7 +1472,7 @@ class Containers(TestCase):
 
 
 class ExitStatus(TestCase):
-    """What a script gets from a command. The numbers are the ones of docs/cli/commands.md."""
+    """What a script gets from a command. The numbers are the ones of docs/using/cli/ocre.md."""
 
     def status(self, command, terminal=None):
         terminal = terminal or first
@@ -2149,7 +2151,8 @@ class Stop(TestCase):
     @needs("has_wasi_sdk")
     def test_documentation(self):
         # The program and the command are the ones of the documentation. They use the signals of the C library.
-        text = (ROOT / "docs/WritingContainers.md").read_text(encoding="utf-8")
+        text = (
+            ROOT / "docs/containers/WritingContainers.md").read_text(encoding="utf-8")
         section = text.split("\n## Stop\n")[1].split("\n## ")[0]
         program = section.split("```c\n")[1].split("```")[0]
         command = section.split("```sh\n")[1].split("```")[0]
@@ -2800,7 +2803,7 @@ class Devices(TestCase):
         self.ok("ocre kill c")
 
     def test_timerfd(self):
-        # The example of docs/vfs/drivers/timerfd.md starts one. This one does not run, so it is not at its end.
+        # The example of docs/using/vfs/drivers/timerfd.md starts one. This one does not run, so it is not at its end.
         self.ok(
             "ocre run -d -n c -D /dev/timerfd=timerfd cli.wasm out ready read /dev/timerfd")
         self.wait_for_log("c", "ready\n")
@@ -2818,7 +2821,7 @@ class Devices(TestCase):
             "cli.wasm read /dev/null"))
 
     def test_errors(self):
-        # The messages are the ones of docs/vfs/Mounting.md
+        # The messages are the ones of docs/using/vfs/Mounting.md
         one = target.make_directory(first, "one")
         for device, message in (
                 ("/a", "must be PATH=DRIVER[,OPTION[=VALUE]]..."),
@@ -3105,7 +3108,7 @@ class Devices(TestCase):
 @needs("has_wasi_sdk")
 @needs("examples")
 class Documentation(TestCase):
-    """The examples of the virtual files, as they are in docs/vfs"""
+    """The examples of the virtual files, as they are in the documentation"""
 
     def setUp(self):
         super().setUp()
@@ -4633,11 +4636,9 @@ class Attach(TestCase):
         self.fails("ocre attach c", "is not running")
 
 
-# What docs/cli and docs/vfs document, but not every target has, with the attribute of the target that tells it
+# What docs/using/cli and docs/using/vfs document, but not every target has, with the attribute of the target that
+# tells it
 NOT_EVERYWHERE = {
-    "has_socket_option": ["ocre -H SOCKET_PATH"],
-    "has_workdir_option": ["ocre -w WORKDIR"],
-    "has_service_commands": ["ocre boot", "ocre shutdown"],
     "has_network": ["ocre pull", "ocre image pull",
                     "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
                     "-D tcp_server", "-D tcp_server,port=PORT", "-D net"],
@@ -4651,15 +4652,14 @@ NOT_EVERYWHERE = {
 
 
 def documented_commands():
-    """The commands are in one page, and the options of each program are in its own page"""
-    return Page("\n".join((ROOT / f"docs/cli/{name}.md").read_text(encoding="utf-8")
-                          for name in ("commands", "daemon", "daemonless", "firmware")))
+    """What the page says for this target, without what is only for the others"""
+    return Page(select((ROOT / "docs/using/cli/ocre.md").read_text(encoding="utf-8"), target.reader))
 
 
 def compare_with_documentation():
     """Compare what the tests used with what is documented. Returns the differences, as text for the user."""
     page = documented_commands()
-    drivers = Drivers(ROOT / "docs/vfs")
+    drivers = Drivers(ROOT / "docs/using/vfs")
     documented = page.names() | drivers.names
     used = page.parse(f"ocre {target.options}")
     for command, success in Terminal.finished:
@@ -4672,7 +4672,7 @@ def compare_with_documentation():
     differences = (
         (documented - used - missing,
          "The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target "
-         "does not have it, use an attribute in targets.py, and NOT_EVERYWHERE:"),
+         "does not have it, say it in the page, or use an attribute in targets.py, and NOT_EVERYWHERE:"),
         (used - documented,
          "The tests used this with success, but it is not in the documentation:"),
         (not_everywhere - documented,

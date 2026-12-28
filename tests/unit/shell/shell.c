@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Commands of the shell, as defined in docs/cli/commands.md. The messages for humans are not checked. */
+/* Commands of the shell, as defined in docs/using/cli/ocre.md. The messages for humans are not checked. */
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -393,7 +393,7 @@ static void test_run_failure(void)
 	TEST_ASSERT_EQUAL_STRING("Failed to start container: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
-/* The user has to tell these from each other in a script. The numbers are the ones of docs/cli/commands.md. */
+/* The user has to tell these from each other in a script. The numbers are the ones of docs/using/cli/ocre.md. */
 static void test_exit_status(void)
 {
 	static const struct {

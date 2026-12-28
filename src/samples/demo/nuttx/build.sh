@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Build the demo sample for NuttX. Check docs/samples/demo.md.
+# Build the demo sample for NuttX. Check docs/building/samples/demo.md.
 #
 # Usage: build.sh [OPTION...] BOARD [BUILD_DIR]
 #

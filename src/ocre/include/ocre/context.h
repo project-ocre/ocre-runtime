@@ -117,7 +117,7 @@ struct ocre_container_args {
 	 * They are short forms of the driver "bind" in the devices: "/data=bind,src=/source,ro". Each path in the
 	 * container can only be used once, in all the mounts and devices.
 	 *
-	 * On Zephyr and NuttX, files and ":ro" need CONFIG_OCRE_VFS_BIND. Without it, the container is not created.
+	 * On NuttX and Zephyr, files and ":ro" need CONFIG_OCRE_VFS_BIND. Without it, the container is not created.
 	 *
 	 * The Ocre Process should have the necessary permissions to access the source.
 	 *
@@ -136,13 +136,14 @@ struct ocre_container_args {
 	/** @brief Virtual files for the container
 	 *
 	 * Files that are served by drivers of Ocre. The container uses them like any other file. If there is a file
-	 * with the same path in the container, the virtual file hides it. Check docs/vfs/README.md for the drivers.
+	 * with the same path in the container, the virtual file hides it. Check docs/using/vfs/README.md for the
+	 * drivers.
 	 *
 	 * This is a NULL-terminated array of pointers to standard (zero-terminated) character C strings and is in the
 	 * form "PATH=DRIVER[,OPTION[=VALUE]]...". To use one of the characters '=', ',' or '\' in a path, name or
 	 * value, write a '\' before it.
 	 *
-	 * On Zephyr and NuttX, this needs CONFIG_OCRE_VFS. Without it, the container is not created. Only directories
+	 * On NuttX and Zephyr, this needs CONFIG_OCRE_VFS. Without it, the container is not created. Only directories
 	 * with the driver "bind", and without its option "ro", always work.
 	 *
 	 * Example:
@@ -380,7 +381,7 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name, s
  * CONFIG_OCRE_DOWNLOAD on Zephyr. On NuttX, it is in the library with CONFIG_NETUTILS_WEBCLIENT.
  *
  * @param context A pointer to the context that will have the image
- * @param url Where to download it from, with http or https. On Zephyr and NuttX, https needs
+ * @param url Where to download it from, with http or https. On NuttX and Zephyr, https needs
  * CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param name The name of the image
  * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux

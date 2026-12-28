@@ -42,7 +42,7 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
-/* Names. Check "ID Validation" in docs/cli/commands.md. */
+/* Names. Check "ID validation" in docs/using/cli/ocre.md. */
 
 static void test_valid_names(void)
 {

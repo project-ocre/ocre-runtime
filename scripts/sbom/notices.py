@@ -8,7 +8,7 @@
 together with a firmware.
 
 It only needs the SBOM of the firmware. It fails if the text of a license is
-missing. Check docs/Sbom.md.
+missing. Check docs/contributing/Sbom.md.
 """
 
 import argparse

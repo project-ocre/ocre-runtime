@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The default working directory of daemonless in the packages, as described in docs/Packages.md */
+/* The default working directory of daemonless in the packages, as described in docs/using/Packages.md */
 
 #include <pwd.h>
 #include <stdio.h>

@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The requests of docs/DaemonProtocol.md, executed with the Ocre Library as in the firmware. Only NuttX uses this, but
- * nothing in it is for a certain system.
+/* The requests of docs/how-it-works/ControlProtocol.md, executed with the Ocre Library as in the firmware. Only NuttX
+ * and Zephyr use this, but nothing in it is for a certain system.
  */
 
 #include <fcntl.h>

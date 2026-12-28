@@ -27,10 +27,10 @@ struct ocre_error;
  * Zephyr.
  *
  * On Linux, SIGINT and SIGTERM cancel all the downloads of the process: they have their own handlers until the last one
- * returns, and then the process gets the signal as without a download. On Zephyr and NuttX, a second download fails
+ * returns, and then the process gets the signal as without a download. On NuttX and Zephyr, a second download fails
  * while one is running.
  *
- * @param url http or https. On Zephyr and NuttX, https needs CONFIG_OCRE_DOWNLOAD_HTTPS.
+ * @param url http or https. On NuttX and Zephyr, https needs CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param filepath Path of the file to create
  * @param messages File descriptor for the progress, if it is a terminal. Only on Linux
  * @param error Why it failed, without the URL. Check ocre_error_set()

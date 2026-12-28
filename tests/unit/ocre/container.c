@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Life cycle of a container, as defined in <ocre/container.h> and docs/Design.md */
+/* Life cycle of a container, as defined in <ocre/container.h> and docs/how-it-works/Design.md */
 
 #include <errno.h>
 #include <fcntl.h>
