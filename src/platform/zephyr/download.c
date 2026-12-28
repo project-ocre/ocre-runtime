@@ -42,7 +42,11 @@
 
 #include "../common/download.h"
 
-#if defined(CONFIG_OCRE_DOWNLOAD_HTTPS) && !defined(CONFIG_CSPRNG_ENABLED) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM)
+/* Zephyr also counts the generator of native_sim as a source for keys, but its numbers are always the same ones */
+
+#if defined(CONFIG_OCRE_DOWNLOAD_HTTPS) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM) &&                                    \
+	(!defined(CONFIG_CSPRNG_ENABLED) || defined(CONFIG_TEST_CSPRNG_GENERATOR) ||                                   \
+	 defined(CONFIG_FAKE_ENTROPY_NATIVE_SIM))
 #error "CONFIG_OCRE_DOWNLOAD_HTTPS needs a source of random numbers in the hardware (zephyr,entropy in the devicetree)"
 #endif
 

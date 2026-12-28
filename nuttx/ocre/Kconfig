@@ -81,10 +81,10 @@ config OCRE_HTTPS_CA_FILES
 config OCRE_TLS_TEST_RANDOM
 	bool "Allow https with random numbers that can be predicted"
 	default n
-	depends on DEV_URANDOM
+	depends on ARCH_SIM && DEV_URANDOM
 	---help---
-		Only for tests, for example in the simulator. Never use this in a
-		device.
+		The simulator has no source of random numbers, so https is not
+		secure there. This allows it anyway. It does not exist for a device.
 
 config OCRE_CONTAINER_STACK_SIZE
 	int "Stack size of a container"
