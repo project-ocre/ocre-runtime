@@ -957,7 +957,11 @@ class Nuttx(Target):
         """Returns when it has ended"""
         self.console.start_command("pkill -15 ocred")
         if not self.has_messages_in_file:
-            self.console.expect("Ocre daemon stopping")
+            try:
+                self.console.expect("Ocre daemon stopping", 10)
+            except AssertionError:
+                # A board was not restarted since another test, which has sent the messages to a file or stopped ocred
+                pass
         deadline = time.monotonic() + 60
         while True:
             # The commands that wait for a container also end now, and their output can be in the middle of a command

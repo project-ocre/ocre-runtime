@@ -110,6 +110,20 @@ class Terminal:
         self.finished.append((command, success))
         return output.removeprefix("\n"), success
 
+    def wait_for_shell(self, prompt):
+        """The first thing to do with a shell that can still be starting"""
+        for attempt in range(12):
+            # Something that is printed while a serial port is opened can be damaged, and with it the prompt
+            self.type("\r")
+            try:
+                self.expect(prompt, 5)
+                return
+            except Ended:
+                raise
+            except AssertionError:
+                if attempt == 11:
+                    raise
+
     def synchronize(self):
         """Forget everything until now, and wait for a new prompt"""
         self.type("\r")
@@ -207,8 +221,7 @@ class ZephyrShell:
                      rb"(?(erased)(?:(?:\x1b\[[0-9;]*m)*ocre:~\$ )?)")
 
     def setup(self):
-        self.type("\r")
-        self.expect("$ ", 60)
+        self.wait_for_shell("$ ")
         self.type("shell echo off\r")
         self.wait(0.5)
         self.start = len(self.screen) + self.start
@@ -327,8 +340,7 @@ class NuttxShell:
     background = re.compile(r"^sh \[\d+:\d+\]\n", re.MULTILINE)
 
     def setup(self):
-        self.type("\r")
-        self.expect(self.prompt, 60)
+        self.wait_for_shell(self.prompt)
         self.synchronize()
         # The files of the test
         self.run("cd /tmp")
