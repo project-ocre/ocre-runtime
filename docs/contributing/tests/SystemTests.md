@@ -82,7 +82,7 @@ These are the test programs. Each one is built from the file with the same name 
 | `test_input_output` | The redirection of the standard streams of the containers |
 | `test_vfs` | The [virtual files](../../using/vfs/README.md) and the POSIX timers of the Ocre SDK, also with a container that tries to get out of what it was given, and with [random calls](#random-calls) |
 
-`make run-systests` also runs `test_docs`, which is not a program: it is `tests/system/docs/examples.py`, with the [examples of the documentation](#examples-of-the-documentation). Its results are in `test_docs.log`, as for the others. It also runs `test_install`: this builds a small application, `install.c`, only with the files that `make install` gives, and runs it.
+`make run-systests` also runs `test_docs`, which is not a program: it is `tests/system/docs/examples.py`, with the [examples of the documentation](#examples-of-the-documentation). Its results are in `test_docs.log`, as for the others. It also runs `test_install`: this builds a small application, `install.c`, only with the files that `make install` gives, and runs it. And it runs `test_samples`: `samples.sh`, which checks what the samples do if something is missing.
 
 Check the source code of the tests for more details.
 

@@ -38,7 +38,7 @@ If a test fails, its output is printed and the command fails. The logs have the 
 | `tests/unit/ocre` | Ocre Library: life cycle of the library, contexts and containers | The runtime engine |
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
 | `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr, but not for NuttX | The HTTP client and TLS of Zephyr |
-| `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, and the PID file | |
+| `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, the server of a control socket, and the PID file | |
 | `tests/unit/programs` | Parts of the programs. For Linux: what is kept on the disk for each container, its process, and the default working directory of daemonless. For NuttX and Zephyr: how the server executes the requests. For all of them: the errors in the client library | |
 | `tests/unit/vfs` | The [parts of the virtual files](../../how-it-works/VirtualFiles.md#the-parts): the core and each driver, also the ones that are only for NuttX and Zephyr, where the pins are the ones of Zephyr | The container, and the functions of Zephyr |
 | `tests/unit/common` | Helpers for the tests | |
