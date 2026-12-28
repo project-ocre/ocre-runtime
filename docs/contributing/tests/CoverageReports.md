@@ -74,6 +74,16 @@ tests/coverage/report.sh report coverage tests/coverage/build/coverage.json nutt
 
 It needs the sources in the same version as the tests.
 
+## All functions need a test
+
+CI fails if there is a function that no test executes on any of the systems. The last step of the job `Coverage / Report` shows the names of these functions. To check it on your computer, with the same files as for the report:
+
+```sh
+tests/coverage/report.sh check tests/coverage/build/coverage.json nuttx.json zephyr-suites.json zephyr-cli.json
+```
+
+Add a test for each of them, or remove the function if nothing uses it. With the data of only some of the systems, it knows only the functions that these build, and it can fail for one that is only tested on another system. There is no limit for the lines and the branches.
+
 ## What is not in the report
 
 - `src/uthash`, because it is not ours
