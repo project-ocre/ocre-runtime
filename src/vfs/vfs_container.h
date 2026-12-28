@@ -54,6 +54,21 @@ enum ocre_vfs_place {
 struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller),
 				 struct ocre_error *error);
 
+/**
+ * @brief Tell if two containers cannot exist together, because a device of both is the same
+ *
+ * Only for the drivers with conflict(). It does not mount anything. Only on Linux, where nobody holds the devices of a
+ * container that does not run.
+ *
+ * @param devices The ones of a new container, as in ocre_vfs_create(). What is wrong with them is not told here
+ * @param others The ones of another container. NULL stands for one that has everything: then this tells if the new one
+ * has to be compared at all
+ * @param error The reason. Check ocre_error_set(). It is not set without others, or if there is no memory
+ *
+ * @return 0 if they can, -EBUSY if not, or -ENOMEM
+ */
+int ocre_vfs_conflict(const char *const *devices, const char *const *others, struct ocre_error *error);
+
 /** Unmount all the devices, and free everything */
 void ocre_vfs_destroy(struct ocre_vfs *vfs);
 

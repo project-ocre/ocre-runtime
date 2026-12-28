@@ -12,6 +12,15 @@
 
 #include <ocre/platform/config.h>
 
+#ifdef CONFIG_OCRE_VFS_MMIO_MAP
+#include <ocre/platform/mmio.h>
+
+/* The system decides who can use which addresses. The last one is the largest offset in a file. */
+
+#define CONFIG_OCRE_VFS_MMIO_START 0
+#define CONFIG_OCRE_VFS_MMIO_END   (UINTPTR_MAX > INT64_MAX ? INT64_MAX : UINTPTR_MAX)
+#endif
+
 #include "../drivers.h"
 
 /*
@@ -22,9 +31,13 @@
 struct mmio_mount {
 	struct mmio_mount *next;
 	uintptr_t address;
+	uintptr_t registers; /* Where they are mapped, or the same as the address */
 	size_t size;
 	size_t width; /* Of each register, in bytes */
 	bool read_only;
+#ifdef CONFIG_OCRE_VFS_MMIO_MAP
+	struct ocre_platform_mmio *mapping;
+#endif
 };
 
 /* All the ones that exist. Each register belongs to only one of them. */
@@ -37,19 +50,29 @@ static uintptr_t last_address(const struct mmio_mount *mount)
 	return mount->address + mount->size - 1;
 }
 
+static bool overlaps(const struct mmio_mount *one, const struct mmio_mount *other)
+{
+	return one->address <= last_address(other) && other->address <= last_address(one);
+}
+
+static void set_owner(const struct mmio_mount *owner, struct ocre_error *error)
+{
+	ocre_error_set(error, OCRE_ERROR_FAILED, "A container already has the registers from 0x%lx to 0x%lx",
+		       (unsigned long)owner->address, (unsigned long)last_address(owner));
+}
+
 /* Returns false if one of the registers already belongs to somebody */
 static bool take_registers(struct mmio_mount *mount, struct ocre_error *error)
 {
 	pthread_mutex_lock(&mounts_lock);
 
 	const struct mmio_mount *other = mounts;
-	while (other && (other->address > last_address(mount) || mount->address > last_address(other))) {
+	while (other && !overlaps(mount, other)) {
 		other = other->next;
 	}
 
 	if (other) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "A container already has the registers from 0x%lx to 0x%lx",
-			       (unsigned long)other->address, (unsigned long)last_address(other));
+		set_owner(other, error);
 	} else {
 		mount->next = mounts;
 		mounts = mount;
@@ -60,7 +83,20 @@ static bool take_registers(struct mmio_mount *mount, struct ocre_error *error)
 	return !other;
 }
 
-static int mmio_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
+static void release_registers(struct mmio_mount *mount)
+{
+	pthread_mutex_lock(&mounts_lock);
+
+	struct mmio_mount **position = &mounts;
+	while (*position != mount) {
+		position = &(*position)->next;
+	}
+	*position = mount->next;
+
+	pthread_mutex_unlock(&mounts_lock);
+}
+
+static int parse(const struct ocre_vfs_options *options, struct mmio_mount *mount, struct ocre_error *error)
 {
 	uint64_t address = 0;
 	uint64_t size = 0;
@@ -87,20 +123,42 @@ static int mmio_mount(const struct ocre_vfs_options *options, void **mnt, struct
 		return -EINVAL;
 	}
 
-	struct mmio_mount *mount = malloc(sizeof(*mount));
-	if (!mount) {
-		return -ENOMEM;
-	}
-
 	mount->address = (uintptr_t)address;
+	mount->registers = mount->address;
 	mount->size = (size_t)size;
 	mount->width = (size_t)width;
 	mount->read_only = read_only != NULL;
 
-	if (!take_registers(mount, error)) {
-		free(mount);
-		return -EBUSY;
+	return 0;
+}
+
+static int mmio_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
+{
+	struct mmio_mount *mount = calloc(1, sizeof(*mount));
+
+	if (!mount) {
+		return -ENOMEM;
 	}
+
+	int rc = parse(options, mount, error);
+	if (!rc && !take_registers(mount, error)) {
+		rc = -EBUSY;
+	}
+
+	if (rc) {
+		free(mount);
+		return rc;
+	}
+
+#ifdef CONFIG_OCRE_VFS_MMIO_MAP
+	rc = ocre_platform_mmio_open(mount->address, mount->size, mount->read_only, &mount->mapping, &mount->registers,
+				     error);
+	if (rc) {
+		release_registers(mount);
+		free(mount);
+		return rc;
+	}
+#endif
 
 	*mnt = mount;
 
@@ -109,18 +167,31 @@ static int mmio_mount(const struct ocre_vfs_options *options, void **mnt, struct
 
 static void mmio_unmount(void *mnt)
 {
-	pthread_mutex_lock(&mounts_lock);
+	struct mmio_mount *mount = mnt;
 
-	struct mmio_mount **position = &mounts;
-	while (*position != mnt) {
-		position = &(*position)->next;
-	}
-	*position = (*position)->next;
+#ifdef CONFIG_OCRE_VFS_MMIO_MAP
+	ocre_platform_mmio_close(mount->mapping);
+#endif
 
-	pthread_mutex_unlock(&mounts_lock);
-
-	free(mnt);
+	release_registers(mount);
+	free(mount);
 }
+
+#ifdef CONFIG_OCRE_VFS_CONFLICT
+static int mmio_conflict(const struct ocre_vfs_options *options, const struct ocre_vfs_options *other,
+			 struct ocre_error *error)
+{
+	struct mmio_mount mount, owner;
+
+	if (parse(options, &mount, NULL) || parse(other, &owner, NULL) || !overlaps(&mount, &owner)) {
+		return 0;
+	}
+
+	set_owner(&owner, error);
+
+	return -EBUSY;
+}
+#endif
 
 static int mmio_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
@@ -161,7 +232,7 @@ static ssize_t mmio_read(struct ocre_vfs_file *file, void *buffer, size_t size, 
 	/* The buffer of the container can have any alignment */
 
 	for (ssize_t i = 0; i < len; i += mount->width) {
-		const uintptr_t address = mount->address + (size_t)offset + i;
+		const uintptr_t address = mount->registers + (size_t)offset + i;
 		char *out = (char *)buffer + i;
 
 		if (mount->width == 1) {
@@ -184,7 +255,7 @@ static ssize_t mmio_write(struct ocre_vfs_file *file, const void *buffer, size_t
 	ssize_t len = check_range(mount, size, offset);
 
 	for (ssize_t i = 0; i < len; i += mount->width) {
-		const uintptr_t address = mount->address + (size_t)offset + i;
+		const uintptr_t address = mount->registers + (size_t)offset + i;
 		const char *in = (const char *)buffer + i;
 
 		if (mount->width == 1) {
@@ -230,4 +301,7 @@ const struct ocre_vfs_driver ocre_vfs_mmio_driver = {
 	.read = mmio_read,
 	.write = mmio_write,
 	.stat = mmio_stat,
+#ifdef CONFIG_OCRE_VFS_CONFLICT
+	.conflict = mmio_conflict,
+#endif
 };

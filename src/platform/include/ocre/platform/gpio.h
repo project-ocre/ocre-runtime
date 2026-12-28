@@ -78,6 +78,20 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 			    struct ocre_error *error);
 
 /**
+ * @brief Tell if two containers want the same pin
+ *
+ * Only on Linux, where nobody holds the pin of a container that does not run. It does not change the pins.
+ *
+ * @param pin The pin of a new container. What is wrong with it is not told here
+ * @param other The pin of another one
+ * @param error The reason. Check ocre_error_set()
+ *
+ * @return -EBUSY if it is the same pin, or 0 if not, or if one of them cannot be found now
+ */
+int ocre_platform_gpio_conflict(const struct ocre_platform_gpio_options *pin,
+				const struct ocre_platform_gpio_options *other, struct ocre_error *error);
+
+/**
  * @brief Stop using a pin
  *
  * An output keeps its level, if the platform can do this.

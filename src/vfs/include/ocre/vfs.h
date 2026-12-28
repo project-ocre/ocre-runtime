@@ -202,6 +202,18 @@ struct ocre_vfs_driver {
 
 	/** Get the name of an entry of a directory, or -ENOENT after the last one. NULL if there are no directories */
 	int (*readdir)(void *mnt, const char *path, unsigned int index, char *name, size_t size);
+
+	/**
+	 * Tell if two mounts use the same thing, which only one container can have, such as a pin. The first one is of
+	 * a new container, and the other one of a container that exists, but does not have to run. Nothing is mounted
+	 * for this. Return -EBUSY and set the error if it is the same, and 0 if not, or if one of them does not exist
+	 * now.
+	 *
+	 * Only the programs of Linux call this, because there each container has its own process, and no process while
+	 * it is stopped. Everywhere else, mount() finds this out. NULL if containers can share everything.
+	 */
+	int (*conflict)(const struct ocre_vfs_options *options, const struct ocre_vfs_options *other,
+			struct ocre_error *error);
 };
 
 /**

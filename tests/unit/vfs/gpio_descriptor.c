@@ -185,12 +185,6 @@ static void test_edge(void)
 
 int main(void)
 {
-	/* Not with an assertion, which needs a test that it can end */
-
-	if (ocre_vfs_register_driver(&ocre_vfs_gpio_driver)) {
-		return 1;
-	}
-
 	UNITY_BEGIN();
 	RUN_TEST(test_options);
 	RUN_TEST(test_edge);

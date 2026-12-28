@@ -41,6 +41,7 @@
 #include "../../ocre/util/string_array.h"
 #include "../../ocre/util/unique_random_id.h"
 #include "../../ocre/volume.h"
+#include "../../vfs/vfs_container.h"
 #include "answer.h"
 #include "local.h"
 #include "output.h"
@@ -193,7 +194,8 @@ static char *create_directory(const struct local *local, const char *id, char ra
 }
 
 /* An image or a volume must not be removed while a container that uses it is created, because it is not in the list of
- * containers yet. So shared is for who creates one. The lock is released when the file descriptor is closed.
+ * containers yet. So shared is for who creates one, except if the others must not have the same devices. The lock is
+ * released when the file descriptor is closed.
  */
 static int lock_containers(const struct local *local, bool shared, struct ocre_error *error)
 {
@@ -247,7 +249,52 @@ static int save(const char *dir, const struct ocre_container_config *config, str
 	return rc;
 }
 
+static char **get_ids(const struct local *local, struct ocre_error *error);
+
 /* The next functions return zero on success. After a failure, the reason is in the error. */
+
+/* Some devices, such as a pin, belong to one container until it is removed. While it runs, the kernel can prevent that
+ * another one takes them. For the rest of the time, there are only the settings.
+ */
+static int check_devices(const struct local *local, const struct ocre_container_config *config,
+			 struct ocre_error *error)
+{
+	int rc = 0;
+
+	char **ids = get_ids(local, error);
+	if (!ids) {
+		return -1;
+	}
+
+	for (char **id = ids; !rc && *id; id++) {
+		struct store_entry entry;
+		struct ocre_container_config other;
+
+		if (ocre_store_open(local->containers_dir, *id, &entry)) {
+			/* It was removed in the meantime */
+
+			continue;
+		}
+
+		/* If the settings cannot be read, it cannot start either */
+
+		if (!ocre_store_read_config(&entry, &other) && other.devices) {
+			rc = ocre_vfs_conflict((const char *const *)config->devices, (const char *const *)other.devices,
+					       error);
+		}
+
+		ocre_container_config_clear(&other);
+		ocre_store_close(&entry);
+	}
+
+	ocre_util_string_array_free(ids);
+
+	if (rc == -ENOMEM) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
+
+	return rc;
+}
 
 static int create_container(const struct local *local, const char *chosen_id,
 			    const struct ocre_container_config *config, struct ocre_ipc_message *answer,
@@ -276,9 +323,19 @@ static int create_container(const struct local *local, const char *chosen_id,
 		return -1;
 	}
 
-	int lock = lock_containers(local, true, error);
+	/* If two of them were created at the same time, none of them would find the settings of the other one */
+
+	const bool has_exclusive = ocre_vfs_conflict((const char *const *)config->devices, NULL, NULL);
+
+	int lock = lock_containers(local, !has_exclusive, error);
 	if (lock < 0) {
 		return -1;
+	}
+
+	/* Before the check, which already mounts the devices, and so changes the level of an output */
+
+	if (has_exclusive && check_devices(local, config, error)) {
+		goto finish;
 	}
 
 	char *dir = create_directory(local, chosen_id, random_id, error);

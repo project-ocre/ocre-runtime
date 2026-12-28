@@ -530,38 +530,44 @@ const char *ocre_vfs_directory(struct ocre_vfs *vfs, unsigned int index, const c
 	return NULL;
 }
 
+/* Cuts a copy of a device into its parts. The options have to be freed, also after a failure. */
+static int parse_device(const char *device, char *copy, char **path, const struct ocre_vfs_driver **driver,
+			struct ocre_vfs_options *options, struct ocre_error *error)
+{
+	char *text = copy;
+	char *name;
+
+	if (cut_token(&text, "=", path) != '=') {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Invalid device '%s': it has to be PATH=DRIVER[,OPTION[=VALUE]]...", device);
+		return -EINVAL;
+	}
+
+	const char delimiter = cut_token(&text, ",", &name);
+
+	*driver = get_driver(name);
+	if (!*driver) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no driver '%s'", name);
+		return -ENODEV;
+	}
+
+	return delimiter ? parse_options(*driver, text, options, error) : 0;
+}
+
 static int mount_device(struct ocre_vfs *vfs, const char *device, const char *context_workdir, struct ocre_error *error)
 {
 	struct ocre_vfs_options options = {.context_workdir = context_workdir};
+	const struct ocre_vfs_driver *driver;
 	char *copy = strdup(device);
-	char *text = copy;
-	char *path, *name;
-	int rc = -EINVAL;
+	char *path;
 
 	if (!copy) {
 		return -ENOMEM;
 	}
 
-	if (cut_token(&text, "=", &path) != '=') {
-		ocre_error_set(error, OCRE_ERROR_FAILED,
-			       "Invalid device '%s': it has to be PATH=DRIVER[,OPTION[=VALUE]]...", device);
+	int rc = parse_device(device, copy, &path, &driver, &options, error);
+	if (rc) {
 		goto finish;
-	}
-
-	char delimiter = cut_token(&text, ",", &name);
-
-	const struct ocre_vfs_driver *driver = get_driver(name);
-	if (!driver) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no driver '%s'", name);
-		rc = -ENODEV;
-		goto finish;
-	}
-
-	if (delimiter) {
-		rc = parse_options(driver, text, &options, error);
-		if (rc) {
-			goto finish;
-		}
 	}
 
 	struct ocre_vfs_mount *mount;
@@ -603,6 +609,72 @@ finish:
 
 	return rc;
 }
+
+#ifdef CONFIG_OCRE_VFS_CONFLICT
+
+/* Compares a device with all the ones of another container */
+static int compare_device(const struct ocre_vfs_driver *driver, const struct ocre_vfs_options *options,
+			  const char *const *others, struct ocre_error *error)
+{
+	int rc = 0;
+
+	for (; !rc && *others; others++) {
+		struct ocre_vfs_options other_options = {0};
+		const struct ocre_vfs_driver *other_driver;
+		char *copy = strdup(*others);
+		char *path;
+
+		if (!copy) {
+			return -ENOMEM;
+		}
+
+		rc = parse_device(*others, copy, &path, &other_driver, &other_options, NULL);
+		if (!rc && driver == other_driver) {
+			rc = driver->conflict(options, &other_options, error);
+		} else if (rc != -ENOMEM) {
+			/* A container that cannot start has nothing */
+
+			rc = 0;
+		}
+
+		free(other_options.items);
+		free(copy);
+	}
+
+	return rc;
+}
+
+int ocre_vfs_conflict(const char *const *devices, const char *const *others, struct ocre_error *error)
+{
+	int rc = 0;
+
+	for (; !rc && devices && *devices; devices++) {
+		struct ocre_vfs_options options = {0};
+		const struct ocre_vfs_driver *driver;
+		char *copy = strdup(*devices);
+		char *path;
+
+		if (!copy) {
+			return -ENOMEM;
+		}
+
+		rc = parse_device(*devices, copy, &path, &driver, &options, NULL);
+		if (!rc && driver->conflict) {
+			rc = others ? compare_device(driver, &options, others, error) : -EBUSY;
+		} else if (rc != -ENOMEM) {
+			/* If something is wrong with it, ocre_vfs_create() tells it */
+
+			rc = 0;
+		}
+
+		free(options.items);
+		free(copy);
+	}
+
+	return rc;
+}
+
+#endif /* CONFIG_OCRE_VFS_CONFLICT */
 
 static int init_cond(pthread_cond_t *cond)
 {

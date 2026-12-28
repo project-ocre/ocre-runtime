@@ -1580,6 +1580,66 @@ void test_volume_lock(void)
 	}
 }
 
+#ifdef __linux__
+
+/* As if the container had been created with this device */
+static void give_device(const char *id, const char *device)
+{
+	char path[256];
+
+	snprintf(path, sizeof(path), WORKDIR "/containers/%s/config", id);
+
+	FILE *f = fopen(path, "a");
+	TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+
+	/* Each setting ends with a zero byte */
+
+	TEST_ASSERT_GREATER_THAN_INT(0, fprintf(f, "device=%s%c", device, '\0'));
+	TEST_ASSERT_EQUAL_INT(0, fclose(f));
+}
+
+/* A register belongs to a container until it is removed, also if it never runs. This only compares the settings: the
+ * first container is not created with the command, because this would use the registers of the computer.
+ */
+void test_devices_of_stopped_container(void)
+{
+	static const char create_command[] = " create -n other -D /r=mmio,addr=0x1008,size=4 return0.wasm 2>&1";
+	static const char owned[] = "A container already has the registers from 0x1000 to 0x100f\n";
+	char command[256];
+	char output[1024];
+
+	create("return0.wasm", "id", true, NULL);
+
+	/* As another process that creates it at the same time. It has the lock, and its settings are not there yet. */
+
+	int fd = open(WORKDIR "/containers", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(0, flock(fd, LOCK_SH));
+
+	snprintf(command, sizeof(command), "timeout 1 " OCRE_PATH "%s", create_command);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(124, run(command, output, sizeof(output)), output);
+
+	/* Without such a device, nobody has to wait */
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0, run(TIMEOUT OCRE_PATH " create -n free -D /n=null return0.wasm 2>&1", output, sizeof(output)),
+		output);
+
+	give_device("id", "/r=mmio,addr=0x1000,size=16");
+	close(fd);
+
+	snprintf(command, sizeof(command), TIMEOUT OCRE_PATH "%s", create_command);
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, owned), output);
+
+	/* It was not created, and the other containers can still be */
+
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "other", NULL));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm free", output, sizeof(output)));
+}
+
+#endif
+
 /* The option "-w" comes first, then OCRE_WORKDIR, and then the default directory */
 void test_workdir_variable(void)
 {
@@ -1686,6 +1746,9 @@ int main(void)
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_auto_remove_failures);
 	RUN_TEST(test_volume_lock);
+#ifdef __linux__
+	RUN_TEST(test_devices_of_stopped_container);
+#endif
 	RUN_TEST(test_workdir_variable);
 	return UNITY_END();
 }

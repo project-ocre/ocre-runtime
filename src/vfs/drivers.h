@@ -30,8 +30,8 @@ extern const struct ocre_vfs_driver ocre_vfs_bind_driver;	/**< A file or a direc
 extern const struct ocre_vfs_driver ocre_vfs_messages_driver;	/**< Messages from one container to others */
 extern const struct ocre_vfs_driver ocre_vfs_stream_driver;	/**< Connections between a server and its clients */
 extern const struct ocre_vfs_driver ocre_vfs_pipe_driver;	/**< Connections between exactly two containers */
-extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;	/**< A pin. Only on Zephyr and NuttX */
-extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;	/**< Registers. Only on Zephyr and NuttX */
+extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;	/**< A pin of the board */
+extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;	/**< The registers of a device */
 
 /**
  * @brief Copy the first line of what a container wrote, without the end of the line

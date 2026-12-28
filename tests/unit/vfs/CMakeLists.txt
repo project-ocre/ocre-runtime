@@ -116,8 +116,8 @@ target_compile_definitions(test_vfs_pipe_memory PRIVATE
     PIPE_IN_MEMORY
 )
 
-# The drivers that Linux does not have. The core of the test is the one of Linux, so the tests register them. The first
-# one is with the platform code for Zephyr, and the functions of Zephyr that it needs.
+# The drivers for the hardware, as on the other systems. What is in the test replaces the driver of the library. The
+# first one is with the platform code for Zephyr, and the functions of Zephyr that it needs.
 
 ocre_add_unit_test(vfs_gpio
     SOURCES
@@ -151,3 +151,24 @@ ocre_add_unit_test(vfs_mmio
 target_compile_options(test_vfs_mmio PRIVATE
     "SHELL:-include ${CMAKE_CURRENT_LIST_DIR}/mmio_range.h"
 )
+
+# The same drivers with the platform code for Linux. The devices are files in the directory of the test.
+foreach(driver gpio mmio)
+    ocre_add_unit_test(vfs_${driver}_linux
+        SOURCES
+            ${driver}_linux.c
+            ../../../src/vfs/drivers/${driver}.c
+            ../../../src/platform/linux/${driver}.c
+        LIBRARIES OcreTestVfs OcrePlatform
+    )
+
+    target_compile_definitions(test_vfs_${driver}_linux PRIVATE
+        CONFIG_OCRE_VFS_CONFLICT=1
+        CONFIG_OCRE_VFS_MMIO_MAP=1
+        OCRE_LINUX_DEV="${driver}-dev"
+        OCRE_LINUX_UIO="${driver}-uio"
+    )
+endforeach()
+
+# The kernel is a fake
+target_link_options(test_vfs_gpio_linux PRIVATE -Wl,--wrap=ioctl -Wl,--wrap=open)
