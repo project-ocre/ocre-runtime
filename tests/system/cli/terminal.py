@@ -171,8 +171,8 @@ class LinuxTerminal(ProcessTerminal):
         super().__init__(["sh", "-i"], cwd=directory, env=environment)
         os.set_blocking(self.fd, True)
         self.type(f"stty -echo; {setup}\r")
-        self.wait(0.3)
-        self.type("echo READY\r")
+        # If the shell is slow to start, the terminal still repeats this. That must not look like the answer.
+        self.type("echo REA''DY\r")
         self.expect("READY\n")
         self.expect(self.prompt)
 
