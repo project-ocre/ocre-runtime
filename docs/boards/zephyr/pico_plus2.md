@@ -12,7 +12,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | Two Arm Cortex-M33 cores | One is used |
 | Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
 | 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../BuildSystemZephyr.md#storage-partition) |
-| 520 KB of internal RAM | Used by the firmware, and for the stacks of the containers |
+| 520 KB of internal RAM | Used by the firmware, and for the stacks of the [containers](#memory) |
 | 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
 | Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
 | Bluetooth | Not used |
@@ -141,7 +141,7 @@ After you flash it and connect to the network:
 ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
 ```
 
-It takes less than a second to connect to each server, and there are two for GitHub releases. An image of 150 KB needs about 9 seconds in total. During the download, 46 KB of the internal RAM are used, and about 260 KB are still free.
+It takes less than a second to connect to each server, and there are two for GitHub releases. An image of 150 KB needs about 9 seconds in total. The [memory](#memory) for it is in the internal RAM.
 
 ### Save the password
 
@@ -165,6 +165,21 @@ ocre:~$ wifi cred auto_connect
 ```
 
 The password is in the flash without encryption. Everybody with the board can read it. `wifi cred delete` does not remove it from the file, so use `fs rm /lfs/settings` and reset the board. Before you give the board to somebody else, write a complete `merged.hex`, which replaces the whole storage.
+
+## Memory
+
+The board has two kinds of RAM. The external one is much larger, but slower:
+
+| Memory | What is there |
+|--------|---------------|
+| External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
+| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stack of each container that runs, with 8 KB |
+
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 14 containers of a small test program. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
+
+About 220 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 14 containers run.
+
+[Memory](../../ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 
 ## LED
 

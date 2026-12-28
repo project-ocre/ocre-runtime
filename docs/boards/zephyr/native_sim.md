@@ -108,6 +108,10 @@ IPv4 unicast addresses (max 1):
 
 With NSOS, a web server on your computer has the address `127.0.0.1`. The [first example](../../vfs/README.md#the-first-example) of the virtual files downloads an image in this way.
 
+## Memory
+
+There is only one kind of memory, the one of your computer. Everything of the containers is in the 10 MB for `malloc()`, except the stacks: they are in the system heap of Zephyr, as on the real boards. In the `firmware` sample, it has 128 KB, with `CONFIG_HEAP_MEM_POOL_SIZE`.
+
 ## Test
 
 CI uses `native_sim/native/64` for the [system tests on Zephyr](../../tests/SystemTests.md#zephyr), and for the [end-to-end tests](../../tests/SystemTests.md#on-native_sim-and-in-qemu) of the `firmware` sample. The second link explains how to run them on your computer.

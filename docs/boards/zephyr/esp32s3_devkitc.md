@@ -11,7 +11,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 |---------|---------|
 | Two Xtensa LX7 cores | One is used, as `esp32s3_devkitc/esp32s3/procpu` |
 | Flash, depending on the module | 8 MB are used: 4 MB for the firmware, and 4 MB for the [storage partition](../../BuildSystemZephyr.md#storage-partition). It [can be larger](#storage) |
-| 512 KB of internal RAM | Used by the firmware, and by the stacks of the containers |
+| 512 KB of internal RAM | Used by the firmware, and by the stacks of the [containers](#memory) |
 | External RAM (PSRAM), depending on the module | Used by the containers |
 | Wi-Fi | Supported by the `firmware` sample. It needs [libraries of Espressif](#wi-fi) |
 | Bluetooth | Not used |
@@ -162,6 +162,23 @@ ocre:~$ wifi cred auto_connect
 ```
 
 The password is in the flash without encryption. Everybody with the board can read it.
+
+## Memory
+
+The chip has internal RAM, and the module can have a larger external one, which is slower:
+
+| Memory | What is there |
+|--------|---------------|
+| External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
+| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stack of each container that runs, with 8 KB |
+
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 96 KB of it for the stacks. This was enough for 9 containers of a small test program, with the Wi-Fi connected. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
+
+About 97 KB of the internal RAM are left for everything else, and a download with https needs about 60 KB of them. **So do not only increase the size for the stacks:** with 128 KB, 13 containers can run, but then https can fail. If you do not need https, this is fine.
+
+With a module without external RAM, only the `mini` sample can be used. There, everything is in the internal RAM.
+
+[Memory](../../ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 
 ## LED
 

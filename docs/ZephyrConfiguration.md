@@ -171,7 +171,7 @@ With this, `ocre logs` and `ocre_container_logs()` show the last output of a con
 
 A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console.
 
-The memory is in the C library heap. It is allocated when the container starts for the first time, and freed when the container is removed.
+The memory is in the external RAM with `CONFIG_SHARED_MULTI_HEAP`, otherwise in the C library heap. It is allocated when the container starts for the first time, and freed when the container is removed.
 
 ## Memory
 
@@ -179,8 +179,8 @@ Three areas of memory are used:
 
 | Area | Used for | How to change its size |
 |------|----------|------------------------|
-| C library heap (`malloc()`) | Ocre. Also the images and the containers, if `CONFIG_SHARED_MULTI_HEAP` is not enabled | `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE`. With -1, the default for most boards, it is all the RAM that is not used by something else |
-| External RAM | The images and the containers, if `CONFIG_SHARED_MULTI_HEAP=y` | It depends on the board |
+| C library heap (`malloc()`) | Ocre. Also the images, the containers and their logs, if `CONFIG_SHARED_MULTI_HEAP` is not enabled | `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE`. With -1, the default for most boards, it is all the RAM that is not used by something else |
+| External RAM | The images, the containers and their logs, if `CONFIG_SHARED_MULTI_HEAP=y` | It depends on the board |
 | System heap of Zephyr | The stacks of the containers | `CONFIG_HEAP_MEM_POOL_SIZE`. Ocre asks for at least 32 KB |
 
 ### How much is needed
@@ -214,7 +214,7 @@ The RAM includes the system heap, the [threads](#threads) that the containers ca
 
 ### External RAM
 
-With `CONFIG_SHARED_MULTI_HEAP=y`, the images and the memory of the containers are always allocated in the external RAM (`SMH_REG_ATTR_EXTERNAL`). Ocre never uses the internal RAM for them in this case.
+With `CONFIG_SHARED_MULTI_HEAP=y`, the images, the memory of the containers and their logs are always allocated in the external RAM (`SMH_REG_ATTR_EXTERNAL`). Ocre never uses the internal RAM for them in this case.
 
 Something has to add the external RAM to the shared multi heap when the board starts. Some drivers of Zephyr do it, such as `CONFIG_MEMC_STM32_OSPI_PSRAM` for the `b_u585i_iot02a` board. If nobody does it, Ocre cannot start, and the firmware can crash in `ocre_initialize()`. In this case, disable `CONFIG_SHARED_MULTI_HEAP`.
 
@@ -230,7 +230,9 @@ These are the samples that use the external RAM on the boards that have it:
 | `pico_plus2/rp2350b/m33_0/w` | `mini`, `demo` and `firmware` | By Ocre, for every application |
 | `esp32s3_devkitc` | `mini`, `demo` and `firmware` | In the file of each sample for this board |
 
-On NuttX, the three samples for the Pico Plus 2 W and for the ESP32-S3 also use it, as a part of the heap.
+The pages of the boards say how many containers can run, and what is left of the internal RAM.
+
+On NuttX, the three samples for the Pico Plus 2 W and for the ESP32-S3 also use it, as the heap of the programs.
 
 ### Stacks
 
@@ -306,7 +308,7 @@ The commands say why they fail, and in your own application, the [last parameter
 | Crash in `ocre_initialize()` | `CONFIG_SHARED_MULTI_HEAP=y`, but there is no external RAM. Or the stack of the thread is too small |
 | `Failed to create directory ...` when the context is created | The file system is not mounted, or the parent of the working directory does not exist |
 | `Failed to initialize the container: ...` | The log has `Failed to initialize mutex: rc=12`: increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT`. Or `Failed to initialize stop conditional variable: rc=12`: increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
-| `Failed to create the thread of the container: ...` | The log has `Failed to create thread: rc=11`: increase `CONFIG_POSIX_THREAD_THREADS_MAX`. With `rc=22`, there is no memory for the stack: increase `CONFIG_HEAP_MEM_POOL_SIZE` |
+| `Failed to create the thread of the container, probably there is not enough memory: ...` | The log has `Failed to create thread: rc=11`: increase `CONFIG_POSIX_THREAD_THREADS_MAX`. With `rc=22`, there is no memory for the stack: increase `CONFIG_HEAP_MEM_POOL_SIZE` |
 | `WAMR Zephyr thread create failed: worker pool exhausted` | The containers use all their [threads](#threads). Increase `CONFIG_OCRE_CONTAINER_THREADS` |
 | `WAMR Zephyr thread create failed: pool is not prepared` | `CONFIG_OCRE_CONTAINER_THREADS` is 0 |
 | `Failed to initialize the virtual files: ...` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
