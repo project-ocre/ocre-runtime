@@ -31,6 +31,13 @@
 #include <zephyr/net/tls_credentials.h>
 #endif
 
+#ifdef CONFIG_OCRE_TLS_EXTERNAL_RAM
+#include <mbedtls/platform.h>
+#include <zephyr/init.h>
+#include <zephyr/multi_heap/shared_multi_heap.h>
+#include <zephyr/sys/math_extras.h>
+#endif
+
 #include <ocre/platform/download.h>
 
 #include "../common/download.h"
@@ -287,6 +294,40 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 
 	return download->complete || has_next_chunk(rsp) ? 0 : wait_for_data(download, rsp->data_len);
 }
+
+#ifdef CONFIG_OCRE_TLS_EXTERNAL_RAM
+/* The heap of the C library is in the internal RAM. If something else needs a part of it, such as the SSH server, there
+ * is not enough for a large certificate, and Mbed TLS only tells that the certificate is not trusted. Zephyr has the
+ * option CONFIG_MBEDTLS_ENABLE_HEAP to put it somewhere else, but this heap has no lock, and SSH and a download can use
+ * it at the same time.
+ */
+static void *allocate_external(size_t count, size_t size)
+{
+	size_t len;
+
+	if (size_mul_overflow(count, size, &len)) {
+		return NULL;
+	}
+
+	void *ptr = shared_multi_heap_aligned_alloc(SMH_REG_ATTR_EXTERNAL, sizeof(uint64_t), len);
+	if (ptr) {
+		memset(ptr, 0, len);
+	}
+
+	return ptr;
+}
+
+static int use_external_ram(void)
+{
+	return mbedtls_platform_set_calloc_free(allocate_external, shared_multi_heap_free);
+}
+
+/* Before the first allocation, which is in the initialization of Mbed TLS */
+#define USE_EXTERNAL_RAM_PRIORITY 0
+BUILD_ASSERT(USE_EXTERNAL_RAM_PRIORITY < CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
+
+SYS_INIT(use_external_ram, POST_KERNEL, USE_EXTERNAL_RAM_PRIORITY);
+#endif
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 /* A string in the PEM format. It is empty if the build has no certificates. */
