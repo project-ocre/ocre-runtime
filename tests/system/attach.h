@@ -339,7 +339,7 @@ static void terminate_attached(const char *command)
 
 void test_attach_terminated_with_a_full_terminal(void)
 {
-	attach_run("((while sleep 0.02; do seq 2000; done) | " OCRE_CLI
+	attach_run("((while sleep 0.02 && seq 2000; do :; done) | " OCRE_CLI
 		   " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1",
 		   "");
 	terminate_attached("exec " OCRE_CLI " attach id 2> /dev/null");
