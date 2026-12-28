@@ -49,6 +49,8 @@
 #define CONFIG_OCRE_VFS_PIPE		 1    /**< The driver 'pipe' */
 #define CONFIG_OCRE_VFS_STREAM_SIZE	 1024 /**< Maximum size of a packet of 'stream' and 'pipe' in bytes */
 #define CONFIG_OCRE_VFS_STREAM_QUEUE	 4    /**< How many clients can wait for each server of 'stream' */
+#define CONFIG_OCRE_IMAGE_MAX_FILES	 4096 /**< How many files an image can have */
+#define CONFIG_OCRE_IMAGE_GZIP		 1    /**< Images that are compressed with gzip */
 
 /** How many bytes of the output of each container are kept. It can be set in the build. Without logs, it is 0. */
 #ifndef CONFIG_OCRE_CONTAINER_LOG_SIZE

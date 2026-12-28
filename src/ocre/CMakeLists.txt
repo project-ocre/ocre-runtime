@@ -59,6 +59,10 @@ if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
     )
 endif()
 
+if(NOT CONFIG_OCRE)
+    add_subdirectory(oci)
+endif()
+
 include (../../cmake/state_information.cmake)
 
 if(OCRE_IMAGES)

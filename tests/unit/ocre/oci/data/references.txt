@@ -1,0 +1,100 @@
+# @copyright Copyright (c) contributors to Project Ocre,
+# which has been established as Project Ocre a Series of LF Projects, LLC
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Cases for the names of images. The tests of ocre-image and of Ocre use the same file, so change both together.
+#
+# RESULT NAME PARSED, with a tab between them. PARSED is HOST|PATH|TAG|DIGEST. A name without HOST is only for an image that
+# is already there.
+
+# With a registry
+ok	ghcr.io/user/hello:1.0	ghcr.io|user/hello|1.0|
+ok	ghcr.io/user/hello	ghcr.io|user/hello|latest|
+ok	ghcr.io/user/hello@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	ghcr.io|user/hello||sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ok	ghcr.io/user/hello:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	ghcr.io|user/hello|1.0|sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ok	docker.io/library/hello	docker.io|library/hello|latest|
+ok	192.168.1.2:5000/hello:a	192.168.1.2:5000|hello|a|
+ok	localhost:5000/a/b/c/d	localhost:5000|a/b/c/d|latest|
+ok	[::1]:5000/hello	[::1]:5000|hello|latest|
+ok	[fe80::1]/hello	[fe80::1]|hello|latest|
+ok	My-Host.example/hello	My-Host.example|hello|latest|
+ok	host:65535/x	host:65535|x|latest|
+
+# Without one
+ok	hello:1.0	|hello|1.0|
+ok	hello	|hello|latest|
+ok	user/hello:1.0	|user/hello|1.0|
+ok	localhost/hello:1.0	|localhost/hello|1.0|
+ok	hello.wasm	|hello.wasm|latest|
+ok	hello@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	|hello||sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+# The path
+ok	user/a.b_c__d-e--f/0	|user/a.b_c__d-e--f/0|latest|
+ok	a.b/c.d	a.b|c.d|latest|
+error	
+error	Hello
+error	ghcr.io/User/hello
+error	ghcr.io/
+error	ghcr.io//hello
+error	ghcr.io/hello/
+error	/hello
+error	a..b
+error	a___b
+error	a._b
+error	-a
+error	a-
+error	_a
+error	a b
+error	ghcr.io/a/../b
+error	a%0a
+error	%c3%a4
+error	docker.io/hello
+error	docker.io/hello:1.0
+error	https://ghcr.io/user/hello
+ok	a.b/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc	a.b|ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|latest|
+error	a.b/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ok	ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc	|ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|latest|
+error	cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+
+# The registry
+error	host:/x
+error	host:0/x
+error	host:65536/x
+error	host:05/x
+error	host:5a/x
+error	a..b/x
+error	.a/x
+error	a./x
+error	-a.b/x
+error	a-.b/x
+error	a_b.c/x
+error	user@host.example/x
+error	[::1/x
+error	[]:1/x
+error	[g::]/x
+error	a:1:2/x
+
+# The tag
+ok	a:_-.A9	|a|_-.A9|
+ok	a:tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	|a|tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+error	a:
+error	a:ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt
+error	a:.b
+error	a:-b
+error	a:b:c
+error	a:b/c:d
+error	a:b c
+error	a:%c3%a4
+
+# The digest
+error	a@
+error	a@sha256:
+error	a@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde
+error	a@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0
+error	a@shA256:0123456789Abcdef0123456789Abcdef0123456789Abcdef0123456789Abcdef
+error	a@sha512:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+error	a@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+error	@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+error	a@md5:00000000000000000000000000000000
+error	a:@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

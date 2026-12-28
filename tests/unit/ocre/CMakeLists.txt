@@ -188,3 +188,5 @@ ocre_add_unit_test(restart
 target_include_directories(test_restart PRIVATE
     ../../../src/ocre
 )
+
+add_subdirectory(oci)
