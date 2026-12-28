@@ -37,7 +37,9 @@
 #define CONFIG_OCRE_VFS_TCP_CLIENT	 1    /**< The driver 'tcp_client' */
 #define CONFIG_OCRE_VFS_TCP_SERVER	 1    /**< The driver 'tcp_server' */
 #define CONFIG_OCRE_VFS_NET		 1    /**< The driver 'net' */
-#define CONFIG_OCRE_VFS_NET_SOCKETS	 256  /**< Connections and servers for each virtual file for the network */
+#define CONFIG_OCRE_VFS_NET_UDP		 1    /**< UDP in the driver 'net' */
+#define CONFIG_OCRE_VFS_NET_SOCKETS	 256  /**< Sockets for each virtual file for the network */
+#define CONFIG_OCRE_VFS_NET_LOOKUPS	 4    /**< How many names each of them can look up at the same time */
 #define CONFIG_OCRE_VFS_TCP_QUEUE	 128  /**< How many clients can wait for accept(), for each server */
 #define CONFIG_OCRE_VFS_BIND		 1    /**< The driver 'bind' */
 #define CONFIG_OCRE_VFS_MESSAGES	 1    /**< The driver 'messages' */

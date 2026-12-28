@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#define _GNU_SOURCE /* EAI_NODATA */
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -14,7 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -27,15 +30,17 @@
 LOG_MODULE_REGISTER(vfs_net, CONFIG_OCRE_LOG_LEVEL);
 
 /*
- * TCP connections, with three drivers:
+ * The network, with three drivers:
  *
  * - tcp_client: each time that the file is opened, it is a new connection to the server of the options dst=HOST and
- *   port=PORT. Without them, it is a directory, and the name of the file is HOST:PORT.
+ *   port=PORT.
  * - tcp_server: the file is a server, and accept() gives a new file for each client.
- * - net: a directory with both of them, tcp/HOST:PORT and listen/PORT.
+ * - net: a directory with both of them, tcp/HOST:PORT and tcp-listen/[ADDRESS:]PORT, and with UDP, udp/HOST:PORT and
+ *   udp-listen/[ADDRESS:]PORT. dns/NAME has the addresses of a name, and sockets/NUMBER what is known about an open
+ *   socket.
  *
- * What is written is sent, and what is received can be read. When the other side closes the connection, a read returns
- * the end of the file.
+ * What is written is sent, and what is received can be read. When the other side closes a connection, a read returns
+ * the end of the file. With UDP, each read and each write is one datagram.
  */
 
 #ifndef MSG_NOSIGNAL
@@ -49,6 +54,21 @@ LOG_MODULE_REGISTER(vfs_net, CONFIG_OCRE_LOG_LEVEL);
 #define KEEP_ALIVE_IDLE	    60
 #define KEEP_ALIVE_INTERVAL 10
 #define KEEP_ALIVE_COUNT    6
+
+/* The file of a name has at most so many addresses */
+
+#define MAX_ADDRESSES	    16
+
+/* A line with an address is never longer: "[IPv6%4294967295]:65535", and its end. This is also what a read of a
+ * datagram needs for it, so that it does not depend on the address if the datagram fits. */
+
+#define ADDRESS_LINE	    64
+
+union socket_address {
+	struct sockaddr any;
+	struct sockaddr_in ip4;
+	struct sockaddr_in6 ip6;
+};
 
 /* Protects what is shared with the threads: a part of the mounts and of the connections, and the numbers of users */
 
@@ -71,44 +91,86 @@ struct addresses {
 
 enum layout {
 	ONE_CLIENT, /* The file is a connection to the target */
-	ANY_CLIENT, /* A directory with HOST:PORT */
 	ONE_SERVER, /* The file is a server */
-	WHOLE_NET,  /* A directory with tcp/HOST:PORT and listen/PORT */
+	WHOLE_NET,  /* The directory of the driver net */
+};
+
+/* What the options of the driver net allow */
+
+enum {
+	ALLOW_CONNECT = 1 << 0,
+	ALLOW_LISTEN = 1 << 1,
+	ALLOW_UDP = 1 << 2,
 };
 
 struct net_mount {
 	enum layout layout;
 	struct target *target; /* Only for ONE_CLIENT */
-	uint16_t port;	       /* Only for ONE_SERVER */
+	unsigned int allowed;  /* Only for WHOLE_NET */
+	uint16_t port;	       /* Of the server. For WHOLE_NET, it is the only one that is allowed, or 0 for all */
 	char *interface;       /* NULL for all of them */
-	unsigned int sockets;  /* Of the files that are open */
 
-	/* One thread finds the addresses for all the files, one name after the other. It cannot be interrupted, so it
-	 * goes on when they are closed. With only one, a container that opens and closes files many times cannot use up
-	 * the threads of the system. */
+	/* A list of the files that are open and have a socket, or will have one. Each one has its own number, which is
+	 * not used again. */
 
-	bool thread_running;
+	struct connection *sockets;
+	unsigned int sockets_count;
+	uint64_t last_id;
+
+	/* Some threads find the addresses for all the files. They cannot be interrupted, so they go on when the files
+	 * are closed. With a limit, a container that opens and closes files many times cannot use up the threads of the
+	 * system. With more than one, a name that nobody answers does not stop the others. */
+
+	unsigned int threads;
+	const struct target *asking[CONFIG_OCRE_VFS_NET_LOOKUPS]; /* What they are looking for now, or NULL */
 	bool unmounted;
 	struct connection *waiting; /* A list. The first one is the next. */
+};
+
+/* What a file is */
+
+enum type {
+	DIRECTORY,
+	CLIENT,
+	SERVER,
+	UDP_CLIENT,
+	UDP_SERVER, /* For datagrams from and to everybody. The address is in a line before each of them */
+	NAME,	    /* A text with the addresses of a name */
+	SOCKET,	    /* A text about another file that is open */
 };
 
 enum state {
 	RESOLVING,
 	CONNECTING,
-	CONNECTED,
+	CONNECTED, /* For UDP, this is always so when there is a socket */
 	LISTENING,
 	FAILED,
+	TEXT, /* There is something to read, and no socket */
 };
 
-/* An open file: a connection, or a server */
+/* An open file: a connection, a server, a socket for UDP, or a text */
 
 struct connection {
+	enum type type;
 	enum state state;
-	int error;	       /* Negative errno value, for FAILED */
-	int fd;		       /* -1 if there is no socket */
-	struct addrinfo *next; /* The next address to try */
+	int error;		     /* Negative errno value, for FAILED */
+	int fd;			     /* -1 if there is no socket */
+	int family;		     /* Of the socket */
+	bool both;		     /* The socket is for IPv6, and also for IPv4 */
+	union socket_address remote; /* The other side. AF_UNSPEC if there is none */
+	struct addrinfo *next;	     /* The next address to try */
 	struct net_mount *mount;
 	struct target *target; /* NULL for a server and its clients */
+
+	/* For the list of the mount */
+
+	uint64_t id;
+	struct connection *next_socket;
+
+	/* Only for TEXT */
+
+	char *text;
+	const char *rest; /* What was not read yet */
 
 	/* Protected by shared_lock while it is waiting for the thread */
 
@@ -119,19 +181,49 @@ struct connection {
 	struct addresses *addresses;
 };
 
-/* Returns 0 if it is not a valid port */
+/* If the build does not have UDP, the compiler leaves out what is only for it */
 
-static uint16_t parse_port(const char *text)
+static bool is_udp(const struct connection *connection)
 {
-	unsigned int port = 0;
+#ifdef CONFIG_OCRE_VFS_NET_UDP
+	return connection->type == UDP_CLIENT || connection->type == UDP_SERVER;
+#else
+	return false;
+#endif
+}
+
+static bool is_text(enum type type)
+{
+	return type == NAME || type == SOCKET;
+}
+
+/* Only digits, and not more than max. Returns false if it is not valid. */
+
+static bool parse_number(const char *text, uint64_t max, uint64_t *number)
+{
+	*number = 0;
 
 	for (const char *c = text; *c; c++) {
-		if (*c < '0' || *c > '9' || (port = port * 10 + (*c - '0')) > 65535) {
-			return 0;
+		const unsigned int digit = (unsigned int)(*c - '0');
+
+		if (digit > 9 || *number > (max - digit) / 10) {
+			return false;
 		}
+
+		*number = *number * 10 + digit;
 	}
 
-	return port;
+	return *text;
+}
+
+static bool parse_port(const char *text, uint16_t *port)
+{
+	uint64_t number;
+	const bool valid = parse_number(text, UINT16_MAX, &number);
+
+	*port = valid ? (uint16_t)number : 0;
+
+	return valid;
 }
 
 static struct target *create_target(const char *host, size_t len, uint16_t port)
@@ -159,79 +251,254 @@ static void release_target(struct target *target)
 	}
 }
 
-/* Splits HOST:PORT. An address with ':' has to be between [ and ]. Returns false if it is not valid. */
+/* Gets a host without the brackets. An address with ':' has to be between [ and ]. Returns false if it is not valid. */
+
+static bool parse_host(const char *text, size_t text_len, const char **host, size_t *len)
+{
+	*host = text;
+	*len = text_len;
+
+	if (text_len > 1 && text[0] == '[' && text[text_len - 1] == ']') {
+		(*host)++;
+		*len -= 2;
+	} else if (memchr(text, ':', text_len)) {
+		return false;
+	}
+
+	return *len && !memchr(text, '/', text_len);
+}
+
+/* Splits HOST:PORT. The port can be 0. Returns false if it is not valid. */
 
 static bool parse_target(const char *text, const char **host, size_t *len, uint16_t *port)
 {
 	const char *colon = strrchr(text, ':');
 
-	*port = colon ? parse_port(colon + 1) : 0;
-	if (!*port || strchr(text, '/')) {
-		return false;
-	}
-
-	*host = text;
-	*len = colon - text;
-
-	if (*len > 1 && text[0] == '[' && colon[-1] == ']') {
-		(*host)++;
-		*len -= 2;
-	} else if (memchr(text, ':', *len)) {
-		return false;
-	}
-
-	return *len;
+	return colon && parse_port(colon + 1, port) && parse_host(text, colon - text, host, len);
 }
 
-/* What a file is */
+/* An address that is a number. The host has no brackets. Returns false if it is not valid. */
 
-enum type {
-	DIRECTORY,
-	CLIENT,
-	SERVER,
-};
+static bool parse_address(const char *host, size_t len, uint16_t port, union socket_address *address)
+{
+	char copy[ADDRESS_LINE];
+	uint64_t scope = 0;
 
-/* If it is not the one of the options, address is its own HOST:PORT or PORT, which is valid. Otherwise, it is NULL.
- * Returns a negative errno value if there is no such file. */
+	if (len >= sizeof(copy)) {
+		return false;
+	}
 
-static int find_type(const struct net_mount *mount, const char *path, const char **address)
+	memcpy(copy, host, len);
+	copy[len] = '\0';
+	memset(address, 0, sizeof(*address));
+
+	if (inet_pton(AF_INET, copy, &address->ip4.sin_addr) == 1) {
+		address->ip4.sin_family = AF_INET;
+		address->ip4.sin_port = htons(port);
+		return true;
+	}
+
+	char *percent = strchr(copy, '%');
+
+	if (percent) {
+		*percent = '\0';
+		if (!parse_number(percent + 1, UINT32_MAX, &scope)) {
+			return false;
+		}
+	}
+
+	memset(address, 0, sizeof(*address));
+	address->ip6.sin6_family = AF_INET6;
+	address->ip6.sin6_port = htons(port);
+	address->ip6.sin6_scope_id = scope;
+
+	/* Some systems have less room for the number of the interface */
+
+	return address->ip6.sin6_scope_id == scope && inet_pton(AF_INET6, copy, &address->ip6.sin6_addr) == 1;
+}
+
+/* The address of a server: PORT, or ADDRESS:PORT with a number. Without ADDRESS, the family is AF_UNSPEC. */
+
+static bool parse_own_address(const char *text, union socket_address *address, uint16_t *port)
 {
 	const char *host;
 	size_t len;
+
+	memset(address, 0, sizeof(*address));
+	address->any.sa_family = AF_UNSPEC;
+
+	return parse_port(text, port) ||
+	       (parse_target(text, &host, &len, port) && parse_address(host, len, *port, address));
+}
+
+/* An address for IPv4 inside of one for IPv6 */
+
+static const uint8_t mapped[12] = {[10] = 0xff, [11] = 0xff};
+
+static bool is_mapped(const union socket_address *address)
+{
+	return address->any.sa_family == AF_INET6 && !memcmp(&address->ip6.sin6_addr, mapped, sizeof(mapped));
+}
+
+/* Writes an address in the only form that is used everywhere. So what a container reads can be a part of a path or of a
+ * datagram. Returns the length. */
+
+static size_t format_address(const union socket_address *address, bool with_port, char *text, size_t size)
+{
+	const uint8_t *bytes = (const uint8_t *)&address->ip6.sin6_addr;
+	char number[INET6_ADDRSTRLEN] = "";
+	char scope[12] = "";
 	uint16_t port;
+	bool brackets = false;
 
-	*address = NULL;
+	switch (address->any.sa_family) {
+		case AF_INET:
+			inet_ntop(AF_INET, &address->ip4.sin_addr, number, sizeof(number));
+			port = ntohs(address->ip4.sin_port);
+			break;
+		case AF_INET6:
+			port = ntohs(address->ip6.sin6_port);
+			if (is_mapped(address)) {
+				inet_ntop(AF_INET, bytes + sizeof(mapped), number, sizeof(number));
+				break;
+			}
 
-	switch (mount->layout) {
-		case ONE_CLIENT:
-			return *path ? -ENOTDIR : CLIENT;
-		case ONE_SERVER:
-			return *path ? -ENOTDIR : SERVER;
-		case ANY_CLIENT:
-			if (!*path) {
-				return DIRECTORY;
+			brackets = true;
+			inet_ntop(AF_INET6, bytes, number, sizeof(number));
+			if (address->ip6.sin6_scope_id) {
+				snprintf(scope, sizeof(scope), "%%%u", (unsigned int)address->ip6.sin6_scope_id);
 			}
 			break;
 		default:
-			if (!*path || !strcmp(path, "tcp") || !strcmp(path, "listen")) {
-				return DIRECTORY;
-			}
-
-			if (!strncmp(path, "listen/", 7)) {
-				*address = path + 7;
-				return parse_port(*address) ? SERVER : -ENOENT;
-			}
-
-			if (strncmp(path, "tcp/", 4)) {
-				return -ENOENT;
-			}
-
-			path += 4;
+			*text = '\0';
+			return 0;
 	}
 
-	*address = path;
+	int len = snprintf(text, size, "%s%s%s%s", brackets ? "[" : "", number, scope, brackets ? "]" : "");
 
-	return parse_target(path, &host, &len, &port) ? CLIENT : -ENOENT;
+	if (with_port) {
+		len += snprintf(text + len, size - len, ":%u", port);
+	}
+
+	return len;
+}
+
+/* Multicast and broadcast. The systems do not agree about what they need for them, so the driver refuses them. */
+
+static bool is_for_many(const union socket_address *address)
+{
+	const uint8_t *bytes = (const uint8_t *)&address->ip6.sin6_addr;
+
+	if (address->any.sa_family == AF_INET) {
+		return *(const uint8_t *)&address->ip4.sin_addr >= 224;
+	}
+
+	return bytes[0] == 0xff || (is_mapped(address) && bytes[sizeof(mapped)] >= 224);
+}
+
+static struct connection *find_socket(const struct net_mount *mount, const char *number)
+{
+	struct connection *found = NULL;
+	uint64_t id;
+
+	if (parse_number(number, UINT64_MAX, &id)) {
+		found = mount->sockets;
+		while (found && found->id != id) {
+			found = found->next_socket;
+		}
+	}
+
+	return found;
+}
+
+/* What is in the directory of the driver net */
+
+static const struct {
+	const char *name;
+	unsigned int allowed; /* One of these is enough */
+	enum type type;
+} directories[] = {
+	{"tcp", ALLOW_CONNECT, CLIENT},		  {"tcp-listen", ALLOW_LISTEN, SERVER},
+#ifdef CONFIG_OCRE_VFS_NET_UDP
+	{"udp", ALLOW_UDP, UDP_CLIENT},		  {"udp-listen", ALLOW_UDP, UDP_SERVER},
+#endif
+	{"dns", ALLOW_CONNECT | ALLOW_UDP, NAME}, {"sockets", ALLOW_CONNECT | ALLOW_LISTEN | ALLOW_UDP, SOCKET},
+};
+
+#define DIRECTORIES_COUNT (sizeof(directories) / sizeof(directories[0]))
+
+/* Returns 0 or a negative errno value */
+
+static int check_name(const struct net_mount *mount, enum type type, const char *name)
+{
+	union socket_address address;
+	const char *host;
+	size_t len;
+	uint16_t port;
+	bool valid;
+
+	switch (type) {
+		case CLIENT:
+		case UDP_CLIENT:
+			valid = parse_target(name, &host, &len, &port) && port;
+			break;
+		case SERVER:
+			valid = parse_own_address(name, &address, &port);
+			if (valid && mount->port && port != mount->port) {
+				return -EACCES;
+			}
+			break;
+		case UDP_SERVER:
+			valid = parse_own_address(name, &address, &port);
+			break;
+		case NAME:
+			valid = parse_host(name, strlen(name), &host, &len);
+			break;
+		default:
+			valid = find_socket(mount, name) != NULL;
+	}
+
+	return valid ? 0 : -ENOENT;
+}
+
+/* If the file has its own address, name, or number, address is this text, which is valid. Otherwise, it is NULL.
+ * Returns the type, or a negative errno value if there is no such file. */
+
+static int find_type(const struct net_mount *mount, const char *path, const char **address)
+{
+	const size_t len = strcspn(path, "/");
+
+	*address = NULL;
+
+	if (mount->layout != WHOLE_NET) {
+		return *path ? -ENOTDIR : mount->layout == ONE_CLIENT ? CLIENT : SERVER;
+	}
+
+	if (!*path) {
+		return DIRECTORY;
+	}
+
+	for (size_t i = 0; i < DIRECTORIES_COUNT; i++) {
+		if (strncmp(directories[i].name, path, len) || directories[i].name[len]) {
+			continue;
+		}
+
+		if (!(directories[i].allowed & mount->allowed)) {
+			return -EACCES;
+		}
+
+		if (!path[len]) {
+			return DIRECTORY;
+		}
+
+		*address = path + len + 1;
+
+		const int rc = check_name(mount, directories[i].type, *address);
+
+		return rc ? rc : (int)directories[i].type;
+	}
+
+	return -ENOENT;
 }
 
 static void free_mount(struct net_mount *mount)
@@ -334,7 +601,11 @@ static int client_mount(const struct ocre_vfs_options *options, void **mnt, stru
 	uint64_t port = 0;
 
 	if (!host && !ocre_vfs_option(options, "port")) {
-		return create_mount(options, ANY_CLIENT, NULL, 0, mnt, error);
+		ocre_error_set(
+			error, OCRE_ERROR_FAILED,
+			"The options dst=HOST and port=PORT are needed. If the container has to choose the server, "
+			"use the driver 'net' with the option 'connect'");
+		return -EINVAL;
 	}
 
 	if (ocre_vfs_option_number(options, "port", 1, 65535, &port, error)) {
@@ -369,7 +640,52 @@ static int server_mount(const struct ocre_vfs_options *options, void **mnt, stru
 
 static int net_mount(const struct ocre_vfs_options *options, void **mnt, struct ocre_error *error)
 {
-	return create_mount(options, WHOLE_NET, NULL, 0, mnt, error);
+	static const struct {
+		const char *name;
+		unsigned int allowed;
+	} limits[] = {{"connect", ALLOW_CONNECT}, {"listen", ALLOW_LISTEN}, {"udp", ALLOW_UDP}};
+	unsigned int allowed = 0;
+	uint64_t port = 0;
+
+	for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
+		const char *value = ocre_vfs_option(options, limits[i].name);
+
+		if (!value) {
+			continue;
+		}
+
+		allowed |= limits[i].allowed;
+
+		/* Whoever gives a value to the others wants a limit that does not exist */
+
+		if (*value && limits[i].allowed != ALLOW_LISTEN) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The option '%s' cannot have a value", limits[i].name);
+			return -EINVAL;
+		}
+
+		if (*value && ocre_vfs_option_number(options, limits[i].name, 1, UINT16_MAX, &port, error)) {
+			return -EINVAL;
+		}
+	}
+
+#ifndef CONFIG_OCRE_VFS_NET_UDP
+	if (allowed & ALLOW_UDP) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The option 'udp' does not work, because this build does not have "
+			       "CONFIG_OCRE_VFS_NET_UDP");
+		return -ENOTSUP;
+	}
+#endif
+
+	const int rc = create_mount(options, WHOLE_NET, NULL, (uint16_t)port, mnt, error);
+
+	if (!rc) {
+		struct net_mount *mount = *mnt;
+
+		mount->allowed = allowed ? allowed : ALLOW_CONNECT | ALLOW_LISTEN | ALLOW_UDP;
+	}
+
+	return rc;
 }
 
 static void net_unmount(void *mnt)
@@ -378,10 +694,10 @@ static void net_unmount(void *mnt)
 
 	pthread_mutex_lock(&shared_lock);
 	mount->unmounted = true;
-	bool used = mount->thread_running;
+	const bool used = mount->threads;
 	pthread_mutex_unlock(&shared_lock);
 
-	/* Otherwise, the thread does it */
+	/* Otherwise, the last thread does it */
 
 	if (!used) {
 		free_mount(mount);
@@ -411,15 +727,23 @@ static int find_addresses(const struct target *target, int flags, struct address
 		.ai_flags = flags,
 	};
 
+	/* The file of a name has no port */
+
+	const char *port = strcmp(target->port, "0") ? target->port : NULL;
 	struct addrinfo *list = NULL;
 
 	*addresses = NULL;
 
-	switch (getaddrinfo(target->host, target->port, &hints, &list)) {
+	switch (getaddrinfo(target->host, port, &hints, &list)) {
 		case 0:
 			break;
 		case EAI_MEMORY:
 			return -ENOMEM;
+		case EAI_NONAME:
+#ifdef EAI_NODATA
+		case EAI_NODATA:
+#endif
+			return -ENOENT;
 		default:
 			return -EHOSTUNREACH;
 	}
@@ -467,24 +791,57 @@ static void finish_waiting_locked(struct net_mount *mount, const struct target *
 	}
 }
 
+static bool is_asked_locked(const struct net_mount *mount, const struct target *target)
+{
+	for (size_t i = 0; i < CONFIG_OCRE_VFS_NET_LOOKUPS; i++) {
+		if (mount->asking[i] && is_same_target(mount->asking[i], target)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* The next one that no thread is looking for, or NULL */
+
+static struct target *next_target_locked(const struct net_mount *mount)
+{
+	const struct connection *connection = mount->waiting;
+
+	while (connection && is_asked_locked(mount, connection->target)) {
+		connection = connection->next_waiting;
+	}
+
+	return connection ? connection->target : NULL;
+}
+
 static void *resolve_thread(void *arg)
 {
 	struct net_mount *mount = arg;
+	struct target *target;
 
 	pthread_mutex_lock(&shared_lock);
 
-	while (mount->waiting) {
-		struct target *target = mount->waiting->target;
+	while ((target = next_target_locked(mount))) {
+		const struct target **place = mount->asking;
 		struct addresses *addresses;
+
+		/* There are not more threads than places */
+
+		while (*place) {
+			place++;
+		}
 
 		/* The connection can be closed in the meantime */
 
 		target->users++;
+		*place = target;
 		pthread_mutex_unlock(&shared_lock);
 
 		int error = find_addresses(target, 0, &addresses);
 
 		pthread_mutex_lock(&shared_lock);
+		*place = NULL;
 		finish_waiting_locked(mount, target, error, addresses);
 		pthread_mutex_unlock(&shared_lock);
 
@@ -496,48 +853,51 @@ static void *resolve_thread(void *arg)
 		pthread_mutex_lock(&shared_lock);
 	}
 
-	mount->thread_running = false;
-	bool unmounted = mount->unmounted;
+	const bool last = !--mount->threads && mount->unmounted;
 
 	pthread_mutex_unlock(&shared_lock);
 
-	if (unmounted) {
+	if (last) {
 		free_mount(mount);
 	}
 
 	return NULL;
 }
 
-/* Waits for the thread of the mount, and starts it if it is not running */
+/* Waits for a thread of the mount, and starts one if this helps */
 
 static int start_resolving(struct connection *connection)
 {
 	struct net_mount *mount = connection->mount;
+	struct connection **link = &mount->waiting;
 	pthread_t thread;
 	int rc = 0;
 
 	pthread_mutex_lock(&shared_lock);
 
+	/* All who wait for the same target get the same answer */
+
+	bool asked = is_asked_locked(mount, connection->target);
+
+	while (*link) {
+		asked = asked || is_same_target((*link)->target, connection->target);
+		link = &(*link)->next_waiting;
+	}
+
 	/* On Zephyr, the attributes would have to exist for as long as the thread, because they have its stack */
 
-	if (!mount->thread_running) {
-		if (pthread_create(&thread, NULL, resolve_thread, mount)) {
+	if (!asked && mount->threads < CONFIG_OCRE_VFS_NET_LOOKUPS) {
+		if (!pthread_create(&thread, NULL, resolve_thread, mount)) {
+			pthread_detach(thread);
+			mount->threads++;
+		} else if (!mount->threads) {
 			/* Its error is usually EAGAIN, which would mean to wait */
 
 			rc = -EMFILE;
-		} else {
-			pthread_detach(thread);
-			mount->thread_running = true;
 		}
 	}
 
 	if (!rc) {
-		struct connection **link = &mount->waiting;
-
-		while (*link) {
-			link = &(*link)->next_waiting;
-		}
-
 		connection->waiting = true;
 		*link = connection;
 	}
@@ -567,9 +927,12 @@ static void stop_waiting(struct connection *connection)
 
 /* All the containers share the sockets of a small system, so none of them can have all */
 
-static int create_connection(struct net_mount *mount, struct ocre_vfs_file *file, struct connection **connection)
+static int create_connection(struct net_mount *mount, struct ocre_vfs_file *file, enum type type,
+			     struct connection **connection)
 {
-	if (mount->sockets >= CONFIG_OCRE_VFS_NET_SOCKETS) {
+	/* A text has no socket. If it counted, a container could not ask about its sockets when it has all of them. */
+
+	if (!is_text(type) && mount->sockets_count >= CONFIG_OCRE_VFS_NET_SOCKETS) {
 		return -EMFILE;
 	}
 
@@ -578,10 +941,23 @@ static int create_connection(struct net_mount *mount, struct ocre_vfs_file *file
 		return -ENOMEM;
 	}
 
-	mount->sockets++;
+	(*connection)->type = type;
 	(*connection)->fd = -1;
+	(*connection)->remote.any.sa_family = AF_UNSPEC;
 	(*connection)->file = file;
 	(*connection)->mount = mount;
+
+	if (!is_text(type)) {
+		struct connection **link = &mount->sockets;
+
+		while (*link) {
+			link = &(*link)->next_socket;
+		}
+
+		*link = *connection;
+		(*connection)->id = ++mount->last_id;
+		mount->sockets_count++;
+	}
 
 	return 0;
 }
@@ -608,8 +984,30 @@ static void free_connection(struct connection *connection)
 		release_target(connection->target);
 	}
 
-	connection->mount->sockets--;
+	if (!is_text(connection->type)) {
+		struct connection **link = &connection->mount->sockets;
+
+		while (*link != connection) {
+			link = &(*link)->next_socket;
+		}
+
+		*link = connection->next_socket;
+		connection->mount->sockets_count--;
+	}
+
+	free(connection->text);
 	free(connection);
+}
+
+/* The same, right after create_connection(). The container never got the number, so the next file gets it. */
+
+static void discard_connection(struct connection *connection)
+{
+	if (!is_text(connection->type)) {
+		connection->mount->last_id--;
+	}
+
+	free_connection(connection);
 }
 
 static void fail(struct connection *connection, int error)
@@ -640,8 +1038,18 @@ static int prepare_socket(int fd)
 
 static void set_connected(struct connection *connection)
 {
-	ocre_platform_keep_alive(connection->fd, KEEP_ALIVE_IDLE, KEEP_ALIVE_INTERVAL, KEEP_ALIVE_COUNT);
+	const int on = 1;
+
 	connection->state = CONNECTED;
+
+	if (!is_udp(connection)) {
+		ocre_platform_keep_alive(connection->fd, KEEP_ALIVE_IDLE, KEEP_ALIVE_INTERVAL, KEEP_ALIVE_COUNT);
+
+		/* Without this, the second of two small writes can wait 40 ms for the other side. A container has no
+		 * way to ask for it. If a system does not know it, it is only slower. */
+
+		setsockopt(connection->fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+	}
 }
 
 /* The same, but with a new socket that uses the interface of the mount */
@@ -650,10 +1058,17 @@ static int create_socket(struct connection *connection, int family)
 {
 	const char *interface = connection->mount->interface;
 
-	connection->fd = socket(family, SOCK_STREAM, IPPROTO_TCP);
+	if (is_udp(connection)) {
+		connection->fd = socket(family, SOCK_DGRAM, IPPROTO_UDP);
+	} else {
+		connection->fd = socket(family, SOCK_STREAM, IPPROTO_TCP);
+	}
+
 	if (connection->fd < 0) {
 		return -errno;
 	}
+
+	connection->family = family;
 
 	int rc = prepare_socket(connection->fd);
 
@@ -672,6 +1087,15 @@ static void connect_next(struct connection *connection)
 		const struct addrinfo *address = connection->next;
 
 		connection->next = address->ai_next;
+		memcpy(&connection->remote, address->ai_addr,
+		       address->ai_addrlen < sizeof(connection->remote) ? address->ai_addrlen
+									: sizeof(connection->remote));
+
+		if (is_udp(connection) && is_for_many(&connection->remote)) {
+			error = -EACCES;
+			continue;
+		}
+
 		error = create_socket(connection, address->ai_family);
 
 		if (!error) {
@@ -701,6 +1125,47 @@ static int poll_socket(const struct connection *connection, short events)
 	return poll(&pfd, 1, 0) > 0 ? pfd.revents : 0;
 }
 
+static void set_text(struct connection *connection, char *text)
+{
+	connection->text = text;
+	connection->rest = text;
+	connection->state = TEXT;
+}
+
+/* The addresses of a name: one in each line, in the form that a path needs */
+
+static void write_names(struct connection *connection)
+{
+	const struct addrinfo *first = connection->addresses->list;
+	size_t count = 0;
+
+	for (const struct addrinfo *address = first; address && count < MAX_ADDRESSES; address = address->ai_next) {
+		count++;
+	}
+
+	if (!count) {
+		fail(connection, -ENOENT);
+		return;
+	}
+
+	char *text = malloc(count * ADDRESS_LINE);
+	size_t len = 0;
+
+	if (!text) {
+		fail(connection, -ENOMEM);
+		return;
+	}
+
+	for (const struct addrinfo *address = first; count > 0; address = address->ai_next, count--) {
+		len += format_address((const union socket_address *)address->ai_addr, false, text + len,
+				      ADDRESS_LINE - 1);
+		text[len++] = '\n';
+	}
+
+	text[len] = '\0';
+	set_text(connection, text);
+}
+
 /* Continues with the connection as far as possible without waiting */
 
 static void advance(struct connection *connection)
@@ -715,7 +1180,16 @@ static void advance(struct connection *connection)
 		}
 
 		if (connection->find_error) {
-			fail(connection, connection->find_error);
+			/* A connection only needs to know that there is no way to the server */
+
+			const bool unknown = connection->type != NAME && connection->find_error == -ENOENT;
+
+			fail(connection, unknown ? -EHOSTUNREACH : connection->find_error);
+			return;
+		}
+
+		if (connection->type == NAME) {
+			write_names(connection);
 			return;
 		}
 
@@ -736,8 +1210,59 @@ static void advance(struct connection *connection)
 		} else {
 			connection->error = -error;
 			connect_next(connection);
+
+			/* Another thread can wait for the socket that is closed now */
+
+			ocre_vfs_notify(connection->file);
 		}
 	}
+}
+
+static const char *state_name(const struct connection *connection)
+{
+	switch (connection->state) {
+		case CONNECTED:
+			return is_udp(connection) ? "open" : "connected";
+		case LISTENING:
+			return "listening";
+		case FAILED:
+			return "failed";
+		default:
+			return "connecting";
+	}
+}
+
+/* What the file of a socket has. It does not change after it was opened. */
+
+static int describe_socket(struct connection *connection, const char *number)
+{
+	struct connection *other = find_socket(connection->mount, number);
+	union socket_address address = {.any.sa_family = AF_UNSPEC};
+	socklen_t len = sizeof(address);
+	char local[ADDRESS_LINE], remote[ADDRESS_LINE];
+	const size_t size = 3 * ADDRESS_LINE;
+
+	/* The path was checked before, with the same lock */
+
+	advance(other);
+
+	if (other->fd >= 0 && getsockname(other->fd, &address.any, &len)) {
+		address.any.sa_family = AF_UNSPEC;
+	}
+
+	format_address(&address, true, local, sizeof(local));
+	format_address(&other->remote, true, remote, sizeof(remote));
+
+	char *text = malloc(size);
+
+	if (!text) {
+		return -ENOMEM;
+	}
+
+	snprintf(text, size, "state %s\nlocal %s\nremote %s\n", state_name(other), local, remote);
+	set_text(connection, text);
+
+	return 0;
 }
 
 /* 0 if it is connected, or what the functions of the driver have to return */
@@ -748,6 +1273,7 @@ static int check_connection(struct connection *connection)
 
 	switch (connection->state) {
 		case CONNECTED:
+		case TEXT:
 			return 0;
 		case LISTENING:
 			return -ENOTCONN;
@@ -758,15 +1284,12 @@ static int check_connection(struct connection *connection)
 	}
 }
 
-/* Starts a server on all the addresses of one family. With both, a socket for IPv6 also accepts IPv4. */
+/* Starts a server on this address. With both, it is the one for all of IPv6, and also accepts IPv4. */
 
-static int listen_with(struct connection *connection, int family, bool both, uint16_t port)
+static int listen_with(struct connection *connection, const union socket_address *address, bool both)
 {
-	union {
-		struct sockaddr any;
-		struct sockaddr_in ip4;
-		struct sockaddr_in6 ip6;
-	} address;
+	const int family = address->any.sa_family;
+	const socklen_t len = family == AF_INET ? sizeof(address->ip4) : sizeof(address->ip6);
 	const int on = 1;
 	const int only_ip6 = !both;
 	int rc = create_socket(connection, family);
@@ -775,34 +1298,31 @@ static int listen_with(struct connection *connection, int family, bool both, uin
 		return rc;
 	}
 
-	/* All zeros is every address */
-
-	memset(&address, 0, sizeof(address));
-	address.any.sa_family = family;
-
-	if (family == AF_INET) {
-		address.ip4.sin_port = htons(port);
-	} else {
-		address.ip6.sin6_port = htons(port);
-
-		if (setsockopt(connection->fd, IPPROTO_IPV6, IPV6_V6ONLY, &only_ip6, sizeof(only_ip6)) && both) {
-			return -EAFNOSUPPORT;
-		}
+	if (family == AF_INET6 && setsockopt(connection->fd, IPPROTO_IPV6, IPV6_V6ONLY, &only_ip6, sizeof(only_ip6)) &&
+	    both) {
+		return -EAFNOSUPPORT;
 	}
 
-	/* Or a container could not start again while there are old connections. It does not allow two servers. */
+	connection->both = both;
 
-	setsockopt(connection->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	/* Or a container could not start again while there are old connections. It does not allow two servers, but with
+	 * UDP it would. */
 
-	if (bind(connection->fd, &address.any, family == AF_INET ? sizeof(address.ip4) : sizeof(address.ip6)) ||
-	    listen(connection->fd, CONFIG_OCRE_VFS_TCP_QUEUE)) {
+	if (!is_udp(connection)) {
+		setsockopt(connection->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	}
+
+	if (bind(connection->fd, &address->any, len) ||
+	    (!is_udp(connection) && listen(connection->fd, CONFIG_OCRE_VFS_TCP_QUEUE))) {
 		return -errno;
 	}
+
+	connection->state = is_udp(connection) ? CONNECTED : LISTENING;
 
 	return 0;
 }
 
-static int start_server(struct connection *connection, uint16_t port)
+static int listen_everywhere(struct connection *connection, uint16_t port)
 {
 	static const struct {
 		int family;
@@ -811,9 +1331,21 @@ static int start_server(struct connection *connection, uint16_t port)
 	int rc = 0;
 
 	for (size_t i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
-		rc = listen_with(connection, ways[i].family, ways[i].both, port);
+		union socket_address address;
+
+		/* All zeros is every address */
+
+		memset(&address, 0, sizeof(address));
+		address.any.sa_family = ways[i].family;
+
+		if (ways[i].family == AF_INET) {
+			address.ip4.sin_port = htons(port);
+		} else {
+			address.ip6.sin6_port = htons(port);
+		}
+
+		rc = listen_with(connection, &address, ways[i].both);
 		if (!rc) {
-			connection->state = LISTENING;
 			return 0;
 		}
 
@@ -829,16 +1361,41 @@ static int start_server(struct connection *connection, uint16_t port)
 	return rc;
 }
 
-/* address is HOST:PORT, or NULL for the target of the mount */
+/* own is PORT or ADDRESS:PORT, or NULL for the port of the mount */
+
+static int start_server(struct connection *connection, const char *own)
+{
+	union socket_address address;
+	uint16_t port;
+
+	if (!own) {
+		return listen_everywhere(connection, connection->mount->port);
+	}
+
+	if (!parse_own_address(own, &address, &port)) {
+		return -ENOENT;
+	}
+
+	if (address.any.sa_family == AF_UNSPEC) {
+		return listen_everywhere(connection, port);
+	}
+
+	return is_udp(connection) && is_for_many(&address) ? -EACCES : listen_with(connection, &address, false);
+}
+
+/* address is HOST:PORT, the name for NAME, or NULL for the target of the mount */
 
 static int start_client(struct connection *connection, const char *address)
 {
 	const char *host;
 	size_t len;
-	uint16_t port;
+	uint16_t port = 0;
 
 	if (address) {
-		if (!parse_target(address, &host, &len, &port)) {
+		const bool valid = connection->type == NAME ? parse_host(address, strlen(address), &host, &len)
+							    : parse_target(address, &host, &len, &port);
+
+		if (!valid) {
 			return -ENOENT;
 		}
 
@@ -885,19 +1442,30 @@ static int net_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 		return -EISDIR;
 	}
 
-	int rc = create_connection(mount, file, &connection);
+	if (is_text(type) && (file->flags & OCRE_VFS_WRITE)) {
+		return -EACCES;
+	}
+
+	int rc = create_connection(mount, file, type, &connection);
 	if (rc) {
 		return rc;
 	}
 
-	if (type == SERVER) {
-		rc = start_server(connection, address ? parse_port(address) : mount->port);
-	} else {
-		rc = start_client(connection, address);
+	switch (type) {
+		case SERVER:
+		case UDP_SERVER:
+			rc = start_server(connection, address);
+			break;
+		case SOCKET:
+			rc = describe_socket(connection, address);
+			break;
+		default:
+			rc = start_client(connection, address);
+			break;
 	}
 
 	if (rc && rc != -EAGAIN) {
-		free_connection(connection);
+		discard_connection(connection);
 		return rc;
 	}
 
@@ -910,6 +1478,7 @@ static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 {
 	const struct connection *server = file->data;
 	struct connection *connection;
+	socklen_t len = sizeof(connection->remote);
 
 	if (server->state != LISTENING) {
 		return -EINVAL;
@@ -917,12 +1486,12 @@ static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 
 	/* Before the client leaves the queue of the system, so it is not lost */
 
-	int rc = create_connection(server->mount, client, &connection);
+	int rc = create_connection(server->mount, client, CLIENT, &connection);
 	if (rc) {
 		return rc;
 	}
 
-	connection->fd = accept(server->fd, NULL, NULL);
+	connection->fd = accept(server->fd, &connection->remote.any, &len);
 	if (connection->fd < 0) {
 		/* Or the client has already ended the connection */
 
@@ -932,7 +1501,7 @@ static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 	}
 
 	if (rc) {
-		free_connection(connection);
+		discard_connection(connection);
 		return rc;
 	}
 
@@ -947,6 +1516,87 @@ static void net_close(struct ocre_vfs_file *file)
 	free_connection(file->data);
 }
 
+/* A line with the address of the other side, and then the datagram */
+
+static ssize_t read_datagram(const struct connection *connection, char *buffer, size_t size)
+{
+	union socket_address address = {.any.sa_family = AF_UNSPEC};
+	socklen_t address_len = sizeof(address);
+	char line[ADDRESS_LINE];
+
+	/* With no room for the data, some systems do not take the datagram out of the queue */
+
+	if (size <= ADDRESS_LINE) {
+		return -EINVAL;
+	}
+
+	const ssize_t received = recvfrom(connection->fd, buffer + ADDRESS_LINE, size - ADDRESS_LINE, MSG_DONTWAIT,
+					  &address.any, &address_len);
+
+	if (received < 0) {
+		return -errno;
+	}
+
+	size_t len = format_address(&address, true, line, sizeof(line) - 1);
+
+	line[len++] = '\n';
+	memcpy(buffer, line, len);
+	memmove(buffer + len, buffer + ADDRESS_LINE, received);
+
+	return (ssize_t)len + received;
+}
+
+static ssize_t write_datagram(const struct connection *connection, const char *buffer, size_t size)
+{
+	union socket_address address;
+	char line[ADDRESS_LINE + 1];
+	const char *host;
+	size_t host_len;
+	uint16_t port;
+	const ssize_t len = ocre_vfs_first_line(buffer, size, line, sizeof(line));
+
+	/* Only numbers, because a write must not wait for a name. The line needs its end, and cannot have a '\0'. */
+
+	if (len <= 0 || buffer[len - 1] != '\n' || (size_t)len != strlen(line) + 1 ||
+	    !parse_target(line, &host, &host_len, &port) || !port || !parse_address(host, host_len, port, &address)) {
+		return -EINVAL;
+	}
+
+	if (is_for_many(&address)) {
+		return -EACCES;
+	}
+
+	if (connection->both && address.any.sa_family == AF_INET) {
+		const struct in_addr ip4 = address.ip4.sin_addr;
+
+		memset(&address, 0, sizeof(address));
+		address.ip6.sin6_family = AF_INET6;
+		address.ip6.sin6_port = htons(port);
+		memcpy(&address.ip6.sin6_addr, mapped, sizeof(mapped));
+		memcpy((uint8_t *)&address.ip6.sin6_addr + sizeof(mapped), &ip4, sizeof(ip4));
+	}
+
+	if (address.any.sa_family != connection->family) {
+		return -EAFNOSUPPORT;
+	}
+
+	const ssize_t sent = sendto(connection->fd, buffer + len, size - len, MSG_DONTWAIT | MSG_NOSIGNAL, &address.any,
+				    address.any.sa_family == AF_INET ? sizeof(address.ip4) : sizeof(address.ip6));
+
+	return sent < 0 ? -errno : len + sent;
+}
+
+static ssize_t read_text(struct connection *connection, char *buffer, size_t size)
+{
+	const size_t left = strlen(connection->rest);
+	const size_t len = left < size ? left : size;
+
+	memcpy(buffer, connection->rest, len);
+	connection->rest += len;
+
+	return (ssize_t)len;
+}
+
 static ssize_t net_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
 {
 	struct connection *connection = file->data;
@@ -954,6 +1604,14 @@ static ssize_t net_read(struct ocre_vfs_file *file, void *buffer, size_t size, u
 
 	if (rc) {
 		return rc;
+	}
+
+	if (connection->state == TEXT) {
+		return read_text(connection, buffer, size);
+	}
+
+	if (is_udp(connection) && connection->type == UDP_SERVER) {
+		return read_datagram(connection, buffer, size);
 	}
 
 	ssize_t received = recv(connection->fd, buffer, size, MSG_DONTWAIT);
@@ -968,6 +1626,10 @@ static ssize_t net_write(struct ocre_vfs_file *file, const void *buffer, size_t 
 
 	if (rc) {
 		return rc;
+	}
+
+	if (is_udp(connection) && connection->type == UDP_SERVER) {
+		return write_datagram(connection, buffer, size);
 	}
 
 	ssize_t sent = send(connection->fd, buffer, size, MSG_DONTWAIT | MSG_NOSIGNAL);
@@ -987,6 +1649,8 @@ static int net_poll(struct ocre_vfs_file *file, int64_t *timeout)
 			return 0;
 		case FAILED:
 			return OCRE_VFS_READ | OCRE_VFS_WRITE | OCRE_VFS_HANGUP;
+		case TEXT:
+			return OCRE_VFS_READ;
 		case CONNECTING:
 			ocre_vfs_watch(file, connection->fd, OCRE_VFS_WRITE, timeout);
 			return 0;
@@ -1012,7 +1676,14 @@ static int net_poll(struct ocre_vfs_file *file, int64_t *timeout)
 	}
 
 	if (events & (POLLERR | POLLHUP | POLLNVAL)) {
-		return OCRE_VFS_READ | OCRE_VFS_WRITE | OCRE_VFS_HANGUP;
+		if (!is_udp(connection)) {
+			return OCRE_VFS_READ | OCRE_VFS_WRITE | OCRE_VFS_HANGUP;
+		}
+
+		/* This is only about one datagram that did not arrive. The next read tells it, and then the socket
+		 * works as before. */
+
+		result |= OCRE_VFS_READ;
 	}
 
 	int missing = (OCRE_VFS_READ | OCRE_VFS_WRITE) & ~result;
@@ -1025,9 +1696,13 @@ static int net_poll(struct ocre_vfs_file *file, int64_t *timeout)
 
 static int net_shutdown(struct ocre_vfs_file *file, int how)
 {
-	struct connection *connection = file->data;
+	const struct connection *connection = file->data;
 
-	if (connection->state != CONNECTED) {
+	if (is_text(connection->type)) {
+		return -ENOTSOCK;
+	}
+
+	if (connection->state != CONNECTED || is_udp(connection)) {
 		return -ENOTCONN;
 	}
 
@@ -1040,6 +1715,35 @@ static int net_shutdown(struct ocre_vfs_file *file, int how)
 	return rc ? -errno : 0;
 }
 
+static enum ocre_vfs_type to_file_type(enum type type)
+{
+	switch (type) {
+		case DIRECTORY:
+			return OCRE_VFS_DIRECTORY;
+		case CLIENT:
+		case SERVER:
+			return OCRE_VFS_SOCKET_STREAM;
+		case UDP_CLIENT:
+		case UDP_SERVER:
+			return OCRE_VFS_SOCKET_DGRAM;
+		default:
+			return OCRE_VFS_CHARACTER_DEVICE;
+	}
+}
+
+/* Only for the driver net: the number of a socket is its name in the directory sockets */
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static int net_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st)
+{
+	const struct connection *connection = file->data;
+
+	st->type = to_file_type(connection->type);
+	st->id = connection->id;
+
+	return 0;
+}
+
 /* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int net_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
@@ -1050,29 +1754,46 @@ static int net_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 		return type;
 	}
 
-	st->type = type == DIRECTORY ? OCRE_VFS_DIRECTORY : OCRE_VFS_SOCKET_STREAM;
+	st->type = to_file_type(type);
 
 	return 0;
 }
 
-/* There is a file for every address and port, so only the directories have names that can be listed */
+/* There is a file for every address and name, so only two directories have names that can be listed */
 
 static int net_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
 {
-	static const char *const names[] = {"tcp", "listen"};
 	const struct net_mount *mount = mnt;
+	const struct connection *item = NULL;
 	const char *address;
+	int len = -1;
 	int type = find_type(mount, path, &address);
 
 	if (type != DIRECTORY) {
 		return type < 0 ? type : -ENOTDIR;
 	}
 
-	if (mount->layout != WHOLE_NET || *path || index >= sizeof(names) / sizeof(names[0])) {
+	if (!strcmp(path, "sockets")) {
+		item = mount->sockets;
+	}
+
+	for (; item && len < 0; item = item->next_socket) {
+		if (!index--) {
+			len = snprintf(name, size, "%llu", (unsigned long long)item->id);
+		}
+	}
+
+	for (size_t i = 0; !*path && i < DIRECTORIES_COUNT && len < 0; i++) {
+		if ((directories[i].allowed & mount->allowed) && !index--) {
+			len = snprintf(name, size, "%s", directories[i].name);
+		}
+	}
+
+	if (len < 0) {
 		return -ENOENT;
 	}
 
-	return (size_t)snprintf(name, size, "%s", names[index]) < size ? 0 : -ENAMETOOLONG;
+	return (size_t)len < size ? 0 : -ENAMETOOLONG;
 }
 
 static const char *const client_options[] = {"dst", "port", "interface", NULL};
@@ -1089,7 +1810,6 @@ const struct ocre_vfs_driver ocre_vfs_tcp_client_driver = {
 	.poll = net_poll,
 	.shutdown = net_shutdown,
 	.stat = net_stat,
-	.readdir = net_readdir,
 };
 
 static const char *const server_options[] = {"port", "interface", NULL};
@@ -1109,7 +1829,7 @@ const struct ocre_vfs_driver ocre_vfs_tcp_server_driver = {
 	.stat = net_stat,
 };
 
-static const char *const net_options[] = {"interface", NULL};
+static const char *const net_options[] = {"connect", "listen", "udp", "interface", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_net_driver = {
 	.name = "net",
@@ -1124,5 +1844,6 @@ const struct ocre_vfs_driver ocre_vfs_net_driver = {
 	.accept = net_accept,
 	.shutdown = net_shutdown,
 	.stat = net_stat,
+	.file_stat = net_file_stat,
 	.readdir = net_readdir,
 };

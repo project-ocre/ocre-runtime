@@ -386,8 +386,8 @@ config OCRE_VFS_TCP_CLIENT
 	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
-		A file which is a connection to a server, or a directory where the
-		container chooses the server. To use names, it needs NETDB_DNSCLIENT.
+		A file which is a connection to a server. To use names, it needs
+		NETDB_DNSCLIENT.
 
 config OCRE_VFS_TCP_SERVER
 	bool "Driver 'tcp_server'"
@@ -407,9 +407,28 @@ config OCRE_VFS_NET
 	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
-		A directory for the whole network: connections to every server, and
-		servers on every port. The containers with the networking capability
-		get it in /net.
+		A directory for the whole network: connections to every server,
+		servers on every port, and the addresses of names. The containers
+		with the networking capability get it in /net. To use names, it
+		needs NETDB_DNSCLIENT.
+
+config OCRE_VFS_NET_UDP
+	bool "UDP in the driver 'net'"
+	default n
+	depends on OCRE_VFS_NET && NET_UDP
+	depends on NET_UDP_NO_STACK || NET_UDP_NPOLLWAITERS > 1
+	---help---
+		Datagrams to every address, and from everybody.
+
+		Ocre waits for a socket with one thread and looks at it with
+		another one, so NET_UDP_NPOLLWAITERS has to be at least 2.
+
+		It is not enabled by default. NuttX has no limit for the datagrams
+		that wait for a program. If a container does not read them, they can
+		use all the network buffers of the device. And NuttX can wait up to
+		some seconds for the address of a device that does not answer, also
+		if the program does not want to wait. The container cannot be
+		stopped then.
 
 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
@@ -418,10 +437,23 @@ config OCRE_VFS_NET_SOCKETS
 	default 5
 	range 1 1024
 	---help---
-		How many connections and servers of the same option -D can be open
-		at the same time. If there are more, open() and accept() fail with
-		EMFILE. Each one needs a connection of NET_TCP_PREALLOC_CONNS, which
-		all the containers and programs share.
+		How many connections, servers and sockets for UDP of the same option
+		-D can be open at the same time. If there are more, open() and
+		accept() fail with EMFILE. Each one needs a connection of
+		NET_TCP_PREALLOC_CONNS or NET_UDP_PREALLOC_CONNS, which all the
+		containers and programs share.
+
+config OCRE_VFS_NET_LOOKUPS
+	int "Names that each virtual file for the network looks up at once"
+	default 2
+	range 1 16
+	---help---
+		How many names of servers the same option -D can look up at the same
+		time. With one, a name that no DNS server answers stops the others
+		for some seconds.
+
+		Each of them needs a thread with a stack of PTHREAD_STACK_DEFAULT,
+		but only until the address is known.
 
 config OCRE_VFS_TCP_QUEUE
 	int "Clients that can wait for each server"

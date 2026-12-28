@@ -87,6 +87,14 @@ config NET_SOCKETS_SERVICE_STACK_SIZE
 	depends on NET_SOCKETS_SERVICE
 	default 2048 if XTENSA
 
+# The resolver of Zephyr has one place for a question. With another one at the same time, it says at once that the name
+# cannot be resolved. Each container can look up OCRE_VFS_NET_LOOKUPS names at the same time.
+
+config DNS_NUM_CONCUR_QUERIES
+	int
+	depends on DNS_RESOLVER
+	default 4 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_NET
+
 # The next option cannot select it, because some of its drivers select GPIO
 
 config LED_STRIP
@@ -359,8 +367,7 @@ config OCRE_VFS_TCP_CLIENT
     imply DNS_RESOLVER
     imply NET_TCP_KEEPALIVE
     help
-      A file which is a connection to a server, or a directory where the
-      container chooses the server.
+      A file which is a connection to a server.
 
       It enables NET_TCP_KEEPALIVE, to notice when a server has disappeared.
       This can be disabled.
@@ -388,9 +395,22 @@ config OCRE_VFS_NET
     imply NET_TCP_KEEPALIVE
     imply NET_IPV4_MAPPING_TO_IPV6 if NET_IPV4
     help
-      A directory for the whole network: connections to every server, and
-      servers on every port. The containers with the networking capability
-      get it in /net.
+      A directory for the whole network: connections to every server,
+      servers on every port, and the addresses of names. The containers with
+      the networking capability get it in /net.
+
+config OCRE_VFS_NET_UDP
+    bool "UDP in the driver 'net'"
+    default n
+    depends on OCRE_VFS_NET && NET_UDP
+    help
+      Datagrams to every address, and from everybody.
+
+      It is not enabled by default, because Zephyr has no limit for the
+      datagrams that wait for a program. If a container does not read them,
+      they can use all the network buffers of the device. Then nothing else
+      can use the network, for example the other containers and the shell
+      over the network.
 
 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
@@ -399,10 +419,24 @@ config OCRE_VFS_NET_SOCKETS
     default 5
     range 1 1024
     help
-      How many connections and servers of the same option -D can be open at
-      the same time. If there are more, open() and accept() fail with EMFILE.
+      How many connections, servers and sockets for UDP of the same option -D
+      can be open at the same time. If there are more, open() and accept()
+      fail with EMFILE.
       Each one needs a socket of NET_MAX_CONTEXTS and NET_MAX_CONN, which all
       the containers and the rest of the firmware share.
+
+config OCRE_VFS_NET_LOOKUPS
+    int "Names that each virtual file for the network looks up at once"
+    default 2
+    range 1 16
+    help
+      How many names of servers the same option -D can look up at the same
+      time. With one, a name that no DNS server answers stops the others for
+      some seconds.
+
+      Each of them needs one thread of POSIX_THREAD_THREADS_MAX, with its
+      stack, and one of DNS_NUM_CONCUR_QUERIES, but only until the address is
+      known.
 
 config OCRE_VFS_TCP_QUEUE
     int "Number of clients that can wait for each server"

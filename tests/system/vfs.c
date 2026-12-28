@@ -562,11 +562,14 @@ void test_invalid_devices(void)
 		"/dev/x=tcp_client,dst=localhost,port=0",
 		"/dev/x=tcp_client,dst=localhost,port=65536",
 		"/dev/x=tcp_client,dst=localhost,port=http",
-		"/dev/x=tcp_client,interface=",
+		"/dev/x=tcp_client",
+		"/dev/x=tcp_client,dst=localhost,port=80,interface=",
 		"/dev/x=tcp_server",
 		"/dev/x=tcp_server,port=0",
 		"/dev/x=tcp_server,port=80,dst=localhost",
 		"/dev/x=net,port=80",
+		"/dev/x=net,connect=example.com",
+		"/dev/x=net,listen=0",
 		"/dev/x=bind",
 		"/dev/x=bind,src=",
 		"/dev/x=bind,src=/missing",
@@ -1151,14 +1154,23 @@ void test_network(void)
 
 	/* The capability is a short form of the device "/net=net" */
 
-	const char **devices = LIST(server_device, client_device, "/any=tcp_client");
-
-	run(LIST("network", number), LIST("networking"), NULL, devices);
-	run(LIST("network", number), NULL, NULL, LIST(server_device, client_device, "/any=tcp_client", "/net=net"));
+	run(LIST("network", number), LIST("networking"), NULL, LIST(server_device, client_device));
+	run(LIST("network", number), NULL, NULL, LIST(server_device, client_device, "/net=net"));
 
 	const struct ocre_container_args twice = {.capabilities = LIST("networking"), .devices = LIST("/net=null")};
 
 	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+}
+
+void test_udp(void)
+{
+#ifdef __linux__
+	const char *refused = "told";
+#else
+	const char *refused = "not-told";
+#endif
+
+	run(LIST("udp", refused), NULL, NULL, LIST("/net=net,udp"));
 }
 
 void test_end_waiting_for_network(void)
@@ -1180,6 +1192,9 @@ void test_end_waiting_for_network(void)
 	for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
 		end_waiting_with(operations[i], server_device, client_device);
 	}
+
+	end_waiting("read-datagram", "/net=net");
+	end_waiting("poll-datagram", "/net=net");
 }
 
 void test_every_device(void)
@@ -1618,7 +1633,7 @@ static int clear_directory(const char *directory)
 }
 
 /* Runs apps/vfs_random.c. Check there what it needs. */
-static void run_random(const char *image, int seed, int calls, bool wild)
+static void run_random(const char *image, int seed, int calls, const char *mode)
 {
 	char base[] = HOST_DIRECTORY;
 	char read_only[128], writable[128], read_only_device[160], mount[160];
@@ -1627,7 +1642,7 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 
 	/* If the host crashes, this is the last line */
 
-	printf("%s: seed %d%s\n", image, seed, wild ? ", wild" : "");
+	printf("%s: seed %d%s%s\n", image, seed, mode ? ", " : "", mode ? mode : "");
 	fflush(stdout);
 
 	make_directory(base);
@@ -1644,9 +1659,9 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	snprintf(calls_text, sizeof(calls_text), "%d", calls);
 
 	const struct ocre_container_args args = {
-		.argv = LIST(seed_text, calls_text, wild ? "wild" : NULL),
+		.argv = LIST(seed_text, calls_text, mode),
 		.mounts = LIST(mount),
-		.devices = LIST("/null=null", "/tick=timer", read_only_device),
+		.devices = LIST("/null=null", "/tick=timer", read_only_device, "/net=net"),
 	};
 	struct ocre_container *container = create(image, &args);
 	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
@@ -1675,7 +1690,8 @@ static void run_random(const char *image, int seed, int calls, bool wild)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	TEST_ASSERT_FALSE_MESSAGE(hangs, seed_text);
 
-	if (!wild || !OCRE_WIFSIGNALED(status) || OCRE_WTERMSIG(status) != OCRE_SIGNAL_ABORT) {
+	if (!mode || strncmp(mode, "wild", 4) || !OCRE_WIFSIGNALED(status) ||
+	    OCRE_WTERMSIG(status) != OCRE_SIGNAL_ABORT) {
 		TEST_ASSERT_EQUAL_HEX_MESSAGE(0, status, seed_text);
 	}
 
@@ -1722,9 +1738,13 @@ void test_random_calls(void)
 	input[0] = -1;
 
 	for (int i = seed; i < seed + runs; i++) {
-		run_random("vfs_random.wasm", i, calls, false);
-		run_random("vfs_random.wasm", i, calls, true);
-		run_random("vfs_random_threads.wasm", i, calls, false);
+		run_random("vfs_random_threads.wasm", i, calls, i % 2 ? "net" : "wild-net");
+	}
+
+	for (int i = seed; i < seed + runs; i++) {
+		run_random("vfs_random.wasm", i, calls, NULL);
+		run_random("vfs_random.wasm", i, calls, "wild");
+		run_random("vfs_random_threads.wasm", i, calls, NULL);
 	}
 }
 
@@ -2644,6 +2664,7 @@ int main(void)
 	RUN_TEST(test_end_waiting_for_pipe);
 	RUN_TEST(test_tcp_client);
 	RUN_TEST(test_network);
+	RUN_TEST(test_udp);
 	RUN_TEST(test_end_waiting_for_network);
 	RUN_TEST(test_every_device);
 	RUN_TEST(test_end_waiting_to_receive);

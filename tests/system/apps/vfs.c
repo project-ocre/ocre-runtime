@@ -690,6 +690,8 @@ static int test_wait(const char *operation, bool stop)
 		{"poll-mixed-timer", "/dev/tick", O_RDWR},
 		{"receive", "/net/echo", O_RDWR},
 		{"send", "/net/full", O_RDWR},
+		{"read-datagram", "/net/udp-listen/127.0.0.1:0", O_RDWR},
+		{"poll-datagram", "/net/udp-listen/127.0.0.1:0", O_RDWR},
 		{"read-button", "/dev/button/edge", O_RDONLY},
 		{"read-idle", "/dev/timerfd", O_RDWR},
 		{"poll-idle", "/dev/timerfd", O_RDWR},
@@ -709,7 +711,7 @@ static int test_wait(const char *operation, bool stop)
 		{"poll-mixed-pipe", "/pipe", O_RDWR},
 		/* clang-format on */
 	};
-	char buffer[16];
+	char buffer[128];
 	ssize_t rc = -1;
 	int fd = -1;
 
@@ -1209,35 +1211,185 @@ static int check_server(const char *server_path, const char *client_path)
 	return 0;
 }
 
-/* The capability "networking", and with this port of the device itself: /server=tcp_server, /client=tcp_client and
- * /any=tcp_client without a server */
+/* The number of an open socket in the directory /net/sockets, or 0 */
+
+static unsigned long long get_number(int fd)
+{
+	struct stat st;
+
+	return !fstat(fd, &st) && S_ISSOCK(st.st_mode) ? st.st_ino : 0;
+}
+
+/* Gets the line of this file that begins with name and a space. Returns if it is there. */
+
+static bool get_line(int fd, const char *name, char *value, size_t size)
+{
+	char path[48], line[128];
+	bool found = false;
+
+	snprintf(path, sizeof(path), "/net/sockets/%llu", get_number(fd));
+
+	FILE *file = fopen(path, "r");
+
+	while (file && !found && fgets(line, sizeof(line), file)) {
+		if (!strncmp(line, name, strlen(name)) && line[strlen(name)] == ' ') {
+			line[strcspn(line, "\n")] = '\0';
+			snprintf(value, size, "%s", line + strlen(name) + 1);
+			found = true;
+		}
+	}
+
+	if (file) {
+		fclose(file);
+	}
+
+	return found;
+}
+
+/* The capability "networking", and with this port of the device itself: /server=tcp_server and /client=tcp_client */
 
 static int test_network(const char *port)
 {
-	char server[32], client[48];
+	static const char *const directories[] = {"tcp", "tcp-listen", "udp", "udp-listen", "dns", "sockets"};
+	char server[40], client[48], buffer[64];
 	int type;
 
 	CHECK(count_entries("/", "net", &type) == 1 && type == DT_DIR);
-	CHECK(count_entries("/net", "tcp", &type) == 1 && type == DT_DIR);
-	CHECK(count_entries("/net", "listen", &type) == 1 && type == DT_DIR);
+
+	for (int i = 0; i < 6; i++) {
+		CHECK(count_entries("/net", directories[i], &type) == 1 && type == DT_DIR);
+	}
+
 	CHECK(count_entries("/net/tcp", "x", &type) == 0);
 	CHECK(FAILS(open("/net/tcp", O_RDWR), EISDIR));
-	CHECK(FAILS(open("/net/udp", O_RDWR), ENOENT));
+	CHECK(FAILS(open("/net/listen", O_RDWR), ENOENT));
 	CHECK(FAILS(open("/net/tcp/127.0.0.1", O_RDWR), ENOENT));
-	CHECK(FAILS(open("/net/listen/0", O_RDWR | O_CREAT, 0666), ENOENT));
+	CHECK(FAILS(open("/net/tcp-listen/x", O_RDWR | O_CREAT, 0666), ENOENT));
 	CHECK(FAILS(unlink("/net/tcp"), EBUSY) || errno == EROFS);
 
 	CHECK(!check_server("/server", "/client"));
-	snprintf(server, sizeof(server), "/net/listen/%s", port);
+	snprintf(server, sizeof(server), "/net/tcp-listen/%s", port);
 	snprintf(client, sizeof(client), "/net/tcp/127.0.0.1:%s", port);
 	CHECK(!check_server(server, client));
-	snprintf(client, sizeof(client), "/any/127.0.0.1:%s", port);
 	CHECK(!check_server("/server", client));
+
+	/* A free port, and who is connected */
+
+	int fds[3] = {open("/net/tcp-listen/127.0.0.1:0", O_RDWR)};
+
+	CHECK(fds[0] >= 0);
+	CHECK(get_line(fds[0], "state", buffer, sizeof(buffer)) && !strcmp(buffer, "listening"));
+	CHECK(get_line(fds[0], "local", buffer, sizeof(buffer)) && !strncmp(buffer, "127.0.0.1:", 10));
+	snprintf(client, sizeof(client), "/net/tcp/%s", buffer);
+	fds[1] = open(client, O_RDWR);
+	CHECK(fds[1] >= 0);
+	fds[2] = accept(fds[0], NULL, NULL);
+	CHECK(fds[2] >= 0);
+	CHECK(get_number(fds[2]) == get_number(fds[1]) + 1);
+	CHECK(get_line(fds[1], "local", buffer, sizeof(buffer)));
+	CHECK(get_line(fds[2], "remote", client, sizeof(client)) && !strcmp(client, buffer));
+
+	for (int i = 0; i < 3; i++) {
+		snprintf(buffer, sizeof(buffer), "%llu", get_number(fds[i]));
+		CHECK(count_entries("/net/sockets", buffer, &type) == 1 && type == DT_CHR);
+		CHECK(!close(fds[i]));
+		CHECK(count_entries("/net/sockets", buffer, &type) == 0);
+	}
+
+	/* An address needs no question */
+
+	int fd = open("/net/dns/127.0.0.1", O_RDONLY);
+
+	CHECK(fd >= 0);
+	CHECK(read(fd, buffer, sizeof(buffer)) == 10 && !memcmp(buffer, "127.0.0.1\n", 10));
+	CHECK(read(fd, buffer, sizeof(buffer)) == 0);
+	CHECK(!close(fd));
+	CHECK(FAILS(open("/net/dns/127.0.0.1", O_RDWR), EACCES));
 
 	/* Files left open are closed by Ocre */
 
 	CHECK(open("/server", O_RDWR) >= 0);
 	CHECK(open("/client", O_RDWR) >= 0);
+
+	return 0;
+}
+
+/* /net=net,udp. On some systems, the sender gets to know that nobody listens. */
+
+static int test_udp(bool is_told)
+{
+	char own[64], path[96], from[64], expected[96], buffer[128];
+	int type;
+
+	CHECK(count_entries("/net", "udp", &type) == 1 && count_entries("/net", "tcp", &type) == 0);
+	CHECK(FAILS(open("/net/tcp/127.0.0.1:1", O_RDWR), EACCES));
+
+	int server = open("/net/udp-listen/127.0.0.1:0", O_RDWR | O_NONBLOCK);
+
+	CHECK(server >= 0);
+	CHECK(FAILS(read(server, buffer, sizeof(buffer)), EAGAIN));
+	CHECK(FAILS(accept(server, NULL, NULL), EINVAL));
+	CHECK(FAILS(shutdown(server, SHUT_RDWR), ENOTCONN));
+	CHECK(FAILS(write(server, "hello", 5), EINVAL));
+	CHECK(get_line(server, "state", buffer, sizeof(buffer)) && !strcmp(buffer, "open"));
+	CHECK(get_line(server, "local", own, sizeof(own)));
+	snprintf(path, sizeof(path), "/net/udp/%s", own);
+
+	int client = open(path, O_RDWR);
+	struct pollfd pfds[] = {{.fd = server, .events = POLLIN}, {.fd = client, .events = POLLIN | POLLOUT}};
+	struct iovec parts[] = {{"he", 2}, {"", 0}, {"llo", 3}};
+	struct iovec too_large[] = {{large[0], sizeof(large[0])}, {large[1], 65}};
+
+	CHECK(client >= 0);
+	CHECK(get_line(client, "local", from, sizeof(from)));
+
+	if (!strncmp(from, "0.0.0.0:", 8)) {
+		/* Zephyr does not tell which address it uses, only the port */
+
+		snprintf(expected, sizeof(expected), "127.0.0.1:%s", from + 8);
+		strcpy(from, expected);
+	}
+
+	CHECK(poll(pfds, 2, 0) == 1 && pfds[1].revents == POLLOUT);
+
+	/* Several parts are one datagram, and the next one is not in the same read */
+
+	CHECK(writev(client, parts, 3) == 5);
+	CHECK(send(client, "next", 4, 0) == 4);
+	CHECK(poll(pfds, 1, 5000) == 1 && pfds[0].revents == POLLIN);
+	CHECK(FAILS(read(server, buffer, 64), EINVAL));
+	snprintf(expected, sizeof(expected), "%s\nhello", from);
+
+	const ssize_t size = read(server, buffer, sizeof(buffer));
+
+	CHECK(size == (ssize_t)strlen(expected) && !memcmp(buffer, expected, size));
+
+	/* It can be sent back without a change */
+
+	CHECK(write(server, buffer, size) == size);
+	CHECK(read(client, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "hello", 5));
+
+	/* The line and the data can be in two parts, in both directions */
+
+	char line[64], data[8];
+	struct iovec in[] = {{line, sizeof(line)}, {data, sizeof(data)}};
+
+	CHECK(poll(pfds, 1, 5000) == 1);
+	CHECK(readv(server, in, 2) == (ssize_t)strlen(from) + 5);
+	CHECK(!memcmp(line, from, strlen(from)) && line[strlen(from)] == '\n');
+
+	/* It is never cut into two datagrams */
+
+	CHECK(FAILS(writev(client, too_large, 2), EMSGSIZE));
+	CHECK(FAILS(write(client, large[0], 65508), EMSGSIZE) || errno == ENOMEM); /* ENOMEM on Zephyr */
+
+	/* Nobody is there anymore */
+
+	CHECK(!close(server));
+	CHECK(write(client, "x", 1) == 1);
+	CHECK(!is_told || FAILS(read(client, buffer, sizeof(buffer)), ECONNREFUSED));
+	CHECK(FAILS(open("/net/udp/224.0.0.1:9", O_RDWR), EACCES));
+	CHECK(open("/net/udp-listen/0", O_RDWR) >= 0);
 
 	return 0;
 }
@@ -2751,6 +2903,10 @@ int main(int argc, char **argv)
 
 	if (argc == 3 && !strcmp(argv[1], "network")) {
 		return test_network(argv[2]);
+	}
+
+	if (argc == 3 && !strcmp(argv[1], "udp")) {
+		return test_udp(!strcmp(argv[2], "told"));
 	}
 
 	if (argc == 4 && !strcmp(argv[1], "no_memory")) {
