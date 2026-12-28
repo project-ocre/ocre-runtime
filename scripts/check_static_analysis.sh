@@ -36,7 +36,7 @@ cmake --build "$BUILD_DIR" --target OcreCommon > "$BUILD_DIR/headers.log" || {
 
 # Only our code. The rest of the files are the runtime engine, and what the build generates.
 mkdir -p "$DATABASE_DIR"
-jq --arg src "$ROOT_DIR/src/" 'map(select(.file | startswith($src)))' \
+jq --arg src "$ROOT_DIR/src/" 'map(select(.file | startswith($src) and (startswith($src + "miniz/") | not)))' \
     "$BUILD_DIR/compile_commands.json" > "$DATABASE_DIR/compile_commands.json"
 
 FILE_COUNT=$(jq 'map(.file) | unique | length' "$DATABASE_DIR/compile_commands.json")
@@ -70,7 +70,9 @@ cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
     --suppress=checkersReport \
     --suppress=readdirCalled \
     --suppress=usleepCalled \
-    "--suppress=*:*/wasm-micro-runtime/*" || ERROR_FOUND=1
+    "--suppress=*:*/wasm-micro-runtime/*" \
+    "--suppress=*:*/core_json/*" \
+    "--suppress=*:*/miniz/*" || ERROR_FOUND=1
 
 echo "Checking $FILE_COUNT files with clang-tidy $(clang-tidy --version | grep -o 'version .*')."
 

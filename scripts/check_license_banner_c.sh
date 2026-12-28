@@ -43,6 +43,8 @@ for file in $(find . -type f \( -name '*.c' -o -name '*.h' \) \
     ! -path './wasm-micro-runtime/*' \
     ! -path './ocre-sdk/*' \
     ! -path './src/ocre/sha256/*' \
+    ! -path './src/core_json/*' \
+    ! -path './src/miniz/*' \
     | sort); do
 
     if ! check_license_banner "$file"; then
