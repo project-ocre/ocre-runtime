@@ -80,7 +80,7 @@ For more information, check [State information](../../how-it-works/StateInformat
 
 ### Network
 
-Ocre does not require networking to run. However, it is recommended to have a network interface for running networked containers and pulling new images from a remote server, through the use of the `ocre image pull` command from the [firmware](../samples/firmware.md) sample.
+Ocre does not require networking to run. However, it is recommended to have a network interface for running networked containers and pulling new images from a registry, through the use of the `ocre image pull` command from the [firmware](../samples/firmware.md) sample.
 
 Ocre does not interfere in the network stack or the connection manager. It does not wait for the network to be ready before starting up.
 

@@ -18,6 +18,8 @@ It works on Linux, NuttX and Zephyr. The image does not have to know which syste
 
 **Experimental:** these files can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this directory is [`pin`](../protocols/pin.md).
+
 ## Options
 
 ```
@@ -232,14 +234,17 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o blink.wasm blink.c
+ocre-image build -t blink:1.0 -o blink.tar blink.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 On Linux, with a LED on the pin 17 of the first chip:
 
 <!-- run: linux-gpio -->
 
 ```sh
-ocre run --rm -D /dev/led=gpio,port=gpiochip0,pin=17,out -D /dev/tick=timer,every=500 blink.wasm
+ocre run --rm -D /dev/led=gpio,port=gpiochip0,pin=17,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 ```
@@ -256,7 +261,7 @@ On NuttX and Zephyr, the [name](#names) of the LED is the same on all the boards
 <!-- run: nuttx -->
 
 ```sh
-ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 ```
@@ -271,7 +276,7 @@ In the simulator of Zephyr, use the firmware of the [first example](../README.md
 <!-- run: firmware -->
 
 ```sh
-ocre run --rm -D /dev/led=gpio,port=gpio0,pin=0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre run --rm -D /dev/led=gpio,port=gpio0,pin=0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 ```
@@ -327,14 +332,17 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o button.wasm button.c
+ocre-image build -t button:1.0 -o button.tar button.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 On Linux, with a button that connects the pin 27 to the ground:
 
 <!-- not run: it needs somebody who presses the button -->
 
 ```sh
-ocre run --rm -D /dev/button=gpio,port=gpiochip0,pin=27,low,pull=up,edge=rising button.wasm
+ocre run --rm -D /dev/button=gpio,port=gpiochip0,pin=27,low,pull=up,edge=rising button:1.0
 ```
 
 `low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls.
@@ -346,7 +354,7 @@ On a [board](#names) with a button, this is the same on NuttX and Zephyr:
 <!-- not run: it needs somebody who presses the button -->
 
 ```sh
-ocre run --rm -D /dev/button=gpio,name=sw0,edge=rising button.wasm
+ocre run --rm -D /dev/button=gpio,name=sw0,edge=rising button:1.0
 ```
 
 On Zephyr, the button does not need a name. For a button on pin 0 of the port `gpio0`, which connects it to the ground, as on the ESP32-S3-DevKitC-1:
@@ -354,7 +362,7 @@ On Zephyr, the button does not need a name. For a button on pin 0 of the port `g
 <!-- not run: it needs somebody who presses the button. The system test vfs does this with the same program. -->
 
 ```sh
-ocre run --rm -D /dev/button=gpio,port=gpio0,pin=0,low,pull=up,edge=rising button.wasm
+ocre run --rm -D /dev/button=gpio,port=gpio0,pin=0,low,pull=up,edge=rising button:1.0
 ```
 
 <!-- end -->

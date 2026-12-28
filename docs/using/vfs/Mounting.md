@@ -35,7 +35,7 @@ The shell also gives a meaning to `\`, to spaces and to some other characters. S
 
 ```sh
 echo hello > '/tmp/a,b.txt'
-ocre run --rm -D '/note=bind,src=/tmp/a\,b.txt' show.wasm /note
+ocre run --rm -D '/note=bind,src=/tmp/a\,b.txt' show:1.0 /note
 ```
 
 ```
@@ -73,7 +73,10 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o show.wasm show.c
+ocre-image build -t show:1.0 -o show.tar show.wasm
 ```
+
+Then [load the image](README.md#the-first-example).
 
 <!-- only: nuttx, zephyr -->
 
@@ -162,6 +165,7 @@ Failed to create container: There is no driver 'timr'
 | `The driver '...' does not have the option '...'` | |
 | `The option '...' was given twice` | |
 | `Invalid value for the option '...': '...'` | It is not one of the values that are possible. A number can also be too small or too large |
+| `The image needs '...' in '...', and ...` | The driver, or its options, are not what the program expects. [This list](../Images.md#if-the-driver-does-not-fit) explains it |
 | `Something else is mounted on '...'` | Two virtual files or mounts have the same path, or there is a `bind` on `/` and the capability `filesystem` |
 | `There are two devices in '/net'` | The capability `networking` uses [`/net`](drivers/net.md#the-files), and a virtual file or a mount has the same path |
 | `The path of '...' is outside of the root directory` | It has too many `..` |
@@ -186,6 +190,10 @@ If the file does not work later, for example because a server does not answer, t
 The virtual files are a part of the container, like its other options. They are there again each time that it starts, also after a restart of the system. To change them, remove the container and create it again.
 
 Each time that the container starts, its files are open for the first time. For example, a timer starts again from the beginning. What a driver keeps is only lost when the container is removed, or when the process of Ocre ends.
+
+## Files that nobody has asked for
+
+If an image needs one of the protocols `null`, `random`, `timer` and `timerfd`, and there is no `-D` for its path, Ocre adds the driver by itself. These files reach nothing outside of the container. [Automatic mounts](../../containers/ImageFormat.md#automatic-mounts) has the rules, and [`--no-need`](../Images.md#switch-off-a-need) prevents it.
 
 ## Security
 

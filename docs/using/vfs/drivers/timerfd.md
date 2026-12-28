@@ -33,6 +33,8 @@ WASI has no `timer_create()` either. Another library of the [Ocre SDK](https://g
 
 The page of the Ocre SDK has an example, and the details.
 
+The [protocol](../protocols/README.md) of this file is [`timerfd`](../protocols/timerfd.md). If an image needs it, Ocre mounts this driver by itself.
+
 ## Options
 
 ```
@@ -173,12 +175,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o late.wasm late.c
+ocre-image build -t late:1.0 -o late.tar late.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/timerfd=timerfd late.wasm
+ocre run --rm -D /dev/timerfd=timerfd late:1.0
 ```
 
 ```

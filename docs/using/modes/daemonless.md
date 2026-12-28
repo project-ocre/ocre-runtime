@@ -70,7 +70,7 @@ They work [as with the daemon](daemon.md#input-and-output-of-the-containers), an
 - A user only sees their own containers, and the ones of nobody else.
 - No container starts at boot, unless the administrator enables the service for this user.
 - The working directory cannot be in use by a daemon at the same time.
-- If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image](../OciImage.md) of Ocre does not need this, because it has the daemon.
+- If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image with Ocre](../OciImage.md) does not need this, because it has the daemon.
 
 ## Build it from the source
 
@@ -97,8 +97,8 @@ make
 ./src/programs/daemonless/ocre ps
 ```
 
-Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless there is [another working directory](#working-directory).
+Note that this command should be run from the build directory (i.e. the directory that contains `./src/ocre/var/lib/ocre/`), unless there is [another working directory](#working-directory).
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemonless/ocre`.
 
-The build does not include any images. Download them with [`ocre pull`](../cli/ocre.md), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).

@@ -7,36 +7,27 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a connection to a server. The container can talk to this server, and to nothing else. It does not need the capability `networking`, the library for sockets, or the address of the server.
 
-Without `dst` and `port`, it is a directory, and [the container chooses the servers](#the-container-chooses-the-server). Then it can reach everything that the device can reach.
+If the container has to choose its servers, use the driver [`net`](net.md) with the option `connect`.
 
 It works on Linux, NuttX and Zephyr, with some [differences](#differences-between-the-systems). <!-- only: nuttx, zephyr -->
 
-**Stable** with `dst` and `port`: what the container reads and writes there does not change in a later version of Ocre. The [directory](#the-container-chooses-the-server) is experimental. Check [stable and experimental](../README.md#stable-and-experimental).
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
+The [protocol](../protocols/README.md) of this file is [`connection`](../protocols/connection.md).
 
 ## Options
 
 ```
 -D PATH=tcp_client,dst=HOST,port=PORT[,interface=NAME]
--D PATH=tcp_client[,interface=NAME]
 ```
 
 | Option      | What it is                                     |
 |-------------|------------------------------------------------|
-| `dst=HOST`  | The server: a name, or an address              |
-| `port=PORT` | The port, from 1 to 65535. It needs `dst`, and `dst` needs it |
+| `dst=HOST`  | The server: a name, or an address. Needed      |
+| `port=PORT` | The port, from 1 to 65535. Needed              |
 | `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). The name of the server is looked up by the system, which can use another interface for this |
 
 Ocre does not look for the server when the container is created. It does this each time that the file is opened. If a name has several addresses, it tries one after the other.
-
-### The container chooses the server
-
-With `-D /tcp=tcp_client`, there is a file in `/tcp` for every server, such as `/tcp/example.com:80` and `/tcp/127.0.0.1:80`. An IPv6 address needs brackets: `/tcp/[::1]:80`. The directory is always empty when it is listed. If the name is not `HOST:PORT` with a valid port, `open()` fails with `ENOENT`.
-
-**Experimental:** the names of the files in this directory can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). With `dst` and `port`, there are no such names, and nothing changes.
-
-The names are looked up one after the other. So if a DNS server does not answer, the other names of this directory have to wait. An address does not need this.
-
-To also accept connections, use the driver [`net`](net.md).
 
 ## Functions
 
@@ -97,8 +88,7 @@ On a connection that worked before:
 
 ## Security
 
-- With `dst` and `port`, the container only reaches this server. It cannot choose another one, or another port.
-- Without them, it can reach everything that the device can reach, also services that only listen on the device itself, such as `127.0.0.1`.
+- The container only reaches this server. It cannot choose another one, or another port.
 - There is no encryption. Everybody on the way can read and change the data.
 
 ## Limits
@@ -224,14 +214,17 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o get.wasm get.c
+ocre-image build -t get:1.0 -o get.tar get.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 To try it, use the web server of the [first example](../README.md#the-first-example):
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8000 get.wasm /get.wasm
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8000 get:1.0 /get.wasm
 ```
 
 ```
@@ -243,7 +236,7 @@ If nobody listens there:
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get.wasm
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get:1.0
 ```
 
 ```

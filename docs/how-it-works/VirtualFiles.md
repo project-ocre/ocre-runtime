@@ -49,6 +49,18 @@ Each new function first asks if the container has virtual files. If not, it call
 - **Functions that run early.** A module can have functions that run while the runtime engine creates the instance, before Ocre gets it. So the first WASI function that is called prepares the virtual files, if this was not done yet. The instance of a new thread also has such functions. There, the container has no files yet, also not usual ones, and the functions of the runtime engine return an error.
 - **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB, so that each call of the container is one call of the driver.
 
+## Protocols and needs
+
+An image [says](../containers/ImageFormat.md#needs) which protocol it needs at a path. This is checked when the container is created:
+
+1. `create()` of the context reads the needs from the image. They are compared with the devices, the mounts, the capabilities and the environment. A mount and `filesystem` are already devices with the driver `bind` at this point.
+2. For each need without a device, the core looks for the first driver that serves the protocol and has the flag `OCRE_VFS_REACHES_NOTHING`. If there is one, it is added to the devices of the container.
+3. The runtime engine creates the container, and mounts everything. After `mount()`, the core asks each driver with [`protocol()`](../building/application/WritingDrivers.md#say-which-protocol-it-serves) what it serves with these options, and compares it with the need.
+
+Only the core knows the rules, in one function for all the protocols. It knows two drivers by their name, `bind` and `null`, because they only give a [warning](../containers/ImageFormat.md#when-a-protocol-fits).
+
+If a need is not given, the message lists the drivers that fit. For this, the core uses the list `protocols` of each driver, without mounting anything. The options in the example, such as `dst=HOST,port=PORT`, come from a small table for the drivers of Ocre.
+
 ## Waiting
 
 The core has a counter for each container, the *generation*. Everything that could end a wait increments it, and wakes up all the threads that wait: `ocre_vfs_notify()`, the end of the container, a signal, and a file that is closed.
@@ -168,7 +180,7 @@ buses/default/.0011223344556677.back
 
 ## The network
 
-`src/vfs/drivers/tcp.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, a connection or a server, follows from its path.
+`src/vfs/drivers/tcp.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths, and serve the protocols `connection`, `server` and `network`. What an open file is, a connection or a server, follows from its path.
 
 - **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So a thread calls it. There is one for each mount, and it only exists while there are names to look up. If it is slow and the container closes the files, it goes on alone, and frees the mount at the end if the container is removed. All the files that wait for the same name get its answer.
 - **Addresses.** If a name has several, the driver tries one after the other, without waiting for any of them.
@@ -204,5 +216,6 @@ A container that is stopped has no process, so nothing holds its pin. Only its [
 1. Write it in `src/vfs/drivers`. What is different for each system goes behind an interface in `src/platform/include/ocre/platform`, as for `gpio`. Follow the [rules](../building/application/WritingDrivers.md#the-rules).
 2. Add it to `src/vfs/drivers.h`, and to the list `builtin_drivers` in `src/vfs/vfs.c`. Also add it to `src/vfs/CMakeLists.txt` for Linux and Zephyr, and to `nuttx/ocre/Makefile` for NuttX.
 3. Add its option `CONFIG_OCRE_VFS_...` for each system where it works: `src/platform/posix/include/ocre/platform/config.h` for Linux, or `src/vfs/CMakeLists.txt` if only Linux has it, `nuttx/ocre/Kconfig` for NuttX, and `zephyr/Kconfig` for Zephyr.
-4. Write its page in `docs/using/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](../using/vfs/README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
-5. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../contributing/tests/SystemTests.md#examples-of-the-documentation).
+4. If it serves a [protocol](../using/vfs/protocols/README.md) that exists, add it to the page of the protocol. For a new one, write a page in `docs/using/vfs/protocols`: it is a promise to all the images that use it.
+5. Write the page of the driver in `docs/using/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](../using/vfs/README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
+6. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../contributing/tests/SystemTests.md#examples-of-the-documentation). Each protocol has one test program, which runs with every driver that serves it.

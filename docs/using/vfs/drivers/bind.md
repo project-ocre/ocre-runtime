@@ -23,6 +23,8 @@ It works on Linux, NuttX and Zephyr, with some [differences](#differences-betwee
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this driver is [`file`](../protocols/file.md), [`directory`](../protocols/directory.md) or [`device`](../protocols/device.md), depending on the source. It can also take the place of another one, for example for a test. Then there is a warning, because Ocre cannot check what is in the source.
+
 ## Options
 
 ```
@@ -135,7 +137,7 @@ Write the file, and run the container:
 
 ```sh
 echo 'name = kitchen' > /tmp/app.conf
-ocre run --rm -D /etc/app.conf=bind,src=/tmp/app.conf,ro show.wasm /etc/app.conf
+ocre run --rm -D /etc/app.conf=bind,src=/tmp/app.conf,ro show:1.0 /etc/app.conf
 ```
 
 ```
@@ -150,7 +152,7 @@ On Zephyr, the shell has no `echo` with `>`, but `fs write`. It writes bytes, as
 
 ```sh
 fs write /lfs/app.conf 68 65 6c 6c 6f 0a
-ocre run --rm -D /etc/app.conf=bind,src=/lfs/app.conf,ro show.wasm /etc/app.conf
+ocre run --rm -D /etc/app.conf=bind,src=/lfs/app.conf,ro show:1.0 /etc/app.conf
 ```
 
 ```
@@ -190,7 +192,10 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o change.wasm change.c
+ocre-image build -t change:1.0 -o change.tar change.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 Run it with a directory that already exists:
 
@@ -198,7 +203,7 @@ Run it with a directory that already exists:
 
 ```sh
 mkdir -p /tmp/shared
-ocre run --rm -D /data=bind,src=/tmp/shared,ro change.wasm
+ocre run --rm -D /data=bind,src=/tmp/shared,ro change:1.0
 ```
 
 ```
@@ -259,7 +264,10 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o ask.wasm ask.c
+ocre-image build -t ask:1.0 -o ask.tar ask.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 With a device that answers `1.2`, on Linux:
 
@@ -267,7 +275,7 @@ With a device that answers `1.2`, on Linux:
 
 ```sh
 stty -F /dev/ttyUSB0 115200 raw -echo
-ocre run --rm -D /dev/device=bind,src=/dev/ttyUSB0 ask.wasm
+ocre run --rm -D /dev/device=bind,src=/dev/ttyUSB0 ask:1.0
 ```
 
 ```
@@ -315,12 +323,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o pulse.wasm pulse.c
+ocre-image build -t pulse:1.0 -o pulse.tar pulse.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- not run: it needs a board with GPIO -->
 
 ```sh
-ocre run --rm -D /dev/output=bind,src=/dev/gpio2 pulse.wasm
+ocre run --rm -D /dev/output=bind,src=/dev/gpio2 pulse:1.0
 ```
 
 For `poll()`, set `CONFIG_DEV_GPIO_NPOLLWAITERS` to 2 or more. Ocre itself needs one of them. With the default of 1, `poll()` returns immediately with `POLLHUP`.

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Release procedure
 
-This page is for the maintainers. It is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image](../using/OciImage.md).
+This page is for the maintainers. It is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image with Ocre](../using/OciImage.md).
 
 Workflows do most of the work, but a person decides when to release, and publishes it by signing the tag. The tag is the last step, so a release that fails leaves nothing behind.
 
@@ -116,6 +116,20 @@ The image is a new package on GitHub, which can be private. Open it in the **Pac
 ```sh
 docker pull ghcr.io/project-ocre/ocre-runtime/ocre
 ```
+
+Do the same for the [images of the samples](#the-images-of-the-samples). Each one is its own package.
+
+### The images of the samples
+
+`ghcr.io/project-ocre/ocre-runtime/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk), and its workflow pushes them:
+
+| Tag | When it moves |
+|-----|---------------|
+| `0.9.0` | Never, after the release |
+| `0.9`, `latest` | With each release. The documentation uses `0.9` |
+| `edge` | With each change of the main branch |
+
+So release `ocre-sdk` before Ocre, and then check the first command of the [quick start](../using/QuickStart.md#linux) on a computer that is not logged in.
 
 ## The files
 

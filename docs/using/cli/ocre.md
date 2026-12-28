@@ -53,7 +53,7 @@ ocre [-v] COMMAND [ARG...]
 
 ## Description
 
-`ocre` runs WebAssembly containers. The commands look like the ones of Docker, but there are fewer options, and everything behind them is simpler. The images are not the same: Ocre cannot run the ones made for Docker.
+`ocre` runs WebAssembly containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is WebAssembly. [Differences from Podman and Docker](../DifferencesFromPodman.md) has the complete list.
 
 Most commands have a short form, and the documentation normally uses it: `ocre run` is the same as `ocre container run`. [Shortcuts](#shortcuts) has the list.
 
@@ -141,21 +141,28 @@ Options:
   --restart POLICY         Starts the container again when it exits: no (default),
                            on-failure[:MAX_RETRIES], always or unless-stopped.
                            Needs '-d', and cannot be used with '--rm'
+  --pull POLICY            Downloads the image: missing (default), always or never
+  --no-need NAME           Ignores something that the image needs, or 'all'
 ```
 
-Options '-v', '-D', '-e', and '-k' can be supplied multiple times.
+Options '-v', '-D', '-e', '-k', and '--no-need' can be supplied multiple times.
+
+`IMAGE` is the [name of an image](../Images.md#names), such as `ghcr.io/user/hello:1.0`, or its digest. If it is not here, it is [downloaded](../Images.md#download-an-image). `ARG` replaces the default arguments of the image.
 
 | Option | More about it |
 |--------|---------------|
 | `-v` | If the source is an absolute path, it is a directory or a file of the host. Anything else is the name of a [volume](#volumes), which is created if it does not exist. The mount point is an absolute path in the container, and cannot be `/`. With `:ro`, the container can only read what is mounted. [Files](../../containers/WritingContainers.md#files) has all the rules |
 | `-D` | [Using virtual files](../vfs/README.md) describes the drivers, and [Mounting](../vfs/Mounting.md) how to write this option. Some drivers are [experimental](../vfs/README.md#stable-and-experimental) |
 | `-k` | `filesystem`, `networking` or `ocre:shared_heap`. [Capabilities](../../containers/WritingContainers.md#capabilities) explains them. The container is not created with `ocre:api`, which older versions had: [use virtual files](../../containers/FromOcreApi.md) instead.<!-- only: nuttx, zephyr --> It is also not created with `ocre:shared_heap`, if the build does not have it.<!-- end --> Any other one that does not exist is ignored without an error |
-| `-r` | The default is `wamr/wasip1`, which runs WebAssembly. There are only others if the program has a [custom runtime engine](../../building/application/CustomRuntime.md) |
+| `-e` | The text must have a `=`. It replaces a variable of the image with the same name |
+| `-r` | Without it, Ocre [chooses the runtime engine](../../containers/ImageFormat.md#the-runtime-engine) for the image. The built-in one is `wamr/wasip1`, which runs WebAssembly. There are only others if the program has a [custom runtime engine](../../building/application/CustomRuntime.md) |
 | `--rm` | The container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited |
+| `--pull` | `missing` downloads the image if it is not here, `always` asks the registry each time, and `never` does not download anything. An image with a [local name](../Images.md#full-names-and-local-names) is never downloaded |
+| `--no-need` | Ocre does not check this [need](../Images.md#what-an-image-needs) of the image, and does not mount anything for it by itself. `ocre image inspect` shows the names |
 
 On Linux, the user that runs the container must be allowed to read the source of `-v`, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. <!-- only: daemon -->With the daemon of the package, this user is [`ocre`](../Packages.md#mount-a-directory).<!-- end -->
 
-If the container cannot be created, the command prints `Failed to create container`, and [the reason](#if-a-command-fails).
+If the container cannot be created, the command prints `Failed to create container`, and [the reason](#if-a-command-fails). If the reason is the image, [this list](../Images.md#if-an-image-is-refused) says what to do.
 
 Only `--restart no` can be used with `--rm`, because a container cannot be removed and start again when it exits.
 
@@ -317,7 +324,7 @@ More than one can be attached at the same time, on Linux at most 16 for each con
 The container only gets the input if it was created with `-d` and `-i`:
 
 ```sh
-ocre run -d -i -n my_cat cat.wasm
+ocre run -d -i -n my_cat cat
 ocre attach my_cat
 ```
 
@@ -378,63 +385,95 @@ The container must be in EXITED, STOPPED, CREATED or ERROR status to be removed.
 
 ## Images
 
+An image is a WebAssembly program with its settings. [Images](../Images.md) explains their names, what they need, and what to do if one is refused. In these commands, `IMAGE` can be a name, or the digest of an image that is here: `sha256:` and at least the first 12 digits.
+
 ### `image ls`
 
-Lists images in local storage.
+Lists the images in the local storage.
 
-Usage: `ocre image ls [--porcelain] [IMAGE]`
+Usage: `ocre image ls [-q] [--digests] [--porcelain] [IMAGE]`
 
-When called without arguments, lists all images. When called with an image ID, shows information for that specific image.
+Options:
+
+- `-q`: Only prints the names, one in each line. For an image without a name, this is its digest.
+- `--digests`: Shows the complete digests, and not only the first 12 digits.
+
+When called without arguments, lists all images. When called with an image, shows information for that specific image. The columns are:
+
+| Column | What it is |
+|--------|------------|
+| `NAME` | The name with the tag. If an image has several names, there is a line for each one. `<none>` is an old version that has lost its name, and that a container still uses |
+| `DIGEST` | The digest of the image |
+| `PLATFORM` | The [platform](../../containers/ImageFormat.md#platform) of the program that is here |
+| `SIZE` | What its layers need in the storage. A layer that several images have counts for each of them |
+| `CREATED` | The date in the image, or `-` if it has none |
 
 In a script, use [`--porcelain`](#output-for-programs).
 
 ### `image pull`
 
-Downloads an image from a remote repository to the local storage.
+Downloads an image from a registry to the local storage, and prints its digest.
 
-Usage: `ocre image pull URL [NAME]`
+Usage: `ocre image pull [--plain-http] [--platform PLATFORM] NAME`
 
-Downloads an image from the specified URL. If no name is provided, the image name is extracted from the URL path. The command will fail if an image with the same name already exists locally.
+Options:
 
-http and https URLs are supported. With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
+- `--plain-http`: Uses http and not https. Without it, only `localhost` and the addresses that begin with `127.` use http.
+- `--platform PLATFORM`: Downloads the program for another platform, such as `wasip1/arm/v8m`, to save it for another device. It replaces the one that is here. This is refused if a container uses it.
 
-- A redirection to another URL is followed, at most 10 times. If the URL has https, it never goes to http.
-- An image is refused if the server uses https and does not tell the length of the image, which is rare. Otherwise somebody in the network could cut the image.
+The name must be a [full name](../Images.md#full-names-and-local-names), such as `ghcr.io/user/hello:1.0`. If the image is already here, this only checks if the tag has moved, and downloads what is new. [Download an image](../Images.md#download-an-image) explains what happens with the old version, and with the space.
+
+With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
+
+- A redirection to another server is followed, at most 10 times. If the first server has https, it never goes to http.
+- The registry can send a warning to the user, for example that an image is old. The command prints it.
 - The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds.
+- If the connection is lost, the download fails. Nothing is left of it, and the next one starts at the beginning.
 
 #### Differences between the systems
+
+This is also for `ocre load` with a URL, and for `ocre run` and `ocre create` if they download the image.
 
 | | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|-------|-------|--------|
 | https | Always | If it is [enabled in the build](../../building/application/NuttxConfiguration.md#downloads-with-https) | If it is [enabled in the build](../../building/application/ZephyrConfiguration.md#downloads-with-https) |
 | Trusted certificates | The ones of the system | The ones that were chosen in the build | The same as on NuttX |
 | Expired certificates | Refused | Refused with an [option of the build](../../building/application/NuttxConfiguration.md#expired-certificates). In our samples it is off, so they are accepted, because the boards do not know the date | The same, with [this option](../../building/application/ZephyrConfiguration.md#expired-certificates) |
-| A server with https that does not tell the length of the image | Refused only with HTTP/1 | Refused, except if the server ends the encryption before it closes the connection | Refused |
+| Layers with gzip | Always | If it is [enabled in the build](../../building/application/NuttxConfiguration.md#images), which is the default | The same, with [this option](../../building/application/ZephyrConfiguration.md#images) |
+| `ocre load`, and a server with https does not tell the length of the file | Refused only with HTTP/1 | Refused, except if the server ends the encryption before it closes the connection | Refused |
 | Length of the URL of a redirection | No limit | 2500 characters in our firmware. For your own, [choose it](../../how-it-works/Platform.md#nuttx) | 2048 characters |
 | Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
 | Time to connect to the server | 60 seconds | 60 seconds with http. With https, the network of NuttX decides | 3 seconds by default, with an [option of the build](../../building/application/ZephyrConfiguration.md#servers) |
 | Two downloads at the same time | Possible, but not of the same image | The second one fails | The second one fails |
-| Progress | Shown, if the output is a terminal | Not shown | Not shown |
+| Space for the image | Checked and reserved before the download | Checked before the download | Checked before the download |
+| Progress | Shown, if the standard error is a terminal | Not shown | Not shown |
 | Ctrl-C | Cancels the download | You get the shell back, and `ocred` finishes the download | Does nothing |
 | http, to https, and back to http | Followed | Refused | Refused |
 
 #### If a download fails
 
-The command prints `Failed to download 'URL'`, and after it the reason.<!-- only: website --> The same reason has the same text on all the systems, but some reasons only exist on some of them.<!-- end -->
+The command prints `Failed to pull 'NAME'` or `Failed to load 'URL'`, and after it the reason. `ocre run` and `ocre create` print `Failed to pull 'NAME'` too.<!-- only: website --> The same reason has the same text on all the systems, but some reasons only exist on some of them.<!-- end -->
+
+If the reason is the image and not the network, check [this list](../Images.md#if-an-image-is-refused).
 
 | Reason | What to do |
 |--------|------------|
-| `The URL is not valid`, or `Only http and https are supported` | Write the complete URL, such as `http://example.com/image.wasm` |
+| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not logged in |
+| `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
+| `The registry has no image for this name anymore` | The tag was removed while Ocre downloaded it. Try it again |
+| `The data does not match its digest` | An error in the network, or somebody has changed the data. Try it again |
+| `The image needs 156 KB, and only 96 KB are free in '...'` | Remove [images](#image-rm) and [volumes](#volume-rm) that you do not need |
+| `The URL is not valid`, or `Only http and https are supported` | Write the complete URL, such as `http://example.com/hello.tar` |
 | `Only http is supported. This firmware has no https` | On [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https), enable https in the build <!-- only: nuttx, zephyr --> |
 | `Failed to find the address of '...'` | Check the name of the server, and if the system has a DNS server |
 | `Failed to connect to '...'` | Check the network, and if the server runs. The reason of the system follows |
 | `The server is too slow, or does not answer` | Try it again |
-| `The answer of the server is not complete, or not valid` | The same |
-| `The server answered with the status ...` | For example, 404 means that there is no such file |
-| `The server does not tell the length, so the file could be incomplete` | Use another server, or http if you trust the network |
-| `Too many redirections` | Use the URL where the file really is |
+| `The answer of the server is not complete, or not valid` | The same. If the server only has http, use `--plain-http` |
+| `The server answered with the status ...` | For example, 404 for `ocre load` means that there is no such file |
+| `The server does not tell the length, so the file could be incomplete` | Only `ocre load`. Use another server, or http if you trust the network |
+| `Too many redirections` | For `ocre load`, use the URL where the file really is |
 | `The URL of the redirection is too long`, or `The URL, or a line of the answer, is too long` | The same. This is only on NuttX and Zephyr, which have [limits](#differences-between-the-systems) <!-- only: nuttx, zephyr --> |
-| `The server redirects from https to http, which is not allowed` | Use the http URL directly, if you trust the network |
+| `The server redirects from https to http, which is not allowed` | For `ocre load`, use the http URL directly, if you trust the network |
 | `The TLS handshake with '...' failed` | The server needs another version of TLS or other algorithms.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, there can also be too little memory<!-- end --> |
 | `The certificate of '...' is not trusted` | [Trust the authority](#trust-other-certificates-on-linux) that has signed the certificate.<!-- only: nuttx, zephyr --> On [NuttX](../../building/application/NuttxConfiguration.md#trusted-certificates) and [Zephyr](../../building/application/ZephyrConfiguration.md#trusted-certificates), this is done in the build<!-- end --> |
 | `The certificate of '...' has expired, or is not valid yet` | If the certificate is right, check the date of the system |
@@ -460,27 +499,102 @@ Daemonless: <!-- only: website -->
 <!-- only: daemonless -->
 
 ```sh
-SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull https://images.example.com/hello-world.wasm
+SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull registry.example.com/hello:1.0
 ```
 
 <!-- end -->
 
 With the daemon, it is the daemon that downloads the image. So set this variable and the ones of the proxy [for its service](../Packages.md#security-of-the-daemon), and not for the `ocre` command. <!-- only: daemon -->
 
+### `image load`
+
+Loads one or more images from a file with the image layout of OCI, and prints a line for each one, such as `Loaded hello:1.0`.
+
+Usage: `ocre image load [-t NAME] [--platform PLATFORM] [FILE|URL]`
+
+Options:
+
+- `-i FILE`: The same as `FILE`, as in Docker.
+- `-t NAME`: The name for the image, instead of the one in the file. Only for a file with one image.
+- `--platform PLATFORM`: Stores the program for another platform, as for [`image pull`](#image-pull).
+
+Without a file, it reads the standard input, except if this is a terminal. With `http://` or `https://`, it downloads the file. [Load an image from a file](../Images.md#load-an-image-from-a-file) says which programs make such files.
+
+With the daemon, `ocre` opens the file, so it is on your computer, and your own permissions count. But a URL is downloaded by the daemon. <!-- only: daemon -->
+
+On Zephyr, the standard input is not possible. <!-- only: zephyr -->
+
+### `image save`
+
+Saves one or more images in one file, with the image layout of OCI.
+
+Usage: `ocre image save [-o FILE] IMAGE...`
+
+Options:
+
+- `-o FILE`: The file. Without it, the image goes to the standard output, except if this is a terminal.
+
+An image that is given with its digest has no name in the file. [Save an image](../Images.md#save-an-image) has the rest.
+
+On Zephyr, `-o` is always necessary. <!-- only: zephyr -->
+
+### `image inspect`
+
+Shows what an image says about itself, before a container uses it.
+
+Usage: `ocre image inspect [-f FIELD] IMAGE`
+
+Options:
+
+- `-f FIELD`: Only prints the values of this field, one in each line. If the image does not have it, it prints nothing.
+
+It prints one line for each value, as `FIELD: VALUE`. A field that is a list is there once for each value:
+
+| Field | What it is |
+|-------|------------|
+| `name` | All the names of the image |
+| `digest` | Its digest, complete |
+| `platform` | The platform of the program that is here |
+| `runtime` | The [runtime engine](../../containers/ImageFormat.md#the-runtime-engine) that a new container gets without `-r`. If this Ocre has none for it, the field is missing |
+| `size` | What the layers need in the storage, in bytes |
+| `created` | The date in the image |
+| `program` | The path of the program in the image |
+| `program_size` | Its size in bytes.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, each container needs [more memory](../Images.md#the-space) than this<!-- end --> |
+| `entrypoint` | The words of `ENTRYPOINT` |
+| `cmd` | The default arguments |
+| `env` | The environment variables |
+| `volume` | The directories where the program writes |
+| `port` | The ports of `EXPOSE`, such as `80/tcp` |
+| `need` | What it [needs](../Images.md#what-an-image-needs), as `NAME=TEXT`. The text is the one of the [label](../../containers/ImageFormat.md#the-labels-of-a-need) |
+| `label` | All the other labels, as `NAME=VALUE` |
+| `warning` | What `ocre create` would say, and what is still experimental |
+
+A line feed in a value is written as `\n`, and `\` as `\\`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
+
+### `image tag`
+
+Gives another name to an image that is here.
+
+Usage: `ocre image tag IMAGE NAME`
+
+If another image has this name, it loses it.
+
 ### `image rm`
 
-Removes an image from local storage.
+Removes names of images from the local storage. The last name also removes the image.
 
-Usage: `ocre image rm IMAGE`
+Usage: `ocre image rm IMAGE...`
 
-This is refused if a container uses the image, even if the container is not running, because it could not be started again. Remove the container first.
+If a container uses the image, its last name cannot be removed, even if the container is not running, because it could not be started again. Remove the container first.
+
+With a digest, this removes the image with all its names.
 
 ## Volumes
 
 A volume is a directory managed by Ocre, to keep files that must outlive a container or that more than one container uses. It is created by the first container that mounts it, and it is only removed with `volume rm`:
 
 ```sh
-ocre run -v my-data:/data image.wasm
+ocre run -v my-data:/data my-image
 ```
 
 ### `volume ls`
@@ -544,7 +658,7 @@ There is one line for each entry, and no header. Without any entry, there is no 
 | Command | Fields |
 |---------|--------|
 | `ocre ps --porcelain [CONTAINER]` | ID, status, image, and 1 if it is detached or 0 if not |
-| `ocre image ls --porcelain [IMAGE]` | Name, size in bytes, SHA-256. The last one is empty if the image is empty |
+| `ocre image ls --porcelain [IMAGE]` | Name, size in bytes, digest, platform, and when it was created, such as `2026-12-28T12:00:00Z`. The name is empty for an image without a name |
 | `ocre volume ls --porcelain` | Name |
 
 The [status](#container-ps) is `CREATED`, `RUNNING`, `PAUSED`, `EXITED`, `STOPPED` or `ERROR`.
@@ -578,7 +692,7 @@ A container can return any number, also 1, 125 or 130. If a script must be sure,
 For a detached container, `run` and `start` return 0 when the container has started. `container wait` returns 0 when it could print how the container ended.
 
 ```sh
-ocre run --rm image.wasm && echo "the program succeeded"
+ocre run --rm my-image && echo "the program succeeded"
 ```
 
 ### If a command fails
@@ -588,6 +702,10 @@ It writes one line with what it could not do and the reason to the standard erro
 ```
 Failed to start container: Container 'web' is already running
 ```
+
+There is one exception: if an image needs more than what was given, there is a [list](../Images.md#what-an-image-needs) with one line for each need.
+
+If something is not right, but the command can continue, it writes a line that begins with `Warning:`, also to the standard error.
 
 A script must not look at this text, because it can change in any version. The exit status tells if the command failed. If the arguments of a command are wrong, there can be more lines, with its usage.
 
@@ -623,14 +741,18 @@ The following shortcut commands are available for convenience:
 ### Image shortcuts
 
 - `images` → `image ls` - List images
-- `pull` → `image pull` - Pull an image
+- `pull` → `image pull` - Download an image from a registry
+- `load` → `image load` - Load an image from a file or a URL
+- `save` → `image save` - Save an image to a file
 
 ## ID validation
 
-Container and image IDs, and the names of volumes, must follow specific naming conventions:
+The IDs of containers and the names of volumes must follow specific naming conventions:
 
 - Valid characters are lowercase alphanumeric [a-z0-9] plus underscore (\_), hyphen (-), and dot (.)
 - Cannot start with a dot (.) or with a hyphen (-), which would look like an option
+
+The names of images have [other rules](../Images.md#names).
 
 ## Environment
 
@@ -656,8 +778,8 @@ Daemonless: <!-- only: website -->
 |----------|------------|
 | `OCRE_WORKDIR` | The working directory, if there is no `-w`. `sudo` normally removes it |
 | `XDG_DATA_HOME` | If it is set, the default working directory is `$XDG_DATA_HOME/ocre` |
-| `http_proxy`, `https_proxy`, `no_proxy` | The proxy for `ocre pull` |
-| `SSL_CERT_FILE` | A file with the certificates that `ocre pull` trusts for https, instead of the ones of the system |
+| `http_proxy`, `https_proxy`, `no_proxy` | The proxy for all the downloads of images |
+| `SSL_CERT_FILE` | A file with the certificates that are trusted for https, instead of the ones of the system |
 
 <!-- end -->
 
@@ -693,13 +815,13 @@ On NuttX and Zephyr, the [state information](../../how-it-works/StateInformation
 
 ```sh
 # Pull an image
-ocre pull http://example.com/hello-world.wasm hello-world.wasm
+ocre pull ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 
 # List images
 ocre images
 
 # Create and run a container
-ocre run -d -n mycontainer -e ENV_VAR=value hello-world.wasm
+ocre run -d -n mycontainer -e ENV_VAR=value ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 
 # List containers
 ocre ps
@@ -714,6 +836,7 @@ ocre rm mycontainer
 ## See also
 
 - [`ocred`](ocred.md), the daemon <!-- only: daemon -->
+- [Images](../Images.md), with their names, their needs, and the messages if one is refused
 - [Using virtual files](../vfs/README.md), with the option `-D`
 - [Install on Linux](../Packages.md), for the services, the users and the security
 - [Daemon](../modes/daemon.md), for how it works <!-- only: daemon -->

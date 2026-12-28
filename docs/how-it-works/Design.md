@@ -11,7 +11,8 @@ This page is about the inside of the Ocre Library, for developers who use or cha
 
 | Component | Directory | What it has |
 |-----------|-----------|-------------|
-| **Ocre Core** | `src/ocre` | The library itself: contexts, containers, images, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
+| **Ocre Core** | `src/ocre` | The library itself: contexts, containers, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
+| **Images** | `src/ocre/oci` | A part of Ocre Core. It checks the names, reads the [format](../containers/ImageFormat.md) from a registry or a file, compares the digests, stores the layers, and compares what an image needs with what is given. The registry is in its own library, `OcrePull`, because not all the programs download |
 | **Ocre Runtime** | `src/runtime` | The interface of the [runtime engines](../building/application/CustomRuntime.md), and the built-in one, `wamr/wasip1`. It uses [WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) to run WebAssembly with WASI preview 1 |
 | **Ocre VFS** | `src/vfs` | The [virtual files](../using/vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
 | **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done on [Linux](Platform.md#linux), [NuttX](Platform.md#nuttx) and [Zephyr](Platform.md#zephyr) |
@@ -39,7 +40,8 @@ The library has **contexts**, and each context has **containers**:
 
 - `ocre_initialize()` comes first. It prepares the built-in runtime engine, and the ones that your application adds. `ocre_deinitialize()` is the opposite, and also destroys the contexts that are left.
 - `ocre_create_context()` creates a context. It belongs to a [working directory](StateInformation.md), with the images, the volumes and the files of the containers. Two contexts cannot use the same directory at the same time.
-- `ocre_context_create_container()` creates a container in a context, from an image and its settings: arguments, environment variables, [capabilities](../containers/WritingContainers.md#capabilities), mounts and [virtual files](../using/vfs/README.md).
+- `ocre_context_pull_image()` and `ocre_context_load_image()` add an image to a context.
+- `ocre_context_create_container()` creates a container in a context, from an image and more settings: arguments, environment variables, [capabilities](../containers/WritingContainers.md#capabilities), mounts and [virtual files](../using/vfs/README.md).
 
 When a context is destroyed, its containers are killed and removed. If one of them is still running 5 seconds after that, `ocre_destroy_context()` fails. The context can still be used, but its other containers do not run anymore. The images and the volumes stay. With the [option to keep them](../building/application/ContainerLifetime.md#containers-after-a-restart), the containers also stay in the working directory, except for the ones with `auto_remove`, and the next context has them again.
 
@@ -51,6 +53,22 @@ All the functions are in the header files `ocre/library.h`, `ocre/context.h` and
 
 The built-in runtime engine replaces the functions of WASI for files, in `src/runtime/wamr-wasip1/wasi_vfs.c`. The new ones serve the virtual files with Ocre VFS, and call the original ones for everything else. [Virtual files (VFS)](VirtualFiles.md) explains how this works.
 
+## Images
+
+An image is never unpacked. A layer stays a tar file, and the runtime engine gets the position of the program in it. This has three reasons:
+
+- The program is only stored once, and `ocre save` gives an image with the same digest.
+- Nothing from an image becomes a file of the system. So a path with `..`, a link or a device in it cannot do any harm.
+- After a power loss, there is either a complete file or none. [Hidden files](StateInformation.md#images) are removed at the next start.
+
+This is the order of a download. What is large comes last:
+
+1. The index, if there is one. It is used to choose the [platform](../containers/ImageFormat.md#which-platform-of-an-index).
+2. The manifest and the config. Ocre checks the platform, the runtime engine, and if the labels are valid.
+3. The space: the size of all the new layers, and a reserve of 4 blocks.
+4. The layers that are not here yet. The digest is calculated while the data arrives.
+5. The files with the settings, and at the end the name. Only then the image exists.
+
 ## Life of a container
 
 An Ocre container can be in one of the following states:
@@ -60,7 +78,7 @@ An Ocre container can be in one of the following states:
 - **Paused**: The container has been paused and is not running.
 - **Exited**: The container has ended by itself, also because of an error in it.
 - **Stopped**: The container has ended after `ocre_container_stop()` or `ocre_container_kill()`.
-- **Error**: The container was [kept](StateInformation.md#ocre-library) and cannot be used anymore. It can only be removed. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. And if a container cannot be started because of an internal error, for example without memory for its thread, `ocre_container_start()` fails and the state stays the same, so it can be started later.
+- **Error**: The container was [kept](StateInformation.md#ocre-library) and cannot be used anymore, for example because its runtime engine is not in this version. It can only be removed. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. And if a container cannot be started because of an internal error, for example without memory for its thread, `ocre_container_start()` fails and the state stays the same, so it can be started later.
 - **Unknown**: The container was removed, but somebody still holds a pointer to it, from `ocre_context_hold_container()`. Only its ID and its image can still be read.
 
 `ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it.

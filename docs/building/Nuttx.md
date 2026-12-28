@@ -108,7 +108,7 @@ build/firmware/nuttx
 This is the shell of NuttX, with the `ocre` command:
 
 ```
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 nsh> ocre ps
 ```
 

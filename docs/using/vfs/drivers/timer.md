@@ -11,6 +11,8 @@ It works on Linux, NuttX and Zephyr. Only the [precision](#differences-between-t
 
 **Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`timer`](../protocols/timer.md). If an image needs it, Ocre mounts this driver by itself, without options.
+
 ## Options
 
 ```
@@ -147,12 +149,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o work.wasm work.c
+ocre-image build -t work:1.0 -o work.tar work.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/tick=timer,every=500 -D /dev/end=timer work.wasm
+ocre run --rm -D /dev/tick=timer,every=500 -D /dev/end=timer work:1.0
 ```
 
 ```

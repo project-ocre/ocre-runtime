@@ -51,7 +51,8 @@ The client library needs `CONFIG_SYSTEM_OCRE_DAEMON`. It is only in the firmware
 | `ocre_container_logs()`, `ocre_container_attach()` | Only on NuttX and Zephyr | Yes |
 | The [reason of a failure](OcreLibrary.md#why-something-failed) | From the library itself | From `ocred`. If it is not running, or refuses the connection, this is the reason |
 | [`cancel_fd`](OcreLibrary.md#cancel-a-call-that-waits) | It can take half a second until the call returns | The call returns at once |
-| `ocre_context_pull_image()` | [More is necessary](OcreLibrary.md#more-functions) | Yes. `ocred` downloads the image |
+| `ocre_context_pull_image()` | [More is necessary](OcreLibrary.md#images) | Yes. `ocred` downloads the image |
+| `ocre_context_load_image()`, `ocre_context_save_image()` | Read and write the file descriptor | Send it to `ocred`, which reads and writes it |
 
 Two more details:
 

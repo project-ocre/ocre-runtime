@@ -23,7 +23,7 @@ The same for NuttX is [`sim`](../nuttx/simulator.md).
 Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with an image to try it:
 
 ```sh
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 ```
 
 [Images for Zephyr](../../samples/firmware.md#images-for-zephyr) has more about the images. The build writes them to `build/flash.bin`, which is the flash of the simulation.
@@ -49,7 +49,7 @@ There is no serial port: the console is the terminal where you started it. This 
 ```text
 *** Booting Zephyr OS build <version> ***
 
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
@@ -112,13 +112,15 @@ IPv4 unicast addresses (max 1):
     192.0.2.1/255.255.255.0 overridable preferred infinite
 ```
 
-With NSOS, a web server on your computer has the address `127.0.0.1`:
+With NSOS, a web server on your computer has the address `127.0.0.1`. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built:
 
 ```text
-ocre:~$ ocre pull http://127.0.0.1:8000/hello-world.wasm
+ocre:~$ ocre load http://127.0.0.1:8000/hello.tar
 ```
 
-In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests).
 
 For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so it is 2222 and not 22. There is no IPv6 with NSOS, because the server would use this port twice.
 

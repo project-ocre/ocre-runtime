@@ -9,7 +9,7 @@ This page is for anyone who wants to understand Ocre before using or changing it
 
 ## The idea
 
-An **image** is a WebAssembly file. A **container** is an image with its settings, such as its arguments and what it can access. A **runtime engine** executes it. All of this is in the **Ocre Library**, which is the same everywhere:
+An **image** is a WebAssembly program with its default settings, in the [format of OCI](../containers/ImageFormat.md). A **container** is created from an image, with the choices of the user, such as its arguments and what it can access. A **runtime engine** executes it. All of this is in the **Ocre Library**, which is the same everywhere:
 
 ```mermaid
 flowchart TB
@@ -58,7 +58,7 @@ flowchart LR
 
 The first two are short forms of a driver too, [`bind`](../using/vfs/drivers/bind.md).
 
-Virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
+Virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device, as long as it serves the [protocol](../using/vfs/protocols/README.md) that the image asks for. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
 
 ## On a microcontroller
 
@@ -130,7 +130,7 @@ sequenceDiagram
     participant S as Supervisor
     participant C as Process of the container
     U->>H: create
-    H->>H: check the image, and save the settings
+    H->>H: check the image and its needs, and save the settings
     U->>H: start
     H->>S: start the supervisor
     S->>C: start the process
@@ -141,6 +141,8 @@ sequenceDiagram
     S->>S: save the exit status
     S-->>U: it has exited
 ```
+
+If the image is not here, `ocre` first asks for its download, with a separate request before `create`.
 
 ### Why there are so many processes
 
@@ -156,7 +158,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it.
+- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it. The image can only [ask](../containers/ImageFormat.md#needs) for them.
 
 What this does not do:
 

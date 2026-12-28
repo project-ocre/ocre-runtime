@@ -42,7 +42,7 @@ There is no serial port: the console is the terminal where you started it. This 
 Ocre daemon started, listening on '/var/run/ocre.sock'
 
 NuttShell (NSH)
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-nuttx) has what is different from Linux.
@@ -60,21 +60,23 @@ The images of the build are only written if there is none with the same name yet
 There is no real LED or button, but there are two [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`, as on a board. They are connected: the button is pressed while the LED is on. So one container can wait for what another one does:
 
 ```
-nsh> ocre run -d -D /dev/button=gpio,name=sw0,edge=rising button.wasm
-nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run -d -D /dev/button=gpio,name=sw0,edge=rising button:1.0
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 Both programs are in the [examples](../../../using/vfs/drivers/gpio.md#examples) of the driver.
 
 ## Network
 
-The simulator uses the sockets of your computer. So `127.0.0.1` is your computer. For example, download an image from a web server there:
+The simulator uses the sockets of your computer. So `127.0.0.1` is your computer. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server there:
 
 ```
-nsh> ocre pull http://127.0.0.1:8000/hello-world.wasm
+nsh> ocre load http://127.0.0.1:8000/hello.tar
 ```
 
-The simulator finds the servers in the internet by their names, with the DNS servers in the file `/etc/resolv.conf` of your computer. It only reads the file when it starts. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+The simulator finds the servers in the internet by their names, with the DNS servers in the file `/etc/resolv.conf` of your computer. It only reads the file when it starts. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests).
 
 A container that is a server uses the port of your computer. There are only sockets for TCP and UDP, without `ifconfig` and `ping`.
 

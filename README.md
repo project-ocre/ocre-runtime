@@ -13,25 +13,25 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 **Containers for devices that are too small for Docker.**
 
-Ocre runs your applications as containers on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org). A container is a [WebAssembly](https://webassembly.org) program: one small file that runs on every processor and on every operating system, and that can only use what you give to it.
+Ocre runs your applications as containers on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org). A container is a [WebAssembly](https://webassembly.org) program. It runs on every processor and on every operating system, and can only use what you give to it. Its image is a normal OCI image, so every container registry can store it.
 
 ![The same container image runs with Ocre on Linux, NuttX and Zephyr](docs/images/portable.svg)
 
 If you know Docker, you already know the commands. They are the same on a server, on a Raspberry Pi, and in the shell of a microcontroller:
 
 ```sh
-ocre pull https://example.com/app.wasm
-ocre run -d -n app --restart always -v data:/data app.wasm
+ocre pull ghcr.io/user/app:1.0
+ocre run -d -n app --restart always -v data:/data ghcr.io/user/app:1.0
 ocre logs -f app
 ```
 
 ## Why Ocre
 
-- **Update one application, not the firmware.** Download a new image and start it. Nothing is flashed, and the other applications keep running.
+- **Update one application, not the firmware.** Pull a new image and start it. Nothing is flashed, and the other applications keep running.
 - **An error stays in its container.** A container only has its own memory. It has no files, no network and no devices, unless you allow them.
-- **Develop on your computer.** The container that you tested on Linux is the same file that runs on the device.
+- **Develop on your computer.** The image that you tested on Linux is the one that runs on the device.
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
-- **It is small.** The image of a "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 1 MB of flash. How much memory each container needs is measured, on [NuttX](docs/building/application/NuttxConfiguration.md#how-much-is-needed) and on [Zephyr](docs/building/application/ZephyrConfiguration.md#how-much-is-needed).
+- **It is small.** A "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 1 MB of flash. How much memory each container needs is measured, on [NuttX](docs/building/application/NuttxConfiguration.md#how-much-is-needed) and on [Zephyr](docs/building/application/ZephyrConfiguration.md#how-much-is-needed).
 - **The hardware is a file.** A timer, a pin of the board or a connection to another container is a path that the program opens. It does not need a library of Ocre:
 
   ```c
@@ -45,10 +45,10 @@ ocre logs -f app
   ```
 
   ```sh
-  ocre run --rm -D /dev/tick=timer,every=500 -D /dev/led=gpio,name=led0,out blink.wasm
+  ocre run --rm -D /dev/tick=timer,every=500 -D /dev/led=gpio,name=led0,out blink:1.0
   ```
 
-  Which pin is behind `/dev/led` is decided when the container is created, and not in the image. These [virtual files](docs/using/vfs/README.md) are new, and a part of them is still experimental.
+  The image says that it needs a pin in `/dev/led`. Which one it is, you decide when you create the container. If you forget it, Ocre tells you what is missing. These [virtual files](docs/using/vfs/README.md) are new, and a part of them is still experimental.
 
 Our mission is to make it as easy to develop and securely deploy apps for the billions of embedded devices in the physical world as it is in the cloud.
 
@@ -62,7 +62,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | [Monolithic](docs/using/modes/monolithic.md): `ocre` and the containers in one program | No | ✅ [docs](docs/using/modes/monolithic.md#on-nuttx) | ✅ [docs](docs/using/modes/monolithic.md#on-zephyr) |
 | [Library](docs/using/modes/library.md): your own application runs the containers | ✅ [docs](docs/building/application/CustomLinuxApplication.md) | ✅ [docs](docs/building/application/CustomNuttxApplication.md) | ✅ [docs](docs/building/application/CustomZephyrApplication.md) |
 | [Firmware](docs/building/samples/firmware.md) that is ready to flash | No | ✅ | ✅ |
-| [Packages](docs/using/Packages.md) and [OCI image](docs/using/OciImage.md) | ✅ | No | No |
+| [Packages](docs/using/Packages.md), and [Ocre in Docker and Podman](docs/using/OciImage.md) | ✅ | No | No |
 | **Containers** | | | |
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
@@ -85,7 +85,8 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **[Command line](docs/using/cli/ocre.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files (none with the library) | In RAM | In RAM |
-| Download images | `http`, `https` | `http`, `https` | `http`, `https` |
+| [Images](docs/using/Images.md) from a registry, a file or a URL | ✅ | ✅ | ✅ |
+| Images can [say what they need](docs/using/Images.md#what-an-image-needs) | ✅ | ✅ | ✅ |
 | Pipes and files as input and output | ✅ | ✅ | No |
 | Ctrl-C and Ctrl-D | ✅ | ✅ | ✅ |
 | Several terminals at the same time | ✅ | ✅ With [SSH](docs/using/RemoteShell.md#nuttx) | ✅ With [SSH](docs/using/RemoteShell.md#zephyr) |
@@ -96,7 +97,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 
 [^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
 
-Ocre cannot run the images made for Docker: a container of Ocre is a WebAssembly program with WASI.
+Images are built, pushed and pulled as for Docker and Podman, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromPodman.md) are on one page.
 
 ## Try it
 
@@ -107,19 +108,19 @@ git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 cd ocre-runtime
 ```
 
-**On Linux.** Build Ocre, together with an image for a first container, and run it:
+**On Linux.** Build Ocre, and run a first container:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-linux bash
-cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+cmake -B build
 make -C build -j4
 cd build
 alias ocre=./src/programs/daemonless/ocre
-ocre run hello-world.wasm
+ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 ocre ps
 ```
 
-**With NuttX.** Build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world.wasm`:
+**With NuttX.** Build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world`:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx bash
@@ -128,20 +129,20 @@ cd /tmp/ocre
 firmware/nuttx
 ```
 
-**With Zephyr.** Get Zephyr, build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world.wasm`:
+**With Zephyr.** Get Zephyr, build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world`:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/workspace/ocre-runtime" -w /workspace ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr bash
 . /opt/zephyr-venv/bin/activate
 west init -l ocre-runtime
 west update
-west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 west build -t run
 ```
 
-The [quick start](docs/using/QuickStart.md) explains these commands for [Linux](docs/using/QuickStart.md#linux), [NuttX](docs/using/QuickStart.md#nuttx) and [Zephyr](docs/using/QuickStart.md#zephyr), and what is next.
+The [quick start](docs/using/QuickStart.md) explains these commands for [Linux](docs/using/QuickStart.md#linux), [NuttX](docs/using/QuickStart.md#nuttx) and [Zephyr](docs/using/QuickStart.md#zephyr), and how to run [your own program](docs/using/QuickStart.md#your-own-container).
 
-To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/using/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. There is also an [OCI image](docs/using/OciImage.md) with Ocre inside, for Docker and Podman. For the boards below, each release has a [firmware](docs/building/samples/firmware.md#the-firmware-of-a-release) that is ready to flash.
+To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/using/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. You can also run [Ocre in Docker and Podman](docs/using/OciImage.md). For the boards below, each release has a [firmware](docs/building/samples/firmware.md#the-firmware-of-a-release) that is ready to flash.
 
 ## Supported boards
 

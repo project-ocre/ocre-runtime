@@ -51,7 +51,7 @@ There is no serial port: the console is the terminal where you started it. This 
 Ocre daemon started, listening on '/var/run/ocre.sock'
 
 NuttShell (NSH)
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-nuttx) has what is different from Linux.
@@ -79,21 +79,23 @@ The images of the build are only written if there is none with the same name yet
 There is no real LED or button, but there are two [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`, as on a board. They are connected: the button is pressed while the LED is on. So one container can wait for what another one does:
 
 ```
-nsh> ocre run -d -D /dev/button=gpio,name=sw0,edge=rising button.wasm
-nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run -d -D /dev/button=gpio,name=sw0,edge=rising button:1.0
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 Both programs are in the [examples](../../../using/vfs/drivers/gpio.md#examples) of the driver.
 
 ## Network
 
-QEMU has its own network, where your computer is `10.0.2.2`. For example, download an image from a web server on your computer:
+QEMU has its own network, where your computer is `10.0.2.2`. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server there:
 
 ```
-nsh> ocre pull http://10.0.2.2:8000/hello-world.wasm
+nsh> ocre load http://10.0.2.2:8000/hello.tar
 ```
 
-It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests), with `ocre pull --plain-http`.
 
 Nobody can connect to QEMU, unless you forward a port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html). For example, for a second terminal with [SSH](../../../using/RemoteShell.md#nuttx), replace `-netdev user,id=net` with this:
 

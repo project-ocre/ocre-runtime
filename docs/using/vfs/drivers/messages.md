@@ -11,6 +11,8 @@ It works on Linux, NuttX and Zephyr. With the default options, an image does not
 
 **Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) is [`topic`](../protocols/topic.md) with the option `topic`, and [`topics`](../protocols/topics.md) without it.
+
 ## Options
 
 ```
@@ -198,15 +200,19 @@ int main(void)
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o sensor.wasm sensor.c
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o display.wasm display.c
+ocre-image build -t sensor:1.0 -o sensor.tar sensor.wasm
+ocre-image build -t display:1.0 -o display.tar display.wasm
 ```
+
+Then [load the images](../README.md#the-first-example).
 
 The display starts first, in the background. It is only allowed to read, and the sensor only to write:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n display -D /dev/temperature=messages,topic=temperature,ro display.wasm
-ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor.wasm
+ocre run -d -n display -D /dev/temperature=messages,topic=temperature,ro display:1.0
+ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor:1.0
 ocre logs display
 ```
 
@@ -259,13 +265,16 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o log.wasm log.c
+ocre-image build -t log:1.0 -o log.tar log.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n log -D /dev/bus=messages,ro,lost log.wasm
-ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor.wasm
+ocre run -d -n log -D /dev/bus=messages,ro,lost log:1.0
+ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor:1.0
 ocre logs log
 ```
 

@@ -23,7 +23,7 @@ The same for NuttX is [QEMU with NuttX](../nuttx/qemu.md).
 Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with an image to try it:
 
 ```sh
-west build -p always -b mps2/an521/cpu0 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -p always -b mps2/an521/cpu0 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 ```
 
 [Images for Zephyr](../../samples/firmware.md#images-for-zephyr) has more about the images.
@@ -41,7 +41,7 @@ There is no serial port: the console is the terminal where you started it. This 
 ```text
 *** Booting Zephyr OS build <version> ***
 
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
@@ -58,13 +58,15 @@ There is no real LED or button, but the board has two [pins](../../../using/vfs/
 
 ## Network
 
-QEMU has its own network, where your computer is `10.0.2.2`. For example, download an image from a web server on your computer:
+QEMU has its own network, where your computer is `10.0.2.2`. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server there:
 
 ```text
-ocre:~$ ocre pull http://10.0.2.2:8000/hello-world.wasm
+ocre:~$ ocre load http://10.0.2.2:8000/hello.tar
 ```
 
-It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so you can download from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the firmware says when it starts: check the [limitations](#limitations).
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the firmware says when it starts: check the [limitations](#limitations).
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests), with `ocre pull --plain-http`.
 
 Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The sample forwards two ports of your computer:
 

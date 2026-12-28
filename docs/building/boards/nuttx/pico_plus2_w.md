@@ -79,7 +79,7 @@ picocom -b 115200 /dev/ttyACM0
 The name of the device can be different on your computer. Press Enter to see the prompt, and run a container. `ocred` is already running:
 
 ```
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 ```
 
 ## Wi-Fi
@@ -95,14 +95,14 @@ nsh> renew wlan0
 
 `3 2` is WPA2 with CCMP. `wapi help` shows the other values, and `wapi scan wlan0` the networks. The last command gets an address with DHCP, and `ifconfig` shows it. If it fails, the board is not connected yet: repeat the last two commands. The password is visible in the console. It is not saved, so connect again after each reset.
 
-Then download an image, and run it:
+Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
 
 ```
-nsh> ocre pull http://192.168.1.2:8000/hello-world.wasm
-nsh> ocre run hello-world.wasm
+nsh> ocre load http://192.168.1.2:8000/hello.tar
+nsh> ocre run hello:1.0
 ```
 
-For this example, start a web server on your computer, in a directory with the image:
+For this example, start a web server on your computer, in the directory of `hello.tar`:
 
 ```sh
 python3 -m http.server 8000
@@ -110,18 +110,18 @@ python3 -m http.server 8000
 
 To use the shell over the network, and not only with the serial port, use [SSH](../../../using/RemoteShell.md#nuttx). The server is already in the firmware.
 
-### Download from GitHub
+### Download from a registry
 
-GitHub only has [https](../../samples/firmware.md#https-with-nuttx). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+Almost all registries, such as `ghcr.io` of GitHub, only have [https](../../samples/firmware.md#https-with-nuttx). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for `ghcr.io`: the first one for the server with the programs, and the second one for the registry itself. They can change, and then the message has the name of the server. [This table](../../samples/firmware.md#the-firmware-of-a-release) has the ones of other registries. The Devcontainer already has the files of these two:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem pimoroni-pico-plus-2-w
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem pimoroni-pico-plus-2-w
 ```
 
 After you flash it and connect to the network:
 
 ```
-nsh> ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+nsh> ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 ```
 
 ## Memory
@@ -144,7 +144,7 @@ How much a container needs depends on its image. To reduce it, check [Writing co
 For a container, they are [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```
-nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 The LED is on a pin of the Wi-Fi chip, and not of the microcontroller. It does not need a network, but the chip needs its firmware. If `wlan0` was not up before, `ocre run` waits for this the first time, about half a second. After that, the chip keeps running, also after `ifdown wlan0`. While the shell looks for networks with `wapi scan`, the LED can only change at the end.

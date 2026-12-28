@@ -17,7 +17,7 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | Daemon, with all the commands over [TCP](../../using/RemoteControl.md) | `test_cli.py daemon-tcp` | Two pseudo-terminals | Yes |
 | The same, with a key | `test_cli.py daemon-key` | Two pseudo-terminals | Yes |
 | Daemonless, on Linux | [`test_cli.py daemonless`](#on-linux) | Two pseudo-terminals | Yes |
-| Daemon in the [OCI image](../../using/OciImage.md), with the `ocre` of the host | [`test_cli.py oci`](#with-the-oci-image) | Two pseudo-terminals | Yes |
+| Daemon in the [OCI image with Ocre](../../using/OciImage.md), with the `ocre` of the host | [`test_cli.py oci`](#with-the-oci-image) | Two pseudo-terminals | Yes |
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
@@ -29,7 +29,7 @@ The packages for Linux and the OCI image have their own end-to-end tests. They i
 
 ## How it works
 
-It downloads the images with `ocre pull`, from a web server in the test. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and pulls them from a registry in the test. This is the one of `ocre-image serve`, with faults that a test can switch on, such as a wrong digest, a missing permission, or a connection that ends too early. So the tests need no internet. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
 Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 
@@ -232,7 +232,7 @@ On a real board, do this with the firmware of a release, or with the one from CI
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --published --address 192.168.1.10 --server 192.168.1.2 --connect network.txt
 ```
 
-A firmware for the users only trusts public certificate authorities. So here, the test of https downloads a file from GitHub, and needs a connection to the internet, also in the simulators and in QEMU. **Only a real board shows if its memory is enough for this,** because the simulators have more.
+Such a firmware only trusts public certificate authorities. So here, the test of https pulls an image of our samples from `ghcr.io`, and needs a connection to the internet, also in the simulators and in QEMU. **Only a real board shows if its memory is enough for this,** because the simulators have more.
 
 The cases that need the other options are skipped.
 

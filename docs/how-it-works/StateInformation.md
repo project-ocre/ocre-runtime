@@ -32,9 +32,38 @@ The [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonles
 
 ### `images`
 
-This directory holds the images available for local execution.
+This directory holds the [images](../using/Images.md) that are here:
 
-With the [`ocre` command](../using/cli/ocre.md), `ocre pull` and `ocre image rm` manage it. The user can add or remove files in this directory but they must be careful to avoid race conditions.
+```text
+images/
+  names
+  sha256-4f1d6c1fb1a6.../
+    index
+    manifest
+    config
+    info
+  layers/
+    7d59d4245d3a...
+```
+
+| File | What it is |
+|------|------------|
+| `names` | A line `NAME=DIGEST` for each name, such as `ghcr.io/user/hello:1.0=sha256:4f1d...`. Two names can have the same digest |
+| `sha256-HEX` | A directory for each image. `HEX` are the 64 digits of its digest |
+| `index`, `manifest`, `config` | The JSON files of the image, exactly as they came. `index` is only there if the image has one |
+| `info` | What Ocre needs from them, as a list of `name=value` in the format of the [settings of a container](#settings-of-a-container). It is written last. A directory without it is not an image |
+| `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
+| `layers/HEX.gz` | On Linux, the same layer as it came, if it was compressed. `ocre save` needs it |
+
+- The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#image-load), or [`ocre-image build --output-storage`](../containers/BuildingImages.md#build) for a new directory that no Ocre uses yet.
+- While an image is downloaded, its files have names that begin with a `.`. If the power is lost, they are removed at the next start.
+- An image without a name stays as long as a container uses it.
+- To back up an image, use [`ocre save`](../using/cli/ocre.md#image-save).
+- **A `.wasm` file in this directory** comes from a version before 0.9.0. It is not an image anymore. `ocre images` ends with a line about it, and `ocre image rm NAME.wasm` removes it. The containers that used it have the status `ERROR`. [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and create the containers again:
+
+  ```text
+  'hello.wasm' is a WebAssembly file, not an image. To convert it: ocre-image build -t hello -o hello.tar hello.wasm
+  ```
 
 ### `containers`
 
@@ -79,8 +108,9 @@ tr '\0' '\n' < config
 
 | Name          | Value                                                       | Can be repeated |
 | ------------- | ----------------------------------------------------------- | --------------- |
-| `image`       | Name of the image                                           | No              |
-| `runtime`     | Runtime engine. If missing, it is `wamr/wasip1`.           | No              |
+| `image`       | Name of the image, as the user wrote it                     | No              |
+| `image_digest` | Digest of the image. The container always uses this one, also if the name moves to another image | No |
+| `runtime`     | The runtime engine that was chosen. If missing, it is `wamr/wasip1` | No      |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
 | `interactive` | `1` if the input of a detached container is kept open       | No              |
@@ -89,9 +119,10 @@ tr '\0' '\n' < config
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
 | `capability`  | [Capability](../containers/WritingContainers.md#capabilities)             | Yes             |
 | `mount`       | Mount, as `SOURCE:DESTINATION[:ro]`                         | Yes             |
-| `device`      | [Virtual file](../using/vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...` | Yes   |
+| `device`      | [Virtual file](../using/vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...`. Also the ones that Ocre has [mounted by itself](../containers/ImageFormat.md#automatic-mounts) | Yes   |
+| `no_need`     | A need of the image that was switched off with `--no-need`  | Yes             |
 
-All of them are optional, except `image`. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.
+All of them are optional, except `image` and `image_digest`. What comes from the image, such as its environment variables, is not here: Ocre reads it from the image at each start. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.
 
 A new version of Ocre must be able to load the containers that an old one saved. So a new setting gets a new name, and it has its default value if it is missing. The meaning of the existing names never changes. The names that Ocre does not know are ignored.
 

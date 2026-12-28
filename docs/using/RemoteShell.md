@@ -31,10 +31,17 @@ Now use it from your computer. The port is 2222 by default:
 ssh -p 2222 USER@ADDRESS
 ```
 
-To copy a file to the device, use `scp` with the option `-O`. For example, this adds an image, without `ocre pull`:
+To copy a file to the device, use `scp` with the option `-O`. For example, this is an [image](Images.md#to-a-device), without a registry or a web server:
 
 ```sh
-scp -O -P 2222 hello-world.wasm USER@ADDRESS:/data/ocre/images/
+scp -O -P 2222 hello.tar USER@ADDRESS:/data/
+```
+
+Then load it on the device, and remove the file:
+
+```text
+nsh> ocre load /data/hello.tar
+nsh> rm /data/hello.tar
 ```
 
 - Only one user can be connected at a time.
@@ -54,7 +61,7 @@ This is different from Linux, because NuttX does not tell the command that its t
 | `ocre attach` | It ends, and the container keeps running |
 | `ocre run` and `ocre start` | A container that reads its input gets the end of it. Another one continues |
 | `ocre logs -f` and `ocre wait` | They continue until the container ends |
-| `ocre stop` and `ocre pull` | They finish |
+| `ocre stop`, `ocre pull` and `ocre load` | They finish |
 
 A command that continues still counts for [`CONFIG_OCRE_MAX_COMMANDS`](../building/application/NuttxConfiguration.md#the-ocre-command). To end one, log in again:
 
@@ -93,7 +100,7 @@ ssh USER@ADDRESS
 - **On the ESP32-S3, connect the Wi-Fi before you create the key,** because the chip only has good random numbers while its radio is on.
 - It has a [cost](../building/application/ZephyrConfiguration.md#ssh): flash and memory, also if nobody starts it.
 - The key is in the flash, and it is not encrypted there.
-- It is not possible to copy files with `scp`. Use [`ocre pull`](cli/ocre.md#image-pull).
+- It is not possible to copy files with `scp`. Use [`ocre pull`](cli/ocre.md#image-pull), or `ocre load` with the URL of a [web server](Images.md#to-a-device).
 - To stop the server, type `net sshd stop` in the console.
 - In the simulator and in QEMU, others can predict the key of the server, because there are no good random numbers. Only use the server for tests there.
 
@@ -106,7 +113,7 @@ The command that is running ends, because the shell can only accept the next use
 | `ocre attach` | It ends, and the container keeps running |
 | `ocre run` and `ocre start` | The container is killed, as with Ctrl-C. A detached one continues |
 | `ocre logs -f` and `ocre wait` | They end, and the container keeps running |
-| `ocre stop` and `ocre pull` | They finish |
+| `ocre stop`, `ocre pull` and `ocre load` | They finish |
 
 To use a container for a long time over the network, start it with `-d`.
 

@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 A container can have files that are not in any filesystem. A *driver* of Ocre serves them, and decides what happens when they are read or written. The container uses them like any other file, with `open()`, `read()`, `write()` and `poll()`.
 
 ```sh
-ocre run -D /dev/tick=timer,every=1000 -D /dev/server=tcp_client,dst=example.com,port=80 my-image.wasm
+ocre run -D /dev/tick=timer,every=1000 -D /dev/server=tcp_client,dst=example.com,port=80 my-image
 ```
 
 In this container, a read of `/dev/tick` waits for the next second, and `/dev/server` is a connection to a web server.
@@ -17,7 +17,7 @@ In this container, a read of `/dev/tick` waits for the next second, and `/dev/se
 
 - **Nothing to learn, and nothing to install.** Every programming language can use files. The container does not need a library or a special build.
 - **You choose what is behind the path, not the image.** The program opens `/dev/led/value`. Which pin `/dev/led` is, is an option of `ocre run`. So the same image works everywhere.
-- **Easy to test.** On your computer, put a usual file in the same path.
+- **Easy to test.** On your computer, put a usual file in the same path. If the image needs something else there, Ocre gives a [warning](../Images.md#if-the-driver-does-not-fit).
 - **The container only gets what you give it.** With `tcp_client` it can talk to one server, but it does not have the network.
 
 ## The first example
@@ -55,7 +55,13 @@ int main(void)
    /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o tick.wasm tick.c
    ```
 
-2. Get `ocre`. On Linux, [install it](../Packages.md) or [build it](../../building/Linux.md#build-and-run).
+2. Make an image of it, with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image):
+
+   ```sh
+   ocre-image build -t tick:1.0 -o tick.tar tick.wasm
+   ```
+
+3. Get `ocre`. On Linux, [install it](../Packages.md) or [build it](../../building/Linux.md#build-and-run).
 
    <!-- only: nuttx, zephyr -->
 
@@ -75,24 +81,34 @@ int main(void)
 
    <!-- end -->
 
-3. Give the image to Ocre. In another terminal, start a web server in the directory of `tick.wasm`:
+4. Give the image to Ocre:
+
+   ```sh
+   ocre load tick.tar
+   ```
+
+   <!-- only: nuttx, zephyr -->
+
+   A simulator and a board do not have the files of your computer. So start a web server in the directory of `tick.tar`, in another terminal:
 
    ```sh
    python3 -m http.server 8000
    ```
 
-   And download the image from it:
+   And load the image from it. For a board, use the address of your computer:
 
    ```sh
-   ocre pull http://127.0.0.1:8000/tick.wasm
+   ocre load http://127.0.0.1:8000/tick.tar
    ```
 
-4. Run it. The [driver `timer`](drivers/timer.md) writes a line to `/dev/tick` each second:
+   <!-- end -->
+
+5. Run it. The [driver `timer`](drivers/timer.md) writes a line to `/dev/tick` each second:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/tick=timer,every=1000 tick.wasm
+ocre run --rm -D /dev/tick=timer,every=1000 tick:1.0
 ```
 
 It prints a line each second, and then it ends:
@@ -108,7 +124,7 @@ Without the option `-D`, there is no such file:
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm tick.wasm
+ocre run --rm tick:1.0
 ```
 
 ```
@@ -121,7 +137,7 @@ The program does not know that there is a timer. On Linux, try it with a usual f
 
 ```sh
 printf 'one\ntwo\n' > /tmp/lines.txt
-ocre run --rm -D /dev/tick=bind,src=/tmp/lines.txt tick.wasm
+ocre run --rm -D /dev/tick=bind,src=/tmp/lines.txt tick:1.0
 ```
 
 ```
@@ -129,42 +145,49 @@ tick 1
 tick 2
 ```
 
+## What an image needs
+
+The image of this example does not say that it needs a timer. So who forgets the option only gets the error of the program. An image can [say what it needs](../../containers/BuildingImages.md#say-what-the-program-needs). Then Ocre checks it when the container is created, and tells the user what is missing.
+
+For this, each driver has a *protocol*: what the program can do with the file. The image names the protocol, and you can choose every driver that has it. For example, the drivers `tcp_client`, `stream` and `pipe` all give a [`connection`](protocols/connection.md). [Protocols](protocols/README.md) has the list.
+
 ## The drivers
 
 The drivers are in groups, by how the container uses the file:
 
 **Files.** They work like a file or a device of the system, with `read()` and `write()`. `lseek()` only works for the regular files of `bind`.
 
-| Driver | What the file is | Status |
-|--------|------------------|--------|
-| [`null`](drivers/null.md) | Always empty. It discards what is written | Stable |
-| [`random`](drivers/random.md) | Random numbers, also for keys | Experimental |
-| [`bind`](drivers/bind.md) | A file or a directory of the host, also read-only | Stable |
+| Driver | What the file is | Protocol | Status |
+|--------|------------------|----------|--------|
+| [`null`](drivers/null.md) | Always empty. It discards what is written | [`null`](protocols/null.md) | Stable |
+| [`random`](drivers/random.md) | Random numbers, also for keys | [`random`](protocols/random.md) | Experimental |
+| [`bind`](drivers/bind.md) | A file or a directory of the host, also read-only | [`file`](protocols/file.md), [`directory`](protocols/directory.md), [`device`](protocols/device.md) | Stable |
 
 **Connections.** They work like a socket: a stream of bytes in both directions, with `read()`, `write()`, `poll()` and `shutdown()`. A server gets a new file for each client, with `accept()`.
 
-| Driver | What the file is | Status |
-|--------|------------------|--------|
-| [`pipe`](drivers/pipe.md) | A connection between exactly two containers | Stable |
-| [`stream`](drivers/stream.md) | A connection to a server in another container | Stable |
-| [`tcp_client`](drivers/tcp_client.md) | A connection to one server, or to any of them | Stable, except the directory |
-| [`tcp_server`](drivers/tcp_server.md) | A server on one port | Stable |
-| [`net`](drivers/net.md) | A directory with all the servers and ports | Experimental |
+| Driver | What the file is | Protocol | Status |
+|--------|------------------|----------|--------|
+| [`pipe`](drivers/pipe.md) | A connection between exactly two containers | [`connection`](protocols/connection.md), [`packets`](protocols/packets.md) | Stable |
+| [`stream`](drivers/stream.md) | A connection to a server in another container | [`connection`](protocols/connection.md), [`packets`](protocols/packets.md) | Stable |
+| [`stream`](drivers/stream.md) with `server` | The server for it | [`server`](protocols/server.md), [`packet-server`](protocols/packet-server.md) | Stable |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server | [`connection`](protocols/connection.md) | Stable |
+| [`tcp_server`](drivers/tcp_server.md) | A server on one port | [`server`](protocols/server.md) | Stable |
+| [`net`](drivers/net.md) | A directory with all the servers and ports | [`network`](protocols/network.md) | Experimental |
 
 **Timers and messages.** Each `read()` returns one record, and each `write()` is one command or one message. The format is on the page of the driver.
 
-| Driver | What the file is | Status |
-|--------|------------------|--------|
-| [`timer`](drivers/timer.md) | A read waits until the timer expires. Text | Experimental |
-| [`timerfd`](drivers/timerfd.md) | A `timerfd` of Linux, for programs that use it. Binary | Experimental |
-| [`messages`](drivers/messages.md) | A topic: messages from one container to others | Experimental |
+| Driver | What the file is | Protocol | Status |
+|--------|------------------|----------|--------|
+| [`timer`](drivers/timer.md) | A read waits until the timer expires. Text | [`timer`](protocols/timer.md) | Experimental |
+| [`timerfd`](drivers/timerfd.md) | A `timerfd` of Linux, for programs that use it. Binary | [`timerfd`](protocols/timerfd.md) | Experimental |
+| [`messages`](drivers/messages.md) | A topic: messages from one container to others | [`topic`](protocols/topic.md), [`topics`](protocols/topics.md) | Experimental |
 
 **Hardware.** Each pin and each register belongs to only one container.
 
-| Driver | What the file is | Status |
-|--------|------------------|--------|
-| [`gpio`](drivers/gpio.md) | A directory for a pin of the board, with its level and its changes. Text | Experimental |
-| [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Experimental |
+| Driver | What the file is | Protocol | Status |
+|--------|------------------|----------|--------|
+| [`gpio`](drivers/gpio.md) | A directory for a pin of the board, with its level and its changes. Text | [`pin`](protocols/pin.md) | Experimental |
+| [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | [`registers`](protocols/registers.md) | Experimental |
 
 If there is no driver for what you need, [write one](../../building/application/WritingDrivers.md).
 
@@ -268,6 +291,7 @@ The [limits](../../building/application/ZephyrConfiguration.md#limits) say what 
 ## More
 
 - [Mounting](Mounting.md): paths, options, quotes, errors and security
+- [Protocols](protocols/README.md): what a program can rely on, whatever driver the user chooses
 - [From `ocre:api` to virtual files](../../containers/FromOcreApi.md), for containers that were written for older versions
 - [Virtual files in the library](../../building/application/VirtualFiles.md), for your own application
 - [Writing a VFS driver](../../building/application/WritingDrivers.md), also for your own application

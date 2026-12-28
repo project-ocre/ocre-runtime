@@ -50,7 +50,7 @@ They have the [Apache-2.0 license](https://github.com/zephyrproject-rtos/hal_esp
 Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with the images that you need:
 
 ```sh
-west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;cat"
 ```
 
 To download images with [https](../../samples/firmware.md#https-with-zephyr), also add the certificates that you trust, with `OCRE_HTTPS_CA_FILES`.
@@ -95,7 +95,7 @@ picocom -b 115200 /dev/ttyUSB0
 The name of the device can be different on your computer. With the `firmware` sample, press Enter to see the prompt, and run a container:
 
 ```
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 ## Wi-Fi
@@ -111,35 +111,35 @@ ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
 
 The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. If there is none after 20 seconds, type `wifi disconnect`, and connect again: after a restart of the board, the router can still have the old connection.
 
-Then download an image, and run it:
+Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
 
 ```
-ocre:~$ ocre pull http://192.168.1.2:8000/hello-world.wasm
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
+ocre:~$ ocre run hello:1.0
 ```
 
-For this example, start a web server on your computer, in a directory with the image:
+For this example, start a web server on your computer, in the directory of `hello.tar`:
 
 ```sh
 python3 -m http.server 8000
 ```
 
-If Wi-Fi is lost during `ocre pull`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
+If Wi-Fi is lost during `ocre pull` or `ocre load`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
 
 To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
-### Download from GitHub
+### Download from a registry
 
-GitHub only has [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+Almost all registries, such as `ghcr.io` of GitHub, only have [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for `ghcr.io`: the first one for the server with the programs, and the second one for the registry itself. They can change, and then the message has the name of the server. [This table](../../samples/firmware.md#the-firmware-of-a-release) has the ones of other registries. The Devcontainer already has the files of these two:
 
 ```sh
-west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem"
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem"
 ```
 
 After you flash it and connect to the network:
 
 ```
-ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+ocre:~$ ocre run ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 ```
 
 ### Save the password
@@ -187,7 +187,7 @@ With a module without external RAM, only the `mini` sample can be used. There, e
 The LED of the board is a WS2812, which can have any color. For a container, it is a [pin](../../../using/vfs/drivers/gpio.md) with the name `led0`, that is on or off. It is then white, and not very bright. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```
-ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 There are two versions of the board, and the LED is not on the same pin. If it does not light, use the other one:

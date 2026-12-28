@@ -16,7 +16,7 @@ NuttX also has a program with the name `ocred`, but there, the containers are it
 
 [Daemonless](daemonless.md) is the other mode with this command. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them.
 
-To get it, install the [`ocre-daemon` package](../Packages.md), or use the [OCI image](../OciImage.md).
+To get it, install the [`ocre-daemon` package](../Packages.md), or run [Ocre in Docker or Podman](../OciImage.md).
 
 ## How it works
 
@@ -26,7 +26,7 @@ The containers are in the working directory. They exist until they are removed w
 
 If a request fails, the answer has the reason, and `ocre` shows it.
 
-The daemon also downloads the images, and not the client.
+The daemon also downloads the images, and not the client. But the client opens the files of `ocre load` and `ocre save`, so your own permissions count for them.
 
 The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
@@ -83,8 +83,8 @@ To control the daemon from another computer, see [Remote control](../RemoteContr
 The standard input, output and error of a container that is not detached are the ones of the client that starts it. So it is possible to use pipes and redirections:
 
 ```sh
-echo hello | ocre run cat.wasm > output.txt
-ocre run cat.wasm < input.txt | ocre run count.wasm
+echo hello | ocre run cat > output.txt
+ocre run cat < input.txt | ocre run count
 ```
 
 If nobody reads the output of a container anymore, writing to it fails. If the `ocre` command is interrupted, for example with [Ctrl-C](#ctrl-c), the container is killed.
@@ -106,7 +106,7 @@ What it does depends on the command:
 | `ocre attach` with an input that is not a terminal, and `ocre logs -f` | Only stop showing the output |
 | `ocre wait` | Stops waiting, and the container keeps running |
 | `ocre stop` | Stops waiting. The container was asked to end, but if it takes too long, nobody kills it |
-| `ocre pull` | Cancels the download |
+| `ocre pull`, and `ocre load` | Cancels the download. Nothing of the image is left |
 | Any other | Ends the command |
 
 You get the shell back at once, also if the command is a part of a pipeline, such as `ocre logs -f web | cat`. The exit status is 130, but not always for `ocre attach`.
@@ -149,7 +149,7 @@ Start the daemon:
 ```
 
 Note that this command should be run from the build directory
-(i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`),
+(i.e. the directory that contains `./src/ocre/var/lib/ocre/`),
 unless another working directory is specified with the `-w` option.
 
 On another terminal, run the client:
@@ -160,7 +160,7 @@ On another terminal, run the client:
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemon/ocre`.
 
-The build does not include any images. Download them with [`ocre pull`](../cli/ocre.md), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
 
 ## Your own programs
 

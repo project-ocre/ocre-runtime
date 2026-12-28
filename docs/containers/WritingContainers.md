@@ -5,17 +5,21 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Writing containers
 
-This page is for anyone who writes a program that runs as an Ocre container. It explains how to build it, what it can access, and which limits it has. The same image runs on Linux, NuttX and Zephyr.
+This page is for anyone who writes a program that runs as an Ocre container. It explains how to compile it, what it can access, and which limits it has. The same image runs on Linux, NuttX and Zephyr.
 
 To build and run one of the samples step by step, check [Create and run containers](../using/CreateAndRunContainers.md).
 
 ## What is a container image
 
-An image is a single WebAssembly file. There are no layers and no metadata: everything else, such as the arguments and the capabilities, is given when the container is created.
+An image has one program and its settings, such as the default arguments and what the program [needs](BuildingImages.md#say-what-the-program-needs) from outside. It is a normal [OCI image](ImageFormat.md), the format of Docker and Podman. Three words are easy to confuse:
 
-The file must be a WebAssembly module for WASI preview 1 (`wasm32-wasi` or `wasm32-wasip1`). WASI preview 2 and the component model are not supported. Any language that can produce such a module can be used. The samples and the tests of Ocre use C.
+| Word | What it is |
+|------|------------|
+| `.wasm` file | What the compiler makes from your source code |
+| Image | What is stored in a registry, downloaded and loaded. `ocre-image` makes it from a `.wasm` file |
+| Container | What runs. Ocre creates it from an image. There can be many containers of one image |
 
-The name of the image is the name of the file in the `images` directory. It can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.` or `-`.
+The program must be a WebAssembly module for WASI preview 1 (`wasm32-wasi` or `wasm32-wasip1`). WASI preview 2 and the component model are not supported. Any language that can produce such a module can be used. The samples and the tests of Ocre use C.
 
 ## Build an image
 
@@ -39,16 +43,18 @@ int main(int argc, char *argv[])
 }
 ```
 
-Build it:
+Compile it, and make an image of it with [`ocre-image`](BuildingImages.md#with-ocre-image):
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o hello.wasm hello.c
+ocre-image build -t hello:1.0 -o hello.tar hello.wasm
 ```
 
-Copy `hello.wasm` to the `images` subdirectory of the [working directory](../how-it-works/StateInformation.md), and run it:
+Load the image, and run it:
 
 ```sh
-ocre run -e NAME=Ocre hello.wasm one two
+ocre load hello.tar
+ocre run -e NAME=Ocre hello:1.0 one two
 ```
 
 It prints:
@@ -59,20 +65,25 @@ Argument 1: one
 Argument 2: two
 ```
 
+[Building images](BuildingImages.md) explains what else an image can have, how to build it with a Containerfile, and how to push it to a registry. [Images](../using/Images.md#to-a-device) shows how to load it on a device.
+
 With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://github.com/project-ocre/ocre-sdk) does. Its `generic` directory has more examples.
 
 ### AOT images
 
-An image can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Linux, this is always enabled. On NuttX and Zephyr, it needs `CONFIG_OCRE_WAMR_AOT=y`. It was not tested on NuttX.
+A program can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Linux, this is always enabled. On NuttX and Zephyr, it needs `CONFIG_OCRE_WAMR_AOT=y`. It was not tested on NuttX.
 
-The compiler is `wamrc`. It is a part of WAMR, the runtime engine of Ocre, and it must come from the same version: the one in the `wasm-micro-runtime` directory of the repository. The options of the compiler and of the build depend on the processor. There is an [example](../building/boards/zephyr/b_u585i_iot02a.md#aot) for an Arm Cortex-M33 with Zephyr.
+The compiler is `wamrc`. It is a part of WAMR, the runtime engine of Ocre, and the format of its files must be the one of this version. So use the one in the `wasm-micro-runtime` directory of the repository. The options of the compiler and of the build depend on the processor. There is an [example](../building/boards/zephyr/b_u585i_iot02a.md#aot) for an Arm Cortex-M33 with Zephyr.
+
+The compiled file goes into the image together with the normal one, so the image still runs everywhere: check [several platforms](BuildingImages.md#several-platforms).
 
 On NuttX and Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. An image that is not compiled does not have these limits. With the daemon and daemonless programs on Linux there are none either, because each container has its own process. In your own application on Linux, the containers are threads, and the limits are the same as on NuttX and Zephyr.
 
 ## Arguments, environment, input and output
 
-- `argv[0]` is the path of the image on the host, not the name of the container. Your arguments start at `argv[1]`.
-- The container only gets the environment variables that were given to it. It does not see the ones of the host.
+- `argv[0]` is the path of the program in the image, such as `/hello.wasm`, and not the name of the container. Your arguments start at `argv[1]`.
+- The image can have default arguments. If the user gives other ones, they replace all of them.
+- The container only gets the environment variables of the image, and the ones that were given to it. It does not see the ones of the host.
 - The standard input, output and error work as in any other program.
 
 Where the input and the output go depends on how the container is started:
@@ -101,7 +112,7 @@ On Linux, all of them are available.
 
 The capability `ocre:api` does not exist anymore, and a container that asks for it is not created. [Use virtual files instead](FromOcreApi.md).
 
-A container that asks for `ocre:shared_heap` is also not created if the build does not have it. **Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first.
+A container that asks for `ocre:shared_heap` is also not created if the build does not have it. **Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first. If the image [says that it needs](ImageFormat.md#needs) the capability, the user gets a clear message instead.
 
 ## Files
 
@@ -109,7 +120,7 @@ A container without the `filesystem` capability, without mounts and without [vir
 
 With `filesystem`:
 
-- `/` is a directory that belongs to this container only. It is empty when the container is created: files cannot be packed in the image.
+- `/` is a directory that belongs to this container only. It is empty when the container is created, except for the [volumes of the image](ImageFormat.md#volumes), which are empty directories. An image cannot have other files than the program.
 - It is also the current directory, so relative paths work.
 - The files are kept when the container exits, and are there when it starts again.
 - They are deleted when the container is removed. With `--rm`, this is as soon as it exits. When a context of the Ocre Library is destroyed, all its containers are removed, unless they are kept (`CONFIG_OCRE_KEEP_CONTAINERS`). The [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs on Linux, and the [firmware](../building/samples/firmware.md) samples for NuttX and Zephyr, keep them until `ocre rm`.
@@ -117,7 +128,7 @@ With `filesystem`:
 To keep files longer, or to share them, use a mount: a directory of the host with `-v /data/shared:/data`, or a [volume](../using/cli/ocre.md#volumes) with `-v my-data:/data`.
 
 - The source is an absolute path of the host, or the name of a volume. It can also be a single file, or a device of Linux or NuttX.
-- The destination must be an absolute path without `:`, and cannot be `/`.
+- The destination must be an absolute path without `:`, and cannot be `/`. If the program always writes in the same directory, the image can [say so](ImageFormat.md#volumes) with `VOLUME`.
 - With `:ro` at the end, as in `-v my-data:/data:ro`, the container cannot change anything there.
 - Each path can only be used once. Otherwise, the container is not created.
 - Mounts do not need the `filesystem` capability.
@@ -247,6 +258,8 @@ This needs three options for the compiler:
 ```sh
 /opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -lwasi-emulated-signal -Wl,--export=raise -o stop.wasm stop.c
 ```
+
+Then make an image of it, as [above](#build-an-image).
 
 This is not a signal of the operating system. WASI has no signals, so the C library emulates them inside the container:
 

@@ -55,7 +55,7 @@ By default, the containers are only in memory. After a restart of the device, or
 
 Then they are saved in the working directory, except for the ones with `auto_remove`:
 
-- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed.
+- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed. A container always keeps the version of the image and the runtime engine with which it was created. So if a tag moves, only a new container uses the new version.
 - `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](../../using/cli/ocre.md#start-at-boot). Call it once, when your drivers and the network are ready.
 - `ocre_destroy_context()` kills the containers, but does not remove the ones that are saved.
 
@@ -70,7 +70,7 @@ if (!ocre_context_get_container_by_id(context, "sensor", NULL)) {
     const struct ocre_container_args args = {.restart = "always"};
     struct ocre_error error;
     struct ocre_container *container =
-        ocre_context_create_container(context, "sensor.wasm", "sensor", true, &args, &error);
+        ocre_context_create_container(context, "ghcr.io/user/sensor:1.0", "sensor", true, &args, &error);
 
     if (!container) {
         printf("Failed to create container: %s\n", error.text);
@@ -144,7 +144,7 @@ Without this call, nothing is lost except for what the containers did not save: 
 
 | What happens | What is written |
 |--------------|-----------------|
-| A container is created | A directory and a small file |
+| A container is created | A directory and a small file. If the image is not there, `ocre_context_create_container()` fails, and does not download it |
 | A container with `always` or `unless-stopped` is started | An empty file, only if it is not there yet |
 | A container with `unless-stopped` is stopped or killed | The empty file is removed |
 | A container is removed | Its directory is removed |

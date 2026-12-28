@@ -58,7 +58,7 @@ A message is lines of text. Each line ends with a line feed (byte 10). An empty 
 ```text
 ocre 1 create
 id=web
-image=server.wasm
+image=ghcr.io/user/server:1.0
 detached=1
 arg=--name
 arg=two words
@@ -100,7 +100,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | ------------------ | ---------------------------- | ----- | --------------------------------------- | -------------------------------------- |
 | `info`             |                              |       | `version` of Ocre, and `workdir`        |                                        |
 | `containers`       | `id`: only this one          |       | For each container: `id`, `image`, `status`, `detached`. The oldest is first. Without any container, no fields | |
-| `create`           | [below](#create)             |       | `id`                                    |                                        |
+| `create`           | [below](#create)             |       | `id`, and `warning` for each warning    |                                        |
 | `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr`, `keep`, `streams`, `terminal_stdout`, `terminal_stderr` | yes | [below](#start)                 | A container that is not detached is killed, except with `keep` |
 | `wait`             | `id`                         |       | `exit_code` or `signal`, when the container ends | Nothing                       |
 | `stop`             | `id`                         |       | At once. The container ends when it wants |                                      |
@@ -109,13 +109,17 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `remove`           | `id`                         |       | When it is done                         |                                        |
 | `attach`           | `id`, `terminal`, `keys`, `streams` | yes | [below](#attach)                        | The container keeps running            |
 | `logs`             | `id`, `follow`, `streams`    | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
-| `images`           | `name`: only this one        |       | For each image: `name`, `size` in bytes, `sha256`. The last one can be empty | |
-| `pull`             | `name`, `url`, `streams`, `terminal_stderr` | yes | When the image is complete              | The download is cancelled              |
+| `images`           | `name`: only this one        |       | For each name of an image: `name`, `digest`, `platform`, `size` in bytes, `created`. An image without a name has an empty `name` | |
+| `inspect_image`    | `name`                       |       | All the [fields](../using/cli/ocre.md#image-inspect) of the image | |
+| `pull`             | `name`, `plain_http`, `platform`, `streams`, `terminal_stderr` | yes | `digest`, and `warning` for each warning, when the image is complete | The download is cancelled |
+| `load`             | `name`, `url`, `platform`, `streams`, `terminal_stderr` | yes | [below](#load-and-save)                 | Nothing is stored                      |
+| `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
+| `tag_image`        | `name`, `new_name`           |       | When it is done                         |                                        |
 | `remove_image`     | `name`                       |       | When it is done                         |                                        |
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
 
-The `id` or the `name`, and the `url`, must be there, except where it says "only this one". `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image.
+The `id` or the `name`, and the `new_name`, must be there, except where it says "only this one", and for `load`. The `name` of an image that is here can also be its [digest](../using/Images.md#use-a-digest). `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image. It never downloads an image: send `pull` before.
 
 In a list, the first field of the answer in the table begins the next entry.
 
@@ -123,7 +127,7 @@ In a list, the first field of the answer in the table begins the next entry.
 
 A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
 
-`follow` can only be `1`. `logs` and `pull` do not read the first file. `pull` writes the progress to the third one, if it is a terminal.
+`follow` and `plain_http` can only be `1`. `logs`, `pull` and `save` do not read the first file. `pull` writes the progress to the third one, if it is a terminal.
 
 ### create
 
@@ -132,8 +136,8 @@ These are the same names as in the [`config` file](StateInformation.md#settings-
 | Field         | Meaning                                                           |
 | ------------- | ----------------------------------------------------------------- |
 | `id`          | Name of the container. Without it, the daemon chooses one         |
-| `image`       | Name of the image                                                 |
-| `runtime`     | The runtime engine                                                |
+| `image`       | Name of the image, or its digest                                  |
+| `runtime`     | The runtime engine, as in the option `-r`                         |
 | `detached`    | `1` if `start` does not wait for the end of the container         |
 | `auto_remove` | `1` to remove the container when it ends, or if it fails to start |
 | `interactive` | `1` to keep the input of a detached container open, for `attach`  |
@@ -143,8 +147,21 @@ These are the same names as in the [`config` file](StateInformation.md#settings-
 | `capability`  | As in the option `-k`. A list                                     |
 | `mount`       | As in the option `-v`. A list                                     |
 | `device`      | As in the option `-D`. A list                                     |
+| `no_need`     | As in the option `--no-need`. A list                              |
 
 The options are in the [reference of the commands](../using/cli/ocre.md#container-create).
+
+If the image needs more than what is given, the answer is `error failed`, with a `message` for each line of the [list](../using/Images.md#what-an-image-needs). `warning` in the answer is a text for the user, without the word `Warning:` at the beginning.
+
+The option `--pull` of `ocre create` and `ocre run` is not a part of the protocol. The client does it: with `missing`, it asks with `images` if the image is here, and sends `pull` if not. With `always`, it always sends `pull` first.
+
+### load and save
+
+`load` reads the first file, which is a tar file with the [layout of OCI](../containers/ImageFormat.md#words). It only reads forward, so this can be a pipe. With `url`, the daemon downloads the file itself, and does not read the first one. With `name`, the image gets this name, and not the one in the file. The answer has a `name` for each image that was stored, and `warning` for each warning.
+
+`save` writes such a file to the second one, for the images in `name`. If it fails in the middle, the file is not complete, and the client should remove it.
+
+Both write their progress to the third file, if it is a terminal.
 
 ### start
 
@@ -226,11 +243,11 @@ daemon  data 1 11
 
 ```text
 ocre 1 error not_found
-message=Image 'other.wasm' does not exist
+message=There is no local image 'other:1.0'. To download one, give the full name, such as ghcr.io/user/other:1.0
 
 ```
 
-`message` is the reason for the user, in one sentence. The `ocre` command prints it after what it wanted to do: `Failed to create container: Image 'other.wasm' does not exist`. It can be there more than once, one for each line. Do not write control characters from it to a terminal. The texts can change in any version. A program must only use the reason:
+`message` is the reason for the user, in one sentence. The `ocre` command prints it after what it wanted to do: `Failed to create container: There is no local image 'other:1.0'. ...`. It can be there more than once, one for each line. Do not write control characters from it to a terminal. The texts can change in any version. A program must only use the reason:
 
 | Reason            | Meaning                                                               |
 | ----------------- | --------------------------------------------------------------------- |
@@ -270,12 +287,22 @@ The containers that run keep their supervisor when `ocred` is updated. So if the
 
 ## Example
 
-`ocre run -n web server.wasm --port 80` sends two requests:
+`ocre run -n web ghcr.io/user/server:1.0 --port 80` sends three requests, if the image is here:
 
 ```text
+client  ocre 1 images
+        name=ghcr.io/user/server:1.0
+
+daemon  ocre 1 ok
+        name=ghcr.io/user/server:1.0
+        digest=sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6
+        platform=wasip1/wasm
+        size=27648
+        created=1970-01-01T00:00:00Z
+
 client  ocre 1 create
         id=web
-        image=server.wasm
+        image=ghcr.io/user/server:1.0
         arg=--port
         arg=80
 
@@ -351,7 +378,7 @@ There, the containers are threads of `ocred`, and a device has less memory and n
 - `start`: a detached container cannot use your files, so it fails with `direct_stdin`, `direct_stdout` or `direct_stderr`. For any other container, these fields change nothing: it always uses your files, and the output is also in the log.
 - `attach`: if the first file is a terminal and its connection is lost, the request ends. After Ctrl-D, the container cannot read anything more until it starts again, also from the other clients.
 - `start`, `wait` and `logs`: if a terminal is lost, `ocred` does not notice it. The request only ends if your program closes the connection to the socket, or if a container without `-d` reads the terminal.
-- `pull`: if you close the connection, `ocred` still finishes the download.
+- `pull`, and `load` with a `url`: if you close the connection, `ocred` still finishes the download.
 
 On Zephyr, the `ocre` command sends the same messages to the server in the [firmware](../building/application/CustomZephyrApplication.md#the-ocre-command). But the connection is only in the memory of the firmware, not a socket, so other programs cannot use it. The limits are the ones of NuttX, but `CONFIG_OCRE_MAX_COMMANDS` is 4 by default.
 

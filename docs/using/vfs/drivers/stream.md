@@ -15,6 +15,8 @@ To talk to a program on another device, use the drivers [`tcp_client`](tcp_clien
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) depends on the options: [`connection`](../protocols/connection.md) for a client and [`server`](../protocols/server.md) for the server. With `packet`, they are [`packets`](../protocols/packets.md) and [`packet-server`](../protocols/packet-server.md).
+
 ## Options
 
 ```
@@ -230,14 +232,18 @@ int main(int argc, char *argv[])
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o sum.wasm sum.c
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o add.wasm add.c
+ocre-image build -t sum:1.0 -o sum.tar sum.wasm
+ocre-image build -t add:1.0 -o add.tar add.wasm
 ```
+
+Then [load the images](../README.md#the-first-example).
 
 Without the server, nobody listens:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/sum=stream,name=sum add.wasm 5
+ocre run --rm -D /dev/sum=stream,name=sum add:1.0 5
 ```
 
 ```
@@ -249,9 +255,9 @@ Start the server in the background, and then two clients. The first one shows `T
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n sum -D /dev/sum=stream,name=sum,server sum.wasm
-ocre run --rm -D /dev/sum=stream,name=sum add.wasm 5
-ocre run --rm -D /dev/sum=stream,name=sum add.wasm 20
+ocre run -d -n sum -D /dev/sum=stream,name=sum,server sum:1.0
+ocre run --rm -D /dev/sum=stream,name=sum add:1.0 5
+ocre run --rm -D /dev/sum=stream,name=sum add:1.0 20
 ocre logs sum
 ```
 

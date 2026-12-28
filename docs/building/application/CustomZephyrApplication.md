@@ -56,7 +56,7 @@ Include `<ocre/ocre.h>`, and call the functions of the library. [Ocre Library](O
 
 The `ocre` command line is also a part of the module, for the [monolithic mode](../../using/modes/monolithic.md). [Below](#the-ocre-command) is how to add it.
 
-The images have to be in the `images` directory of the [working directory](../../how-it-works/StateInformation.md). The build can [put them there](../../contributing/BuildSystemZephyr.md#build-time-variables), or your application downloads them. To download images, also link `OcrePull`.
+The build can put [images](OcreLibrary.md#images) into the storage partition, with these [variables](../../contributing/BuildSystemZephyr.md#build-time-variables). Or your application gets them from a registry with `ocre_context_pull_image()`, or from a file with `ocre_context_load_image()`. For the first one, also link `OcrePull`.
 
 ## The ocre command
 
@@ -93,7 +93,7 @@ The server also starts the containers that [have to run after a restart](Contain
 
 ## Certificates for https
 
-To download images from an https server, the application needs `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, and the certificates of the authorities that you trust. If they never change, [give them to the build](ZephyrConfiguration.md#trusted-certificates).
+To download images from a registry or another server with https, the application needs `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, and the certificates of the authorities that you trust. If they never change, [give them to the build](ZephyrConfiguration.md#trusted-certificates).
 
 If the application gets them while it runs, for example from a file, add them with the security tag `CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG`:
 

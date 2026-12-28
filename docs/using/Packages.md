@@ -89,11 +89,12 @@ ocre ps
 ## Use
 
 ```sh
-ocre pull https://example.com/hello.wasm
-ocre run -d -n hello --restart always hello.wasm
+ocre run -d -n hello ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9
 ocre ps
 ocre logs hello
 ```
+
+This downloads an image from our registry, and runs it. [Images](Images.md) explains where else images come from.
 
 Do not use `sudo` for this. With `ocre-daemonless`, `sudo ocre` shows the containers of root, and not yours.
 
@@ -143,7 +144,7 @@ With `ocre-daemonless`, this is your own user. With `ocre-daemon`, it is always 
 
   ```sh
   sudo install -d -o ocre -g ocre /srv/data
-  ocre run -v /srv/data:/data hello.wasm
+  ocre run -v /srv/data:/data my-image
   ```
 
 - Give `ocre` the permission for only this directory. It also needs to enter all the directories above it:
@@ -184,7 +185,7 @@ Then run `sudo systemctl restart ocred.service`. This is for all the containers 
 
 To control the daemon from another computer, use [SSH, or a key](RemoteControl.md).
 
-`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
+The daemon downloads the images, also for `ocre run` and `ocre load URL`. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#trust-other-certificates-on-linux), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
 
 ## Files
 

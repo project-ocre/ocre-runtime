@@ -15,6 +15,8 @@ If the clients are only containers of the same device, use the driver [`stream`]
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`server`](../protocols/server.md).
+
 ## Options
 
 ```
@@ -172,16 +174,19 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o count.wasm count.c
+ocre-image build -t count:1.0 -o count.tar count.wasm
 ```
 
-The clients are the program `get.wasm` from the page of [`tcp_client`](tcp_client.md#example), in other containers of the same device. Another computer or a web browser can use the address of the device instead.<!-- only: nuttx --> So must the clients on a board with NuttX, if it has no [`127.0.0.1`](tcp_client.md#differences-between-the-systems).<!-- end --> Start the server, and a moment later the clients:
+Then [load the image](../README.md#the-first-example).
+
+The clients use the image `get:1.0` from the page of [`tcp_client`](tcp_client.md#example), in other containers of the same device. Another computer or a web browser can use the address of the device instead.<!-- only: nuttx --> So must the clients on a board with NuttX, if it has no [`127.0.0.1`](tcp_client.md#differences-between-the-systems).<!-- end --> Start the server, and a moment later the clients:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n web -D /net/web=tcp_server,port=8080 count.wasm
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8080 get.wasm
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8080 get.wasm
+ocre run -d -n web -D /net/web=tcp_server,port=8080 count:1.0
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8080 get:1.0
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8080 get:1.0
 ocre wait web
 ocre logs web
 ```
@@ -191,6 +196,6 @@ client 1
 client 2
 ```
 
-The first `get.wasm` shows `HTTP/1.0 200 This is number 1`, and the second one shows number 2. Now the server has ended. Remove its container with `ocre rm web`.
+The first client shows `HTTP/1.0 200 This is number 1`, and the second one shows number 2. Now the server has ended. Remove its container with `ocre rm web`.
 
 A server with several connections at the same time needs `poll()` for all of them. The server file is one of them: when it can be read, call `accept()`.

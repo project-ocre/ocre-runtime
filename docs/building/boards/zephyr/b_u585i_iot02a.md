@@ -38,7 +38,7 @@ For the W5500 Ethernet shield of WIZnet, replace `enc28j60` with `wiznet_w5500`.
 These commands do not preload any image. Add the ones that you need, for example:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;cat"
 ```
 
 The firmware can download images with https, if you choose the [certificates to trust](../../samples/firmware.md#https-with-zephyr). The random numbers for this come from the hardware.
@@ -86,7 +86,7 @@ To exit, press Ctrl-A, and then Ctrl-X.
 With the `firmware` sample, press Enter to see the prompt, and run a container:
 
 ```text
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
@@ -209,17 +209,26 @@ For a container, the two LEDs and the button of the board are [pins](../../../us
 Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```text
-ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 There is also an example for [a button](../../../using/vfs/drivers/gpio.md#a-button).
 
 ## AOT
 
-An image can be compiled to native code before it is used, as [AOT images](../../../containers/WritingContainers.md#aot-images) explains. For this board, use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler), the compiler of the runtime engine, with these options. Run it in the directory of the image:
+A program can be compiled to native code before it is used, as [AOT images](../../../containers/WritingContainers.md#aot-images) explains. For this board, use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler), the compiler of the runtime engine, with these options. Run it in the directory of the `.wasm` file:
 
 ```sh
-wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello-world.aot hello-world.wasm
+wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello.aot hello.wasm
+```
+
+Then make an image of both, and [load it](../../../using/Images.md#to-a-device). This board takes the compiled program, and the others the normal one:
+
+```sh
+ocre-image build -t hello:1.0 -o hello.tar \
+    --platform wasip1/wasm \
+    --platform wasip1/arm/v8m=hello.aot \
+    hello.wasm
 ```
 
 Build `wamrc` in the `wasm-micro-runtime` submodule of the repository, and not in a separate clone, so that the versions match.

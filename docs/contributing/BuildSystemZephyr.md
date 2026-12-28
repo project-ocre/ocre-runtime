@@ -125,9 +125,9 @@ The Kconfig system is also used to extract the variables `CONFIG_OCRE_STORAGE_PA
 
 Some relevant build-time variables are described below:
 
-- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
-- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
-- `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images (`.tar`) to be added to the state information directory. [`ocre-image`](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes them. A `.wasm` file is an error.
+- `OCRE_SDK_PRELOADED_IMAGES`: List of examples of the ocre-sdk submodule, such as `hello-world`. The build makes an image of each one, with the same name, and adds it to the state information directory.
 - `OCRE_HTTPS_CA_FILES`: List of absolute paths of the [certificates to trust](../building/application/ZephyrConfiguration.md#trusted-certificates) for downloads with https. For `native_sim` and QEMU, the `firmware` sample has a [default](../building/samples/firmware.md#https-with-zephyr).
 
 ### Storage partition
@@ -160,4 +160,4 @@ west flash --bin-file build/zephyr/merged.bin
 
 - The option `--hex-file` can be different for the runner of your board, which is the program that flashes it.
 - This can take a long time, because of the size. For the next times, `west flash` is enough: it does not erase the storage partition.
-- If there is no `merged.hex` for your board, or if its runner cannot flash it, flash only the application. Then download the images with `ocre pull`, in the [firmware](../building/samples/firmware.md) sample.
+- If there is no `merged.hex` for your board, or if its runner cannot flash it, flash only the application. Then get the images with `ocre pull` or `ocre load`, in the [firmware](../building/samples/firmware.md) sample.

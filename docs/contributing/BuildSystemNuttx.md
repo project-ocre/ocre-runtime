@@ -29,7 +29,7 @@ We provide several points of integration with NuttX:
 1. It downloads the two repositories of NuttX, always at the commits that are at the top of the script: [nuttx](https://github.com/apache/nuttx) at `f9ce00c3ef591ce397af4d27e1663da659c3ebb3`, and [nuttx-apps](https://github.com/apache/nuttx-apps) at `60f23844dd763f4d5507932cc2f21899a03d0789`.
 2. It applies our [changes in NuttX](#changes-in-nuttx).
 3. It adds the Ocre application, and the program of the sample, as symbolic links to this repository. NuttX writes the objects next to them, so nothing is written to the repository.
-4. It builds the images of `ocre-sdk` that you have chosen, and puts them in the firmware.
+4. It builds the examples of `ocre-sdk` that you have chosen, makes images of them with [`ocre-image`](../containers/BuildingImages.md#with-ocre-image), and puts them in the firmware.
 5. It makes the [configuration](#kconfig), and fails if NuttX does not accept one of the options.
 6. It runs `make`, and copies the [result](#the-files-of-the-build) to the directory `firmware`.
 
@@ -70,6 +70,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
 | `nuttx-local-recv-end.patch` | The [remote control](../using/RemoteControl.md#nuttx-and-zephyr) uses all the CPU time after each command, until the client closes its connection |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](../using/modes/monolithic.md#files-and-pipes) of the shell do not work |
+| `apps-webclient-redirect.patch` | `ocre pull` does not work with the usual registries, because the web client sends the token for the registry also to the server of a redirection. This adds an option to stop there |
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
 | `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](../using/vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
@@ -145,7 +146,7 @@ If a file of `-c` disables https or SSH, the script also removes the options of 
 
 Some relevant build-time variables are described below. They are variables of the environment:
 
-- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
 - `JOBS`: How many files are compiled at the same time. By default, it is the number of processors.
 
 The images and the certificates are not variables, but the options `-i` and `-t` of the script. The option `CONFIG_OCRE_HTTPS_CA_FILES` has the list of [certificates to trust](../building/application/NuttxConfiguration.md#trusted-certificates), also without the script.
@@ -156,7 +157,7 @@ In NuttX, the [state information](../how-it-works/StateInformation.md) is in the
 
 There is no partition that the build could write. NuttX formats the flash the first time that it is mounted, for example with the option `autoformat` of littlefs. The `firmware` sample mounts it, if the board does not do it. [Storage](../building/application/NuttxConfiguration.md#storage) has the options.
 
-So the images that you preload are a part of the program: the script writes them to `images.c`, and the firmware copies them to the flash when it starts, if there is none with the same name.
+So the images that you preload are a part of the program: the script writes the files that `ocre load` would write to `images.c`, and the firmware copies them to the flash when it starts, if there is none with the same name.
 
 ### The files of the build
 

@@ -14,7 +14,7 @@ There are three ways to get it: the [firmware of a release](#the-firmware-of-a-r
 | Source | `src/samples/firmware/nuttx` | `src/samples/firmware/zephyr` |
 | Boards | [These ones](../Nuttx.md#boards), or [add yours](../boards/AddNuttxBoard.md) | [These ones](../Zephyr.md#boards), or [add yours](../boards/AddZephyrBoard.md) |
 | [Mode of Ocre](../../using/modes/monolithic.md) | [Monolithic](../../using/modes/monolithic.md#on-nuttx): `ocred`, which the firmware starts, has the containers | [Monolithic](../../using/modes/monolithic.md#on-zephyr): a thread of the firmware has the containers |
-| Where the images are | `/data/ocre/images` | `/lfs/ocre/images` |
+| Where the [images](../../using/Images.md) are | In `/data/ocre` | In `/lfs/ocre` |
 
 No image is preloaded by default. Choose them when you build it, for [NuttX](#images-for-nuttx) or for [Zephyr](#images-for-zephyr).
 
@@ -26,15 +26,15 @@ On Linux, there is no firmware. Use the [daemon](../../using/modes/daemon.md) or
 
 Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.
 
-It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with https:
+It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with the usual registries:
 
 | Authority | Certificates | For example, who uses it |
 |-----------|--------------|--------------------------|
-| Let's Encrypt | ISRG Root X1 and X2 | GitHub releases, Cloudflare, and many small servers |
-| Sectigo | Public Server Authentication Root E46 and R46 | `github.com`, GitLab |
+| Let's Encrypt | ISRG Root X1 and X2 | `ghcr.io`, for the content of the images. GitHub releases, and many small servers |
+| Sectigo | Public Server Authentication Root E46 and R46 | `ghcr.io`, `github.com`, GitLab |
 | DigiCert | Global Root G2 and G3 | Microsoft Azure, and many companies |
 | Google | GTS Root R1 and R4 | Google Cloud, Cloudflare |
-| Amazon | Root CA 1 and 3 | S3, CloudFront |
+| Amazon | Root CA 1 and 3 | Docker Hub, `quay.io`, S3, CloudFront |
 | GlobalSign | Root R46 | Many companies |
 | Microsoft | RSA and ECC Root Certificate Authority 2017 | Azure |
 
@@ -42,7 +42,7 @@ The list is in `src/samples/firmware/certificates.conf`. It is not the complete 
 
 | Trusted | Flash | Heap during a download |
 |---------|-------|------------------------|
-| Two, as for [GitHub](../boards/zephyr/pico_plus2_w.md#download-from-github) | 3 KB | 4 to 6 KB |
+| Two, as for [`ghcr.io`](../boards/zephyr/pico_plus2_w.md#download-from-a-registry) | 3 KB | 4 to 6 KB |
 | The list of the release | 17 KB | 26 to 29 KB |
 | The complete list of Mozilla | 222 KB | 326 KB or more |
 
@@ -106,19 +106,19 @@ If you update the firmware in this way, the images, volumes and containers in `/
 
 ### Images for NuttX
 
-The option `-i` of the script puts an image in the firmware. It is the name of one from ocre-sdk, or the path of a file. For example, we could do:
+The option `-i` of the script puts an image in the firmware. It is the name of an example from ocre-sdk, or the path of a `.tar` file, which [`ocre-image`](../../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes. For example, we could do:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -i webserver -i filesystem -i /absolute/path/to/image1.wasm pimoroni-pico-plus-2-w
+src/samples/firmware/nuttx/build.sh -i webserver -i filesystem -i /absolute/path/to/image1.tar pimoroni-pico-plus-2-w
 ```
 
-When the firmware starts, it copies the images to the [state information](../../how-it-works/StateInformation.md) directory in the flash, if there is none with the same name. So to replace one that has changed, first remove the old one with `ocre image rm`, and restart the device.
+When the firmware starts, it copies the images to the [state information](../../how-it-works/StateInformation.md) directory in the flash, if there is none with the same name. The ones from ocre-sdk have the name of the example, such as `webserver`. So to replace one that has changed, first remove the old one with `ocre image rm`, and restart the device.
 
 For more information about build customization, please refer to the [NuttX build system](../../contributing/BuildSystemNuttx.md) documentation.
 
 ### https with NuttX
 
-`ocre pull` supports http and https. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+The downloads always support http. For https, which almost all the registries need, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
 
 - **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it at its end. If you choose some, it only takes yours.
 - **For a real board,** choose them, because each one needs memory during a download.
@@ -161,7 +161,7 @@ You should have done at least the `west init` and `west update` commands to proc
 Build the firmware image, from the root of the repository, with:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;cat"
 ```
 
 `OCRE_SDK_PRELOADED_IMAGES` is the list of images from ocre-sdk to preload. Without it, there are none. There are [more ways to choose them](#images-for-zephyr).
@@ -170,7 +170,7 @@ You can also replace `pico_plus2/rp2350b/m33_0/w` with another [board](../Zephyr
 
 ### Flash it with Zephyr
 
-The preloaded images are in the storage partition, in `/lfs/ocre/images`. `west flash` alone only writes the firmware, so there are no images then.
+The preloaded images are in the storage partition, in `/lfs/ocre`. `west flash` alone only writes the firmware, so there are no images then.
 
 The first time, flash the file with both, as [merged.hex](../../contributing/BuildSystemZephyr.md#mergedhex) explains:
 
@@ -188,13 +188,13 @@ If you update the firmware without its storage partition, for example with `west
 
 Choose the images with these variables. Both can be used together:
 
-- `OCRE_PRELOADED_IMAGES`: the absolute paths of image files
-- `OCRE_SDK_PRELOADED_IMAGES`: the names of images from ocre-sdk
+- `OCRE_PRELOADED_IMAGES`: the absolute paths of `.tar` files, which [`ocre-image`](../../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes
+- `OCRE_SDK_PRELOADED_IMAGES`: the names of examples from ocre-sdk. The images get the same names, such as `webserver`
 
 For example:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=webserver.wasm;filesystem.wasm" "-DOCRE_PRELOADED_IMAGES=/absolute/path/to/image1.wasm;/absolute/path/to/image2.wasm"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=webserver;filesystem" "-DOCRE_PRELOADED_IMAGES=/absolute/path/to/image1.tar;/absolute/path/to/image2.tar"
 ```
 
 Note the `--` is required for west to pass these arguments to CMake and the `"` are required because we have `;` in the lists.
@@ -205,7 +205,7 @@ For more information about build customization, please refer to the [Zephyr buil
 
 ### https with Zephyr
 
-`ocre pull` supports http and https. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+The downloads always support http. For https, which almost all the registries need, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
 
 - **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it after the configuration. If you choose some, it only takes yours.
 - **For a real board,** choose them, because each one needs memory during a download.
@@ -235,7 +235,7 @@ CONFIG_SETTINGS=n
 
 This is a short tour of the [`ocre`](../../using/cli/ocre.md) command.
 
-This is the same on NuttX and Zephyr. The examples need the images `hello-world.wasm` and `cat.wasm`, as in the builds above.
+This is the same on NuttX and Zephyr. The examples need the images `hello-world` and `cat`, as in the builds above.
 
 The shell is in the console of the board, and the page of each board explains how to connect to it. There can also be more shells, for [NuttX](#shells-of-nuttx) and for [Zephyr](#shells-of-zephyr). Each command answers in the shell where it was typed, and so does a container that is not detached.
 
@@ -254,24 +254,23 @@ ocre image ls
 It should display the local images:
 
 ```
-SHA-256									                                          SIZE	NAME
-84bf32fd1ecb00878fc8e5d591bd4dddef404090f9d53ec987cb549d73b0a0c2	10071	cat.wasm
-8632daf513a69b88809b6cec501cc80f56c473719799c03d66998ff1572e8f0f	17032	hello-world.wasm
+NAME                DIGEST        PLATFORM     SIZE   CREATED
+cat:latest          84bf32fd1ecb  wasip1/wasm  12 KB  1970-01-01
+hello-world:latest  8632daf513a6  wasip1/wasm  19 KB  1970-01-01
 ```
 
-If there are no images, before you proceed, you can use `ocre pull` to populate the images.
-Check the Ocre SDK and the page of [`ocre`](../../using/cli/ocre.md) for details.
+If there are no images, use the full names in the next commands, such as `ghcr.io/project-ocre/ocre-runtime/samples/hello-world:0.9`. Then Ocre downloads them. This needs https in the firmware. [Images](../../using/Images.md) has all the ways to get an image.
 
-Start a container with the `hello-world.wasm` image:
-
-```
-ocre run hello-world.wasm
-```
-
-Start a background container named `my_cat` with the `cat.wasm` image, which writes what it reads. With `-i`, it can get an input:
+Start a container with the `hello-world` image:
 
 ```
-ocre run -n my_cat -d -i cat.wasm
+ocre run hello-world
+```
+
+Start a background container named `my_cat` with the `cat` image, which writes what it reads. With `-i`, it can get an input:
+
+```
+ocre run -n my_cat -d -i cat
 ```
 
 Connect to it, and type something:
@@ -286,7 +285,7 @@ While you are connected:
 |------|--------------|
 | Ctrl-X, then D | Leave, and the container keeps running |
 | Ctrl-C | Kill the container |
-| Ctrl-D | End the input of the container. `cat.wasm` then ends, because it has nothing more to read |
+| Ctrl-D | End the input of the container. `cat` then ends, because it has nothing more to read |
 
 Show what it has written:
 
