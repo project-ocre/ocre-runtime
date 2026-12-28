@@ -356,7 +356,7 @@ These are the tests:
 
 - `lib`, `ocre`, `context`, `container` and `input_output`: the same as on the other platforms
 - `client_context` and `client_container`: two of them again, with the [client library](../programs/nuttx.md#client-library) and `ocred`
-- `vfs`: the virtual files, only for the simulator, and only when it is named: `tests/system/nuttx/run_suites.sh sim vfs`. It is not in the list of CI, because two of its tests do not pass on NuttX yet: `test_end_waiting_to_connect` and `test_end_waiting_to_send`. `build.sh` also builds the programs of its containers, with the WASI SDK
+- `vfs`: the virtual files and the POSIX timers of the Ocre SDK, only for the simulator, and only when it is named: `tests/system/nuttx/run_suites.sh sim vfs`. It is not in the list of CI, because two of its tests do not pass on NuttX yet: `test_end_waiting_to_connect` and `test_end_waiting_to_send`. `build.sh` also builds the programs of its containers, with the WASI SDK
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device
 

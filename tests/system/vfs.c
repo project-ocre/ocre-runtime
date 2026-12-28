@@ -1981,6 +1981,18 @@ void test_usual_files(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+/* The POSIX timers of ocre-sdk, also with a function that is called in a thread */
+void test_posix_timers(void)
+{
+	const struct ocre_container_args args = {.devices = LIST("/dev/timerfd=timerfd")};
+	struct ocre_container *container = create("posix_timers.wasm", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	expect_success(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
 void test_threads(void)
 {
 	const struct ocre_container_args args = {.devices = LIST("/dev/tick=timer")};
@@ -2618,6 +2630,13 @@ int main(void)
 	RUN_TEST(test_usual_files);
 	RUN_TEST(test_hostile);
 	RUN_TEST(test_hostile_with_filesystem);
+#ifndef CONFIG_ARCH_POSIX
+	/* Zephyr ends a wait up to 1 ms too early. In the simulator, the time stands still while a program runs, so the
+	 * timer would never expire.
+	 */
+
+	RUN_TEST(test_posix_timers);
+#endif
 	RUN_TEST(test_threads);
 	RUN_TEST(test_start_function_of_thread);
 #ifdef __ZEPHYR__
