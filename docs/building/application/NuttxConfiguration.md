@@ -68,7 +68,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` | No |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | Yes |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
-| `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/nuttx.md), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
+| `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/monolithic.md#on-nuttx), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
 | `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
 | `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_pull_image()`, to download images with http. This is an option of the NuttX applications | None | No |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None | No |
@@ -77,7 +77,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 
 ### The ocre command
 
-`CONFIG_SYSTEM_OCRE_DAEMON` and `CONFIG_SYSTEM_OCRE_CLI` add the programs [`ocred` and `ocre`](../../using/modes/nuttx.md) to the shell of NuttX. They need these options of NuttX:
+`CONFIG_SYSTEM_OCRE_DAEMON` and `CONFIG_SYSTEM_OCRE_CLI` add the programs [`ocred` and `ocre`](../../using/modes/monolithic.md#on-nuttx) to the shell of NuttX. They need these options of NuttX:
 
 | Option | Why |
 |--------|-----|
@@ -88,11 +88,11 @@ And these ones make it work well. Our firmware has all of them:
 
 | Option | Why |
 |--------|-----|
-| `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | [Ctrl-C](../../using/modes/nuttx.md#ctrl-c-and-ctrl-d) ends a program |
+| `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | [Ctrl-C](../../using/modes/monolithic.md#ctrl-c-and-ctrl-d) ends a program |
 | `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](../../contributing/BuildSystemNuttx.md#changes-in-nuttx). The build then needs the library `libelf` |
 | `CONFIG_SCHED_PROCESS_GROUPS` | Ctrl-C ends all the programs of a pipe |
 | `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. The `ocre` command then has its own memory, with `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
-| `CONFIG_NSH_PIPELINE` | [Pipes](../../using/modes/nuttx.md#files-and-pipes) |
+| `CONFIG_NSH_PIPELINE` | [Pipes](../../using/modes/monolithic.md#files-and-pipes) |
 | `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
 | `CONFIG_UART0_RXBUFSIZE`, or the one of your console | If a long command arrives at once, for example because you paste it, what does not fit here is lost. For example, `1024` |
 | `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE`, `CONFIG_NETUTILS_DROPBEAR_SHELL_STACKSIZE` | The [stacks](#stacks) of the shells |
@@ -102,7 +102,7 @@ These are its own options:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of `ocred` the containers [start again](../../using/modes/nuttx.md#after-a-restart) |
+| `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of `ocred` the containers [start again](../../using/modes/monolithic.md#after-a-restart) |
 | `CONFIG_OCRE_MAX_COMMANDS` | 8 | How many `ocre` commands can run at the same time, from 2 to 64 |
 | `CONFIG_SYSTEM_OCRE_HEAPSIZE` | 16384, or 1114112 in the simulator | Memory of the `ocre` command, in bytes, in addition to its stack. If a command needs more, it fails with a message: with the default, this is `ocre images` with more than about 50 images |
 | `CONFIG_OCRE_SOCKET_PATH` | `/var/run/ocre.sock` | The local socket of `ocred` |
@@ -110,7 +110,7 @@ These are its own options:
 
 ### SSH
 
-The SSH server for the [shell over the network](../../using/modes/nuttx.md#ssh) is `dropbear`, from the NuttX applications. Our firmware has it, and can be built [without it](../samples/firmware.md#without-ssh). In your own system, it needs a network, and these options:
+The SSH server for the [shell over the network](../../using/RemoteShell.md#nuttx) is `dropbear`, from the NuttX applications. Our firmware has it, and can be built [without it](../samples/firmware.md#without-ssh). In your own system, it needs a network, and these options:
 
 ```text
 CONFIG_NETUTILS_DROPBEAR=y

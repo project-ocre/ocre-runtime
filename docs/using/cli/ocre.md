@@ -15,7 +15,7 @@ The commands are the same everywhere. If something only exists in one of the mod
 |------|-------|
 | [Daemon](../modes/daemon.md): `ocre` sends requests to [`ocred`](ocred.md) | Linux |
 | [Daemonless](../modes/daemonless.md): `ocre` does the work itself | Linux |
-| [Monolithic](../modes/monolithic.md): `ocre` and the containers are in one program | [NuttX](../modes/nuttx.md) and [Zephyr](../modes/zephyr.md) |
+| [Monolithic](../modes/monolithic.md): `ocre` and the containers are in one program | [NuttX](../modes/monolithic.md#on-nuttx) and [Zephyr](../modes/monolithic.md#on-zephyr) |
 
 <!-- end -->
 
@@ -201,7 +201,7 @@ The options are the same as for [`container create`](#container-create), which a
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
-Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: zephyr --> On Zephyr, it has [no input](../modes/zephyr.md#input-and-output).<!-- end -->
+Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: zephyr --> On Zephyr, it has [no input](../modes/monolithic.md#input-and-output).<!-- end -->
 
 ### `container start`
 

@@ -89,7 +89,7 @@ With the `firmware` sample, press Enter to see the prompt, and run a container:
 ocre:~$ ocre run hello-world.wasm
 ```
 
-The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic for Zephyr](../../../using/modes/zephyr.md) has what is different from Linux.
+The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
 
 ### In WSL
 
@@ -179,7 +179,7 @@ IPv4 unicast addresses (max 1):
 
 The device of this interface is `ethernet@0` with the ENC28J60, and `eth-w5500@0` with the W5500.
 
-Then `ocre pull` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, build the firmware with [telnet](../../samples/firmware.md#shells-of-zephyr).
+Then `ocre pull` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
 ## Memory
 

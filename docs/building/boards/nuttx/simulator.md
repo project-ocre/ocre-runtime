@@ -45,13 +45,13 @@ NuttShell (NSH)
 nsh> ocre run hello-world.wasm
 ```
 
-The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic for NuttX](../../../using/modes/nuttx.md) has what is different from Linux.
+The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-nuttx) has what is different from Linux.
 
 To end the simulator, type `poweroff`.
 
 ## Keep the flash
 
-The simulator creates the file `flash.bin` in the current directory, and uses it again the next time. So the images, the volumes and the [containers](../../../using/modes/nuttx.md#after-a-restart) are still there, as on a real board. To begin again with an empty flash, delete the file.
+The simulator creates the file `flash.bin` in the current directory, and uses it again the next time. So the images, the volumes and the [containers](../../../using/modes/monolithic.md#after-a-restart) are still there, as on a real board. To begin again with an empty flash, delete the file.
 
 The images of the build are only written if there is none with the same name yet. So also delete the file if you have changed one of them. The build option `CONFIG_OCRE_FIRMWARE_FLASH_FILE` is the name of the file, and `CONFIG_OCRE_FIRMWARE_FLASH_FILE_SIZE` its size.
 
@@ -76,7 +76,7 @@ nsh> ocre pull http://127.0.0.1:8000/hello-world.wasm
 
 A container that is a server uses the port of your computer. There are only sockets for TCP and UDP, without `ifconfig` and `ping`.
 
-For a second terminal, use [SSH](../../../using/modes/nuttx.md#ssh). Its port 2222 is a port of your computer:
+For a second terminal, use [SSH](../../../using/RemoteShell.md#nuttx). Its port 2222 is a port of your computer:
 
 ```sh
 ssh -p 2222 USER@127.0.0.1

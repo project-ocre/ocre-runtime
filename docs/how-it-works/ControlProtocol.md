@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Control protocol
 
-Programs such as `ocre` control the containers with this protocol, over the socket of `ocred`, on [Linux](../using/modes/daemon.md) and on [NuttX](../using/modes/nuttx.md). On Linux, the [supervisor](#supervisors) of each container speaks it too, on its own socket. The [architecture](Architecture.md) explains what they do.
+Programs such as `ocre` control the containers with this protocol, over the socket of `ocred`, on [Linux](../using/modes/daemon.md) and on [NuttX](../using/modes/monolithic.md#on-nuttx). On Linux, the [supervisor](#supervisors) of each container speaks it too, on its own socket. The [architecture](Architecture.md) explains what they do.
 
 You need this page to write a client in another language. A program in C uses the [client library](../building/application/ClientLibrary.md), which has the same functions as the Ocre Library.
 

@@ -64,7 +64,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-crypto-des.patch` | The crypto of NuttX, which the SSH server needs, always has DES. This adds `CONFIG_CRYPTO_SW_DES`, to leave it out: its license wants an acknowledgement in the advertising of your product |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
-| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](../using/modes/nuttx.md#files-and-pipes) of the shell do not work |
+| `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](../using/modes/monolithic.md#files-and-pipes) of the shell do not work |
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
 | `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](../using/vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
@@ -79,7 +79,7 @@ Ocre is an application for NuttX, in the directory `nuttx/ocre` of this reposito
 | File | What it does |
 |------|--------------|
 | `Kconfig` | The [options](#kconfig). They are in the menu of NuttX, in "Application Configuration", "System Libraries and NSH Add-Ons" |
-| `Makefile` | Builds the Ocre Library with the runtime engine, and the programs [`ocred` and `ocre`](../using/modes/nuttx.md), and the [client library](../building/application/ClientLibrary.md) |
+| `Makefile` | Builds the Ocre Library with the runtime engine, and the programs [`ocred` and `ocre`](../using/modes/monolithic.md#on-nuttx), and the [client library](../building/application/ClientLibrary.md) |
 | `Make.defs` | Adds the application to the build. It also gives the directories with the public headers to all the other applications, so they can include `<ocre/ocre.h>` and `<ocre/vfs.h>` |
 
 There is nothing else to link: in NuttX, all the applications are in one library. An application of your own only includes the header, and calls the functions.

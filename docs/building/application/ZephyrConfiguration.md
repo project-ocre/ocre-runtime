@@ -71,6 +71,42 @@ These are its own options:
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | How many `ocre` commands can run at the same time, from 2 to 32. Each one needs what the table of the [limits](#limits) says |
 | `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of the server the containers [start again](../../using/modes/monolithic.md#differences-to-the-daemon). With 0, there is no time to remove a container that resets the device. Only with `CONFIG_OCRE_KEEP_CONTAINERS` |
 
+### SSH
+
+The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr). In your own system, it needs a network, and these options:
+
+```text
+CONFIG_SSH_SERVER=y
+# For the commands "net sshd" and "net ssh_key"
+CONFIG_NET_SHELL=y
+# The key of the server, and one of a user
+CONFIG_SSH_MAX_HOST_KEYS=2
+
+# To save the key, in a file system that is still there after a restart
+CONFIG_SETTINGS=y
+CONFIG_SETTINGS_FILE=y
+CONFIG_SETTINGS_FILE_PATH="/lfs/settings"
+```
+
+Your application must call `settings_subsys_init()` after the file system is mounted. Otherwise, `net ssh_key save` and `net ssh_key load` fail.
+
+The key is only secure with good [random numbers](#random-numbers), as for https. **The simulator and QEMU have none, so others can predict the key there.** Only use the server for tests there.
+
+This has a cost, which was measured with our firmware. The RAM is always used, also if nobody starts the server:
+
+| | Pico Plus 2 W | ESP32-S3 |
+|---|---|---|
+| Flash | About 39 KB | About 70 KB |
+| Internal RAM | About 28 KB | About 28 KB |
+| Time to create the key, in one test | 1 minute | 3 minutes and 22 seconds |
+
+These options have a default that is usually right:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_SSH_PORT` | 22 | The port |
+| `CONFIG_SHELL_PROMPT_SSH` | `zephyr:~$` and a space | The prompt. Our firmware has `ocre:~$` and a space, as in the console |
+
 ### Networking
 
 `CONFIG_OCRE_NETWORKING` needs `CONFIG_NETWORKING`, and at least one of `CONFIG_NET_IPV4` and `CONFIG_NET_IPV6`:
@@ -261,7 +297,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`. Each `ocre` command that runs uses 8, and the server uses 2 |
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](../../using/vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
 | `CONFIG_ZVFS_POLL_MAX` | 3 | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one. Also all the connections and servers of `tcp_client`, `tcp_server` and `net` that wait at the same time, plus one. If it is too small for them, some of them only look for data every 20 ms |
-| `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | 6, and 4 or 8 | One for each socket of the containers: a connection, a server, or a client that waits for `accept()`. Connections that have ended still need one for a moment. The rest of the firmware shares them, for example telnet and downloads |
+| `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | 6, and 4 or 8 | One for each socket of the containers: a connection, a server, or a client that waits for `accept()`. Connections that have ended still need one for a moment. The rest of the firmware shares them, for example SSH and downloads |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | The `ocre` commands that run at the same time in all the shells, also the ones that wait for a container |

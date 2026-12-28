@@ -19,8 +19,8 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
-| Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and telnet | Yes |
-| Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and telnet if the board has a network | No |
+| Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and SSH | Yes |
+| Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
 
 The packages for Linux and the OCI image have their own end-to-end tests. They install a package, or start the image, and use the services and commands: check the [package tests](PackageTests.md).
 
@@ -147,10 +147,10 @@ Then run the test. With NuttX, the second terminal is SSH: the test adds the use
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt
 ```
 
-With Zephyr, the second terminal is telnet, so build the firmware with it:
+With Zephyr, the second terminal is SSH too: the test creates a key with the name `test`, if the board does not have it yet, and starts the server with a random password:
 
 ```sh
-ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w -DCONFIG_SHELL_BACKEND_TELNET=y -DCONFIG_SHELL_TELNET_SUPPORT_COMMAND=y
+ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w
 ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build.certificates --connect network.txt
 ```
 

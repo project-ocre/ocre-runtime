@@ -104,7 +104,7 @@ For this example, start a web server on your computer, in a directory with the i
 python3 -m http.server 8000
 ```
 
-To use the shell over the network, and not only with the serial port, use [SSH](../../../using/modes/nuttx.md#ssh). The server is already in the firmware.
+To use the shell over the network, and not only with the serial port, use [SSH](../../../using/RemoteShell.md#nuttx). The server is already in the firmware.
 
 ### Download from GitHub
 

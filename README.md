@@ -59,7 +59,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **How to run it** | | | |
 | Daemon: `ocred` controls the containers, and `ocre` sends requests to it | ✅ [docs](docs/using/modes/daemon.md) | No | No |
 | Daemonless: only `ocre`, which does the work itself | ✅ [docs](docs/using/modes/daemonless.md) | No | No |
-| [Monolithic](docs/using/modes/monolithic.md): `ocre` and the containers in one program | No | ✅ [docs](docs/using/modes/nuttx.md) | ✅ [docs](docs/using/modes/zephyr.md) |
+| [Monolithic](docs/using/modes/monolithic.md): `ocre` and the containers in one program | No | ✅ [docs](docs/using/modes/monolithic.md#on-nuttx) | ✅ [docs](docs/using/modes/monolithic.md#on-zephyr) |
 | [Library](docs/using/modes/library.md): your own application runs the containers | ✅ [docs](docs/building/application/CustomLinuxApplication.md) | ✅ [docs](docs/building/application/CustomNuttxApplication.md) | ✅ [docs](docs/building/application/CustomZephyrApplication.md) |
 | [Firmware](docs/building/samples/firmware.md) that is ready to flash | No | ✅ | ✅ |
 | [Packages](docs/using/Packages.md) and [OCI image](docs/using/OciImage.md) | ✅ | No | No |
@@ -67,7 +67,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
 | Start again after a failure | ✅ | ✅ | ✅ |
-| Start when the system starts | ✅ [docs](docs/using/cli/ocre.md#start-at-boot) | ✅ [docs](docs/using/modes/nuttx.md#after-a-restart) | ✅ [docs](docs/building/samples/firmware.md#after-a-restart-of-the-device) |
+| Start when the system starts | ✅ [docs](docs/using/cli/ocre.md#start-at-boot) | ✅ [docs](docs/using/modes/monolithic.md#after-a-restart) | ✅ [docs](docs/building/samples/firmware.md#after-a-restart-of-the-device) |
 | Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
 | Images compiled ahead of time ([AOT](docs/containers/WritingContainers.md#aot-images)) | ✅ | Not tested | ✅ |
 | Each one is a | Process (a thread with the library) | Thread | Thread |
@@ -88,7 +88,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Download images | `http`, `https` | `http`, `https` | `http`, `https` |
 | Pipes and files as input and output | ✅ | ✅ | No |
 | Ctrl-C and Ctrl-D | ✅ | ✅ | ✅ |
-| Several terminals at the same time | ✅ | ✅ With [SSH](docs/using/modes/nuttx.md#ssh) | ✅ With [telnet](docs/building/samples/firmware.md#shells-of-zephyr) |
+| Several terminals at the same time | ✅ | ✅ With [SSH](docs/using/RemoteShell.md#nuttx) | ✅ With [SSH](docs/using/RemoteShell.md#zephyr) |
 | Manual pages (`man ocre`) | ✅ | No | No |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
 
