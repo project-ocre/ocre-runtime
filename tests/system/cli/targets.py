@@ -199,6 +199,22 @@ class Target:
     has_mmio = False
     registers = 0x50302000  # The LEDs, the buttons and the counters of the board mps2
 
+    #: Where the commands go, if this is a TCP address, as the option -H of "ocre"
+    remote_address = None
+
+    #: The key for this, as the daemon has it: the name and the hexadecimal digits
+    remote_key = None
+
+    #: How many clients can be connected there
+    remote_places = 0
+
+    #: The test can drop all the packets of remote_address: cut_network()
+    can_cut_network = False
+
+    def run_without_network(self, terminal, command):
+        """Run a command where the containers are, when remote_address is set"""
+        raise NotImplementedError
+
     #: There can be containers in another working directory at the same time
     has_other_context = False
 
@@ -321,16 +337,20 @@ class Linux(Target):
     def stop(self):
         shutil.rmtree(self.directory)
 
-    def open_terminal(self):
-        # So that the commands are the same everywhere. This is not a function, because in a pipeline that would be one
-        # more shell. Ctrl-C ends it immediately, and then nobody waits until ocre has ended.
+    def write_command(self):
+        """Create "ocre", so that the commands are the same everywhere. Returns its directory."""
+        # This is not a function, because in a pipeline that would be one more shell. Ctrl-C ends it immediately, and then
+        # nobody waits until ocre has ended.
         programs = os.path.join(self.directory, "bin")
         os.makedirs(programs, exist_ok=True)
         path = os.path.join(programs, "ocre")
         with open(path, "w", encoding="utf-8") as f:
             f.write(f'#!/bin/sh\nexec {self.ocre} {self.options} "$@"\n')
         os.chmod(path, 0o755)
-        return LinuxTerminal(f"export PATH={programs}:$PATH", self.directory)
+        return programs
+
+    def open_terminal(self):
+        return LinuxTerminal(f"export PATH={self.write_command()}:$PATH", self.directory)
 
     def make_directory(self, terminal, name):
         path = os.path.join(self.directory, name)
@@ -569,15 +589,88 @@ class Daemon(Linux):
             super().stop()
 
 
+def can_use_firewall():
+    """This needs iptables, and in a container the permission NET_ADMIN"""
+    return bool(shutil.which("iptables")) and not subprocess.run(
+        ["iptables", "-w", "-S"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode
+
+
 class DaemonTcp(Daemon):
     """The commands go to a TCP address. The daemon also has the local socket."""
     system = "daemon-tcp"
+    remote_places = 64
+
+    def __init__(self, ocre, ocred):
+        super().__init__(ocre, ocred)
+        self.remote_address = f"tcp://127.0.0.1:{self.choose_port()}"
+        self.can_cut_network = can_use_firewall()
+
+    @contextlib.contextmanager
+    def cut_network(self):
+        """Nobody gets an answer from the other side, as if somebody had pulled the cable"""
+        port = self.remote_address.rsplit(":", 1)[1]
+        rules = [["INPUT", "-p", "tcp", option, port, "-j", "DROP"]
+                 for option in ("--dport", "--sport")]
+        for rule in rules:
+            subprocess.run(["iptables", "-w", "-I", *rule], check=True)
+        try:
+            yield
+        finally:
+            for rule in rules:
+                subprocess.run(["iptables", "-w", "-D", *rule], check=True)
+
+    def protect(self):
+        """What the daemon and the client need besides the address"""
+        return ("--allow-tcp-without-key",), ""
 
     def start(self):
-        address = f"tcp://127.0.0.1:{self.choose_port()}"
-        self.other_addresses = ("-H", address, "--allow-tcp-without-key")
+        options, client_options = self.protect()
+        self.other_addresses = ("-H", self.remote_address, *options)
         super().start()
-        self.options = f"-H {address}"
+        self.options = f"-H {self.remote_address} {client_options}"
+
+    def run_without_network(self, terminal, command):
+        return terminal.run(command.replace("ocre", f"{self.ocre} -H {self.directory}/ocre.sock", 1))
+
+
+def write_key_file(path, *keys):
+    """Create a file with these keys, that only we can read. Returns its path."""
+    with open(path, "w", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        f.writelines(f"{name}:{key}\n" for name, key in keys)
+    return path
+
+
+class DaemonKey(DaemonTcp):
+    """The same, with encryption"""
+    system = "daemon-key"
+
+    def __init__(self, ocre, ocred):
+        super().__init__(ocre, ocred)
+        self.remote_key = ("test", secrets.token_hex(32))
+
+    def protect(self):
+        # The directory of the other files does not exist yet
+        self.keys = tempfile.mkdtemp(prefix="ocre-cli-keys-")
+        self.write_device_keys(
+            ("other", secrets.token_hex(32)), self.remote_key)
+        return ("-K", os.path.join(self.keys, "device")), f"-K {self.write_key('client', self.remote_key)}"
+
+    def write_key(self, file, *keys):
+        """Create a file for a client. Returns its path."""
+        return write_key_file(os.path.join(self.keys, file), *keys)
+
+    def write_device_keys(self, *keys):
+        """Change which keys the daemon accepts"""
+        self.write_key("device", *keys)
+
+    def check_daemon(self):
+        super().check_daemon()
+        if self.remote_key[1] in self.read_log():
+            raise AssertionError("The key is in the log")
+
+    def stop(self):
+        super().stop()
+        shutil.rmtree(self.keys)
 
 
 class OciImage(Daemon):

@@ -7,7 +7,7 @@
 
 FROM docker.io/library/alpine:3.25 AS build
 
-RUN apk add --no-cache build-base cmake curl-dev git linux-headers
+RUN apk add --no-cache build-base cmake curl-dev git linux-headers openssl-dev
 
 COPY . /source
 
@@ -28,7 +28,7 @@ FROM docker.io/library/alpine:3.25
 
 # The base image is not built again for each security update of its packages
 RUN apk upgrade --no-cache && \
-    apk add --no-cache ca-certificates libcurl && \
+    apk add --no-cache ca-certificates libcurl libssl3 && \
     adduser -D -H -h /var/lib/ocre -u 1000 ocre && \
     install -d -o ocre -g ocre -m 0700 /var/lib/ocre && \
     install -d -o ocre -g ocre /var/lib/ocre/images && \

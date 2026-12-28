@@ -31,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-tools \
     libclang-rt-dev \
     libcurl4-openssl-dev \
+    libssl-dev \
     llvm \
     net-tools \
     sudo \

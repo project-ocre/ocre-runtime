@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include <ocre/ipc/protocol.h>
+#include <ocre/platform/tls.h>
 
 /**
  * @file
@@ -58,6 +59,11 @@ struct ocre_ipc_stream {
 /** One end of the connection */
 struct ocre_ipc_channel {
 	int socket;
+	struct ocre_platform_tls *tls; /**< NULL if there is no encryption */
+
+	/** What we know about the key. Without encryption, it is always OCRE_PLATFORM_TLS_READY. */
+	enum ocre_platform_tls_status tls_status;
+
 	int error; /**< Why ocre_ipc_channel_handle() failed. Zero if the other end has closed the connection. */
 
 	/** The last message, and whether it is complete. The owner can read it until ocre_ipc_channel_start(). On the
@@ -103,9 +109,16 @@ struct ocre_ipc_channel {
  *
  * @param channel It is initialized
  * @param socket The connection. It must have O_NONBLOCK. It is not closed.
+ * @param tls The encryption, or NULL. It then belongs to the channel.
  * @param message_max Size of the largest message. A longer one is complete as soon as it has one byte more.
  */
-void ocre_ipc_channel_open(struct ocre_ipc_channel *channel, int socket, size_t message_max);
+void ocre_ipc_channel_open(struct ocre_ipc_channel *channel, int socket, struct ocre_platform_tls *tls,
+			   size_t message_max);
+
+/**
+ * @brief Tell the other side that we send nothing more. It can still read what was sent before.
+ */
+void ocre_ipc_channel_shutdown(const struct ocre_ipc_channel *channel);
 
 /**
  * @brief Close the files of the streams, if they belong to the channel, and free the memory
@@ -133,7 +146,8 @@ int ocre_ipc_channel_start(struct ocre_ipc_channel *channel, const int files[OCR
 void ocre_ipc_channel_get_events(const struct ocre_ipc_channel *channel, struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS]);
 
 /**
- * @brief Copy what is available. After ocre_ipc_channel_start(), the first call needs no events.
+ * @brief Copy what is available. This also checks the key, if there is encryption. After ocre_ipc_channel_start(), the
+ * first call needs no events.
  *
  * @return 0 on success. Negative if the connection cannot be used anymore: the other end is gone, or it has sent
  * something that is not valid.

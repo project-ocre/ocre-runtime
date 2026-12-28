@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <ocre/ipc/key.h>
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 #include <ocre/platform/local.h>
@@ -132,10 +134,20 @@ static bool check_request(const struct ocre_ipc_info *info, size_t fd_count, boo
 	return true;
 }
 
-/* The other end of this connection is in the process of the helper */
+/* What the process of the bridge knows */
+struct bridge_process {
+	int client;
+	int helper; /* The connection to the process of the helper */
+	const char *key_file;
+	bool verbose;
+	char name[OCRE_PLATFORM_TLS_NAME_MAX + 1]; /* What the client says that its name is */
+	char address[80];
+};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int connect_helper(void *arg)
 {
-	return *(int *)arg;
+	return ((const struct bridge_process *)arg)->helper;
 }
 
 static int open_pipe(void *arg, int ends[2], bool terminal)
@@ -147,11 +159,73 @@ static int open_pipe(void *arg, int ends[2], bool terminal)
 	return terminal && !ocre_output_open_terminal(ends, true) ? 0 : pipe2(ends, O_CLOEXEC);
 }
 
-static void run_bridge(int client, int helper, const struct ocre_ipc_message *request)
+/* The file is read each time. So a key that was removed does not work anymore, without a restart of the daemon. */
+static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *key)
+{
+	struct ocre_error error = {0};
+	struct bridge_process *process = arg;
+
+	snprintf(process->name, sizeof(process->name), "%s", name);
+
+	const int rc = ocre_ipc_key_read(process->key_file, name, key, &error);
+
+	if (rc < 0) {
+		fprintf(stderr, "%s\n", error.text);
+		ocre_error_clear(&error);
+	}
+
+	return rc;
+}
+
+/* The client could be gone before we want to know this */
+static void get_address(struct bridge_process *process)
+{
+	char host[64] = "?";
+	char port[8] = "?";
+	struct sockaddr_storage address;
+	socklen_t len = sizeof(address);
+
+	if (!getpeername(process->client, (struct sockaddr *)&address, &len)) {
+		getnameinfo((const struct sockaddr *)&address, len, host, sizeof(host), port, sizeof(port),
+			    NI_NUMERICHOST | NI_NUMERICSERV);
+	}
+
+	snprintf(process->address, sizeof(process->address), "%s, port %s", host, port);
+}
+
+static void print_client(void *arg, enum ocre_platform_tls_status status)
+{
+	const struct bridge_process *process = arg;
+
+	if (status != OCRE_PLATFORM_TLS_READY) {
+		/* Not its name: without the right key, it can be anything */
+
+		fprintf(stderr, "Refused a client from %s: %s\n", process->address,
+			status == OCRE_PLATFORM_TLS_REFUSED  ? "it has no valid key"
+			: status == OCRE_PLATFORM_TLS_NO_TLS ? "it does not use a key"
+							     : "it did not finish the encryption");
+	} else if (process->verbose) {
+		fprintf(stderr, "Client '%s' connected from %s\n", process->name, process->address);
+	}
+}
+
+static void run_bridge(struct bridge_process *process, const struct ocre_ipc_message *request)
 {
 	bool active = true;
-	const struct ocre_bridge_ops ops = {connect_helper, open_pipe, &helper};
-	struct ocre_bridge *bridge = ocre_bridge_create(&ops, client, request, ocred_server_now());
+	struct ocre_platform_tls *tls = NULL;
+	const struct ocre_bridge_ops ops = {connect_helper, open_pipe, print_client, process};
+
+	if (process->key_file) {
+		get_address(process);
+		tls = ocre_platform_tls_open(process->client, NULL, find_key, process);
+
+		if (!tls) {
+			fprintf(stderr, "Failed to prepare the encryption\n");
+			return;
+		}
+	}
+
+	struct ocre_bridge *bridge = ocre_bridge_create(&ops, process->client, tls, request, ocred_server_now());
 
 	while (bridge && active) {
 		struct pollfd pfds[OCRE_BRIDGE_PFDS];
@@ -184,7 +258,7 @@ static void run_bridge(int client, int helper, const struct ocre_ipc_message *re
 /* The client cannot send files. So let another process copy its streams, and send the request to us with files, as any
  * other client. The request is NULL if it was not received yet. Returns our new client, or negative on failure.
  */
-static int start_bridge(int client, const struct ocre_ipc_message *request, pid_t *bridge)
+static int start_bridge(struct bridge_process *process, const struct ocre_ipc_message *request, pid_t *bridge)
 {
 	int ends[2];
 
@@ -206,7 +280,8 @@ static int start_bridge(int client, const struct ocre_ipc_message *request, pid_
 
 	if (!*bridge) {
 		close(ends[0]);
-		run_bridge(client, ends[1], request);
+		process->helper = ends[1];
+		run_bridge(process, request);
 		exit(0);
 	}
 
@@ -230,7 +305,8 @@ static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *requ
 		return request->error;
 	}
 
-	const int bridge = start_bridge(*client, request, pid);
+	struct bridge_process process = {.client = *client};
+	const int bridge = start_bridge(&process, request, pid);
 
 	ocre_ipc_clear(request);
 
@@ -246,18 +322,21 @@ static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *requ
 	return receive_request(*client, request, fds, fd_count);
 }
 
-void ocred_helper_run(struct local *local, int client, bool remote, bool can_wait, bool verbose)
+void ocred_helper_run(struct local *local, const struct ocred_client *info, bool verbose)
 {
+	int client = info->socket;
 	pid_t bridge = 0;
 	int fds[OCRE_IPC_STDIO_COUNT];
 	size_t fd_count = 0;
 	struct ocre_ipc_message request = {0};
 	struct ocre_ipc_message answer = {0};
 
-	if (remote) {
+	if (info->remote) {
+		struct bridge_process process = {.client = client, .key_file = info->key_file, .verbose = verbose};
+
 		ocre_ipc_tcp_prepare(client);
 
-		const int local_client = start_bridge(client, NULL, &bridge);
+		const int local_client = start_bridge(&process, NULL, &bridge);
 
 		close(client);
 
@@ -270,11 +349,11 @@ void ocred_helper_run(struct local *local, int client, bool remote, bool can_wai
 
 	/* A bridge has its own limits, and is gone if the client is too slow */
 
-	alarm(remote ? 0 : CLIENT_TIMEOUT_S);
+	alarm(info->remote ? 0 : CLIENT_TIMEOUT_S);
 
 	enum ocre_ipc_error error = receive_request(client, &request, fds, &fd_count);
 
-	if (!error && !remote) {
+	if (!error && !info->remote) {
 		error = use_bridge(&client, &request, fds, &fd_count, &bridge);
 	}
 
@@ -288,7 +367,7 @@ void ocred_helper_run(struct local *local, int client, bool remote, bool can_wai
 		fprintf(stderr, "Request: %s (id=%s)\n", name, id ? id : "none");
 	}
 
-	if (!error && check_request(ocre_ipc_get_info(request.request), fd_count, can_wait, &answer)) {
+	if (!error && check_request(ocre_ipc_get_info(request.request), fd_count, info->can_wait, &answer)) {
 		ocre_local_call(local, &request, fd_count ? fds : NULL, client, NULL, &answer);
 	}
 

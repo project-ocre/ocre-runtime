@@ -30,6 +30,14 @@ Normally, the daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
 
 With `ocred -H tcp://HOST:PORT`, it is a TCP connection with the same messages. There, a request that needs files has to use [`streams=inside`](#streams-inside-the-connection). [Remote control](../using/RemoteControl.md) tells who can use it.
 
+With `ocred -K`, there is TLS in this connection:
+
+- The version is 1.3, the cipher suite is `TLS_AES_128_GCM_SHA256`, and there are no certificates.
+- The key is an external pre-shared key with an ephemeral key exchange (`psk_dhe_ke`). Its identity is the name in the key file, and the hash is SHA-256.
+- There is no early data and no session to resume.
+
+For example, `openssl s_client -tls1_3 -psk_identity NAME -psk KEY` can connect to it. A client that does not use TLS there gets the error `failed`, without encryption.
+
 There is one connection for each request:
 
 1. The client connects and sends one request.

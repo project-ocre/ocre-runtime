@@ -70,3 +70,20 @@ target_link_libraries(OcrePlatformDownload
     OcreCommon
     CURL::libcurl
 )
+
+# Separate for the same reason. libcurl normally needs OpenSSL too.
+find_package(OpenSSL REQUIRED)
+
+add_library(OcrePlatformTls)
+
+target_sources(OcrePlatformTls
+    PRIVATE
+    tls.c
+)
+
+target_link_libraries(OcrePlatformTls
+    PUBLIC
+    OcrePlatformBase
+    PRIVATE
+    OpenSSL::SSL
+)

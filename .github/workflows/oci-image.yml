@@ -55,7 +55,7 @@ jobs:
       - name: Build the command line for the host
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
           cmake -S . -B build/client -DCMAKE_BUILD_TYPE=Release
           cmake --build build/client --parallel "$(nproc)" --target ocre_cli
 

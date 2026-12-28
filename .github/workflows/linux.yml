@@ -136,8 +136,13 @@ jobs:
         include:
           - name: Daemon
             tests: posix-ipc
+            target: run-systests
+          - name: Daemon over TCP
+            tests: posix-ipc
+            target: run-remote-systests
           - name: Daemonless
             tests: posix-daemonless
+            target: run-systests
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
     steps:
@@ -161,7 +166,7 @@ jobs:
           make -C build -j "$(nproc)"
 
       - name: Run
-        run: make -C build run-systests
+        run: make -C build ${{ matrix.target }}
 
       - name: Build with sanitizer
         run: |
@@ -169,7 +174,7 @@ jobs:
           make -C build-sanitizer -j "$(nproc)"
 
       - name: Run with sanitizer
-        run: make -C build-sanitizer run-systests
+        run: make -C build-sanitizer ${{ matrix.target }}
 
   pins:
     name: Pins
@@ -206,6 +211,7 @@ jobs:
               python3 tests/system/cli/test_cli.py daemonless $programs/daemonless/ocre Devices Documentation
               python3 tests/system/cli/test_cli.py daemon $programs/daemon/ocre $programs/daemon/ocred/ocred \
                 Devices Documentation
+              python3 tests/system/cli/test_cli.py daemon-key $programs/daemon/ocre $programs/daemon/ocred/ocred Devices
             '
 
   static-analysis:

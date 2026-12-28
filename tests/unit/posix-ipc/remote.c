@@ -116,7 +116,7 @@ static int call(bool with_files, struct ocre_ipc_wait *wait)
 {
 	const int files[OCRE_IPC_STDIO_COUNT] = {input[0], output[1], output[1]};
 
-	return ocre_ipc_remote_call(&address, &request, with_files ? files : NULL, wait, &answer, &error);
+	return ocre_ipc_remote_call(&address, NULL, &request, with_files ? files : NULL, wait, &answer, &error);
 }
 
 static void check_lost(const char *reason)

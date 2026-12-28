@@ -48,7 +48,7 @@ void setUp(void)
 	signal(SIGPIPE, SIG_IGN);
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets));
 	peer = sockets[1];
-	ocre_ipc_channel_open(&channel, sockets[0], MESSAGE_MAX);
+	ocre_ipc_channel_open(&channel, sockets[0], NULL, MESSAGE_MAX);
 	memset(files, -1, sizeof(files));
 	memset(ends, -1, sizeof(ends));
 }
@@ -172,6 +172,7 @@ static void test_message_too_large(void)
 	/* The other end gets an answer, without the need to send all of it */
 
 	memset(text, 'a', sizeof(text));
+	memcpy(text, "ocre ", 5);
 	TEST_ASSERT_EQUAL_INT(MESSAGE_MAX, send(peer, text, MESSAGE_MAX, 0));
 	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
 	TEST_ASSERT_FALSE(channel.has_message);
@@ -179,6 +180,24 @@ static void test_message_too_large(void)
 	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
 	TEST_ASSERT_TRUE(channel.has_message);
 	TEST_ASSERT_EQUAL_INT(MESSAGE_MAX + 1, channel.message_len);
+}
+
+/* It would never send the end of a message, and wait for us */
+static void test_not_a_message(void)
+{
+	static const char *const texts[] = {"GET /", "\x16\x03\x01", "o ", "ocre-", "\n"};
+
+	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+		send_text(texts[i]);
+		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+		TEST_ASSERT_TRUE_MESSAGE(channel.has_message, texts[i]);
+		tearDown();
+		setUp();
+	}
+
+	send_text("ocre");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_FALSE(channel.has_message);
 }
 
 /* Without streams, a client can send what it wants, but this has no effect */
@@ -387,7 +406,7 @@ static void test_large_streams(void)
 		client_ends[i] = fds[i == 0 ? 1 : 0];
 	}
 
-	ocre_ipc_channel_open(&client, peer, MESSAGE_MAX);
+	ocre_ipc_channel_open(&client, peer, NULL, MESSAGE_MAX);
 	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_start(&client, client_files, true));
 
 	/* Nobody reads the second output, and the container fills it. The first one is not affected. */
@@ -533,6 +552,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_message);
 	RUN_TEST(test_message_too_large);
+	RUN_TEST(test_not_a_message);
 	RUN_TEST(test_ignored);
 	RUN_TEST(test_daemon);
 	RUN_TEST(test_end_alone);

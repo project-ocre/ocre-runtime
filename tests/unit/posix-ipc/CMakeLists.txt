@@ -25,6 +25,19 @@ ocre_add_unit_test(channel
     LIBRARIES OcreRemote
 )
 
+ocre_add_unit_test(key
+    SOURCES key.c
+    LIBRARIES OcreRemote
+)
+
+# Also for a client with other settings than ours
+find_package(OpenSSL REQUIRED)
+
+ocre_add_unit_test(tls
+    SOURCES tls.c
+    LIBRARIES OcreRemote OcrePlatformTls OcrePlatform OpenSSL::SSL
+)
+
 ocre_add_unit_test(remote
     SOURCES remote.c
     LIBRARIES OcreRemote

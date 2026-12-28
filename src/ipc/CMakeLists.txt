@@ -39,6 +39,7 @@ if(NOT ZEPHYR_BASE)
         PRIVATE
         address.c
         channel.c
+        key.c
         remote.c
         tcp.c
     )
@@ -49,5 +50,6 @@ if(NOT ZEPHYR_BASE)
         PUBLIC
         OcreCommon
         OcreIpc
+        OcrePlatformTls
     )
 endif()

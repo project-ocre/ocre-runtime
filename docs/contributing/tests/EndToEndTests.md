@@ -14,6 +14,8 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | Target | How to run it | Terminals | In CI |
 |--------|---------------|-----------|-------|
 | Daemon, on Linux | [`test_cli.py daemon`](#on-linux) | Two pseudo-terminals | Yes |
+| Daemon, with all the commands over [TCP](../../using/RemoteControl.md) | `test_cli.py daemon-tcp` | Two pseudo-terminals | Yes |
+| The same, with a key | `test_cli.py daemon-key` | Two pseudo-terminals | Yes |
 | Daemonless, on Linux | [`test_cli.py daemonless`](#on-linux) | Two pseudo-terminals | Yes |
 | Daemon in the [OCI image](../../using/OciImage.md), with the `ocre` of the host | [`test_cli.py oci`](#with-the-oci-image) | Two pseudo-terminals | Yes |
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
@@ -44,7 +46,7 @@ To only run some tests, give the path of the program, and the names of the class
 python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Attach Logs.test_follow
 ```
 
-For the daemon, the arguments are `daemon`, and the paths of `ocre` and of `ocred`.
+For the daemon, the arguments are `daemon`, `daemon-tcp` or `daemon-key`, and the paths of `ocre` and of `ocred`. The last two have their own target of `make`, `run-remote-systests`.
 
 ### Pins on Linux
 

@@ -23,7 +23,7 @@ add_subdirectory(ocre-runtime)
 target_link_libraries(app PRIVATE OcreClient)
 ```
 
-It connects to the control socket `/tmp/ocre.sock`, which is the one of a daemon that was built from the source too. For the daemon of the [package](../../using/Packages.md), give `-DOCRE_SYSTEM_PATHS=ON` to `cmake`, and it is `/run/ocre/ocre.sock`. The user of your program must be in the group `ocre`. The `OCRE_SOCKET` environment variable chooses another socket, but then the [daemon](../../using/modes/daemon.md#the-control-socket) has to be run by the same user or by root.
+It connects to the control socket `/tmp/ocre.sock`, which is the one of a daemon that was built from the source too. For the daemon of the [package](../../using/Packages.md), give `-DOCRE_SYSTEM_PATHS=ON` to `cmake`, and it is `/run/ocre/ocre.sock`. The user of your program must be in the group `ocre`. The library needs OpenSSL. The `OCRE_SOCKET` environment variable chooses another socket, but then the [daemon](../../using/modes/daemon.md#the-control-socket) has to be run by the same user or by root. It can also be the address of [another computer](../../using/RemoteControl.md), with the variables in the page of [`ocre`](../../using/cli/ocre.md#environment).
 
 ### NuttX
 

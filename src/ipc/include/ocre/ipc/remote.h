@@ -19,6 +19,7 @@
  * The daemon cannot use the files, so they are read and written here until the answer comes.
  *
  * @param address The TCP address
+ * @param key_file The file with our key. NULL to connect without encryption.
  * @param request The request
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors, or NULL
  * @param wait What can end the wait. NULL if only the answer can.
@@ -27,7 +28,8 @@
  *
  * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const struct ocre_ipc_message *request, const int *fds,
-			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error);
+int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file,
+			 const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
+			 struct ocre_ipc_message *answer, struct ocre_error *error);
 
 #endif /* OCRE_IPC_REMOTE_H */

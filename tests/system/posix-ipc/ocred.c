@@ -1375,8 +1375,8 @@ void test_tcp_without_key_needs_an_option(void)
 	    "grep -c 'No such'",
 	    output, sizeof(output));
 	TEST_ASSERT_EQUAL_STRING(
-		"Everybody who can reach a tcp:// address could control this daemon. If this is what you "
-		"want, use --allow-tcp-without-key\n1\n2\n",
+		"Everybody who can reach a tcp:// address could control this daemon. Use -K KEY_FILE. If "
+		"you do not want a key, use --allow-tcp-without-key\n1\n2\n",
 		output);
 
 	/* This address is only for documentation, so nobody has it. Nothing is sent there. */
@@ -1384,7 +1384,8 @@ void test_tcp_without_key_needs_an_option(void)
 	TEST_ASSERT_EQUAL_INT(1, run(OCRE_CLI_PATH " -H tcp://192.0.2.1:1 ps 2>&1", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING(
 		"Failed to create Ocre context: Everybody in the network could read and change what goes "
-		"to 'tcp://192.0.2.1:1'. If this is what you want, use --allow-tcp-without-key\n",
+		"to 'tcp://192.0.2.1:1'. Use -K KEY_FILE. If you do not want a key, use "
+		"--allow-tcp-without-key\n",
 		output);
 }
 

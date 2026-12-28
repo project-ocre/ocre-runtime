@@ -18,6 +18,9 @@
 
 #include "bridge.h"
 
+/* How long the client can take to prove that it has the key */
+#define KEY_TIMEOUT_MS	  5000
+
 /* How long the client can take to send the request, or to receive the next part of the answer */
 #define CLIENT_TIMEOUT_MS 10000
 
@@ -29,6 +32,7 @@ struct ocre_bridge {
 	int64_t deadline;
 
 	enum {
+		CHECKING,  /* The key */
 		RECEIVING, /* The request */
 		WAITING,   /* The server does what the client wants, and there can be streams */
 		ANSWERING, /* The answer of the server goes to the client */
@@ -229,22 +233,23 @@ static void handle_request(struct ocre_bridge *bridge, int64_t now)
 	ocre_ipc_clear(&request);
 }
 
-struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket,
+struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket, struct ocre_platform_tls *tls,
 				       const struct ocre_ipc_message *request, int64_t now)
 {
 	struct ocre_bridge *bridge = calloc(1, sizeof(struct ocre_bridge));
 
 	if (!bridge || make_non_blocking(socket)) {
+		ocre_platform_tls_close(tls);
 		free(bridge);
 		return NULL;
 	}
 
 	bridge->ops = ops;
 	bridge->local = -1;
-	bridge->state = RECEIVING;
-	bridge->deadline = now + CLIENT_TIMEOUT_MS;
+	bridge->state = tls ? CHECKING : RECEIVING;
+	bridge->deadline = now + (tls ? KEY_TIMEOUT_MS : CLIENT_TIMEOUT_MS);
 
-	ocre_ipc_channel_open(&bridge->channel, socket, OCRE_IPC_REQUEST_MAX);
+	ocre_ipc_channel_open(&bridge->channel, socket, tls, OCRE_IPC_REQUEST_MAX);
 
 	if (request) {
 		begin(bridge, request, now);
@@ -322,7 +327,28 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 	struct ocre_ipc_channel *channel = &bridge->channel;
 	const size_t old_len = channel->out_len;
 
-	if (ocre_ipc_channel_handle(channel, pfds)) {
+	const int rc = ocre_ipc_channel_handle(channel, pfds);
+
+	if (bridge->state == CHECKING && (rc || channel->tls_status == OCRE_PLATFORM_TLS_READY)) {
+		if (bridge->ops->checked) {
+			bridge->ops->checked(bridge->ops->arg, channel->tls_status);
+		}
+
+		bridge->state = RECEIVING;
+		bridge->deadline = now + CLIENT_TIMEOUT_MS;
+
+		if (channel->tls_status == OCRE_PLATFORM_TLS_NO_TLS) {
+			/* It can read this, and it is not a secret */
+
+			ocre_platform_tls_close(channel->tls);
+			channel->tls = NULL;
+			channel->tls_status = OCRE_PLATFORM_TLS_READY;
+			refuse_with(bridge, OCRE_IPC_ERROR_FAILED, "The daemon needs a key", now);
+			return true;
+		}
+	}
+
+	if (rc) {
 		return false;
 	}
 
@@ -349,7 +375,7 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		if (!channel->out_len && !copy_answer(bridge)) {
 			/* If it was closed now, the client could lose what it did not read yet */
 
-			shutdown(channel->socket, SHUT_WR);
+			ocre_ipc_channel_shutdown(channel);
 			bridge->state = CLOSING;
 			bridge->deadline = now + CLOSE_TIMEOUT_MS;
 		}

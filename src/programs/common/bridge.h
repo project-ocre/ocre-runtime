@@ -36,6 +36,9 @@ struct ocre_bridge_ops {
 	 */
 	int (*open_pipe)(void *arg, int ends[2], bool terminal);
 
+	/** The key of the client was checked. Can be NULL. */
+	void (*checked)(void *arg, enum ocre_platform_tls_status status);
+
 	void *arg; /**< For these functions */
 };
 
@@ -47,12 +50,13 @@ struct ocre_bridge;
  *
  * @param ops They must be valid until ocre_bridge_destroy()
  * @param socket The connection to the client. On success, it belongs to the bridge.
+ * @param tls Its encryption, or NULL. It always belongs to the bridge.
  * @param request The request, if it was already received. Otherwise NULL.
  * @param now The time in milliseconds. It never goes back.
  *
  * @return The bridge, or NULL if there is no memory
  */
-struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket,
+struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket, struct ocre_platform_tls *tls,
 				       const struct ocre_ipc_message *request, int64_t now);
 
 /**

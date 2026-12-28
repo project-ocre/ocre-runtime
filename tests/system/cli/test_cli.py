@@ -19,6 +19,7 @@ import http.server
 import os
 import pathlib
 import re
+import secrets
 import signal
 import socket
 import socketserver
@@ -2065,7 +2066,7 @@ class NuttxDaemon(TestCase):
         while target.is_daemon_running():
             first.wait(0.2)
         self.assertRegex(self.ok("cat /tmp/ocred.txt"),
-                         r"^Ocre daemon started, listening on '.+'\nOcre daemon stopping\n$")
+                         rf"^Ocre daemon started, listening on '.+'\n{remote}Ocre daemon stopping\n$")
         self.ok("rm /tmp/ocred.txt")
 
     def test_places_after_ctrl_c(self):
@@ -2144,6 +2145,197 @@ class NuttxDaemon(TestCase):
         for _ in range(8):
             interrupt()
         self.assertLess(self.used_memory() - before, 2048)
+
+
+@needs("remote_address")
+class Remote(TestCase):
+    """What only happens to clients in the network. Everything else is tested through the same address."""
+
+    def connect(self):
+        """A connection without the program"""
+        host, port = target.remote_address.removeprefix("tcp://").split(":")
+        client = socket.create_connection((host, int(port)), 20)
+        self.addCleanup(client.close)
+        return client
+
+    def assertRefused(self, options, message):
+        output, success = first.run(
+            f"{target.ocre} -H {target.remote_address} {options} ps")
+        self.assertFalse(success)
+        address = target.remote_address
+        self.assertIn(f"The daemon at '{address}' {message}\n", output)
+
+    @needs("remote_key")
+    def test_wrong_keys(self):
+        name, _ = target.remote_key
+        other = secrets.token_hex(32)
+        for key in ((name, other), ("nobody", other), ("other", other), ("n" * 64, other)):
+            with self.subTest(key[0]):
+                self.assertRefused(
+                    f"-K {target.write_key('wrong', key)}", "has another key")
+        output, success = first.run(
+            f"{target.ocre} -H {target.remote_address} --allow-tcp-without-key ps")
+        self.assertFalse(success)
+        self.assertIn(": The daemon needs a key\n", output)
+        # The ones with the right key do not notice anything
+        self.ok("ocre ps")
+
+    @needs("remote_key")
+    def test_removed_key(self):
+        # Without a restart. The ones that are already connected stay.
+        second.start_command("ocre run -n c cli.wasm out ready wait")
+        second.expect("ready\n")
+        new = ("new", secrets.token_hex(32))
+        self.addCleanup(target.write_device_keys, target.remote_key)
+        target.write_device_keys(new)
+        options = target.options.split(" -K ")[1]
+        self.assertRefused(f"-K {options}", "has another key")
+        path = target.write_key("new", new)
+        output, success = first.run(
+            f"{target.ocre} -H {target.remote_address} -K {path} kill c")
+        self.assertTrue(success, output)
+        second.finish_command()
+
+    def test_without_encryption_here(self):
+        if target.remote_key:
+            self.skipTest("This daemon uses encryption")
+        with tempfile.TemporaryDirectory() as directory:
+            path = targets.write_key_file(os.path.join(
+                directory, "key"), ("test", secrets.token_hex(32)))
+            self.assertRefused(f"-K {path}", "does not use a key")
+
+    def test_other_protocols(self):
+        # The connection is closed at once, and not after a time
+        for data in (b"GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"\0" * 100, b"\x16\x03\x01\xff\xff" + b"x" * 5000,
+                     secrets.token_bytes(1000), b"ocre 1 nothing\n\n"):
+            with self.subTest(data[:10]):
+                client = self.connect()
+                started = time.monotonic()
+                with contextlib.suppress(ConnectionError):
+                    client.sendall(data)
+                    client.shutdown(socket.SHUT_WR)
+                    while client.recv(1000):
+                        pass
+                self.assertLess(time.monotonic() - started, 4)
+        self.ok("ocre ps")
+
+    def test_silent_client(self):
+        # It only disturbs itself, and has to leave
+        started = time.monotonic()
+        silent = self.connect()
+        slow = self.connect()
+        slow.sendall(b"\x16" if target.remote_key else b"o")
+        self.ok("ocre ps")
+        for client in (silent, slow):
+            with contextlib.suppress(ConnectionError):
+                self.assertEqual(b"", client.recv(1))
+        elapsed = time.monotonic() - started
+        limit = 5 if target.remote_key else 10
+        self.assertGreater(elapsed, limit - 1)
+        self.assertLess(elapsed, limit + 3)
+
+    def test_all_places(self):
+        # Then the others in the network have to wait, but not the ones on the device
+        clients = [self.connect() for _ in range(target.remote_places)]
+        second.start_command("ocre ps")
+        output, success = target.run_without_network(first, "ocre ps")
+        self.assertTrue(success, output)
+        for client in clients:
+            client.close()
+        self.assertTrue(second.finish_command()[1])
+
+    @needs("can_cut_network")
+    def test_lost_network(self):
+        # One is silent, and the other one always sends something. The system notices both in another way.
+        self.ok("ocre run -d -n b cli.wasm tick")
+        second.start_command("ocre run -n c cli.wasm out ready wait")
+        second.expect("ready\n")
+        third = target.open_terminal()
+        self.addCleanup(third.close)
+        third.start_command("ocre logs -f b")
+        third.expect("tick ")
+        with target.cut_network():
+            started = time.monotonic()
+            for terminal in (second, third):
+                output, success = terminal.finish_command(60)
+                self.assertFalse(success)
+                self.assertIn("Lost the connection to", output)
+                self.assertIn(target.remote_address, output)
+            self.assertGreater(time.monotonic() - started, 20)
+            # The other side does not need longer
+            for _ in range(100):
+                output, _ = target.run_without_network(first, "ocre ps")
+                if "c\tSTOPPED" in output:
+                    break
+                first.wait(0.2)
+            self.assertIn("c\tSTOPPED", output)
+            self.assertIn("b\tRUNNING", output)
+        self.ok("ocre kill b")
+
+    @needs("can_signal_processes")
+    def test_stopped_client(self):
+        # With Ctrl-Z, it does not read anymore, but it is still there. The container has more output than what fits
+        # anywhere, and must not be killed after the time of test_lost_network.
+        second.start_command("ocre run -n c cli.wasm repeat 999999")
+        second.expect("line 000001\n")
+        second.type("\x1a")
+        second.expect(second.prompt)
+        first.wait(35)
+        output, _ = target.run_without_network(first, "ocre ps")
+        self.assertIn("c\tRUNNING", output)
+        self.ok("ocre kill c")
+        second.type("fg\r")
+        second.expect(second.prompt)
+
+    @needs("has_redirection")
+    def test_long_output(self):
+        # More than what fits anywhere in between, so the container has to wait
+        slow = target.group(first, "sleep 2", "cat")
+        self.assertEqual("".join(f"line {i:06}\n" for i in range(1, 20001)), self.ok(
+            f"ocre run --rm cli.wasm repeat 20000 | {slow}", timeout=60))
+
+    @needs("remote_key")
+    @needs("can_signal_processes")
+    def test_key_is_secret(self):
+        # A container could have an error that shows its memory, and everybody can see the arguments of a program
+        self.ok("ocre run -d -n c cli.wasm wait")
+        second.start_command("ocre run -n d cli.wasm out ready wait")
+        second.expect("ready\n")
+        digits = target.remote_key[1]
+        secret = (bytes.fromhex(digits), digits.encode())
+        # Only the process that has the connection to a client knows it. The search has to find it there, or it proves
+        # nothing.
+        found = {}
+        for process in target.processes():
+            # One of an earlier command can end now
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                with open(f"/proc/{process}/cmdline", "rb") as f:
+                    self.assertNotIn(secret[1], f.read())
+                found[process] = self.has_in_memory(process, secret)
+        checked = target.supervisors() | target.container_processes()
+        self.assertEqual(4, len(checked))
+        self.assertEqual(
+            [], [process for process in checked if found[process]])
+        self.assertFalse(found[target.process.pid])
+        self.assertTrue(any(found.values()))
+        self.ok("ocre kill d")
+        second.finish_command()
+
+    def has_in_memory(self, process, texts):
+        with open(f"/proc/{process}/maps", encoding="utf-8") as maps, open(f"/proc/{process}/mem", "rb", 0) as memory:
+            for line in maps:
+                addresses, permissions = line.split()[:2]
+                start, end = (int(address, 16)
+                              for address in addresses.split("-"))
+                # The sanitizers reserve a lot that nobody can read
+                if permissions[0] != "r" or permissions[1] != "w" or end - start > 1 << 30:
+                    continue
+                with contextlib.suppress(OSError, OverflowError):
+                    memory.seek(start)
+                    data = memory.read(end - start)
+                    if any(text in data for text in texts):
+                        return True
+        return False
 
 
 class Stop(TestCase):
@@ -4784,6 +4976,7 @@ NOT_EVERYWHERE = {
     "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",
                         "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
     "has_mmio": ["-D mmio", "-D mmio,addr=ADDRESS", "-D mmio,size=BYTES", "-D mmio,width=N", "-D mmio,ro"],
+    "remote_key": ["ocre -K KEY_FILE"],
 }
 
 
@@ -4801,7 +4994,9 @@ def compare_with_documentation():
     for command, success in Terminal.finished:
         if success:
             used |= page.parse(command) | drivers.parse(command)
-    not_everywhere = {name for names in NOT_EVERYWHERE.values()
+    # The key is only in the page of a command that also has the option for the address
+    not_everywhere = {name for attribute, names in NOT_EVERYWHERE.items()
+                      if attribute != "remote_key" or target.has_socket_option
                       for name in names}
     missing = {name for attribute, names in NOT_EVERYWHERE.items()
                if not getattr(target, attribute) for name in names}
@@ -4841,7 +5036,9 @@ def main():
     daemon = programs.add_parser("daemon")
     daemon_tcp = programs.add_parser(
         "daemon-tcp", help="with a TCP address for all the commands")
-    for arguments in (daemon, daemon_tcp):
+    daemon_key = programs.add_parser(
+        "daemon-key", help="the same, with a key")
+    for arguments in (daemon, daemon_tcp, daemon_key):
         arguments.add_argument("ocre", help="path of the command line")
         arguments.add_argument("ocred", help="path of the daemon")
 
@@ -4901,6 +5098,8 @@ def main():
         target = targets.Daemon(args.ocre, args.ocred)
     elif args.target == "daemon-tcp":
         target = targets.DaemonTcp(args.ocre, args.ocred)
+    elif args.target == "daemon-key":
+        target = targets.DaemonKey(args.ocre, args.ocred)
     elif args.target == "oci":
         target = targets.OciImage(args.ocre, args.image)
     elif args.target == "nuttx":
