@@ -10,6 +10,7 @@ import glob
 import os
 import pathlib
 import pwd
+import re
 import secrets
 import shutil
 import signal
@@ -101,11 +102,21 @@ class Target:
     has_https = True
     certificates = None
 
+    #: What it tells about another kind of address
+    only_http = "Only http and https are supported"
+
     #: It knows the date, so it notices that a certificate has expired
     has_date = True
 
     #: It knows if the server has closed a connection with TLS, and not somebody else
     has_clean_end = False
+
+    #: The firmware has the options for the tests: more commands on NuttX, and memory that several containers share. The
+    #: one that we publish does not have them.
+    has_test_options = True
+
+    #: It trusts the authorities of a release, and has a network. The test uses a server in the internet for this.
+    has_public_server = False
 
     #: It can find the address of "localhost"
     has_localhost = True
@@ -671,13 +682,12 @@ class Zephyr(Target):
 
 
 class Firmware(Zephyr):
-    ssh_port = 2222
-
     def __init__(self, build_dir):
         self.build_dir = build_dir
         # Inside of QEMU, this is the computer
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
-            qemu = "CONFIG_NET_QEMU_USER=y\n" in f
+            config = f.read()
+        qemu = "CONFIG_NET_QEMU_USER=y\n" in config
         self.has_localhost = not qemu
         # Check build.sh
         self.certificates = os.path.join(
@@ -685,13 +695,17 @@ class Firmware(Zephyr):
         self.known_hosts = os.path.join(build_dir, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
-        if qemu:
-            # Check qemu.conf
-            self.ssh_port = 2223
+        # Check qemu.conf
+        self.ssh_port = 2223 if qemu else int(
+            re.search("^CONFIG_SSH_PORT=(.*)", config, re.MULTILINE)[1])
         self.system = "zephyr-qemu" if qemu else "zephyr-sim"
         self.has_no_interfaces = not qemu
         self.interface = "eth0" if qemu else None
         self.has_preemption = qemu
+        self.has_test_options = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
+        self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
+        if not self.has_https:
+            self.only_http = "Only http is supported. This firmware has no https"
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
         self.has_gpio_inputs = not qemu
@@ -749,9 +763,11 @@ class Board(Zephyr):
 
     has_localhost = False
 
-    def __init__(self, serial, address, server, certificates, connect):
+    def __init__(self, serial, address, server, certificates, connect, published):
         self.serial = serial
         self.has_https = certificates is not None
+        self.has_test_options = not published
+        self.has_public_server = published and address is not None
         self.certificates = certificates
         self.address = address
         self.has_network = address is not None
@@ -846,6 +862,12 @@ class Nuttx(Target):
         self.build_dir = os.path.abspath(build_dir)
         nuttx = os.path.join(self.build_dir, "nuttx", "nuttx")
         self.certificates = os.path.join(self.build_dir, "certificates")
+        with open(os.path.join(self.build_dir, "nuttx", ".config"), encoding="utf-8") as f:
+            config = f.read()
+        self.has_test_options = "CONFIG_OCRE_TEST_COMMANDS=y\n" in config
+        self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
+        if not self.has_https:
+            self.only_http = "Only http is supported. This firmware has no https"
         self.is_qemu = board != "sim"
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
         if not self.is_qemu:
@@ -978,8 +1000,10 @@ class NuttxBoard(Nuttx):
     other_interface = "lo"
 
     # pylint: disable-next=super-init-not-called
-    def __init__(self, serial, address, server, certificates, connect):
+    def __init__(self, serial, address, server, certificates, connect, published):
         self.has_https = certificates is not None
+        self.has_test_options = not published
+        self.has_public_server = published and address is not None
         self.certificates = certificates
         self.serial = serial
         # The commands that connect it to the network. Without them, the test cannot do this after a restart.

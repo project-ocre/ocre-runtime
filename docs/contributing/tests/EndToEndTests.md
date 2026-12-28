@@ -158,11 +158,39 @@ Without `--connect`, the tests that restart the board are skipped. It is not nec
 
 The test takes 20 to 30 minutes with NuttX, because writing to the flash is slow.
 
+## The firmware for the users
+
+The firmware for these tests has a few more options than the one that we publish: more commands, less messages in the console, and the certificate authorities of the test. This can hide an error. So CI also runs the test with the firmware exactly as the users get it, for the simulators and QEMU of NuttX and for the simulator of Zephyr. It is the one that CI offers as a [download](../GithubWorkflows.md#results).
+
+For this, build the `firmware` sample as its [page](../../building/samples/firmware.md) describes, and add `--published`. For NuttX, from the root of the repository:
+
+```sh
+src/samples/firmware/nuttx/build.sh sim
+tests/system/cli/test_cli.py nuttx --published sim build
+```
+
+And for Zephyr, from the directory of the west workspace:
+
+```sh
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+ocre-runtime/tests/system/cli/test_cli.py firmware --published build
+```
+
+On a real board, do this with the firmware of a release, or with the one from CI. The board needs a network, because there is no image in this firmware:
+
+```sh
+tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --published --address 192.168.1.10 --server 192.168.1.2 --connect network.txt
+```
+
+Such a firmware only trusts public certificate authorities. So here, the test of https downloads a file from GitHub, and needs a connection to the internet. **Only a real board shows if its memory is enough for this,** because the simulators have more.
+
+The cases that need the other options are skipped.
+
 ## Skipped tests
 
 Not every target has everything, so each one skips some tests. `tests/system/cli/skips.py` has all the reasons, in one list. If a target does not have something, and the list does not say it, the test fails at the start. It also fails if the list has a reason that is not right anymore.
 
-Some reasons depend on your computer or your board, for example if there is no WASI SDK. They are in the second list of this file.
+Some reasons depend on your computer or your board, for example if there is no WASI SDK. They are in the second list of this file. The third one is only for `--published`.
 
 ## Add a case
 

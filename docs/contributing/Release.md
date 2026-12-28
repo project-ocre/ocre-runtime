@@ -42,7 +42,7 @@ scripts/check_release.sh /dev/stdout
 
 The script looks for the tag of the version in the remote `origin`, so this must be the repository of Ocre, and not your fork. In the text, the links to files of the repository become complete ones, and at the end it adds where to get Ocre.
 
-CI cannot use real boards. So run the [end-to-end tests](tests/EndToEndTests.md#on-a-real-board) on at least one, and write in the pull request which one.
+CI cannot use real boards. So run the end-to-end tests with [the firmware for the users](tests/EndToEndTests.md#the-firmware-for-the-users) on at least one, and write in the pull request which one. Take the firmware from the last run of CI on `main`, where it is the [artifact](GithubWorkflows.md#results) with the name of the board and `firmware`. Do it for NuttX and for Zephyr, because https needs a lot of memory, and only a real board shows if there is enough.
 
 ## 3. Start the workflow
 
