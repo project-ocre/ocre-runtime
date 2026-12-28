@@ -1288,8 +1288,19 @@ void test_cli_socket_option(void)
 void test_daemon_invalid_options(void)
 {
 	static const char *const options[] = {
-		"-x",	 "argument",  "-H",	   "-H ''",	"-w ''",     "-P ''",
-		"-G ''", "-G a -G b", "-w a -w b", "-H a -H b", "-P a -P b",
+		"-x",
+		"argument",
+		"-H",
+		"-H ''",
+		"-w ''",
+		"-P ''",
+		"-G ''",
+		"-G a -G b",
+		"-w a -w b",
+		"-P a -P b",
+		"-H http://a",
+		"-H tcp://a:x",
+		"-H a -H b -H c -H d -H e -H f -H g -H h -H i",
 	};
 	char command[256];
 	char output[4096];
@@ -1326,6 +1337,55 @@ void test_daemon_working_directory_option(void)
 
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING,
 			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id", NULL)));
+}
+
+/* The same containers from each address. If one of them is not possible, there is no daemon. */
+void test_daemon_addresses(void)
+{
+	char output[4096];
+
+	TEST_ASSERT_EQUAL_INT(
+		0, run("ocred() { timeout --foreground 60 " OCRED_PATH " \"$@\" 2>&1; }; "
+		       "ocre() { " OCRE_CLI_PATH " \"$@\" 2>&1; }; "
+		       "rm -rf ./many && mkdir ./many && "
+		       "{ exec " OCRED_PATH
+		       " -w ./many/work -H ./many/a.sock -H unix://./many/b.sock -H tcp://127.0.0.1:0 "
+		       "--allow-tcp-without-key 2> ./many/log > /dev/null & } && pid=$! && "
+		       "for i in $(seq 100); do grep -q Warning ./many/log && break; sleep 0.1; done; "
+		       "address=$(grep -o 'tcp://127[0-9.:]*' ./many/log); "
+		       "ocre -H ./many/a.sock volume ls; ocre -H unix://./many/b.sock volume ls; ocre -H $address "
+		       "volume ls; "
+		       "ocred -w ./many/other -H ./many/c.sock -H $address --allow-tcp-without-key | sed 's/port "
+		       "[0-9]*/port/'; "
+		       "ls ./many; kill $pid; wait $pid; echo $?; ls ./many; ocre -H $address ps | grep -c refused",
+		       output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("NAME\nNAME\nNAME\n"
+				 "Failed to listen on port of '127.0.0.1': Address already in use\n"
+				 "a.sock\nb.sock\nlog\nwork\n0\nlog\nwork\n1\n",
+				 output);
+}
+
+/* Somebody who forgets that there is no protection should not find out later */
+void test_tcp_without_key_needs_an_option(void)
+{
+	char output[4096];
+
+	run("timeout 5 " OCRED_PATH
+	    " -w ./no -H ./no.sock -H tcp://127.0.0.1:0 2>&1; echo $?; ls ./no ./no.sock 2>&1 | "
+	    "grep -c 'No such'",
+	    output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING(
+		"Everybody who can reach a tcp:// address could control this daemon. If this is what you "
+		"want, use --allow-tcp-without-key\n1\n2\n",
+		output);
+
+	/* This address is only for documentation, so nobody has it. Nothing is sent there. */
+
+	TEST_ASSERT_EQUAL_INT(1, run(OCRE_CLI_PATH " -H tcp://192.0.2.1:1 ps 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING(
+		"Failed to create Ocre context: Everybody in the network could read and change what goes "
+		"to 'tcp://192.0.2.1:1'. If this is what you want, use --allow-tcp-without-key\n",
+		output);
 }
 
 /* They have the same current directory. Without the option for a PID file, the working directory and the socket are
@@ -2943,6 +3003,8 @@ int main(void)
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_daemon_invalid_options);
 	RUN_TEST(test_daemon_working_directory_option);
+	RUN_TEST(test_daemon_addresses);
+	RUN_TEST(test_tcp_without_key_needs_an_option);
 	RUN_TEST(test_two_daemons_without_pid_file);
 	RUN_TEST(test_cli_without_daemon);
 	RUN_TEST(test_cli_images_from_another_directory);

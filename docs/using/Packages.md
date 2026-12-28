@@ -24,7 +24,7 @@ There are two packages, `ocre-daemonless` and `ocre-daemon`. They are two differ
 | What always runs | Nothing, only the containers | The `ocred` daemon, and the containers |
 | What `-v` can use | The directories that the user can read | The directories that the user `ocre` can read |
 | Where the files are | `~/.local/share/ocre` | `/var/lib/ocre` |
-| To use another one | `ocre -w WORKDIR` or `OCRE_WORKDIR` | `ocre -H SOCKET_PATH` or `OCRE_SOCKET`, for another daemon |
+| To use another one | `ocre -w WORKDIR` or `OCRE_WORKDIR` | `ocre -H ADDRESS` or `OCRE_SOCKET`, for another daemon |
 | Start with the system | For the users that the administrator [chooses](#start-with-the-system) | Always, unless the service is disabled |
 
 If you do not know which one, use `ocre-daemonless`: it is ready after it is installed, and each user is separate from the others. The daemon is better for a device where several people or programs control the same containers.

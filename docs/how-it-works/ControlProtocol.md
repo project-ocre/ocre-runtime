@@ -19,7 +19,7 @@ printf 'ocre 1 containers\n\n' | nc -U /run/ocre/ocre.sock
 
 ## Connection
 
-The daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
+Normally, the daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
 
 | Daemon                  | Path                  |
 | ----------------------- | --------------------- |
@@ -27,6 +27,8 @@ The daemon listens on a local socket, `AF_UNIX` and `SOCK_STREAM`:
 | Build from the source   | `/tmp/ocre.sock`      |
 | `ocred -H PATH`         | `PATH`                |
 | NuttX                   | `/var/run/ocre.sock`, or `CONFIG_OCRE_SOCKET_PATH` |
+
+With `ocred -H tcp://HOST:PORT`, it is a TCP connection with the same messages. There, a request that needs files has to use [`streams=inside`](#streams-inside-the-connection). [Remote control](../using/RemoteControl.md) tells who can use it.
 
 There is one connection for each request:
 

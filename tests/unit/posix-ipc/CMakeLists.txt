@@ -15,9 +15,27 @@ target_compile_definitions(test_protocol PRIVATE
     OCRE_PROTOCOL_PAGE="${CMAKE_CURRENT_LIST_DIR}/../../../docs/how-it-works/ControlProtocol.md"
 )
 
+ocre_add_unit_test(address
+    SOURCES address.c
+    LIBRARIES OcreRemote
+)
+
 ocre_add_unit_test(channel
     SOURCES channel.c
     LIBRARIES OcreRemote
+)
+
+ocre_add_unit_test(remote
+    SOURCES remote.c
+    LIBRARIES OcreRemote
+)
+
+# For NuttX, which is only a server in the network
+ocre_add_unit_test(remote_none
+    SOURCES
+        remote_none.c
+        ../../../src/ipc/remote_none.c
+    LIBRARIES OcreIpc
 )
 
 ocre_add_unit_test(transport

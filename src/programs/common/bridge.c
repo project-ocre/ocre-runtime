@@ -96,7 +96,6 @@ static void copy_request(const struct ocre_ipc_message *request, struct ocre_ipc
 	while ((field = ocre_ipc_next(request, field))) {
 		bool is_ours = false;
 		const char *value = strchr(field, '=') + 1;
-		char name[32] = {0};
 
 		for (size_t i = 0; i < sizeof(ours) / sizeof(ours[0]); i++) {
 			is_ours = is_ours || ocre_ipc_value(field, ours[i]);
@@ -104,6 +103,8 @@ static void copy_request(const struct ocre_ipc_message *request, struct ocre_ipc
 
 		if (!is_ours) {
 			/* All the names in the table are shorter */
+
+			char name[32] = {0};
 
 			memcpy(name, field, value - field - 1);
 			ocre_ipc_add(copy, name, value);

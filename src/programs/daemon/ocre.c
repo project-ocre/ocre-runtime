@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,25 +18,57 @@
 
 #include "client/connection.h"
 
+/* These options only make sense for the client, so the shell does not know about them. Each one can be there once. The
+ * shell refuses the others. Returns how many arguments they have, or negative if a value is missing.
+ */
+static int read_options(int argc, char **argv)
+{
+	int i = 1;
+	const char *address = NULL;
+	bool allow = false;
+
+	while (i < argc) {
+		const char **value = !strcmp(argv[i], "-H") ? &address : NULL;
+
+		if (!allow && !strcmp(argv[i], "--allow-tcp-without-key")) {
+			allow = true;
+			i++;
+			continue;
+		}
+
+		if (!value || *value) {
+			break;
+		}
+
+		if (i + 1 == argc || argv[i + 1][0] == '\0') {
+			return -1;
+		}
+
+		*value = argv[i + 1];
+		i += 2;
+	}
+
+	if ((address && setenv("OCRE_SOCKET", address, 1)) ||
+	    (allow && setenv("OCRE_ALLOW_TCP_WITHOUT_KEY", "1", 1))) {
+		perror("setenv");
+		exit(1);
+	}
+
+	return i - 1;
+}
+
 int main(int argc, char *argv[])
 {
-	/* This option only makes sense for the client, so the shell does not know about it */
+	const int count = read_options(argc, argv);
 
-	if (argc > 1 && !strcmp(argv[1], "-H")) {
-		if (argc < 3 || argv[2][0] == '\0') {
-			fprintf(stderr, "Usage: %s [-H SOCKET_PATH] [-v] <COMMAND>\n", argv[0]);
-			return 1;
-		}
-
-		if (setenv("OCRE_SOCKET", argv[2], 1)) {
-			perror("setenv");
-			return 1;
-		}
-
-		argv[2] = argv[0];
-		argv += 2;
-		argc -= 2;
+	if (count < 0) {
+		fprintf(stderr, "Usage: %s [-H ADDRESS] [--allow-tcp-without-key] [-v] <COMMAND>\n", argv[0]);
+		return 1;
 	}
+
+	argv[count] = argv[0];
+	argv += count;
+	argc -= count;
 
 	/* Initialize Ocre */
 
@@ -68,9 +101,13 @@ int main(int argc, char *argv[])
 
 	if (argc < 2 || !strcmp(argv[1], "help")) {
 		fprintf(stderr, "\nWith a daemon:\n");
-		fprintf(stderr, "  -H SOCKET_PATH  Control socket of the daemon (default: %s).\n",
+		fprintf(stderr, "  -H ADDRESS                Where the daemon listens: unix://PATH, a path, or\n");
+		fprintf(stderr, "                            tcp://HOST:PORT (default: %s).\n",
 			OCRE_IPC_DEFAULT_SOCKET_PATH);
-		fprintf(stderr, "                  It must be the first option. OCRE_SOCKET does the same\n");
+		fprintf(stderr, "                            OCRE_SOCKET does the same\n");
+		fprintf(stderr,
+			"  --allow-tcp-without-key   Use a tcp:// address of another system without encryption\n");
+		fprintf(stderr, "These must be the first options.\n");
 	}
 
 	ocre_destroy_context(context);

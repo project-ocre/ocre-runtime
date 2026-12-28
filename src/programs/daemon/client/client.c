@@ -41,6 +41,7 @@ struct ocre_container {
 	struct ocre_context *context;
 	char *id;
 	struct image *images; /**< Owns the strings returned to the user. NULL until needed. */
+	bool detached;	      /**< When we have seen it the last time */
 	int stdio[OCRE_IPC_STDIO_COUNT];
 	bool explicit_stdio[OCRE_IPC_STDIO_COUNT];
 	int references; /**< The context is one of them */
@@ -368,6 +369,8 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	container = get_handle_locked(context, id, error);
 	if (container) {
+		container->detached = detached;
+
 		const int stdio[OCRE_IPC_STDIO_COUNT] = {arguments->stdin_fd, arguments->stdout_fd,
 							 arguments->stderr_fd};
 
@@ -411,6 +414,9 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
 	pthread_mutex_lock(&context->mutex);
 
 	struct ocre_container *container = get_handle_locked(context, id, error);
+	if (container) {
+		container->detached = info.detached;
+	}
 
 	pthread_mutex_unlock(&context->mutex);
 
@@ -796,8 +802,14 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	ocre_ipc_add(&request, "keep", cancel_fd >= 0 ? "1" : NULL);
 
-	const enum ocre_ipc_error rc =
-		call_with_files(container->context, &request, container->stdio, &wait, &answer, error);
+	/* A detached container does not use our input. Over the network, somebody else could miss what we read of it.
+	 */
+
+	const bool has_input = !container->detached || container->explicit_stdio[0];
+	const int fds[OCRE_IPC_STDIO_COUNT] = {has_input ? container->stdio[0] : -1, container->stdio[1],
+					       container->stdio[2]};
+
+	const enum ocre_ipc_error rc = call_with_files(container->context, &request, fds, &wait, &answer, error);
 
 	/* A container that is not detached has ended, and this is its exit status */
 

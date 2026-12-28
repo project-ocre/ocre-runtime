@@ -8,7 +8,8 @@
 The names are the ones that needs() uses in test_cli.py. targets.py describes them.
 """
 
-LINUX = ("daemonless", "daemon", "oci")
+THIS_COMPUTER = ("daemonless", "daemon", "daemon-tcp")
+LINUX = (*THIS_COMPUTER, "oci")
 ZEPHYR = ("zephyr-sim", "zephyr-qemu", "zephyr-board")
 NUTTX = ("nuttx-sim", "nuttx-qemu", "nuttx-board")
 BOARDS = ("zephyr-board", "nuttx-board")
@@ -75,7 +76,7 @@ SKIPS = (
      "Only the daemon of Linux has a socket that the user can choose"),
     ("has_users", ("oci", *FIRMWARE),
      "There is only one user"),
-    ("has_workdir_option", ("daemon", "oci", *FIRMWARE),
+    ("has_workdir_option", ("daemon", "daemon-tcp", "oci", *FIRMWARE),
      "Only the command without a daemon chooses the working directory"),
     ("interface", ("oci",),
      "The name depends on Docker and Podman"),
@@ -103,13 +104,13 @@ SKIPS = (
 
 # The same, but it depends on the board or on the computer. So these tests can also run.
 SOMETIMES = (
-    ("can_change_pins", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
+    ("can_change_pins", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
     ("can_crash", BOARDS,
      "After a restart, somebody has to connect the board to the network. This needs --connect."),
-    ("gpio_port", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
-    ("has_gpio_inputs", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
+    ("gpio_port", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
+    ("has_gpio_inputs", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
     ("has_https", BOARDS, "This needs --certificates"),
-    ("has_mmio", ("daemonless", "daemon"),
+    ("has_mmio", THIS_COMPUTER,
      "This needs OCRE_TEST_REGISTERS, and is only for a virtual machine"),
     ("has_network", BOARDS, "This needs --address"),
     ("has_public_server", LINUX + FIRMWARE,
@@ -118,10 +119,10 @@ SOMETIMES = (
      "The second terminal needs --address"),
     ("has_wasi_sdk", LINUX + FIRMWARE,
      "It compiles the examples. The computers of CI have it, but not the ones that build the OCI image."),
-    ("led", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
-    ("other_interface", ("daemonless", "daemon", "nuttx-sim"),
+    ("led", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
+    ("other_interface", (*THIS_COMPUTER, "nuttx-sim"),
      "This computer can have no other one"),
-    ("pins", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
+    ("pins", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
     ("start_delay", BOARDS, "As can_crash"),
 )
 

@@ -15,9 +15,10 @@
 /**
  * @brief Serve one client in this process, which was only started for this
  *
- * @param client The socket of the client
+ * @param client The socket of the client. It is closed.
+ * @param remote It is a TCP connection
  * @param can_wait False to refuse the requests that can take as long as a container runs
  */
-void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose);
+void ocred_helper_run(struct local *local, int client, bool remote, bool can_wait, bool verbose);
 
 #endif /* OCRED_HELPER_H */

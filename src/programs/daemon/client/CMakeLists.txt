@@ -28,6 +28,7 @@ target_link_libraries(OcreClient
     PRIVATE
     OcreIpc
     OcrePlatform
+    OcreRemote
     uthash
     Threads::Threads
     PUBLIC
