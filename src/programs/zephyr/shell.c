@@ -13,6 +13,7 @@
 #include <zephyr/shell/shell.h>
 
 #include <ocre/platform/stream.h>
+#include <ocre/shell/shell.h>
 #include <ocre/shell/zephyr.h>
 
 static bool write_to_shell(void *arg, const void *data, size_t len)
@@ -74,7 +75,7 @@ static ssize_t read_cancel(void *arg, void *data, size_t size)
 	return len > 0 && !memchr(data, CTRL_C, len) ? 0 : len;
 }
 
-int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t argc, char **argv)
+int ocre_shell_zephyr(const struct shell *sh, size_t argc, char **argv)
 {
 	/* MCUmgr runs the command in another thread. Then there is no user who could type something. */
 
@@ -110,7 +111,17 @@ int ocre_shell_zephyr(struct ocre_context *ctx, const struct shell *sh, size_t a
 		.mode = "monolithic",
 	};
 
-	rc = ocre_shell(ctx, &io, argc, argv);
+	/* This is the context of the client. Without memory for it, there is no other error. */
+
+	struct ocre_context *context = ocre_create_context(NULL, NULL);
+	if (!context) {
+		shell_error(sh, "Not enough memory");
+		goto finish;
+	}
+
+	rc = ocre_shell(context, &io, argc, argv);
+
+	ocre_destroy_context(context);
 
 finish:
 	if (cancel_fd >= 0) {

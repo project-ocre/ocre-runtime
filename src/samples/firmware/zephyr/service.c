@@ -5,15 +5,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <stdio.h>
-#include <ocre/ocre.h>
+#include <string.h>
 
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 
-/* Keep a reference to the single instance of the runtime */
+#include <ocre/ocre.h>
+#include <ocre/shell/zephyr.h>
 
-struct ocre_context *ocre_global_context = NULL;
+static struct ocre_context *context;
 
 static int ocre_service_init(void)
 {
@@ -29,36 +31,36 @@ static int ocre_service_init(void)
 
 	struct ocre_error error;
 
-	ocre_global_context = ocre_create_context(NULL, &error);
-	if (!ocre_global_context) {
+	context = ocre_create_context(NULL, &error);
+	if (!context) {
 		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
 		ocre_error_clear(&error);
 		ocre_deinitialize();
 		return -1;
 	}
 
-	fprintf(stderr, "Created Ocre context: %p\n", ocre_global_context);
+	fprintf(stderr, "Created Ocre context: %p\n", context);
+
+	/* The shell starts now, and its commands have to find the server */
+
+	if (ocre_shell_zephyr_listen()) {
+		fprintf(stderr, "Failed to start the server for the commands: %s\n", strerror(errno));
+		ocre_destroy_context(context);
+		ocre_deinitialize();
+		context = NULL;
+		return -1;
+	}
 
 	return 0;
 }
 
 SYS_INIT(ocre_service_init, APPLICATION, 0);
 
-#ifdef CONFIG_OCRE_KEEP_CONTAINERS
 int main(void)
 {
-	if (!ocre_global_context) {
-		return 0;
-	}
-
-	/* The shell already works. If a container resets the device each time, the user can remove it now. */
-
-	k_sleep(K_SECONDS(CONFIG_OCRE_START_DELAY));
-
-	if (ocre_context_start_at_boot(ocre_global_context)) {
-		fprintf(stderr, "Failed to start some of the containers\n");
+	if (context) {
+		ocre_shell_zephyr_serve(context);
 	}
 
 	return 0;
 }
-#endif

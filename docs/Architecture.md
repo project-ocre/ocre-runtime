@@ -66,7 +66,8 @@ flowchart LR
     subgraph firmware [Firmware]
         direction LR
         console[Shell on the console] & telnet[Shell on telnet] --> cmd[ocre command]
-        cmd --> context[Context]
+        cmd -->|requests| server[Server, a thread]
+        server --> context[Context]
         context --> c1[Container, a thread] & c2[Container, a thread]
         c1 & c2 --> log[Logs in RAM]
     end
@@ -77,10 +78,11 @@ flowchart LR
 - The settings of the containers are there too, so the [firmware](samples/firmware.md#after-a-restart-of-the-device) has the same containers after a restart. They are only written when somebody creates, removes, starts or stops a container, and never when a container exits or starts again by itself, because this would wear out the flash. For your own application, this is an [option](CustomZephyrApplication.md#containers-after-a-restart).
 - If a container has a [restart policy](cli/commands.md#container-create), it starts again by itself. There is no other thread that watches the containers.
 - The [logs](cli/commands.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
-- All the shells share the same context. So a container that was started in the console can be stopped with telnet.
+- All the shells share the same context, which is in the server. So a container that was started in the console can be stopped with telnet. The `ocre` command only sends [requests](DaemonProtocol.md) to it, as on Linux.
+- The containers have the lowest priority. So one that computes all the time does not block the shell or the network.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](WritingContainers.md#aot-images) for which they do not work.
 
-With NuttX, it is almost the same. The difference is that the context is in [`ocred`](programs/nuttx.md), a program that has to be started, and all the containers end with it. The `ocre` command of each shell sends [requests](DaemonProtocol.md) to it, as on Linux. When `ocred` starts again, it has the same containers, as after a restart of the device.
+With NuttX, it is almost the same. The difference is that the server is [`ocred`](programs/nuttx.md), a program that has to be started, and all the containers end with it. When `ocred` starts again, it has the same containers, as after a restart of the device.
 
 If your product does not need a shell, leave it out, and call the library from your own code. Check [Custom Zephyr application](CustomZephyrApplication.md), or the same for [NuttX](GetStartedNuttx.md#add-it-to-your-own-system).
 

@@ -143,7 +143,9 @@ STACKSIZE = $(CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE)
 MAINSRC = $(SRC)/programs/nuttx/ocred.c
 
 CSRCS += $(SRC)/ipc/protocol.c $(SRC)/ipc/transport.c $(SRC)/programs/common/execute.c
-CLIENT_SRCS = $(foreach name,client socket terminal,$(SRC)/programs/daemon/client/$(name).c)
+CSRCS += $(SRC)/programs/monolithic/server.c
+CSRCS += $(SRC)/platform/posix/local.c $(SRC)/platform/posix/terminal.c
+CLIENT_SRCS = $(foreach name,client socket,$(SRC)/programs/daemon/client/$(name).c)
 
 ifeq ($(CONFIG_SYSTEM_OCRE_CLI),y)
 PROGNAME += ocre

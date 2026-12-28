@@ -24,6 +24,8 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/local_address.h>
 
 #include "server.h"
 
@@ -118,7 +120,7 @@ static int listen_locked(struct server *server, const char *path, const struct s
 			return -1;
 		}
 
-		int s = ocre_ipc_connect(path);
+		int s = ocre_platform_local_connect(path);
 		if (s >= 0) {
 			fprintf(stderr, "There is already a daemon listening on '%s'\n", path);
 			close(s);
@@ -184,7 +186,7 @@ int ocred_server_listen(struct server *server, const char *path, gid_t group)
 {
 	struct sockaddr_un address;
 
-	if (ocre_ipc_address(path, &address)) {
+	if (ocre_platform_local_address(path, &address)) {
 		fprintf(stderr, "Invalid control socket path '%s'. It must have at most %zu characters\n", path,
 			sizeof(address.sun_path) - 1);
 		return -1;
@@ -339,7 +341,7 @@ static void client_receive(struct server *server, struct client *client)
 {
 	char chunk[RECEIVE_CHUNK_SIZE];
 
-	ssize_t n = ocre_ipc_receive(client->socket, chunk, sizeof(chunk), client->fds, &client->fd_count);
+	ssize_t n = ocre_platform_local_receive(client->socket, chunk, sizeof(chunk), client->fds, &client->fd_count);
 	if (n < 0 && errno == EAGAIN) {
 		return;
 	}

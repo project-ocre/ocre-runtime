@@ -173,11 +173,11 @@ The board has two kinds of RAM. The external one is much larger, but slower:
 | Memory | What is there |
 |--------|---------------|
 | External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
-| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stack of each container that runs, with 8 KB |
+| Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stacks, with 8 KB for each container that runs and for each `ocre` command that runs at the same time |
 
-So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 14 containers of a small test program. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 13 containers of a small test program. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../ZephyrConfiguration.md#limits) before.
 
-About 220 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 14 containers run.
+About 220 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 13 containers run.
 
 [Memory](../../ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 

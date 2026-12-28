@@ -47,7 +47,7 @@ And include the Ocre Zephyr module in the build:
 export EXTRA_ZEPHYR_MODULES=~/zephyrproject/ocre-runtime
 ```
 
-The `ocre` command line is also part of the module: enable it with `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`. But the code that adds the command to the Zephyr shell is in the firmware sample (`src/samples/firmware/zephyr`).
+The `ocre` command line is also part of the module. [Below](#the-ocre-command) is how to add it to your application.
 
 Your application controls Ocre with `#include <ocre/ocre.h>` and calls to its API. So the build system of Zephyr has to link the Ocre Library to your application. Edit `CMakeLists.txt` of your application and add:
 
@@ -61,6 +61,39 @@ target_link_libraries(app
 The configuration of your application needs at least `CONFIG_OCRE=y`, larger stacks, and a storage partition for the images. [Configuration for Zephyr](ZephyrConfiguration.md) has the options to start from, and what each feature needs.
 
 Then build your application as usual. The first calls are the same as in the example for a [Linux application](EmbeddingOcre.md#using-ocre-from-your-application), and the `mini` sample has them for Zephyr (`src/samples/mini/main.c`).
+
+## The ocre command
+
+The [`ocre` command](cli/firmware.md) of the Zephyr shell has two parts, as on Linux and NuttX. A thread of your application is the server: it has the context with the containers. The command only sends requests to it. So a command that waits, such as `ocre wait`, never blocks the other shells, and your application can use the same context.
+
+1. Enable `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`.
+
+2. Add the command to the shell:
+
+   ```c
+   #include <zephyr/shell/shell.h>
+
+   #include <ocre/shell/zephyr.h>
+
+   static int cmd_ocre(const struct shell *sh, size_t argc, char **argv)
+   {
+   	return ocre_shell_zephyr(sh, argc, argv);
+   }
+
+   SHELL_CMD_REGISTER(ocre, NULL, "Ocre Runtime management", cmd_ocre);
+   ```
+
+3. After you have created the context, start the server in a thread that has nothing else to do, for example the main one:
+
+   ```c
+   if (!ocre_shell_zephyr_listen()) {
+   	ocre_shell_zephyr_serve(context);
+   }
+   ```
+
+   `ocre_shell_zephyr_serve()` does not return. The shell of Zephyr starts before `main()`, so the [firmware](samples/firmware.md) sample calls `ocre_shell_zephyr_listen()` earlier, in a function for `SYS_INIT()`. Then a command that is typed too early waits, and does not fail.
+
+The server also starts the containers that [have to run after a restart](#containers-after-a-restart), so do not call `ocre_context_start_at_boot()` yourself. What each command needs is in [Limits](ZephyrConfiguration.md#limits).
 
 ## Containers that start again or remove themselves
 

@@ -10,9 +10,6 @@
 
 #include <signal.h>
 #include <stdbool.h>
-#include <stddef.h>
-#include <sys/types.h>
-#include <sys/un.h>
 
 #include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
@@ -21,43 +18,6 @@
 #ifndef OCRE_IPC_DEFAULT_SOCKET_PATH
 #define OCRE_IPC_DEFAULT_SOCKET_PATH "/tmp/ocre.sock"
 #endif
-
-/**
- * @brief Set an UNIX domain socket address
- *
- * @return 0 on success, negative if the path is empty or does not fit in the address
- */
-int ocre_ipc_address(const char *path, struct sockaddr_un *address);
-
-/**
- * @brief Connect to the control socket of the daemon
- *
- * @return The socket, or negative on failure. In this case errno is set.
- */
-int ocre_ipc_connect(const char *path);
-
-/**
- * @brief Send all the bytes, and the file descriptors along with the first one
- *
- * @return 0 on success, negative on failure. In this case errno is set.
- */
-int ocre_ipc_send(int socket, const void *data, size_t len, const int *fds, size_t fd_count);
-
-/**
- * @brief Receive available bytes and file descriptors
- *
- * The received file descriptors are appended to the fds array. If there are too many, the extra ones are
- * closed and it fails with EPROTO. The ones in the array must be closed by the caller, even if it fails.
- *
- * @param socket The socket
- * @param buffer Where to store the received bytes
- * @param size Size of the buffer
- * @param fds Array of OCRE_IPC_STDIO_COUNT elements
- * @param[in,out] fd_count Number of file descriptors in the array
- *
- * @return Same as recv(). If there are too many file descriptors, negative, and errno is EPROTO.
- */
-ssize_t ocre_ipc_receive(int socket, void *buffer, size_t size, int *fds, size_t *fd_count);
 
 /**
  * @brief Send a request to a connected socket and wait for the answer

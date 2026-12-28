@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 
 #include "../../common/answer.h"
 #include "helper.h"
@@ -37,7 +38,7 @@ static enum ocre_ipc_error receive_request(int client, struct ocre_ipc_message *
 	}
 
 	do {
-		ssize_t n = ocre_ipc_receive(client, data + len, size - len, fds, fd_count);
+		ssize_t n = ocre_platform_local_receive(client, data + len, size - len, fds, fd_count);
 		if (n < 0 && errno == EPROTO) {
 			free(data);
 			request->error = OCRE_IPC_ERROR_MALFORMED;
@@ -71,7 +72,7 @@ static void send_answer(int client, const struct ocre_ipc_message *answer)
 
 	/* If this fails, the client is gone */
 
-	ocre_ipc_send(client, data, len, NULL, 0);
+	ocre_platform_local_send(client, data, len, NULL, 0);
 
 	free(data);
 }

@@ -7,13 +7,15 @@
 
 #define _GNU_SOURCE
 
+#include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 
-#include "terminal.h"
+#include <ocre/platform/terminal.h>
 
 /* The output can go to a pipe that nobody reads anymore. This is not a reason to leave the terminal as it is. */
-static const int signals[OCRE_CLIENT_TERMINAL_SIGNALS] = {SIGTERM, SIGHUP, SIGINT, SIGPIPE};
+static const int signals[OCRE_PLATFORM_TERMINAL_SIGNALS] = {SIGTERM, SIGHUP, SIGINT, SIGPIPE};
 
 /* Who waits sees that there was a signal, so there is nothing else to do */
 static void handle_signal(int signal)
@@ -44,7 +46,7 @@ static bool set_raw(int fd, struct termios *old)
 	return !tcsetattr(fd, TCSANOW, &raw);
 }
 
-void ocre_client_terminal_open(struct ocre_client_terminal *terminal, int fd)
+void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd)
 {
 	sigset_t blocked;
 	struct sigaction other;
@@ -53,7 +55,7 @@ void ocre_client_terminal_open(struct ocre_client_terminal *terminal, int fd)
 
 	sigemptyset(&blocked);
 
-	for (int i = 0; i < OCRE_CLIENT_TERMINAL_SIGNALS; i++) {
+	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaddset(&blocked, signals[i]);
 	}
 
@@ -70,7 +72,7 @@ void ocre_client_terminal_open(struct ocre_client_terminal *terminal, int fd)
 		}
 	}
 
-	for (int i = 0; i < OCRE_CLIENT_TERMINAL_SIGNALS; i++) {
+	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], signals[i] == SIGPIPE ? &ignore : &action, &terminal->old_actions[i]);
 	}
 
@@ -78,7 +80,7 @@ void ocre_client_terminal_open(struct ocre_client_terminal *terminal, int fd)
 	terminal->input = terminal->raw || !isatty(fd) ? fd : -1;
 }
 
-void ocre_client_terminal_close(const struct ocre_client_terminal *terminal)
+void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
 {
 	if (terminal->raw) {
 		tcsetattr(terminal->input, TCSANOW, &terminal->old);
@@ -86,7 +88,30 @@ void ocre_client_terminal_close(const struct ocre_client_terminal *terminal)
 
 	pthread_sigmask(SIG_SETMASK, &terminal->old_mask, NULL);
 
-	for (int i = 0; i < OCRE_CLIENT_TERMINAL_SIGNALS; i++) {
+	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], &terminal->old_actions[i], NULL);
 	}
+}
+
+bool ocre_platform_is_terminal(int fd)
+{
+	struct termios terminal;
+
+	return !tcgetattr(fd, &terminal);
+}
+
+ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
+{
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	/* The terminal also belongs to other programs, so do not change its flags */
+
+	if (poll(&pfd, 1, 0) <= 0) {
+		errno = EAGAIN;
+		return -1;
+	}
+
+	/* If the connection was closed, there is nothing to read */
+
+	return (pfd.revents & POLLIN) ? read(fd, data, size) : 0;
 }

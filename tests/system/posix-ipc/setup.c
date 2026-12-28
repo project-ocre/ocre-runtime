@@ -18,6 +18,7 @@
 #include <unity.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 
 #include "../remove_all.h"
 
@@ -67,7 +68,7 @@ void daemon_start(void)
 	daemon_pid = daemon_spawn(daemon_socket, daemon_pid_file);
 
 	for (int i = 0; i < POLL_COUNT; i++) {
-		int s = ocre_ipc_connect(daemon_socket);
+		int s = ocre_platform_local_connect(daemon_socket);
 		if (s >= 0) {
 			close(s);
 			return;

@@ -48,7 +48,13 @@ static ssize_t stream_write(void *obj, const void *buf, size_t size)
 
 static int stream_close(void *obj)
 {
-	free(obj);
+	struct ocre_platform_stream *stream = obj;
+
+	if (stream->close) {
+		stream->close(stream->arg);
+	}
+
+	free(stream);
 
 	return 0;
 }
@@ -110,4 +116,14 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 	zvfs_finalize_fd(fd, copy, &stream_vtable);
 
 	return fd;
+}
+
+bool ocre_platform_is_stream(int fd)
+{
+	const int saved_errno = errno;
+	const bool ret = fd >= 0 && zvfs_get_fd_obj(fd, &stream_vtable, EBADF);
+
+	errno = saved_errno;
+
+	return ret;
 }

@@ -2028,6 +2028,16 @@ class NuttxDaemon(TestCase):
             self.ok("ocre wait c")
             self.ok("ocre rm c")
 
+        # ocred keeps a thread for each command that has run at the same time as others. It needs no more than these.
+        self.ok("ocre run -d -n c cli.wasm wait")
+        for _ in range(5):
+            first.run("ocre wait c &")
+        first.wait(0.5)
+        self.ok("ocre kill c")
+        first.wait(0.5)
+        first.synchronize()
+        self.ok("ocre rm c")
+
         interrupt()
         before = self.used_memory()
         for _ in range(8):

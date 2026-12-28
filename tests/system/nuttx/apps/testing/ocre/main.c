@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 
 int ocred_main(int argc, char *argv[]);
 
@@ -26,7 +27,7 @@ static void start_daemon(void)
 
 	task_create("ocred", CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY, CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE, ocred_main, NULL);
 
-	while ((s = ocre_ipc_connect(CONFIG_OCRE_SOCKET_PATH)) < 0) {
+	while ((s = ocre_platform_local_connect(CONFIG_OCRE_SOCKET_PATH)) < 0) {
 		usleep(20000);
 	}
 

@@ -175,7 +175,7 @@ These are the options of Ocre:
 | `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | Stack of `ocred`, in bytes. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more |
 | `CONFIG_OCRE_START_DELAY` | How many seconds after the start of `ocred` the containers [start again](programs/nuttx.md#after-a-restart) | 5 |
 | `CONFIG_OCRE_MAX_COMMANDS` | How many `ocre` commands can run at the same time | 8 |
-| `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of the thread that each one of them has in `ocred`, in bytes | 8192, or 65536 in the simulator |
+| `CONFIG_OCRE_COMMAND_STACK_SIZE` | Stack of the thread that each one of them has in `ocred`, in bytes. The thread stays for the next command | 8192, or 65536 in the simulator |
 
 The others are in `nuttx/ocre/Kconfig`, with their help: one for each [driver](vfs/README.md#the-drivers) of the virtual files and their sizes, the path of the socket of `ocred`, its priority, and the levels of the messages.
 
