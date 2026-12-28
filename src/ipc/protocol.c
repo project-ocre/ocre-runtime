@@ -28,18 +28,22 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 			     1,
 			     false,
 			     false},
-	[OCRE_IPC_START] =
-		{"start", {"id", "direct_stdin=1", "direct_stdout=1", "direct_stderr=1", "keep=1"}, 1, true, true},
+	[OCRE_IPC_START] = {"start",
+			    {"id", "direct_stdin=1", "direct_stdout=1", "direct_stderr=1", "keep=1", "streams=inside",
+			     "terminal_stdout=1", "terminal_stderr=1"},
+			    1,
+			    true,
+			    true},
 	[OCRE_IPC_WAIT] = {"wait", {"id"}, 1, false, true},
 	[OCRE_IPC_STOP] = {"stop", {"id"}, 1, false, false},
 	[OCRE_IPC_KILL] = {"kill", {"id"}, 1, false, false},
 	[OCRE_IPC_PAUSE] = {"pause", {"id"}, 1, false, false},
 	[OCRE_IPC_UNPAUSE] = {"unpause", {"id"}, 1, false, false},
 	[OCRE_IPC_REMOVE] = {"remove", {"id"}, 1, false, false},
-	[OCRE_IPC_ATTACH] = {"attach", {"id", "terminal=1", "keys"}, 1, true, true},
-	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1"}, 1, true, true},
+	[OCRE_IPC_ATTACH] = {"attach", {"id", "terminal=1", "keys", "streams=inside"}, 1, true, true},
+	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1", "streams=inside"}, 1, true, true},
 	[OCRE_IPC_IMAGES] = {"images", {"name"}, 0, false, false},
-	[OCRE_IPC_PULL] = {"pull", {"name", "url"}, 2, true, false},
+	[OCRE_IPC_PULL] = {"pull", {"name", "url", "streams=inside", "terminal_stderr=1"}, 2, true, false},
 	[OCRE_IPC_REMOVE_IMAGE] = {"remove_image", {"name"}, 1, false, false},
 	[OCRE_IPC_VOLUMES] = {"volumes", {NULL}, 0, false, false},
 	[OCRE_IPC_REMOVE_VOLUME] = {"remove_volume", {"name"}, 1, false, false},
@@ -327,7 +331,8 @@ static enum ocre_ipc_error check_fields(struct ocre_ipc_message *message)
 		}
 
 		if (*rule == '=' && strcmp(field + len, rule)) {
-			return refuse(message, OCRE_IPC_ERROR_MALFORMED, "The field '%.*s' can only be 1", len, field);
+			return refuse(message, OCRE_IPC_ERROR_MALFORMED, "The field '%.*s' can only be %s", len, field,
+				      rule + 1);
 		}
 
 		if (*rule != '*' && (found & (1U << i))) {

@@ -8,16 +8,23 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
 #include <ocre/platform/local.h>
 
 #include "../../common/answer.h"
+#include "../../common/bridge.h"
+#include "../../common/output.h"
 #include "helper.h"
+#include "server.h"
 
 /* How long the client can take to send the request, or to receive the answer. Then the signal ends the process. */
 #define CLIENT_TIMEOUT_S 10
@@ -123,6 +130,119 @@ static bool check_request(const struct ocre_ipc_info *info, size_t fd_count, boo
 	return true;
 }
 
+/* The other end of this connection is in the process of the helper */
+static int connect_helper(void *arg)
+{
+	return *(int *)arg;
+}
+
+static int open_pipe(void *arg, int ends[2], bool terminal)
+{
+	(void)arg;
+
+	/* The output is delayed without a terminal, but it is better than nothing */
+
+	return terminal && !ocre_output_open_terminal(ends, true) ? 0 : pipe2(ends, O_CLOEXEC);
+}
+
+static void run_bridge(int client, int helper, const struct ocre_ipc_message *request)
+{
+	bool active = true;
+	const struct ocre_bridge_ops ops = {connect_helper, open_pipe, &helper};
+	struct ocre_bridge *bridge = ocre_bridge_create(&ops, client, request, ocred_server_now());
+
+	while (bridge && active) {
+		struct pollfd pfds[OCRE_BRIDGE_PFDS];
+		struct timespec timeout = {0};
+		const int64_t deadline = ocre_bridge_get_events(bridge, pfds);
+		const int64_t now = ocred_server_now();
+
+		if (deadline > now) {
+			timeout.tv_sec = (deadline - now) / 1000;
+			timeout.tv_nsec = (deadline - now) % 1000 * 1000000;
+		}
+
+		if (ppoll(pfds, OCRE_BRIDGE_PFDS, deadline == INT64_MAX ? NULL : &timeout, NULL) < 0) {
+			if (errno != EINTR) {
+				perror("ppoll");
+				break;
+			}
+
+			continue;
+		}
+
+		active = ocre_bridge_handle(bridge, pfds, ocred_server_now());
+	}
+
+	if (bridge) {
+		ocre_bridge_destroy(bridge);
+	}
+}
+
+/* The streams are in the connection of the client. So let another process copy them, and send the request to us with
+ * files, as any other client. Returns our new client, or negative on failure.
+ */
+static int start_bridge(int client, const struct ocre_ipc_message *request)
+{
+	int ends[2];
+
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends)) {
+		perror("socketpair");
+		return -1;
+	}
+
+	fflush(NULL);
+
+	const pid_t pid = fork();
+
+	if (pid < 0) {
+		perror("fork");
+		close(ends[0]);
+		close(ends[1]);
+		return -1;
+	}
+
+	if (!pid) {
+		close(ends[0]);
+		run_bridge(client, ends[1], request);
+		exit(0);
+	}
+
+	close(ends[1]);
+
+	return ends[0];
+}
+
+/* Replace the client by its bridge if the request needs one. Returns an error if this is not possible. */
+static enum ocre_ipc_error use_bridge(int *client, struct ocre_ipc_message *request, int *fds, size_t *fd_count)
+{
+	if (!ocre_ipc_get(request, "streams")) {
+		return OCRE_IPC_OK;
+	}
+
+	if (*fd_count) {
+		ocre_ipc_clear(request);
+		request->error = OCRE_IPC_ERROR_MALFORMED;
+		ocre_ipc_add(request, "message", "There are files, but the streams are in the connection");
+		return request->error;
+	}
+
+	const int bridge = start_bridge(*client, request);
+
+	ocre_ipc_clear(request);
+
+	if (bridge < 0) {
+		request->error = OCRE_IPC_ERROR_FAILED;
+		ocre_ipc_add(request, "message", "Failed to start a process for the streams");
+		return request->error;
+	}
+
+	close(*client);
+	*client = bridge;
+
+	return receive_request(*client, request, fds, fd_count);
+}
+
 void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose)
 {
 	int fds[OCRE_IPC_STDIO_COUNT];
@@ -131,7 +251,8 @@ void ocred_helper_run(struct local *local, int client, bool can_wait, bool verbo
 	struct ocre_ipc_message answer = {0};
 
 	alarm(CLIENT_TIMEOUT_S);
-	const enum ocre_ipc_error error = receive_request(client, &request, fds, &fd_count);
+	enum ocre_ipc_error error = receive_request(client, &request, fds, &fd_count);
+	error = error ? error : use_bridge(&client, &request, fds, &fd_count);
 	alarm(0);
 
 	const char *name = ocre_ipc_get_info(request.request)->name;

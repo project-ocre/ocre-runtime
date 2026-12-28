@@ -1,0 +1,551 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include <ocre/ipc/channel.h>
+
+#include "../common/fail_alloc.h"
+
+#define WINDOW	    OCRE_IPC_STREAM_WINDOW
+#define MESSAGE_MAX 100
+
+/* The channel under test, and the other end of its connection */
+static struct ocre_ipc_channel channel;
+static int peer;
+
+/* The files of the channel, and what the test uses to read them or to write to them */
+static int files[OCRE_IPC_STDIO_COUNT];
+static int ends[OCRE_IPC_STDIO_COUNT];
+
+static void close_fd(int *fd)
+{
+	if (*fd >= 0) {
+		close(*fd);
+		*fd = -1;
+	}
+}
+
+void setUp(void)
+{
+	int sockets[2];
+
+	signal(SIGPIPE, SIG_IGN);
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets));
+	peer = sockets[1];
+	ocre_ipc_channel_open(&channel, sockets[0], MESSAGE_MAX);
+	memset(files, -1, sizeof(files));
+	memset(ends, -1, sizeof(ends));
+}
+
+void tearDown(void)
+{
+	fail_alloc_stop();
+
+	const bool own = !channel.is_client;
+
+	ocre_ipc_channel_close(&channel);
+	close_fd(&channel.socket);
+	close_fd(&peer);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_fd(&ends[i]);
+		files[i] = own ? -1 : files[i];
+		close_fd(&files[i]);
+	}
+}
+
+/* Do everything that is possible without a wait. Returns negative if the channel has failed. */
+static int handle(struct ocre_ipc_channel *c)
+{
+	for (int i = 0; i < 1000; i++) {
+		struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS];
+		const size_t old_len = c->out_len;
+
+		ocre_ipc_channel_get_events(c, pfds);
+
+		const int count = poll(pfds, OCRE_IPC_CHANNEL_PFDS, 0);
+
+		if (ocre_ipc_channel_handle(c, pfds)) {
+			return -1;
+		}
+
+		if (!count && c->out_len == old_len) {
+			return 0;
+		}
+	}
+
+	TEST_FAIL_MESSAGE("The channel is never ready. It would use all the time of the processor.");
+
+	return -1;
+}
+
+static void send_text(const char *text)
+{
+	TEST_ASSERT_EQUAL_INT(strlen(text), send(peer, text, strlen(text), 0));
+}
+
+/* What the channel has sent */
+static void assert_sent(const char *expected)
+{
+	static char text[4 * WINDOW];
+	ssize_t n = recv(peer, text, sizeof(text) - 1, 0);
+
+	text[n > 0 ? n : 0] = '\0';
+	TEST_ASSERT_EQUAL_STRING(expected, text);
+}
+
+static void start(bool is_client)
+{
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		int fds[2];
+		const bool written = (i != 0) == is_client;
+
+		TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_NONBLOCK));
+		files[i] = fds[written ? 1 : 0];
+		ends[i] = fds[written ? 0 : 1];
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_start(&channel, files, is_client));
+}
+
+static void start_after_message(bool is_client)
+{
+	send_text("ocre 1 ok\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	start(is_client);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+}
+
+static void assert_read(int i, const char *expected)
+{
+	static char text[4 * WINDOW];
+	ssize_t n = read(ends[i], text, sizeof(text) - 1);
+
+	text[n > 0 ? n : 0] = '\0';
+	TEST_ASSERT_EQUAL_STRING(expected, text);
+}
+
+static void assert_error(int error)
+{
+	TEST_ASSERT_EQUAL_INT(-1, handle(&channel));
+	TEST_ASSERT_EQUAL_INT(error, channel.error);
+}
+
+static void test_message(void)
+{
+	static const char text[] = "ocre 1 kill\nid=a\n\n";
+
+	/* Each byte alone. It is only complete after the last one. */
+
+	for (size_t i = 0; i < strlen(text); i++) {
+		TEST_ASSERT_FALSE(channel.has_message);
+		TEST_ASSERT_EQUAL_INT(1, send(peer, text + i, 1, 0));
+		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	}
+
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(strlen(text), channel.message_len);
+	TEST_ASSERT_EQUAL_MEMORY(text, channel.message, strlen(text));
+}
+
+static void test_message_too_large(void)
+{
+	char text[2 * MESSAGE_MAX];
+
+	/* The other end gets an answer, without the need to send all of it */
+
+	memset(text, 'a', sizeof(text));
+	TEST_ASSERT_EQUAL_INT(MESSAGE_MAX, send(peer, text, MESSAGE_MAX, 0));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_FALSE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(1, send(peer, text, 1, 0));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(MESSAGE_MAX + 1, channel.message_len);
+}
+
+/* Without streams, a client can send what it wants, but this has no effect */
+static void test_ignored(void)
+{
+	send_text("ocre 1 info\n\nand more");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(strlen("ocre 1 info\n\n"), channel.message_len);
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_start(&channel, NULL, false));
+	send_text("data 0 5\nhello");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_EQUAL_INT(4, ocre_ipc_channel_send(&channel, "done", 4));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("done");
+	close_fd(&peer);
+	assert_error(0);
+}
+
+static void test_daemon(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+
+	/* Nothing without a window, also if there is something */
+
+	TEST_ASSERT_EQUAL_INT(5, write(ends[1], "hello", 5));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("");
+
+	send_text("more 1 3\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("data 1 3\nhel");
+	send_text("more 1 100\nmore 2 100\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("data 1 2\nlo");
+
+	/* The input, also with an empty line and with the beginning of a message */
+
+	send_text("data 0 6\nocre \ndata 0 1\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(0, "ocre \n\n");
+	send_text("data 0 3\nend");
+	send_text("end 0\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(0, "end");
+	TEST_ASSERT_EQUAL_INT(0, read(ends[0], files, 1));
+	assert_sent("");
+
+	/* The container has closed one of them */
+
+	close_fd(&ends[2]);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("end 2\n");
+}
+
+static void test_client(void)
+{
+	start_after_message(true);
+	assert_sent("more 1 16384\nmore 2 16384\n");
+
+	TEST_ASSERT_EQUAL_INT(5, write(ends[0], "input", 5));
+	close_fd(&ends[0]);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("");
+	send_text("more 0 1024\ndata 1 4\nout\ndata 2 4\nerr\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("data 0 5\ninputend 0\n");
+	assert_read(1, "out\n");
+	assert_read(2, "err\n");
+
+	/* The answer. This one is longer than the line of a block can be. */
+
+	send_text("ocre 1 error a_reason_that_we_do_not_know_yet\nmess");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_FALSE(channel.has_message);
+	send_text("age=Text\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_STRING_LEN("ocre 1 error a_reason_that_we_do_not_know_yet\nmessage=Text\n\n", channel.message,
+				     channel.message_len);
+
+	/* The files of the user are still open */
+
+	ocre_ipc_channel_close(&channel);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fcntl(files[1], F_GETFL));
+}
+
+/* As in "ocre logs web | head -n 1" */
+static void test_client_output_closed(void)
+{
+	start_after_message(true);
+	assert_sent("more 1 16384\nmore 2 16384\n");
+	close_fd(&ends[1]);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("end 1\n");
+
+	/* This was already on its way, and the other stream still works */
+
+	send_text("data 1 4\nlostdata 2 3\nerr");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(2, "err");
+}
+
+/* The daemon closes the connection after the answer, and somebody reads our output slowly */
+static void test_client_writes_everything(void)
+{
+	static char block[4000];
+	static char text[2 * sizeof(block)];
+	size_t len = 0;
+
+	start_after_message(true);
+	TEST_ASSERT_GREATER_THAN_INT(0, fcntl(files[1], F_SETPIPE_SZ, 4096));
+	memset(block, 'x', sizeof(block));
+
+	for (int i = 0; i < 4; i++) {
+		send_text("data 1 4000\n");
+		TEST_ASSERT_EQUAL_INT(sizeof(block), send(peer, block, sizeof(block), 0));
+	}
+
+	send_text("ocre 1 ok\n\n");
+	close_fd(&peer);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+
+	while (!ocre_ipc_channel_is_written(&channel)) {
+		ssize_t n = read(ends[1], text, sizeof(text));
+
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		len += n;
+		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	}
+
+	for (ssize_t n; (n = read(ends[1], text, sizeof(text))) > 0;) {
+		len += n;
+	}
+
+	TEST_ASSERT_EQUAL_INT(4 * sizeof(block), len);
+}
+
+static void test_daemon_output_closed(void)
+{
+	start_after_message(false);
+	send_text("more 1 100\nend 1\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_EQUAL_INT(-1, write(ends[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+
+	/* A window for it could already be on its way */
+
+	send_text("more 1 100\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+}
+
+/* Nothing else comes after it, so this must not wait for something more */
+static void test_end_alone(void)
+{
+	char byte;
+
+	start_after_message(false);
+	send_text("data 0 1\nx");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(0, "x");
+	send_text("end 0\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_EQUAL_INT(0, read(ends[0], &byte, 1));
+}
+
+/* The container does not read, or does not want any input */
+static void test_daemon_input_closed(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+	close_fd(&ends[0]);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("end 0\n");
+	send_text("data 0 4\nlostend 0\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+}
+
+/* Copy a lot from one end to the other. The pipes and the connection are too small for it, so everything has to wait at
+ * some time, and nobody can send more than allowed.
+ */
+static void test_large_streams(void)
+{
+	static struct ocre_ipc_channel client;
+	static char expected[3 * WINDOW];
+	static char received[sizeof(expected) + 1];
+	size_t written = 0;
+	size_t read_len = 0;
+	int client_files[OCRE_IPC_STDIO_COUNT];
+	int client_ends[OCRE_IPC_STDIO_COUNT];
+
+	for (size_t i = 0; i < sizeof(expected); i++) {
+		expected[i] = (char)(i * 7 + i / 251);
+	}
+
+	start(false);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		int fds[2];
+
+		TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_NONBLOCK));
+		TEST_ASSERT_GREATER_THAN_INT(0, fcntl(fds[0], F_SETPIPE_SZ, 4096));
+		client_files[i] = fds[i == 0 ? 0 : 1];
+		client_ends[i] = fds[i == 0 ? 1 : 0];
+	}
+
+	ocre_ipc_channel_open(&client, peer, MESSAGE_MAX);
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_start(&client, client_files, true));
+
+	/* Nobody reads the second output, and the container fills it. The first one is not affected. */
+
+	while (write(ends[2], expected, 1000) > 0) {
+	}
+
+	while (read_len < sizeof(expected)) {
+		ssize_t n = write(ends[1], expected + written, sizeof(expected) - written);
+
+		written += n > 0 ? n : 0;
+		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+		TEST_ASSERT_EQUAL_INT(0, handle(&client));
+		n = read(client_ends[1], received + read_len, sizeof(received) - read_len);
+		TEST_ASSERT_TRUE(n > 0 || client.streams[1].len < WINDOW);
+		read_len += n > 0 ? n : 0;
+	}
+
+	TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof(expected));
+
+	/* The other direction */
+
+	written = 0;
+	read_len = 0;
+
+	while (read_len < sizeof(expected)) {
+		ssize_t n = write(client_ends[0], expected + written, sizeof(expected) - written);
+
+		written += n > 0 ? n : 0;
+		TEST_ASSERT_EQUAL_INT(0, handle(&client));
+		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+		n = read(ends[0], received + read_len, sizeof(received) - read_len);
+		read_len += n > 0 ? n : 0;
+	}
+
+	TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof(expected));
+
+	ocre_ipc_channel_close(&client);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close(client_files[i]);
+		close(client_ends[i]);
+	}
+}
+
+/* The container has ended, and somebody else still has the other end of its files */
+static void test_drain(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+	TEST_ASSERT_EQUAL_INT(5, write(ends[1], "hello", 5));
+	TEST_ASSERT_FALSE(ocre_ipc_channel_drain(&channel));
+	send_text("more 1 2\nmore 2 10\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_FALSE(ocre_ipc_channel_drain(&channel));
+	assert_sent("data 1 2\nheend 2\n");
+	send_text("more 1 10\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(ocre_ipc_channel_drain(&channel));
+	assert_sent("data 1 3\nlloend 1\n");
+}
+
+static void test_invalid_blocks(void)
+{
+	static const char *const for_daemon[] = {
+		"\n",
+		"hello\n",
+		"data\n",
+		"data \n",
+		"data 0\n",
+		"data 0 \n",
+		"data 0 0\n",
+		"data 0 -1\n",
+		"data 0 +1\n",
+		"data 0  1\n",
+		"data 0 1 \n",
+		"data 0 1 1\n",
+		"data 0 0x1\n",
+		"data 3 1\n",
+		"data 00000000000000000000000000000000000",
+		"data 1 1\n",	  /* It is an output */
+		"data 0 16385\n", /* The window is smaller */
+		"data 0 99999999999999\n",
+		"end 0\ndata 0 1\n",
+		"end\n",
+		"end 3\n",
+		"end 0 1\n",
+		"more 0 1\n", /* It is the input */
+		"more 1 1048577\n",
+		"more 1 1048576\nmore 1 1\n",
+		"more 1 1\r\n",
+		"DATA 0 1\n",
+		"ocre 1 info\n\n",
+	};
+
+	for (size_t i = 0; i < sizeof(for_daemon) / sizeof(for_daemon[0]); i++) {
+		start_after_message(false);
+		send_text(for_daemon[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, handle(&channel), for_daemon[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(EPROTO, channel.error, for_daemon[i]);
+		tearDown();
+		setUp();
+	}
+}
+
+static void test_other_end_gone(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+
+	/* What was already sent still arrives */
+
+	send_text("data 0 5\nhello");
+	close_fd(&peer);
+	assert_error(0);
+	assert_read(0, "hello");
+}
+
+/* It did not even read what it got */
+static void test_other_end_crashed(void)
+{
+	start_after_message(false);
+	close_fd(&peer);
+	assert_error(0);
+}
+
+static void test_no_memory(void)
+{
+	start_after_message(false);
+	fail_alloc_start(1);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_channel_start(&channel, files, false));
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+
+	tearDown();
+	setUp();
+	fail_alloc_start(1);
+	send_text("ocre");
+	assert_error(ENOMEM);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_message);
+	RUN_TEST(test_message_too_large);
+	RUN_TEST(test_ignored);
+	RUN_TEST(test_daemon);
+	RUN_TEST(test_end_alone);
+	RUN_TEST(test_client);
+	RUN_TEST(test_client_output_closed);
+	RUN_TEST(test_client_writes_everything);
+	RUN_TEST(test_daemon_output_closed);
+	RUN_TEST(test_daemon_input_closed);
+	RUN_TEST(test_large_streams);
+	RUN_TEST(test_drain);
+	RUN_TEST(test_invalid_blocks);
+	RUN_TEST(test_other_end_gone);
+	RUN_TEST(test_other_end_crashed);
+	RUN_TEST(test_no_memory);
+	return UNITY_END();
+}

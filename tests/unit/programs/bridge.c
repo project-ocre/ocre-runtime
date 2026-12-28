@@ -1,0 +1,479 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include <ocre/ipc/protocol.h>
+#include <ocre/platform/local.h>
+
+#include "../../../src/programs/common/bridge.h"
+#include "../common/fail_alloc.h"
+
+/* The test is the client, the server, and the clock */
+static struct ocre_bridge *bridge;
+static int client;
+static int server;
+static int64_t now;
+
+/* What the server has received */
+static struct ocre_ipc_message request;
+static int files[OCRE_IPC_STDIO_COUNT];
+static size_t file_count;
+
+static bool fail_connect;
+static int pipes_before_failure;
+static bool terminals[OCRE_IPC_STDIO_COUNT];
+static int pipe_count;
+
+static void close_fd(int *fd)
+{
+	if (*fd >= 0) {
+		close(*fd);
+		*fd = -1;
+	}
+}
+
+static int connect_server(void *arg)
+{
+	int ends[2];
+
+	TEST_ASSERT_EQUAL_PTR(&bridge, arg);
+
+	if (fail_connect) {
+		return -1;
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	server = ends[0];
+
+	return ends[1];
+}
+
+static int open_pipe(void *arg, int ends[2], bool terminal)
+{
+	(void)arg;
+
+	if (!pipes_before_failure) {
+		return -1;
+	}
+
+	pipes_before_failure--;
+	terminals[pipe_count++] = terminal;
+
+	return pipe2(ends, O_CLOEXEC);
+}
+
+static const struct ocre_bridge_ops ops = {connect_server, open_pipe, &bridge};
+
+void setUp(void)
+{
+	signal(SIGPIPE, SIG_IGN);
+	bridge = NULL;
+	client = -1;
+	server = -1;
+	now = 1000000;
+	fail_connect = false;
+	pipes_before_failure = OCRE_IPC_STDIO_COUNT;
+	pipe_count = 0;
+	file_count = 0;
+	memset(files, -1, sizeof(files));
+}
+
+void tearDown(void)
+{
+	fail_alloc_stop();
+
+	if (bridge) {
+		ocre_bridge_destroy(bridge);
+	}
+
+	ocre_ipc_clear(&request);
+	close_fd(&client);
+	close_fd(&server);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_fd(&files[i]);
+	}
+}
+
+static void connect_client(const struct ocre_ipc_message *received)
+{
+	int ends[2];
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	client = ends[0];
+	bridge = ocre_bridge_create(&ops, ends[1], received, now);
+	TEST_ASSERT_NOT_NULL(bridge);
+}
+
+/* Do everything that is possible at this time. Returns false when the bridge has finished. */
+static bool run(void)
+{
+	for (int i = 0; i < 1000; i++) {
+		struct pollfd pfds[OCRE_BRIDGE_PFDS];
+		const int64_t deadline = ocre_bridge_get_events(bridge, pfds);
+
+		if (!poll(pfds, OCRE_BRIDGE_PFDS, 0) && deadline > now) {
+			return true;
+		}
+
+		if (!ocre_bridge_handle(bridge, pfds, now)) {
+			ocre_bridge_destroy(bridge);
+			bridge = NULL;
+			return false;
+		}
+	}
+
+	TEST_FAIL_MESSAGE("The bridge is never ready. It would use all the time of the processor.");
+
+	return false;
+}
+
+static void send_to(int fd, const char *text)
+{
+	TEST_ASSERT_EQUAL_INT(strlen(text), write(fd, text, strlen(text)));
+}
+
+static void assert_received(int fd, const char *expected)
+{
+	char text[4096];
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+	ssize_t n = poll(&pfd, 1, 0) > 0 ? read(fd, text, sizeof(text) - 1) : 0;
+
+	text[n > 0 ? n : 0] = '\0';
+	TEST_ASSERT_EQUAL_STRING(expected, text);
+}
+
+static void assert_closed(int fd)
+{
+	char byte;
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, 0), "It is still open");
+	TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(0, read(fd, &byte, 1), "There is something to read");
+}
+
+/* What the server gets from any local client */
+static void receive_request(const char *expected)
+{
+	char data[4096];
+	ssize_t n = ocre_platform_local_receive(server, data, sizeof(data) - 1, files, &file_count);
+
+	TEST_ASSERT_GREATER_THAN_INT(0, n);
+	data[n] = '\0';
+	TEST_ASSERT_EQUAL_STRING(expected, data);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_decode(data, n, false, &request));
+}
+
+/* The server ends its work as for any client: it closes its files, and then answers */
+static void answer(const char *text)
+{
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_fd(&files[i]);
+	}
+
+	send_to(server, text);
+	close_fd(&server);
+}
+
+static void test_without_streams(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 contai");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT(-1, server);
+	send_to(client, "ners\nid=a\\\\b\\n\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 containers\nid=a\\\\b\\n\n\n");
+	TEST_ASSERT_EQUAL_INT(0, file_count);
+	assert_received(client, "");
+
+	/* The answer can come in parts, and be long */
+
+	char *large = malloc(300001);
+
+	memset(large, 'x', 300000);
+	large[300000] = '\0';
+	send_to(server, "ocre 1 ok\nid=");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 ok\nid=");
+	TEST_ASSERT_EQUAL_INT(0, fcntl(server, F_SETFL, O_NONBLOCK));
+
+	size_t written = 0;
+	size_t received = 0;
+
+	while (received < 300000) {
+		char data[5000];
+		ssize_t n = written < 300000 ? write(server, large + written, 300000 - written) : 0;
+
+		written += n > 0 ? n : 0;
+		TEST_ASSERT_TRUE(run());
+		n = recv(client, data, sizeof(data), MSG_DONTWAIT);
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		TEST_ASSERT_EACH_EQUAL_CHAR('x', data, n);
+		received += n;
+	}
+
+	free(large);
+	send_to(server, "\n\n");
+	close_fd(&server);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "\n\n");
+	assert_closed(client);
+
+	/* It only ends after the client has closed its side */
+
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+}
+
+static void test_streams(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nterminal_stderr=1\nid=web\nstreams=inside\nkeep=1\n\n");
+	TEST_ASSERT_TRUE(run());
+
+	/* The server does not know that there are streams */
+
+	receive_request("ocre 1 start\nid=web\nkeep=1\n\n");
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_STDIO_COUNT, file_count);
+	TEST_ASSERT_FALSE(terminals[0]);
+	TEST_ASSERT_FALSE(terminals[1]);
+	TEST_ASSERT_TRUE(terminals[2]);
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+
+	send_to(client, "more 1 5\nmore 2 100\ndata 0 5\ninput");
+	TEST_ASSERT_TRUE(run());
+	assert_received(files[0], "input");
+	send_to(files[2], "err");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 2 3\nerr");
+
+	/* The last output has to come before the answer, also if the client does not want all of it yet */
+
+	send_to(files[1], "last output");
+	answer("ocre 1 ok\nexit_code=3\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 5\nlast end 0\nend 2\n");
+	now += 1000000;
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "");
+	send_to(client, "more 1 100\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 6\noutputend 1\nocre 1 ok\nexit_code=3\n\n");
+	assert_closed(client);
+}
+
+/* A container that was started before still has the files */
+static void test_files_stay_open(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 logs\nid=web\nstreams=inside\n\nmore 1 100\nmore 2 100\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 logs\nid=web\n\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	send_to(files[1], "log");
+	send_to(server, "ocre 1 ok\n\n");
+	close_fd(&server);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 3\nlogend 1\nend 2\nocre 1 ok\n\n");
+}
+
+/* The server sees this in the same way as for a local client */
+static void test_client_gone(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 start\nid=web\n\n");
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+	assert_closed(server);
+	assert_closed(files[0]);
+	TEST_ASSERT_EQUAL_INT(-1, write(files[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+}
+
+static void test_invalid_block(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 attach\nid=web\nstreams=inside\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 attach\nid=web\n\n");
+	send_to(client, "data 0 99999\n");
+	TEST_ASSERT_FALSE(run());
+	assert_closed(server);
+}
+
+/* Without an answer, the client must not get anything that looks like one */
+static void test_server_crashed(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 100\nmore 2 100\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 start\nid=web\n\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	answer("");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "end 0\nend 1\nend 2\n");
+	assert_closed(client);
+}
+
+/* The request was already received by somebody else */
+static void test_received_request(void)
+{
+	struct ocre_ipc_message received = {.request = OCRE_IPC_PULL};
+
+	ocre_ipc_add(&received, "name", "a.wasm");
+	ocre_ipc_add(&received, "url", "http://x/a.wasm");
+	ocre_ipc_add(&received, "streams", "inside");
+	connect_client(&received);
+	ocre_ipc_clear(&received);
+	receive_request("ocre 1 pull\nname=a.wasm\nurl=http://x/a.wasm\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+}
+
+static void check_refused(const char *text, const char *expected)
+{
+	connect_client(NULL);
+	send_to(client, text);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, expected);
+	assert_closed(client);
+	tearDown();
+	setUp();
+}
+
+static void test_refused(void)
+{
+	check_refused("GET / HTTP/1.1\r\n\r\n\n\n",
+		      "ocre 1 error malformed\nmessage=This is not a message of Ocre\n\n");
+	check_refused("ocre 1 start\nid=a\nstreams=outside\n\n",
+		      "ocre 1 error malformed\nmessage=The field 'streams' can only be inside\n\n");
+	check_refused("ocre 1 kill\nid=a\nstreams=inside\n\n",
+		      "ocre 1 error unknown_field\nmessage=The request 'kill' has no field 'streams'\n\n");
+	check_refused("ocre 1 start\nid=a\nstreams=inside\ndirect_stdin=1\n\n",
+		      "ocre 1 error malformed\nmessage=A container cannot use the files of a client itself if they "
+		      "are in the connection\n\n");
+
+	/* The same if the request was already received */
+
+	struct ocre_ipc_message received = {.request = OCRE_IPC_START};
+
+	ocre_ipc_add(&received, "streams", "inside");
+	ocre_ipc_add(&received, "direct_stdout", "1");
+	connect_client(&received);
+	ocre_ipc_clear(&received);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 error malformed\nmessage=A container cannot use the files of a client itself "
+				"if they are in the connection\n\n");
+}
+
+static void test_failures(void)
+{
+	static const char start[] = "ocre 1 start\nid=a\nstreams=inside\n\n";
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		pipes_before_failure = i;
+		check_refused(start, "ocre 1 error failed\nmessage=Failed to create a pipe\n\n");
+	}
+
+	fail_connect = true;
+	check_refused(start, "ocre 1 error failed\nmessage=Failed to send the request to the server\n\n");
+
+	/* With less memory, it either works or there is an answer, but nothing crashes or is lost */
+
+	for (int i = 1, failed = 1; failed; i++) {
+		connect_client(NULL);
+		send_to(client, start);
+		fail_alloc_start(i);
+		run();
+		failed = fail_alloc_stop();
+		tearDown();
+		setUp();
+	}
+
+	fail_alloc_start(1);
+	TEST_ASSERT_NULL(ocre_bridge_create(&ops, 0, NULL, now));
+}
+
+static void test_timeouts(void)
+{
+	/* The request does not come */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 info\n");
+	now += 9999;
+	TEST_ASSERT_TRUE(run());
+	now++;
+	TEST_ASSERT_FALSE(run());
+	assert_closed(client);
+	tearDown();
+	setUp();
+
+	/* There is no limit for how long the server can take. But the client has to read the answer. */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 wait\nid=a\n\n");
+	TEST_ASSERT_TRUE(run());
+	now += 1000000000;
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 wait\nid=a\n\n");
+	TEST_ASSERT_EQUAL_INT(0, fcntl(server, F_SETFL, O_NONBLOCK));
+
+	do {
+		TEST_ASSERT_TRUE(run());
+	} while (write(server, "0123456789", 10) > 0);
+
+	now += 10000;
+	TEST_ASSERT_FALSE(run());
+	assert_closed(server);
+	tearDown();
+	setUp();
+
+	/* It has everything, but does not close the connection */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 info\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 info\n\n");
+	answer("ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	now += 1999;
+	TEST_ASSERT_TRUE(run());
+	now++;
+	TEST_ASSERT_FALSE(run());
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_without_streams);
+	RUN_TEST(test_streams);
+	RUN_TEST(test_files_stay_open);
+	RUN_TEST(test_client_gone);
+	RUN_TEST(test_invalid_block);
+	RUN_TEST(test_server_crashed);
+	RUN_TEST(test_received_request);
+	RUN_TEST(test_refused);
+	RUN_TEST(test_failures);
+	RUN_TEST(test_timeouts);
+	return UNITY_END();
+}

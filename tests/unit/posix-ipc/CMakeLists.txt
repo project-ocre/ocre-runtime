@@ -15,6 +15,11 @@ target_compile_definitions(test_protocol PRIVATE
     OCRE_PROTOCOL_PAGE="${CMAKE_CURRENT_LIST_DIR}/../../../docs/how-it-works/ControlProtocol.md"
 )
 
+ocre_add_unit_test(channel
+    SOURCES channel.c
+    LIBRARIES OcreRemote
+)
+
 ocre_add_unit_test(transport
     SOURCES transport.c
     LIBRARIES OcreIpc OcrePlatform

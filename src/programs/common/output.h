@@ -84,6 +84,17 @@ int ocre_output_start(struct ocre_output *output, const int targets[2], int ends
 int ocre_output_start_input(struct ocre_output *output);
 
 /**
+ * @brief Create a pseudo-terminal
+ *
+ * @param[out] ends The first one is for the side with the screen and the keys, and the second one for the program.
+ * Reading from the first one fails after all the copies of the second one are closed.
+ * @param raw Do not change anything on the way, because the actual terminal does it
+ *
+ * @return 0 on success
+ */
+int ocre_output_open_terminal(int ends[2], bool raw);
+
+/**
  * @brief Attach a client
  *
  * From now on, it gets a copy of the output, but the container never waits for it. It is detached when it closes its

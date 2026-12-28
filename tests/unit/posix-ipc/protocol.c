@@ -250,7 +250,7 @@ static void test_requests(void)
 			const size_t len = strcspn(info->fields[j], "=*");
 
 			snprintf(name, sizeof(name), "%.*s", (int)len, info->fields[j]);
-			ocre_ipc_add(&message, name, info->fields[j][len] == '=' ? "1" : "x");
+			ocre_ipc_add(&message, name, info->fields[j][len] == '=' ? info->fields[j] + len + 1 : "x");
 
 			if (info->fields[j][len] == '*') {
 				ocre_ipc_add(&message, name, "y");

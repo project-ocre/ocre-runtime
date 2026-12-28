@@ -286,6 +286,14 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 		ocre_ipc_add(request, "message", "Not enough memory");
 	}
 
+	if (!request->error && ocre_ipc_get(request, "streams")) {
+		/* The clients on this system can send files, and the others are not connected to this socket */
+
+		ocre_ipc_clear(request);
+		request->error = OCRE_IPC_ERROR_UNKNOWN_FIELD;
+		ocre_ipc_add(request, "message", "The field 'streams' is not possible here");
+	}
+
 	const size_t expected = ocre_ipc_get_info(request->request)->files ? OCRE_IPC_STDIO_COUNT : 0;
 
 	if (too_many || (n > 0 && !request->error && fd_count != expected)) {

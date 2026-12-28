@@ -76,3 +76,11 @@ target_compile_definitions(test_execute PRIVATE
     CONFIG_OCRE_CONTAINER_LOG_SIZE=512
     CONFIG_OCRE_CONTAINER_INPUT
 )
+
+# The test is the client and the server
+ocre_add_unit_test(bridge
+    SOURCES
+        bridge.c
+        ../../../src/programs/common/bridge.c
+    LIBRARIES OcreRemote OcrePlatform
+)
