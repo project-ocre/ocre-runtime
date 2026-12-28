@@ -7,36 +7,25 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a connection to a server. The container can talk to this server, and to nothing else. It does not need the capability `networking`, the library for sockets, or the address of the server.
 
-Without `dst` and `port`, it is a directory, and [the container chooses the servers](#the-container-chooses-the-server). Then it can reach everything that the device can reach.
+If the container has to choose the servers, use the driver [`net`](net.md) with the option `connect`.
 
 It works on Linux, NuttX and Zephyr, with some [differences](#differences-between-the-systems). <!-- only: nuttx, zephyr -->
 
-**Stable** with `dst` and `port`: what the container reads and writes there does not change in a later version of Ocre. The [directory](#the-container-chooses-the-server) is experimental. Check [stable and experimental](../README.md#stable-and-experimental).
+**Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
 ## Options
 
 ```
 -D PATH=tcp_client,dst=HOST,port=PORT[,interface=NAME]
--D PATH=tcp_client[,interface=NAME]
 ```
 
 | Option      | What it is                                     |
 |-------------|------------------------------------------------|
-| `dst=HOST`  | The server: a name, or an address              |
-| `port=PORT` | The port, from 1 to 65535. It needs `dst`, and `dst` needs it |
+| `dst=HOST`  | The server: a name, or an address. Needed      |
+| `port=PORT` | The port, from 1 to 65535. Needed              |
 | `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). The name of the server is looked up by the system, which can use another interface for this |
 
 Ocre does not look for the server when the container is created. It does this each time that the file is opened. If a name has several addresses, it tries one after the other.
-
-### The container chooses the server
-
-With `-D /tcp=tcp_client`, there is a file in `/tcp` for every server, such as `/tcp/example.com:80` and `/tcp/127.0.0.1:80`. An IPv6 address needs brackets: `/tcp/[::1]:80`. The directory is always empty when it is listed. If the name is not `HOST:PORT` with a valid port, `open()` fails with `ENOENT`.
-
-**Experimental:** the names of the files in this directory can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). With `dst` and `port`, there are no such names, and nothing changes.
-
-The names are looked up one after the other. So if a DNS server does not answer, the other names of this directory have to wait. An address does not need this.
-
-To also accept connections, use the driver [`net`](net.md).
 
 ## Functions
 
@@ -47,7 +36,7 @@ Each time that the file is opened, it is a new connection.
 | `open()` | Waits until the connection is established. Open it for reading and writing (`O_RDWR`) to use both directions |
 | `open()` with `O_NONBLOCK` | Does not wait. See [without waiting](#without-waiting) |
 | `read()`, `recv()` | Waits for data, and returns what there is. Returns 0 at the end, when the server has closed the connection and everything was read |
-| `write()`, `send()` | Sends the data. If the buffers of the system are full, it waits until there is room. It can write only a part, so [write in a loop](stream.md#write-everything) |
+| `write()`, `send()` | Sends the data at once, also if it is only a little (`TCP_NODELAY`). If the buffers of the system are full, it waits until there is room. It can write only a part, so [write in a loop](stream.md#write-everything) |
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
 | `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffers of the system |
 | `shutdown()` | Ends only one direction, or both. With `SHUT_WR`, the server reads the rest and then the end, and can still answer.<!-- only: zephyr --> On Zephyr, this is [not possible](#differences-between-the-systems)<!-- end --> |
@@ -57,6 +46,8 @@ Each time that the file is opened, it is a new connection.
 | `ftruncate()` | Fails with `EINVAL` |
 
 It is a stream of bytes. A read can return a part of what the server wrote, or more than one of its writes together.
+
+Because each small `write()` is sent at once, many of them need more packets than one large one. Use a buffer, or `writev()`.
 
 The flags of `recv()` are not supported: it fails with `ENOTSUP`.
 
@@ -97,8 +88,7 @@ On a connection that worked before:
 
 ## Security
 
-- With `dst` and `port`, the container only reaches this server. It cannot choose another one, or another port.
-- Without them, it can reach everything that the device can reach, also services that only listen on the device itself, such as `127.0.0.1`.
+- The container only reaches this server. It cannot choose another one, or another port.
 - There is no encryption. Everybody on the way can read and change the data.
 
 ## Limits
@@ -138,7 +128,7 @@ On Linux, the driver is always there, and there is nothing to configure.
 | `127.0.0.1` and `localhost` | `CONFIG_NET_LOOPBACK`, which our firmware has. Without it, use the address of the device. In the simulator, `127.0.0.1` is the computer | Nothing. In the simulator with [NSOS](../../../building/boards/zephyr/simulator.md#network), it is the computer |
 | Notice a server that has disappeared | `CONFIG_NET_TCP_KEEPALIVE`, which the driver enables | The same option, which the driver enables by default |
 
-On Zephyr, `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT` is how long a `write()` with `O_NONBLOCK` can wait. The connection can be very slow with the default number of network buffers: `CONFIG_NET_PKT_TX_COUNT`, `CONFIG_NET_BUF_TX_COUNT` and the ones for RX. There can also be one more thread for each path, while the address of a name is looked up, and another one for all the connections together, also the ones of `tcp_server` and `net`.
+On Zephyr, `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT` is how long a `write()` with `O_NONBLOCK` can wait. The connection can be very slow with the default number of network buffers: `CONFIG_NET_PKT_TX_COUNT`, `CONFIG_NET_BUF_TX_COUNT` and the ones for RX. There can also be one more thread for each path of `tcp_client`, and up to `CONFIG_OCRE_VFS_NET_LOOKUPS` for each one of `net`, while the address of a name is looked up, and another one for all the connections together, also the ones of `tcp_server` and `net`.
 
 <!-- end -->
 

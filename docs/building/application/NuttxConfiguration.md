@@ -64,7 +64,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` | Yes |
 | `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](ContainerLifetime.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None | Yes, with `ocred` |
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of NuttX](#networking) | `networking` | Yes, with IPv4 and TCP |
-| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP | `networking` | Yes, with IPv4 and TCP |
+| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` | Yes, with IPv4 and TCP |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` | No |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | Yes |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
@@ -199,7 +199,7 @@ CONFIG_NET_TCP=y
 CONFIG_NET_UDP=y
 ```
 
-It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. For names, NuttX needs `CONFIG_NETDB_DNSCLIENT`. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
+It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. For names, NuttX needs `CONFIG_NETDB_DNSCLIENT`. For UDP in the virtual files, set `CONFIG_NET_UDP_NPOLLWAITERS=2`, because a container and Ocre wait for the same socket. The default is 1, and then `CONFIG_OCRE_VFS_NET_UDP` is not possible. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The user or the application has to do it, for example with `ifup` and `renew` in the shell. Ocre does not wait for the network either.
 
@@ -390,6 +390,8 @@ NuttX allocates most things when they are needed, so there are few limits. These
 | `CONFIG_OCRE_VFS_NET_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 and 2 | How many [connections](../../using/vfs/drivers/tcp_server.md#limits) each option `-D` for the network can have at the same time, and how many clients can wait for each server |
 | `CONFIG_NET_TCP_PREALLOC_CONNS` | 8 | One for each TCP connection and each server, of all the programs together, for example also of SSH and downloads. `CONFIG_NET_TCP_ALLOC_CONNS` allows more, which are allocated when they are needed |
 | `CONFIG_NET_TCPBACKLOG_CONNS` | 8 | All the clients that wait for `accept()` |
+| `CONFIG_NET_UDP_PREALLOC_CONNS` | 8 | One for each UDP socket of all the programs together, also while the address of a name is looked up |
+| `CONFIG_OCRE_VFS_NET_LOOKUPS` | 2 | How many names each option `-D` for `net` can [look up at the same time](../../using/vfs/drivers/net.md#limits). Each one needs a thread with a stack of `CONFIG_PTHREAD_STACK_DEFAULT` while it waits |
 | `CONFIG_EVENT_FD_NPOLLWAITERS` | 2 | This one is for each container with virtual files: how many of its threads can wait at the same time |
 | `CONFIG_DEV_GPIO_NPOLLWAITERS` | 1 | This one is for each [pin](../../using/vfs/drivers/gpio.md): the files that wait for a change of it, plus one |
 | `CONFIG_OCRE_MAX_COMMANDS` | 8 | The `ocre` commands that run at the same time, also the ones that wait for a container |

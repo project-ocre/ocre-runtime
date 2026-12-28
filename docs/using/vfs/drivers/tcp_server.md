@@ -50,13 +50,13 @@ If the system cannot do it, the container is not created, and the message says w
 | `close()` | Ends the server. The connections that it has accepted continue |
 | `stat()`, `fstat()` | A socket |
 
-Before `accept()`, a client is already connected and can send data. How many of them can wait depends on the [limits](#limits). `accept()` does not tell the address of the client.
+Before `accept()`, a client is already connected and can send data. How many of them can wait depends on the [limits](#limits). `accept()` does not tell the address of the client. The driver [`net`](net.md#sockets-the-own-and-the-other-address) does: `-D /net=net,listen=PORT` allows the same port, and nothing else.
 
 If the container is paused, the clients still connect, and wait until it continues.
 
 ### A connection
 
-The file that `accept()` returns works as [the one of a client](tcp_client.md#functions): `read()`, `write()`, `poll()` and `shutdown()` do the same, and fail with the same errors.
+The file that `accept()` returns works as [the one of a client](tcp_client.md#functions): `read()`, `write()`, `poll()` and `shutdown()` do the same, and fail with the same errors. A small `write()` is sent at once here too.
 
 If a client disappears without closing the connection, for example because it lost its power, `read()` and `write()` fail with `ETIMEDOUT` after about two minutes. Ocre enables TCP keepalive for this: if nothing arrives for one minute, the system asks the other side. So these clients do not use up the connections of the server.
 

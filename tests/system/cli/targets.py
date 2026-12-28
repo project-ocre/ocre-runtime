@@ -167,6 +167,18 @@ class Target:
     #: Where the test finds the servers in the containers
     address = "127.0.0.1"
 
+    #: The driver net has the files for UDP
+    has_udp = True
+
+    #: Only one program can have a port for UDP
+    has_exclusive_udp_ports = True
+
+    #: The test sees the same address of a client as the container
+    knows_clients = True
+
+    #: The system asks this port of the test for the addresses of names, and nobody else
+    name_server_port = None
+
     #: The virtual files for the network do not have the option "interface"
     has_no_interfaces = False
 
@@ -697,6 +709,7 @@ class OciImage(Daemon):
     has_wasi_sdk = os.path.exists("/opt/wasi-sdk")
     # There, this is the OCI container, and not this computer
     has_localhost = False
+    knows_clients = False
 
     name = "ocre-img-test-end-to-end"
     documentation = pathlib.Path(
@@ -734,6 +747,7 @@ class OciImage(Daemon):
         replacements = {
             "docker run": f"{self.engine} run",
             "--name ocre ": f"--name {self.name} -p {self.address}:{self.port}:{self.port} "
+            f"-p {self.address}:{self.port}:{self.port}/udp "
             f"-e http_proxy={self.proxy} -e no_proxy={self.server} "
             f"-v {self.directory}/certificates.pem:/certificates.pem:ro -e SSL_CERT_FILE=/certificates.pem ",
             "ghcr.io/project-ocre/ocre-runtime/ocre": self.image,
@@ -863,6 +877,8 @@ class Firmware(Zephyr):
         self.known_hosts = os.path.join(build_dir, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
+        # Check qemu.conf
+        self.name_server_port = 10053 if qemu and not published else None
         # Check the options of the board in the sample
         self.ssh_port = 2223 if qemu else int(
             re.search("^CONFIG_SSH_PORT=(.*)", config, re.MULTILINE)[1])
@@ -875,6 +891,8 @@ class Firmware(Zephyr):
         # The firmware for the users only trusts public authorities
         self.has_https = not published
         self.has_public_server = published
+        self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
+        self.knows_clients = not qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
         self.has_gpio_inputs = not qemu
@@ -886,6 +904,8 @@ class Firmware(Zephyr):
         self.examples = ("firmware",)
         if self.has_mmio:
             self.examples += ("qemu",)
+        if self.has_udp:
+            self.examples += ("udp",)
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
         self.keeps_containers = not qemu
@@ -925,6 +945,8 @@ class Firmware(Zephyr):
 class Board(Zephyr):
     system = "zephyr-board"
     examples = ("firmware",)
+    # Not every board has a network, so the test cannot enable it for all of them
+    has_udp = False
     # Not gpio_port, because pin 0 can be the serial port
     led = "led0"
     pins = {"name=led0": (",out",),
@@ -934,6 +956,8 @@ class Board(Zephyr):
     start_delay = 5
 
     has_localhost = False
+    # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
+    knows_clients = False
 
     def __init__(self, serial, address, server, certificates, connect, published):
         self.serial = serial
@@ -1046,12 +1070,17 @@ class Nuttx(Target):
         # The firmware for the users only trusts public authorities
         self.has_https = not published
         self.has_public_server = published
+        self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
+        if self.has_udp:
+            self.examples += ("udp",)
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
         self.config = config
         self.is_qemu = board != "sim"
         self.has_random_device = self.is_qemu
         self.has_secure_random = self.is_qemu
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
+        self.has_exclusive_udp_ports = self.is_qemu
+        self.knows_clients = not self.is_qemu
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
             self.pins = {**self.pins, "name=gpio1": ("", ",out")}
@@ -1077,8 +1106,8 @@ class Nuttx(Target):
             self.other_interface = "lo"
             # Inside of QEMU, this is the computer
             self.server = "10.0.2.2"
-            forwards = "".join(f",hostfwd=tcp:{self.address}:{port}-:{port}"
-                               for port in (self.container_port, self.ssh_port))
+            forwards = "".join(f",hostfwd={protocol}:{self.address}:{port}-:{port}" for protocol, port in (
+                ("tcp", self.container_port), ("udp", self.container_port), ("tcp", self.ssh_port)))
             self.minimal_command = [
                 "qemu-system-arm", "-M", "virt,virtualization=off,gic-version=2", "-cpu", "cortex-a7", "-m", "128",
                 "-nographic", "-global", "virtio-mmio.force-legacy=false", "-kernel", nuttx]
@@ -1386,11 +1415,16 @@ class NuttxBoard(Nuttx):
     ssh_port = 2222
     interface = "wlan0"
     other_interface = "lo"
+    # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
+    knows_clients = False
 
     # pylint: disable-next=super-init-not-called
     def __init__(self, serial, address, server, certificates, connect, published):
         self.has_https = certificates is not None
         self.has_test_options = not published
+        self.has_udp = not published
+        if self.has_udp:
+            self.examples += ("udp",)
         self.has_public_server = published and address is not None
         self.certificates = certificates
         self.serial = serial

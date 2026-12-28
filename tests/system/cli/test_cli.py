@@ -301,14 +301,46 @@ def needs(name):
 
 
 @contextlib.contextmanager
-def serve(handler):
+def serve(handler, kind=socketserver.ThreadingTCPServer, port=0):
     """Run a server of the module socketserver in this computer. Returns its port."""
-    with socketserver.ThreadingTCPServer(("0.0.0.0", 0), handler) as tcp_server:
-        threading.Thread(target=tcp_server.serve_forever, daemon=True).start()
+    with kind(("0.0.0.0", port), handler) as this_server:
+        threading.Thread(target=this_server.serve_forever,
+                         daemon=True).start()
         try:
-            yield tcp_server.server_address[1]
+            yield this_server.server_address[1]
         finally:
-            tcp_server.shutdown()
+            this_server.shutdown()
+
+
+class UdpAnswer(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, udp_socket = self.request
+        udp_socket.sendto(b"The server got: " + data, self.client_address)
+
+
+class NameServer(socketserver.BaseRequestHandler):
+    """Knows some names, and answers that there are no others"""
+
+    NAMES = {"one.test": ["192.0.2.1"], "empty.test": []}
+
+    def handle(self):
+        query, udp_socket = self.request
+        labels, end = [], 12
+        while query[end]:
+            labels.append(query[end + 1:end + 1 + query[end]].decode())
+            end += 1 + query[end]
+        addresses = self.NAMES.get(".".join(labels))
+        # Only for IPv4
+        kind, = struct.unpack("!H", query[end + 1:end + 3])
+        answers = [socket.inet_aton(address)
+                   for address in addresses or [] if kind == 1]
+        status = 0x8180 if addresses is not None else 0x8183
+        reply = query[:2] + struct.pack("!5H", status, 1, len(answers), 0, 0)
+        reply += query[12:end + 5]
+        for answer in answers:
+            reply += struct.pack("!3HIH", 0xc00c, 1, 1, 60, len(answer))
+            reply += answer
+        udp_socket.sendto(reply, self.client_address)
 
 
 TIMER_OPTIONS = ("The options are every=TIME with after=TIME, or once=TIME. "
@@ -2819,7 +2851,9 @@ class Network(TestCase):
     def test_virtual_files(self):
         # The capability is also a short form of -D /net=net
         address = f"{target.server}:{server.port}"
-        self.assertEqual("tcp\nlisten\n", self.ok(
+        names = "tcp\ntcp-listen\n{}dns\nsockets\n".format(
+            "udp\nudp-listen\n" if target.has_udp else "")
+        self.assertEqual(names, self.ok(
             "ocre run --rm -k networking cli.wasm ls /net"))
         for options in ("-k networking", "-D /net=net"):
             with self.subTest(options):
@@ -2829,6 +2863,66 @@ class Network(TestCase):
             f"cli.wasm connect /net/tcp/{address}"))
         self.refuses("ocre create -k networking -D /net=null cli.wasm",
                      "Failed to create container: There are two devices in '/net'")
+
+    @needs("has_network")
+    def test_limits(self):
+        # Each option allows one thing, and nothing else
+        port = target.choose_port()
+        address = f"{target.server}:{server.port}"
+        connect, listen = f"/net/tcp/{address}", f"/net/tcp-listen/{port}"
+        for options, names, possible, others in (
+                ("connect", "tcp\ndns\nsockets\n", connect, (listen,)),
+                ("listen", "tcp-listen\nsockets\n", listen, (connect,)),
+                (f"listen={port}", "tcp-listen\nsockets\n", listen,
+                 (connect, "/net/tcp-listen/0", f"/net/tcp-listen/{port + 1}")),
+                ("connect,listen", "tcp\ntcp-listen\ndns\nsockets\n", connect, ())):
+            with self.subTest(options):
+                device = f"-D /net=net,{options}"
+                self.assertEqual(f"{names}ok\n", self.ok(
+                    f"ocre run --rm {device} cli.wasm ls /net connect {possible} out ok"))
+                for path in others:
+                    self.assertEqual(("", "104\n"), self.run_and_wait(
+                        f"{device} cli.wasm connect {path}"))
+        for options, message in (
+                ("connect=example.com", "The option 'connect' cannot have a value"),
+                ("listen=0", "Invalid value for the option 'listen': '0'"),
+                ("port=80", "The driver 'net' does not have the option 'port'")):
+            with self.subTest(options):
+                self.refuses(f"ocre create -D /net=net,{options} cli.wasm",
+                             f"Failed to create container: {message}")
+        self.refuses("ocre create -D /tcp=tcp_client cli.wasm",
+                     "Failed to create container: The options dst=HOST and port=PORT are needed. If the container has "
+                     "to choose the server, use the driver 'net' with the option 'connect'")
+
+    @needs("has_network")
+    def test_addresses(self):
+        run = "ocre run --rm -k networking cli.wasm"
+        self.assertEqual("192.0.2.1\n", self.ok(
+            f"{run} read /net/dns/192.0.2.1"))
+        # A connection knows both sides. It is the first file that needs a socket.
+        address = f"{target.server}:{server.port}"
+        output = self.ok(
+            f"{run} open /net/tcp/{address} ls /net/sockets read /net/sockets/1")
+        self.assertRegex(
+            output, r"^1\nstate connected\nlocal [\d.]+:\d+\nremote " + re.escape(address) + r"\n$")
+
+    @needs("has_network")
+    @needs("has_localhost")
+    def test_localhost(self):
+        output = self.ok(
+            "ocre run --rm -k networking cli.wasm read /net/dns/localhost")
+        self.assertLessEqual(set(output.splitlines()), {"127.0.0.1", "[::1]"})
+        self.assertTrue(output)
+
+    @needs("name_server_port")
+    def test_names(self):
+        with serve(NameServer, socketserver.ThreadingUDPServer, target.name_server_port):
+            self.assertEqual("192.0.2.1\n", self.ok(
+                "ocre run --rm -k networking cli.wasm read /net/dns/one.test"))
+            for name in ("empty.test", "other.test"):
+                with self.subTest(name):
+                    self.assertEqual(("", "104\n"), self.run_and_wait(
+                        f"-k networking cli.wasm read /net/dns/{name}"))
 
     @needs("has_network")
     def test_sockets_and_files(self):
@@ -2874,12 +2968,20 @@ class TcpServer(TestCase):
         self.assertEqual("0\n", self.ok("ocre wait server"))
 
     def test_net(self):
-        self.device = "-D /net=net"
-        path = f"/net/listen/{self.port}"
+        self.device = f"-D /net=net,listen={self.port}"
+        path = f"/net/tcp-listen/{self.port}"
         self.start(
-            "server", f"open {path} out ready accept {path} x put x hello")
-        self.assertEqual("hello\n", self.receive(self.connect()))
+            "server", f"open {path} out ready accept {path} x put x hello read /net/sockets/2")
+        client = self.connect()
+        self.assertEqual("hello\n", self.receive(client))
         self.assertEqual("0\n", self.ok("ocre wait server"))
+        # The server knows who it was
+        match = re.fullmatch(r"ready\nstate connected\nlocal ([\d.]+):(\d+)\nremote ([\d.]+):(\d+)\n",
+                             self.ok("ocre logs server"))
+        self.assertTrue(match)
+        self.assertEqual(str(self.port), match[2])
+        if target.knows_clients:
+            self.assertEqual(client.getsockname(), (match[3], int(match[4])))
 
     def test_same_device(self):
         # Not the port that QEMU forwards. Through the computer, this would also work without a loopback in the device.
@@ -2964,18 +3066,18 @@ class TcpServer(TestCase):
         # The container chooses the server
         address = f"{target.server}:{server.port}"
         self.assertEqual("This is not WebAssembly\nend\n", self.ok(
-            f"ocre run --rm -D /tcp=tcp_client cli.wasm talk /tcp/{address} 'GET /text.wasm' out '' out end"))
-        for path in ("/tcp", "/tcp/", f"/tcp/{target.server}", f"/tcp/{target.server}:", f"/tcp/x/../{address}/a",
-                     f"/tcp/{target.server}:1"):
+            f"ocre run --rm -D /n=net,connect cli.wasm talk /n/tcp/{address} 'GET /text.wasm' out '' out end"))
+        for path in ("", "/", f"/{target.server}", f"/{target.server}:", f"/x/../{address}/a", f"/{target.server}:1"):
             with self.subTest(path):
                 self.assertEqual(("", "104\n"), self.run_and_wait(
-                    f"-D /tcp=tcp_client cli.wasm connect {path}"))
+                    f"-D /n=net,connect cli.wasm connect /n/tcp{path}"))
 
     @needs("interface")
     def test_interface(self):
         interface = f"interface={target.interface}"
         address = f"{target.server}:{server.port}"
-        for device, path in (("/tcp=tcp_client,", f"/tcp/{address}"), ("/net=net,", f"/net/tcp/{address}")):
+        web = f"tcp_client,dst={target.server},port={server.port},"
+        for device, path in ((f"/web={web}", "/web"), ("/net=net,", f"/net/tcp/{address}")):
             with self.subTest(device):
                 self.assertEqual("This is not WebAssembly\nend\n", self.ok(
                     f"ocre run --rm -D {device}{interface} cli.wasm talk {path} 'GET /text.wasm' out '' out end"))
@@ -3018,10 +3120,102 @@ class TcpServer(TestCase):
 
     @needs("has_no_interfaces")
     def test_no_interface(self):
-        for options in ("tcp_client", "tcp_server,port=80", "net"):
+        for options in ("tcp_client,dst=x,port=80", "tcp_server,port=80", "net"):
             with self.subTest(options):
                 self.refuses(f"ocre create -D /x={options},interface=eth0 cli.wasm",
                              "Failed to create container: The option 'interface' does not work on this system")
+
+
+@needs("has_udp")
+@needs("has_network")
+class Udp(TestCase):
+    """Containers with the driver net, and UDP"""
+
+    def setUp(self):
+        super().setUp()
+        self.port = target.choose_port()
+
+    def start(self, commands, device="/net=net,udp"):
+        """A server for everybody. Returns a socket to talk to it."""
+        path = f"/net/udp-listen/{self.port}"
+        self.ok(f"ocre run -d -n server -D {device} cli.wasm "
+                + commands.format(path))
+        self.wait_until_ready("server")
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(client.close)
+        client.connect((target.address, self.port))
+        return client
+
+    def test_client(self):
+        with serve(UdpAnswer, socketserver.ThreadingUDPServer) as port:
+            path = f"/net/udp/{target.server}:{port}"
+            commands = "cli.wasm connect {0} put {0} hello next {0} 1".format(
+                path)
+            for options in ("-k networking", "-D /net=net,udp"):
+                with self.subTest(options):
+                    self.assertEqual("The server got: hello\n", self.ok(
+                        f"ocre run --rm {options} {commands}"))
+            for options in ("connect", "listen"):
+                with self.subTest(options):
+                    self.assertEqual(("", "104\n"), self.run_and_wait(
+                        f"-D /net=net,{options} {commands}"))
+            if target.interface:
+                self.assertEqual("The server got: hello\n", self.ok(
+                    f"ocre run --rm -D /net=net,interface={target.interface} {commands}"))
+                self.assertEqual(("", "104\n"), self.run_and_wait(
+                    f"-D /net=net,interface=missing {commands}"))
+
+    def test_server(self):
+        client = self.start("connect {0} out ready next {0} 2")
+        client.send(b"one\n")
+        # When the first one is there, the second one cannot be before it
+        for _ in range(100):
+            if self.ok("ocre logs server").endswith("one\n"):
+                break
+            first.wait(0.1)
+        client.send(b"two\n")
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+        match = re.fullmatch(r"ready\n([\d.]+):(\d+)\none\n\1:\2\ntwo\n",
+                             self.ok("ocre logs server"))
+        self.assertTrue(match)
+        if target.knows_clients:
+            self.assertEqual(client.getsockname(), (match[1], int(match[2])))
+
+    @needs("has_exclusive_udp_ports")
+    def test_same_port(self):
+        self.start("connect {0} out ready wait")
+        self.assertEqual(("", "104\n"), self.run_and_wait(
+            f"-k networking cli.wasm connect /net/udp-listen/{self.port}"))
+        # The first one still has it
+        self.assertStatus("RUNNING", "server")
+
+    def test_start_again(self):
+        self.start("connect {0} out ready wait")
+        # TCP and UDP have different ports with the same number
+        self.ok(
+            f"ocre run --rm -k networking cli.wasm connect /net/tcp-listen/{self.port}")
+        for command, status in (("stop", "143\n"), ("start", None), ("kill", "137\n")):
+            self.ok(f"ocre {command} server")
+            if status:
+                self.assertEqual(status, self.ok("ocre wait server"))
+            else:
+                self.wait_until_ready("server")
+        self.ok(
+            f"ocre run --rm -k networking cli.wasm connect /net/udp-listen/{self.port}")
+
+    def test_nobody_reads(self):
+        # What arrives is lost, but it does not stop the rest of the device
+        client = self.start("connect {0} out ready wait")
+        for _ in range(100):
+            client.send(b"x" * 1000)
+            if target.system == "zephyr-qemu":
+                # If too many come at once, the driver discards some. The network card of QEMU does not free their
+                # space, and then never receives anything again. A real one does.
+                time.sleep(0.02)
+        path = f"/net/tcp/{target.server}:{server.port}"
+        self.assertEqual("This is not WebAssembly\nend\n", self.ok(
+            f"ocre run --rm -k networking cli.wasm talk {path} 'GET /text.wasm' out '' out end"))
+        self.assertStatus("RUNNING", "server")
 
 
 class PublicServer(TestCase):
@@ -5013,7 +5207,9 @@ class Attach(TestCase):
 NOT_EVERYWHERE = {
     "has_network": ["ocre pull", "ocre image pull",
                     "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
-                    "-D tcp_server", "-D tcp_server,port=PORT", "-D net"],
+                    "-D tcp_server", "-D tcp_server,port=PORT",
+                    "-D net", "-D net,connect", "-D net,listen", "-D net,listen=PORT"],
+    "has_udp": ["-D net,udp"],
     "interface": ["-D tcp_client,interface=NAME", "-D tcp_server,interface=NAME", "-D net,interface=NAME"],
     "led": ["-D gpio", "-D gpio,name=NAME", "-D gpio,out"],
     "gpio_port": ["-D gpio,port=LABEL", "-D gpio,pin=N"],

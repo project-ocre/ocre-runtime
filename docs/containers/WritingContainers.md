@@ -157,20 +157,24 @@ while (fgets(line, sizeof(line), tick)) {
 
 ## Network
 
-With the `networking` capability, the container has the directory `/net`. For TCP, it only needs the usual functions for files, and no library:
+With the `networking` capability, the container has the directory `/net`. It only needs the usual functions for files, and no library:
 
 | Path | What it is |
 |------|------------|
 | `/net/tcp/HOST:PORT` | `open()` connects to this server |
-| `/net/listen/PORT` | `open()` starts a server on this port, and `accept()` returns a new file for each client |
+| `/net/tcp-listen/PORT` | `open()` starts a server on this port, and `accept()` returns a new file for each client |
+| `/net/udp/HOST:PORT` | Datagrams to this address, and its answers. Each `read()` and `write()` is one of them |
+| `/net/udp-listen/PORT` | Datagrams from everybody, and to everybody. The first line is the address |
+| `/net/dns/NAME` | A text with the addresses of this name |
+| `/net/sockets/N` | A text with the own address of an open file, and with the one of the other side |
 
-The driver [`net`](../using/vfs/drivers/net.md) has the details and an example. If the container only needs one server or one port, use the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md) and [`tcp_server`](../using/vfs/drivers/tcp_server.md) instead of this capability. Then it cannot do anything else in the network.
+The driver [`net`](../using/vfs/drivers/net.md) has the details, and an example for each of them. Its options can also [allow only a part](../using/vfs/drivers/net.md#options), with `-D /net=net` instead of the capability. If the container only needs one server or one port, use the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md) and [`tcp_server`](../using/vfs/drivers/tcp_server.md) instead of this capability. Then it cannot do anything else in the network.
 
-On NuttX and Zephyr, `/net` needs `CONFIG_OCRE_VFS_NET`.
+On NuttX and Zephyr, `/net` needs `CONFIG_OCRE_VFS_NET`. The files for UDP also need `CONFIG_OCRE_VFS_NET_UDP`, which is [not enabled by default](../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr).
 
 ### Functions for sockets
 
-For UDP, and for programs that already use sockets, the runtime engine has its own functions, because WASI preview 1 has no function to create a socket. They need `CONFIG_OCRE_NETWORKING` on NuttX and Zephyr, and a library that gives them the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
+For programs that already use sockets, the runtime engine has its own functions, because WASI preview 1 has no function to create a socket. They need `CONFIG_OCRE_NETWORKING` on NuttX and Zephyr, and a library that gives them the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
 
 1. Include `wasi_socket_ext.h` after `sys/socket.h`.
 2. Compile `wasi_socket_ext.c` together with your program.

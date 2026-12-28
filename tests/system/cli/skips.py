@@ -57,6 +57,8 @@ SKIPS = (
      "The messages of the runtime engine are in the console"),
     ("has_engine_messages_in_log", ("oci",),
      "The daemon is the one of the target 'daemon'"),
+    ("has_exclusive_udp_ports", ("nuttx-sim", "nuttx-sim-remote"),
+     "This simulator creates every socket with SO_REUSEADDR. This is an error of NuttX"),
     ("has_gpio_inputs", ("oci",), PINS_OF_DAEMON),
     ("has_gpio_inputs", ("zephyr-qemu", "zephyr-board", "zephyr-board-remote", *NUTTX, *NUTTX_REMOTE),
      "Of the firmware, only the simulator of Zephyr has pins that can be an output, and then an input"),
@@ -87,6 +89,8 @@ SKIPS = (
      "Nothing tells a firmware that the power goes away"),
     ("has_socket_option", ("daemonless", *SHELLS),
      "Only the command for the daemon of Linux and for other systems has the option -H"),
+    ("has_udp", ("zephyr-board", "zephyr-board-remote"),
+     "The firmware for the boards does not have the files for UDP yet"),
     ("has_users", ("oci", *FIRMWARE),
      "There is only one user"),
     ("has_workdir_option", ("daemon", "daemon-tcp", "daemon-key", "oci", *FIRMWARE),
@@ -102,6 +106,8 @@ SKIPS = (
     ("keeps_images", ("zephyr-qemu",),
      "The flash of this QEMU is only in its memory"),
     ("led", ("oci",), PINS_OF_DAEMON),
+    ("name_server_port", (*LINUX, "zephyr-sim", "zephyr-board", *NUTTX, *REMOTE),
+     "The name server is the one of the computer or of the network, and the test cannot choose it"),
     ("other_interface", ("oci",),
      "The name depends on Docker and Podman"),
     ("other_interface", ZEPHYR + ZEPHYR_REMOTE,
@@ -155,6 +161,10 @@ PUBLISHED = (
      "It does not have the driver"),
     ("has_test_options", FIRMWARE,
      "It does not have them"),
+    ("has_udp", FIRMWARE,
+     "It does not have the files for UDP yet"),
+    ("name_server_port", ("zephyr-qemu",),
+     "It asks the DNS server of QEMU"),
 )
 
 

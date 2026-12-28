@@ -34,7 +34,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **`--rm`**, to remove a container when it exits, also in the background.
 - **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`.
 - **`-v` with a single file**, and with `:ro`, so that the container cannot change it.
-- **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, or a server on any port, as a file. The driver [`net`](docs/using/vfs/drivers/net.md) explains it. The functions for sockets still work.
+- **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, a server on any port, or UDP, as a file. Other files have the addresses of a name, and the address of each client. The driver [`net`](docs/using/vfs/drivers/net.md) explains it, and its options `connect`, `listen` and `udp` allow only a part. On NuttX and Zephyr, UDP is [not enabled by default](docs/using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr). The functions for sockets still work.
 - **[AOT images](docs/containers/WritingContainers.md#aot-images)**, which are compiled to native code.
 - `ocre wait` tells how a container ended: exit code, error, or killed.
 - **The exit status of `ocre run` and `ocre start`** is the one of the container, if it is not detached. The numbers are the same in all the modes, and they are the ones of other container engines: 125 if the container did not start, and 1 if another command failed. The list is in the [commands](docs/using/cli/ocre.md#exit-status). For your own program, `ocre_container_start_and_wait()` gives the exit status.
