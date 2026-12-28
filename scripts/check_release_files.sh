@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Check that a directory has all the files of a release, except for the checksums, and nothing else. They are described in
-# docs/Release.md.
+# docs/contributing/Release.md.
 #
 # Usage: check_release_files.sh DIRECTORY
 

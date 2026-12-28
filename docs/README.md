@@ -5,11 +5,13 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Ocre documentation
 
-Ocre runs containers on devices that are too small for Docker. It works on microcontrollers with [Zephyr](https://zephyrproject.org) or [NuttX](https://nuttx.apache.org), and on Linux.
+Ocre runs containers on devices that are too small for Docker. It works on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org).
 
 A container is a program compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on all of them:
 
-![The same container image runs with Ocre on Zephyr, on NuttX and on Linux](images/portable.svg)
+![The same container image runs with Ocre on Linux, NuttX and Zephyr](images/portable.svg)
+
+Ocre is open source, with the Apache License 2.0. The source code, the releases and the issues are on [GitHub](https://github.com/project-ocre/ocre-runtime).
 
 ## Why Ocre
 
@@ -20,74 +22,145 @@ With Ocre, the firmware has the drivers and Ocre, and each application is a cont
 ![Without Ocre, everything is one program. With Ocre, each application is a container that can be replaced alone.](images/firmware.svg)
 
 - **Change one application at a time.** Download a new image and start it, without flashing the device.
-- **Separate them.** A container only has its own memory. It cannot open files or use the network, unless you [allow it](WritingContainers.md#capabilities).
+- **Separate them.** A container only has its own memory. It cannot open files or use the network, unless you [allow it](containers/WritingContainers.md#capabilities).
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
 - **Develop on your computer.** The container that you tested on Linux is the one that runs on the device.
 
 On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are similar, such as `ocre run`, `ocre ps` and `ocre pull`, but the images are not the same: Ocre cannot run the ones made for Docker.
 
-## I want to try Ocre
+## Using Ocre
 
-- [OCI image](OciImage.md): the quickest way, if you have Docker or Podman
-- [Install on Linux](Packages.md): packages for Debian, Ubuntu, Raspberry Pi OS and Fedora
-- [Get started with Linux](GetStartedLinux.md): build it yourself
-- [Get started with Zephyr](GetStartedZephyr.md)
-- [Get started with NuttX](GetStartedNuttx.md)
-- [Devcontainers](Devcontainers.md): an environment with all the tools already installed
-- [Native build](NativeBuild.md): how to install the tools yourself
+For users: install Ocre, configure it, and run containers.
 
-The samples:
+- [Quick start](using/QuickStart.md): the shortest way to a running container on Linux, NuttX and Zephyr
+- [OCI image](using/OciImage.md): Ocre for Docker and Podman
+- [Install on Linux](using/Packages.md): packages for Debian, Ubuntu, Raspberry Pi OS and Fedora
+- [Firmware of a release](building/samples/firmware.md#the-firmware-of-a-release): ready to flash, for the boards with NuttX or Zephyr
+- [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
 
-- [mini](samples/mini.md): runs a single container
-- [demo](samples/demo.md): runs a few containers, one after the other
-- [firmware](samples/firmware.md): the `ocre` command line in the shell of Zephyr or NuttX
-- [custom-runtime](CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
+### Operating modes
 
-The programs:
+There are four ways to use Ocre, with the same containers and images. The first three have the same `ocre` command:
 
-- [daemon](programs/daemon.md): the `ocred` daemon, and its `ocre` command line, for Linux and NuttX. [Daemon for NuttX](programs/nuttx.md) has what is different there
-- [daemonless](programs/daemonless.md): the `ocre` command line, without a daemon, for Linux
+| Mode | What it is | Where |
+|------|------------|-------|
+| [Daemon for Linux](using/modes/daemon.md) | `ocred` controls the containers, each one has its own process, and `ocre` sends requests to `ocred` | Linux |
+| [Daemonless for Linux](using/modes/daemonless.md) | Only `ocre`, which does the work itself. Each container has its own process | Linux |
+| [Monolithic](using/modes/monolithic.md) | Everything is in one program, and each container is a thread. The details are in [Monolithic for NuttX](using/modes/nuttx.md) and [Monolithic for Zephyr](using/modes/zephyr.md) | NuttX and Zephyr |
+| [Library](using/modes/library.md) | Your own application runs the containers, without `ocre` | Linux, NuttX and Zephyr |
 
-## I want to run my own container
+### Command reference
 
-- [Create and run a custom container](CreateAndRunCustomContainer.md)
-- [Writing containers](WritingContainers.md): how to build an image, what a container can access, and its limits
-- [Virtual files](vfs/README.md): how to give timers, connections, files, devices and messages to a container
-  - [Mounting](vfs/Mounting.md): paths, options, quotes, errors and security
-  - Drivers for files: [null](vfs/drivers/null.md) and [bind](vfs/drivers/bind.md)
-  - Drivers for connections: [pipe](vfs/drivers/pipe.md), [stream](vfs/drivers/stream.md), [tcp_client](vfs/drivers/tcp_client.md), [tcp_server](vfs/drivers/tcp_server.md) and [net](vfs/drivers/net.md)
-  - Drivers for timers and messages: [timer](vfs/drivers/timer.md), [timerfd](vfs/drivers/timerfd.md) and [messages](vfs/drivers/messages.md)
-  - Drivers for hardware: [gpio](vfs/drivers/gpio.md) and [mmio](vfs/drivers/mmio.md)
-  - [From ocre:api to virtual files](vfs/FromOcreApi.md), for containers that were written for older versions
-- [Ocre CLI](cli/commands.md): all the commands and options
-  - What is only true in one place: [ocre with the daemon](cli/daemon.md), [ocred](cli/ocred.md), [ocre without a daemon](cli/daemonless.md) and [ocre in a firmware](cli/firmware.md)
+- [ocre](using/cli/ocre.md): the command, with everything that only one mode or system has
+- [ocred](using/cli/ocred.md): the daemon for Linux
 
-## I want to use Ocre in my application
+They are also the manual pages of the packages, such as `man ocre`.
 
-- [Linux application](EmbeddingOcre.md)
-- [Zephyr application](CustomZephyrApplication.md)
-- [Custom runtime engine](CustomRuntime.md): how to run something that is not WebAssembly
-- [Virtual files in the library](vfs/Library.md), and how to [write your own driver](vfs/WritingDrivers.md) for them
-- [Configuration for Zephyr](ZephyrConfiguration.md): the options, the memory, and what to do if something fails
-- [Architecture](Architecture.md): how the parts work together, on a microcontroller and on Linux
-- [Design](Design.md): the inside of the Ocre Library, and the life of a container in it
-- [State information](StateInformation.md): the files that Ocre keeps, and where
+### Virtual files
 
-## I want to use my own board
+With `ocre run -D`, a container gets timers, connections, files, devices and messages as files:
 
-- [Add a Zephyr board](AddZephyrBoard.md)
-- Boards with their own page, for Zephyr: [b_u585i_iot02a](boards/zephyr/b_u585i_iot02a.md), [esp32s3_devkitc](boards/zephyr/esp32s3_devkitc.md), [native_sim](boards/zephyr/native_sim.md) and [pico_plus2/rp2350b/m33_0/w](boards/zephyr/pico_plus2.md)
-- For NuttX: [Pico Plus 2 W](boards/nuttx/pico_plus2_w.md), [ESP32-S3-DevKitC-1](boards/nuttx/esp32s3_devkitc.md), and the [simulator and QEMU](boards/nuttx/simulator_and_qemu.md)
+- [Using virtual files](using/vfs/README.md): what they are, a first example, and which drivers there are
+- [Mounting](using/vfs/Mounting.md): paths, options, quotes, errors and security
 
-## I want to change Ocre
+### VFS drivers
 
-- [Contributing](../.github/CONTRIBUTING.md)
-- Build system: [Linux](BuildSystemLinux.md) and [Zephyr](BuildSystemZephyr.md)
-- Tests: [which ones to run](tests/README.md), [system](tests/SystemTests.md), [unit](tests/UnitTests.md), [memory leaks](tests/LeakChecks.md), [static analysis](tests/StaticAnalysis.md), [coverage](tests/CoverageReports.md), [packages](tests/PackageTests.md) and [hardware](../tests_hw/README.md)
-- [Platform](Platform.md): what Ocre needs from the operating system, and how it is done on Linux, Zephyr and NuttX
-- [Daemon protocol](DaemonProtocol.md): the messages between the daemon and its clients, to write a client in another language
-- [How virtual files work](vfs/Internals.md): from the program in a container to the driver
-- [Versioning](Versioning.md), [release procedure](Release.md) and [changelog](../CHANGELOG.md)
-- [SBOM and licenses](Sbom.md): what is in the programs and in the firmware, and which licenses are accepted
-- [GitHub Workflows](GithubWorkflows.md): what CI does with a pull request
-- [Render the documentation](RenderDocs.md) as a website, with an API reference
+One page for each driver, with its options and examples:
+
+- Files: [null](using/vfs/drivers/null.md) and [bind](using/vfs/drivers/bind.md)
+- Connections: [pipe](using/vfs/drivers/pipe.md), [stream](using/vfs/drivers/stream.md), [tcp_client](using/vfs/drivers/tcp_client.md), [tcp_server](using/vfs/drivers/tcp_server.md) and [net](using/vfs/drivers/net.md)
+- Timers and messages: [timer](using/vfs/drivers/timer.md), [timerfd](using/vfs/drivers/timerfd.md) and [messages](using/vfs/drivers/messages.md)
+- Hardware: [gpio](using/vfs/drivers/gpio.md) and [mmio](using/vfs/drivers/mmio.md)
+
+## Developing containers
+
+For developers of containers: write your own programs for them.
+
+- [Writing containers](containers/WritingContainers.md): how to build an image, what a container can access, and its limits
+- [From ocre:api to virtual files](containers/FromOcreApi.md), for containers that were written for older versions
+
+## Building and integrating
+
+For integrators: build Ocre, and make it a part of your own product.
+
+- [Devcontainers](building/Devcontainers.md): an environment with all the tools for the three systems
+- [Building for Linux](building/Linux.md)
+- [Building for NuttX](building/Nuttx.md)
+- [Building for Zephyr](building/Zephyr.md)
+
+### Samples
+
+The firmware is ready to use. The others are small programs that show how to use the Ocre Library:
+
+- [firmware](building/samples/firmware.md): the shell with the `ocre` command for a board, with NuttX or Zephyr
+- [mini](building/samples/mini.md): runs a single container
+- [demo](building/samples/demo.md): runs a few containers, one after the other
+- [custom-runtime](building/application/CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
+
+The Pico Plus 2 W and the ESP32-S3-DevKitC-1 work with both systems, so you can choose. Each one has a page for [NuttX](#nuttx-boards) and one for [Zephyr](#zephyr-boards).
+
+### NuttX boards
+
+- [Simulator (sim)](building/boards/nuttx/simulator.md): a program for Linux, so no board is needed
+- [QEMU](building/boards/nuttx/qemu.md): an emulated board with an Arm processor
+- [Pico Plus 2 W](building/boards/nuttx/pico_plus2_w.md) of Pimoroni
+- [ESP32-S3-DevKitC-1](building/boards/nuttx/esp32s3_devkitc.md) of Espressif
+- [Add a board](building/boards/AddNuttxBoard.md): what it needs, and which files to add
+
+### Zephyr boards
+
+- [Simulator (native_sim)](building/boards/zephyr/simulator.md): a program for Linux, so no board is needed
+- [QEMU](building/boards/zephyr/qemu.md): an emulated board with an Arm processor
+- [Pico Plus 2 W](building/boards/zephyr/pico_plus2_w.md) of Pimoroni
+- [ESP32-S3-DevKitC-1](building/boards/zephyr/esp32s3_devkitc.md) of Espressif
+- [B-U585I-IOT02A](building/boards/zephyr/b_u585i_iot02a.md) of ST
+- [Add a board](building/boards/AddZephyrBoard.md): what it needs, and which files to add
+
+### Ocre in your application
+
+- [Ocre Library](building/application/OcreLibrary.md): your application runs the containers. How to use it, on all the systems
+- [Client library](building/application/ClientLibrary.md): your application controls the containers of `ocred`, on Linux and NuttX
+- [Linux application](building/application/CustomLinuxApplication.md): how to add the library to the build
+- [NuttX application](building/application/CustomNuttxApplication.md)
+- [Configuration for NuttX](building/application/NuttxConfiguration.md): the options, the memory, and what to do if something fails
+- [Zephyr application](building/application/CustomZephyrApplication.md)
+- [Configuration for Zephyr](building/application/ZephyrConfiguration.md): the same for Zephyr
+- [Containers that start again](building/application/ContainerLifetime.md), remove themselves, or stay after a restart of the device
+- [Custom runtime engine](building/application/CustomRuntime.md): how to run something that is not WebAssembly
+- [Virtual files in the library](building/application/VirtualFiles.md): how your application gives them to a container
+- [Writing a VFS driver](building/application/WritingDrivers.md): how your application serves virtual files itself
+
+## How Ocre works
+
+For everybody who wants to know what is inside.
+
+- [Architecture](how-it-works/Architecture.md): how the parts work together, on a microcontroller and on Linux
+- [Design](how-it-works/Design.md): the inside of the Ocre Library, and the life of a container in it
+- [Platform](how-it-works/Platform.md): what Ocre needs from the operating system, and how it is done on Linux, NuttX and Zephyr
+- [State information](how-it-works/StateInformation.md): the files that Ocre keeps, and where
+- [Virtual files (VFS)](how-it-works/VirtualFiles.md): how they work inside, from the program in a container to the driver
+- [Control protocol](how-it-works/ControlProtocol.md): the messages between `ocred` and the programs that control the containers, to write a client in another language
+
+## Contributing
+
+For contributors: change Ocre, test it, and release it.
+
+- [Contributing](../.github/CONTRIBUTING.md): how to send a change
+- [Linux build system](contributing/BuildSystemLinux.md), [NuttX build system](contributing/BuildSystemNuttx.md) and [Zephyr build system](contributing/BuildSystemZephyr.md)
+- [GitHub workflows](contributing/GithubWorkflows.md): what CI does with a pull request
+- [Versioning](contributing/Versioning.md)
+- [Release procedure](contributing/Release.md) and [changelog](../CHANGELOG.md)
+- [SBOM and licenses](contributing/Sbom.md): what is in the programs and in the firmware, and which licenses are accepted
+- [Render the documentation](contributing/RenderDocs.md) as a website, with an API reference
+
+### Tests
+
+- [Test overview](contributing/tests/README.md): which tests to run for a change, and how
+- [Unit tests](contributing/tests/UnitTests.md): one component at a time
+- [System tests](contributing/tests/SystemTests.md): the library with real containers
+- [End-to-end tests](contributing/tests/EndToEndTests.md): the `ocre` command, used as a user does
+- [Package tests](contributing/tests/PackageTests.md): the packages for Linux, and the OCI image
+- [Static analysis](contributing/tests/StaticAnalysis.md): looks for bugs in the code without running it
+- [Leak checks](contributing/tests/LeakChecks.md): memory leaks and errors
+- [Coverage reports](contributing/tests/CoverageReports.md): which lines of the code the tests execute
+- [Tests on real hardware](../tests_hw/README.md)

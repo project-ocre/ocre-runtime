@@ -47,7 +47,7 @@ CFLAGS += -DOCRE_TEST_CLIENT -include ../../system/ocre/generated/client_names.h
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/src/ipc/include
 endif
 
-# Only for the suite of the virtual files: the driver of docs/vfs/WritingDrivers.md, which build.sh takes out of the page
+# Only for the suite of the virtual files: the driver of docs/building/application/WritingDrivers.md, which build.sh takes out of the page
 
 ifneq ($(OCRE_TEST_EXAMPLES),)
 CSRCS += temperature.c

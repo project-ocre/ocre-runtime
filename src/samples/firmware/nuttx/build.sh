@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Build the firmware sample for NuttX. Check docs/samples/firmware.md.
+# Build the firmware sample for NuttX. Check docs/building/samples/firmware.md.
 #
 # Usage: build.sh [OPTION...] BOARD [BUILD_DIR]
 #

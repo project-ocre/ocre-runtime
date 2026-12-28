@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# The QEMU of Ubuntu 24.04 is too old: see docs/boards/nuttx/simulator_and_qemu.md. So build only what the tests use.
+# The QEMU of Ubuntu 24.04 is too old: see docs/building/boards/nuttx/qemu.md. So build only what the tests use.
 
 FROM ubuntu:24.04 AS qemu
 

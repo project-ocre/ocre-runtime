@@ -12,7 +12,7 @@ ocre_add_unit_test(protocol
 
 # A test compares the requests with the page that describes them
 target_compile_definitions(test_protocol PRIVATE
-    OCRE_PROTOCOL_PAGE="${CMAKE_CURRENT_LIST_DIR}/../../../docs/DaemonProtocol.md"
+    OCRE_PROTOCOL_PAGE="${CMAKE_CURRENT_LIST_DIR}/../../../docs/how-it-works/ControlProtocol.md"
 )
 
 ocre_add_unit_test(transport

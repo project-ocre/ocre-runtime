@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The settings of a container that are saved, as described in docs/StateInformation.md */
+/* The settings of a container that are saved, as described in docs/how-it-works/StateInformation.md */
 
 #include <errno.h>
 #include <stdlib.h>

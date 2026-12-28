@@ -8,7 +8,7 @@
 system.
 
 It takes the artifacts of CI, each one in a directory with its name, and keeps
-only what somebody needs who flashes the firmware. Check docs/Release.md.
+only what somebody needs who flashes the firmware. Check docs/contributing/Release.md.
 """
 
 import argparse
@@ -42,7 +42,7 @@ Then write merged.hex.
 
 This also replaces the storage of the board, so all the images, volumes and containers there are
 removed."""),
-    Firmware("zephyr", "pico_plus2_rp2350b_m33_0_w", "Pimoroni Pico Plus 2 W", "zephyr/pico_plus2.md",
+    Firmware("zephyr", "pico_plus2_rp2350b_m33_0_w", "Pimoroni Pico Plus 2 W", "zephyr/pico_plus2_w.md",
              ("zephyr/zephyr.uf2",), BOOT.format(file="zephyr.uf2")),
     Firmware("zephyr", "esp32s3_devkitc_esp32s3_procpu",
              "ESP32-S3-DevKitC-1, with a module that has R8 in its name", "zephyr/esp32s3_devkitc.md",
@@ -72,8 +72,8 @@ How to flash it
 Then open the serial console, with 115200 baud, and type "ocre". There are no images in the firmware,
 so get them with "ocre pull". The page of the board explains the connection, Wi-Fi and everything else:
 
-{url}/docs/boards/{page}
-
+{url}/docs/building/boards/{page}
+{ssh}
 For downloads with https, the firmware trusts the certificate authorities of GitHub and of other large
 services. For another one, build your own firmware. This is the list:
 
@@ -84,6 +84,14 @@ Other files
 
 LICENSES.txt     The licenses of everything in the firmware. If you give it to others, add this file
 sbom.spdx.json   The list of everything in the firmware (SBOM), in the format SPDX
+"""
+
+# Only the firmware for NuttX has it
+SSH = """
+The firmware has an SSH server, for the shell over the network. There is no user in it, so nobody can
+log in until you create one with "useradd", in the serial console. This page explains it:
+
+{url}/docs/using/modes/nuttx.md#ssh
 """
 
 
@@ -117,10 +125,12 @@ def create(firmware, artifacts, output, version):
     created = check(firmware, directory, version)
     time = datetime.datetime.strptime(
         created, "%Y-%m-%dT%H:%M:%SZ").timetuple()[:6]
+    url = f"{REPOSITORY}/blob/v{version}"
     readme = README.format(
         version=version, system={"zephyr": "Zephyr", "nuttx": "NuttX"}[
             firmware.system], title=firmware.title,
-        instructions=firmware.instructions, url=f"{REPOSITORY}/blob/v{version}", page=firmware.page)
+        instructions=firmware.instructions, url=url, page=firmware.page,
+        ssh=SSH.format(url=url) if firmware.system == "nuttx" else "")
 
     name = f"ocre-firmware-{version}-{firmware.system}-{firmware.board}"
     contents = {"README.txt": readme.encode()}

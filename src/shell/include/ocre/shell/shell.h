@@ -46,7 +46,7 @@ struct ocre_shell_io {
  * @return The exit status of the command, for who typed it: 0 on success, 1 on failure, 130 if the user did not want to
  * wait anymore, and 125 if "run" or "start" did not start the container. For "run" and "start" of a container that is
  * not detached, it is the exit code of the container, or 128 plus the reason if it was terminated. The list is in
- * docs/cli/commands.md.
+ * docs/using/cli/ocre.md.
  */
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[]);
 

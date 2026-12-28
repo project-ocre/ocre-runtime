@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Containers in a context, as defined in <ocre/context.h> and docs/StateInformation.md */
+/* Containers in a context, as defined in <ocre/context.h> and docs/how-it-works/StateInformation.md */
 
 #include <errno.h>
 #include <fcntl.h>

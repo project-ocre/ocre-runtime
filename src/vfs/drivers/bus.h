@@ -17,7 +17,7 @@
  * same bus in their options, are in the same one.
  *
  * This is what the drivers that connect containers have in common: the option and the names. How the
- * containers then reach each other is not here. Check docs/vfs/Internals.md.
+ * containers then reach each other is not here. Check docs/how-it-works/VirtualFiles.md.
  *
  * A mount has one struct ocre_vfs_bus. The functions are only called by the functions of a driver, so they need no
  * lock. All of them return a negative errno value on failure.

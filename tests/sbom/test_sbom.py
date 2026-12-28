@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the scripts for the SBOM, with a very small program. Check docs/Sbom.md."""
+"""Test the scripts for the SBOM, with a very small program. Check docs/contributing/Sbom.md."""
 
 import json
 import os

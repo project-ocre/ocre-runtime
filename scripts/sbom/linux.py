@@ -9,7 +9,7 @@
 It has the source files that are really in the programs. The debug information
 of a program has the names of the files that were compiled for it, and the
 compiler knows which headers they include. So the build needs -DOCRE_SBOM=ON.
-Check docs/Sbom.md.
+Check docs/contributing/Sbom.md.
 """
 
 import argparse

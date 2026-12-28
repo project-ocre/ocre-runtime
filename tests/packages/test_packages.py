@@ -7,7 +7,7 @@
 """Test the packages for Linux in a clean container of Docker, with systemd.
 
 A restart of the container is a restart of the system: systemd ends all the
-programs, and starts the services again. Check docs/tests/PackageTests.md.
+programs, and starts the services again. Check docs/contributing/tests/PackageTests.md.
 """
 
 import argparse
@@ -127,7 +127,7 @@ class PackageTest:
 
     def install_as_documented(self, section):
         """Run the commands of the documentation exactly as they are there. The last one is the check that it works."""
-        text = (ROOT / "docs/Packages.md").read_text().split(
+        text = (ROOT / "docs/using/Packages.md").read_text().split(
             f"\n### {section}\n")[1].split("\n## ")[0].split("\n### ")[0]
         deb, rpm, *commands = [
             block.split("```")[0] for block in text.split("```sh\n")[1:]]
@@ -245,6 +245,11 @@ class PackageTest:
         for path in manuals:
             self.assertEqual("", self.run_command(
                 f"MANWIDTH=80 {man} --warnings -E UTF-8 -l -Tutf8 -Z {path} 2>&1 > /dev/null"), path)
+        # Nothing that only exists on the other systems
+        self.assertEqual("", self.run_command(
+            "for page in " + " ".join(manuals) +
+            "; do zcat $page | grep -HE --label=$page "
+            "'NuttX|Zephyr|[Mm]onolithic|MCUmgr|CONFIG_'; done | grep -v https:// || true"))
         # The page of the program has all the commands, and the links between the pages are names of pages
         page = self.run_command(f"MANWIDTH=200 {man} ocre")
         for text in ("container create", "volume rm", "ocre-vfs(7)", "ocre-vfs-mounting(7)"):
@@ -492,7 +497,7 @@ class Daemon(PackageTest, unittest.TestCase):
         self.assertNotIn(group, status("Groups"))
 
         lines = (
-            ROOT / "docs/Packages.md").read_text().split("```ini\n")[1].split("```")[0]
+            ROOT / "docs/using/Packages.md").read_text().split("```ini\n")[1].split("```")[0]
         directory = "/etc/systemd/system/ocred.service.d"
         self.run_command(f"mkdir {directory} && printf '%s' '{lines}' > {directory}/override.conf && "
                          "usermod -aG dialout ocre && systemctl daemon-reload && systemctl restart ocred.service")

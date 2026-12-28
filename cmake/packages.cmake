@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Packages for the distributions of Linux. Check docs/Packages.md.
+# Packages for the distributions of Linux. Check docs/using/Packages.md.
 
 set(CPACK_PACKAGE_NAME ocre)
 set(CPACK_PACKAGE_VENDOR "Project Ocre")

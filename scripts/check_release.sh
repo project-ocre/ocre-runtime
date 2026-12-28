@@ -67,8 +67,8 @@ URL="https://github.com/$REPOSITORY/blob/v$VERSION"
 
 ### How to get it
 
-- **Linux:** the packages below, for [Debian, Ubuntu, Raspberry Pi OS and Fedora]($URL/docs/Packages.md#install).
-- **Docker and Podman:** the [OCI image]($URL/docs/OciImage.md) \`ghcr.io/$REPOSITORY/ocre:$VERSION\`.
+- **Linux:** the packages below, for [Debian, Ubuntu, Raspberry Pi OS and Fedora]($URL/docs/using/Packages.md#install).
+- **Docker and Podman:** the [OCI image]($URL/docs/using/OciImage.md) \`ghcr.io/$REPOSITORY/ocre:$VERSION\`.
 - **Boards:** the archives \`ocre-firmware-...\` below, for Zephyr and NuttX. Each one has a \`README.txt\` that explains how to flash it.
 - **Source code:** \`ocre-runtime-$VERSION.tar.gz\`. The archives with the name "Source code" are not complete.
 

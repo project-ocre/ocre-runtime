@@ -108,7 +108,7 @@ if(SANITIZER STREQUAL "thread")
     target_compile_definitions(test_vfs PRIVATE OCRE_TEST_FEW_RANDOM_RUNS)
 endif()
 
-# The driver of docs/vfs/WritingDrivers.md also has its tests in vfs.c
+# The driver of docs/building/application/WritingDrivers.md also has its tests in vfs.c
 target_sources(test_vfs PRIVATE
     ${OCRE_DOCS_EXAMPLES_DIR}/temperature.c
 )
@@ -117,7 +117,7 @@ target_include_directories(test_vfs PRIVATE
     ${OCRE_DOCS_EXAMPLES_DIR}
 )
 
-# The applications in docs/vfs, with the commands of the page
+# The applications in the pages about virtual files, with the commands of the page
 add_executable(docs_library
     ${OCRE_DOCS_EXAMPLES_DIR}/library.c
 )

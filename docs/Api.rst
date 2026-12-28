@@ -50,7 +50,8 @@ Runtime engine
 Drivers of virtual files
 ------------------------
 
-These are not in ``<ocre/ocre.h>``: include ``<ocre/vfs.h>``. :doc:`vfs/WritingDrivers` explains how to write a driver with them.
+These are not in ``<ocre/ocre.h>``: include ``<ocre/vfs.h>``. :doc:`building/application/WritingDrivers`
+explains how to write a driver with them.
 
 **This interface is experimental:** it can still change in a later version of Ocre.
 

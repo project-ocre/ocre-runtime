@@ -11,7 +11,7 @@ port.
 
 These tests are currently disabled in CI, because the runner with the board is offline.
 
-To test a change on your own board, use the [end-to-end tests](../docs/tests/SystemTests.md#on-a-real-board) instead. They
+To test a change on your own board, use the [end-to-end tests](../docs/contributing/tests/EndToEndTests.md#on-a-real-board) instead. They
 work with more boards, and also with NuttX.
 
 ## Overview
@@ -43,6 +43,8 @@ Each test group is a directory in `/tests_hw/groups/`:
 | `daemonless-webserverComplex` | The `firmware` sample, with the image `webserver-complex.wasm` and a network | It sends HTTP requests to the server in the container |
 | `flashValidation` | A firmware that prints `Hello World from Ocre!` | The output. The workflow does not use this group |
 
+The names with `daemonless` are old. These two groups test the [monolithic mode](../docs/using/modes/monolithic.md), and not [daemonless](../docs/using/modes/daemonless.md), which is only for Linux.
+
 ## Running a test group
 
 Flash the firmware of the group first. The workflow has the commands for this. Then run the group from the `tests_hw`
@@ -60,7 +62,7 @@ The command prints if the group passed, and fails if a test case failed. The out
 This needs `jq`, and Python with the packages `pyserial`, `pexpect` and `requests`. The test cases use the serial port
 `/dev/ttyACM0`. The address of the board for the HTTP requests is in `testlib.py`.
 
-## Adding Test Groups, Test Suites, and Test Cases
+## Adding test groups, test suites, and test cases
 
 To add a test group, you must create a new directory under the /tests_hw/groups/ dir, named after the new test group. Then,
 add a config.json file in the directory according to the format given below. Finally, add a step to the

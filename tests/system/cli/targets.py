@@ -25,7 +25,7 @@ from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, Nutt
 
 
 class Target:
-    #: The examples in docs/vfs that can run on it. Check tests/system/docs/examples.py.
+    #: The examples of the virtual files that can run on it. Check tests/system/docs/examples.py.
     examples = ()
 
     #: Its name in skips.py
@@ -36,6 +36,9 @@ class Target:
 
     #: What "ocre version" shows
     mode = None
+
+    #: Which parts of docs/using/cli are for it: one of the names in docs/guards.py
+    reader = None
 
     #: The environment variable for what the first option does
     variable = None
@@ -395,6 +398,7 @@ class Linux(Target):
 class Daemonless(Linux):
     system = "daemonless"
     mode = "daemonless"
+    reader = "daemonless"
     variable = "OCRE_WORKDIR"
     verbose_message = "\n<inf> "
     has_workdir_option = True
@@ -417,6 +421,7 @@ class Daemonless(Linux):
 class Daemon(Linux):
     system = "daemon"
     mode = "daemon"
+    reader = "daemon"
     variable = "OCRE_SOCKET"
     has_socket_option = True
     verbose_message = ": start (id=c)\nhello\nResponse: ok\n"
@@ -500,7 +505,8 @@ class Daemon(Linux):
 
 
 class OciImage(Daemon):
-    """The daemon is in the OCI image, and the command line is in this computer. It is used as docs/OciImage.md says."""
+    """The daemon is in the OCI image, and the command line is in this computer. It is used as
+    docs/using/OciImage.md says."""
 
     system = "oci"
     can_signal_processes = False
@@ -519,7 +525,7 @@ class OciImage(Daemon):
 
     name = "ocre-img-test-end-to-end"
     documentation = pathlib.Path(
-        __file__).resolve().parents[3] / "docs/OciImage.md"
+        __file__).resolve().parents[3] / "docs/using/OciImage.md"
 
     def __init__(self, ocre, image):
         super().__init__(ocre, "ocred")
@@ -613,6 +619,7 @@ class OciImage(Daemon):
 
 class Zephyr(Target):
     mode = "monolithic"
+    reader = "zephyr"
     has_shutdown = False
     can_signal_processes = False
     can_change_files = False
@@ -811,6 +818,7 @@ class Nuttx(Target):
 
     mode = "monolithic"
     is_nuttx = True
+    reader = "nuttx"
     led = "led0"
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}

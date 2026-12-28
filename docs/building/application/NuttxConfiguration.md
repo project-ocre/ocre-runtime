@@ -1,0 +1,418 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Configuration for NuttX
+
+This page is for developers of an application that uses Ocre on NuttX. It explains how to choose its configuration: which options to enable, how much memory is needed, and what to do if something fails.
+
+To add Ocre to an application, check [NuttX application](CustomNuttxApplication.md). To support a new board, check [Add a NuttX board](../boards/AddNuttxBoard.md). [Configuration for Zephyr](ZephyrConfiguration.md) is the same page for that system: most of the options of Ocre have the same names, but other defaults.
+
+## Start from this
+
+These options are enough for an application that runs one simple container, such as the `mini` sample. Add them to the configuration of your board:
+
+```text
+CONFIG_SYSTEM_OCRE=y
+
+# Your application uses the library, so there is no ocred
+# CONFIG_SYSTEM_OCRE_DAEMON is not set
+
+# Sockets for the input of the containers. A network device is not necessary
+CONFIG_NET=y
+CONFIG_NET_IPv4=y
+CONFIG_NET_LOCAL=y
+
+# Lock of the working directory
+CONFIG_FS_LOCK_BUCKET_SIZE=8
+
+# Random numbers
+CONFIG_DEV_URANDOM=y
+
+# Milliseconds. With 0, a container that only computes never lets another container run
+CONFIG_RR_INTERVAL=10
+
+# The name of an image can be long. The default is 32 characters
+CONFIG_NAME_MAX=128
+```
+
+Also mount a file system for the [storage](#storage). Then enable the features that your containers need.
+
+If you call the Ocre Library, give 8 KB of stack to that thread. For a program of the shell, this is `STACKSIZE` in its `Makefile`.
+
+These are the options that Ocre needs. If one is missing, "Ocre container runtime" is not in the menu:
+
+| Option | Why |
+|--------|-----|
+| `CONFIG_BUILD_FLAT` | It is the only build that is supported |
+| `CONFIG_NET`, `CONFIG_NET_LOCAL`, and `CONFIG_NET_IPv4` or `CONFIG_NET_IPv6` | Input of the containers, and sockets. A network device is not necessary |
+| `CONFIG_DEV_URANDOM` or `CONFIG_DEV_RANDOM` | Random numbers |
+| `CONFIG_DEV_NULL` | Input of the detached containers. It is enabled if `CONFIG_DEFAULT_SMALL` is not |
+| `CONFIG_INTERPRETERS_WAMR` | **It must be disabled**, because Ocre brings its own version of this runtime engine |
+| `CONFIG_FS_LOCK_BUCKET_SIZE` | Lock of the working directory. It must not be 0 |
+| `CONFIG_DISABLE_PTHREAD` | It must be disabled |
+
+`src/samples/firmware/nuttx` has complete configurations: `prj.conf` is for all the boards, and the directory `boards` has a file for each one.
+
+## Features
+
+By default, almost everything is enabled that the options of NuttX allow. **If a container asks for a capability that is not enabled here, it is ignored without an error.** The exception is `ocre:shared_heap`: without `CONFIG_OCRE_SHARED_HEAP`, the container is not created.
+
+| Option | What it enables | Capability of the container | Default |
+|--------|-----------------|-----------------------------|---------|
+| `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` | Yes |
+| `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](ContainerLifetime.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None | Yes, with `ocred` |
+| `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of NuttX](#networking) | `networking` | Yes, with IPv4 and TCP |
+| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP | `networking` | Yes, with IPv4 and TCP |
+| `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` | No |
+| `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | Yes |
+| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
+| `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/nuttx.md), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
+| `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_pull_image()`, to download images with http. This is an option of the NuttX applications | None | No |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None | No |
+
+[Writing containers](../../containers/WritingContainers.md#capabilities) explains what each capability gives.
+
+### The ocre command
+
+`CONFIG_SYSTEM_OCRE_DAEMON` and `CONFIG_SYSTEM_OCRE_CLI` add the programs [`ocred` and `ocre`](../../using/modes/nuttx.md) to the shell of NuttX. They need these options of NuttX:
+
+| Option | Why |
+|--------|-----|
+| `CONFIG_NET_LOCAL_SCM` | `ocre` gives its terminal to `ocred` |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre pull` |
+
+And these ones make it work well. Our firmware has all of them:
+
+| Option | Why |
+|--------|-----|
+| `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | [Ctrl-C](../../using/modes/nuttx.md#ctrl-c-and-ctrl-d) ends a program |
+| `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](../../contributing/BuildSystemNuttx.md#changes-in-nuttx). The build then needs the library `libelf` |
+| `CONFIG_SCHED_PROCESS_GROUPS` | Ctrl-C ends all the programs of a pipe |
+| `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. The `ocre` command then has its own memory, with `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
+| `CONFIG_NSH_PIPELINE` | [Pipes](../../using/modes/nuttx.md#files-and-pipes) |
+| `CONFIG_NSH_MAXARGUMENTS`, `CONFIG_LINE_MAX` | By default, the shell only accepts 7 arguments. For example, `32` and `512` |
+| `CONFIG_UART0_RXBUFSIZE`, or the one of your console | If a long command arrives at once, for example because you paste it, what does not fit here is lost. For example, `1024` |
+| `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE`, `CONFIG_NETUTILS_DROPBEAR_SHELL_STACKSIZE` | The [stacks](#stacks) of the shells |
+| `CONFIG_PRIORITY_INHERITANCE` | The containers have a lower [priority](#threads). Without this option, `ocred` can wait for a lock of a container that does not get the processor |
+
+These are its own options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of `ocred` the containers [start again](../../using/modes/nuttx.md#after-a-restart) |
+| `CONFIG_OCRE_MAX_COMMANDS` | 8 | How many `ocre` commands can run at the same time, from 2 to 64 |
+| `CONFIG_SYSTEM_OCRE_HEAPSIZE` | 16384, or 1114112 in the simulator | Memory of the `ocre` command, in bytes, in addition to its stack. If a command needs more, it fails with a message: with the default, this is `ocre images` with more than about 50 images |
+| `CONFIG_OCRE_SOCKET_PATH` | `/var/run/ocre.sock` | The local socket of `ocred` |
+| `CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY` | 100 | Priority of `ocred`, from 2 to 255. The containers have [one less](#threads) |
+
+### SSH
+
+The SSH server for the [shell over the network](../../using/modes/nuttx.md#ssh) is `dropbear`, from the NuttX applications. Our firmware has it, and can be built [without it](../samples/firmware.md#without-ssh). In your own system, it needs a network, and these options:
+
+```text
+CONFIG_NETUTILS_DROPBEAR=y
+# Start it together with the shell. This also adds the command useradd
+CONFIG_NSH_DROPBEAR=y
+# Higher than the shell, so that a container never blocks it
+CONFIG_NETUTILS_DROPBEAR_PRIORITY=110
+
+# The key and the passwords, in the flash
+CONFIG_NETUTILS_DROPBEAR_HOSTKEY_PATH="/data/ssh_host_key"
+CONFIG_FSUTILS_PASSWD=y
+CONFIG_FSUTILS_PASSWD_PATH="/data/passwd"
+
+# What it needs from NuttX
+CONFIG_ALLOW_BSD_COMPONENTS=y
+CONFIG_CRYPTO=y
+CONFIG_CRYPTO_CRYPTODEV=y
+CONFIG_CRYPTO_CRYPTODEV_SOFTWARE_CRYPTO=y
+CONFIG_CRYPTO_RANDOM_POOL=y
+CONFIG_CRYPTO_SW_AES=y
+CONFIG_PSEUDOTERM=y
+CONFIG_SCHED_HAVE_PARENT=y
+CONFIG_SCHED_CHILD_STATUS=y
+CONFIG_SCHED_WAITPID=y
+CONFIG_LIBC_GAISTRERROR=y
+CONFIG_ARCH_SETJMP_H=y
+CONFIG_NETUTILS_CODECS=y
+CONFIG_CODECS_BASE64=y
+
+# For scp
+CONFIG_PIPES=y
+```
+
+The two files must be in a file system that is still there after a restart. The directories must exist. By default, both files are in `/etc`, which cannot be written on most boards.
+
+The server creates its key when it starts for the first time. This is only secure with [good random numbers](#random-numbers), as for https. **The simulator and QEMU have none, so others can predict the key there.** Only use the server for tests there.
+
+This has a cost, which was measured with our firmware:
+
+| | Pico Plus 2 W | ESP32-S3 |
+|---|---|---|
+| Flash | About 180 KB | About 180 KB |
+| Static RAM | About 4 KB | About 4 KB |
+| Heap, with one user connected | About 134 KB | About 127 KB of the external RAM, and 7.4 KB of the internal one |
+
+About half of the heap is already needed while the server waits. Most of this is its stack.
+
+These options have a default that is usually right:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_NETUTILS_DROPBEAR_PORT` | 2222 | The port. The usual one for SSH is 22 |
+| `CONFIG_NETUTILS_DROPBEAR_STACKSIZE` | 65536 | The stack of the server, in bytes. In our test in QEMU, one login used 5928 |
+| `CONFIG_NETUTILS_DROPBEAR_SHELL_STACKSIZE` | 8192 | The stack of the shell |
+| `CONFIG_NETUTILS_DROPBEAR_SCP` | Yes, with `CONFIG_PIPES` | Copy files with `scp` |
+| `CONFIG_NSH_DISABLE_DROPBEARSTART` | No | Do not start the server together with the shell. Then type `dropbear &`. Our firmware does this, because the random numbers of the ESP32-S3 are only good while its Wi-Fi is on, and the server creates its key at the first start |
+
+The NuttX documentation has [more about it](https://nuttx.apache.org/docs/latest/applications/netutils/dropbear/index.html).
+
+### Networking
+
+`CONFIG_OCRE_NETWORKING` needs the network of NuttX with IPv4:
+
+```text
+CONFIG_NET=y
+CONFIG_NET_IPv4=y
+CONFIG_NET_TCP=y
+CONFIG_NET_UDP=y
+```
+
+It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. For names, NuttX needs `CONFIG_NETDB_DNSCLIENT`. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
+
+`CONFIG_OCRE_NETWORKING` does not configure the network interface. The user or the application has to do it, for example with `ifup` and `renew` in the shell. Ocre does not wait for the network either.
+
+**With Wi-Fi,** also set these two options. By default, NuttX only waits 0.1 seconds for the hardware address of another device. If this device saves power, it can need longer, and then the first connection to it fails with `No route to host`. Our firmware waits up to 3 seconds:
+
+```text
+CONFIG_ARP_SEND_MAXTRIES=15
+CONFIG_ARP_SEND_DELAYMSEC=200
+```
+
+### Downloads with https
+
+By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware for real boards uses. The certificates come from the option `-t` of its script, and the check of the date is off:
+
+| Option | What it is |
+|--------|------------|
+| `CONFIG_CRYPTO_MBEDTLS` | Mbed TLS, from the NuttX applications |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre pull` |
+| `CONFIG_OCRE_HTTPS_CA_FILES` | The [trusted certificates](#trusted-certificates) |
+| `CONFIG_MBEDTLS_HAVE_TIME_DATE` | Refuse [expired certificates](#expired-certificates), if the device knows the date |
+| `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` is enough for the requests, and saves memory |
+
+This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
+
+```text
+# CONFIG_OCRE_DOWNLOAD_HTTPS is not set
+```
+
+#### Trusted certificates
+
+The certificate of the server and its name are always verified. NuttX has no list of certificate authorities, so you have to choose the ones that you trust. Without any, every download with https fails.
+
+Give their files to the build with `CONFIG_OCRE_HTTPS_CA_FILES`: absolute paths, separated by spaces. Each one is in the PEM or DER format. For our firmware, the option `-t` of the script does it. For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
+
+```sh
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem esp32s3-devkit
+```
+
+They are part of the firmware, so to change them, the firmware has to be updated. Only choose the ones that your servers need, because each download reads all of them into RAM.
+
+If a server redirects to another one, you need the authorities of both. For example, the files of the releases of GitHub are not on `github.com`, but on `release-assets.githubusercontent.com`. If one is missing, the message has the name of the server.
+
+#### Expired certificates
+
+With `CONFIG_MBEDTLS_HAVE_TIME_DATE=y`, a certificate that has expired is refused. For this, the device must set its clock before it downloads something. Until then, all the downloads with https fail.
+
+This option is on by default in NuttX. It is off in our samples, because the boards do not know the date after a reset. Then a certificate that has expired is **accepted**. So if somebody steals the key of an old certificate of your server, it can be used forever.
+
+#### Random numbers
+
+TLS is not secure if the random numbers can be predicted. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator and in QEMU. It needs a driver for the hardware (`CONFIG_DEV_URANDOM_ARCH`), or the entropy pool of NuttX (`CONFIG_DEV_URANDOM_RANDOM_POOL`). For tests, there is `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
+
+#### Servers
+
+The server needs TLS 1.2 or TLS 1.3. The default options of Mbed TLS in NuttX have the usual algorithms, with RSA keys and with elliptic curve keys. The URL and the lines of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHTTPLINE`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHOSTNAME`. Their defaults are too small for the redirections of some services, so our firmware sets larger ones.
+
+### AOT
+
+`CONFIG_OCRE_WAMR_AOT` was not tested on NuttX. [Writing containers](../../containers/WritingContainers.md#aot-images) explains what is different for these images.
+
+### Shared heap
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |
+
+It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
+
+### Threads
+
+A container can create threads, if its image was [built for them](../../containers/WritingContainers.md#limits). There is no option for this: NuttX allocates each thread when the container creates it.
+
+**Memory.** Each thread needs a stack of `CONFIG_OCRE_CONTAINER_STACK_SIZE`, and at least the 8 KB of its own [stack of the interpreter](../../containers/WritingContainers.md#limits). Both are in the heap, and only while the thread exists.
+
+**Limits.** One container cannot create more than 4. Then `pthread_create()` fails with `EAGAIN`.
+
+**Priority.** NuttX always runs the thread with the highest priority that does not wait. A container, with its threads, has one less than who starts it. With `ocred`, this is 99 by default. The shells, the `ocre` command and `ocred` have 100. So they all answer at once, also while a container calculates without a break. The containers have the same priority as each other, so they share the processor, if `CONFIG_RR_INTERVAL` is not 0.
+
+Think of this if you change priorities, or if you have your own application:
+
+- The shells must have at least the priority of `ocred`: `CONFIG_INIT_PRIORITY`, `CONFIG_SYSTEM_NSH_PRIORITY` and `CONFIG_NETUTILS_DROPBEAR_SHELL_PRIORITY`. Otherwise, a container that never waits blocks the shell, and nobody can type `ocre kill`.
+- `CONFIG_SCHED_LPWORKPRIORITY`, 100 by default, must not be below the containers, because the network uses it.
+- An application with 100 or more is not disturbed by the containers. But if it never waits, the containers do not run.
+
+### Logs
+
+| Option | Default | Values |
+|--------|---------|--------|
+| `CONFIG_OCRE_LOG_LEVEL` | 4 | 0 (none), 1 (errors), 2 (warnings), 3 (information) or 4 (debug): the messages of Ocre that are in the build |
+| `CONFIG_OCRE_LOG_LEVEL_DEFAULT` | 2 | The same values: the messages that are shown |
+| `CONFIG_OCRE_WAMR_LOG_LEVEL` | 2 | 0 (fatal) to 4 (verbose), for the runtime engine |
+
+The messages are written to the standard error of the program that uses the library. For `ocred`, this is the terminal where it was started.
+
+### Logs of the containers
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_CONTAINER_LOG_SIZE` | 4096 | How many bytes of the output of each container to keep in RAM |
+
+With this, `ocre logs` and `ocre_container_logs()` show the last output of a container, and `ocre attach` the new one. When the log is full, the oldest output is dropped. Nothing is written to the flash, so the logs are lost when `ocred` or your application ends, or when the device restarts.
+
+A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console.
+
+The memory is in the heap. It is allocated when the container starts for the first time, and freed when the container is removed.
+
+## Memory
+
+Everything of Ocre is in one heap, the one of `malloc()`: the images, the containers and their stacks. Its size is all the RAM that is not used by something else, or the [external RAM](#external-ram). `free` in the shell shows how much is left.
+
+### How much is needed
+
+These numbers were measured with [our example](../boards/AddNuttxBoard.md#board-specific-configuration) for `mps2-an521`, which is an Arm Cortex-M33 in QEMU, without external RAM. They are from `free`:
+
+| What | Memory |
+|------|--------|
+| `ocred`, without containers | 15 KB. 8 KB of this are its stack |
+| Each container that was created | About 3 to 4 times the size of the image file. For example, 56 KB for an image of 17 KB, and 39 KB for one of 10 KB |
+| Each container that is running, in addition | The memory of the container, plus about 11 KB |
+| Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` |
+| Each thread of a container that is running, in addition | `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
+| Each `ocre` command that is running, in addition | `CONFIG_SYSTEM_OCRE_STACKSIZE` and `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
+| The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_OCRE_COMMAND_STACK_SIZE` |
+
+A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack.
+
+The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
+
+To reduce the memory of a container, check [Writing containers](../../containers/WritingContainers.md#memory).
+
+To these numbers, add the static memory of the firmware. At the end of the build, the script of our samples prints it for the boards with an Arm processor. For `pimoroni-pico-plus-2-w`:
+
+| Sample | Flash | RAM |
+|--------|-------|-----|
+| `mini` | About 684 KB | About 130 KB |
+| `demo` | About 797 KB | About 130 KB |
+| `firmware`, with https and the [certificates of a release](../samples/firmware.md#the-firmware-of-a-release) | About 893 KB | About 141 KB |
+
+All of them have the shell, the network and Wi-Fi. They were measured without [SSH](#ssh), which adds about 180 KB of flash and 4 KB of RAM. The images of `mini` and `demo` are a part of the flash. The RAM does not include the heap, which uses the rest.
+
+### External RAM
+
+NuttX decides what the external RAM is used for, with the options of the chip. Ocre has no option for it. It is best if it is the heap of the programs, or a part of it, because this is where the containers are:
+
+| Board | Options | Result |
+|-------|---------|--------|
+| `pimoroni-pico-plus-2-w` | `CONFIG_RP23XX_PSRAM`, `CONFIG_RP23XX_PSRAM_HEAP_USER` | The external RAM is the heap of the programs. NuttX itself uses the internal RAM |
+| `esp32s3-devkit` | `CONFIG_ESP32S3_SPIRAM`, `CONFIG_ESP32S3_SPIRAM_USER_HEAP` | The external RAM is the heap of the programs. NuttX itself uses the internal RAM |
+
+They are in the file of each board in `src/samples/firmware/nuttx/boards`, so the samples `mini`, `demo` and `firmware` all have them. The page of [each board](../Nuttx.md#boards) says what is in which memory, and how much is left.
+
+### Stacks
+
+| Option | Default | What it is for |
+|--------|---------|----------------|
+| `CONFIG_OCRE_CONTAINER_STACK_SIZE` | 8192, or 65536 in the simulator | Each thread of a container, in bytes |
+| `CONFIG_SYSTEM_OCRE_DAEMON_STACKSIZE` | 8192, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more | `ocred`. **It needs at least 8192,** and less is not accepted. In our tests, it used up to 2512 on an ESP32-S3, and with the 2048 that NuttX uses by default, it crashed at the start |
+| `CONFIG_OCRE_COMMAND_STACK_SIZE` | 8192, or 65536 in the simulator | The thread in `ocred` for each `ocre` command. It stays for the next command, so there are as many as there were commands at the same time |
+| `CONFIG_SYSTEM_OCRE_STACKSIZE` | 4096, or `CONFIG_DEFAULT_TASK_STACKSIZE` if this is more | The `ocre` command. In our tests, it used up to 2640 on an ESP32-S3 |
+| `CONFIG_INIT_STACKSIZE`, `CONFIG_SYSTEM_NSH_STACKSIZE` | 2048 | The shells of NuttX: the first one, and the ones for pipes. The one with [SSH](#ssh) already has 8192. **Set at least `8192`.** Also 4 KB were not enough: `ps` used 4096 bytes on an ESP32-S3, and NuttX crashed |
+
+The functions of a WebAssembly container do not use these stacks, because they have [another one](../../containers/WritingContainers.md#limits), but the ones of an AOT image do. The stack of a container is used by the runtime engine, and by NuttX when a container uses files or the network. The simulator needs more, because the functions of the computer also use it.
+
+To check yours, enable `CONFIG_STACK_COLORATION`. Then `ps` shows how much of each stack was used.
+
+## Limits
+
+NuttX allocates most things when they are needed, so there are few limits. These are for all the containers together, if the table does not say something else:
+
+| Option | Default | Needed |
+|--------|---------|--------|
+| `CONFIG_LIBC_OPEN_MAX` | 256 | The files, directories and sockets that are open in the program that runs the containers, such as `ocred` |
+| `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](../../using/vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
+| `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 and 2 | How many [connections](../../using/vfs/drivers/tcp_server.md#limits) each option `-D` for the network can have at the same time, and how many clients can wait for each server |
+| `CONFIG_NET_TCP_PREALLOC_CONNS` | 8 | One for each TCP connection and each server, of all the programs together, for example also of SSH and downloads. `CONFIG_NET_TCP_ALLOC_CONNS` allows more, which are allocated when they are needed |
+| `CONFIG_NET_TCPBACKLOG_CONNS` | 8 | All the clients that wait for `accept()` |
+| `CONFIG_EVENT_FD_NPOLLWAITERS` | 2 | This one is for each container with virtual files: how many of its threads can wait at the same time |
+| `CONFIG_DEV_GPIO_NPOLLWAITERS` | 1 | This one is for each [pin](../../using/vfs/drivers/gpio.md): the files that wait for a change of it, plus one |
+| `CONFIG_OCRE_MAX_COMMANDS` | 8 | The `ocre` commands that run at the same time, also the ones that wait for a container |
+
+The other options of Ocre, such as the sizes for the drivers [`messages`](../../using/vfs/drivers/messages.md#differences-between-the-systems) and [`stream`](../../using/vfs/drivers/stream.md#differences-between-the-systems), are in `nuttx/ocre/Kconfig`, with their help.
+
+## Storage
+
+The images and the files of the containers are in the working directory, which is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` (`/data/ocre`) if the application gives `NULL` to `ocre_create_context()`. `ocred` uses the same one, or the one of its option `-w`. The parent directory has to exist, so a file system must be mounted in `/data`.
+
+1. Find out which device has the flash or the SD card. This depends on the board: some of them mount their file system themselves, and others only register a device in `/dev`. An application can also create it from the driver of the flash.
+
+2. Mount it when the board starts, for example in the startup script `/etc/init.d/rcS`, or in your application. With `autoformat`, littlefs formats the flash if it is empty:
+
+   ```sh
+   mount -t littlefs -o autoformat /dev/rpflash /data
+   ```
+
+The file system needs directories. **We test it with littlefs, and recommend it,** with these options:
+
+| Option | Default | Why |
+|--------|---------|-----|
+| `CONFIG_FS_LITTLEFS` | No | The file system |
+| `CONFIG_NAME_MAX`, `CONFIG_FS_LITTLEFS_NAME_MAX` | 32 | The longest name of a file, and so of an image. Our firmware has 128 |
+
+In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [copies the preloaded images](../../contributing/BuildSystemNuttx.md#storage) there.
+
+[NuttX build system](../../contributing/BuildSystemNuttx.md) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
+
+## If something fails
+
+| Problem | Possible reason |
+|---------|-----------------|
+| "Ocre container runtime" is not in the menu, or NuttX does not accept `CONFIG_SYSTEM_OCRE` | One of the [options that Ocre needs](#start-from-this) is missing, or `CONFIG_INTERPRETERS_WAMR` is enabled |
+| `NuttX did not accept: ...` | From the script of our samples: another option that this one needs is not enabled, or the board does not have it |
+| Crash when `ocred` or your application starts, or in `ps` | A [stack](#stacks) is too small |
+| `Failed to create directory '...'` | The [file system](#storage) is not mounted, or the parent of the working directory does not exist |
+| `Working directory '...' is in use by another process` | Another program uses the library, for example `ocred`. Only one can do it at a time |
+| `Failed to lock working directory '...'` | Set `CONFIG_FS_LOCK_BUCKET_SIZE` |
+| `Failed to connect to the daemon at '/var/run/ocre.sock': ...` | Start `ocred` with `ocred &` |
+| `Too many commands are running` | Increase [`CONFIG_OCRE_MAX_COMMANDS`](#the-ocre-command) |
+| `Not enough memory to run the command` | There is no memory for the stack of its thread in `ocred`, `CONFIG_OCRE_COMMAND_STACK_SIZE` |
+| `Failed to create the thread of the container, probably there is not enough memory: ...` | There is no memory for its stack |
+| `Failed to connect to '...': No route to host`, but it works the second time | The other device answers too late. Set the options for [Wi-Fi](#networking) |
+| `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist anymore |
+| `'...' needs the virtual files, which are not enabled. ...` | Enable [`CONFIG_OCRE_VFS`](../../using/vfs/README.md#nuttx). It is also needed for a mount of a file, or with `:ro` |
+| The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
+| `Failed to look for a change of a pin` | Increase [`CONFIG_DEV_GPIO_NPOLLWAITERS`](#limits) |
+| Crash when the container is running | `CONFIG_OCRE_CONTAINER_STACK_SIZE` is too small. Enable `CONFIG_STACK_COLORATION`, and check it with `ps` |
+| While one container computes, the others do not run | Set `CONFIG_RR_INTERVAL` |
+| While one container computes, the shell does not answer | Its [priority](#threads) is lower than the one of `ocred` |
+| An image with a long name cannot be stored | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
+| `Failed to download '...'` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
+| `The URL, or a line of the answer, is too long` | Increase the [lengths](#servers) |
+| `The TLS handshake with '...' failed` | The [server](#servers) does not support the algorithms, or there is not enough memory |
+| A long command does nothing, or its end is missing | It arrived faster than the shell reads, for example because you pasted it, or it is longer than the shell allows. Check the [options of the shell](#the-ocre-command) |
+
+For more details, set `CONFIG_OCRE_LOG_LEVEL_DEFAULT=4` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.

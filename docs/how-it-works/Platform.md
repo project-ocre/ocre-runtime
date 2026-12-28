@@ -1,0 +1,192 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Platform
+
+This page is for who wants to run Ocre on another operating system, or to change how it uses the current ones. It lists what Ocre needs from the system, and the functions that each platform must provide. The code is in `src/platform`, and the headers of these functions in `src/platform/include/ocre/platform`.
+
+Ocre targets a POSIX-like operating system and makes heavy use of the POSIX API.
+
+Each container runs in a thread that is created with `pthread(3)`.
+
+Most of the API of the Ocre Library can be used from several threads at the same time: [Design](Design.md#library-contexts-and-containers) has the exceptions. This needs `pthread_mutex(3)` and `pthread_cond(3)`.
+
+Ocre itself does not use `pthread_kill(3)`, because it is not reliable on all the systems.
+
+This subset of the POSIX API is available in most modern RTOS.
+
+## Runtime engine
+
+The built-in runtime engine uses the WebAssembly Micro Runtime (WAMR) to run the containers. WAMR has its own code for each operating system, which is not a part of Ocre.
+
+Check the [WAMR porting guide](https://github.com/bytecodealliance/wasm-micro-runtime/blob/main/doc/port_wamr.md) for what it needs from a system.
+
+## Container loading
+
+Each platform decides how an image is loaded into the memory.
+
+The following functions must be available in the platform:
+
+- `void *ocre_platform_load_file(const char *path, size_t *size)`: should make the contents of the file specified in `path` available in a linear memory. This is usually implemented as `mmap(2)` or `open(2)` then `malloc(3)` and `read(2)`
+- `int ocre_platform_unload_file(void *buffer, size_t size)`: should release whatever was acquired by `ocre_platform_load_file`. This is usually implemented as `munmap(2)` or `free(3)`
+
+Check `file_mmap.c`, `file_alloc_read.c` and `file_alloc_fread.c` in `src/platform/posix` for reference implementations.
+
+## User memory
+
+The memory of the images and of the containers can be allocated in another way than the rest, depending on the platform. For example, it can be in an external RAM.
+
+The following functions must be available in the platform:
+
+- `void *ocre_platform_malloc(size_t size)`: should allocate memory of the specified size. This is usually implemented as `malloc(3)`
+- `void ocre_platform_free(void *p)`: should release the memory allocated by `ocre_platform_malloc`. This is usually implemented as `free(3)`
+- `void *ocre_platform_realloc(void *p, size_t size)`: should reallocate the memory allocated by `ocre_platform_malloc`. This is usually implemented as `realloc(3)`
+
+Check the files in `src/platform/*/memory.c` for reference implementations.
+
+## Random numbers
+
+They are used for the containers that are created without a name. The following function must be available in the platform:
+
+- `int ocre_platform_random(void *buffer, size_t size)`: should fill the buffer with random numbers, and return 0. This is usually implemented as `getrandom(2)`. If the numbers are the same after each boot, Ocre still works.
+
+Check the files in `src/platform/*/random.c` for reference implementations.
+
+## Other functions
+
+Each of these headers is in `src/platform/include/ocre/platform`, and its comments describe the functions:
+
+| Header | Functions | What they are for |
+|--------|-----------|-------------------|
+| `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On Zephyr, which has a single program and no locks for files, they keep a list in memory |
+| `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
+| `path.h` | `ocre_platform_absolute_path()` | The absolute path of a file or directory. On a system without a current directory, it only copies the path |
+| `empty_input.h` | `ocre_platform_open_empty_input()`, `ocre_platform_close_empty_input()` | The input of a detached container, which is always at its end. This is usually implemented as `open(2)` of `/dev/null`. On Zephyr, it is the standard input, because it never has anything to read |
+| `access.h` | `ocre_platform_may_read_directory()` | Tells if the user of this process can read the source of a mount. On a system without users, it is always true |
+| `download.h` | `ocre_platform_download_file()` | Downloads an image, for `ocre_context_pull_image()`. It is in its own library, because not all the programs need it |
+| `stream.h` | `ocre_platform_open_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on NuttX and Zephyr |
+| `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end. Each platform has its own header, as for `event.h` |
+| `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
+| `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
+| `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
+| `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of who controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
+| `socket.h` | `ocre_platform_bind_to_interface()`, `ocre_platform_keep_alive()` | For the drivers of the virtual files for the network |
+| `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](../using/vfs/drivers/gpio.md). Not on Linux |
+
+The drivers `messages`, `stream` and `pipe` of the virtual files connect containers, and there are two ways to do it. A new platform has to choose one:
+
+| Code | How | For |
+|------|-----|-----|
+| `src/platform/posix/vfs` | Files and sockets in the working directory | Containers that can be in different processes. Linux uses it |
+| `messages_memory.c` and `stream_memory.c` in `src/vfs/drivers` | In the memory of the program | Containers that are all threads of one program. NuttX and Zephyr use it |
+
+## Logging system
+
+Logging API is inspired by Zephyr's logging API. This requires the following macros to be defined and used by every module that uses logging:
+
+- `LOG_MODULE_REGISTER(module, ...)`: should register the module with the logging system
+- `LOG_MODULE_DECLARE(module, ...)`: should declare the module with the logging system
+
+In Zephyr, these two macros are different. Ocre only expects that each source file uses one of them exactly once. It defines the name of the module, which is a part of each message.
+
+Also, the following macros or functions should be defined:
+
+- `LOG_ERR(fmt, ...)`: should log an error message
+- `LOG_WRN(fmt, ...)`: should log a warning message
+- `LOG_INF(fmt, ...)`: should log an informational message
+- `LOG_DBG(fmt, ...)`: should log a debug message
+
+These functions are expected to behave like `printf(3)`.
+
+Check Zephyr's [Logging](https://docs.zephyrproject.org/latest/services/logging/index.html) documentation for more information.
+
+## config.h
+
+Each platform has this file, `ocre/platform/config.h`. It must define, or include a file that defines, the following macro:
+
+- `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY`: the default [working directory](StateInformation.md) of Ocre. It is `src/ocre/var/lib/ocre` in a build for Linux, `/var/lib/ocre` in the packages for Linux, `/data/ocre` on NuttX and `/lfs/ocre` on Zephyr.
+
+The other options of Ocre, such as `CONFIG_OCRE_FILESYSTEM`, are defined here as well, or come from the configuration of the system: `nuttx/config.h` on NuttX, and `autoconf.h` on Zephyr.
+
+## The platforms
+
+Ocre has three platforms. This table has what each one does for the parts above:
+
+| | Linux | NuttX | Zephyr |
+|---|-------|-------|--------|
+| Code | `src/platform/posix` | `src/platform/nuttx`, and most of `src/platform/posix` | `src/platform/zephyr` |
+| POSIX API | With `-pthread`, which the build selects | A part of the system | `CONFIG_POSIX_API`, which `CONFIG_OCRE` enables |
+| Container loading | `mmap(2)`, in `file_mmap.c` | `open(2)`, `malloc(3)` and `read(2)`, in `file_alloc_read.c` | The same as on NuttX |
+| User memory | `malloc(3)`, `realloc(3)` and `free(3)` | `malloc(3)`, `realloc(3)` and `free(3)` | `aligned_alloc(3)`, `realloc(3)` and `free(3)`, or the [shared multi heap](#zephyr) |
+| Random numbers | `getrandom(2)` | `getrandom(2)`. Check [below](#nuttx) | `sys_rand_get()` |
+| Lock of the working directory | `flock(2)`, on the file `.lock` in it | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` | A list in memory |
+| Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](../building/application/ZephyrConfiguration.md#stacks) |
+| Threads that the containers create | Allocated by the system | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](../building/application/ZephyrConfiguration.md#threads) |
+| Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
+| Download of the images | libcurl | The web client of the NuttX applications, with `CONFIG_NETUTILS_WEBCLIENT` | The HTTP client of Zephyr, with `CONFIG_OCRE_DOWNLOAD` |
+| Messages of Ocre | `fprintf(3)` to `stderr` | `fprintf(3)` to `stderr` | The logging system of Zephyr |
+| `config.h` | Defines the options | Includes `nuttx/config.h` | Empty. Zephyr gives its `autoconf.h` to every file |
+
+The runtime engine has its own code for each of these systems, which is not a part of Ocre.
+
+### Linux
+
+This platform is for POSIX systems. Other ones than Linux may not need `-pthread`.
+
+**Stack of the containers.** The runtime engine writes to the whole stack of each thread that runs a container, to be sure that it is available. So all of it is really used, and it matters that it is not larger than needed: with the usual default of 8 MB, each container would use 8 MB more. `CONFIG_OCRE_CONTAINER_STACK_SIZE`, in `config.h`, sets the size of these stacks. It is 256 KB, and 4 more pages that cannot be used because they detect when the stack is full. The comment there tells how much was measured. If it is not defined, the containers have the default size of the system.
+
+The calls inside of an interpreted container do not use this stack, but the 8 KB operand stack of the runtime engine. The ones of a container compiled ahead of time do. In both cases, a container with too many nested calls is aborted, and its exit status is not zero.
+
+**Container loading.** `mmap(2)` is the recommended way, because the image can then be used where it is, without a copy. If a system does not have it, there are two other implementations: `file_alloc_read.c`, with the functions of POSIX, and `file_alloc_fread.c`, with file streams.
+
+**Messages of Ocre.** `LOG_MODULE_REGISTER(module, ...)` and `LOG_MODULE_DECLARE(module, ...)` only define a `static const` variable with the name of the module. `CONFIG_OCRE_LOG_LEVEL` chooses the messages that are in the build, and `CONFIG_OCRE_LOG_LEVEL_DEFAULT` the ones that are shown.
+
+**Options.** `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is `src/ocre/var/lib/ocre`, or `/var/lib/ocre` for the [packages](../using/Packages.md). There, the daemonless program uses a directory of the user instead. The memory that the features need does not matter on Linux, so everything that works on Linux is enabled. The drivers `gpio` and `mmio` of the [virtual files](../using/vfs/README.md#the-drivers) are not.
+
+### NuttX
+
+[Apache NuttX](https://nuttx.apache.org) is close to POSIX, so most of the files are the ones of the Linux platform. For the options of an application, check [Configuration for NuttX](../building/application/NuttxConfiguration.md).
+
+Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the applications and the system are one program. There, all the programs have the same variables, but each one has its own threads and file descriptors. This has consequences:
+
+- Only one program can use the Ocre Library at a time.
+- The containers are threads of the program that started them. When it exits, they end too, and their memory is not released. So call `ocre_deinitialize()` before.
+- There is no `fork()`, so the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs for Linux, which start a process for each container, do not work. NuttX has [its own `ocred`](../using/modes/nuttx.md), where the containers are threads.
+
+**Runtime engine.** Ocre builds the version of its own submodule, with the options that the containers need. The package of the NuttX applications for the same runtime engine (`CONFIG_INTERPRETERS_WAMR`) has other options, and cannot be used at the same time.
+
+The runtime engine stops a container that is blocked with the signal `SIGUSR1`. It installs the handler only once after the boot, but NuttX removes it when the program exits. `blocking_op.c` installs it each time that Ocre is initialized. Without it, the next program could not stop its containers.
+
+**Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](../using/cli/ocre.md#container-create) keeps its stack, and uses the same one for the next run.
+
+**User memory.** If the board has external RAM, NuttX can add it to the heap. Check [Adding a NuttX board](../building/boards/AddNuttxBoard.md#memory).
+
+**Random numbers.** `getrandom(2)` reads `/dev/urandom`. If NuttX has a driver for the hardware generator of the chip, the numbers come from it. **Otherwise, they are the same after each boot,** also for the containers, so do not use them for keys. The simulator and QEMU have no generator.
+
+**Logs of the containers.** `stream.c` makes the file descriptor that the container writes to, in the same way as NuttX does for `eventfd()`. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log. With 0, there are no logs, and the containers write directly to the console.
+
+**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](../building/application/NuttxConfiguration.md#downloads-with-https), with Mbed TLS. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
+
+**Virtual files.** The driver [`gpio`](../using/vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`).
+
+**Options.** They are in the `Kconfig` file of the `system/ocre` application. [NuttX build system](../contributing/BuildSystemNuttx.md#kconfig) has more about it.
+
+### Zephyr
+
+For the options of an application, check [Configuration for Zephyr](../building/application/ZephyrConfiguration.md).
+
+**Container loading.** Zephyr does not support `mmap(2)`, and file streams were broken in Zephyr 4.3.0. This was not checked again in newer versions.
+
+**User memory.** If `CONFIG_SHARED_MULTI_HEAP` is enabled, the functions are `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL`, and `shared_multi_heap_free()`. In this case, `ocre_platform_realloc()` is `shared_multi_heap_realloc()`. Check the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation of Zephyr, or [Adding a Zephyr board](../building/boards/AddZephyrBoard.md).
+
+**Threads that the containers create.** The runtime engine does not allocate them on Zephyr. `container_threads.c` gives it the memory for them when Zephyr starts, and waits until they have ended before the runtime engine is destroyed.
+
+**Logs of the containers.** They work as on NuttX: `stream.c` makes the file descriptor, and `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log.
+
+**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](../building/application/ZephyrConfiguration.md#downloads-with-https), with Mbed TLS.
+
+**Working directory.** Zephyr has no locks for files. There is only one program, so `lock.c` keeps a list of the directories that are in use. It compares them without `.`, `..` and repeated `/`: Zephyr has no links and no current directory, so this finds a directory under any of its names. Only on FAT, a name with other capital letters is not found.
+
+**Options.** They are in `zephyr/Kconfig`. [Zephyr build system](../contributing/BuildSystemZephyr.md#kconfig) has more about it.

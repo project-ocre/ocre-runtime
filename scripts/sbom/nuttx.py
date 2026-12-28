@@ -12,7 +12,7 @@ not use the debug information, because the code for the ESP32-S3 is larger with
 it.
 
 The build is the one of src/samples/firmware/nuttx/build.sh. Check
-docs/Sbom.md.
+docs/contributing/Sbom.md.
 """
 
 import argparse

@@ -13,9 +13,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 **Containers for devices that are too small for Docker.**
 
-Ocre runs your applications as containers on microcontrollers with [Zephyr](https://zephyrproject.org) or [NuttX](https://nuttx.apache.org), and on Linux. A container is a [WebAssembly](https://webassembly.org) program: one small file that runs on every processor and on every operating system, and that can only use what you give to it.
+Ocre runs your applications as containers on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org). A container is a [WebAssembly](https://webassembly.org) program: one small file that runs on every processor and on every operating system, and that can only use what you give to it.
 
-![The same container image runs with Ocre on Zephyr, on NuttX and on Linux](docs/images/portable.svg)
+![The same container image runs with Ocre on Linux, NuttX and Zephyr](docs/images/portable.svg)
 
 If you know Docker, you already know the commands. They are the same on a server, on a Raspberry Pi, and in the shell of a microcontroller:
 
@@ -31,7 +31,7 @@ ocre logs -f app
 - **An error stays in its container.** A container only has its own memory. It has no files, no network and no devices, unless you allow them.
 - **Develop on your computer.** The container that you tested on Linux is the same file that runs on the device.
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
-- **It is small.** The image of a "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 800 KB of flash. [How much memory](docs/ZephyrConfiguration.md#how-much-is-needed) each container needs is measured.
+- **It is small.** The image of a "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 1 MB of flash. How much memory each container needs is measured, on [NuttX](docs/building/application/NuttxConfiguration.md#how-much-is-needed) and on [Zephyr](docs/building/application/ZephyrConfiguration.md#how-much-is-needed).
 - **The hardware is a file.** A timer, a pin of the board or a connection to another container is a path that the program opens. It does not need a library of Ocre:
 
   ```c
@@ -45,147 +45,125 @@ ocre logs -f app
   ```
 
   ```sh
-  ocre run -D /dev/tick=timer,every=500 -D /dev/led=gpio,name=led0,out blink.wasm
+  ocre run --rm -D /dev/tick=timer,every=500 -D /dev/led=gpio,name=led0,out blink.wasm
   ```
 
-  Which pin is behind `/dev/led` is decided when the container is created, and not in the image. These [virtual files](docs/vfs/README.md) are new, and a part of them is still experimental.
+  Which pin is behind `/dev/led` is decided when the container is created, and not in the image. These [virtual files](docs/using/vfs/README.md) are new, and a part of them is still experimental.
 
 Our mission is to make it as easy to develop and securely deploy apps for the billions of embedded devices in the physical world as it is in the cloud.
 
 ## What it can do
 
-|  | [Linux](docs/GetStartedLinux.md) | [Zephyr](docs/GetStartedZephyr.md) | [NuttX](docs/GetStartedNuttx.md) |
+|  | [Linux](docs/building/Linux.md) | [NuttX](docs/building/Nuttx.md) | [Zephyr](docs/building/Zephyr.md) |
 | --- | :---: | :---: | :---: |
 | **How to run it** | | | |
-| Daemon: `ocred` runs the containers, and `ocre` controls it | ✅ [docs](docs/programs/daemon.md) | No | ✅ [docs](docs/programs/nuttx.md) |
-| Daemonless: only `ocre` | ✅ [docs](docs/programs/daemonless.md) | No | Not yet |
-| Firmware: everything in one program, with `ocre` in its shell | No | ✅ [docs](docs/samples/firmware.md) | With the daemon |
-| Library in your own application | ✅ [docs](docs/EmbeddingOcre.md) | ✅ [docs](docs/CustomZephyrApplication.md) | ✅ [docs](docs/GetStartedNuttx.md) |
-| Packages and OCI image | ✅ [docs](docs/Packages.md) | No | No |
+| Daemon: `ocred` controls the containers, and `ocre` sends requests to it | ✅ [docs](docs/using/modes/daemon.md) | No | No |
+| Daemonless: only `ocre`, which does the work itself | ✅ [docs](docs/using/modes/daemonless.md) | No | No |
+| [Monolithic](docs/using/modes/monolithic.md): `ocre` and the containers in one program | No | ✅ [docs](docs/using/modes/nuttx.md) | ✅ [docs](docs/using/modes/zephyr.md) |
+| [Library](docs/using/modes/library.md): your own application runs the containers | ✅ [docs](docs/building/application/CustomLinuxApplication.md) | ✅ [docs](docs/building/application/CustomNuttxApplication.md) | ✅ [docs](docs/building/application/CustomZephyrApplication.md) |
+| [Firmware](docs/building/samples/firmware.md) that is ready to flash | No | ✅ | ✅ |
+| [Packages](docs/using/Packages.md) and [OCI image](docs/using/OciImage.md) | ✅ | No | No |
 | **Containers** | | | |
 | Several at the same time | ✅ | ✅ | ✅ |
 | Stop, kill and pause | ✅ | ✅ [^aot] | ✅ [^aot] |
 | Start again after a failure | ✅ | ✅ | ✅ |
-| Start when the system starts | ✅ [docs](docs/cli/commands.md#start-at-boot) | ✅ [docs](docs/samples/firmware.md#after-a-restart-of-the-device) | ✅ [docs](docs/programs/nuttx.md#after-a-restart) |
+| Start when the system starts | ✅ [docs](docs/using/cli/ocre.md#start-at-boot) | ✅ [docs](docs/using/modes/nuttx.md#after-a-restart) | ✅ [docs](docs/building/samples/firmware.md#after-a-restart-of-the-device) |
 | Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
-| Images compiled ahead of time ([AOT](docs/WritingContainers.md#aot-images)) | ✅ | ✅ | Not tested |
-| Each one is a | Process | Thread | Thread |
+| Images compiled ahead of time ([AOT](docs/containers/WritingContainers.md#aot-images)) | ✅ | Not tested | ✅ |
+| Each one is a | Process (a thread with the library) | Thread | Thread |
 | **What a container can use** | | | |
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
 | Network | ✅ | ✅ | ✅ |
-| [Memory shared](docs/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ | ✅ |
-| **[Virtual files](docs/vfs/README.md#the-drivers)**, some of them experimental | | | |
-| Files: [`null`](docs/vfs/drivers/null.md), and [`bind`](docs/vfs/drivers/bind.md) for a file, a directory or a device of the host | ✅ | ✅ | ✅ |
-| Connections between containers: [`pipe`](docs/vfs/drivers/pipe.md) and [`stream`](docs/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
-| Connections to the network: [`tcp_client`](docs/vfs/drivers/tcp_client.md), [`tcp_server`](docs/vfs/drivers/tcp_server.md) and [`net`](docs/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
-| Timers and messages: [`timer`](docs/vfs/drivers/timer.md), [`timerfd`](docs/vfs/drivers/timerfd.md) and [`messages`](docs/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
-| A pin of the board: [`gpio`](docs/vfs/drivers/gpio.md) | No | ✅ | ✅ |
-| The registers of a device: [`mmio`](docs/vfs/drivers/mmio.md) | No | ✅ | ✅ |
-| **[Command line](docs/cli/commands.md)** | | | |
+| [Memory shared](docs/containers/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ [^option] | ✅ [^option] |
+| **[Virtual files](docs/using/vfs/README.md#the-drivers)**, some of them experimental | | | |
+| Files: [`null`](docs/using/vfs/drivers/null.md), and [`bind`](docs/using/vfs/drivers/bind.md) for a file or a directory of the host, and on Linux and NuttX also a device | ✅ | ✅ | ✅ |
+| Connections between containers: [`pipe`](docs/using/vfs/drivers/pipe.md) and [`stream`](docs/using/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
+| Connections to the network: [`tcp_client`](docs/using/vfs/drivers/tcp_client.md), [`tcp_server`](docs/using/vfs/drivers/tcp_server.md) and [`net`](docs/using/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
+| Timers and messages: [`timer`](docs/using/vfs/drivers/timer.md), [`timerfd`](docs/using/vfs/drivers/timerfd.md) and [`messages`](docs/using/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
+| A pin of the board: [`gpio`](docs/using/vfs/drivers/gpio.md) | No | ✅ | ✅ |
+| The registers of a device: [`mmio`](docs/using/vfs/drivers/mmio.md) | No | ✅ [^option] | ✅ [^option] |
+| **[Command line](docs/using/cli/ocre.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
-| Logs | In files | In RAM | In RAM |
+| Logs | In files (none with the library) | In RAM | In RAM |
 | Download images | `http`, `https` | `http`, `https` | `http`, `https` |
-| Pipes and files as input and output | ✅ | No | ✅ |
-| Several terminals at the same time | ✅ | ✅ | ✅ |
+| Pipes and files as input and output | ✅ | ✅ | No |
+| Ctrl-C and Ctrl-D | ✅ | ✅ | ✅ |
+| Several terminals at the same time | ✅ | ✅ With [SSH](docs/using/modes/nuttx.md#ssh) | ✅ With [telnet](docs/building/samples/firmware.md#shells-of-zephyr) |
 | Manual pages (`man ocre`) | ✅ | No | No |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
 
-[^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/WritingContainers.md#aot-images).
+[^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/containers/WritingContainers.md#aot-images).
+
+[^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
 
 Ocre cannot run the images made for Docker: a container of Ocre is a WebAssembly program with WASI.
 
-## Try it on Linux
+## Try it
 
-You need [Docker](https://docs.docker.com/engine/install/), or the [tools on your computer](docs/NativeBuild.md). This uses our image with all the tools:
+You do not need a board, only [Docker](https://docs.docker.com/engine/install/), for our images with all the tools. Get the sources first:
 
 ```sh
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 cd ocre-runtime
-docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-linux bash
 ```
 
-Build Ocre, together with an image for a first container:
+**On Linux.** Build Ocre, together with an image for a first container, and run it:
 
 ```sh
+docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-linux bash
 cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
 make -C build -j4
 cd build
 alias ocre=./src/programs/daemonless/ocre
-```
-
-And run it:
-
-```sh
 ocre run hello-world.wasm
 ocre ps
-ocre images
 ```
 
-Next: [write your own container](docs/CreateAndRunCustomContainer.md), or read about [all the commands](docs/cli/commands.md).
-
-To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. There is also an [OCI image](docs/OciImage.md) with Ocre inside, for Docker and Podman.
-
-## Try it on Zephyr
-
-This runs the firmware in the simulator of Zephyr, so you do not need a board. [Set up the tools](docs/GetStartedZephyr.md) first, and then, in the workspace:
+**With NuttX.** Build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world.wasm`:
 
 ```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
-west build -t run
-```
-
-In the shell that appears:
-
-```
-ocre:~$ ocre run hello-world.wasm
-```
-
-## Try it on NuttX
-
-This runs the firmware in the simulator of NuttX, so you do not need a board. You need Docker, or a Linux computer with [the tools](docs/GetStartedNuttx.md#tools). This uses our image with all the tools:
-
-```sh
-git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
-cd ocre-runtime
 docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx bash
-```
-
-Build the firmware, together with an image for a first container, and start it:
-
-```sh
 src/samples/firmware/nuttx/build.sh -i hello-world sim /tmp/ocre
 cd /tmp/ocre
 firmware/nuttx
 ```
 
-In the shell that appears:
+**With Zephyr.** Get Zephyr, build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world.wasm`:
 
-```
-nsh> ocre run hello-world.wasm
-nsh> poweroff
+```sh
+docker run --rm -it --init -v "$PWD:/workspace/ocre-runtime" -w /workspace ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr bash
+. /opt/zephyr-venv/bin/activate
+west init -l ocre-runtime
+west update
+west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -t run
 ```
 
-The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
+The [quick start](docs/using/QuickStart.md) explains these commands for [Linux](docs/using/QuickStart.md#linux), [NuttX](docs/using/QuickStart.md#nuttx) and [Zephyr](docs/using/QuickStart.md#zephyr), and what is next.
+
+To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, there are [packages](docs/using/Packages.md) for Debian, Ubuntu, Raspberry Pi OS and Fedora. There is also an [OCI image](docs/using/OciImage.md) with Ocre inside, for Docker and Podman. For the boards below, each release has a [firmware](docs/building/samples/firmware.md#the-firmware-of-a-release) that is ready to flash.
 
 ## Supported boards
 
-These boards are supported. Others can work too: check how to add one for [Zephyr](docs/AddZephyrBoard.md) or [NuttX](docs/samples/firmware.md#nuttx).
+These boards are supported. Others can work too: check how to add one for [NuttX](docs/building/boards/AddNuttxBoard.md) or [Zephyr](docs/building/boards/AddZephyrBoard.md).
 
-| Board | With Zephyr | With NuttX |
+| Board | With NuttX | With Zephyr |
 | --- | --- | --- |
-| Simulator | [`native_sim/native/64`, `native_sim`](docs/boards/zephyr/native_sim.md) | [`sim`, `qemu-armv7a`](docs/boards/nuttx/simulator_and_qemu.md) |
-| Pimoroni Pico Plus 2 W | [`pico_plus2/rp2350b/m33_0/w`](docs/boards/zephyr/pico_plus2.md) | [`pimoroni-pico-plus-2-w`](docs/boards/nuttx/pico_plus2_w.md) |
-| Espressif ESP32-S3-DevKitC-1 | [`esp32s3_devkitc/esp32s3/procpu`](docs/boards/zephyr/esp32s3_devkitc.md) | [`esp32s3-devkit`](docs/boards/nuttx/esp32s3_devkitc.md) |
-| ST B-U585I-IOT02A | [`b_u585i_iot02a`](docs/boards/zephyr/b_u585i_iot02a.md) | No |
+| Simulator | [`sim`](docs/building/boards/nuttx/simulator.md) | [`native_sim/native/64`, `native_sim`](docs/building/boards/zephyr/simulator.md) |
+| QEMU | [`qemu-armv7a`](docs/building/boards/nuttx/qemu.md) | [`mps2/an521/cpu0`](docs/building/boards/zephyr/qemu.md) |
+| Pimoroni Pico Plus 2 W | [`pimoroni-pico-plus-2-w`](docs/building/boards/nuttx/pico_plus2_w.md) | [`pico_plus2/rp2350b/m33_0/w`](docs/building/boards/zephyr/pico_plus2_w.md) |
+| Espressif ESP32-S3-DevKitC-1 | [`esp32s3-devkit`](docs/building/boards/nuttx/esp32s3_devkitc.md) | [`esp32s3_devkitc/esp32s3/procpu`](docs/building/boards/zephyr/esp32s3_devkitc.md) |
+| ST B-U585I-IOT02A | No | [`b_u585i_iot02a`](docs/building/boards/zephyr/b_u585i_iot02a.md) |
 
 ## Documentation
 
-The [documentation](docs/README.md) has everything else. Some good places to start:
+The [documentation](docs/README.md) has everything else, in one group for each kind of reader:
 
-- [Architecture](docs/Architecture.md): how it works
-- [Writing containers](docs/WritingContainers.md): what a container can do, and its limits
-- Ocre in your [Linux application](docs/EmbeddingOcre.md) or your [firmware](docs/CustomZephyrApplication.md)
-- [How to contribute](.github/CONTRIBUTING.md)
+- **[Using Ocre](docs/README.md#using-ocre)**: install it and run containers, with [all the commands](docs/using/cli/ocre.md)
+- **[Developing containers](docs/README.md#developing-containers)**: [what a container can do](docs/containers/WritingContainers.md), and its limits
+- **[Building and integrating](docs/README.md#building-and-integrating)**: build Ocre, and use it in your [Linux application](docs/building/application/CustomLinuxApplication.md), or in your firmware with [NuttX](docs/building/application/CustomNuttxApplication.md) or [Zephyr](docs/building/application/CustomZephyrApplication.md)
+- **[How Ocre works](docs/README.md#how-ocre-works)**: its [architecture](docs/how-it-works/Architecture.md) and design
+- **[Contributing](docs/README.md#contributing)**: [how to contribute](.github/CONTRIBUTING.md), and how to test a change
 
 ## License
 

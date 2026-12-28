@@ -15,7 +15,7 @@
 #include <ocre/shell/shell.h>
 
 /* What the user gets as the exit status of a command that failed. The numbers are the ones of other container engines.
- * Check docs/cli/commands.md.
+ * Check docs/using/cli/ocre.md.
  */
 #define OCRE_SHELL_FAILED      1
 #define OCRE_SHELL_NOT_STARTED 125 /* 'run' and 'start': this is not the exit code of the container */
@@ -81,8 +81,8 @@ static inline int ocre_shell_fail(const struct ocre_shell_session *session, cons
 }
 
 /* If the first argument of a command is '--porcelain', remove it and return true. Then the command prints its list for
- * a program: only the entries, with one tab between the fields. The format is in docs/cli/commands.md, and scripts
- * depend on it: new fields can only be added at the end of a line.
+ * a program: only the entries, with one tab between the fields. The format is in docs/using/cli/ocre.md,
+ * and scripts depend on it: new fields can only be added at the end of a line.
  */
 static inline bool ocre_shell_take_porcelain(int *argc, char ***argv)
 {

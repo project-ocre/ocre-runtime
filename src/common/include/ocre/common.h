@@ -12,7 +12,7 @@
  * @brief Build configuration of the Ocre Library
  * @headerfile ocre.h <ocre/ocre.h>
  *
- * There should only be only one instance of this structure in the program. And it must be in constant read-only memory.
+ * There should be only one instance of this structure in the program. And it must be in constant read-only memory.
  * It is set at build-time and should only be read-only to the user.
  */
 struct ocre_config {

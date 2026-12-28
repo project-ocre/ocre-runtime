@@ -342,16 +342,16 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
  * With Ctrl-D at the start of a line, the container finds the end of its input. On Zephyr and NuttX, this is final for
  * all who are connected. On Linux, the container can read again after it.
  *
- * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on Zephyr and
- * NuttX if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
+ * Note: This is supported by the daemon and by the daemonless program on Linux, and by the Ocre Library on NuttX and
+ * Zephyr if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero.
  *
  * @param container A pointer to the container
- * @param stdin_fd The file descriptor to read the input from. On Zephyr and NuttX, it must not block. If it fails with
+ * @param stdin_fd The file descriptor to read the input from. On NuttX and Zephyr, it must not block. If it fails with
  * something else than EAGAIN, the user is gone, which is the same as to leave.
  * @param stdout_fd The file descriptor for the standard output of the container
  * @param stderr_fd The file descriptor for the standard error of the container
  * @param detach_keys The keys to leave, separated by commas, such as "ctrl-x,d". This is also the default, if it is
- * NULL. On Zephyr and NuttX, it must be empty if the input is not a terminal. Then everything is sent to the container,
+ * NULL. On NuttX and Zephyr, it must be empty if the input is not a terminal. Then everything is sent to the container,
  * without looking for any keys.
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it is not running
  *

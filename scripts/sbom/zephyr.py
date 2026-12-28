@@ -11,7 +11,7 @@ headers from ninja. "west spdx" does not know the parts of Ocre, the licenses
 in licenses.conf, and the libraries of the compiler, and some of what it writes
 is not valid. So this puts everything together in one document.
 
-The build needs -DCONFIG_BUILD_OUTPUT_META=y. Check docs/Sbom.md.
+The build needs -DCONFIG_BUILD_OUTPUT_META=y. Check docs/contributing/Sbom.md.
 """
 
 import argparse
