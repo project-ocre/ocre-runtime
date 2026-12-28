@@ -7,7 +7,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is the registers of a device. The offset in the file is the offset of the register. Use it for a device that neither the system nor Ocre has a driver for. If there is one, such as [`gpio`](gpio.md), use that one.
 
-It works on NuttX and Zephyr, where programs can use the registers directly, and not on Linux. It is not [enabled](#differences-between-the-systems) by default. Read about its [security](#security) before.
+It works on Linux, NuttX and Zephyr. In a firmware, it is not [enabled](#differences-between-the-systems) by default. <!-- only: nuttx, zephyr -->
+
+Read about its [security](#security) before.
 
 **Experimental:** this driver can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
@@ -19,18 +21,29 @@ It works on NuttX and Zephyr, where programs can use the registers directly, and
 
 | Option         | What it does |
 |----------------|--------------|
-| `addr=ADDRESS` | Address of the first register, such as `0x40000000`. Needed |
+| `addr=ADDRESS` | Address of the first register, such as `0x40000000`. On Linux, this is the [physical address](#where-the-registers-come-from-on-linux). Needed |
 | `size=BYTES`   | How many bytes there are from the first register to the end of the last one. Needed |
 | `width=N`      | The size of each register, in bytes: 1, 2 or 4, which is the default |
 | `ro`           | The container can only read |
 
 `addr` and `size` must be multiples of `width`.
 
+### Where the registers come from on Linux
+
+A program of Linux cannot use an address of the hardware directly. So Ocre asks the kernel for the registers, from the first of these that has them:
+
+1. **A UIO device,** such as `/dev/uio0`. The administrator chooses which registers it has, and who can use it. This is the safe way. `/sys/class/uio/uio0/maps/map0/addr` has the address for `addr`, and `size` in the same directory how many bytes there are. The kernel module `uio_pdrv_genirq` creates such a device for a node of the devicetree.
+2. **`/dev/mem`,** which has all the addresses. Usually only root can use it. Many kernels refuse the memory of the system there, and some also the registers of a device that already has a driver.
+
+All the registers have to be in the same UIO device, or none of them in any. If the user of Ocre cannot open the file, the container is not created. Ocre does not look for another way, and has no check of its own. For the [daemon](../../modes/daemon.md), this is the user of the daemon.
+
 ### One container for each register
 
 Each register belongs to one container, from when it is created until it is removed, also while it is stopped, and also with `ro`. If one of the registers already belongs to a container, another container with it is not created. This is the same for two `-D` of one container. It is fine if one range begins where the other one ends.
 
 The reason is `A container already has ...`, with the addresses. To give the registers to another container, remove the first one. With `ocre run --rm`, a container is removed when it ends.
+
+**On Linux, a container that is stopped only has its registers for the containers of the same [working directory](../../../how-it-works/StateInformation.md),** as with a [pin](gpio.md#one-container-for-each-pin). While it runs, no other container can have them, also not one of another user.
 
 Ocre does not know what else uses a device: the system, its drivers, or another driver of Ocre. For example, a container can have a pin with [`gpio`](gpio.md), and another one the registers of its port.
 
@@ -48,7 +61,7 @@ Ocre does not know what else uses a device: the system, its drivers, or another 
 
 - Each register is read or written exactly once, in order, with one access of its size.
 - After the last register, a read returns 0, and a write fails with `ENOSPC`. If only a part is after it, the rest is done.
-- The values have the byte order of the processor. A container always uses little endian, as Cortex-M does.
+- The values have the byte order of the processor. A container always uses little endian, as Arm and x86 do.
 
 **Do not use the functions of `stdio.h`.** They read more than what was asked for. This can change the device, because reading some registers has an effect.
 
@@ -64,26 +77,36 @@ There are no interrupts. To wait for a device, read its registers again and agai
 
 The container is not created if the options are wrong, if the addresses are not [allowed](#security), or if [a container already has](#one-container-for-each-register) one of the registers. [Mounting](../Mounting.md#errors) has the messages.
 
-**If there is nothing at an address, the processor stops with a fault, and with it the whole device.** This also happens if the clock of the device is not enabled, on many microcontrollers. The driver cannot know this. So only choose addresses from the manual of the microcontroller.
+**Only choose addresses from the manual of the processor.** The driver cannot know if there is something at an address. If there is nothing, or if the clock of the device is not enabled:
+
+- On Linux, this depends on the processor. On Arm, the container hangs, and uses one processor completely. End it with `ocre kill`. The other containers continue.
+- On NuttX and Zephyr, the processor stops with a fault, and with it the whole device. <!-- only: nuttx, zephyr -->
 
 ## Security
 
-Who can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So:
+Who can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So on Linux, use a UIO device, and give it to the user of Ocre. Do not run Ocre as root only for this. The permission of `/dev/mem` alone is not enough for another user: the kernel also wants the capability `CAP_SYS_RAWIO`, and who has it can change the whole system.
+
+<!-- only: nuttx, zephyr -->
+
+On NuttX and Zephyr:
 
 - It has to be enabled in the build, with `CONFIG_OCRE_VFS_MMIO=y`.
 - It only accepts addresses from `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, these are all the devices by default, from `0x40000000` to `0x5fffffff`. For other processors, set both. Make this range as small as possible.
+
+<!-- end -->
 
 This is about who creates the containers. The container itself can only access the registers from its options.
 
 ## Differences between the systems
 
-| | Linux | NuttX | Zephyr |
+| | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|---|---|---|
-| The driver | No, a program of Linux cannot use the registers directly | Yes, in a flat build (`CONFIG_BUILD_FLAT`) | Yes, on a processor without an MMU, such as an Arm Cortex-M |
-| Option of the build | - | `CONFIG_OCRE_VFS_MMIO`. Not enabled by default | The same |
-| Addresses that can be used | - | `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, all the devices by default. For the others, none | The same |
+| The driver | Yes | Yes, in a flat build (`CONFIG_BUILD_FLAT`) | Yes, on a processor without an MMU, such as an Arm Cortex-M |
+| Option of the build | It is always there, except with `-DOCRE_VFS_MMIO=OFF` | `CONFIG_OCRE_VFS_MMIO`. Not enabled by default | The same <!-- only: nuttx, zephyr --> |
+| Registers of a container that is [stopped](#one-container-for-each-register) | Only the containers of the same working directory cannot have them | No container can have them | The same |
+| Addresses that can be used | The ones of a [UIO device](#where-the-registers-come-from-on-linux), or of `/dev/mem` | `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, all the devices by default. For the others, none | The same |
 
-The container and the option `-D` are the same on NuttX and Zephyr. But the addresses and the registers are the ones of the microcontroller, so both only fit to this one.
+The container and the option `-D` are the same on all the systems. But the addresses and the registers are the ones of the processor, so both only fit to this one. <!-- only: nuttx, zephyr -->
 
 ## Example
 
@@ -128,7 +151,17 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o counter.wasm counter.c
 ```
 
-The device is in the board MPS2 AN521, which QEMU simulates. There is no such device on Linux.
+On Linux, this would be a device whose UIO device has the address `0x50302000`:
+
+<!-- not run: it needs this device -->
+
+```sh
+ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter.wasm
+```
+
+<!-- only: nuttx, zephyr -->
+
+The device is in the board MPS2 AN521, which QEMU simulates.
 
 With NuttX, add `CONFIG_OCRE_VFS_MMIO=y` to the file `my-board.conf` of [this example](../../../building/boards/AddNuttxBoard.md#board-specific-configuration). From the root of the repository, build the firmware with the image, because this board has no network, and start it:
 
@@ -158,6 +191,8 @@ ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter.wasm
 The counter is running
 ```
 
+<!-- end -->
+
 To change some bits of a register, read it, change them, and write it. For this, the mount has no `ro`, the file is open with `O_RDWR`, and the register is inside of `size`:
 
 ```c
@@ -170,4 +205,4 @@ pwrite(device, &value, sizeof(value), 0x1c);
 
 This is not atomic. If the system changes the same register in between, its change is lost.
 
-If the processor is not a Cortex-M, also set the [range](#security) of the addresses that can be used.
+On NuttX and Zephyr, if the processor is not a Cortex-M, also set the [range](#security) of the addresses that can be used. <!-- only: nuttx, zephyr -->

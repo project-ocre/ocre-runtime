@@ -177,10 +177,32 @@ buses/default/.0011223344556677.back
 - **Waiting.** This is `ocre_vfs_watch()`. There is one exception: the simulator of Zephyr with the sockets of the computer (`CONFIG_NET_NATIVE_OFFLOADED_SOCKETS`) has no thread for it, because it ends if two threads wait for the same socket. There, a container looks for data every 20 ms.
 - **The capability `networking`** adds the device `/net=net` in `instance_create()` of `src/runtime/wamr-wasip1/wamr.c`.
 
+## The hardware
+
+The drivers `gpio` and `mmio` give each pin and each register to only one container, from when it is created until it is removed.
+
+On NuttX and Zephyr, and with the Ocre Library on Linux, `mount()` is enough for this: all the containers are in one process, and their mounts are there until they are removed.
+
+With the programs of Linux, each container that runs has its own process. There, the kernel prevents that two of them have the same thing:
+
+- **`gpio`:** a line that somebody has requested cannot be requested again (`EBUSY`).
+- **`mmio`:** the kernel does not check this. So each process locks the bytes of `/dev/mem` or of the UIO device that have the addresses of its registers (`F_OFD_SETLK`). This is only for Ocre, and does not stop other programs.
+
+If a process crashes, the kernel gives everything back.
+
+### A container that does not run
+
+A container that is stopped has no process, so nothing holds its pin. Only its [settings](StateInformation.md#settings-of-a-container) are there. So who creates a container compares its devices with the settings of all the others, in `create_container()` of `src/programs/common/local.c`. There is no other list, so nothing has to be cleaned up when a container is removed, or after a crash.
+
+- **The driver compares,** with its function `conflict()`. Only `gpio` knows that `name=GPIO17` and `port=gpiochip0,pin=17` can be the same pin. It looks for both at this moment, because the kernel can change the numbers. `ocre_vfs_conflict()` calls it, and the programs do not know the options.
+- **What cannot be found is not compared,** for example the pin of a USB adapter that is not there. Otherwise, one old container would prevent all the new ones. If the adapter comes back, the kernel decides which container gets the pin.
+- **Two at the same time.** Who creates a container has a shared lock on the directory of the containers. With one of these drivers, it is an exclusive one, until the settings are saved. Otherwise, two of them would not find each other. So the others that create a container wait for this, as they do while an image is removed.
+- **Only one working directory.** Nobody knows the settings in another one, so there the kernel decides when the container starts.
+
 ## Add a driver to Ocre
 
 1. Write it in `src/vfs/drivers`. What is different for each system goes behind an interface in `src/platform/include/ocre/platform`, as for `gpio`. Follow the [rules](../building/application/WritingDrivers.md#the-rules).
 2. Add it to `src/vfs/drivers.h`, and to the list `builtin_drivers` in `src/vfs/vfs.c`. Also add it to `src/vfs/CMakeLists.txt` for Linux and Zephyr, and to `nuttx/ocre/Makefile` for NuttX.
-3. Add its option `CONFIG_OCRE_VFS_...` for each system where it works: `src/platform/posix/include/ocre/platform/config.h` for Linux, `nuttx/ocre/Kconfig` for NuttX, and `zephyr/Kconfig` for Zephyr.
+3. Add its option `CONFIG_OCRE_VFS_...` for each system where it works: `src/platform/posix/include/ocre/platform/config.h` for Linux, or `src/vfs/CMakeLists.txt` if only Linux has it, `nuttx/ocre/Kconfig` for NuttX, and `zephyr/Kconfig` for Zephyr.
 4. Write its page in `docs/using/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](../using/vfs/README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
 5. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../contributing/tests/SystemTests.md#examples-of-the-documentation).

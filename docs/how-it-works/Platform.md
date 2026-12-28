@@ -73,7 +73,8 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
 | `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of who controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
 | `socket.h` | `ocre_platform_bind_to_interface()`, `ocre_platform_keep_alive()` | For the drivers of the virtual files for the network |
-| `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](../using/vfs/drivers/gpio.md). Not on Linux |
+| `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](../using/vfs/drivers/gpio.md). On Linux, there is also `ocre_platform_gpio_conflict()`, because nobody [holds the pin](VirtualFiles.md#a-container-that-does-not-run) of a container that does not run |
+| `mmio.h` | `ocre_platform_mmio_open()`, `ocre_platform_mmio_close()` | The registers of a device, for the driver [`mmio`](../using/vfs/drivers/mmio.md). Only on Linux, in `src/platform/linux`, because there a program has to map them first |
 
 The drivers `messages`, `stream` and `pipe` of the virtual files connect containers, and there are two ways to do it. A new platform has to choose one:
 

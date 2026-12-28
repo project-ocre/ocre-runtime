@@ -90,7 +90,7 @@ In a firmware, the length of a command is limited. With many virtual files, incr
 
 - If a path is inside of another one, the longest one is used. For example, with `/data=bind,src=/srv` and `/data/null=null`, the driver `null` serves `/data/null`, and `bind` serves everything else in `/data`.
 - The same path cannot be used twice, also not by a virtual file and a mount. The container is not created.
-- The same file of the host or server can be used in more than one path, and in more than one container. The page of each driver says what this means.<!-- only: nuttx, zephyr --> A [pin](drivers/gpio.md) or a [register](drivers/mmio.md) can only be in one path of one container.<!-- end -->
+- The same file of the host or server can be used in more than one path, and in more than one container. The page of each driver says what this means. A [pin](drivers/gpio.md) or a [register](drivers/mmio.md) can only be in one path of one container.
 
 ## What hides what
 
@@ -169,7 +169,9 @@ Failed to create container: There is no driver 'timr'
 | `The user '...' cannot read '...'` | On Linux, the program that creates the container does not have the permission. With the daemon, this is the user of the daemon |
 | `Only a directory can be mounted on '/'` | |
 | `The path of a directory cannot have ':': '...'` | Only for a directory with [`bind`](drivers/bind.md) |
-| `A container already has ...` | Each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed <!-- only: nuttx, zephyr --> |
+| `A container already has ...` | Each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed |
+| `Cannot use '/dev/...': Permission denied` | On Linux, the user of Ocre cannot use the [chip](drivers/gpio.md#names-and-ports-on-linux) or the [registers](drivers/mmio.md#where-the-registers-come-from-on-linux) |
+| `Pin ... of '...' is in use by '...'` | On Linux, the kernel or another program already has this [pin](drivers/gpio.md#names-and-ports-on-linux) |
 | `Cannot mount '...': ...` | The driver did not tell more than this |
 | `Failed to initialize the virtual files: ...` | On Zephyr, one of the [limits](../../building/application/ZephyrConfiguration.md#limits) is too small <!-- only: nuttx, zephyr --> |
 | `'...' needs the virtual files, which are not enabled. ...` | On Zephyr or NuttX, the firmware was built without `CONFIG_OCRE_VFS` <!-- only: nuttx, zephyr --> |
@@ -187,6 +189,6 @@ Each time that the container starts, its files are open for the first time. For 
 ## Security
 
 - The container cannot do more than what the options say, also if its program is malicious. It cannot change the options, and it cannot use another driver.
-- Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use.<!-- only: nuttx, zephyr --> The dangerous one is [`mmio`](drivers/mmio.md#security).<!-- end -->
-- Ocre does not prevent that two containers use the same thing, for example the same file.<!-- only: nuttx, zephyr --> But each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed.<!-- end -->
+- Who can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. With [`mmio`](drivers/mmio.md#security), who can use the registers of a device can control the whole system.
+- Ocre does not prevent that two containers use the same thing, for example the same file. But each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. A symbolic link in that directory leads to the file below, also a link that was already there, and also if the directory is read-only. Mount another directory instead.

@@ -46,6 +46,20 @@ python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/oc
 
 For the daemon, the arguments are `daemon`, and the paths of `ocre` and of `ocred`.
 
+### Pins on Linux
+
+The cases for the driver [`gpio`](../../using/vfs/drivers/gpio.md) need a GPIO chip. They never use a real one, because something can be connected to it. The kernel can simulate one, with the module `gpio-sim`. This script creates it, and removes it at the end:
+
+```sh
+sudo tests/system/cli/gpio_sim.sh create
+python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/ocre Devices
+sudo tests/system/cli/gpio_sim.sh remove
+```
+
+In a container, such as a Devcontainer, run the script on the computer, and start the container with `--privileged -v /dev:/dev`. If the chip is not there, these cases are skipped. CI has a job with it.
+
+The case for the driver [`mmio`](../../using/vfs/drivers/mmio.md) needs registers that nobody uses. **Only run it in a virtual machine.** Set `OCRE_TEST_REGISTERS` to the address of a device there, and run it as root. For example, the machine `virt` of QEMU for Arm has a clock at `0x9010000`. The case never reads or writes the registers. CI does not run it, but the [unit tests](UnitTests.md) use the same code with usual files.
+
 ## With the OCI image
 
 The daemon runs in the OCI image, and `ocre` on the computer, as described in [Use it from the host](../../using/OciImage.md#use-it-from-the-host). The test takes the command that starts it from that page. This is the only target that uses the C library of Alpine Linux, which is musl.

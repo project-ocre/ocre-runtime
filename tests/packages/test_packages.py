@@ -46,7 +46,7 @@ FORGET_MIRRORS = {
 }
 # The manual pages that both packages have: the command, and the virtual files with the drivers that work on Linux
 MANUALS = ["ocre.1", "ocre-vfs.7", "ocre-vfs-mounting.7", *(f"ocre-vfs-{driver}.7" for driver in (
-    "bind", "messages", "net", "null", "pipe", "stream", "tcp_client", "tcp_server", "timer", "timerfd"))]
+    "bind", "gpio", "messages", "mmio", "net", "null", "pipe", "stream", "tcp_client", "tcp_server", "timer", "timerfd"))]
 
 START_SYSTEMD = "mount -o remount,rw /sys/fs/cgroup && exec /sbin/init"
 

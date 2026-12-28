@@ -158,16 +158,12 @@ The drivers are in groups, by how the container uses the file:
 | [`timerfd`](drivers/timerfd.md) | A `timerfd` of Linux, for programs that use it. Binary | Experimental |
 | [`messages`](drivers/messages.md) | A topic: messages from one container to others | Experimental |
 
-<!-- only: nuttx, zephyr -->
-
-**Hardware.** Only with NuttX and Zephyr.
+**Hardware.** Each pin and each register belongs to only one container.
 
 | Driver | What the file is | Status |
 |--------|------------------|--------|
 | [`gpio`](drivers/gpio.md) | A directory for a pin of the board, with its level and its changes. Text | Experimental |
 | [`mmio`](drivers/mmio.md) | The registers of a device, at their offsets | Experimental |
-
-<!-- end -->
 
 If there is no driver for what you need, [write one](../../building/application/WritingDrivers.md).
 
@@ -189,8 +185,8 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | [`timer`](drivers/timer.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`timerfd`](drivers/timerfd.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`messages`](drivers/messages.md#differences-between-the-systems) | Yes | Yes | Yes | Nothing |
-| [`gpio`](drivers/gpio.md#differences-between-the-systems) | No | Yes, with `name` | Yes, with `name`, or `port` and `pin` | `-D`, except with a `name` that both have |
-| [`mmio`](drivers/mmio.md#differences-between-the-systems) | No | Yes, if it is enabled | Yes, if it is enabled | `-D` and the program, for each microcontroller |
+| [`gpio`](drivers/gpio.md#differences-between-the-systems) | Yes | Yes, with `name` | Yes, with `name`, or `port` and `pin` | `-D`, except with a `name` that all of them have |
+| [`mmio`](drivers/mmio.md#differences-between-the-systems) | Yes | Yes, if it is enabled | Yes, if it is enabled | `-D` and the program, for each processor |
 
 **An image that was only tested on Linux can wait forever on NuttX and Zephyr,** if both sides of a `pipe` or `stream` write more than 1 KB before they read. On Linux, much more can wait, so there it works.
 
@@ -226,8 +222,8 @@ The options `-v` and `-k` do not change, also where they are a short form of a d
 | A serial port or another device of Linux<!-- only: nuttx -->, or a [device of NuttX](drivers/bind.md#a-pin-of-nuttx)<!-- end --> | A mount, or the driver [`bind`](drivers/bind.md#devices) |
 | To send values or events to other containers, or to get them | The driver [`messages`](drivers/messages.md) |
 | To ask another container, or to send data to it that must arrive complete | The driver [`pipe`](drivers/pipe.md) for two containers, and [`stream`](drivers/stream.md) for a server with several clients |
-| A pin | The driver [`gpio`](drivers/gpio.md) <!-- only: nuttx, zephyr --> |
-| A device without a driver | The driver [`mmio`](drivers/mmio.md), if you trust who creates the containers <!-- only: nuttx, zephyr --> |
+| A pin | The driver [`gpio`](drivers/gpio.md) |
+| A device without a driver | The driver [`mmio`](drivers/mmio.md), if you trust who creates the containers |
 
 They can be used together. A container can also have virtual files without any capability.
 

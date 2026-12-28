@@ -54,6 +54,7 @@ Start with the quickest one that covers your change:
 | `src/programs/nuttx` | System on NuttX, for both `sim` and QEMU |
 | `src/programs/zephyr` | System (`shell`) and end-to-end on Zephyr |
 | `src/shell`, `docs/using/cli` | Unit, end-to-end for all the targets, and the [manual pages](../RenderDocs.md#manual-pages) |
+| `src/platform/linux` | Unit, and end-to-end with the [pins of the kernel](EndToEndTests.md#pins-on-linux) |
 | `src/vfs`, `src/platform/nuttx/gpio.c`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr, end-to-end on NuttX (there, the [system test](SystemTests.md#nuttx) `vfs` is not complete yet) |
 | `docs/using/vfs`, and the other pages about virtual files | System and end-to-end on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) and the options of the drivers, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/ipc`, `src/programs/daemon/client` | Unit, system of the daemon and daemonless, end-to-end on NuttX and Zephyr |

@@ -468,6 +468,7 @@ The comments in `src/vfs/include/ocre/vfs.h` describe all the functions and type
 - **Directories**, with `stat()` and `readdir()`. The path in `open()` then says which file it is.
 - **Files that take time to open**, such as connections. `open()` returns `-EAGAIN`, and is called again.
 - **Servers**, with `accept()`, such as [`tcp_server`](../../using/vfs/drivers/tcp_server.md).
+- **Something that only one container can have**, such as a pin. `mount()` returns `-EBUSY` if another one has it. For the programs of Linux, `conflict()` also compares the options with the ones of a container that [does not run](../../how-it-works/VirtualFiles.md#a-container-that-does-not-run).
 - **A directory of the host**, with `directory()`. The runtime engine serves it.
 - **Data that has to be saved**, with `sync()`, which is `fsync()` of the container. Without it, `fsync()` succeeds and does nothing.
 
