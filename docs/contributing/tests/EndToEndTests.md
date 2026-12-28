@@ -21,6 +21,7 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
+| The simulators of NuttX and Zephyr, with the `ocre` of the computer over [TCP](../../using/RemoteControl.md) | [`--remote OCRE`](#with-the-remote-control) | Two pseudo-terminals | Yes |
 | Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and SSH | Yes |
 | Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
 
@@ -100,6 +101,17 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build
 For `native_sim`, the board is `native_sim/native/64`.
 
 `build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. It also adds [the ones of a release](../../building/samples/firmware.md#the-firmware-of-a-release), which are in the Devcontainers and in the package `ca-certificates`, to test that Mbed TLS accepts them. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
+
+## With the remote control
+
+The simulators can also be tested through the [remote control](../../using/RemoteControl.md). Then the commands are the ones of `ocre` on this computer, and go to the simulator over the network. This needs Linux. Build `ocre` first, as for the [OCI image](#with-the-oci-image), and add `--remote` with its path:
+
+```sh
+tests/system/cli/test_cli.py nuttx sim build/sim-cli --remote build/client/src/programs/daemon/ocre
+ocre-runtime/tests/system/cli/test_cli.py firmware build --remote build/client/src/programs/daemon/ocre
+```
+
+The test creates a new key each time, and writes it in the console. If the firmware was built with `CONFIG_OCRE_REMOTE_WITHOUT_KEY`, there is no key. For this, add the options to the command that builds it: `build/sim-cli -c FILE` for NuttX, and `-DCONFIG_OCRE_REMOTE_WITHOUT_KEY=y` for Zephyr.
 
 ## On a real board
 

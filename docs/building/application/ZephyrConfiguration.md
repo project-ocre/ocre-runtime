@@ -71,6 +71,19 @@ These are its own options:
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | How many `ocre` commands can run at the same time, from 2 to 32. Each one needs what the table of the [limits](#limits) says |
 | `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of the server the containers [start again](../../using/modes/monolithic.md#differences-to-the-daemon). With 0, there is no time to remove a container that resets the device. Only with `CONFIG_OCRE_KEEP_CONTAINERS` |
 
+### Remote control
+
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 16 KB of flash and 2 KB of RAM more, without the clients.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_REMOTE_KEY_FILE` | `/lfs/ocre.key` | The file with the keys of the clients. If it is not there when the device starts, there is no remote control |
+| `CONFIG_OCRE_REMOTE_ADDRESS` | `tcp://0.0.0.0:7376` | Where the firmware listens |
+| `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. For each one, `CONFIG_ZVFS_POLL_MAX` has to be 6 larger, and there are 2 more for all of them together. It also needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
+| `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
+
+The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same time. So while somebody uses the remote control, do not log in with SSH, and do not download an image with https at the same moment. One of them could fail.
+
 ### SSH
 
 The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr). In your own system, it needs a network, and these options:

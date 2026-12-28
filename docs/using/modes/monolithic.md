@@ -58,6 +58,7 @@ NuttX and Zephyr are also different from each other:
 | The input and output of a command | [Files and pipes](#files-and-pipes) are possible | Only the shell |
 | The input of a container that is not detached | The one of the command | It has none |
 | The shell over the network | [SSH](../RemoteShell.md#nuttx) | [SSH](../RemoteShell.md#zephyr) |
+| Another computer can control the containers | With the [remote control](../RemoteControl.md#nuttx-and-zephyr), if it is in the build | The same |
 | Another program can control the containers | Yes, with the [client library](../../building/application/ClientLibrary.md) | Your application has the context itself, and calls the functions of the [Ocre Library](../../building/application/OcreLibrary.md) |
 
 ## Priority
@@ -145,5 +146,6 @@ A download with `ocre pull` cannot be interrupted.
 ## See also
 
 - [Firmware sample](../../building/samples/firmware.md): how to build it, and how to use the command in it
+- [Remote control](../RemoteControl.md): the `ocre` command of a computer, for the containers of the device
 - [Shell over the network](../RemoteShell.md): SSH, for a second terminal, or without a cable
 - Configuration for [NuttX](../../building/application/NuttxConfiguration.md) and for [Zephyr](../../building/application/ZephyrConfiguration.md): the options, the memory and the limits

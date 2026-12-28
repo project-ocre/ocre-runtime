@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Remote control
 
-The `ocre` command on your computer can control the containers of another one. All the commands work, also with pipes, and `ocre attach`. It is for the [daemon](modes/daemon.md) on Linux.
+The `ocre` command on your computer can control the containers of another one. All the commands work, also with pipes, and `ocre attach`. It is for the [daemon](modes/daemon.md) on Linux, and for devices with [NuttX and Zephyr](#nuttx-and-zephyr). The computer with the command needs Linux.
 
 **Whoever can connect to the daemon has a shell on that system:** they can run any program as the user of the daemon, and use its files and its network. So only use the ways that are described here.
 
@@ -84,6 +84,43 @@ ExecStart=/usr/bin/ocred -G ocre -H /run/ocre/ocre.sock -H tcp://0.0.0.0:7376 -K
 
 The log has a line for each client that was refused, with its address: `journalctl -u ocred`.
 
+### NuttX and Zephyr
+
+The firmware needs the option `CONFIG_OCRE_REMOTE`, which is off by default, and a source of random numbers in the hardware. For our [firmware](../building/samples/firmware.md):
+
+- **NuttX:** add `-c src/samples/firmware/nuttx/remote.conf` to the command that builds it. This is for the boards with https.
+- **Zephyr:** add `-DCONFIG_OCRE_REMOTE=y` to the end of the command that builds it, after `--`.
+
+Then put the key into the flash of the device. It only listens if this file is there when it starts:
+
+- **NuttX:** type the line of the file `ocre.key` in the serial console:
+
+  ```text
+  nsh> echo "my-laptop:5f0c..." > /data/ocre.key
+  ```
+
+- **Zephyr:** its shell only writes bytes. Run this on your computer. It prints the commands for the serial console:
+
+  ```sh
+  echo "fs rm /lfs/ocre.key"
+  od -An -v -tx1 ocre.key | sed 's|^ *|fs write /lfs/ocre.key |'
+  ```
+
+  The first command fails if there is no such file yet.
+
+Then restart the device. It shows `The remote control listens on port 7376 of '0.0.0.0'`. Connect it to the network, and use its address:
+
+```sh
+ocre -H tcp://192.0.2.7:7376 -K ocre.key ps
+```
+
+- Use the serial console for the key, and not the network. The console and the history of your terminal then show it.
+- The key is in the flash without encryption, so somebody who can open the device can read it. Use another key for each device.
+- Everybody with a shell on the device can read and change the file.
+- `CONFIG_OCRE_REMOTE_MAX_CLIENTS` commands can run at the same time, including the ones that wait for a container. The default is 2. The others wait until one of them has finished. The shell of the device always works.
+- Each command is a new connection, and the device needs some time to check the key.
+- On Zephyr, do not use SSH or a download with https [at the same moment](../building/application/ZephyrConfiguration.md#remote-control).
+
 ## Without a key
 
 This is only for tests, in a network where you trust everybody:
@@ -92,6 +129,8 @@ This is only for tests, in a network where you trust everybody:
 ocred -H /run/ocre/ocre.sock -H tcp://192.0.2.7:7376 --allow-tcp-without-key
 ocre -H tcp://192.0.2.7:7376 --allow-tcp-without-key ps
 ```
+
+A firmware needs `CONFIG_OCRE_REMOTE_WITHOUT_KEY`.
 
 There is no encryption and no password. **Everybody who can reach this port controls the daemon**, and everybody in between can read and change everything, also the environment variables of the containers.
 
@@ -106,23 +145,24 @@ There is no encryption and no password. **Everybody who can reach this port cont
 | `tcp://192.0.2.7` | The port is 7376 |
 | `tcp://192.0.2.7:0` | The daemon chooses a port that is free, and shows it when it starts |
 
-At most 64 clients can be connected over TCP. The others wait. So somebody in the network without a key can keep the others out, but cannot do anything else. A firewall helps against this. The local socket always works.
+At most 64 clients can be connected to the daemon on Linux over TCP. The others wait. So somebody in the network without a key can keep the others out, but cannot do anything else. A firewall helps against this. The local socket always works.
 
 ## What is different
 
 - The paths of `-v` and the devices of `-D` are the ones of the system of the daemon, and not the ones of your computer.
 - `ocre pull` downloads the image there.
+- With NuttX and Zephyr, everything that is [different in the monolithic mode](modes/monolithic.md#differences-to-the-daemon) stays different. For example, only the last 4 KB of the output are in the logs. On Zephyr, a container that is not detached has no input.
 - `ocre` reads its input before the container needs it. So in a script, the commands after `ocre run` could miss a part of their input. If the container does not need any, use `ocre run ... < /dev/null`.
 
 ## If the connection is lost
 
-After about 30 seconds without an answer, both sides give up:
+After about 30 seconds without an answer, both sides give up. If a device with NuttX or Zephyr is sending something at that moment, it can need some minutes. Then this happens:
 
 | Command | What happens |
 |---------|--------------|
 | `ocre run` and `ocre start` | The container is killed, as with Ctrl-C. A detached one continues |
 | `ocre attach`, `ocre wait` and `ocre logs -f` | They end, and the container keeps running |
-| `ocre pull` | The download is cancelled |
+| `ocre pull` | The download is cancelled. NuttX and Zephyr finish it |
 
 `ocre` tells that it has lost the connection, and fails.
 

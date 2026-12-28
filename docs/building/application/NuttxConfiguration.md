@@ -108,6 +108,24 @@ These are its own options:
 | `CONFIG_OCRE_SOCKET_PATH` | `/var/run/ocre.sock` | The local socket of `ocred` |
 | `CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY` | 100 | Priority of `ocred`, from 2 to 255. The containers have [one less](#threads) |
 
+### Remote control
+
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. Besides the network, it needs the encryption, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). With the same options as there, add:
+
+```text
+CONFIG_OCRE_REMOTE=y
+CONFIG_MBEDTLS_SSL_SRV_C=y
+```
+
+In a firmware that already has these downloads, it needs about 25 KB of flash and 1 KB of RAM more, without the clients.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_REMOTE_KEY_FILE` | `/data/ocre.key` | The file with the keys of the clients. If it is not there when `ocred` starts, there is no remote control |
+| `CONFIG_OCRE_REMOTE_ADDRESS` | `tcp://0.0.0.0:7376` | Where `ocred` listens |
+| `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. Each one needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
+| `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
+
 ### SSH
 
 The SSH server for the [shell over the network](../../using/RemoteShell.md#nuttx) is `dropbear`, from the NuttX applications. Our firmware has it, and can be built [without it](../samples/firmware.md#without-ssh). In your own system, it needs a network, and these options:

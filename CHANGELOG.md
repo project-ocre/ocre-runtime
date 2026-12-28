@@ -44,7 +44,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - `ocre version` tells the mode, which is `daemon`, `daemonless` or `monolithic`, and `ocre -v` shows more messages.
 - **`--porcelain`** for `ocre ps`, `ocre image ls` and `ocre volume ls`: a list for scripts, with a [format that stays the same](docs/using/cli/ocre.md#output-for-programs).
 - **A [control protocol](docs/how-it-works/ControlProtocol.md) of plain text for `ocred`**, on Linux and NuttX, so a client can be written in any language, or in a shell script. On NuttX, there is also a [client library](docs/building/application/ClientLibrary.md#nuttx) for other applications of the firmware, and the `ocre` command can be left out.
-- **[Remote control](docs/using/RemoteControl.md):** `ocre -H tcp://HOST:PORT` controls the daemon of another computer, over SSH, or over the network with encryption and a key. `ocred -H` can be given several times, also with `tcp://`. Nothing listens in the network without this option.
+- **[Remote control](docs/using/RemoteControl.md):** `ocre -H tcp://HOST:PORT` controls the daemon of another computer, over SSH, or over the network with encryption and a key. `ocred -H` can be given several times, also with `tcp://`. Nothing listens in the network without this option. The firmware for NuttX and Zephyr can also be built with it, for [devices](docs/using/RemoteControl.md#nuttx-and-zephyr).
 - [Custom runtime engines](docs/building/application/CustomRuntime.md), with a sample.
 - An [SBOM](docs/contributing/Sbom.md) for each package and each firmware: the list of everything that is in it, with the licenses.
 - The documentation as a website, with an API reference.

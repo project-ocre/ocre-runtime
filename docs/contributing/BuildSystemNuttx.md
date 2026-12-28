@@ -52,6 +52,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-esp32s3-icache.patch` | NuttX can crash at the start on the ESP32-S3. This depends on the configuration |
 | `nuttx-esp-rmt-errors.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
 | `nuttx-esp-ws2812-open.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
+| `nuttx-esp-mbedtls-threading.patch` | With `CONFIG_MBEDTLS_THREADING_C`, which the [remote control](../building/application/NuttxConfiguration.md#remote-control) needs, NuttX does not build for the ESP32-S3 with Wi-Fi |
 | `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
 | `nuttx-tcp-bindtodevice.patch` ([24241](https://github.com/apache/nuttx/pull/24241)) | A container can use the [other network interfaces](../using/vfs/drivers/tcp_server.md#one-network-interface) too, although the option `interface` names one |
 | `nuttx-tcp-pollout.patch` | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
