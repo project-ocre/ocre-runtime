@@ -67,7 +67,7 @@ To use a container for a long time over the network, start it with `-d`.
 
 **Our [firmware](../building/samples/firmware.md) for Zephyr has an SSH server.** It is a part of Zephyr, where it is still marked as experimental. Nobody can log in until you start it. You can also build the firmware [without SSH](../building/samples/firmware.md#shells-of-zephyr).
 
-First create the key of the server in the serial console, once, and save it in the flash. The time is random. In our tests, it was 1 minute on the Pico Plus 2 W and more than 3 minutes on the ESP32-S3:
+First create the key of the server in the serial console, once, and save it in the flash. The time is random. In our tests, it was 1 minute on the Pico Plus 2 W, and between 2 and 5 minutes on the ESP32-S3:
 
 ```text
 ocre:~$ net ssh_key gen 0 rsa 2048

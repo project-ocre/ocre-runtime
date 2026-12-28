@@ -67,16 +67,17 @@ And then you can proceed to building one of the sample applications below.
 
 ### Changes in Zephyr
 
-`west.yml` does not use the release 4.5.1 of Zephyr directly, but the branch [`ocre-v4.5.1`](https://github.com/project-ocre/zephyr/tree/ocre-v4.5.1) of our copy. It is this release with two pull requests for the [Pico Plus 2 W](../building/boards/zephyr/pico_plus2_w.md):
+`west.yml` does not use the release 4.5.1 of Zephyr directly, but the branch [`ocre-v4.5.1`](https://github.com/project-ocre/zephyr/tree/ocre-v4.5.1) of our copy. It is this release with a correction for the network, and two pull requests for the [Pico Plus 2 W](../building/boards/zephyr/pico_plus2_w.md):
 
 | Pull request | For | State |
 |--------------|-----|-------|
 | [130558](https://github.com/zephyrproject-rtos/zephyr/pull/130558) | The external RAM | In Zephyr after 4.5.1 |
 | [130575](https://github.com/zephyrproject-rtos/zephyr/pull/130575) | The board | Not in Zephyr yet |
+| Not proposed yet | The end of a TCP connection, if the other side has not acknowledged all the data. Without it, a container can wait for the end until the connection times out, and then gets an error | Not in Zephyr yet |
 
-If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you only need this for the Pico Plus 2 W. Use the same branch, or a version of Zephyr that has both. Without them, Zephyr says that it does not find the board.
+If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you need the correction if your containers use TCP, and the pull requests for the Pico Plus 2 W. Without them, Zephyr says that it does not find the board. Use the same branch, or a version of Zephyr that has all of them.
 
-When there is a release with both, `west.yml` goes back to it.
+When there is a release with all of them, `west.yml` goes back to it.
 
 ### Zephyr module
 
