@@ -439,8 +439,14 @@ static bool cancel_restart_locked(struct ocre_container *container)
 	 */
 
 	while (container->restarting) {
-		container->stopped = true;
-		notify_all(container);
+		/* If somebody else already waits for this, the thread knows it. Two of them that wake up each other
+		 * would never let it run on a system where it has a lower priority.
+		 */
+
+		if (!container->stopped) {
+			container->stopped = true;
+			notify_all(container);
+		}
 
 		if (pthread_cond_wait(&container->cond_stop, &container->mutex)) {
 			break;
