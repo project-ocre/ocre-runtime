@@ -92,8 +92,9 @@ Before you open a pull request:
 
 1. Run the tests for your change, and add a test for what you changed. The [test overview](../docs/contributing/tests/README.md) tells which ones to run, and how.
 2. Run the [formatting and license checks](../docs/contributing/tests/README.md#formatting-and-licenses).
-3. If you change something that a user can notice, add a line to the section `Unreleased` of the [changelog](../CHANGELOG.md), and update the [documentation](../docs/README.md).
-4. Sign off every commit with `git commit -s`, as described in [Sign your work](#sign-your-work).
+3. Give everything that a header declares, such as a function, a type or a macro, a Doxygen comment. One sentence is enough if it says what the name does not. [Internal functions](../docs/contributing/RenderDocs.md#internal-functions) explains more, and how to check it.
+4. If you change something that a user can notice, add a line to the section `Unreleased` of the [changelog](../CHANGELOG.md), and update the [documentation](../docs/README.md).
+5. Sign off every commit with `git commit -s`, as described in [Sign your work](#sign-your-work).
 
 CI runs the same checks for each pull request. [GitHub workflows](../docs/contributing/GithubWorkflows.md) explains them, and what to do if one fails.
 

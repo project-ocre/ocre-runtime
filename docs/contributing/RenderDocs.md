@@ -42,6 +42,29 @@ Every warning is an error. For example, the build fails if a link goes to a page
 
 CI does the same for each pull request. The website is in the `ocre-docs` artifact, in the page of the run.
 
+## Internal functions
+
+The [API reference](../Api.rst) only has the public headers. If you change Ocre itself, you can also have the functions, types and macros that its files share:
+
+```sh
+cmake -S docs -B build/docs -DOCRE_DOCS_INTERNAL=ON
+make -C build/docs docs
+```
+
+Open `build/docs/html-internal/Internal.html`. The rest of the documentation is there too. The option is off by default, and the website never has this page, because everything in it can change at any time.
+
+The page has all the headers in `src` that are not public, in groups by directory. A new header is there by itself. `docs/internal.cmake` has the exceptions, which are the code of other projects.
+
+A function, a type, a macro or a variable without a comment is an error, and CI checks this for each pull request. Doxygen cannot see all of them, so check these yourself: the values of an `enum`, the members of a structure, and a structure that is only declared. They need a comment if the name is not enough.
+
+To write a comment:
+
+- Begin it with `/**`. A text about the complete header begins with `@file`, without the name of the file.
+- One sentence is enough if the name is clear. Do not only repeat the name.
+- Use `@param` and `@return` for what the caller has to know: who frees the memory, if it can be `NULL`, what a negative value means, or which lock is needed.
+- If each system has its own version of a header, as in `src/platform`, each one has its own comments. They are all in the page.
+- Put a path such as `<workdir>/images` and an option such as `--porcelain` in backticks. Otherwise, Doxygen changes them.
+
 ## Manual pages
 
 The [packages for Linux](../using/Packages.md) have manual pages, such as `man ocre` and `man ocre-vfs-timer`. They are made from the same files, so nobody writes them twice. This only needs the Python packages from above:
@@ -110,6 +133,6 @@ The build of the manual pages fails if a name does not exist, if an end is missi
 - The text of the link in `docs/README.md` is the name of the page in the navigation. It does not repeat its group: `timer`, and not "Driver timer". The title of the page is the same, except if it would not be clear alone, for example in a search result: the page "Pico Plus 2 W with NuttX" is only "Pico Plus 2 W" in the group "NuttX boards".
 - Only use Markdown that GitHub also understands.
 - Use relative links. If the file is not in `docs`, the link of the website goes to the `main` branch in GitHub. Links to directories do not work.
-- For a new public header, add it to `docs/CMakeLists.txt` and `docs/Api.rst`.
+- For a new public header, add it to `docs/CMakeLists.txt` and `docs/Api.rst`. There is nothing to add for an [internal one](#internal-functions).
 - A new driver of virtual files gets its manual page by itself, if its row in the table "Differences between the systems" of `docs/using/vfs/README.md` has "Yes" for Linux. Add its name to `MANUALS` in `tests/packages/test_packages.py`.
 - Never write a manual page by hand. Change the Markdown file.

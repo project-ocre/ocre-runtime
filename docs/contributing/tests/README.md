@@ -65,6 +65,7 @@ Start with the quickest one that covers your change:
 | `scripts/*release*`, `scripts/firmware_archives.py` | Release |
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
+| Comments in the other headers | [Render the internal functions](../RenderDocs.md#internal-functions) |
 | `docs/conf.py`, `docs/build_man.sh` | [Render the documentation](../RenderDocs.md) and the [manual pages](../RenderDocs.md#manual-pages), and Packages |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |
 
