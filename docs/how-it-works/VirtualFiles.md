@@ -168,7 +168,7 @@ buses/default/.0011223344556677.back
 
 ## The network
 
-`src/vfs/drivers/tcp.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, a connection or a server, follows from its path.
+`src/vfs/drivers/net.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, a connection or a server, follows from its path.
 
 - **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So a thread calls it. There is one for each mount, and it only exists while there are names to look up. If it is slow and the container closes the files, it goes on alone, and frees the mount at the end if the container is removed. All the files that wait for the same name get its answer.
 - **Addresses.** If a name has several, the driver tries one after the other, without waiting for any of them.
