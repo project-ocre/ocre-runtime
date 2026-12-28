@@ -78,3 +78,65 @@ foreach(test download_zephyr download_zephyr_https lock_zephyr)
         ../../../src/platform/include
     )
 endforeach()
+
+# The random numbers of the driver "random". On NuttX and Zephyr, they depend on the options of the system, so there is
+# one program for each case.
+ocre_add_unit_test(random_try
+    SOURCES
+        random_try.c
+        ../../../src/platform/posix/random_try.c
+    WRAP
+        getrandom
+        open
+        read
+)
+
+target_include_directories(test_random_try PRIVATE
+    ../../../src/platform/include
+)
+
+function(ocre_add_random_test_nuttx name)
+    ocre_add_unit_test(random_try_nuttx_${name}
+        SOURCES
+            random_try_nuttx.c
+            ../../../src/platform/nuttx/random_try.c
+            ../../../src/platform/posix/random.c
+        WRAP
+            getrandom
+    )
+
+    target_include_directories(test_random_try_nuttx_${name} PRIVATE
+        ../../../src/platform/include
+        ../../../src/platform/posix/include
+    )
+
+    target_compile_definitions(test_random_try_nuttx_${name} PRIVATE ${ARGN})
+endfunction()
+
+ocre_add_random_test_nuttx(random CONFIG_DEV_RANDOM CONFIG_DEV_URANDOM_XORSHIFT128 SECURE_FLAGS=GRND_RANDOM)
+ocre_add_random_test_nuttx(arch CONFIG_DEV_URANDOM_ARCH SECURE_FLAGS=0)
+ocre_add_random_test_nuttx(seed CONFIG_DEV_URANDOM_RANDOM_POOL CONFIG_BOARD_INITRNGSEED SECURE_FLAGS=0)
+ocre_add_random_test_nuttx(pool CONFIG_DEV_URANDOM_RANDOM_POOL)
+ocre_add_random_test_nuttx(calculated CONFIG_DEV_URANDOM_XORSHIFT128)
+ocre_add_random_test_nuttx(test CONFIG_DEV_URANDOM_XORSHIFT128 CONFIG_OCRE_VFS_RANDOM_TEST SECURE_FLAGS=0)
+
+function(ocre_add_random_test_zephyr name)
+    ocre_add_unit_test(random_try_zephyr_${name}
+        SOURCES
+            random_try_zephyr.c
+            ../../../src/platform/zephyr/random_try.c
+    )
+
+    target_include_directories(test_random_try_zephyr_${name} PRIVATE
+        zephyr
+        ../../../src/platform/include
+    )
+
+    target_compile_definitions(test_random_try_zephyr_${name} PRIVATE ${ARGN})
+endfunction()
+
+ocre_add_random_test_zephyr(hardware CONFIG_CSPRNG_ENABLED SECURE_RESULT=0 SECURE_CONTENT="sss-")
+ocre_add_random_test_zephyr(simulator CONFIG_CSPRNG_ENABLED CONFIG_FAKE_ENTROPY_NATIVE_SIM
+    SECURE_RESULT=-ENOTSUP SECURE_CONTENT="ppp-")
+ocre_add_random_test_zephyr(timer CONFIG_TEST_CSPRNG_GENERATOR SECURE_RESULT=-ENOTSUP SECURE_CONTENT="ppp-")
+ocre_add_random_test_zephyr(test CONFIG_OCRE_VFS_RANDOM_TEST SECURE_RESULT=0 SECURE_CONTENT="ppp-")

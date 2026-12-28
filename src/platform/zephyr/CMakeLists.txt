@@ -25,6 +25,13 @@ if(CONFIG_OCRE_VFS_GPIO)
     )
 endif()
 
+if(CONFIG_OCRE_VFS_RANDOM)
+    target_sources(OcrePlatform
+        PRIVATE
+        random_try.c
+    )
+endif()
+
 # The threads that the containers create. The runtime engine uses them, and has the functions and the header for this.
 if(CONFIG_OCRE_CONTAINER_THREADS)
     target_sources(OcrePlatform
