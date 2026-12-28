@@ -7,7 +7,8 @@
 
 #include <pthread.h>
 #include <stdbool.h>
-#include <stdlib.h>
+
+#include <ocre/platform/memory.h>
 
 #include "log_buffer.h"
 
@@ -57,7 +58,9 @@ struct ocre_log_buffer *ocre_log_buffer_create(size_t size)
 		size = HEADER_SIZE + RECORD_MAX;
 	}
 
-	struct ocre_log_buffer *log = malloc(sizeof(struct ocre_log_buffer) + size);
+	/* In the external RAM, if there is any: with many containers, this is a large part of the internal one */
+
+	struct ocre_log_buffer *log = ocre_platform_malloc(sizeof(struct ocre_log_buffer) + size);
 	if (log) {
 		*log = (struct ocre_log_buffer){.size = size};
 	}
@@ -67,7 +70,7 @@ struct ocre_log_buffer *ocre_log_buffer_create(size_t size)
 
 void ocre_log_buffer_destroy(struct ocre_log_buffer *log)
 {
-	free(log);
+	ocre_platform_free(log);
 }
 
 void ocre_log_buffer_reset(struct ocre_log_buffer *log)

@@ -580,7 +580,8 @@ config OCRE_CONTAINER_LOG_SIZE
     help
         How many bytes of the output of each container to keep in RAM, for "ocre logs" and
         ocre_container_logs(). When it is full, the oldest output is dropped. The memory comes from the
-        heap when the container is started for the first time, and is freed when it is removed.
+        external RAM if there is any, otherwise from the heap. It is taken when the container is started
+        for the first time, and is freed when it is removed.
 
         A detached container then only writes to its log. The others also write to the console.
 

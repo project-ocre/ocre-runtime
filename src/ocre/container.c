@@ -1539,7 +1539,8 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	int rc = create_thread(container);
 	if (rc) {
 		LOG_ERR("Failed to create thread: rc=%d", rc);
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create the thread of the container: %s",
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Failed to create the thread of the container, probably there is not enough memory: %s",
 			       strerror(rc));
 
 		/* It can work the next time, for example when another container has ended and there is memory again */
