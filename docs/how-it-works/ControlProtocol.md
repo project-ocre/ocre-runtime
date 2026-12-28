@@ -122,7 +122,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
 
-The `id` or the `name`, and the `new_name`, must be there, except where it says "only this one", and for `load`. The `name` of an image that is here can also be its [digest](../using/Images.md#use-a-digest). `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image. It never downloads an image: send `pull` before.
+The `id` or the `name`, and the `new_name`, must be there, except where it says "only this one", and for `load`. The `name` of an image that is here can also be its [digest](../using/Images.md#use-a-digest). `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image. This request never downloads an image: send `pull` before, as the commands `ocre create` and `ocre run` do.
 
 In a list, the first field of the answer in the table begins the next entry.
 

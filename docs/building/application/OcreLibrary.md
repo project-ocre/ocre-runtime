@@ -114,7 +114,7 @@ The arguments of `ocre_context_create_container()` after the image are:
 
 ## Images
 
-An application gets its [images](../../using/Images.md) with these functions. Creating a container never downloads one: if the image is not there, `ocre_context_create_container()` fails with `OCRE_ERROR_NOT_FOUND`.
+An application gets its [images](../../using/Images.md) with these functions. The function that creates a container never downloads one: if the image is not there, `ocre_context_create_container()` fails with `OCRE_ERROR_NOT_FOUND`. So your application decides when it uses the network. The commands `ocre create` and `ocre run` are different: they download a missing image first, with `ocre_context_pull_image()`.
 
 | Function | What it does |
 |----------|--------------|
