@@ -164,6 +164,8 @@ This option is off by default, and in our samples, because the boards do not kno
 
 TLS is not secure if the random numbers can be predicted. So the build fails if the devicetree of the board has no [source of random numbers](https://docs.zephyrproject.org/latest/hardware/peripherals/entropy.html) in the hardware. For a simulator, use `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
 
+The driver [`random`](../../using/vfs/drivers/random.md) needs the same source, except with its option `nowait`. It enables `CONFIG_CSPRNG_NEEDED`, so Zephyr uses the hardware if the devicetree has it. For its tests, there is `CONFIG_OCRE_VFS_RANDOM_TEST`. Never use it in a device.
+
 #### Servers
 
 The server needs TLS 1.3, and a certificate with an RSA key, or with an elliptic curve key of the type P-256 or P-384. For servers that only have TLS 1.2, also enable the algorithms that they use:

@@ -234,6 +234,13 @@ This option is on by default in NuttX. It is off in our samples, because the boa
 
 TLS is not secure if the random numbers can be predicted. So the option is not there if `/dev/urandom` calculates them (`CONFIG_DEV_URANDOM_XORSHIFT128` and `CONFIG_DEV_URANDOM_CONGRUENTIAL`), as in the simulator and in QEMU. It needs a driver for the hardware (`CONFIG_DEV_URANDOM_ARCH`), or the entropy pool of NuttX (`CONFIG_DEV_URANDOM_RANDOM_POOL`). For tests, there is `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
 
+The driver [`random`](../../using/vfs/drivers/random.md) has the same problem, and decides it for itself. Without its option `nowait`, it needs one of these:
+
+- `CONFIG_DEV_RANDOM`, or `CONFIG_DEV_URANDOM_ARCH`: a generator in the hardware.
+- `CONFIG_DEV_URANDOM_RANDOM_POOL` together with `CONFIG_BOARD_INITRNGSEED`. The pool also gives numbers before it has collected enough, and Ocre cannot ask it. So the board has to fill it when it starts.
+
+For its tests, there is `CONFIG_OCRE_VFS_RANDOM_TEST`. Never use it in a device.
+
 #### Servers
 
 The server needs TLS 1.2 or TLS 1.3. The default options of Mbed TLS in NuttX have the usual algorithms, with RSA keys and with elliptic curve keys. The URL and the lines of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHTTPLINE`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHOSTNAME`. Their defaults are too small for the redirections of some services, so our firmware sets larger ones.

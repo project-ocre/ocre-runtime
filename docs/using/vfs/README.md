@@ -138,6 +138,7 @@ The drivers are in groups, by how the container uses the file:
 | Driver | What the file is | Status |
 |--------|------------------|--------|
 | [`null`](drivers/null.md) | Always empty. It discards what is written | Stable |
+| [`random`](drivers/random.md) | Random numbers, also for keys | Experimental |
 | [`bind`](drivers/bind.md) | A file or a directory of the host, also read-only | Stable |
 
 **Connections.** They work like a socket: a stream of bytes in both directions, with `read()`, `write()`, `poll()` and `shutdown()`. A server gets a new file for each client, with `accept()`.
@@ -176,6 +177,7 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | Driver | Linux | NuttX | Zephyr | What can change |
 |---|---|---|---|---|
 | [`null`](drivers/null.md#null) | Yes | Yes | Yes | Nothing |
+| [`random`](drivers/random.md#differences-between-the-systems) | Yes | Yes, but only with `nowait` if there is no good generator | The same | `-D`, for a system without a generator |
 | [`bind`](drivers/bind.md#differences-between-the-systems) | Yes | Yes | Yes, but no devices | The path in `-D`. A program that uses a device, or that does not call `fsync()` |
 | [`pipe`](drivers/pipe.md#differences-between-the-systems) | Yes | Yes, 1 KB can wait | The same | A program that writes much before it reads |
 | [`stream`](drivers/stream.md#differences-between-the-systems) | Yes | Yes, 1 KB can wait, 15 clients | The same | The same, or a server with more clients |
@@ -201,7 +203,7 @@ On Linux, the drivers are always there, and each one has a manual page, such as 
 Virtual files are new in this version of Ocre.
 
 - **Stable:** the file works like something that every program already knows: a file, a pipe or a socket. A later version of Ocre does not change what the container reads and writes there.
-- **Experimental:** what the container reads and writes is a format of Ocre, such as the commands of a timer, or the names of the files in a directory. It can change in a later version, and then the images that use it have to change too. The [changelog](../../../CHANGELOG.md) lists such changes.
+- **Experimental:** what the container reads and writes is a format of Ocre, such as the commands of a timer, or the names of the files in a directory, or the driver is new. It can change in a later version, and then the images that use it have to change too. The [changelog](../../../CHANGELOG.md) lists such changes.
 
 The interface for [your own drivers](../../building/application/WritingDrivers.md), `<ocre/vfs.h>`, is experimental too.
 
@@ -213,6 +215,7 @@ The options `-v` and `-k` do not change, also where they are a short form of a d
 |---------------------|-----|
 | A timer, or to wait for a timer and something else together | The driver [`timer`](drivers/timer.md) |
 | `timerfd_create()`, because it was written for Linux | The driver [`timerfd`](drivers/timerfd.md) |
+| Random numbers for keys, or `/dev/random` | The driver [`random`](drivers/random.md) |
 | To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
 | To accept connections on one port | The driver [`tcp_server`](drivers/tcp_server.md) |
 | Servers or ports that it only knows later | The driver [`net`](drivers/net.md), or its short form, the capability `networking` |
@@ -237,6 +240,7 @@ Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. 
 |--------|---------|
 | `CONFIG_OCRE_VFS` | Yes on NuttX, and no on Zephyr |
 | `CONFIG_OCRE_VFS_NULL` | Yes |
+| `CONFIG_OCRE_VFS_RANDOM` | Yes. Check where the [random numbers](drivers/random.md#differences-between-the-systems) come from |
 | `CONFIG_OCRE_VFS_TIMER`, `CONFIG_OCRE_VFS_TIMERFD` | Yes |
 | `CONFIG_OCRE_VFS_BIND` | With `CONFIG_OCRE_FILESYSTEM` |
 | `CONFIG_OCRE_VFS_TCP_CLIENT`, `CONFIG_OCRE_VFS_TCP_SERVER`, `CONFIG_OCRE_VFS_NET` | With `CONFIG_NET_TCP`. NuttX also needs `CONFIG_NET_IPv4` |

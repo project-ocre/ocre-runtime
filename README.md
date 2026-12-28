@@ -76,7 +76,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Network | ✅ | ✅ | ✅ |
 | [Memory shared](docs/containers/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ [^option] | ✅ [^option] |
 | **[Virtual files](docs/using/vfs/README.md#the-drivers)**, some of them experimental | | | |
-| Files: [`null`](docs/using/vfs/drivers/null.md), and [`bind`](docs/using/vfs/drivers/bind.md) for a file or a directory of the host, and on Linux and NuttX also a device | ✅ | ✅ | ✅ |
+| Files: [`null`](docs/using/vfs/drivers/null.md), [`random`](docs/using/vfs/drivers/random.md), and [`bind`](docs/using/vfs/drivers/bind.md) for a file or a directory of the host, and on Linux and NuttX also a device | ✅ | ✅ | ✅ |
 | Connections between containers: [`pipe`](docs/using/vfs/drivers/pipe.md) and [`stream`](docs/using/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
 | Connections to the network: [`tcp_client`](docs/using/vfs/drivers/tcp_client.md), [`tcp_server`](docs/using/vfs/drivers/tcp_server.md) and [`net`](docs/using/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
 | Timers and messages: [`timer`](docs/using/vfs/drivers/timer.md), [`timerfd`](docs/using/vfs/drivers/timerfd.md) and [`messages`](docs/using/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |

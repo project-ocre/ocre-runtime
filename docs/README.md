@@ -68,7 +68,7 @@ With `ocre run -D`, a container gets timers, connections, files, devices and mes
 
 One page for each driver, with its options and examples:
 
-- Files: [null](using/vfs/drivers/null.md) and [bind](using/vfs/drivers/bind.md)
+- Files: [null](using/vfs/drivers/null.md), [random](using/vfs/drivers/random.md) and [bind](using/vfs/drivers/bind.md)
 - Connections: [pipe](using/vfs/drivers/pipe.md), [stream](using/vfs/drivers/stream.md), [tcp_client](using/vfs/drivers/tcp_client.md), [tcp_server](using/vfs/drivers/tcp_server.md) and [net](using/vfs/drivers/net.md)
 - Timers and messages: [timer](using/vfs/drivers/timer.md), [timerfd](using/vfs/drivers/timerfd.md) and [messages](using/vfs/drivers/messages.md)
 - Hardware: [gpio](using/vfs/drivers/gpio.md) and [mmio](using/vfs/drivers/mmio.md)
