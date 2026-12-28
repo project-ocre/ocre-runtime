@@ -66,6 +66,8 @@ ocre_add_license("cloudabi-utils"
 )
 ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
 ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/ocre/sha256/LICENSE)
+ocre_add_license("coreJSON" ${OCRE_SOURCE_DIR}/src/core_json/LICENSE)
+ocre_add_license("miniz" ${OCRE_SOURCE_DIR}/src/miniz/LICENSE)
 
 # The build of the runtime engine downloads this one, but not for all the processors
 include(FetchContent)
