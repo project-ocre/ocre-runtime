@@ -8,6 +8,7 @@ cmake_minimum_required(VERSION 3.20.0)
 add_executable(ocred
     ocred.c
     helper.c
+    ../../common/bridge.c
     log_file.c
     pid_file.c
 )
@@ -15,4 +16,6 @@ add_executable(ocred
 target_link_libraries(ocred
     PRIVATE
     OcreContainerProcess
+    OcreOutput
+    OcreRemote
 )

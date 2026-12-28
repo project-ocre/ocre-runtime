@@ -92,11 +92,11 @@ struct ocre_ipc_message {
 struct ocre_ipc_info {
 	const char *name; /**< As it is in the first line of the message */
 
-	/** The fields that it can have. "NAME*" can be there more than once. "NAME=1" can only have this value. */
+	/** The fields that it can have. "NAME*" can be there more than once. "NAME=VALUE" can only have this value. */
 	const char *fields[13];
 
 	int required; /**< The first fields, up to this number, must be there */
-	bool files;   /**< It comes with the three standard streams of the client */
+	bool files;   /**< It comes with the three standard streams of the client, as files or with "streams=inside" */
 	bool waits;   /**< It can take for as long as a container runs */
 };
 

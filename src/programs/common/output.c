@@ -347,8 +347,7 @@ static void process_input(struct ocre_output *output, int i)
 	}
 }
 
-/* Create a pseudo-terminal. Like in a pipe, the first is the end to be read. */
-static int open_terminal(int ends[2], bool raw)
+int ocre_output_open_terminal(int ends[2], bool raw)
 {
 	char name[64];
 	struct termios attributes;
@@ -372,8 +371,6 @@ static int open_terminal(int ends[2], bool raw)
 	}
 
 	if (raw) {
-		/* Do not change what the container writes. The actual terminal does it. */
-
 		cfmakeraw(&attributes);
 	} else {
 		/* To delete a whole character, and not only its last byte */
@@ -403,7 +400,7 @@ static int open_ends(int target, int ends[2])
 
 	/* The output is delayed without a terminal, but it is better than nothing */
 
-	if (terminal && !open_terminal(ends, true)) {
+	if (terminal && !ocre_output_open_terminal(ends, true)) {
 		return 0;
 	}
 
@@ -511,7 +508,7 @@ int ocre_output_start_input(struct ocre_output *output)
 	output->typed_len = 0;
 	output->typed_sent = 0;
 
-	if (open_terminal(ends, false) || fcntl(ends[0], F_SETFL, O_RDWR | O_NONBLOCK)) {
+	if (ocre_output_open_terminal(ends, false) || fcntl(ends[0], F_SETFL, O_RDWR | O_NONBLOCK)) {
 		perror("Failed to prepare the input of the container");
 		return -1;
 	}

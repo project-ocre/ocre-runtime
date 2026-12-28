@@ -30,3 +30,21 @@ target_link_libraries(OcreIpc
 if (OCRE_SYSTEM_PATHS)
     target_compile_definitions(OcreIpc PUBLIC OCRE_IPC_DEFAULT_SOCKET_PATH="/run/ocre/ocre.sock")
 endif()
+
+# For the clients that are not on the same system. Only the programs that have these need it.
+if(NOT ZEPHYR_BASE)
+    add_library(OcreRemote STATIC)
+
+    target_sources(OcreRemote
+        PRIVATE
+        channel.c
+    )
+
+    target_link_libraries(OcreRemote
+        PRIVATE
+        OcrePlatform
+        PUBLIC
+        OcreCommon
+        OcreIpc
+    )
+endif()

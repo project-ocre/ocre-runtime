@@ -280,8 +280,8 @@ void test_refused_requests(void)
 		/* This client could have another way to send the files. It must know that this is what we do not have.
 		 */
 
-		{"ocre 1 start\nid=id\nstreams=inside\n\n", OCRE_IPC_ERROR_UNKNOWN_FIELD,
-		 "The request 'start' has no field 'streams'"},
+		{"ocre 1 start\nid=id\nfiles=shared\n\n", OCRE_IPC_ERROR_UNKNOWN_FIELD,
+		 "The request 'start' has no field 'files'"},
 
 		/* We do not wait for the end of it */
 
@@ -2600,6 +2600,157 @@ static void start_daemon_without_permissions(const char *workdir)
 	close(s);
 }
 
+/* Read exactly this. Other output or an early end is an error. */
+static void expect_exactly(int s, const char *text)
+{
+	static char buffer[4096];
+	size_t len = 0;
+
+	TEST_ASSERT_LESS_THAN_size_t(sizeof(buffer), strlen(text));
+
+	while (len < strlen(text)) {
+		ssize_t n = recv(s, buffer + len, strlen(text) - len, 0);
+
+		if (n <= 0) {
+			break;
+		}
+
+		len += n;
+	}
+
+	buffer[len] = '\0';
+	TEST_ASSERT_EQUAL_STRING(text, buffer);
+}
+
+/* Read the outputs until the answer. They can come in any number of blocks. Returns the answer. */
+static struct ocre_ipc_message read_streams(FILE *f, char output[3][4096])
+{
+	char line[128];
+	char text[1024] = "";
+	size_t lens[3] = {0};
+	struct ocre_ipc_message answer;
+
+	while (fgets(line, sizeof(line), f) && strncmp(line, "ocre ", 5)) {
+		int stream;
+		size_t size;
+
+		if (sscanf(line, "data %d %zu", &stream, &size) == 2) {
+			TEST_ASSERT_TRUE(stream == 1 || stream == 2);
+			TEST_ASSERT_LESS_THAN_size_t(4096, lens[stream] + size);
+			TEST_ASSERT_EQUAL_size_t(size, fread(output[stream] + lens[stream], 1, size, f));
+			lens[stream] += size;
+			output[stream][lens[stream]] = '\0';
+		}
+	}
+
+	do {
+		strcat(text, line);
+	} while (strcmp(line, "\n") && fgets(line, sizeof(line), f));
+
+	ocre_ipc_decode(text, strlen(text), true, &answer);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(EOF, fgetc(f), "The connection is still open");
+
+	return answer;
+}
+
+static void check_streams(const char *text, const char *after, const char *out, const char *exit_code)
+{
+	static char output[3][4096];
+	int s = raw_request(text);
+	FILE *f = fdopen(s, "r+");
+
+	memset(output, 0, sizeof(output));
+	TEST_ASSERT_NOT_NULL(f);
+	expect_exactly(s, "ocre 1 ok\n\n");
+	TEST_ASSERT_EQUAL_INT(strlen(after), send(s, after, strlen(after), 0));
+
+	struct ocre_ipc_message answer = read_streams(f, output);
+
+	TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_OK, answer.error, ocre_ipc_get(&answer, "message"));
+	TEST_ASSERT_EQUAL_STRING(out, output[1]);
+
+	if (exit_code) {
+		TEST_ASSERT_EQUAL_STRING(exit_code, ocre_ipc_get(&answer, "exit_code"));
+	} else {
+		TEST_ASSERT_NULL(ocre_ipc_get(&answer, "exit_code"));
+	}
+
+	ocre_ipc_clear(&answer);
+	fclose(f);
+}
+
+/* The same as with files, but in the connection */
+void test_streams_in_the_connection(void)
+{
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "cat.wasm", "cat", false, NULL, NULL));
+	check_streams("ocre 1 start\nid=cat\nstreams=inside\n\n",
+		      "more 1 1000\nmore 2 1000\ndata 0 6\nhello\ndata 0 5\nworldend 0\n", "hello\nworld", "0");
+	check_streams("ocre 1 start\nid=cat\nstreams=inside\nterminal_stdout=1\nterminal_stderr=1\n\n",
+		      "more 1 1000\nmore 2 1000\ndata 0 4\na\nb\nend 0\n", "a\nb\n", "0");
+	check_streams("ocre 1 logs\nid=cat\nstreams=inside\n\n", "more 1 1000\nmore 2 1000\n", "a\nb\n", NULL);
+
+	/* The request is accepted, but it fails. The reason comes at the end. */
+
+	char output[3][4096] = {{0}};
+	int s = raw_request("ocre 1 start\nid=does-not-exist\nstreams=inside\n\n");
+	FILE *f = fdopen(s, "r+");
+
+	TEST_ASSERT_NOT_NULL(f);
+	expect_exactly(s, "ocre 1 ok\n\n");
+	TEST_ASSERT_EQUAL_INT(24, send(s, "more 1 1000\nmore 2 1000\n", 24, 0));
+
+	struct ocre_ipc_message answer = read_streams(f, output);
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NOT_FOUND, answer.error);
+	ocre_ipc_clear(&answer);
+	fclose(f);
+
+	/* These never begin */
+
+	assert_refused("ocre 1 start\nid=cat\nstreams=inside\ndirect_stdin=1\n\n", OCRE_IPC_ERROR_MALFORMED,
+		       "A container cannot use the files of a client itself if they are in the connection");
+
+	static const char text[] = "ocre 1 start\nid=cat\nstreams=inside\n\n";
+
+	s = raw_connect();
+	send_with_fds(s, text, strlen(text), 3);
+
+	answer = raw_answer(s);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_MALFORMED, answer.error);
+	TEST_ASSERT_EQUAL_STRING("There are files, but the streams are in the connection",
+				 ocre_ipc_get(&answer, "message"));
+	ocre_ipc_clear(&answer);
+}
+
+/* As with files: nobody waits for the container anymore */
+void test_streams_client_gone(void)
+{
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, SLEEP_IMAGE, "gone", false, NULL, NULL));
+
+	int s = raw_request("ocre 1 start\nid=gone\nstreams=inside\n\n");
+
+	wait_for_status("gone", OCRE_CONTAINER_STATUS_RUNNING);
+	close(s);
+	wait_for_status("gone", OCRE_CONTAINER_STATUS_STOPPED);
+
+	/* With "keep", it goes on */
+
+	s = raw_request("ocre 1 start\nid=gone\nkeep=1\nstreams=inside\n\n");
+	wait_for_status("gone", OCRE_CONTAINER_STATUS_RUNNING);
+	close(s);
+
+	/* The processes of the client end, so the daemon has seen that it is gone */
+
+	for (int i = 0; i < POLL_COUNT && !has_only_container(); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_TRUE(has_only_container());
+	wait_for_status("gone", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(ocre_context_get_container_by_id(context, "gone", NULL), NULL));
+	wait_for_status("gone", OCRE_CONTAINER_STATUS_STOPPED);
+}
+
 static void assert_ok(int s, const char *name, const char *value)
 {
 	struct ocre_ipc_message answer = raw_answer(s);
@@ -2823,6 +2974,8 @@ int main(void)
 	RUN_TEST(test_logs_client_gone);
 	RUN_TEST(test_attach_client_gone_with_a_full_terminal);
 	RUN_TEST(test_pull_client_gone_with_a_full_terminal);
+	RUN_TEST(test_streams_in_the_connection);
+	RUN_TEST(test_streams_client_gone);
 	RUN_TEST(test_output_that_nobody_reads);
 	RUN_TEST(test_slow_terminal);
 	return UNITY_END();

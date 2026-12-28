@@ -1873,8 +1873,10 @@ class NuttxDaemon(TestCase):
                 ("", "ocre 1 nothing%%",
                  "unknown_request\nmessage=There is no request 'nothing'"),
                 # The files are only counted for a request that ocred knows completely
+                ("", "ocre 1 start%id=c%other=1%%",
+                 "unknown_field\nmessage=The request 'start' has no field 'other'"),
                 ("", "ocre 1 start%id=c%streams=inside%%",
-                 "unknown_field\nmessage=The request 'start' has no field 'streams'"),
+                 "unknown_field\nmessage=The field 'streams' is not possible here"),
                 ("", "ocre 1 start%id=c%%",
                  "malformed\nmessage=Expected 3 file descriptors, but got 0"),
                 ("-f 2", "ocre 1 logs%id=c%%",

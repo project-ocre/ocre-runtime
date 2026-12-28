@@ -33,7 +33,7 @@ There is one connection for each request:
 1. The client connects and sends one request.
 2. The daemon sends one answer, and closes the connection.
 
-You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). In version 1, no request takes anything after it.
+You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). Only a request with [`streams=inside`](#streams-inside-the-connection) takes something after it.
 
 There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
 
@@ -82,23 +82,23 @@ The first line, the fields, the empty line, and `error version` never change. So
 
 ## Requests
 
-"Files" means that the request needs [three file descriptors](#file-descriptors). A daemon refuses them for the others.
+"Files" means that the request needs [three file descriptors](#file-descriptors), or [`streams=inside`](#streams-inside-the-connection). A daemon refuses them for the others.
 
 | Request            | Fields                       | Files | Answer                                  | If the client closes the connection    |
 | ------------------ | ---------------------------- | ----- | --------------------------------------- | -------------------------------------- |
 | `info`             |                              |       | `version` of Ocre, and `workdir`        |                                        |
 | `containers`       | `id`: only this one          |       | For each container: `id`, `image`, `status`, `detached`. The oldest is first. Without any container, no fields | |
 | `create`           | [below](#create)             |       | `id`                                    |                                        |
-| `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr`, `keep` | yes | [below](#start)                 | A container that is not detached is killed, except with `keep` |
+| `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr`, `keep`, `streams`, `terminal_stdout`, `terminal_stderr` | yes | [below](#start)                 | A container that is not detached is killed, except with `keep` |
 | `wait`             | `id`                         |       | `exit_code` or `signal`, when the container ends | Nothing                       |
 | `stop`             | `id`                         |       | At once. The container ends when it wants |                                      |
 | `kill`             | `id`                         |       | At once. The container ends a moment later |                                     |
 | `pause`, `unpause` | `id`                         |       | When it is done                         |                                        |
 | `remove`           | `id`                         |       | When it is done                         |                                        |
-| `attach`           | `id`, `terminal`, `keys`     | yes   | [below](#attach)                        | The container keeps running            |
-| `logs`             | `id`, `follow`               | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
+| `attach`           | `id`, `terminal`, `keys`, `streams` | yes | [below](#attach)                        | The container keeps running            |
+| `logs`             | `id`, `follow`, `streams`    | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
 | `images`           | `name`: only this one        |       | For each image: `name`, `size` in bytes, `sha256`. The last one can be empty | |
-| `pull`             | `name`, `url`                | yes   | When the image is complete              | The download is cancelled              |
+| `pull`             | `name`, `url`, `streams`, `terminal_stderr` | yes | When the image is complete              | The download is cancelled              |
 | `remove_image`     | `name`                       |       | When it is done                         |                                        |
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
@@ -159,6 +159,56 @@ These are the standard input, output and error. Send exactly three, in this orde
 
 The daemon never closes your files, only its own copies, before it sends the answer. If nobody reads a pipe or a terminal that you send, the container waits, but the daemon still answers all the requests. Your files can block or not: the daemon does not need `O_NONBLOCK`, and does not change it.
 
+## Streams inside the connection
+
+A client that cannot send file descriptors, for example because the connection is forwarded by SSH, sends the field `streams=inside` instead. Then the three streams travel in the connection. This is possible on Linux.
+
+1. The client sends the request.
+2. The daemon answers `ok`, or an error, and then closes the connection. This `ok` only means that the request is accepted.
+3. Both sides send blocks.
+4. The daemon sends the answer to the request, which has the same format as always, and closes the connection.
+
+A block is a line that ends with a line feed. After `data`, the bytes follow, without anything at their end. `STREAM` is 0 for the standard input, 1 for the output, and 2 for the error.
+
+| Block              | From                  | Meaning                                                                |
+| ------------------ | --------------------- | ---------------------------------------------------------------------- |
+| `data STREAM SIZE` | Whoever has the data  | SIZE bytes of this stream follow                                       |
+| `more STREAM SIZE` | Whoever gets the data | You can send this many bytes more. At the start, it is zero            |
+| `end STREAM`       | Whoever has the data  | This was all of it                                                     |
+| `end STREAM`       | Whoever gets the data | Nobody reads this anymore. For the container, it is like a closed pipe |
+
+- Only allow as much as you have space for. Then you can always read the connection, and a stream that nobody reads does not stop the others.
+- The answer also ends the output. Everything that the container has written comes before it.
+- If you do not have the end of the answer, the connection was lost, and you do not know the result.
+- Do not shut down your side of the connection. This is the same as closing it.
+- SIZE is at least 1. All that you can send at some time is at most 1048576. If anything is not as described here, the other side closes the connection.
+- A container that is detached does not use its input. So send nothing, because it would be lost.
+- `direct_stdin`, `direct_stdout` and `direct_stderr` are not possible.
+
+With `terminal_stdout=1` or `terminal_stderr=1`, you tell that this output goes to a terminal. Then the container writes each line at once, and `pull` shows its progress.
+
+`echo hello | ocre start web` could look like this. The lines are in the order in which they are sent:
+
+```text
+client  ocre 1 start
+        id=web
+        streams=inside
+
+daemon  ocre 1 ok
+
+        more 0 16384
+client  more 1 16384
+        more 2 16384
+        data 0 6
+        hello
+        end 0
+daemon  data 1 11
+        Got: hello
+        ocre 1 ok
+        exit_code=0
+
+```
+
 ## Errors
 
 ```text
@@ -201,7 +251,7 @@ If the request takes longer than 10 seconds to arrive, the daemon closes the con
 
 A new request, a new field and a new reason do not change the version. An old daemon refuses what it does not know, and says its name. A client must ignore the fields of an answer that it does not know. The version only changes if something that exists gets another meaning.
 
-A new request or a new field can also change what follows on the connection, for example so that it carries data after the answer. So send such data only after the answer `ok`: an older daemon refuses the request, and says why.
+A new request or a new field can also change what follows on the connection, as [`streams=inside`](#streams-inside-the-connection) does. Send such data only after the answer `ok`: an older daemon refuses the request, and says why.
 
 The containers that run keep their supervisor when `ocred` is updated. So if there is a version 2, the daemon must still speak version 1 to these [supervisors](#supervisors).
 
@@ -283,6 +333,7 @@ A real client also checks who listens, as described above.
 
 There, the containers are threads of `ocred`, and a device has less memory and no users. So this is different, besides the [limits](#limits):
 
+- `streams=inside` is not possible on the socket.
 - Every program of the firmware can connect to the socket, and there is nothing to check.
 - `start`: a detached container cannot use your files, so it fails with `direct_stdin`, `direct_stdout` or `direct_stderr`. For any other container, these fields change nothing: it always uses your files, and the output is also in the log.
 - `attach`: if the first file is a terminal and its connection is lost, the request ends. After Ctrl-D, the container cannot read anything more until it starts again, also from the other clients.

@@ -1,0 +1,358 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <ocre/platform/local.h>
+
+#include "bridge.h"
+
+/* How long the client can take to send the request, or to receive the next part of the answer */
+#define CLIENT_TIMEOUT_MS 10000
+
+/* How long the client can take to close the connection after it has everything */
+#define CLOSE_TIMEOUT_MS  2000
+
+struct ocre_bridge {
+	const struct ocre_bridge_ops *ops;
+	int64_t deadline;
+
+	enum {
+		RECEIVING, /* The request */
+		WAITING,   /* The server does what the client wants, and there can be streams */
+		ANSWERING, /* The answer of the server goes to the client */
+		CLOSING,   /* The client has everything, but maybe did not read it yet */
+	} state;
+
+	int local; /* The connection to the server. Negative if there is none. */
+
+	/* If the server cannot be asked, this is the answer. Otherwise NULL. */
+	char *answer;
+	size_t answer_len;
+	size_t answer_sent;
+
+	struct ocre_ipc_channel channel;
+};
+
+static void close_fd(int *fd)
+{
+	if (*fd >= 0) {
+		close(*fd);
+		*fd = -1;
+	}
+}
+
+static int make_non_blocking(int fd)
+{
+	const int flags = fcntl(fd, F_GETFL);
+
+	return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+static void start_answering(struct ocre_bridge *bridge, int64_t now)
+{
+	ocre_ipc_channel_start(&bridge->channel, NULL, false);
+	bridge->state = ANSWERING;
+	bridge->deadline = now + CLIENT_TIMEOUT_MS;
+}
+
+/* Answer without the server. The message is the answer. */
+static void refuse(struct ocre_bridge *bridge, const struct ocre_ipc_message *answer, int64_t now)
+{
+	/* If there is no memory, the connection is closed without an answer */
+
+	ocre_ipc_encode(answer, true, &bridge->answer, &bridge->answer_len);
+	start_answering(bridge, now);
+}
+
+static void refuse_with(struct ocre_bridge *bridge, enum ocre_ipc_error error, const char *text, int64_t now)
+{
+	struct ocre_ipc_message answer = {.error = error};
+
+	ocre_ipc_add(&answer, "message", text);
+	refuse(bridge, &answer, now);
+	ocre_ipc_clear(&answer);
+}
+
+/* Get the request for the server, which only knows files */
+static void copy_request(const struct ocre_ipc_message *request, struct ocre_ipc_message *copy)
+{
+	static const char *const ours[] = {"streams", "terminal_stdout", "terminal_stderr"};
+	const char *field = NULL;
+
+	*copy = (struct ocre_ipc_message){.request = request->request};
+
+	while ((field = ocre_ipc_next(request, field))) {
+		bool is_ours = false;
+		const char *value = strchr(field, '=') + 1;
+		char name[32] = {0};
+
+		for (size_t i = 0; i < sizeof(ours) / sizeof(ours[0]); i++) {
+			is_ours = is_ours || ocre_ipc_value(field, ours[i]);
+		}
+
+		if (!is_ours) {
+			/* All the names in the table are shorter */
+
+			memcpy(name, field, value - field - 1);
+			ocre_ipc_add(copy, name, value);
+		}
+	}
+}
+
+/* Create the files of the client. The first array has the ends for us, and the second one the ones for the server. */
+static int open_files(const struct ocre_bridge *bridge, const struct ocre_ipc_message *request,
+		      int files[OCRE_IPC_STDIO_COUNT], int theirs[OCRE_IPC_STDIO_COUNT])
+{
+	static const char *const terminals[OCRE_IPC_STDIO_COUNT] = {NULL, "terminal_stdout", "terminal_stderr"};
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		int ends[2];
+
+		if (bridge->ops->open_pipe(bridge->ops->arg, ends,
+					   terminals[i] && ocre_ipc_get(request, terminals[i]))) {
+			return -1;
+		}
+
+		files[i] = ends[i == 0 ? 1 : 0];
+		theirs[i] = ends[i == 0 ? 0 : 1];
+
+		if (make_non_blocking(files[i])) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* Ask the server. On failure, there is a reason for the user. */
+static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, const int *files)
+{
+	char *data = NULL;
+	size_t len;
+	const char *reason = NULL;
+	struct ocre_ipc_message copy;
+
+	copy_request(request, &copy);
+
+	const enum ocre_ipc_error error = ocre_ipc_encode(&copy, false, &data, &len);
+
+	ocre_ipc_clear(&copy);
+
+	if (error) {
+		return "Not enough memory for the request";
+	}
+
+	bridge->local = bridge->ops->connect(bridge->ops->arg);
+
+	if (bridge->local < 0 ||
+	    ocre_platform_local_send(bridge->local, data, len, files, files ? OCRE_PLATFORM_LOCAL_FILES : 0)) {
+		reason = "Failed to send the request to the server";
+	}
+
+	free(data);
+
+	return reason;
+}
+
+static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, int64_t now)
+{
+	static const char accepted[] = "ocre 1 ok\n\n";
+	int files[OCRE_IPC_STDIO_COUNT] = {-1, -1, -1};
+	int theirs[OCRE_IPC_STDIO_COUNT] = {-1, -1, -1};
+	const bool has_streams = ocre_ipc_get(request, "streams");
+	const char *reason = NULL;
+
+	bridge->state = WAITING;
+
+	if (has_streams && (ocre_ipc_get(request, "direct_stdin") || ocre_ipc_get(request, "direct_stdout") ||
+			    ocre_ipc_get(request, "direct_stderr"))) {
+		refuse_with(bridge, OCRE_IPC_ERROR_MALFORMED,
+			    "A container cannot use the files of a client itself if they are in the connection", now);
+		return;
+	}
+
+	if (has_streams && open_files(bridge, request, files, theirs)) {
+		reason = "Failed to create a pipe";
+	}
+
+	reason = reason ? reason : send_request(bridge, request, has_streams ? theirs : NULL);
+
+	/* The server has its own copies. Without this, we would never know that it has closed them. */
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		close_fd(&theirs[i]);
+	}
+
+	if (!reason && ocre_ipc_channel_start(&bridge->channel, has_streams ? files : NULL, false)) {
+		reason = "Not enough memory for the streams";
+	}
+
+	if (reason) {
+		for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+			close_fd(&files[i]);
+		}
+
+		close_fd(&bridge->local);
+		refuse_with(bridge, OCRE_IPC_ERROR_FAILED, reason, now);
+	} else if (has_streams) {
+		/* Nothing was sent before this, so there is enough space */
+
+		ocre_ipc_channel_send(&bridge->channel, accepted, strlen(accepted));
+	}
+}
+
+static void handle_request(struct ocre_bridge *bridge, int64_t now)
+{
+	struct ocre_ipc_message request;
+
+	if (ocre_ipc_decode(bridge->channel.message, bridge->channel.message_len, false, &request)) {
+		/* What we got is the answer */
+
+		refuse(bridge, &request, now);
+	} else {
+		begin(bridge, &request, now);
+	}
+
+	ocre_ipc_clear(&request);
+}
+
+struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket,
+				       const struct ocre_ipc_message *request, int64_t now)
+{
+	struct ocre_bridge *bridge = calloc(1, sizeof(struct ocre_bridge));
+
+	if (!bridge || make_non_blocking(socket)) {
+		free(bridge);
+		return NULL;
+	}
+
+	bridge->ops = ops;
+	bridge->local = -1;
+	bridge->state = RECEIVING;
+	bridge->deadline = now + CLIENT_TIMEOUT_MS;
+
+	ocre_ipc_channel_open(&bridge->channel, socket, OCRE_IPC_REQUEST_MAX);
+
+	if (request) {
+		begin(bridge, request, now);
+	}
+
+	return bridge;
+}
+
+void ocre_bridge_destroy(struct ocre_bridge *bridge)
+{
+	/* First the connection to the server. If it only saw that a file is closed, it could take this for a client
+	 * that does not read anymore, and tell it to the container.
+	 */
+
+	close_fd(&bridge->local);
+	close_fd(&bridge->channel.socket);
+	ocre_ipc_channel_close(&bridge->channel);
+	free(bridge->answer);
+	free(bridge);
+}
+
+int64_t ocre_bridge_get_events(const struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS])
+{
+	ocre_ipc_channel_get_events(&bridge->channel, pfds);
+
+	/* The answer has to wait until the client has all the output, and until there is space for it */
+
+	const bool is_read = (bridge->state == WAITING && !bridge->channel.draining) ||
+			     (bridge->state == ANSWERING && !bridge->channel.out_len);
+
+	pfds[OCRE_IPC_CHANNEL_PFDS] = (struct pollfd){.fd = is_read ? bridge->local : -1, .events = POLLIN};
+
+	if (bridge->state == ANSWERING && bridge->local < 0 && !bridge->channel.out_len) {
+		/* The answer is ours, so there is nothing to wait for */
+
+		return 0;
+	}
+
+	return bridge->state == WAITING ? INT64_MAX : bridge->deadline;
+}
+
+/* Give the next part of the answer to the client. Returns false after the last one. */
+static bool copy_answer(struct ocre_bridge *bridge)
+{
+	char data[512];
+
+	if (bridge->answer) {
+		const size_t left = bridge->answer_len - bridge->answer_sent;
+
+		bridge->answer_sent +=
+			ocre_ipc_channel_send(&bridge->channel, bridge->answer + bridge->answer_sent, left);
+
+		return left;
+	}
+
+	ssize_t n = bridge->local < 0 ? 0 : recv(bridge->local, data, sizeof(data), MSG_DONTWAIT);
+	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+		return true;
+	}
+
+	if (n <= 0) {
+		close_fd(&bridge->local);
+		return false;
+	}
+
+	/* This is only called if nothing else has to be sent, so there is enough space */
+
+	ocre_ipc_channel_send(&bridge->channel, data, n);
+
+	return true;
+}
+
+bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCRE_BRIDGE_PFDS], int64_t now)
+{
+	struct ocre_ipc_channel *channel = &bridge->channel;
+	const size_t old_len = channel->out_len;
+
+	if (ocre_ipc_channel_handle(channel, pfds)) {
+		return false;
+	}
+
+	if (bridge->state != WAITING && now >= bridge->deadline) {
+		return false;
+	}
+
+	if (bridge->state == RECEIVING && channel->has_message) {
+		handle_request(bridge, now);
+	}
+
+	/* Everything that the container has written is already in the files when the answer comes */
+
+	if (bridge->state == WAITING && (pfds[OCRE_IPC_CHANNEL_PFDS].revents || channel->draining) &&
+	    ocre_ipc_channel_drain(channel)) {
+		start_answering(bridge, now);
+	}
+
+	if (bridge->state == ANSWERING) {
+		if (channel->out_len < old_len) {
+			bridge->deadline = now + CLIENT_TIMEOUT_MS;
+		}
+
+		if (!channel->out_len && !copy_answer(bridge)) {
+			/* If it was closed now, the client could lose what it did not read yet */
+
+			shutdown(channel->socket, SHUT_WR);
+			bridge->state = CLOSING;
+			bridge->deadline = now + CLOSE_TIMEOUT_MS;
+		}
+	}
+
+	return true;
+}
