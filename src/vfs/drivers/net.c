@@ -24,7 +24,7 @@
 
 #include "../drivers.h"
 
-LOG_MODULE_REGISTER(vfs_tcp, CONFIG_OCRE_LOG_LEVEL);
+LOG_MODULE_REGISTER(vfs_net, CONFIG_OCRE_LOG_LEVEL);
 
 /*
  * TCP connections, with three drivers:
@@ -76,7 +76,7 @@ enum layout {
 	WHOLE_NET,  /* A directory with tcp/HOST:PORT and listen/PORT */
 };
 
-struct tcp_mount {
+struct net_mount {
 	enum layout layout;
 	struct target *target; /* Only for ONE_CLIENT */
 	uint16_t port;	       /* Only for ONE_SERVER */
@@ -107,7 +107,7 @@ struct connection {
 	int error;	       /* Negative errno value, for FAILED */
 	int fd;		       /* -1 if there is no socket */
 	struct addrinfo *next; /* The next address to try */
-	struct tcp_mount *mount;
+	struct net_mount *mount;
 	struct target *target; /* NULL for a server and its clients */
 
 	/* Protected by shared_lock while it is waiting for the thread */
@@ -194,7 +194,7 @@ enum type {
 /* If it is not the one of the options, address is its own HOST:PORT or PORT, which is valid. Otherwise, it is NULL.
  * Returns a negative errno value if there is no such file. */
 
-static int find_type(const struct tcp_mount *mount, const char *path, const char **address)
+static int find_type(const struct net_mount *mount, const char *path, const char **address)
 {
 	const char *host;
 	size_t len;
@@ -234,7 +234,7 @@ static int find_type(const struct tcp_mount *mount, const char *path, const char
 	return parse_target(path, &host, &len, &port) ? CLIENT : -ENOENT;
 }
 
-static void free_mount(struct tcp_mount *mount)
+static void free_mount(struct net_mount *mount)
 {
 	if (mount->target) {
 		release_target(mount->target);
@@ -289,7 +289,7 @@ static int create_mount(const struct ocre_vfs_options *options, enum layout layo
 			uint16_t port, void **mnt, struct ocre_error *error)
 {
 	const char *interface = ocre_vfs_option(options, "interface");
-	struct tcp_mount *mount = calloc(1, sizeof(*mount));
+	struct net_mount *mount = calloc(1, sizeof(*mount));
 
 	if (!mount) {
 		if (target) {
@@ -372,9 +372,9 @@ static int net_mount(const struct ocre_vfs_options *options, void **mnt, struct 
 	return create_mount(options, WHOLE_NET, NULL, 0, mnt, error);
 }
 
-static void tcp_unmount(void *mnt)
+static void net_unmount(void *mnt)
 {
-	struct tcp_mount *mount = mnt;
+	struct net_mount *mount = mnt;
 
 	pthread_mutex_lock(&shared_lock);
 	mount->unmounted = true;
@@ -442,7 +442,7 @@ static bool is_same_target(const struct target *a, const struct target *b)
 
 /* Gives the result to all the connections that wait for the same target */
 
-static void finish_waiting_locked(struct tcp_mount *mount, const struct target *target, int error,
+static void finish_waiting_locked(struct net_mount *mount, const struct target *target, int error,
 				  struct addresses *addresses)
 {
 	struct connection **link = &mount->waiting;
@@ -469,7 +469,7 @@ static void finish_waiting_locked(struct tcp_mount *mount, const struct target *
 
 static void *resolve_thread(void *arg)
 {
-	struct tcp_mount *mount = arg;
+	struct net_mount *mount = arg;
 
 	pthread_mutex_lock(&shared_lock);
 
@@ -512,7 +512,7 @@ static void *resolve_thread(void *arg)
 
 static int start_resolving(struct connection *connection)
 {
-	struct tcp_mount *mount = connection->mount;
+	struct net_mount *mount = connection->mount;
 	pthread_t thread;
 	int rc = 0;
 
@@ -567,9 +567,9 @@ static void stop_waiting(struct connection *connection)
 
 /* All the containers share the sockets of a small system, so none of them can have all */
 
-static int create_connection(struct tcp_mount *mount, struct ocre_vfs_file *file, struct connection **connection)
+static int create_connection(struct net_mount *mount, struct ocre_vfs_file *file, struct connection **connection)
 {
-	if (mount->sockets >= CONFIG_OCRE_VFS_TCP_SOCKETS) {
+	if (mount->sockets >= CONFIG_OCRE_VFS_NET_SOCKETS) {
 		return -EMFILE;
 	}
 
@@ -866,9 +866,9 @@ static int start_client(struct connection *connection, const char *address)
 	return check_connection(connection);
 }
 
-static int tcp_open(void *mnt, const char *path, struct ocre_vfs_file *file)
+static int net_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
-	struct tcp_mount *mount = mnt;
+	struct net_mount *mount = mnt;
 	struct connection *connection = file->data;
 	const char *address;
 
@@ -906,7 +906,7 @@ static int tcp_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 	return rc;
 }
 
-static int tcp_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
+static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 {
 	const struct connection *server = file->data;
 	struct connection *connection;
@@ -942,12 +942,12 @@ static int tcp_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 	return 0;
 }
 
-static void tcp_close(struct ocre_vfs_file *file)
+static void net_close(struct ocre_vfs_file *file)
 {
 	free_connection(file->data);
 }
 
-static ssize_t tcp_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
+static ssize_t net_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
 {
 	struct connection *connection = file->data;
 	int rc = check_connection(connection);
@@ -961,7 +961,7 @@ static ssize_t tcp_read(struct ocre_vfs_file *file, void *buffer, size_t size, u
 	return received < 0 ? -errno : received;
 }
 
-static ssize_t tcp_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
+static ssize_t net_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset)
 {
 	struct connection *connection = file->data;
 	int rc = check_connection(connection);
@@ -975,7 +975,7 @@ static ssize_t tcp_write(struct ocre_vfs_file *file, const void *buffer, size_t 
 	return sent < 0 ? -errno : sent;
 }
 
-static int tcp_poll(struct ocre_vfs_file *file, int64_t *timeout)
+static int net_poll(struct ocre_vfs_file *file, int64_t *timeout)
 {
 	struct connection *connection = file->data;
 	int result = 0;
@@ -1023,7 +1023,7 @@ static int tcp_poll(struct ocre_vfs_file *file, int64_t *timeout)
 	return result;
 }
 
-static int tcp_shutdown(struct ocre_vfs_file *file, int how)
+static int net_shutdown(struct ocre_vfs_file *file, int how)
 {
 	struct connection *connection = file->data;
 
@@ -1041,7 +1041,7 @@ static int tcp_shutdown(struct ocre_vfs_file *file, int how)
 }
 
 /* cppcheck-suppress constParameterCallback ; this is the type of the callback */
-static int tcp_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
+static int net_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
 	const char *address;
 	int type = find_type(mnt, path, &address);
@@ -1057,10 +1057,10 @@ static int tcp_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 
 /* There is a file for every address and port, so only the directories have names that can be listed */
 
-static int tcp_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
+static int net_readdir(void *mnt, const char *path, unsigned int index, char *name, size_t size)
 {
 	static const char *const names[] = {"tcp", "listen"};
-	const struct tcp_mount *mount = mnt;
+	const struct net_mount *mount = mnt;
 	const char *address;
 	int type = find_type(mount, path, &address);
 
@@ -1081,15 +1081,15 @@ const struct ocre_vfs_driver ocre_vfs_tcp_client_driver = {
 	.name = "tcp_client",
 	.options = client_options,
 	.mount = client_mount,
-	.unmount = tcp_unmount,
-	.open = tcp_open,
-	.close = tcp_close,
-	.read = tcp_read,
-	.write = tcp_write,
-	.poll = tcp_poll,
-	.shutdown = tcp_shutdown,
-	.stat = tcp_stat,
-	.readdir = tcp_readdir,
+	.unmount = net_unmount,
+	.open = net_open,
+	.close = net_close,
+	.read = net_read,
+	.write = net_write,
+	.poll = net_poll,
+	.shutdown = net_shutdown,
+	.stat = net_stat,
+	.readdir = net_readdir,
 };
 
 static const char *const server_options[] = {"port", "interface", NULL};
@@ -1098,15 +1098,15 @@ const struct ocre_vfs_driver ocre_vfs_tcp_server_driver = {
 	.name = "tcp_server",
 	.options = server_options,
 	.mount = server_mount,
-	.unmount = tcp_unmount,
-	.open = tcp_open,
-	.close = tcp_close,
-	.read = tcp_read,
-	.write = tcp_write,
-	.poll = tcp_poll,
-	.accept = tcp_accept,
-	.shutdown = tcp_shutdown,
-	.stat = tcp_stat,
+	.unmount = net_unmount,
+	.open = net_open,
+	.close = net_close,
+	.read = net_read,
+	.write = net_write,
+	.poll = net_poll,
+	.accept = net_accept,
+	.shutdown = net_shutdown,
+	.stat = net_stat,
 };
 
 static const char *const net_options[] = {"interface", NULL};
@@ -1115,14 +1115,14 @@ const struct ocre_vfs_driver ocre_vfs_net_driver = {
 	.name = "net",
 	.options = net_options,
 	.mount = net_mount,
-	.unmount = tcp_unmount,
-	.open = tcp_open,
-	.close = tcp_close,
-	.read = tcp_read,
-	.write = tcp_write,
-	.poll = tcp_poll,
-	.accept = tcp_accept,
-	.shutdown = tcp_shutdown,
-	.stat = tcp_stat,
-	.readdir = tcp_readdir,
+	.unmount = net_unmount,
+	.open = net_open,
+	.close = net_close,
+	.read = net_read,
+	.write = net_write,
+	.poll = net_poll,
+	.accept = net_accept,
+	.shutdown = net_shutdown,
+	.stat = net_stat,
+	.readdir = net_readdir,
 };

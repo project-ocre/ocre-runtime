@@ -87,7 +87,7 @@ The connections and the servers have the differences of [`tcp_client`](tcp_clien
 | Servers and connections of the whole directory | 256 | 5 by default | The same |
 | [A network only for the containers](#several-networks) | Yes, with the daemon | No | No <!-- only: daemon --> |
 
-On NuttX and Zephyr, the driver needs `CONFIG_OCRE_VFS_NET`, which is enabled by default with TCP, and on NuttX with IPv4. The number of connections is `CONFIG_OCRE_VFS_TCP_SOCKETS`. For all the names of a directory together, there can be one more thread. <!-- only: nuttx, zephyr -->
+On NuttX and Zephyr, the driver needs `CONFIG_OCRE_VFS_NET`, which is enabled by default with TCP, and on NuttX with IPv4. The number of connections is `CONFIG_OCRE_VFS_NET_SOCKETS`. For all the names of a directory together, there can be one more thread. <!-- only: nuttx, zephyr -->
 
 ## Example
 

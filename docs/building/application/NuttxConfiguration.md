@@ -387,7 +387,7 @@ NuttX allocates most things when they are needed, so there are few limits. These
 |--------|---------|--------|
 | `CONFIG_LIBC_OPEN_MAX` | 256 | The files, directories and sockets that are open in the program that runs the containers, such as `ocred` |
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](../../using/vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
-| `CONFIG_OCRE_VFS_TCP_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 and 2 | How many [connections](../../using/vfs/drivers/tcp_server.md#limits) each option `-D` for the network can have at the same time, and how many clients can wait for each server |
+| `CONFIG_OCRE_VFS_NET_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 and 2 | How many [connections](../../using/vfs/drivers/tcp_server.md#limits) each option `-D` for the network can have at the same time, and how many clients can wait for each server |
 | `CONFIG_NET_TCP_PREALLOC_CONNS` | 8 | One for each TCP connection and each server, of all the programs together, for example also of SSH and downloads. `CONFIG_NET_TCP_ALLOC_CONNS` allows more, which are allocated when they are needed |
 | `CONFIG_NET_TCPBACKLOG_CONNS` | 8 | All the clients that wait for `accept()` |
 | `CONFIG_EVENT_FD_NPOLLWAITERS` | 2 | This one is for each container with virtual files: how many of its threads can wait at the same time |
