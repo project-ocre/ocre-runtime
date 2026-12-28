@@ -144,7 +144,7 @@ Without this call, nothing is lost except for what the containers did not save: 
 
 | What happens | What is written |
 |--------------|-----------------|
-| A container is created | A directory and a small file. If the image is not there, `ocre_context_create_container()` fails, and does not download it |
+| A container is created | A directory and a small file |
 | A container with `always` or `unless-stopped` is started | An empty file, only if it is not there yet |
 | A container with `unless-stopped` is stopped or killed | The empty file is removed |
 | A container is removed | Its directory is removed |
