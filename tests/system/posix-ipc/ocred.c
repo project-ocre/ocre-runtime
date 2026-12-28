@@ -2359,6 +2359,23 @@ static int count_daemon_children(void)
 	return atoi(output);
 }
 
+/* The process of a container is a child of the one that has started it, until this one ends. So a single child of the
+ * daemon can also be the other one. But only the one of a container has its own session.
+ */
+static bool has_only_container(void)
+{
+	char command[64];
+	char output[256];
+	int pid = 0;
+	int session = 0;
+	int next = 0;
+
+	snprintf(command, sizeof(command), "ps -o pid=,sid= --ppid %d", (int)daemon_pid);
+	run(command, output, sizeof(output));
+
+	return sscanf(output, "%d %d %d", &pid, &session, &next) == 2 && pid == session;
+}
+
 /* A terminal that is full, except for a few bytes. Its other end is the first one. */
 static void open_full_terminal(int fds[2])
 {
@@ -2387,15 +2404,15 @@ void test_logs_client_gone(void)
 
 	start_sleep("id");
 
-	/* The process of an earlier command can still be ending. Then only the one of the container is left. */
+	/* The processes of the earlier commands can still be ending. Then only the one of the container is left. */
 
 	const int children = 1;
 
-	for (int i = 0; i < POLL_COUNT && count_daemon_children() != children; i++) {
+	for (int i = 0; i < POLL_COUNT && !has_only_container(); i++) {
 		usleep(POLL_INTERVAL_US);
 	}
 
-	TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
+	TEST_ASSERT_TRUE(has_only_container());
 
 	/* While there is nothing new, and while nobody reads what there is, from a pipe and from a terminal */
 
