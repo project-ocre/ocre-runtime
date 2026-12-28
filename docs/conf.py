@@ -9,6 +9,7 @@
 import re
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 from docutils import nodes
 from sphinx import addnodes
@@ -144,6 +145,47 @@ mermaid_height = "auto"
 
 breathe_default_project = "ocre"
 breathe_domain_by_extension = {"h": "c"}
+
+# Only with OCRE_DOCS_INTERNAL: check internal.cmake
+if not tags.has("internal"):  # noqa: F821
+    exclude_patterns.append("Internal.rst")
+
+
+def internal_headers(app):
+    """The internal headers: the path of each one, its project of Breathe, and the names that it declares"""
+    for project, xml in app.config.breathe_projects.items():
+        if not project.startswith("internal"):
+            continue
+        for file in Path(xml).glob("*_8h.xml"):
+            header = ElementTree.parse(file).find("compounddef")
+            names = {n.text for n in header.iterfind("innerclass")}
+            names |= {n.text for n in header.iterfind(".//memberdef/name")}
+            yield header.find("location").get("file"), project, names
+
+
+def add_internal(app, docname, source):
+    """Add the page with the internal functions to the navigation, and everything that Doxygen has found to this page"""
+    if not app.tags.has("internal"):
+        return
+    if docname == "index":
+        source[0] += "   Internal\n"
+    if docname != "Internal":
+        return
+
+    group = None
+    known = set()
+    for path, project, names in sorted(internal_headers(app)):
+        directory = "/".join(path.split("/")[:2])
+        if directory != group:
+            group = directory
+            source[0] += f"\n{group}\n{'-' * len(group)}\n"
+
+        # Several systems or programs can have the same name, but Sphinx wants to know it only once. The first one can be
+        # the target of a link, and the others are in a namespace, which the page does not show.
+        namespace = re.sub(r"\W", "_", path) if names & known else "NULL"
+        source[0] += (f"\n{path}\n{'~' * len(path)}\n\n.. c:namespace:: {namespace}\n\n"
+                      f".. doxygenfile:: {Path(path).name}\n   :project: {project}\n")
+        known |= names
 
 
 def navigation():
@@ -372,6 +414,8 @@ class ManualTranslator(ManualPageTranslator):
 
 
 def setup(app):
+    # Before the navigation, because this adds an entry to the last list of index.rst
+    app.connect("source-read", add_internal, priority=400)
     app.connect("source-read", add_navigation)
     # The theme uses the priority 500, and must see the result
     app.connect("html-page-context", nest_navigation, priority=400)

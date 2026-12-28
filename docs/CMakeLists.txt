@@ -7,6 +7,8 @@ cmake_minimum_required(VERSION 3.20.0)
 
 project(OcreDocs LANGUAGES NONE)
 
+option(OCRE_DOCS_INTERNAL "Also document the internal functions, for developers of Ocre. Not for the website" OFF)
+
 find_package(Doxygen)
 if(NOT DOXYGEN_FOUND)
     message(FATAL_ERROR "Doxygen was not found. Install it first, for example with: apt install doxygen")
@@ -34,7 +36,7 @@ set(DOXYGEN_MACRO_EXPANSION YES)
 set(DOXYGEN_EXPAND_ONLY_PREDEF YES)
 set(DOXYGEN_PREDEFINED "__attribute__(x)=")
 
-doxygen_add_docs(doxygen
+set(PUBLIC_HEADERS
     ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/common.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/common/include/ocre/error.h
     ${CMAKE_CURRENT_LIST_DIR}/../src/ocre/include/ocre/ocre.h
@@ -47,13 +49,25 @@ doxygen_add_docs(doxygen
     ${CMAKE_CURRENT_LIST_DIR}/../src/programs/zephyr/include/ocre/shell/zephyr.h
 )
 
+doxygen_add_docs(doxygen ${PUBLIC_HEADERS})
+
+set(DOXYGEN_TARGETS doxygen)
+set(HTML_DIR html)
+set(DOCTREES_DIR doctrees)
+set(SPHINX_OPTIONS)
+
+if(OCRE_DOCS_INTERNAL)
+    include(internal.cmake)
+endif()
+
 # Sphinx finds what changed by itself, so this always runs
 add_custom_target(docs ALL
     COMMAND ${SPHINX_BUILD} -b html -W --keep-going
-        -d doctrees
+        -d ${DOCTREES_DIR}
         -D breathe_projects.ocre=${CMAKE_CURRENT_BINARY_DIR}/xml
-        ${CMAKE_CURRENT_LIST_DIR} html
-    DEPENDS doxygen
+        ${SPHINX_OPTIONS}
+        ${CMAKE_CURRENT_LIST_DIR} ${HTML_DIR}
+    DEPENDS ${DOXYGEN_TARGETS}
     USES_TERMINAL
     VERBATIM
 )

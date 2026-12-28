@@ -34,6 +34,12 @@ jobs:
       - name: Build
         run: make -C build docs
 
+      # Only a check of the comments in the internal headers. The website does not have them.
+      - name: Build with the internal functions
+        run: |
+          cmake -S docs -B build-internal -DOCRE_DOCS_INTERNAL=ON
+          make -C build-internal docs
+
       - name: Build the manual pages
         run: docs/build_man.sh build/man
 
