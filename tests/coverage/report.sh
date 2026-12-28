@@ -10,24 +10,32 @@
 #
 # Usage: report.sh collect DATA.json BUILD_DIR...
 #        report.sh report DIRECTORY DATA.json...
+#        report.sh check DATA.json...
 #
 # "collect" reads what the programs in these build directories have written, and needs the compiler that has built them.
 # "report" puts the data of several systems together, and writes the report to DIRECTORY, with a summary in summary.md.
+# "check" also puts them together, and fails if there is a function that no test has executed. It prints their names.
 
 set -e
 
 usage() {
     echo "Usage: $0 collect DATA.json BUILD_DIR..."
     echo "       $0 report DIRECTORY DATA.json..."
+    echo "       $0 check DATA.json..."
     exit 2
 }
 
-[ $# -ge 3 ] || usage
+[ $# -ge 2 ] || usage
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMMAND="$1"
-OUTPUT="$2"
-shift 2
+shift
+
+if [ "$COMMAND" != "check" ]; then
+    [ $# -ge 2 ] || usage
+    OUTPUT="$1"
+    shift
+fi
 
 TEMPORARY="$(mktemp -d)"
 trap 'rm -rf "$TEMPORARY"' EXIT
@@ -99,6 +107,21 @@ case "$COMMAND" in
     report)
         mkdir -p "$OUTPUT"
         merge "$@" -- --html-details "$OUTPUT/index.html" --markdown "$OUTPUT/summary.md" --txt-summary
+        ;;
+    check)
+        merge "$@" -- --json "$TEMPORARY/all.json"
+        jq -r '.files[] | .file as $file | .functions[] | select(.execution_count == 0) | "\($file):\(.lineno): \(.name)()"' \
+            "$TEMPORARY/all.json" > "$TEMPORARY/missing.txt"
+
+        if [ -s "$TEMPORARY/missing.txt" ]; then
+            echo "No test executes these functions. Add tests for them, or remove them:"
+            cat "$TEMPORARY/missing.txt"
+            exit 1
+        fi
+
+        # Without any function, the data is wrong
+        jq -r '[.files[].functions[]] | length | if . > 0 then "The tests execute all \(.) functions."
+            else error("There are no functions in the data") end' "$TEMPORARY/all.json"
         ;;
     *) usage ;;
 esac
