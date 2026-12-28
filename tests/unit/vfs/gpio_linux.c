@@ -400,6 +400,24 @@ static void test_flags(void)
 	}
 }
 
+/* The kernel only knows the name of a line. So the rest is in the options, as with a port. */
+static void test_options_with_name(void)
+{
+	TEST_ASSERT_TRUE(mounted_create("gpio,name=button,low,pull=up,edge=falling"));
+	TEST_ASSERT_EQUAL_HEX64(GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_ACTIVE_LOW |
+					GPIO_V2_LINE_FLAG_BIAS_PULL_UP | GPIO_V2_LINE_FLAG_EDGE_FALLING,
+				chips[1].lines[3].flags);
+	mounted_destroy();
+	TEST_ASSERT_TRUE(mounted_create("gpio,name=led0,low,out"));
+	TEST_ASSERT_EQUAL_HEX64(GPIO_V2_LINE_FLAG_OUTPUT | GPIO_V2_LINE_FLAG_ACTIVE_LOW, chips[0].lines[1].flags);
+	mounted_destroy();
+
+	refuses("name=led0,low=1", "The pin is given by name=NAME, or by port=LABEL, pin=NUMBER, low and pull=up|down");
+	refuses("name=led0,pull=left", "Invalid value for the option 'pull': 'left'");
+	refuses("name=led0,port=soc", "The option 'port' is not possible together with name");
+	refuses("name=led0,pin=1", "The option 'pin' is not possible together with name");
+}
+
 static void test_busy(void)
 {
 	refuses("name=ACT", "Pin 3 of 'gpiochip0' is in use by 'heartbeat'");
@@ -580,6 +598,7 @@ int main(void)
 	RUN_TEST(test_find);
 	RUN_TEST(test_permission);
 	RUN_TEST(test_flags);
+	RUN_TEST(test_options_with_name);
 	RUN_TEST(test_busy);
 	RUN_TEST(test_refused_by_kernel);
 	RUN_TEST(test_levels);

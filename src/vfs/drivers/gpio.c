@@ -111,11 +111,17 @@ static int parse_choice(const struct ocre_vfs_options *options, const char *name
 	return -EINVAL;
 }
 
-/* With the option name, the board says everything about the pin */
+/* With the option name, the board says everything about the pin. On Linux, it only says which one it is. */
 static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platform_gpio_options *pin,
 		     struct ocre_error *error)
 {
-	static const char *const others[] = {"port", "pin", "low", "pull", NULL};
+	static const char *const others[] = {
+		"port", "pin",
+#ifndef CONFIG_OCRE_VFS_GPIO_NAME_OPTIONS
+		"low",	"pull",
+#endif
+		NULL,
+	};
 	static const char *const pulls[] = {"up", "down", NULL}; /* As in ocre_platform_gpio_pull */
 	const char *active_low = ocre_vfs_option(options, "low");
 	uint64_t number = 0;
@@ -131,11 +137,7 @@ static int parse_pin(const struct ocre_vfs_options *options, struct ocre_platfor
 		}
 	}
 
-	if (pin->name) {
-		return 0;
-	}
-
-	if (!pin->port || !ocre_vfs_option(options, "pin") || (active_low && *active_low)) {
+	if ((!pin->name && (!pin->port || !ocre_vfs_option(options, "pin"))) || (active_low && *active_low)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED,
 			       "The pin is given by name=NAME, or by port=LABEL, pin=NUMBER, low and pull=up|down");
 		return -EINVAL;

@@ -21,7 +21,7 @@ It works on Linux, NuttX and Zephyr. The image does not have to know which syste
 ## Options
 
 ```
--D PATH=gpio,name=NAME[,out|,edge=rising|,edge=falling|,edge=both]
+-D PATH=gpio,name=NAME[,low][,pull=up|,pull=down][,out|,edge=rising|,edge=falling|,edge=both]
 -D PATH=gpio,port=LABEL,pin=N[,low][,pull=up|,pull=down][,out|,edge=rising|,edge=falling|,edge=both]
 ```
 
@@ -30,8 +30,8 @@ It works on Linux, NuttX and Zephyr. The image does not have to know which syste
 | `name=NAME`    | The [name that the board gives to the pin](#names), such as `GPIO17`<!-- only: nuttx, zephyr --> on Linux, or `led0` in a firmware<!-- end --> |
 | `port=LABEL`   | Without `name`: the chip that has the pin, such as [`gpiochip0`](#names-and-ports-on-linux).<!-- only: nuttx, zephyr --> On Zephyr, the label of the port in the devicetree, such as `gpio0` or `gpioa`.<!-- end --> Needed |
 | `pin=N`        | Without `name`: the number of the pin in this port, from 0. Needed |
-| `low`          | Without `name`: the pin is active when it is low. Then `1` means low, and `0` means high |
-| `pull=up`, `pull=down` | Without `name`: enables the resistor of the pin |
+| `low`          | The pin is active when it is low. Then `1` means low, and `0` means high.<!-- only: nuttx, zephyr --> With `name`, only on Linux<!-- end --> |
+| `pull=up`, `pull=down` | Enables the resistor of the pin.<!-- only: nuttx, zephyr --> With `name`, only on Linux<!-- end --> |
 | `out`          | The pin is an output. Without it, it is an input |
 | `edge=rising`  | Only for an input: there is also the file `edge`, where a read waits until the level changes from `0` to `1` |
 | `edge=falling` | The same, from `1` to `0` |
@@ -72,7 +72,7 @@ gpioinfo
 - **`port`** is the name of the device, `gpiochip0`, or the label of the chip, which `gpiodetect` shows in brackets. The number of the device can change, for example after an update of the kernel or when a USB adapter is there. The label does not. If two chips have the same label, only the name of the device is possible.
 - **`name`** is the name of the line, if the board gives one. For example, the pin 17 of a Raspberry Pi is `GPIO17`. Ocre looks for it in all the chips. If more than one pin has this name, use `port` and `pin`.
 
-The name only says which pin it is. It does not say if it is active when it is low.
+The name only says which pin it is. So if it is active when it is low, or needs a resistor, add `low` or `pull`.<!-- only: nuttx, zephyr --> In a firmware, the board says this, and these options are not possible with `name`.<!-- end -->
 
 The user of Ocre has to be able to read and write the device of the chip. Raspberry Pi OS has a group for this: `sudo usermod -aG gpio $USER`. For the [daemon](../../modes/daemon.md), this is the user of the daemon. If your system has no such group, [create it](../../Packages.md#security-of-the-daemon).
 
@@ -174,7 +174,8 @@ The container is not created if there is no such name, port or pin, if the pin c
 |---|---|---|---|
 | The driver | Yes | Yes | Yes |
 | Option `name` | The [name of the line](#names-and-ports-on-linux), such as `GPIO17` | Every `/dev/NAME` that is a [pin](#names-on-nuttx) | The [aliases](#names-and-ports-on-zephyr) `led0` to `led15` and `sw0` to `sw15` |
-| Options `port`, `pin`, `low` and `pull` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | No, the container is not created | Yes |
+| Options `port` and `pin` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | No, the container is not created | Yes |
+| Options `low` and `pull` | Yes, also with `name` | No, the container is not created | Yes, but not with `name` |
 | `out` or `edge`, and the pin has another type | The kernel configures the pin, if the chip can do it | Not every pin can be [changed](#names-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
 | Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre does not see it | Ocre refuses the second one |
 | A pin of a container that is [stopped](#one-container-for-each-pin) | Only the containers of the same working directory cannot have it | No container can have it | The same |
