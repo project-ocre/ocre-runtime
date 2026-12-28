@@ -149,10 +149,7 @@ A container can create threads, if its image was [built for them](WritingContain
 
 **Stack.** It is used like the [stack of the thread of a container](#stacks). In the same measurement, a thread that only waits for a timer used 2.1 KB, and the runtime engine always keeps 1 KB free, to detect an overflow. So 4096 leaves little room. How much a thread needs when it uses files or the network was not measured: use a larger stack for it, and check it in the same way.
 
-**Priority.** A thread that a container creates always has the priority 7 of Zephyr. The thread of a container has the priority of the thread that started the container. With the default configuration of Zephyr, this is 0 for `main()` and 14 for the Zephyr shell, and a lower number runs first. So the two never share the processor:
-
-- In a container that was started by `main()`, the threads that it creates only run while its main thread waits, for example in `pthread_join()`, `read()` or `sleep()`.
-- In a container that was started from the shell, the main thread only runs while all these threads wait. While one of them computes, the other containers and the shell do not run either, so the container cannot be stopped from there.
+**Priority.** The thread of a container, and the ones that it creates, have the lowest priority for applications, `K_LOWEST_APPLICATION_THREAD_PRIO`. The Zephyr shell also has it by default. So a container that never waits shares the processor with the shell and with the other containers, and everything else runs first: the drivers, the network, your application and the server of the `ocre` command. This needs `CONFIG_TIMESLICING`, which Zephyr enables by default. If your application has a thread that never waits, give it the same priority, otherwise the containers never run.
 
 ### Logs
 

@@ -236,7 +236,7 @@ class ImageServer:
 def setUpModule():
     global images, server, first, second
     images = {
-        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap", "sockets")},
+        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap", "sockets", "threads")},
         **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
         "loop.wasm": LOOP,
         "old.wasm": OCRE_API,
@@ -1681,6 +1681,50 @@ class NuttxDaemon(TestCase):
         target.start_daemon()
         self.assertEqual("goodbye\n", self.ok(
             f"ocre run --rm -v {directory}:/dir cli.wasm read /dir/a.txt"))
+
+    def priorities(self):
+        """The priority of each thread of ocred, and the ones of the other programs, such as the shell"""
+        lines = [line.split() for line in self.ok("ps").splitlines()]
+        thread, program, priority, kind = map(
+            lines[0].index, ("TID", "PID", "PRI", "TYPE"))
+        daemon, = [line[program]
+                   for line in lines if line[kind:kind + 1] == ["Task"] and line[-1] == "ocred"]
+        return ({line[thread]: int(line[priority]) for line in lines[1:] if line[program] == daemon},
+                [int(line[priority]) for line in lines[1:] if line[program] != daemon and line[kind] == "Task"])
+
+    @needs("has_network")
+    def test_busy_containers(self):
+        # NuttX always runs the thread with the highest priority. So everything that controls the containers has to be
+        # above them: ocred, also what it does for a command, the shell and the ocre command.
+        self.pull("threads.wasm")
+        # A command that is not complete yet
+        first.run("request &")
+        first.wait(0.5)
+        first.synchronize()
+        daemon, programs = self.priorities()
+        # Its threads stay for the next request
+        self.assertLessEqual(2, len(daemon))
+        self.assertEqual(1, len(set(daemon.values())), daemon)
+        self.ok("ocre run -d -n busy cli.wasm out ready busy")
+        self.wait_until_ready("busy")
+        self.ok("ocre run -d -n threads threads.wasm")
+        # The second one creates another thread
+        for _ in range(20):
+            first.wait(0.5)
+            threads, _ = self.priorities()
+            containers = [threads[thread]
+                          for thread in threads if thread not in daemon]
+            if len(containers) == 3:
+                break
+        self.assertEqual(3, len(containers))
+        self.assertEqual(1, len(set(containers)), containers)
+        self.assertLess(max(containers), min([*daemon.values(), *programs]))
+        # All the commands work, and also another container
+        self.assertStatus("RUNNING", "busy")
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm cli.wasm out hello"))
+        self.assertEqual("busy\n", self.ok("ocre kill busy"))
+        self.assertEqual("137\n", self.ok("ocre wait busy"))
 
     @needs("has_two_terminals")
     def test_input_after_a_restart(self):

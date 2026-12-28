@@ -93,9 +93,15 @@ set (WAMR_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../wasm-micro-runtime)
 
 include (${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake)
 
+# This one includes the file of the runtime engine that it replaces
+list(FILTER WAMR_RUNTIME_LIB_SOURCE EXCLUDE REGEX "/zephyr_thread\\.c$")
+list(APPEND WAMR_RUNTIME_LIB_SOURCE ${CMAKE_CURRENT_LIST_DIR}/../src/platform/zephyr/thread.c)
+
 add_library(vmlib)
 target_sources(vmlib PRIVATE
     ${WAMR_RUNTIME_LIB_SOURCE})
+
+target_include_directories(vmlib PRIVATE ${WAMR_ROOT_DIR}/core/shared/platform/zephyr)
 
 # Ensure generated headers (e.g. heap_constants.h) are ready before compiling
 # the library. Zephyr adds this dependency for its own libraries automatically,

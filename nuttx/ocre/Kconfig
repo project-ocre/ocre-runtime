@@ -149,8 +149,14 @@ config OCRE_START_DELAY
 		With 0, the containers start immediately.
 
 config SYSTEM_OCRE_DAEMON_PRIORITY
-	int "Priority of ocred, and of the containers"
+	int "Priority of ocred"
+	range 2 255
 	default 100
+	---help---
+		The containers have the next lower one, so ocred also answers while
+		they use all of the processor. Keep it at most as high as the one of
+		the shell, which is 100 by default. Otherwise, a container that never
+		waits blocks the shell.
 
 config SYSTEM_OCRE_DAEMON_STACKSIZE
 	int "Stack size of ocred"

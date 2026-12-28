@@ -43,6 +43,10 @@ int ocred_create_thread(pthread_t *thread, void *(*run)(void *arg), void *arg)
 
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, CONFIG_OCRE_COMMAND_STACK_SIZE);
+
+	/* CONFIG_SYSTEM_OCRE_DAEMON_PRIORITY is for all the threads of ocred. The containers get a lower one. */
+
+	pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED);
 	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
 
 	const int rc = pthread_create(thread, &attr, run, arg);
