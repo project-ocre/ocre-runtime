@@ -14,6 +14,7 @@
 
 #include <unity.h>
 #include <ocre/ocre.h>
+#include <ocre/platform/peer.h>
 
 #define TIMEOUT_SECONDS 10
 
@@ -107,9 +108,16 @@ void test_kill_in_each_program(void)
 	run_program("third", kill_program);
 }
 
+/* NuttX has no users here, so a message cannot tell which one could connect to ocred */
+void test_nobody_else_has_access(void)
+{
+	TEST_ASSERT_NULL(ocre_platform_explain_access("/tmp/socket"));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_kill_in_each_program);
+	RUN_TEST(test_nobody_else_has_access);
 	return UNITY_END();
 }

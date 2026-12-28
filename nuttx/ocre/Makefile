@@ -146,7 +146,7 @@ MAINSRC = $(SRC)/programs/nuttx/ocred.c
 CSRCS += $(SRC)/ipc/protocol.c $(SRC)/ipc/transport.c $(SRC)/programs/common/execute.c
 CSRCS += $(SRC)/programs/monolithic/server.c
 CSRCS += $(SRC)/platform/posix/local.c $(SRC)/platform/posix/terminal.c
-CSRCS += $(SRC)/platform/nuttx/local_server.c
+CSRCS += $(SRC)/platform/nuttx/local_server.c $(SRC)/platform/nuttx/peer.c
 CLIENT_SRCS = $(foreach name,client socket,$(SRC)/programs/daemon/client/$(name).c)
 
 ifeq ($(CONFIG_SYSTEM_OCRE_CLI),y)

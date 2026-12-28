@@ -10,6 +10,7 @@
  * out TEXT, err TEXT  Write a line to the standard output or error
  * args                Write all the arguments, one in each line
  * env                 Write all the environment variables, one in each line
+ * writable            Wait until it is possible to write to the output, and write "writable"
  * cat                 Copy the input to the output, until its end
  * line                The same, but only once. From a terminal, this is one line.
  * repeat COUNT        Write "line N" this many times
@@ -58,7 +59,7 @@ struct dir_prestat {
 	uint32_t name_len;
 };
 
-/* The tag that says that this is a clock is 0 */
+/* The tag 0 is for a clock. With TAG_WRITE, the descriptor of a file is where the clock would be. */
 struct subscription {
 	uint64_t userdata;
 	uint64_t tag;
@@ -69,7 +70,10 @@ struct subscription {
 };
 
 struct event {
-	uint64_t data[4];
+	uint64_t userdata;
+	uint16_t error;
+	uint8_t type;
+	uint64_t file[2];
 };
 
 struct dirent {
@@ -109,6 +113,7 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define RIGHT_WRITE	0x40ULL
 #define RIGHT_READDIR	0x4000ULL
 #define SHUT_WR		2
+#define TAG_WRITE	2
 #define MS_NS		1000000ULL
 #define MAX_STRINGS	32
 
@@ -175,6 +180,19 @@ static void wait(uint64_t ms)
 	uint32_t events;
 
 	poll_oneoff(&subscription, &event, 1, &events);
+}
+
+static void wait_until_writable(int32_t fd)
+{
+	const struct subscription subscription = {.tag = TAG_WRITE, .clock = (uint32_t)fd};
+	struct event event = {.error = 1};
+	uint32_t events = 0;
+
+	if (poll_oneoff(&subscription, &event, 1, &events) || events != 1 || event.error || event.type != TAG_WRITE) {
+		proc_exit(110);
+	}
+
+	write_line(fd, "writable");
 }
 
 static enum {
@@ -526,6 +544,8 @@ void _start(void)
 			return;
 		} else if (equal(strings[i], "env")) {
 			env();
+		} else if (equal(strings[i], "writable")) {
+			wait_until_writable(1);
 		} else if (equal(strings[i], "cat")) {
 			cat(0);
 		} else if (equal(strings[i], "line")) {

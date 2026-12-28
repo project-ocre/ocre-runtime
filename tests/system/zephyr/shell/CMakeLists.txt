@@ -32,6 +32,7 @@ target_sources(app
 target_link_libraries(app
     PUBLIC
     OcreCore
+    OcrePlatform
     OcreShell
     Unity
 )

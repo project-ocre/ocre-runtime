@@ -38,6 +38,11 @@ static ssize_t stream_write(void *obj, const void *buf, size_t size)
 {
 	const struct ocre_platform_stream *stream = obj;
 
+	if (!stream->write) {
+		errno = EBADF;
+		return -1;
+	}
+
 	if (!stream->write(stream->arg, buf, size)) {
 		errno = EPIPE;
 		return -1;

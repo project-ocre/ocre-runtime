@@ -7,9 +7,11 @@
 
 /* The "ocre" command of the firmware. It has to answer in the shell where it was typed, and not in the console. */
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
@@ -18,6 +20,8 @@
 #include <unity.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/local.h>
+#include <ocre/platform/peer.h>
 #include <ocre/shell/zephyr.h>
 
 #include "../../apps/cli_wasm.h"
@@ -585,6 +589,45 @@ static void *serve(void *arg)
 	return NULL;
 }
 
+/* The server of the firmware never ends. If one does, the clients that wait for it have to know. */
+static void test_end_of_server(void)
+{
+	char data;
+
+	for (int i = 0; i < 2; i++) {
+		const int listener = ocre_platform_local_listen(NULL);
+
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, listener);
+		TEST_ASSERT_EQUAL_INT(-1, ocre_platform_local_listen(NULL));
+		TEST_ASSERT_EQUAL_INT(EADDRINUSE, errno);
+
+		const int client = ocre_platform_local_connect(NULL);
+
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, client);
+		TEST_ASSERT_EQUAL_INT(0, close(listener));
+		TEST_ASSERT_EQUAL_INT(0, read(client, &data, 1));
+		TEST_ASSERT_EQUAL_INT(0, close(client));
+		TEST_ASSERT_EQUAL_INT(-1, ocre_platform_local_connect(NULL));
+	}
+
+	/* There are no users here, so there is nobody else who could connect */
+
+	TEST_ASSERT_NULL(ocre_platform_explain_access(NULL));
+}
+
+/* The client sends this instead of a file that is closed */
+static void test_null_file(void)
+{
+	char data;
+	const int fd = ocre_platform_open_null();
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(4, write(fd, "text", 4));
+	TEST_ASSERT_EQUAL_INT(-1, read(fd, &data, 1));
+	TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+}
+
 /* As the firmware does it. Nothing stops the server. */
 static void test_start_server(void)
 {
@@ -602,6 +645,8 @@ static void test_start_server(void)
 int main(void)
 {
 	UNITY_BEGIN();
+	RUN_TEST(test_end_of_server);
+	RUN_TEST(test_null_file);
 	RUN_TEST(test_start_server);
 	RUN_TEST(test_result);
 	RUN_TEST(test_errors);

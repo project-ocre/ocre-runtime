@@ -15,7 +15,7 @@
 /** What a file descriptor of ocre_platform_open_stream() does. The functions run in the thread that uses it. */
 struct ocre_platform_stream {
 	/** Has to take all the data. Returns false if there is nobody to read it anymore. Then write() fails with
-	 * EPIPE. */
+	 * EPIPE. NULL if there is nothing to write to. */
 	bool (*write)(void *arg, const void *data, size_t len);
 
 	/**
