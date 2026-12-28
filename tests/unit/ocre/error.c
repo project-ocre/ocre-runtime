@@ -396,7 +396,8 @@ static void test_life_with_problems_of_the_runtime(void)
 
 static void test_start_failure(void)
 {
-	static const char text[] = "Failed to create the thread of the container: Resource temporarily unavailable";
+	static const char text[] = "Failed to create the thread of the container, probably there is not enough memory: "
+				   "Resource temporarily unavailable";
 	const struct ocre_container_args args = {.auto_remove = true};
 	struct ocre_container *c = create_container("c");
 
