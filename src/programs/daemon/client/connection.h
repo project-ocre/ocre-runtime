@@ -10,11 +10,15 @@
 
 #include <ocre/ipc/transport.h>
 
-/*
- * Who serves the requests of the client. Each program has its own implementation: it is either the daemon, or the
- * working directory and the processes of the containers in it.
+/**
+ * @file
+ * @brief Who serves the requests of the client
+ *
+ * Each program has its own implementation: it is either the daemon, or the working directory and the processes of the
+ * containers in it.
  */
 
+/** What a program needs to send requests */
 struct connection;
 
 /**
@@ -22,9 +26,14 @@ struct connection;
  *
  * @param workdir The working directory. NULL for the default one. The daemon has its own.
  * @param error Why it failed. Check ocre_error_set().
+ *
+ * @return The connection, or NULL on failure
  */
 struct connection *ocre_connection_open(const char *workdir, struct ocre_error *error);
 
+/**
+ * @brief Do not send requests anymore, and free what this needs. The containers are not changed.
+ */
 void ocre_connection_close(struct connection *connection);
 
 /**

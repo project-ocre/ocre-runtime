@@ -11,23 +11,27 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/*
- * The rules to start a container again after it exits
+/**
+ * @file
+ * @brief The rules to start a container again after it exits
  */
 
+/** When a container starts again by itself */
 enum restart_policy {
-	RESTART_NO,
-	RESTART_ON_FAILURE,
-	RESTART_ALWAYS,
+	RESTART_NO,		/**< Never */
+	RESTART_ON_FAILURE,	/**< Only if it has failed. It does not start at boot. */
+	RESTART_ALWAYS,		/**< Whenever it exits by itself, and at boot if it has run before */
 	RESTART_UNLESS_STOPPED, /**< Like always, but if the user stopped it, it also does not start at boot */
 };
 
+/** The policy of a container, and what happened with it. ocre_restart_parse() initializes it. */
 struct restart {
 	enum restart_policy policy;
 	unsigned int max_retries; /**< Only for RESTART_ON_FAILURE. 0 if there is no limit. */
 
-	/* What happened since the user started the container */
+	/** How often it has started again since the user started it */
 	unsigned int retries;
+
 	int delay_ms; /**< How long to wait before the next start */
 };
 

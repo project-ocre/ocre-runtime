@@ -10,6 +10,7 @@
 
 #include <ocre/runtime/vtable.h>
 
+/** The runtime engine that is included in Ocre, "wamr/wasip1". ocre_initialize() registers it. */
 extern const struct ocre_runtime_vtable ocre_wamr_vtable;
 
 #endif /* OCRE_RUNTIME_WAMR_H */

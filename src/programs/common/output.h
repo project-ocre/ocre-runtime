@@ -11,8 +11,9 @@
 #include <poll.h>
 #include <stdbool.h>
 
-/*
- * Output of a container
+/**
+ * @file
+ * @brief Output of a container
  *
  * The supervisor gives a pipe to the container for each of its output streams. It copies everything to the log and, if
  * there is one, to the actual file, like the terminal of the user. There is another pipe for the messages of the
@@ -26,8 +27,8 @@
  * data, both as 32-bit integers in the byte order of the host, and then the data.
  */
 
-/** Values for the targets, besides a file descriptor */
-#define OCRE_OUTPUT_LOG_ONLY (-1)
+/* Values for the targets, besides a file descriptor */
+#define OCRE_OUTPUT_LOG_ONLY (-1) /**< The stream only goes to the log */
 #define OCRE_OUTPUT_IGNORED  (-2) /**< The stream does not use a pipe at all */
 
 /** How many clients can be attached at the same time */
@@ -36,12 +37,15 @@
 /** How many file descriptors to wait for: the outputs, the messages, the input, and the input of each client */
 #define OCRE_OUTPUT_PFDS     (4 + OCRE_OUTPUT_CLIENTS)
 
+/** The output of one container */
 struct ocre_output;
 
 /**
  * @brief Open the log of a container, and the pipe for the messages
  *
  * @param dir Directory of the log. It must be valid until ocre_output_close().
+ *
+ * @return The output, or NULL on failure
  */
 struct ocre_output *ocre_output_open(const char *dir);
 
@@ -60,7 +64,8 @@ void ocre_output_reset(struct ocre_output *output);
 /**
  * @brief Prepare the output streams before the container starts
  *
- * @param targets Where to copy stdout and stderr to, besides the log. The file descriptors are duplicated.
+ * @param targets Where to copy stdout and stderr to, besides the log. The file descriptors are duplicated. Each one can
+ * also be OCRE_OUTPUT_LOG_ONLY or OCRE_OUTPUT_IGNORED.
  * @param[out] ends Where the container should write its stdout and stderr to. The caller should close them. -1 if
  * ignored.
  *
@@ -125,6 +130,11 @@ void ocre_output_get_pfds(const struct ocre_output *output, struct pollfd pfds[O
  */
 void ocre_output_process(struct ocre_output *output);
 
+/**
+ * @brief Detach the clients, close everything, and free the structure
+ *
+ * What was not copied yet is lost, so call ocre_output_process() before.
+ */
 void ocre_output_close(struct ocre_output *output);
 
 /**

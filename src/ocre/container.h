@@ -16,43 +16,87 @@ struct ocre_container_config;
 struct ocre_context;
 struct ocre_error;
 
-/* The functions here do not empty the structure for the error. Check ocre_error_set(). */
+/**
+ * @file
+ * @brief What only the context and the library itself do with a container
+ *
+ * The functions here do not empty the structure for the error. Check ocre_error_set().
+ */
 
-/* config has the settings, as chosen when the container was created. Its image, auto_remove and the policy that was
- * already checked are for the context. stdio has the file descriptors for the standard input, output and error. Each
- * one is the default if it is 0 or negative.
+/**
+ * @brief Create a container, which is not in the list of a context yet
  *
- * saved is for a container that existed before. Then the sources of its mounts do not have to exist yet.
+ * @param img_path Path of the image
+ * @param rootfs The root directory of the container, or NULL
+ * @param context_workdir The directory of its context. The volumes of the mounts are created there.
+ * @param directory Where the container is saved. It is also remembered there if the container has to start after a
+ * reset. NULL if it is not saved. The string must stay valid until the container is destroyed.
+ * @param shared_heap The memory for the ocre:shared_heap capability. NULL if the container does not have it.
+ * @param shared_heap_size Its size in bytes
+ * @param container_id The ID. Unlike in ocre_context_create_container(), it must not be NULL.
+ * @param config The settings, as chosen when the container was created. They are only needed until this returns. The
+ * image and auto_remove are for the context, which has also checked the restart policy.
+ * @param stdio The file descriptors for the standard input, output and error. Each one is the default if it is 0 or
+ * negative.
+ * @param saved True for a container that existed before. Then the sources of its mounts do not have to exist yet.
+ * @param usable If it is false, this is only the place of a container that was saved, but that does not work here. Its
+ * status is OCRE_CONTAINER_STATUS_ERROR, and it can only be removed. The settings are ignored, except for detached.
+ * @param error Why it failed. Can be NULL.
  *
- * If usable is false, this is only the place of a container that was saved, but that does not work here. Its status is
- * ERROR, and it can only be removed. The settings are ignored, except for detached.
- *
- * rootfs is the root directory of the container, or NULL, and context_workdir is the directory of its context. The
- * volumes of the mounts are created there.
- *
- * directory is where the container is saved, or NULL if it is not. Then it is remembered there if the container has to
- * start after a reset. The string must stay valid until the container is destroyed.
- *
- * shared_heap is the memory with shared_heap_size bytes for the ocre:shared_heap capability. NULL if the container does
- * not have it.
+ * @return The container, or NULL on failure. It has to be released with ocre_container_destroy().
  */
 struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
 					     const char *directory, void *shared_heap, size_t shared_heap_size,
 					     const char *container_id, const struct ocre_container_config *config,
 					     const int stdio[3], bool saved, bool usable, struct ocre_error *error);
+
+/**
+ * @brief Destroy a container that is not running or paused
+ *
+ * If it is about to start again because of its restart policy, it does not. Its directory and the list of the context
+ * are not changed.
+ *
+ * Who still holds the container only sees that its status is OCRE_CONTAINER_STATUS_UNKNOWN. The structure is freed when
+ * nobody holds it anymore.
+ *
+ * @param container The container. NULL is an error.
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 0 on success, -1 on failure
+ */
 int ocre_container_destroy(struct ocre_container *container, struct ocre_error *error);
 
-/* The container is removed from the context when it exits or if it fails to start. Its own thread does this, or
+/**
+ * @brief Let a container remove itself
+ *
+ * The container is removed from the context when it exits or if it fails to start. Its own thread does this, or
  * ocre_container_start() if it could not be started.
+ *
+ * To be called before anybody else can use the container.
  */
 void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context);
 
-/* What ocre_container_stop() and ocre_container_kill() do. Without by_user, this is not what the user wants, for
- * example because the application ends. So it does not change if the container starts after a reset.
+/**
+ * @brief What ocre_container_stop() and ocre_container_kill() do
+ *
+ * If the container is about to start again because of its restart policy, it does not, and this is a success.
+ *
+ * @param container The container. NULL is an error.
+ * @param kill True to kill it, and false to ask it to stop
+ * @param by_user False if this is not what the user wants, for example because the application ends. So it does not
+ * change if the container starts after a reset.
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 0 on success, negative on failure
  */
 int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error);
 
-/* The structure is only freed after one more ocre_container_release() */
+/**
+ * @brief Keep the structure of a container, also if the container is removed
+ *
+ * The structure is only freed after one more ocre_container_release(). Only call this if the container cannot be
+ * removed at the same time, for example while the context is locked. The others use ocre_context_hold_container().
+ */
 void ocre_container_hold(struct ocre_container *container);
 
 #endif /* CONTAINER_H */

@@ -12,8 +12,11 @@
 
 #include <ocre/ocre.h>
 
-/*
- * The server that runs the containers in the same program, for NuttX and Zephyr. There can only be one at a time.
+/**
+ * @file
+ * @brief The server that runs the containers in the same program, for NuttX and Zephyr
+ *
+ * There can only be one at a time.
  */
 
 /**
@@ -44,6 +47,9 @@ void ocred_server_stop(void);
  */
 void ocred_server_finish(void);
 
+/**
+ * @brief Do not listen anymore. Call it after ocred_server_finish().
+ */
 void ocred_server_close(void);
 
 /**

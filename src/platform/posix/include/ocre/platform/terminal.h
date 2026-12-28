@@ -14,9 +14,10 @@
 #include <sys/types.h>
 #include <termios.h>
 
+/** How many signals would end the process: SIGTERM, SIGHUP, SIGINT and SIGPIPE */
 #define OCRE_PLATFORM_TERMINAL_SIGNALS 4
 
-/* The terminal of the user, while they are attached to a container */
+/** The terminal of the user, while they are attached to a container */
 struct ocre_platform_terminal {
 	int input; /**< What the container can read. Negative if we are in the background, because then it is not for
 		      us. */
@@ -25,8 +26,8 @@ struct ocre_platform_terminal {
 	/** The signals to block while waiting. If one of the others arrives, the user wants to end this. */
 	sigset_t wait_mask;
 
-	sigset_t old_mask;
-	struct termios old;
+	sigset_t old_mask;  /**< What ocre_platform_terminal_close() restores, as the next two */
+	struct termios old; /**< Only if it is raw */
 	struct sigaction old_actions[OCRE_PLATFORM_TERMINAL_SIGNALS];
 };
 

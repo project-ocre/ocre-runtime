@@ -10,8 +10,9 @@
 
 #include <ocre/vfs.h>
 
-/*
- * The virtual files of one container.
+/**
+ * @file
+ * @brief The virtual files of one container
  *
  * This is the interface between the core and the code that serves the files of a container for the runtime engine,
  * src/runtime/wamr-wasip1/wasi_vfs.c. It is not for the drivers, and it is not public: it follows what that code needs,

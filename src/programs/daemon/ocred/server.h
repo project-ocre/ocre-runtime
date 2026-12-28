@@ -17,13 +17,15 @@
 
 #include <ocre/ipc/protocol.h>
 
-/*
- * Server of a control socket
+/**
+ * @file
+ * @brief Server of a control socket
  *
  * Everything happens in the thread that calls ocred_server_process(), and nothing there blocks. Each client sends one
  * request, and gets one answer, which can come later.
  */
 
+/** What happens with a client now */
 enum client_state {
 	CLIENT_RECEIVING, /**< Did not receive the full request yet */
 	CLIENT_WAITING,	  /**< Waiting for something to happen before we answer */
@@ -31,26 +33,28 @@ enum client_state {
 	CLIENT_CLOSED,	  /**< To be freed */
 };
 
+/** A client that is connected. It is freed after its answer was sent. */
 struct client {
 	int socket;
 	enum client_state state;
 	int64_t deadline; /**< When to give up on receiving the request or on sending the answer */
 
 	/* Request */
-	char *rx;
-	size_t rx_len;
+	char *rx;		       /**< What was received until now */
+	size_t rx_len;		       /**< How many bytes these are */
 	int fds[OCRE_IPC_STDIO_COUNT]; /**< File descriptors received from the client */
 	size_t fd_count;
-	enum ocre_ipc_request request;
+	enum ocre_ipc_request request; /**< Set when the full request is there */
 
 	/* Answer */
-	char *tx;
-	size_t tx_len;
-	size_t tx_sent;
+	char *tx;	/**< The encoded answer */
+	size_t tx_len;	/**< How many bytes the answer has */
+	size_t tx_sent; /**< How many of them were already sent */
 
 	struct client *next;
 };
 
+/** A server, and its clients. Set wait_mask and the functions, a listener of -1, and the rest to zero. */
 struct server {
 	const sigset_t *wait_mask; /**< Signals blocked while waiting. NULL to not change them. */
 
@@ -63,11 +67,11 @@ struct server {
 	/** Called when a client in the state CLIENT_WAITING is gone */
 	void (*disconnected)(const struct client *client);
 
-	int listener;
+	int listener;	      /**< The control socket. Negative if there is none. */
 	int64_t accept_after; /**< Do not accept new clients before this */
 	struct client *clients;
-	struct pollfd *pfds;
-	size_t pfds_size;
+	struct pollfd *pfds; /**< Memory for poll(), which is used again each time */
+	size_t pfds_size;    /**< For how many file descriptors there is room */
 };
 
 /**

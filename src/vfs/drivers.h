@@ -13,23 +13,25 @@
 
 #include <ocre/vfs.h>
 
-/* The drivers of Ocre */
+/**
+ * @file
+ * @brief The drivers of Ocre
+ *
+ * Each one only exists if its option is enabled. docs/using/vfs describes what the containers see.
+ */
 
-extern const struct ocre_vfs_driver ocre_vfs_null_driver;
-extern const struct ocre_vfs_driver ocre_vfs_timer_driver;
-extern const struct ocre_vfs_driver ocre_vfs_timerfd_driver;
-extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver;
-extern const struct ocre_vfs_driver ocre_vfs_tcp_server_driver;
-extern const struct ocre_vfs_driver ocre_vfs_net_driver;
-extern const struct ocre_vfs_driver ocre_vfs_bind_driver;
-extern const struct ocre_vfs_driver ocre_vfs_messages_driver;
-extern const struct ocre_vfs_driver ocre_vfs_stream_driver;
-extern const struct ocre_vfs_driver ocre_vfs_pipe_driver;
-
-/* Only on Zephyr and NuttX */
-
-extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;
-extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;
+extern const struct ocre_vfs_driver ocre_vfs_null_driver;	/**< A file that is always empty */
+extern const struct ocre_vfs_driver ocre_vfs_timer_driver;	/**< A file to read each time that a timer expires */
+extern const struct ocre_vfs_driver ocre_vfs_timerfd_driver;	/**< A file that works like a timerfd of Linux */
+extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver; /**< Connections to a server */
+extern const struct ocre_vfs_driver ocre_vfs_tcp_server_driver; /**< A server, for accept() */
+extern const struct ocre_vfs_driver ocre_vfs_net_driver;	/**< The whole network: connections and servers */
+extern const struct ocre_vfs_driver ocre_vfs_bind_driver;	/**< A file or a directory of the host */
+extern const struct ocre_vfs_driver ocre_vfs_messages_driver;	/**< Messages from one container to others */
+extern const struct ocre_vfs_driver ocre_vfs_stream_driver;	/**< Connections between a server and its clients */
+extern const struct ocre_vfs_driver ocre_vfs_pipe_driver;	/**< Connections between exactly two containers */
+extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;	/**< A pin. Only on Zephyr and NuttX */
+extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;	/**< Registers. Only on Zephyr and NuttX */
 
 /**
  * @brief Copy the first line of what a container wrote, without the end of the line

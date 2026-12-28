@@ -10,23 +10,39 @@
 
 #include <stddef.h>
 
-/* returns the size of a string array including the NULL termination
- * returns 0 if pointer is null
+/**
+ * @file
+ * @brief Arrays of strings that end with NULL
+ */
+
+/**
+ * @brief Get the size of a string array, including the NULL at its end
+ *
+ * @return The number of elements, or 0 if the array is NULL
  */
 size_t ocre_util_string_array_size(const char **const array);
 
-/* makes a deep copy of an array of char *
- * returns NULL on error
+/**
+ * @brief Copy an array with all its strings
+ *
+ * @return The copy, to be freed with ocre_util_string_array_free(). NULL on error, and also if the array is NULL.
  */
 char **ocre_util_string_array_deep_dup(const char **const src);
 
-/* frees an array of char *
- * does nothing if pointer is null
+/**
+ * @brief Free an array with all its strings
+ *
+ * @param array The array. NULL does nothing.
  */
 void ocre_util_string_array_free(char **array);
 
-/* looks up a key in an array of char *
- * returns NULL if not found
+/**
+ * @brief Look for a string in an array
+ *
+ * @param array The array. Can be NULL.
+ * @param key The complete string. Can be NULL, which is never found.
+ *
+ * @return The string in the array, or NULL if it was not found
  */
 const char *ocre_util_string_array_lookup(const char **array, const char *key);
 

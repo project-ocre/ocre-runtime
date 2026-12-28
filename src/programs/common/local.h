@@ -14,13 +14,17 @@
 #include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
 
-/*
- * Serves the requests for the containers of a working directory. If the container has a supervisor, it gets the
- * request. If not, the container is not running, and all that there is to know about it is in its directory.
+/**
+ * @file
+ * @brief Serves the requests for the containers of a working directory
+ *
+ * If the container has a supervisor, it gets the request. If not, the container is not running, and all that there is
+ * to know about it is in its directory.
  *
  * Any number of processes can use the same directory at the same time.
  */
 
+/** A working directory that is open */
 struct local;
 
 /**
@@ -30,9 +34,14 @@ struct local;
  * @param shared True if others can also open it at the same time, if they allow the same. If not, this also removes
  * what is left of the containers that were not completely created or removed.
  * @param error Why it failed. Check ocre_error_set().
+ *
+ * @return The working directory, or NULL on failure
  */
 struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_error *error);
 
+/**
+ * @brief Close the working directory, and release its lock. The containers are not changed.
+ */
 void ocre_local_close(struct local *local);
 
 /**

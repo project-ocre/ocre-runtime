@@ -11,17 +11,20 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/** The keys if the user does not choose others */
 #define OCRE_DETACH_KEYS_DEFAULT "ctrl-x,d"
+
+/** How many keys there can be at most */
 #define OCRE_DETACH_KEYS_MAX	 8
 
-/* The keys that leave a container without stopping it. They have to be typed one after the other. */
+/** The keys that leave a container without stopping it. They have to be typed one after the other. */
 struct ocre_detach_keys {
-	char keys[OCRE_DETACH_KEYS_MAX];
-	size_t count;
+	char keys[OCRE_DETACH_KEYS_MAX]; /**< What the terminal sends for each one */
+	size_t count;			 /**< How many keys there are */
 
-	/* What was typed until now, if these can be the first keys */
+	/** What was typed until now, if these can be the first keys */
 	char pending[OCRE_DETACH_KEYS_MAX];
-	size_t pending_len;
+	size_t pending_len; /**< How many of them were typed */
 };
 
 /**
