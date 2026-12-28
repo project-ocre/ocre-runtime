@@ -52,7 +52,7 @@ enum ocre_vfs_type {
 	OCRE_VFS_REGULAR_FILE,	       /**< It has a size and a position */
 	OCRE_VFS_DIRECTORY,	       /**< The driver needs readdir() */
 	OCRE_VFS_SOCKET_STREAM,	       /**< send(), recv() and shutdown() also work. No position */
-	OCRE_VFS_SOCKET_DGRAM,	       /**< The same */
+	OCRE_VFS_SOCKET_DGRAM,	       /**< The same, but each read and each write is one datagram */
 };
 
 /** Information about a file. Before calling the driver, Ocre sets it to a character device, and the rest to 0. */
@@ -60,6 +60,7 @@ struct ocre_vfs_stat {
 	enum ocre_vfs_type type; /**< Type of the file */
 	uint64_t size;		 /**< In bytes. Only for a regular file */
 	uint64_t mtime;		 /**< Time of the last change, in nanoseconds since 1970, or 0 */
+	uint64_t id;		 /**< Number of the file (st_ino). With 0, Ocre makes one from the path */
 };
 
 /** An open file */

@@ -559,13 +559,13 @@ static int test_vectors(void)
 	CHECK(readv(fd, in, 2) == 7);
 	CHECK(!strcmp(one, "ab") && !strcmp(two, "cdefg"));
 
-	/* At most 64 KB. The rest needs another call. */
+	/* At most 64 KB, and the line of a datagram. The rest needs another call. */
 
 	memset(large, 'x', sizeof(large));
-	CHECK(writev(fd, too_large, 3) == 65536);
+	CHECK(writev(fd, too_large, 3) == 65536 + 64);
 	CHECK(lseek(fd, 0, SEEK_SET) == 0);
-	CHECK(readv(fd, too_large, 3) == 65536);
-	CHECK(!memcmp(large[0], "abcdefgx", 8) && large[1][5535] == 'x');
+	CHECK(readv(fd, too_large, 3) == 65536 + 64);
+	CHECK(!memcmp(large[0], "abcdefgx", 8) && large[1][5599] == 'x');
 	CHECK(!ftruncate(fd, 0));
 
 	return 0;

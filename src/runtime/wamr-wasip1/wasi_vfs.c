@@ -43,9 +43,10 @@ LOG_MODULE_REGISTER(wasi_vfs, CONFIG_OCRE_LOG_LEVEL);
 
 #define FIRST_VIRTUAL_FD  (1 << 20)
 
-/* If the data for a driver is in several pieces, they are put together in a buffer of up to this size */
+/* If the data for a driver is in several pieces, they are put together in a buffer of up to this size. The largest
+ * datagram fits, with a line that has its address. */
 
-#define MAX_BOUNCE_SIZE	  65536
+#define MAX_BOUNCE_SIZE	  (65536 + 64)
 
 #define MAX_SUBSCRIPTIONS 1024
 
@@ -281,11 +282,13 @@ static uint64_t to_inode(const char *path)
 	return hash ? hash : 1;
 }
 
+/* The inode is for a driver that does not give the file a number */
+
 static void to_wasi_stat(const struct ocre_vfs_stat *st, uint64_t inode, wasi_filestat_t *out)
 {
 	memset(out, 0, sizeof(*out));
 	out->st_dev = DEVICE_ID;
-	out->st_ino = inode;
+	out->st_ino = st->id ? st->id : inode;
 	out->st_filetype = to_wasi_type(st->type);
 	out->st_nlink = 1;
 	out->st_size = st->size;
@@ -774,6 +777,7 @@ struct transfer {
 	void *data;
 	size_t size;
 	void *bounce;
+	bool cut; /* Not everything fits into the buffer */
 };
 
 static bool get_piece(wasm_module_inst_t module_inst, const struct iovec_app *iovecs, uint32_t index, char **data,
@@ -824,7 +828,10 @@ static wasi_errno_t begin_transfer(wasm_exec_env_t exec_env, const struct iovec_
 			transfer->size = size;
 		}
 
-		total += size < MAX_BOUNCE_SIZE - total ? size : MAX_BOUNCE_SIZE - total;
+		const size_t room = MAX_BOUNCE_SIZE - total;
+
+		transfer->cut = transfer->cut || (pieces > 1 && size > room);
+		total += size < room ? size : room;
 	}
 
 	if (pieces <= 1 || transfer->size >= total) {
@@ -919,6 +926,12 @@ static wasi_errno_t transfer_file(struct wasi_vfs *wasi, wasm_exec_env_t exec_en
 
 		rc = ocre_vfs_file_stat(entry->file, &st);
 		position = st.size;
+	}
+
+	if (writing && transfer.cut && entry->file_type == OCRE_VFS_SOCKET_DGRAM) {
+		/* A stream can write only a part. A datagram cannot. */
+
+		rc = -EMSGSIZE;
 	}
 
 	if (rc >= 0 && transfer.size) {
@@ -2073,7 +2086,7 @@ static void put_virtual_name(struct wasi_vfs *wasi, const struct location *locat
 			ocre_vfs_path_stat(wasi->vfs, mount, relative, &st);
 		}
 
-		inode = to_inode(full);
+		inode = st.id ? st.id : to_inode(full);
 		free(full);
 	} else {
 		inode = to_inode(location->full);
