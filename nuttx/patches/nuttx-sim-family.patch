@@ -2,7 +2,7 @@ The network of the simulator: socket() failed with EINVAL for a family that is
 not enabled, such as AF_INET6. POSIX wants EAFNOSUPPORT, and the rest of NuttX
 does this. A server that first tries IPv6 could not know that it has to use IPv4.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24217
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
