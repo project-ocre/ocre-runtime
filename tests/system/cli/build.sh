@@ -8,7 +8,8 @@
 #
 # Usage: build.sh BOARD [ARG...]
 #
-# The other arguments are for CMake, such as -DCONFIG_...
+# The other arguments are for CMake, such as -DCONFIG_... With OCRE_TEST_COVERAGE=1, which is only for native_sim, the
+# test also writes which lines it executes. Check tests/coverage/report.sh.
 
 set -e
 
@@ -48,5 +49,7 @@ case "$BOARD" in
         set -- "-DEXTRA_CONF_FILE=$CLI/board.conf" "-DOCRE_PRELOADED_IMAGES=$PWD/build.images/cli.wasm" "$@"
         ;;
 esac
+
+[ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -DCONFIG_COVERAGE=y
 
 exec west build -p always -d build -b "$BOARD" "$ROOT/src/samples/firmware/zephyr" -- "$@"

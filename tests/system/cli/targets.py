@@ -300,16 +300,13 @@ class Linux(Target):
         if os.geteuid() == 0:
             prefix = ["setpriv", f"--reuid={user.pw_uid}",
                       f"--regid={user.pw_gid}", "--clear-groups"]
-            profile = os.environ.get("LLVM_PROFILE_FILE")
-            if profile:
-                # This user cannot write the profiles of the coverage where the others are, so it gets its own place
-                profiles = os.path.join(os.path.dirname(
-                    os.path.abspath(profile)), "test_cli.other")
-                shutil.rmtree(profiles, ignore_errors=True)
-                os.mkdir(profiles)
-                os.chmod(profiles, 0o777)
-                prefix += ["env",
-                           f"LLVM_PROFILE_FILE={profiles}/%m.profraw"]
+            if os.environ.get("OCRE_TEST_COVERAGE"):
+                # This user cannot write the data of the coverage where the others are, so it gets its own place. Check
+                # tests/coverage/report.sh.
+                data = os.path.abspath("other-user.coverage")
+                os.makedirs(data, exist_ok=True)
+                os.chmod(data, 0o777)
+                prefix += ["env", f"GCOV_PREFIX={data}"]
         # To be able to enter the directories of the mounts, which are in this one
         os.chmod(self.directory, 0o711)
         with tempfile.TemporaryDirectory(prefix="ocre-cli-user-") as directory:
@@ -703,6 +700,7 @@ class Firmware(Zephyr):
         self.interface = "eth0" if qemu else None
         self.has_preemption = qemu
         self.has_test_options = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
+        self.has_coverage = "CONFIG_COVERAGE=y\n" in config
         self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
         if not self.has_https:
             self.only_http = "Only http is supported. This firmware has no https"
@@ -726,7 +724,7 @@ class Firmware(Zephyr):
                 os.remove(self.flash_file)
 
     def start(self):
-        self.console = ConsoleTerminal(self.build_dir)
+        self.console = ConsoleTerminal(self.build_dir, self.has_coverage)
         self.console_used = False
         self.start_ssh_server()
 
@@ -868,6 +866,7 @@ class Nuttx(Target):
         self.has_https = "CONFIG_OCRE_DOWNLOAD_HTTPS=y\n" in config
         if not self.has_https:
             self.only_http = "Only http is supported. This firmware has no https"
+        self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
         self.is_qemu = board != "sim"
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
         if not self.is_qemu:
@@ -906,7 +905,8 @@ class Nuttx(Target):
         self.scripts = 0
 
     def start(self):
-        self.console = NuttxConsoleTerminal(self.command, self.build_dir)
+        self.console = NuttxConsoleTerminal(
+            self.command, self.build_dir, self.has_coverage)
         self.console_used = False
         if not self.password:
             self.add_user()

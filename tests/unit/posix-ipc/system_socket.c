@@ -109,15 +109,19 @@ static pid_t start_daemon(const char *path, uid_t user)
 }
 
 /* Only exists in the build for the coverage report */
-extern int __llvm_profile_write_file(void) __attribute__((weak));
+extern void __gcov_dump(void) __attribute__((weak));
 
 /* Not exit(), because the leak check cannot look into a process of another user. So the coverage is written here, and
  * only root can create the file.
  */
 static void end_client(int result)
 {
-	if (__llvm_profile_write_file && (seteuid(ROOT) || __llvm_profile_write_file())) {
-		result = UNEXPECTED;
+	if (__gcov_dump) {
+		if (seteuid(ROOT)) {
+			result = UNEXPECTED;
+		}
+
+		__gcov_dump();
 	}
 
 	_exit(result);

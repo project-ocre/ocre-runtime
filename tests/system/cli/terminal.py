@@ -13,6 +13,7 @@ import re
 import select
 import signal
 import subprocess
+import sys
 import termios
 import time
 import tty
@@ -123,6 +124,8 @@ class Terminal:
 
 class ProcessTerminal(Terminal):
     """A program in a pseudo-terminal"""
+    # A program only writes the data of its coverage when it ends. Then this tells it to end.
+    ask_to_end = None
 
     def __init__(self, command, raw=False, **options):
         super().__init__()
@@ -156,6 +159,8 @@ class ProcessTerminal(Terminal):
     def close(self):
         if self.process.returncode is not None:
             return
+        if self.ask_to_end:
+            self.end()
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -164,6 +169,18 @@ class ProcessTerminal(Terminal):
         # On macOS, it cannot end before somebody has read its output, or closes this
         os.close(self.fd)
         self.process.wait()
+
+    def end(self):
+        deadline = time.monotonic() + TIMEOUT_S
+        try:
+            self.ask_to_end()
+            while time.monotonic() < deadline:
+                self.read(0.1)
+        except (Ended, OSError):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(TIMEOUT_S)
+                return
+        print("The program did not end, so its coverage is lost", file=sys.stderr)
 
 
 class LinuxTerminal(ProcessTerminal):
@@ -210,7 +227,10 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
     """The console of the simulator or of QEMU"""
     prompt = "ocre:~$ "
 
-    def __init__(self, build_dir):
+    def __init__(self, build_dir, coverage=False):
+        if coverage:
+            self.ask_to_end = lambda: os.killpg(
+                self.process.pid, signal.SIGTERM)
         program = os.path.abspath(os.path.join(
             build_dir, "zephyr", "zephyr.exe"))
         if os.path.exists(program):
@@ -330,7 +350,10 @@ class NuttxShell:
 class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
     """The console of the simulator or of QEMU"""
 
-    def __init__(self, command, directory):
+    def __init__(self, command, directory, coverage=False):
+        if coverage:
+            # After what is running now
+            self.ask_to_end = lambda: self.write(b"\x03\r\npoweroff\r\n")
         super().__init__(command, raw=True, cwd=directory)
         self.setup()
 

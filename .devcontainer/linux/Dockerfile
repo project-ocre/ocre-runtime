@@ -11,6 +11,7 @@ ARG USER_GID=$USER_UID
 
 ARG NODE_MAJOR=20
 ARG WASI_SDK_VERSION=29
+ARG GCOVR_VERSION=8.9
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -36,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     yamllint \
     python3-autopep8 \
+    python3-venv \
     markdownlint \
     && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && \
     echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list && \
@@ -59,6 +61,11 @@ RUN ARCH=$(uname -m); \
         mkdir -p /opt/wasi-sdk; \
         echo "WASI-SDK not available for $(uname -m), skipping (it is not possible to build container images)"; \
     fi
+
+# For the coverage of the tests
+RUN python3 -m venv /opt/gcovr && \
+    /opt/gcovr/bin/pip install --no-cache-dir "gcovr==$GCOVR_VERSION" && \
+    ln -s /opt/gcovr/bin/gcovr /usr/local/bin/
 
 FROM ocre-ci AS ocre-dev
 

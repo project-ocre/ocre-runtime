@@ -216,21 +216,15 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      # The report is in coverage.yml, together with the other systems
       - name: Build and run
         run: |
           cmake -S tests/coverage -B build
-          make -C build -j "$(nproc)" reports
+          make -C build -j "$(nproc)" coverage.json
 
-      - name: Upload coverage report
+      - name: Upload the data of the coverage
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: ocre-coverage
-          include-hidden-files: true
-          path: build/coverage
-
-      - name: Report code coverage
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@v3
-        with:
-          GITHUB_TOKEN: ${{ secrets.TOKEN_WRITE_PR }}
-          path: build/report.md
+          name: coverage-linux
+          path: build/coverage.json
+          retention-days: 1

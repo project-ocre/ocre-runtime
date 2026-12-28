@@ -11,6 +11,11 @@
 
 #include "tests.h"
 
+#ifdef CONFIG_COVERAGE_ALL
+#include <stdlib.h>
+#include <sys/boardctl.h>
+#endif
+
 #ifdef OCRE_TEST_CLIENT
 #include <sched.h>
 #include <unistd.h>
@@ -46,5 +51,13 @@ int main(void)
 	start_daemon();
 #endif
 
-	return ocre_test_suite();
+	int rc = ocre_test_suite();
+
+#ifdef CONFIG_COVERAGE_ALL
+	/* The simulator only writes the data when it ends */
+
+	boardctl(BOARDIOC_POWEROFF, EXIT_SUCCESS);
+#endif
+
+	return rc;
 }

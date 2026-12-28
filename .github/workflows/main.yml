@@ -125,6 +125,19 @@ jobs:
     with:
       devcontainer-tag: ${{ needs.nuttx-devcontainer.outputs.devcontainer-tag }}
 
+  # One report for all the systems
+  coverage:
+    name: Coverage
+    needs:
+      - linux-devcontainer
+      - linux
+      - nuttx-systests
+      - zephyr-systests
+    uses: ./.github/workflows/coverage.yml
+    secrets: inherit
+    with:
+      devcontainer-tag: ${{ needs.linux-devcontainer.outputs.devcontainer-tag }}
+
   # Disabled because the runner is offline
   # hardware-b_u585i_iot02a:
   #   name: Hardware b_u585i_iot02a

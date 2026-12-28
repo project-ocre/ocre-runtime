@@ -9,7 +9,8 @@
 # Usage: run_suites.sh BOARD SUITE...
 #
 # A suite is the name of a directory next to this script. If one fails, the others still run. The last lines show the
-# result of each one.
+# result of each one. With OCRE_TEST_COVERAGE=1, which is only for native_sim, the tests also write which lines they
+# execute. Check tests/coverage/report.sh.
 
 if [ $# -lt 2 ]; then
     echo "Usage: $0 BOARD SUITE..."
@@ -25,7 +26,8 @@ STATUS=0
 
 for suite in "$@"; do
     printf '\n===== %s: build =====\n' "$suite"
-    if ! west build -p always -d "build/$suite" -b "$BOARD" "$DIRECTORY/$suite"; then
+    if ! west build -p always -d "build/$suite" -b "$BOARD" "$DIRECTORY/$suite" \
+        ${OCRE_TEST_COVERAGE:+-- -DCONFIG_COVERAGE=y}; then
         result="FAILED to build"
     else
         # The file with the tests of the suite, to be sure that this is the program that ran

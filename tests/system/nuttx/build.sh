@@ -12,7 +12,8 @@
 # program in tests/system or in this directory, or "cli" for the end-to-end tests, tests/system/cli/test_cli.py. With
 # "client_" before the name, such as "client_context", the test uses the client library and ocred.
 #
-# This uses the script of the firmware sample, and adds the tests and their options.
+# This uses the script of the firmware sample, and adds the tests and their options. With OCRE_TEST_COVERAGE=1, which is
+# only for the simulator, the tests also write which lines they execute. Check tests/coverage/report.sh.
 
 set -e
 
@@ -81,6 +82,7 @@ else
 fi
 
 set --
+[ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -c "$HERE/configs/coverage.conf"
 [ ! -f "$HERE/configs/$BOARD.conf" ] || set -- "$@" -c "$HERE/configs/$BOARD.conf"
 for IMAGE in $IMAGES; do
     set -- "$@" -i "$IMAGE"

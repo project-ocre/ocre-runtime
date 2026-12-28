@@ -26,4 +26,8 @@ case "$BOARD" in
         ;;
 esac
 
-exec "$(dirname "$0")/../zephyr/run.py" -t "$TIMEOUT" -c "$COMMAND" ${SUITE:+-s "${SUITE#client_}.c"}
+# To write the data of the coverage, it has to end. Check main.c of the test.
+ENDS=
+! grep -q "^CONFIG_COVERAGE_ALL=y" "$BUILD_DIR/nuttx/.config" || ENDS="-e"
+
+exec "$(dirname "$0")/../zephyr/run.py" $ENDS -t "$TIMEOUT" -c "$COMMAND" ${SUITE:+-s "${SUITE#client_}.c"}

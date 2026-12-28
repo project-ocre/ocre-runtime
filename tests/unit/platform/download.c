@@ -53,6 +53,11 @@ int __wrap_fsync(int fd)
 	return __real_fsync(fd);
 }
 
+/* Only clang has this. The coverage reports use gcc, without a sanitizer. */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+
 /* The thread sanitizer does not support a new process in a program with threads */
 #if __has_feature(thread_sanitizer)
 #define NEEDS_PROCESSES() TEST_IGNORE_MESSAGE("The thread sanitizer does not support new processes here")
