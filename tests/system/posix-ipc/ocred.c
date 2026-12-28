@@ -2537,7 +2537,8 @@ void test_attach_client_gone_with_a_full_terminal(void)
 	int children = 0;
 	static const char request[] = "ocre 1 attach\nid=id\n\n";
 
-	attach_run("(while sleep 0.02; do seq 1000 1999; done | " OCRE_CLI " run -n id cat.wasm > /dev/null 2>&1 &)",
+	attach_run("(while sleep 0.02 && seq 1000 1999; do :; done | " OCRE_CLI
+		   " run -n id cat.wasm > /dev/null 2>&1 &)",
 		   "");
 	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
 
