@@ -11,10 +11,10 @@
 /**
  * @brief Only use one network interface for a socket
  *
- * A server then only gets the connections that arrive there, and a client only connects through it. To be called before
- * bind() and connect().
+ * It then only gets the connections or datagrams that arrive there, and only connects or sends through it. To be called
+ * before bind() and connect().
  *
- * @param fd The socket. It has to be for TCP.
+ * @param fd The socket, for TCP or UDP
  * @param name The name of the interface
  *
  * @return 0 on success, -ENODEV if there is no interface with this name now, -ENOTSUP if the system cannot do this, or

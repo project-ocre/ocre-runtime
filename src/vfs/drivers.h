@@ -24,9 +24,9 @@ extern const struct ocre_vfs_driver ocre_vfs_null_driver;	/**< A file that is al
 extern const struct ocre_vfs_driver ocre_vfs_random_driver;	/**< Random numbers, also for keys */
 extern const struct ocre_vfs_driver ocre_vfs_timer_driver;	/**< A file to read each time that a timer expires */
 extern const struct ocre_vfs_driver ocre_vfs_timerfd_driver;	/**< A file that works like a timerfd of Linux */
-extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver; /**< Connections to a server */
+extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver; /**< A connection to a server */
 extern const struct ocre_vfs_driver ocre_vfs_tcp_server_driver; /**< A server, for accept() */
-extern const struct ocre_vfs_driver ocre_vfs_net_driver;	/**< The whole network: connections and servers */
+extern const struct ocre_vfs_driver ocre_vfs_net_driver;	/**< The whole network: TCP, UDP and names */
 extern const struct ocre_vfs_driver ocre_vfs_bind_driver;	/**< A file or a directory of the host */
 extern const struct ocre_vfs_driver ocre_vfs_messages_driver;	/**< Messages from one container to others */
 extern const struct ocre_vfs_driver ocre_vfs_stream_driver;	/**< Connections between a server and its clients */

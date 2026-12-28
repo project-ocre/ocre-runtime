@@ -8,11 +8,13 @@
 /*
  * Container used by vfs.c of the system tests. It calls the WASI functions for files with random arguments.
  *
- * Arguments: SEED CALLS [wild]. With "wild", some pointers are not valid, so the runtime engine can abort it.
+ * Arguments: SEED CALLS [MODE]. With "wild", some pointers are not valid, so the runtime engine can abort it. With
+ * "net", it uses the network, but only addresses of this computer. It never waits, and makes no symbolic links, which
+ * the other modes do. With "wild-net", both.
  *
- * It has these files: /null, /tick=timer, and two directories of the host, /rw, and /ro, which is read-only. Next to
- * them in the host, there is a file "outside" with SECRET, and another one with the name SECRET_NAME. The exit code is
- * 1 if it could see one of them. The test also has to check that nothing changed outside, and in /ro.
+ * It has these files: /null, /tick=timer, /net=net, and two directories of the host, /rw, and /ro, which is read-only.
+ * Next to them in the host, there is a file "outside" with SECRET, and another one with the name SECRET_NAME. The exit
+ * code is 1 if it could see one of them. The test also has to check that nothing changed outside, and in /ro.
  *
  * The standard input has to be at its end. Otherwise, it could wait there.
  */
@@ -114,6 +116,7 @@ struct fuzz {
 };
 
 static bool wild;
+static bool net;
 static uint32_t calls;
 static volatile bool seen;
 
@@ -221,6 +224,22 @@ static const char *path(struct fuzz *fuzz, int which, uint32_t *len)
 		"",	".",   "..",	"..",	   "ro", "rw", "null", "tick",
 		"data", "sub", "inner", "outside", "a",	 "b",  "link", "\1",
 	};
+
+	/* Not dns, because this can become the name of another computer */
+
+	static const char *const net_parts[] = {
+		"net",
+		"net/tcp",
+		"net/sockets",
+		"net/sockets/2",
+		"net/sockets/7",
+		"net/tcp/127.0.0.1:9",
+		"net/tcp-listen/0",
+		"net/tcp-listen/127.0.0.1:0",
+		"net/udp/127.0.0.1:9",
+		"net/udp-listen/0",
+		"net/udp-listen/127.0.0.1:0",
+	};
 	char *text = fuzz->paths[which];
 	uint32_t used = 0;
 
@@ -237,6 +256,11 @@ static const char *path(struct fuzz *fuzz, int which, uint32_t *len)
 	}
 
 	const char *last = parts[below(fuzz, COUNT(parts))];
+
+	if (net && below(fuzz, 2)) {
+		used = 0;
+		last = net_parts[below(fuzz, COUNT(net_parts))];
+	}
 
 	memcpy(text + used, last, strlen(last));
 	used += strlen(last);
@@ -273,6 +297,7 @@ static const char *target(struct fuzz *fuzz, uint32_t *len)
 static uint32_t iovs(struct fuzz *fuzz, bool writing)
 {
 	static const char *const commands[] = {"every 1", "once 2\n", "stop", "once", "every 0", "toggle"};
+	static const char *const datagrams[] = {"127.0.0.1:9\n", "127.0.0.1:9\ndata", "[::1]:9\ndata", "data"};
 	const uint32_t count = below(fuzz, MAX_IOVS + 1);
 
 	for (uint32_t i = 0; i < MAX_IOVS; i++) {
@@ -281,6 +306,10 @@ static uint32_t iovs(struct fuzz *fuzz, bool writing)
 
 		if (writing) {
 			const char *command = commands[below(fuzz, COUNT(commands))];
+
+			if (net && below(fuzz, 2)) {
+				command = datagrams[below(fuzz, COUNT(datagrams))];
+			}
 
 			if (below(fuzz, 2)) {
 				memcpy(fuzz->data[i], command, strlen(command));
@@ -369,8 +398,8 @@ static void open_path(struct fuzz *fuzz)
 	/* Usually without waiting */
 
 	if (!path_open(descriptor(fuzz), (int32_t)below(fuzz, 2), name, len, (int32_t)below(fuzz, 16), base,
-		       rights[below(fuzz, COUNT(rights))], below(fuzz, 4) ? 4 : (int32_t)below(fuzz, 32),
-		       pointer(fuzz, &fd))) {
+		       rights[below(fuzz, COUNT(rights))],
+		       (below(fuzz, 4) ? 4 : (int32_t)below(fuzz, 32)) | (net ? 4 : 0), pointer(fuzz, &fd))) {
 		remember(fuzz, fd);
 	}
 }
@@ -398,7 +427,7 @@ static void call(struct fuzz *fuzz)
 			fd_fdstat_get(fd, pointer(fuzz, fuzz->out));
 			break;
 		case 4:
-			fd_fdstat_set_flags(fd, below(fuzz, 3) ? 4 : (int32_t)below(fuzz, 64));
+			fd_fdstat_set_flags(fd, (below(fuzz, 3) ? 4 : (int32_t)below(fuzz, 64)) | (net ? 4 : 0));
 			break;
 		case 5:
 			fd_fdstat_set_rights(fd, below(fuzz, 3) ? ~0ULL : number(fuzz), ~0ULL);
@@ -488,7 +517,9 @@ static void call(struct fuzz *fuzz)
 		case 29:
 			name = target(fuzz, &len);
 			other = path(fuzz, 1, &other_len);
-			path_symlink(name, len, fd, other, other_len);
+			if (!net) {
+				path_symlink(name, len, fd, other, other_len);
+			}
 			break;
 		case 30:
 			name = path(fuzz, 0, &len);
@@ -543,7 +574,8 @@ int main(int argc, char **argv)
 		return 100;
 	}
 
-	wild = argc > 3;
+	wild = argc > 3 && !strncmp(argv[3], "wild", 4);
+	net = argc > 3 && strstr(argv[3], "net");
 	calls = atoi(argv[2]);
 
 #ifdef THREADS
