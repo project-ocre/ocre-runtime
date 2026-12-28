@@ -85,6 +85,9 @@ class Target:
     #: The input and output of a command can be files or other programs
     has_redirection = True
 
+    #: A container that is not detached reads the input of the command
+    has_foreground_input = True
+
     #: Ctrl-D in a terminal is also the end of the input for "ocre run"
     has_terminal_end = True
 
@@ -797,6 +800,7 @@ class Zephyr(Target):
     has_terminal_end = False
     log_size = 4096
     has_redirection = False
+    has_foreground_input = False
     has_proxy = False
     has_date = False
     has_long_urls = False
@@ -847,6 +851,7 @@ class Firmware(Zephyr):
         # Inside of QEMU, this is the computer
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
             config = f.read()
+        self.config = config
         qemu = "CONFIG_NET_QEMU_USER=y\n" in config
         self.has_localhost = not qemu
         # Check build.sh
@@ -1302,6 +1307,7 @@ class NuttxRemote(RemoteDevice, Nuttx):
 
     def __init__(self, board, build_dir, published, ocre):
         super().__init__(board, build_dir, published)
+        self.has_random_device = False
         self.prepare(ocre, self.config)
         self.has_key_file = False
         if self.is_qemu:
@@ -1331,6 +1337,39 @@ class NuttxRemote(RemoteDevice, Nuttx):
             rb"remote control listens on port (\d+)", self.console.raw)
         assert ports, self.console.raw
         self.use_port(self.port if self.is_qemu else int(ports[-1]))
+
+
+class ZephyrRemote(RemoteDevice, Firmware):
+    # It never reads what the user types
+    has_terminal_end = False
+
+    def __init__(self, build_dir, published, ocre):
+        super().__init__(build_dir, published)
+        self.has_key_file = False
+        self.prepare(ocre, self.config)
+
+    def type_keys(self, *keys):
+        # As the documentation does it. The command adds the bytes at the end.
+        self.console.run("fs rm /lfs/ocre.key")
+        data = "".join(f"{name}:{key}\n" for name, key in keys).encode()
+        for i in range(0, len(data), 16):
+            output, success = self.console.run(
+                f"fs write /lfs/ocre.key {data[i:i + 16].hex(' ')}")
+            assert success, output
+
+    def start_ssh_server(self):
+        # There is no SSH here
+        if self.remote_key and not self.has_key_file:
+            self.write_device_keys(
+                ("other", secrets.token_hex(32)), self.remote_key)
+            self.has_key_file = True
+            self.console.close()
+            self.start()
+            return
+        ports = re.findall(
+            rb"remote control listens on port (\d+)", self.console.raw)
+        assert ports, self.console.raw
+        self.use_port(int(ports[-1]))
 
 
 class NuttxBoard(Nuttx):

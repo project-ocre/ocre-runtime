@@ -45,11 +45,17 @@ if(CONFIG_OCRE_CONTAINER_THREADS)
     )
 endif()
 
-# Only the drivers of the virtual files for the network use them
+# Only the drivers of the virtual files for the network use it
 if(CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET)
     target_sources(OcrePlatform
         PRIVATE
         bind_to_interface.c
+    )
+endif()
+
+if(CONFIG_OCRE_VFS_TCP_CLIENT OR CONFIG_OCRE_VFS_TCP_SERVER OR CONFIG_OCRE_VFS_NET OR CONFIG_OCRE_REMOTE)
+    target_sources(OcrePlatform
+        PRIVATE
         ../posix/keep_alive.c
     )
 endif()
@@ -82,6 +88,19 @@ if(CONFIG_OCRE_SHELL)
     target_sources(OcrePlatform
         PRIVATE
         local.c
+    )
+endif()
+
+# The encryption of the remote control
+if(CONFIG_OCRE_REMOTE_WITHOUT_KEY)
+    target_sources(OcrePlatform
+        PRIVATE
+        ../common/tls_none.c
+    )
+elseif(CONFIG_OCRE_REMOTE)
+    target_sources(OcrePlatform
+        PRIVATE
+        ../common/tls_mbedtls.c
     )
 endif()
 

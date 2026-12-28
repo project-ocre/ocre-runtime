@@ -16,7 +16,8 @@ BOARDS = ("zephyr-board", "nuttx-board")
 # A firmware with the commands of its shell, and with the ones of another computer
 SHELLS = ZEPHYR + NUTTX
 NUTTX_REMOTE = ("nuttx-sim-remote", "nuttx-qemu-remote")
-REMOTE = NUTTX_REMOTE
+ZEPHYR_REMOTE = ("zephyr-sim-remote",)
+REMOTE = NUTTX_REMOTE + ZEPHYR_REMOTE
 FIRMWARE = SHELLS + REMOTE
 
 PINS_OF_DAEMON = "The daemon does not see the pins. It is the one of the target 'daemon'."
@@ -48,7 +49,7 @@ SKIPS = (
      "NuttX has a name for each pin, and no ports"),
     ("gpio_port", ("zephyr-board",),
      "Pin 0 can be the one of the serial port"),
-    ("has_connected_button", (*LINUX, *ZEPHYR, "nuttx-board"),
+    ("has_connected_button", (*LINUX, *ZEPHYR, *ZEPHYR_REMOTE, "nuttx-board"),
      "Only the simulators of NuttX have a button that a container can press"),
     ("has_engine_messages_in_log", FIRMWARE,
      "The messages of the runtime engine are in the console"),
@@ -71,11 +72,13 @@ SKIPS = (
      "The system can choose the network interface, and other tests check this"),
     ("has_other_context", ("oci", *FIRMWARE),
      "There is only one working directory"),
-    ("has_preemption", ("zephyr-sim",),
+    ("has_preemption", ("zephyr-sim", *ZEPHYR_REMOTE),
      "In this simulator, no time passes while a program runs. So nothing can interrupt it."),
     ("has_proxy", FIRMWARE, "The download of a firmware has no option for a proxy"),
-    ("has_random_device", (*LINUX, *ZEPHYR, "nuttx-sim", "nuttx-board"),
-     "Only QEMU with NuttX gets its random numbers from a device that can be missing"),
+    ("has_foreground_input", (*ZEPHYR, *ZEPHYR_REMOTE),
+     "On Zephyr, a container only has an input with -d -i and ocre attach"),
+    ("has_random_device", (*LINUX, *ZEPHYR, *REMOTE, "nuttx-sim", "nuttx-board"),
+     "Only QEMU with NuttX gets its random numbers from a device that can be missing. The test uses its shell."),
     ("has_redirection", ZEPHYR,
      "The shell of Zephyr has no pipes and no redirection"),
     ("has_shutdown", FIRMWARE,
@@ -88,7 +91,7 @@ SKIPS = (
      "Only the command without a daemon chooses the working directory"),
     ("interface", ("oci",),
      "The name depends on Docker and Podman"),
-    ("interface", ("zephyr-sim",),
+    ("interface", ("zephyr-sim", *ZEPHYR_REMOTE),
      "It uses the sockets of this computer, and they do not have this option on Zephyr"),
     ("interface", ("zephyr-board",),
      "The name depends on the board"),
@@ -99,7 +102,7 @@ SKIPS = (
     ("led", ("oci",), PINS_OF_DAEMON),
     ("other_interface", ("oci",),
      "The name depends on Docker and Podman"),
-    ("other_interface", ZEPHYR,
+    ("other_interface", ZEPHYR + ZEPHYR_REMOTE,
      "The test only knows one interface"),
     ("pins", ("oci",), PINS_OF_DAEMON),
     ("remote_address", ("daemonless", "daemon", "oci", *SHELLS),

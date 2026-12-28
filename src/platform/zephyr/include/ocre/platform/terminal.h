@@ -9,6 +9,7 @@
 #define OCRE_PLATFORM_TERMINAL_H
 
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -58,13 +59,16 @@ static inline void ocre_platform_terminal_close(const struct ocre_platform_termi
 /**
  * @brief Read what is there, without waiting
  *
- * A stream never blocks. For everything else, there is nothing to read.
+ * A stream never blocks. Everything else that has something to read tells it with poll(): this is a client in the
+ * network.
  *
  * @return Same as read(). If there is nothing yet, -1, and errno is EAGAIN.
  */
 static inline ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
 {
-	if (!ocre_platform_is_stream(fd)) {
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	if (!ocre_platform_is_stream(fd) && poll(&pfd, 1, 0) <= 0) {
 		errno = EAGAIN;
 		return -1;
 	}

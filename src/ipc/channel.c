@@ -32,6 +32,11 @@
 _Static_assert(OCRE_IPC_CHANNEL_LINES >= LINES_SIZE + HEADER_MAX, "There is no space for the lines");
 _Static_assert(OCRE_IPC_STREAM_WINDOW <= WINDOW_MAX, "The other end refuses this window");
 
+/* Zephyr does not have it, because there are no signals */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 static size_t min(size_t a, size_t b)
 {
 	return a < b ? a : b;

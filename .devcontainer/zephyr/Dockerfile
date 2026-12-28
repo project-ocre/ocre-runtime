@@ -32,8 +32,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gperf \
     gpg \
     jq \
+    libcurl4-openssl-dev \
     libmagic1 \
     libsdl2-dev \
+    libssl-dev \
     llvm \
     make \
     net-tools \
