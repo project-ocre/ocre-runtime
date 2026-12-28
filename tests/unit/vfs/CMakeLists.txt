@@ -164,6 +164,7 @@ foreach(driver gpio mmio)
 
     target_compile_definitions(test_vfs_${driver}_linux PRIVATE
         CONFIG_OCRE_VFS_CONFLICT=1
+        CONFIG_OCRE_VFS_GPIO_NAME_OPTIONS=1
         CONFIG_OCRE_VFS_MMIO_MAP=1
         OCRE_LINUX_DEV="${driver}-dev"
         OCRE_LINUX_UIO="${driver}-uio"

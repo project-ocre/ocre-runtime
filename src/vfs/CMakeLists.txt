@@ -108,6 +108,8 @@ if(NOT ZEPHYR_BASE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         endif()
 
         target_compile_definitions(OcreVfs PRIVATE CONFIG_OCRE_VFS_GPIO=1)
+        # The board only gives a name to the pin, and does not say the rest
+        target_compile_definitions(OcreVfs PRIVATE CONFIG_OCRE_VFS_GPIO_NAME_OPTIONS=1)
         target_sources(OcreVfs
             PRIVATE
             drivers/gpio.c
