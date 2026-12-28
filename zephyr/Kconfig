@@ -633,12 +633,14 @@ config MBEDTLS_AES_ROM_TABLES
 endif # OCRE_DOWNLOAD_HTTPS
 
 config OCRE_TLS_TEST_RANDOM
-    bool "Allow random numbers that can be predicted, only for tests"
-    depends on OCRE_DOWNLOAD_HTTPS && TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED
+    bool "Allow https with random numbers that can be predicted, only in a simulator"
+    depends on OCRE_DOWNLOAD_HTTPS
+    depends on ARCH_POSIX || QEMU_TARGET
+    depends on FAKE_ENTROPY_NATIVE_SIM || (TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED)
     default n
     help
         TLS is not secure without a source of random numbers in the hardware, so the build fails if there is none.
-        This allows it, for simulators. Never use it in a device.
+        This allows it for native_sim and QEMU, which have none. It does not exist for the other boards.
 
 comment "Logging"
 

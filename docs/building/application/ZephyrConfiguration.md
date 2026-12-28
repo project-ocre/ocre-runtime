@@ -162,7 +162,7 @@ This option is off by default, and in our samples, because the boards do not kno
 
 #### Random numbers
 
-TLS is not secure if the random numbers can be predicted. So the build fails if the devicetree of the board has no [source of random numbers](https://docs.zephyrproject.org/latest/hardware/peripherals/entropy.html) in the hardware. For a simulator, use `CONFIG_OCRE_TLS_TEST_RANDOM`. Never use it in a device.
+TLS is not secure if the random numbers can be predicted. So the build fails if the devicetree of the board has no [source of random numbers](https://docs.zephyrproject.org/latest/hardware/peripherals/entropy.html) in the hardware, or only the one of `native_sim`, which always gives the same numbers. For `native_sim` and QEMU, there is `CONFIG_OCRE_TLS_TEST_RANDOM`, which allows https without security. It does not exist for the other boards.
 
 The driver [`random`](../../using/vfs/drivers/random.md) needs the same source, except with its option `nowait`. It enables `CONFIG_CSPRNG_NEEDED`, so Zephyr uses the hardware if the devicetree has it. For its tests, there is `CONFIG_OCRE_VFS_RANDOM_TEST`. Never use it in a device.
 
