@@ -172,6 +172,14 @@ The daemon cannot use the ports below 1024 or the devices of the computer. The a
 
 - For the devices, add the user `ocre` to their group, for example `dialout` for the serial ports: `sudo usermod -aG dialout ocre`.
 
+- For the [pins](vfs/drivers/gpio.md#names-and-ports-on-linux), the group is `gpio` on Raspberry Pi OS. Other systems can have none, and only root can use the pins. Then create the group `gpio`, and give it the devices, in the file `/etc/udev/rules.d/60-gpio.rules`:
+
+  ```
+  SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
+  ```
+
+  Run `sudo groupadd --system gpio` before, and `sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=gpio` after it. For the [registers](vfs/drivers/mmio.md#where-the-registers-come-from-on-linux) of a UIO device, this is the same with `SUBSYSTEM=="uio"` and `KERNEL=="uio*"`.
+
 Then run `sudo systemctl restart ocred.service`. This is for all the containers of the daemon.
 
 `ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.

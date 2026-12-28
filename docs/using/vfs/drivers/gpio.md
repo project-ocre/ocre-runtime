@@ -14,7 +14,7 @@ A directory that is a pin of the board. Use it for a LED, a button, a relay, or 
 
 So a program that waits for a button and also wants to know if it is pressed now, only needs one `-D`.
 
-It works on NuttX and Zephyr, and not on Linux. The image does not have to know which system it is, but the option `-D` can be [different](#differences-between-the-systems).
+It works on Linux, NuttX and Zephyr. The image does not have to know which system it is, but the option `-D` can be [different](#differences-between-the-systems). <!-- only: nuttx, zephyr -->
 
 **Experimental:** these files can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
@@ -27,8 +27,8 @@ It works on NuttX and Zephyr, and not on Linux. The image does not have to know 
 
 | Option         | What it does |
 |----------------|--------------|
-| `name=NAME`    | The [name that the board gives to the pin](#names), such as `led0` or `sw0` |
-| `port=LABEL`   | Only on Zephyr, without `name`: the port, with its label in the devicetree, such as `gpio0` or `gpioa`. Needed |
+| `name=NAME`    | The [name that the board gives to the pin](#names), such as `GPIO17`<!-- only: nuttx, zephyr --> on Linux, or `led0` in a firmware<!-- end --> |
+| `port=LABEL`   | Without `name`: the chip that has the pin, such as [`gpiochip0`](#names-and-ports-on-linux).<!-- only: nuttx, zephyr --> On Zephyr, the label of the port in the devicetree, such as `gpio0` or `gpioa`.<!-- end --> Needed |
 | `pin=N`        | Without `name`: the number of the pin in this port, from 0. Needed |
 | `low`          | Without `name`: the pin is active when it is low. Then `1` means low, and `0` means high |
 | `pull=up`, `pull=down` | Without `name`: enables the resistor of the pin |
@@ -39,11 +39,15 @@ It works on NuttX and Zephyr, and not on Linux. The image does not have to know 
 
 The options decide what the container can do with the pin. The container cannot change them.
 
-On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exist there.
+On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exist there. <!-- only: nuttx, zephyr -->
 
 ### Names
 
-`name` is the name of a pin of the board, which the system knows. These are the ones of the [firmware](../../../building/samples/firmware.md) sample, without more options:
+`name` is the name of a pin of the board, which the system knows.
+
+<!-- only: nuttx, zephyr -->
+
+These are the ones of the [firmware](../../../building/samples/firmware.md) sample, without more options:
 
 | Board | LED | Button | With NuttX | With Zephyr |
 |-------|-----|--------|------------|-------------|
@@ -53,6 +57,28 @@ On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exi
 | Simulator and QEMU | `led0`, which nobody can see | `sw0`, which is connected to `led0` | [Yes](../../../building/boards/nuttx/simulator.md#led-and-button) | Only `led0`, in the [simulator](../../../building/boards/zephyr/simulator.md#led-and-button) and in [QEMU](../../../building/boards/zephyr/qemu.md#led-and-button) |
 
 `1` means that the LED is on, or that the button is pressed, and the same command works on every board.
+
+<!-- end -->
+
+### Names and ports on Linux
+
+Each GPIO chip is a device, such as `/dev/gpiochip0`. These commands of the package `gpiod`, or `libgpiod-utils` in Fedora, show the chips, and the pins of all of them:
+
+```sh
+gpiodetect
+gpioinfo
+```
+
+- **`port`** is the name of the device, `gpiochip0`, or the label of the chip, which `gpiodetect` shows in brackets. The number of the device can change, for example after an update of the kernel or when a USB adapter is there. The label does not. If two chips have the same label, only the name of the device is possible.
+- **`name`** is the name of the line, if the board gives one. For example, the pin 17 of a Raspberry Pi is `GPIO17`. Ocre looks for it in all the chips. If more than one pin has this name, use `port` and `pin`.
+
+The name only says which pin it is. It does not say if it is active when it is low.
+
+The user of Ocre has to be able to read and write the device of the chip. Raspberry Pi OS has a group for this: `sudo usermod -aG gpio $USER`. For the [daemon](../../modes/daemon.md), this is the user of the daemon. If your system has no such group, [create it](../../Packages.md#security-of-the-daemon).
+
+This needs Linux 5.10 or newer. A pin that the kernel or another program already uses cannot be used, and the reason has the name of who has it. For example, the LED of the board belongs to a driver of the kernel.
+
+<!-- only: nuttx, zephyr -->
 
 ### Names on NuttX
 
@@ -76,9 +102,15 @@ A LED that gets its color as data, such as a WS2812, is a strip of LEDs for Zeph
 
 To find the labels of the ports for the option `port`, look for `gpio-controller` in the same file, after building the firmware.
 
+<!-- end -->
+
 ### When the pin is configured
 
-The pin is configured when the container is created, and not when the file is opened. An output is then `0`. When the container is removed, the pin keeps its level, so that nothing happens to what is connected to it.
+The pin is configured when the container is created, and not when the file is opened. An output is then `0`.
+
+With the [daemon](../../modes/daemon.md) and [daemonless](../../modes/daemonless.md) programs of Linux, this happens again each time that the container starts. When it ends, the kernel gets the pin back, and the driver of the chip decides about the level: some keep it, and others make the pin an input. If something could be damaged, connect a resistor that gives the pin a safe level.
+
+When the container is removed on NuttX or Zephyr, the pin keeps its level, so that nothing happens to what is connected to it. <!-- only: nuttx, zephyr -->
 
 ### One container for each pin
 
@@ -86,7 +118,15 @@ A pin belongs to one container, from when it is created until it is removed, als
 
 Otherwise, the container is not created, and the reason is `A container already has ...`, with the pin. To give the pin to another container, remove the first one. With `ocre run --rm`, a container is removed when it ends.
 
-On Zephyr, a pin with its `name` and with its `port` and number is the same pin. On NuttX, Ocre only knows the names. If two names are the same pin of the chip, such as `led0` and one of the `gpio0`, `gpio1` and so on, Ocre does not see it. Do not use both.
+It does not matter if the pin is given by its `name`, or by its `port` and number.
+
+**On Linux, a container that is stopped only has its pin for the containers of the same [working directory](../../../how-it-works/StateInformation.md),** such as the ones of the same daemon, or of the same user with daemonless. While it is stopped, the ones of another directory, and other programs, can take the pin. Then the container does not start until the pin is free. While it runs, the kernel gives the pin to nobody else.
+
+<!-- only: nuttx, zephyr -->
+
+On NuttX, Ocre only knows the names. If two names are the same pin of the chip, such as `led0` and one of the `gpio0`, `gpio1` and so on, Ocre does not see it. Do not use both.
+
+<!-- end -->
 
 ## Functions
 
@@ -124,24 +164,31 @@ If `value` of an output is open more than once in a container, all of them are t
 | `write()` | `EINVAL`   | It is not `0`, `1` or `toggle` |
 | `read()`  | `EMSGSIZE` | Only `edge`: the buffer has less than 2 bytes |
 | `read()`  | `EAGAIN`   | Only `edge`, with `O_NONBLOCK`: there was no change |
-| `read()`, `write()` | Others, such as `EIO` | The driver of the system failed |
+| `read()`, `write()` | Others, such as `EIO` | The driver of the system failed. On Linux, `ENODEV` means that the chip was removed, such as a USB adapter |
 
 The container is not created if there is no such name, port or pin, if the pin cannot be configured in this way, or if [a container already has it](#one-container-for-each-pin). For example, not every port has interrupts, which `edge` needs. [Mounting](../Mounting.md#errors) has the messages.
 
 ## Differences between the systems
 
-| | Linux | NuttX | Zephyr |
+| | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|---|---|---|
-| The driver | No | Yes | Yes |
-| Option `name` | - | Every `/dev/NAME` that is a [pin](#names-on-nuttx) | The [aliases](#names-and-ports-on-zephyr) `led0` to `led15` and `sw0` to `sw15` |
-| Options `port`, `pin`, `low` and `pull` | - | No, the container is not created | Yes |
-| `out` or `edge`, and the pin has another type | - | Not every pin can be [changed](#names-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
-| Two names for the [same pin](#one-container-for-each-pin) | - | Ocre does not see it | Ocre refuses the second one |
-| How many files `edge` of a pin can be open | - | `CONFIG_DEV_GPIO_NPOLLWAITERS` less one. The firmware sample has 8, and the default of NuttX is 1 | No limit |
-| In the simulator and in QEMU | - | `led0`, which is connected to `sw0` | `led0`, and in the simulator also the other pins of the port `gpio0`. |
-| Option of the build | - | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_DEV_GPIO`, if `CONFIG_DEV_GPIO_NPOLLWAITERS` is not 0 | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_GPIO` |
+| The driver | Yes | Yes | Yes |
+| Option `name` | The [name of the line](#names-and-ports-on-linux), such as `GPIO17` | Every `/dev/NAME` that is a [pin](#names-on-nuttx) | The [aliases](#names-and-ports-on-zephyr) `led0` to `led15` and `sw0` to `sw15` |
+| Options `port`, `pin`, `low` and `pull` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | No, the container is not created | Yes |
+| `out` or `edge`, and the pin has another type | The kernel configures the pin, if the chip can do it | Not every pin can be [changed](#names-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
+| Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre does not see it | Ocre refuses the second one |
+| A pin of a container that is [stopped](#one-container-for-each-pin) | Only the containers of the same working directory cannot have it | No container can have it | The same |
+| The level of an output when the container ends | The [chip decides](#when-the-pin-is-configured), and `0` when it starts again | It stays | It stays |
+| `pull`, and the chip has no such resistor | The kernel ignores it | - | The driver of the port decides |
+| How many files `edge` of a pin can be open | No limit | `CONFIG_DEV_GPIO_NPOLLWAITERS` less one. The firmware sample has 8, and the default of NuttX is 1 | No limit |
+| In the simulator and in QEMU | The [module `gpio-sim`](../../../contributing/tests/EndToEndTests.md#pins-on-linux) of the kernel | `led0`, which is connected to `sw0` | `led0`, and in the simulator also the other pins of the port `gpio0`. |
+| Option of the build | It is always there, except with `-DOCRE_VFS_GPIO=OFF` | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_DEV_GPIO`, if `CONFIG_DEV_GPIO_NPOLLWAITERS` is not 0 | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_GPIO` <!-- only: nuttx, zephyr --> |
 
-So with a [`name`](#names), the same command works on both systems. With `port` and `pin`, it only works on Zephyr. The [firmware](../../../building/samples/firmware.md) sample has the driver on all the real boards.
+<!-- only: nuttx, zephyr -->
+
+So with a [`name`](#names) that the boards have, the same command works on all the systems. The [firmware](../../../building/samples/firmware.md) sample has the driver on all the real boards.
+
+<!-- end -->
 
 ## Examples
 
@@ -186,7 +233,24 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o blink.wasm blink.c
 ```
 
-The [name](#names) of the LED is the same on all the boards. This also works in the [simulator of NuttX](../../../building/boards/nuttx/simulator.md):
+On Linux, with a LED on the pin 17 of the first chip:
+
+<!-- run: linux-gpio -->
+
+```sh
+ocre run --rm -D /dev/led=gpio,port=gpiochip0,pin=17,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+```
+The LED is 1
+The LED is 0
+The LED is 1
+The LED is 0
+```
+
+<!-- only: nuttx, zephyr -->
+
+On NuttX and Zephyr, the [name](#names) of the LED is the same on all the boards. This also works in the [simulator of NuttX](../../../building/boards/nuttx/simulator.md):
 
 <!-- run: nuttx -->
 
@@ -215,6 +279,8 @@ The LED is 0
 The LED is 1
 The LED is 0
 ```
+
+<!-- end -->
 
 ### A button
 
@@ -262,6 +328,18 @@ int main(void)
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o button.wasm button.c
 ```
 
+On Linux, with a button that connects the pin 27 to the ground:
+
+<!-- not run: it needs somebody who presses the button -->
+
+```sh
+ocre run --rm -D /dev/button=gpio,port=gpiochip0,pin=27,low,pull=up,edge=rising button.wasm
+```
+
+`low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls.
+
+<!-- only: nuttx, zephyr -->
+
 On a [board](#names) with a button, this is the same on NuttX and Zephyr:
 
 <!-- not run: it needs somebody who presses the button -->
@@ -278,4 +356,4 @@ On Zephyr, the button does not need a name. For a button on pin 0 of the port `g
 ocre run --rm -D /dev/button=gpio,port=gpio0,pin=0,low,pull=up,edge=rising button.wasm
 ```
 
-`low` makes `1` mean pressed. So `edge=rising` is when it is pressed, although the voltage falls.
+<!-- end -->

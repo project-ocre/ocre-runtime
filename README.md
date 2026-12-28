@@ -80,8 +80,8 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Connections between containers: [`pipe`](docs/using/vfs/drivers/pipe.md) and [`stream`](docs/using/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
 | Connections to the network: [`tcp_client`](docs/using/vfs/drivers/tcp_client.md), [`tcp_server`](docs/using/vfs/drivers/tcp_server.md) and [`net`](docs/using/vfs/drivers/net.md) | ✅ | ✅ | ✅ |
 | Timers and messages: [`timer`](docs/using/vfs/drivers/timer.md), [`timerfd`](docs/using/vfs/drivers/timerfd.md) and [`messages`](docs/using/vfs/drivers/messages.md) | ✅ | ✅ | ✅ |
-| A pin of the board: [`gpio`](docs/using/vfs/drivers/gpio.md) | No | ✅ | ✅ |
-| The registers of a device: [`mmio`](docs/using/vfs/drivers/mmio.md) | No | ✅ [^option] | ✅ [^option] |
+| A pin of the board: [`gpio`](docs/using/vfs/drivers/gpio.md) | ✅ | ✅ | ✅ |
+| The registers of a device: [`mmio`](docs/using/vfs/drivers/mmio.md) | ✅ | ✅ [^option] | ✅ [^option] |
 | **[Command line](docs/using/cli/ocre.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files (none with the library) | In RAM | In RAM |

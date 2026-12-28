@@ -167,6 +167,18 @@ docker exec ocre ocre run -v /data:/mnt program.wasm
 
 To write there, the user of Ocre needs the permission for it.
 
+### Pins and other devices
+
+A device of your computer also has to be inside of the OCI container first, and the user of Ocre has to be in its group. For the driver [`gpio`](vfs/drivers/gpio.md), with the device of a chip:
+
+```sh
+docker run -d --name ocre --device /dev/gpiochip0 --group-add "$(stat -c %g /dev/gpiochip0)" \
+    ghcr.io/project-ocre/ocre-runtime/ocre
+docker exec ocre ocre run -D /dev/led=gpio,port=gpiochip0,pin=17,out program.wasm
+```
+
+This only works if the group can use the device. If it belongs to root alone, check [how to change this](Packages.md#security-of-the-daemon).
+
 ## Network
 
 The containers of Ocre use the network of the OCI container, if they have the `networking` [capability](../containers/WritingContainers.md#network), or a [virtual file](vfs/README.md#the-drivers) for the network. To reach one from outside, publish its port when you start Ocre:
