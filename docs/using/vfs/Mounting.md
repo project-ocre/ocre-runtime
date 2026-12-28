@@ -115,14 +115,14 @@ What `open()`, `read()`, `write()` and `poll()` do depends on the driver. This i
 | A path of more than 4096 bytes, in any function | Fails with `ENAMETOOLONG`. A relative path counts together with its directory. This is for all the paths of a container that has a virtual file, also the ones of its usual files |
 | `open()` or `accept()` with too many files | Fails with `EMFILE`, and the driver does not notice it. So a client that waits for `accept()` is not lost. A thread that waits in one of them already counts. The maximum for each container is 256 on Linux<!-- only: nuttx, zephyr -->, and `CONFIG_OCRE_VFS_MAX_FILES` on NuttX and Zephyr, which is 16 by default<!-- end -->. A directory of `bind` and what is in it do not count, because the runtime engine serves them |
 | `read()`, `write()` with a size of 0 | Return 0. The driver does not notice it |
-| `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB |
+| `readv()`, `writev()` | Like one `read()` or `write()` with all the buffers together, of up to 64 KB and 64 bytes. A [datagram](drivers/net.md#udp-talk-to-one-address) that is larger is not sent, and the error is `EMSGSIZE` |
 | `read()` of a file open only for writing, and the opposite | Fails with `EBADF` |
 | `pread()`, `pwrite()`, `lseek()` | Only for regular files. For devices and connections, they fail with `ESPIPE` |
 | `recv()`, `send()`, `accept()`, `shutdown()` | Only for connections. For the other files, they fail with `ENOTSOCK`. The flags of `recv()` are not supported: with one of them, it fails with `ENOTSUP` |
-| The other functions for sockets, such as `setsockopt()`, `getpeername()` and `recvfrom()` | They are in the library for sockets of the runtime engine, which does not know the virtual files: they fail with `EBADF` |
+| The other functions for sockets, such as `setsockopt()`, `getpeername()` and `recvfrom()` | They are in the library for sockets of the runtime engine, which does not know the virtual files: they fail with `EBADF`. The driver [`net`](drivers/net.md#sockets-the-own-and-the-other-address) has files for the addresses and for UDP |
 | `poll()` | Works with virtual files, usual files, sockets and a time limit together |
 | `fcntl()` with `F_SETFL` | Changes `O_NONBLOCK` and `O_APPEND`. The exception is a file of `bind` that was opened with `O_APPEND`: it cannot be removed, and each write still goes to the end of the file |
-| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. The times are 0, except for `bind`. With [`timerfd`](drivers/timerfd.md#get-the-time-that-is-left), `fstat()` gives the state of the timer instead |
+| `fstat()`, `stat()` | Give the type of the file, and its size if it is a regular file. For a socket of [`net`](drivers/net.md#sockets-the-own-and-the-other-address), `fstat()` also gives its number in `st_ino`. The times are 0, except for `bind`. With [`timerfd`](drivers/timerfd.md#get-the-time-that-is-left), `fstat()` gives the state of the timer instead |
 | `isatty()` | Always 0 |
 | `ftruncate()` | Fails with `EINVAL`, except for `bind` |
 | `fsync()`, `fdatasync()` | Save a file of [`bind`](drivers/bind.md#a-file). For the other drivers, they do nothing, and succeed |

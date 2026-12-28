@@ -44,7 +44,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` |
 | `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](ContainerLifetime.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None |
 | `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of Zephyr](#networking) | `networking` |
-| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP` | `networking` |
+| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP`. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
@@ -308,7 +308,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 
 | Option | Default | Needed |
 |--------|---------|--------|
-| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for each `ocre` command that runs at the same time. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, and 1 for each path of `tcp_client` and `net` while the address of a name is looked up |
+| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for each `ocre` command that runs at the same time. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, 1 for each path of `tcp_client` while the address of a name is looked up, and up to `CONFIG_OCRE_VFS_NET_LOOKUPS` (2) for each path of `net` |
 | `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. Also 1 for the server of the `ocre` command, and 1 for each command that runs. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, 1 for all the ones of `gpio` with `edge`, and 1 for all the ones of `mmio` |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 2 for the server of the `ocre` command. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
 | `CONFIG_OCRE_CONTAINER_THREADS` | 4 | The [threads](#threads) that the containers create with `pthread_create()` |

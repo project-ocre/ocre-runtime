@@ -47,7 +47,7 @@ Each new function first asks if the container has virtual files. If not, it call
 - **Paths.** WASI has no absolute paths. A program opens a path relative to a directory that it already has. So for each directory that is open, there is its absolute path in the container. If the container has no directory `/`, it gets a virtual one.
 - **Directories of the host,** from [`bind`](../using/vfs/drivers/bind.md), are given to the runtime engine. This includes the mounts of `-v` and the root directory of `filesystem`, which Ocre translates to `bind` before the runtime engine gets them. For `ro`, the rights to change something are taken away from the directory in the runtime engine. Everything that is opened from it inherits this. The checks in `wasi_vfs.c` only give better errors.
 - **Functions that run early.** A module can have functions that run while the runtime engine creates the instance, before Ocre gets it. So the first WASI function that is called prepares the virtual files, if this was not done yet. The instance of a new thread also has such functions. There, the container has no files yet, also not usual ones, and the functions of the runtime engine return an error.
-- **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB, so that each call of the container is one call of the driver.
+- **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB and 64 bytes, so that each call of the container is one call of the driver. The 64 bytes are for the address of the largest datagram. A datagram that does not fit is refused, and never cut.
 
 ## Waiting
 
@@ -168,11 +168,16 @@ buses/default/.0011223344556677.back
 
 ## The network
 
-`src/vfs/drivers/net.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, a connection or a server, follows from its path.
+`src/vfs/drivers/net.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, such as a connection, a server or a text, follows from its path.
 
-- **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So a thread calls it. There is one for each mount, and it only exists while there are names to look up. If it is slow and the container closes the files, it goes on alone, and frees the mount at the end if the container is removed. All the files that wait for the same name get its answer.
+- **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So threads call it. There are up to `CONFIG_OCRE_VFS_NET_LOOKUPS` for each mount, and they only exist while there are names to look up. If they are slow and the container closes the files, they go on alone, and the last one frees the mount if the container is removed. All the files that wait for the same name get its answer, so no two threads look for the same one.
 - **Addresses.** If a name has several, the driver tries one after the other, without waiting for any of them.
 - **Servers.** The driver first tries a socket for IPv6 that also accepts IPv4. If the system does not have this, it uses one for IPv4, or at last one only for IPv6. With `SO_REUSEADDR`, connections that have ended do not keep the port. Two servers are still not possible.
+- **Texts.** The files in `dns` and `sockets` have a text, which is made once. So a program that reads it in small parts does not get a mixture of two states.
+- **The number of a socket.** A driver can give a number to an open file, in `id` of `struct ocre_vfs_stat`. The container finds it with `fstat()`. The driver `net` uses it as the name in `sockets`. Without it, Ocre makes a number from the path.
+- **The other side.** The driver keeps the address that `accept()` or `connect()` gave, and does not ask with `getpeername()`, because this fails after the other side has ended the connection.
+- **Datagrams.** Each call of the driver is one datagram. For `udp-listen`, the driver reads the datagram behind the room for the longest address, writes the address, and moves the data to it. So it needs no second buffer. A socket for UDP does not have `SO_REUSEADDR`, because on Linux two containers could then have the same port.
+- **`TCP_NODELAY`.** It is always enabled, because a container has no way to ask for it, and without it the second of two small writes waits for the other side.
 - **One interface.** `ocre_platform_bind_to_interface()` is different on each system. The driver tries it in `mount()`, so that the container is not created if the system cannot do it.
 - **Waiting.** This is `ocre_vfs_watch()`. There is one exception: the simulator of Zephyr with the sockets of the computer (`CONFIG_NET_NATIVE_OFFLOADED_SOCKETS`) has no thread for it, because it ends if two threads wait for the same socket. There, a container looks for data every 20 ms.
 - **The capability `networking`** adds the device `/net=net` in `instance_create()` of `src/runtime/wamr-wasip1/wamr.c`.

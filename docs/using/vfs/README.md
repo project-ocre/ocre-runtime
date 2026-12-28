@@ -147,9 +147,9 @@ The drivers are in groups, by how the container uses the file:
 |--------|------------------|--------|
 | [`pipe`](drivers/pipe.md) | A connection between exactly two containers | Stable |
 | [`stream`](drivers/stream.md) | A connection to a server in another container | Stable |
-| [`tcp_client`](drivers/tcp_client.md) | A connection to one server, or to any of them | Stable, except the directory |
+| [`tcp_client`](drivers/tcp_client.md) | A connection to one server | Stable |
 | [`tcp_server`](drivers/tcp_server.md) | A server on one port | Stable |
-| [`net`](drivers/net.md) | A directory with all the servers and ports | Experimental |
+| [`net`](drivers/net.md) | A directory with the whole network: TCP, UDP and names | Experimental |
 
 **Timers and messages.** Each `read()` returns one record, and each `write()` is one command or one message. The format is on the page of the driver.
 
@@ -183,7 +183,7 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | [`stream`](drivers/stream.md#differences-between-the-systems) | Yes | Yes, 1 KB can wait, 15 clients | The same | The same, or a server with more clients |
 | [`tcp_client`](drivers/tcp_client.md#differences-between-the-systems) | Yes | Yes, 5 sockets | Yes, 5 sockets, no `shutdown()` | A program that ends its request with `shutdown()` |
 | [`tcp_server`](drivers/tcp_server.md#differences-between-the-systems) | Yes | Yes, 4 clients, only IPv4 | Yes, 4 clients, no `shutdown()` | A server with more clients |
-| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, as the two before | Yes, as the two before | The same |
+| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, as the two before. UDP is not enabled by default | The same | The same, or a program that uses UDP |
 | [`timer`](drivers/timer.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`timerfd`](drivers/timerfd.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`messages`](drivers/messages.md#differences-between-the-systems) | Yes | Yes | Yes | Nothing |
@@ -219,7 +219,8 @@ The options `-v` and `-k` do not change, also where they are a short form of a d
 | To talk to one server | The driver [`tcp_client`](drivers/tcp_client.md) |
 | To accept connections on one port | The driver [`tcp_server`](drivers/tcp_server.md) |
 | Servers or ports that it only knows later | The driver [`net`](drivers/net.md), or its short form, the capability `networking` |
-| UDP | The capability [`networking`](../../containers/WritingContainers.md#network) |
+| UDP | The driver [`net`](drivers/net.md) with the option `udp` |
+| The address of a client, or the addresses of a name | The driver [`net`](drivers/net.md#sockets-the-own-and-the-other-address) |
 | Its own files | The capability [`filesystem`](../../containers/WritingContainers.md#files) |
 | Directories or files of the host, also shared with others or read-only | A mount, [`-v`](../../containers/WritingContainers.md#files), which is a short form of the driver [`bind`](drivers/bind.md) |
 | A serial port or another device of Linux<!-- only: nuttx -->, or a [device of NuttX](drivers/bind.md#a-pin-of-nuttx)<!-- end --> | A mount, or the driver [`bind`](drivers/bind.md#devices) |
@@ -245,6 +246,8 @@ Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. 
 | `CONFIG_OCRE_VFS_BIND` | With `CONFIG_OCRE_FILESYSTEM` |
 | `CONFIG_OCRE_VFS_TCP_CLIENT`, `CONFIG_OCRE_VFS_TCP_SERVER`, `CONFIG_OCRE_VFS_NET` | With `CONFIG_NET_TCP`. NuttX also needs `CONFIG_NET_IPv4` |
 | `CONFIG_OCRE_VFS_NET_SOCKETS`, `CONFIG_OCRE_VFS_TCP_QUEUE` | 5 connections and servers for each option `-D`, and 2 clients that wait for each server. Check the [limits](drivers/tcp_server.md#differences-between-the-systems) |
+| `CONFIG_OCRE_VFS_NET_UDP` | No. Check [why](drivers/net.md#udp-on-nuttx-and-zephyr) |
+| `CONFIG_OCRE_VFS_NET_LOOKUPS` | 2 names that each option `-D` for `net` can look up at the same time |
 | `CONFIG_OCRE_VFS_MESSAGES` | Yes |
 | `CONFIG_OCRE_VFS_MESSAGES_SIZE`, `CONFIG_OCRE_VFS_MESSAGES_QUEUE` | 1024 bytes for a message, and 16 messages for each reader. Check the [limits](drivers/messages.md#differences-between-the-systems) |
 | `CONFIG_OCRE_VFS_STREAM`, `CONFIG_OCRE_VFS_PIPE` | Yes |
