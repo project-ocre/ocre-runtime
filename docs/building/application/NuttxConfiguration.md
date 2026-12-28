@@ -185,15 +185,18 @@ It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` 
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The user or the application has to do it, for example with `ifup` and `renew` in the shell. Ocre does not wait for the network either.
 
-**With Wi-Fi,** also set these three options. By default, NuttX only waits 0.1 seconds for the hardware address of another device. If this device saves power, it can need longer, and then the first connection to it fails with `No route to host`. Our firmware waits up to 3 seconds:
+**With Wi-Fi,** also set these four options. By default, NuttX only waits 0.1 seconds for the hardware address of another device. If this device saves power, it can need longer, and then the first connection to it fails with `No route to host`. Our firmware waits up to 3 seconds:
 
 ```text
 CONFIG_ARP_SEND_MAXTRIES=15
 CONFIG_ARP_SEND_DELAYMSEC=200
 CONFIG_NET_ARP_MAXAGE_UNREACHABLE=0
+CONFIG_NETUTILS_DHCPC_RETRIES=10
 ```
 
-The last one is for clients that connect to the device. NuttX also needs their hardware address to answer, and with Wi-Fi this request or its answer can get lost. By default, NuttX then sends nothing to this client for 10 seconds, and many clients give up before.
+The third one is for clients that connect to the device. NuttX also needs their hardware address to answer, and with Wi-Fi this request or its answer can get lost. By default, NuttX then sends nothing to this client for 10 seconds, and many clients give up before.
+
+The last one is for `renew`, which asks the router for an address. After a restart of the device, some routers only answer a later request. By default, `renew` fails after 3 requests, which are 9 seconds. With 10, it can take 30 seconds.
 
 ### Downloads with https
 
