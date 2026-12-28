@@ -14,12 +14,17 @@ NUTTX = ("nuttx-sim", "nuttx-qemu", "nuttx-board")
 BOARDS = ("zephyr-board", "nuttx-board")
 FIRMWARE = ZEPHYR + NUTTX
 
+PINS_OF_DAEMON = "The daemon does not see the pins. It is the one of the target 'daemon'."
+NEEDS_SIMULATED_PINS = "This needs the pins of gpio_sim.sh, which changes the kernel"
+
 # What the test does not have, where, and why
 SKIPS = (
     ("can_change_files", FIRMWARE,
      "The image and the mounts are only read when the container is created"),
     ("can_change_files", ("oci",),
      "The daemon is the one of the target 'daemon'"),
+    ("can_change_pins", ("oci", *FIRMWARE),
+     "Only the kernel of Linux has pins that this computer can change. test_gpio_button is for the firmware."),
     ("can_signal_processes", FIRMWARE,
      "The containers are threads, and not processes"),
     ("can_signal_processes", ("oci",),
@@ -29,7 +34,7 @@ SKIPS = (
     ("flash_file", LINUX, "There is no flash"),
     ("flash_file", ("zephyr-qemu", *BOARDS),
      "The test cannot read the flash. The simulators have the same code."),
-    ("gpio_port", LINUX, "There are no pins"),
+    ("gpio_port", ("oci",), PINS_OF_DAEMON),
     ("gpio_port", NUTTX,
      "NuttX has a name for each pin, and no ports"),
     ("gpio_port", ("zephyr-board",),
@@ -40,15 +45,18 @@ SKIPS = (
      "The messages of the runtime engine are in the console"),
     ("has_engine_messages_in_log", ("oci",),
      "The daemon is the one of the target 'daemon'"),
-    ("has_gpio_inputs", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX),
-     "Only the simulator of Zephyr has pins that can be an output and an input at the same time"),
+    ("has_gpio_inputs", ("oci",), PINS_OF_DAEMON),
+    ("has_gpio_inputs", ("zephyr-qemu", "zephyr-board", *NUTTX),
+     "Of the firmware, only the simulator of Zephyr has pins that can be an output, and then an input"),
     ("has_kill_without_terminal", (*LINUX, *NUTTX),
      "There, the end of a terminal does not depend on the command that runs in it"),
     ("has_linux_devices", ("oci", *FIRMWARE),
      "The example uses a serial port of this computer"),
     ("has_localhost", ("oci", "zephyr-qemu", "zephyr-board", *NUTTX),
      "There, 'localhost' is not this computer, or the system does not know this name"),
-    ("has_mmio", (*LINUX, "zephyr-sim", "zephyr-board", *NUTTX),
+    ("has_mmio", ("oci",),
+     "The daemon is the one of the target 'daemon'"),
+    ("has_mmio", ("zephyr-sim", "zephyr-board", *NUTTX),
      "The test needs the registers of the board mps2, which is in QEMU"),
     ("has_no_interfaces", (*LINUX, "zephyr-qemu", "zephyr-board", *NUTTX),
      "The system can choose the network interface, and other tests check this"),
@@ -77,12 +85,12 @@ SKIPS = (
      "Only on NuttX, the daemon is a program that the user starts in the shell"),
     ("keeps_images", ("zephyr-qemu",),
      "The flash of this QEMU is only in its memory"),
-    ("led", LINUX, "There is no LED"),
+    ("led", ("oci",), PINS_OF_DAEMON),
     ("other_interface", ("oci",),
      "The name depends on Docker and Podman"),
     ("other_interface", ZEPHYR,
      "The test only knows one interface"),
-    ("pins", LINUX, "There are no pins"),
+    ("pins", ("oci",), PINS_OF_DAEMON),
     ("start_delay", LINUX,
      "The containers start at once. test_start_at_boot checks it."),
     ("start_delay", ("zephyr-qemu",),
@@ -93,9 +101,14 @@ SKIPS = (
 
 # The same, but it depends on the board or on the computer. So these tests can also run.
 SOMETIMES = (
+    ("can_change_pins", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
     ("can_crash", BOARDS,
      "After a restart, somebody has to connect the board to the network. This needs --connect."),
+    ("gpio_port", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
+    ("has_gpio_inputs", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
     ("has_https", BOARDS, "This needs --certificates"),
+    ("has_mmio", ("daemonless", "daemon"),
+     "This needs OCRE_TEST_REGISTERS, and is only for a virtual machine"),
     ("has_network", BOARDS, "This needs --address"),
     ("has_public_server", LINUX + FIRMWARE,
      "Only for the firmware for the boards, with --published"),
@@ -103,8 +116,10 @@ SOMETIMES = (
      "The second terminal needs --address"),
     ("has_wasi_sdk", LINUX + FIRMWARE,
      "It compiles the examples. The computers of CI have it, but not the ones that build the OCI image."),
+    ("led", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
     ("other_interface", ("daemonless", "daemon", "nuttx-sim"),
      "This computer can have no other one"),
+    ("pins", ("daemonless", "daemon"), NEEDS_SIMULATED_PINS),
     ("start_delay", BOARDS, "As can_crash"),
 )
 

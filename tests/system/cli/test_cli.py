@@ -3119,22 +3119,46 @@ class Devices(TestCase):
             self.fails(f"ocre create -D /dev/x=gpio,{options} cli.wasm",
                        "Failed to create container: ")
 
+    @needs("can_change_pins")
+    def test_gpio_changes(self):
+        button = f"/dev/button=gpio,name={target.button}"
+        for edge, up, down in (("rising", "1\n", ""), ("falling", "", "0\n"), ("both", "1\n", "0\n")):
+            target.change_pin(0)
+            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli.wasm open /dev/button/edge out ready "
+                    f"next /dev/button/edge {len(up + down) // 2}")
+            self.wait_for_log("a", "ready\n")
+            target.change_pin(1)
+            self.wait_for_log("a", f"ready\n{up}")
+            target.change_pin(0)
+            self.assertEqual("0\n", self.ok("ocre wait a"))
+            self.assertEqual(f"ready\n{up}{down}", self.ok("ocre logs a"))
+            self.ok("ocre rm a")
+        # The level alone, also inverted
+        pin = f"/dev/button=gpio,port={target.gpio_port},pin=1"
+        for level in (1, 0):
+            target.change_pin(level)
+            for options, expected in (("", level), (",low", 1 - level)):
+                self.assertEqual(f"{expected}\n", self.ok(
+                    f"ocre run --rm -D {pin}{options} cli.wasm read /dev/button/value"))
+
     @needs("has_mmio")
     def test_mmio(self):
-        # The counters of the board. The first register is the LEDs.
+        first = target.registers
         self.ok(
-            "ocre run -d -n a -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,width=4,ro cli.wasm wait")
+            f"ocre run -d -n a -D /dev/x=mmio,addr={first:#x},size=0x20,width=4,ro cli.wasm wait")
         # Each register belongs to one container until it is removed
-        others = ("addr=0x50302000,size=0x20,ro",
-                  "addr=0x5030201c,size=8", "addr=0x50302004,size=4,ro")
+        others = (f"addr={first:#x},size=0x20,ro",
+                  f"addr={first + 0x1c:#x},size=8", f"addr={first + 4:#x},size=4,ro")
         for options in others:
             self.fails(f"ocre create -D /dev/x=mmio,{options} cli.wasm",
                        "Failed to create container: A container already has the registers")
-        self.ok("ocre create -n b -D /dev/x=mmio,addr=0x50302020,size=4 cli.wasm")
+        self.ok(
+            f"ocre create -n b -D /dev/x=mmio,addr={first + 0x20:#x},size=4 cli.wasm")
         self.ok("ocre rm b")
         self.ok("ocre stop a")
         self.refuses(f"ocre create -D /dev/x=mmio,{others[0]} cli.wasm",
-                     "Failed to create container: A container already has the registers from 0x50302000 to 0x5030201f")
+                     "Failed to create container: A container already has the registers from "
+                     f"{first:#x} to {first + 0x1f:#x}")
         self.ok("ocre rm a")
         self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli.wasm")
 
@@ -3167,13 +3191,14 @@ class Documentation(TestCase):
             command = command.replace(f"127.0.0.1{separator}8000",
                                       f"{target.server}{separator}{server.port}")
         command = command.replace("8080", str(self.port))
+        command = command.replace("port=gpiochip0,pin=17", "port=gpio0,pin=0")
         if target.gpio_port:
             command = command.replace(
                 "port=gpio0", f"port={target.gpio_port}")
         elif target.led:
             command = command.replace(
                 "port=gpio0,pin=0", f"name={target.led}")
-        if target.examples == ("linux",):
+        if "linux" in target.examples:
             command = command.replace("/tmp/", f"{target.directory}/")
         return command
 
