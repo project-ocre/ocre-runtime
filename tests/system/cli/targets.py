@@ -21,7 +21,7 @@ import time
 
 import certificates
 from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
-                      SerialTerminal, TelnetTerminal)
+                      SerialTerminal, ZephyrSshTerminal)
 
 
 class Target:
@@ -116,8 +116,8 @@ class Target:
     #: It is possible to use two terminals at the same time
     has_two_terminals = True
 
-    #: If the connection is lost, the next one continues with the command that was running
-    has_persistent_terminals = False
+    #: A command such as "ocre run" kills its container if its terminal is gone, and somebody else can look at it
+    has_kill_without_terminal = False
 
     #: The test can end it at any moment
     can_crash = True
@@ -624,15 +624,37 @@ class Zephyr(Target):
     has_proxy = False
     has_date = False
     has_long_urls = False
-    has_persistent_terminals = True
     keeps_containers = False
     keeps_results = False
+    has_kill_without_terminal = True
+    password = None
+
+    def start_ssh_server(self):
+        """The second terminal is a session of it. The password is new each time."""
+        # A board can still have the ones of the last run
+        self.console.run("net sshd stop")
+        self.console.run("net ssh_key free 0")
+        if not self.console.run("net ssh_key load 0 priv test")[1]:
+            # The time is random. A board needs minutes for it.
+            for command in ("net ssh_key gen 0 rsa 2048", "net ssh_key save 0 priv test"):
+                output, success = self.console.run(command, timeout=1800)
+                assert success, output
+            # The host key is another one now
+            with open(self.known_hosts, "wb"):
+                pass
+        self.password = secrets.token_hex(12)
+        output, success = self.console.run(
+            f"net sshd start -u test -p {self.password}")
+        assert success, output
+
+    def log_in(self):
+        return ZephyrSshTerminal(self.address, self.ssh_port, self.known_hosts, "test", self.password)
 
     def reopen_terminal(self, terminal):
         terminal.close()
-        # Zephyr only accepts a connection after the previous one ended
-        time.sleep(1)
-        return TelnetTerminal(self.address, self.port, in_use=True)
+        # Zephyr only accepts a connection after the previous one ended, and with it the command that was running there
+        time.sleep(3)
+        return self.log_in()
 
     def make_directory(self, terminal, name):
         path = f"/lfs/{name}"
@@ -642,7 +664,7 @@ class Zephyr(Target):
 
 
 class Firmware(Zephyr):
-    port = 2323
+    ssh_port = 2222
 
     def __init__(self, build_dir):
         self.build_dir = build_dir
@@ -653,8 +675,12 @@ class Firmware(Zephyr):
         # Check build.sh
         self.certificates = os.path.join(
             build_dir, "..", "build.certificates")
+        self.known_hosts = os.path.join(build_dir, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
+        if qemu:
+            # Check qemu.conf
+            self.ssh_port = 2223
         self.system = "zephyr-qemu" if qemu else "zephyr-sim"
         self.has_no_interfaces = not qemu
         self.interface = "eth0" if qemu else None
@@ -681,6 +707,7 @@ class Firmware(Zephyr):
     def start(self):
         self.console = ConsoleTerminal(self.build_dir)
         self.console_used = False
+        self.start_ssh_server()
 
     def stop(self):
         self.console.close()
@@ -699,7 +726,7 @@ class Firmware(Zephyr):
         if not self.console_used:
             self.console_used = True
             return self.console
-        return TelnetTerminal(self.address, self.port)
+        return self.log_in()
 
 
 class Board(Zephyr):
@@ -709,7 +736,7 @@ class Board(Zephyr):
     led = "led0"
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
-    port = 23
+    ssh_port = 22
     keeps_containers = True
     start_delay = 5
 
@@ -723,6 +750,8 @@ class Board(Zephyr):
         self.has_network = address is not None
         self.has_two_terminals = address is not None
         self.server = server
+        self.known_hosts_file = tempfile.NamedTemporaryFile()
+        self.known_hosts = self.known_hosts_file.name
         # As for NuttxBoard
         self.connect_commands = connect
         self.can_crash = address is None or connect is not None
@@ -770,7 +799,10 @@ class Board(Zephyr):
         if not self.has_connection:
             self.connect()
             self.has_connection = True
-        return TelnetTerminal(self.address, self.port)
+            self.password = None
+        if not self.password:
+            self.start_ssh_server()
+        return self.log_in()
 
 
 class Nuttx(Target):

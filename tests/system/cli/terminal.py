@@ -12,7 +12,6 @@ import pty
 import re
 import select
 import signal
-import socket
 import subprocess
 import termios
 import time
@@ -21,7 +20,6 @@ import tty
 TIMEOUT_S = 20
 
 COLOR = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
-TELNET_COMMAND = re.compile(rb"\xff[\xfb-\xfe].", re.DOTALL)
 
 
 class Ended(AssertionError):
@@ -60,7 +58,7 @@ class Terminal:
     @property
     def screen(self):
         """What was written and is not expected yet"""
-        text = COLOR.sub(b"", TELNET_COMMAND.sub(b"", self.raw))
+        text = COLOR.sub(b"", self.raw)
         text = text.replace(b"\r", b"").replace(b"\0", b"")
         return text.decode("utf-8", "replace")[self.start:]
 
@@ -193,7 +191,7 @@ class ZephyrShell:
 
     def synchronize(self):
         super().synchronize()
-        # A new telnet connection turns it on again
+        # A new connection turns it on again
         self.type("shell echo off\r")
         self.wait(0.5)
         self.start += len(self.screen)
@@ -260,41 +258,28 @@ class SerialTerminal(ZephyrShell, SerialPort):
         super().close()
 
 
-class SocketTerminal(Terminal):
-    """A telnet client"""
+class SshTerminal(ProcessTerminal):
+    """A session of the SSH server of a device"""
 
-    # The Enter key
-    enter = b"\r\0"
-
-    def __init__(self, host, port, in_use=False):
-        super().__init__()
-        self.socket = socket.create_connection((host, port), TIMEOUT_S)
-        # IAC DO ECHO, IAC DO SUPPRESS-GO-AHEAD: send each key immediately
-        self.write(bytes([255, 253, 1, 255, 253, 3]))
-        if in_use:
-            # A command is still running
-            self.wait(0.5)
-            self.start += len(self.screen)
-        else:
+    def __init__(self, address, port, known_hosts, user, password):
+        # Nothing of the user of this computer is used. A board that just got its address can need some seconds.
+        super().__init__(["ssh", "-F", "/dev/null", "-tt", "-e", "none", "-p", str(port), "-l", user,
+                          "-o", "ConnectionAttempts=10",
+                          "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1",
+                          "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + known_hosts,
+                          "-o", "LogLevel=ERROR", address], raw=True)
+        try:
+            self.expect("password: ")
+            self.type(password + "\n")
             self.setup()
-
-    def read(self, timeout):
-        if not select.select([self.socket], [], [], timeout)[0]:
-            return b""
-        data = self.socket.recv(65536)
-        if not data:
-            raise Ended(f"The connection was closed: {self.screen!r}")
-        return data
-
-    def write(self, data):
-        self.socket.sendall(data.replace(b"\r", self.enter))
-
-    def close(self):
-        self.socket.close()
+        except BaseException:
+            # Nobody gets this object, so nobody else can close it
+            self.close()
+            raise
 
 
-class TelnetTerminal(ZephyrShell, SocketTerminal):
-    prompt = "~$ "
+class ZephyrSshTerminal(ZephyrShell, SshTerminal):
+    prompt = "ocre:~$ "
 
 
 class NuttxShell:
@@ -348,21 +333,5 @@ class NuttxSerialTerminal(NuttxShell, SerialPort):
         self.setup()
 
 
-class NuttxSshTerminal(NuttxShell, ProcessTerminal):
-    """A session of its SSH server"""
-
-    def __init__(self, address, port, known_hosts, user, password):
-        # Nothing of the user of this computer is used. A board that just got its address can need some seconds.
-        super().__init__(["ssh", "-F", "/dev/null", "-tt", "-e", "none", "-p", str(port), "-l", user,
-                          "-o", "ConnectionAttempts=10",
-                          "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1",
-                          "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + known_hosts,
-                          "-o", "LogLevel=ERROR", address], raw=True)
-        try:
-            self.expect("password: ")
-            self.type(password + "\n")
-            self.setup()
-        except BaseException:
-            # Nobody gets this object, so nobody else can close it
-            self.close()
-            raise
+class NuttxSshTerminal(NuttxShell, SshTerminal):
+    pass

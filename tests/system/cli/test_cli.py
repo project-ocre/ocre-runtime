@@ -4311,7 +4311,7 @@ class Pipes(TestCase):
     @needs("has_two_terminals")
     @needs("has_separate_terminals")
     def test_terminal_does_not_read(self):
-        # The terminal of the user can stop to take the output at any moment. Only this container waits for it.
+        # The terminal of the user can stop to take the output at any moment. Nobody else waits for it.
         second.start_command("ocre run -n c cli.wasm repeat 500000")
         first.wait(2)
         self.assertStatus("RUNNING", "c")
@@ -4605,20 +4605,23 @@ class Attach(TestCase):
         second.expect("one\n")
         second.expect("one\n")
         second = target.reopen_terminal(second)
-        if target.has_persistent_terminals:
-            # Nobody has typed the keys to leave, so the new connection goes on
-            second.type("two\r")
-            second.expect("two\n")
-            second.expect("two\n")
-            second.type(CTRL_X + "d")
-            second.finish_command()
-            second.synchronize()
         self.assertStatus("RUNNING", "c")
         self.attach(second)
         second.type("three\r")
         second.expect("three\n")
         second.type(CTRL_X + "d")
         self.assertLeft(second)
+
+    @needs("has_kill_without_terminal")
+    @needs("has_two_terminals")
+    def test_lost_connection_of_run(self):
+        global second
+        second.start_command("ocre run -n c cli.wasm tick")
+        second.expect("tick ")
+        # The shell of the lost connection needs the end of its command. Otherwise, nobody could connect anymore.
+        second = target.reopen_terminal(second)
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        self.assertStatus("STOPPED", "c", second)
 
     @needs("has_two_terminals")
     def test_ends_with_the_container(self):
@@ -4721,7 +4724,7 @@ def main():
         arguments.add_argument(
             "serial", help="serial port with the console of the board, such as /dev/ttyACM0")
         arguments.add_argument(
-            "--address", help="address of the board, if it has a network. With Zephyr, it also needs telnet.")
+            "--address", help="address of the board, if it has a network. The second terminal is a session of its SSH server.")
         arguments.add_argument(
             "--server", help="address of this computer, if the board has a network")
         arguments.add_argument(

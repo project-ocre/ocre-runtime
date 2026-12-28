@@ -24,7 +24,7 @@ static size_t set_echo(char *echo, const char *text)
 
 bool ocre_util_line_type(struct ocre_line *line, char c, char *echo, size_t *echo_len)
 {
-	/* Some terminals send more than one character for the Enter key: "\r\n", or "\r\0" with telnet */
+	/* Some terminals send more than one character for the Enter key: "\r\n" or "\r\0" */
 
 	const bool ignored = c == '\0' || (c == '\n' && line->after_return);
 
