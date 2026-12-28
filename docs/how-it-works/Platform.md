@@ -109,9 +109,10 @@ Check Zephyr's [Logging](https://docs.zephyrproject.org/latest/services/logging/
 
 ## config.h
 
-Each platform has this file, `ocre/platform/config.h`. It must define, or include a file that defines, the following macro:
+Each platform has this file, `ocre/platform/config.h`. It must define, or include a file that defines, the following macros:
 
 - `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY`: the default [working directory](StateInformation.md) of Ocre. It is `src/ocre/var/lib/ocre` in a build for Linux, `/var/lib/ocre` in the packages for Linux, `/data/ocre` on NuttX and `/lfs/ocre` on Zephyr.
+- `CONFIG_OCRE_INTERPRETER_STACK_SIZE`: the stack of the interpreter for each thread of a container, in bytes. [The table below](#the-platforms) has the values.
 
 The other options of Ocre, such as `CONFIG_OCRE_FILESYSTEM`, are defined here as well, or come from the configuration of the system: `nuttx/config.h` on NuttX, and `autoconf.h` on Zephyr.
 
@@ -129,7 +130,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Random numbers for keys | `getrandom(2)` with `GRND_NONBLOCK` | `getrandom(2)`, if the [options](../building/application/NuttxConfiguration.md#random-numbers) have a good source | `sys_csrand_get()`, if there is [hardware](../building/application/ZephyrConfiguration.md#random-numbers) for it |
 | Lock of the working directory | `flock(2)`, on the file `.lock` in it | `flock(2)`, which needs `CONFIG_FS_LOCK_BUCKET_SIZE` | A list in memory |
 | Stack of each container | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 256 KB | `CONFIG_OCRE_CONTAINER_STACK_SIZE`: 8 KB, and 64 KB in the simulator | `CONFIG_DYNAMIC_THREAD_STACK_SIZE`. Check [stacks](../building/application/ZephyrConfiguration.md#stacks) |
-| Stack of the interpreter, for each thread of a container | `CONFIG_OCRE_INTERPRETER_STACK_SIZE`: 64 KB | The same option: 8 KB | The same option: 8 KB |
+| Stack of the interpreter, for each thread of a container | `CONFIG_OCRE_INTERPRETER_STACK_SIZE`: 64 KB | The same option: 8 KB by default | The same option: 8 KB by default |
 | Threads that the containers create | Allocated by the system | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](../building/application/ZephyrConfiguration.md#threads) |
 | Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
 | Download of the images | libcurl | The web client of the NuttX applications, with `CONFIG_NETUTILS_WEBCLIENT` | The HTTP client of Zephyr, with `CONFIG_OCRE_DOWNLOAD` |
