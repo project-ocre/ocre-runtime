@@ -76,7 +76,8 @@ jobs:
         with:
           name: coverage-zephyr-${{ strategy.job-index }}
           path: coverage-*.json
-          retention-days: 1
+          # As long as "Re-run failed jobs" is possible
+          retention-days: 30
 
   cli:
     name: Command Line
@@ -140,4 +141,5 @@ jobs:
         with:
           name: coverage-zephyr-cli
           path: coverage-*.json
-          retention-days: 1
+          # As long as "Re-run failed jobs" is possible
+          retention-days: 30

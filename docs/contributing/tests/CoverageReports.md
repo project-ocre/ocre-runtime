@@ -66,10 +66,10 @@ A program only writes its data when it ends. So with the coverage, the end-to-en
 
 ## One report
 
-`report.sh report` puts the data of several builds and systems together. The first argument is the directory for the report:
+`report.sh report` puts the data of several builds and systems together. The first argument is the directory for the report. The others are the files that the steps before have created. For Linux, this is the one of `make coverage.json`:
 
 ```sh
-tests/coverage/report.sh report coverage linux.json nuttx.json zephyr-suites.json zephyr-cli.json
+tests/coverage/report.sh report coverage tests/coverage/build/coverage.json nuttx.json zephyr-suites.json zephyr-cli.json
 ```
 
 It needs the sources in the same version as the tests.

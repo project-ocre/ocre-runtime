@@ -112,9 +112,9 @@ class Terminal:
 
     def synchronize(self):
         """Forget everything until now, and wait for a new prompt"""
-        self.start += len(self.screen)
         self.type("\r")
         self.wait(0.5)
+        # Not before: a message of the log can still be incomplete then, and it is only removed when it is complete
         self.start += len(self.screen)
 
     def run(self, command, timeout=TIMEOUT_S):

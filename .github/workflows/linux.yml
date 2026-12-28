@@ -227,4 +227,5 @@ jobs:
         with:
           name: coverage-linux
           path: build/coverage.json
-          retention-days: 1
+          # As long as "Re-run failed jobs" is possible
+          retention-days: 30

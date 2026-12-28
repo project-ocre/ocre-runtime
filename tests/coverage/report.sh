@@ -65,7 +65,7 @@ collect_one() {
     # A file has the same name on all the systems, which is also the one in the repository. A function has the one in the
     # source: src/programs/common/CMakeLists.txt and nuttx/ocre/Makefile build some of them again with other names.
     sed -E -e "s|\"file\": *\"${PREFIX}src/|\"file\": \"src/|g" \
-        -e 's/"ocre_(process|client)_((container|context)_|(create|destroy)_context")/"ocre_\2/g' "$TEMPORARY/one.json" > "$1"
+        -e 's/"ocre_(process|client)_((container|context)_|(create|destroy)_context"|(de)?initialize")/"ocre_\2/g' "$TEMPORARY/one.json" > "$1"
 
     if ! grep -q '"file": "src/' "$1"; then
         echo "There is no coverage data in $2. Set OCRE_TEST_COVERAGE=1 to build and to run the tests."
