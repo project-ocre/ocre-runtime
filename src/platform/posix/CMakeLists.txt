@@ -22,6 +22,7 @@ target_sources(OcrePlatform
     empty_input.c
     lock.c
     random.c
+    random_try.c
 )
 
 add_subdirectory(.. OcrePlatformBase)
