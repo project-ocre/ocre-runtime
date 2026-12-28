@@ -5,8 +5,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -335,6 +337,8 @@ static void free_tls(struct download *download)
 /* The web client only returns an error of the system */
 static void explain_error(const struct download *download, int error, int status)
 {
+	struct in_addr address;
+
 	switch (error) {
 		case ENOMEM:
 			fail(ERROR_NO_MEMORY);
@@ -349,9 +353,16 @@ static void explain_error(const struct download *download, int error, int status
 			fail("The URL, or a line of the answer, is too long");
 			break;
 		case EHOSTUNREACH:
-			fail(ERROR_ADDRESS, download->server);
+			/* The web client uses this for an unknown name, and connect() if nobody has the address */
+
+			if (inet_pton(AF_INET, download->server, &address) == 1) {
+				fail(ERROR_CONNECT, download->server, strerror(error));
+			} else {
+				fail(ERROR_ADDRESS, download->server);
+			}
 			break;
 		case ETIMEDOUT:
+		case EINPROGRESS: /* From connect(), when the time of SO_SNDTIMEO is over */
 		case EAGAIN:
 			fail(ERROR_TOO_SLOW);
 			break;
