@@ -7,8 +7,6 @@
 
 #define _GNU_SOURCE
 
-#include <errno.h>
-#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -91,27 +89,4 @@ void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
 	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], &terminal->old_actions[i], NULL);
 	}
-}
-
-bool ocre_platform_is_terminal(int fd)
-{
-	struct termios terminal;
-
-	return !tcgetattr(fd, &terminal);
-}
-
-ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
-{
-	struct pollfd pfd = {.fd = fd, .events = POLLIN};
-
-	/* The terminal also belongs to other programs, so do not change its flags */
-
-	if (poll(&pfd, 1, 0) <= 0) {
-		errno = EAGAIN;
-		return -1;
-	}
-
-	/* If the connection was closed, there is nothing to read */
-
-	return (pfd.revents & POLLIN) ? read(fd, data, size) : 0;
 }
