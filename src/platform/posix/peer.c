@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <ocre/platform/access.h>
 #include <ocre/platform/peer.h>
 
 /* Get the information about the directory of a file */
@@ -100,4 +101,11 @@ char *ocre_platform_explain_access(const char *path)
 	}
 
 	return len < 0 ? NULL : text;
+}
+
+bool ocre_platform_is_private(int fd)
+{
+	struct stat st;
+
+	return !fstat(fd, &st) && (st.st_uid == geteuid() || st.st_uid == 0) && !(st.st_mode & (S_IRWXG | S_IRWXO));
 }

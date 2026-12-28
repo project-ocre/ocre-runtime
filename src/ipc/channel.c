@@ -37,11 +37,14 @@ static size_t min(size_t a, size_t b)
 	return a < b ? a : b;
 }
 
-void ocre_ipc_channel_open(struct ocre_ipc_channel *channel, int socket, size_t message_max)
+void ocre_ipc_channel_open(struct ocre_ipc_channel *channel, int socket, struct ocre_platform_tls *tls,
+			   size_t message_max)
 {
 	memset(channel, 0, sizeof(*channel));
 
 	channel->socket = socket;
+	channel->tls = tls;
+	channel->tls_status = tls ? OCRE_PLATFORM_TLS_WANT_WRITE : OCRE_PLATFORM_TLS_READY;
 	channel->message_max = message_max;
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
@@ -69,9 +72,20 @@ static void close_streams(struct ocre_ipc_channel *channel)
 	}
 }
 
+void ocre_ipc_channel_shutdown(const struct ocre_ipc_channel *channel)
+{
+	if (channel->tls && channel->tls_status == OCRE_PLATFORM_TLS_READY) {
+		ocre_platform_tls_shutdown(channel->tls);
+	}
+
+	shutdown(channel->socket, SHUT_WR);
+}
+
 void ocre_ipc_channel_close(struct ocre_ipc_channel *channel)
 {
 	close_streams(channel);
+	ocre_platform_tls_close(channel->tls);
+	channel->tls = NULL;
 	free(channel->message);
 	channel->message = NULL;
 	channel->has_message = false;
@@ -129,7 +143,11 @@ static int receive_message(struct ocre_ipc_channel *channel)
 
 	consume(channel->in, &channel->in_len, channel->message_len - old_len);
 
-	if (end || channel->message_len > channel->message_max) {
+	/* If this is something else, do not wait for the end that never comes */
+
+	const size_t magic_len = min(channel->message_len, strlen(MAGIC));
+
+	if (end || channel->message_len > channel->message_max || memcmp(channel->message, MAGIC, magic_len)) {
 		channel->has_message = true;
 		channel->state = OCRE_IPC_CHANNEL_PAUSED;
 	}
@@ -284,11 +302,15 @@ static int process(struct ocre_ipc_channel *channel)
 
 static int receive(struct ocre_ipc_channel *channel)
 {
-	if (channel->in_len == sizeof(channel->in)) {
+	char *end = channel->in + channel->in_len;
+	const size_t room = sizeof(channel->in) - channel->in_len;
+
+	if (!room) {
 		return 0;
 	}
 
-	ssize_t n = recv(channel->socket, channel->in + channel->in_len, sizeof(channel->in) - channel->in_len, 0);
+	const ssize_t n =
+		channel->tls ? ocre_platform_tls_receive(channel->tls, end, room) : recv(channel->socket, end, room, 0);
 	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
 		return 0;
 	}
@@ -355,9 +377,13 @@ void ocre_ipc_channel_get_events(const struct ocre_ipc_channel *channel, struct 
 	 * came before it, and the daemon could already have closed the connection.
 	 */
 
+	const bool wants_write = channel->tls_status == OCRE_PLATFORM_TLS_READY
+					 ? channel->out_len
+					 : channel->tls_status == OCRE_PLATFORM_TLS_WANT_WRITE;
+
 	pfds[0] = (struct pollfd){
 		.fd = channel->state == OCRE_IPC_CHANNEL_PAUSED ? -1 : channel->socket,
-		.events = channel->out_len ? POLLIN | POLLOUT : POLLIN,
+		.events = wants_write ? POLLIN | POLLOUT : POLLIN,
 	};
 
 	/* poll() always tells if the other end of a pipe is closed. This is only interesting for the files that we
@@ -463,7 +489,8 @@ static int flush(struct ocre_ipc_channel *channel)
 		return 0;
 	}
 
-	ssize_t n = send(channel->socket, channel->out, channel->out_len, MSG_NOSIGNAL);
+	const ssize_t n = channel->tls ? ocre_platform_tls_send(channel->tls, channel->out, channel->out_len)
+				       : send(channel->socket, channel->out, channel->out_len, MSG_NOSIGNAL);
 	if (n >= 0) {
 		consume(channel->out, &channel->out_len, n);
 		return 0;
@@ -507,8 +534,30 @@ static void handle_files(struct ocre_ipc_channel *channel, const struct pollfd p
 	}
 }
 
+/* Returns 1 when it is done, 0 if it has to continue later, and negative on failure */
+static int check_key(struct ocre_ipc_channel *channel)
+{
+	if (channel->tls_status == OCRE_PLATFORM_TLS_READY) {
+		return 1;
+	}
+
+	channel->tls_status = ocre_platform_tls_handshake(channel->tls);
+
+	if (channel->tls_status == OCRE_PLATFORM_TLS_WANT_READ || channel->tls_status == OCRE_PLATFORM_TLS_WANT_WRITE) {
+		return 0;
+	}
+
+	return channel->tls_status == OCRE_PLATFORM_TLS_READY ? 1 : fail(channel, 0);
+}
+
 int ocre_ipc_channel_handle(struct ocre_ipc_channel *channel, const struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS])
 {
+	const int rc = check_key(channel);
+
+	if (rc <= 0) {
+		return rc;
+	}
+
 	/* First what came together with the last message */
 
 	if (process(channel)) {
@@ -519,8 +568,17 @@ int ocre_ipc_channel_handle(struct ocre_ipc_channel *channel, const struct pollf
 
 	handle_files(channel, pfds + 1);
 
-	if ((pfds[0].revents & ~POLLOUT) && receive(channel)) {
-		return -1;
+	/* With encryption, there can be more than what fits at once, and poll() would not tell it */
+
+	bool readable = pfds[0].revents & ~POLLOUT;
+
+	while (readable || (channel->tls && channel->state != OCRE_IPC_CHANNEL_PAUSED &&
+			    ocre_platform_tls_has_data(channel->tls))) {
+		if (receive(channel)) {
+			return -1;
+		}
+
+		readable = false;
 	}
 
 	add_lines(channel);

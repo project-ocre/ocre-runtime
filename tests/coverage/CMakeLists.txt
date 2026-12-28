@@ -50,7 +50,7 @@ function(add_coverage_tests name directory target)
 endfunction()
 
 add_coverage_tests(OcreSystemTests system/posix run-systests run-mini run-custom-runtime run-demo)
-add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-systests)
+add_coverage_tests(OcreSystemTestsIPC system/posix-ipc run-coverage-systests)
 add_coverage_tests(OcreSystemTestsDaemonless system/posix-daemonless run-systests)
 add_coverage_tests(OcreUnitTests unit run-unittests)
 

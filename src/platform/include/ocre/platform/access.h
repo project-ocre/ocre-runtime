@@ -22,4 +22,11 @@
  */
 bool ocre_platform_may_read_directory(const char *path, char *user, size_t size);
 
+/**
+ * @brief Check if an open file belongs to the user of this process or to root, and if nobody else can use it
+ *
+ * If the system has no users, this is true.
+ */
+bool ocre_platform_is_private(int fd);
+
 #endif /* OCRE_PLATFORM_ACCESS_H */

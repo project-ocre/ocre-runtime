@@ -54,7 +54,7 @@ To run the leak checks, `clang` is required, with its sanitizers (`libclang-rt-d
 Install everything in Ubuntu 24.04 with:
 
 ```sh
-sudo apt install git cmake build-essential clang libclang-rt-dev clang-format libcurl4-openssl-dev curl
+sudo apt install git cmake build-essential clang libclang-rt-dev clang-format libcurl4-openssl-dev libssl-dev curl
 ```
 
 ### WASI SDK

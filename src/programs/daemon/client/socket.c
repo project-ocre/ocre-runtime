@@ -22,8 +22,12 @@
 /** Environment variable to connect to a TCP address without a key. Its value is 1. */
 #define ALLOW_WITHOUT_KEY_ENV "OCRE_ALLOW_TCP_WITHOUT_KEY"
 
+/** Environment variable with the path of the file with our key, for a TCP address */
+#define KEY_FILE_ENV	      "OCRE_KEY_FILE"
+
 struct connection {
-	char *text; /**< The address, as the user has written it */
+	char *key_file; /**< NULL if there is none */
+	char *text;	/**< The address, as the user has written it */
 	struct ocre_ipc_address address;
 };
 
@@ -35,6 +39,7 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 
 	(void)workdir;
 
+	const char *key_file = getenv(KEY_FILE_ENV);
 	const char *allow = getenv(ALLOW_WITHOUT_KEY_ENV);
 	const char *text = getenv(ADDRESS_ENV);
 	if (!text || text[0] == '\0') {
@@ -53,11 +58,23 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 		return NULL;
 	}
 
+	if (!connection->address.path && key_file && key_file[0] != '\0') {
+		connection->key_file = strdup(key_file);
+
+		if (!connection->key_file) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			ocre_connection_close(connection);
+			return NULL;
+		}
+
+		return connection;
+	}
+
 	if (!connection->address.path && !ocre_ipc_address_is_loopback(&connection->address) &&
 	    (!allow || strcmp(allow, "1"))) {
 		ocre_error_set(error, OCRE_ERROR_FAILED,
-			       "Everybody in the network could read and change what goes to '%s'. If this is what you "
-			       "want, use --allow-tcp-without-key",
+			       "Everybody in the network could read and change what goes to '%s'. Use -K KEY_FILE. If "
+			       "you do not want a key, use --allow-tcp-without-key",
 			       text);
 		ocre_connection_close(connection);
 		return NULL;
@@ -68,6 +85,7 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 
 void ocre_connection_close(struct connection *connection)
 {
+	free(connection->key_file);
 	free(connection->text);
 	free(connection);
 }
@@ -84,7 +102,8 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
 
 	const char *path = connection->address.path;
 	const int rc = path ? ocre_ipc_call(path, request, fds, wait, answer, error)
-			    : ocre_ipc_remote_call(&connection->address, request, fds, wait, answer, error);
+			    : ocre_ipc_remote_call(&connection->address, connection->key_file, request, fds, wait,
+						   answer, error);
 
 	if (verbose && !rc) {
 		fprintf(stderr, "Response: %s\n", answer->error ? "error" : "ok");

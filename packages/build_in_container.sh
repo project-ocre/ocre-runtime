@@ -10,12 +10,12 @@ set -e
 
 install_deb() {
     apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates cmake dpkg-dev file git \
-        libcurl4-openssl-dev python3
+        libcurl4-openssl-dev libssl-dev python3
 }
 
 install_rpm() {
-    dnf install -y --setopt=install_weak_deps=False "$@" cmake gcc gcc-c++ git libcurl-devel make python3 rpm-build \
-        systemd-rpm-macros
+    dnf install -y --setopt=install_weak_deps=False "$@" cmake gcc gcc-c++ git libcurl-devel make openssl-devel python3 \
+        rpm-build systemd-rpm-macros
 }
 
 # Sometimes, a mirror of the distribution has a wrong file, or does not answer. Later, there can be another mirror.

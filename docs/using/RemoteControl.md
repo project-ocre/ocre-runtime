@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 The `ocre` command on your computer can control the containers of another one. All the commands work, also with pipes, and `ocre attach`. It is for the [daemon](modes/daemon.md) on Linux.
 
-**Who can connect to the daemon has a shell on that system:** they can run any program as the user of the daemon, and use its files and its network. So only use the ways that are described here.
+**Whoever can connect to the daemon has a shell on that system:** they can run any program as the user of the daemon, and use its files and its network. So only use the ways that are described here.
 
 ## Over SSH
 
@@ -27,16 +27,73 @@ echo hello | ocre -H tcp://127.0.0.1:7376 run cat.wasm
 - USER has to be a member of the group `ocre` on the other computer.
 - While `ssh` runs, all the users of your computer can use the port.
 
+## With a key
+
+The daemon can also listen on a TCP port. The connection is encrypted, and only someone with a key can use it.
+
+First create a key on your computer, for example with the name `my-laptop`. Each client should have its own one:
+
+```sh
+(umask 077; echo "my-laptop:$(openssl rand -hex 32)" > ocre.key)
+```
+
+Copy this file to the other computer in a safe way, for example with `scp`. Then start the daemon with it:
+
+```sh
+ocred -H /run/ocre/ocre.sock -H tcp://192.0.2.7:7376 -K ocre.key
+```
+
+Now use it from your computer:
+
+```sh
+ocre -H tcp://192.0.2.7:7376 -K ocre.key ps
+```
+
+Or only set this once:
+
+```sh
+export OCRE_SOCKET=tcp://192.0.2.7:7376 OCRE_KEY_FILE=~/ocre.key
+ocre ps
+```
+
+### The key file
+
+Each line is `NAME:KEY`. The name can have letters, digits, `.`, `_` and `-`. The key has 64 hexadecimal digits, and has to be random: never think of one yourself. Empty lines, and lines that begin with `#`, are ignored.
+
+- The daemon can have several keys in its file. The one of a client has only one.
+- The file has to belong to the user who runs the program, or to root, and nobody else may read it (`chmod 600`). Otherwise it is refused.
+- To remove a client, delete its line. This works at once for new connections. The ones that are open stay open.
+- Everybody in the network can see the name of the key, but not the key.
+- Whoever gets the key later cannot decrypt what was recorded before.
+
+### With the service of the package
+
+Put the key where only the daemon can read it:
+
+```sh
+sudo install -D -o ocre -g ocre -m 600 ocre.key /etc/ocre/ocre.key
+```
+
+Then run `sudo systemctl edit ocred.service`, add this, and restart the service:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/ocred -G ocre -H /run/ocre/ocre.sock -H tcp://0.0.0.0:7376 -K /etc/ocre/ocre.key
+```
+
+The log has a line for each client that was refused, with its address: `journalctl -u ocred`.
+
 ## Without a key
 
-The daemon can also listen on a TCP port:
+This is only for tests, in a network where you trust everybody:
 
 ```sh
 ocred -H /run/ocre/ocre.sock -H tcp://192.0.2.7:7376 --allow-tcp-without-key
 ocre -H tcp://192.0.2.7:7376 --allow-tcp-without-key ps
 ```
 
-There is no encryption and no password. **Everybody who can reach this port controls the daemon**, and everybody in between can read and change everything, also the environment variables of the containers. Only do this in a network where you trust everybody, and never in the internet.
+There is no encryption and no password. **Everybody who can reach this port controls the daemon**, and everybody in between can read and change everything, also the environment variables of the containers.
 
 ## The address
 
@@ -49,7 +106,7 @@ There is no encryption and no password. **Everybody who can reach this port cont
 | `tcp://192.0.2.7` | The port is 7376 |
 | `tcp://192.0.2.7:0` | The daemon chooses a port that is free, and shows it when it starts |
 
-At most 64 clients can be connected over TCP. The others wait. The local socket always works.
+At most 64 clients can be connected over TCP. The others wait. So somebody in the network without a key can keep the others out, but cannot do anything else. A firewall helps against this. The local socket always works.
 
 ## What is different
 

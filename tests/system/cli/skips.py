@@ -8,7 +8,7 @@
 The names are the ones that needs() uses in test_cli.py. targets.py describes them.
 """
 
-THIS_COMPUTER = ("daemonless", "daemon", "daemon-tcp")
+THIS_COMPUTER = ("daemonless", "daemon", "daemon-tcp", "daemon-key")
 LINUX = (*THIS_COMPUTER, "oci")
 ZEPHYR = ("zephyr-sim", "zephyr-qemu", "zephyr-board")
 NUTTX = ("nuttx-sim", "nuttx-qemu", "nuttx-board")
@@ -20,6 +20,8 @@ NEEDS_SIMULATED_PINS = "This needs the pins of gpio_sim.sh, which changes the ke
 
 # What the test does not have, where, and why
 SKIPS = (
+    ("can_cut_network", ("daemonless", "daemon", "oci", *FIRMWARE),
+     "The targets 'daemon-tcp' and 'daemon-key' test it"),
     ("can_change_files", FIRMWARE,
      "The image and the mounts are only read when the container is created"),
     ("can_change_files", ("oci",),
@@ -76,7 +78,7 @@ SKIPS = (
      "Only the daemon of Linux has a socket that the user can choose"),
     ("has_users", ("oci", *FIRMWARE),
      "There is only one user"),
-    ("has_workdir_option", ("daemon", "daemon-tcp", "oci", *FIRMWARE),
+    ("has_workdir_option", ("daemon", "daemon-tcp", "daemon-key", "oci", *FIRMWARE),
      "Only the command without a daemon chooses the working directory"),
     ("interface", ("oci",),
      "The name depends on Docker and Podman"),
@@ -94,6 +96,10 @@ SKIPS = (
     ("other_interface", ZEPHYR,
      "The test only knows one interface"),
     ("pins", ("oci",), PINS_OF_DAEMON),
+    ("remote_address", ("daemonless", "daemon", "oci", *FIRMWARE),
+     "The commands do not go through the network. The targets 'daemon-tcp' and 'daemon-key' are for this."),
+    ("remote_key", ("daemonless", "daemon", "daemon-tcp", "oci", *FIRMWARE),
+     "There is no key. The target 'daemon-key' has one."),
     ("start_delay", LINUX,
      "The containers start at once. test_start_at_boot checks it."),
     ("start_delay", ("zephyr-qemu",),
@@ -105,6 +111,8 @@ SKIPS = (
 # The same, but it depends on the board or on the computer. So these tests can also run.
 SOMETIMES = (
     ("can_change_pins", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
+    ("can_cut_network", ("daemon-tcp", "daemon-key"),
+     "This needs iptables and the permission NET_ADMIN. CI has neither, so run it before a change of the timeouts."),
     ("can_crash", BOARDS,
      "After a restart, somebody has to connect the board to the network. This needs --connect."),
     ("gpio_port", THIS_COMPUTER, NEEDS_SIMULATED_PINS),

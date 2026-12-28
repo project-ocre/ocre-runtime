@@ -133,6 +133,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Stack of the interpreter, for each thread of a container | `CONFIG_OCRE_INTERPRETER_STACK_SIZE`: 64 KB | The same option: 8 KB by default | The same option: 8 KB by default |
 | Threads that the containers create | Allocated by the system | Allocated by the system | A fixed number, in `container_threads.c`. Check [threads](../building/application/ZephyrConfiguration.md#threads) |
 | Logs of the containers | In files | In RAM, with `stream.c` | In RAM, with `stream.c` |
+| Encryption for the [remote control](../using/RemoteControl.md) | OpenSSL, in `posix/tls.c` | - | - |
 | Download of the images | libcurl | The web client of the NuttX applications, with `CONFIG_NETUTILS_WEBCLIENT` | The HTTP client of Zephyr, with `CONFIG_OCRE_DOWNLOAD` |
 | Messages of Ocre | `fprintf(3)` to `stderr` | `fprintf(3)` to `stderr` | The logging system of Zephyr |
 | `config.h` | Defines the options | Includes `nuttx/config.h` | Empty. Zephyr gives its `autoconf.h` to every file |

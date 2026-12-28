@@ -103,6 +103,38 @@ add_custom_command(
     VERBATIM
 )
 
+# The same over the network. It takes as long as everything else together, so it is not a part of run-systests.
+foreach(target daemon-tcp daemon-key)
+    add_custom_command(
+        OUTPUT test_cli_${target}.testpass
+        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_TIMEOUT=900
+            sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli_${target} ocre
+            python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py ${target} $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred>
+        DEPENDS
+            ocred
+            ocre_cli
+        VERBATIM
+    )
+endforeach()
+
+# Only the tests that are about the connection. For the coverage, which does not need all the others again.
+add_custom_command(
+    OUTPUT test_cli_connection.testpass
+    COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli_connection ocre
+        python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemon-key $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred> Remote
+    DEPENDS
+        ocred
+        ocre_cli
+    VERBATIM
+)
+
+add_custom_target(run-remote-systests
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
+    DEPENDS
+        test_cli_daemon-tcp.testpass
+        test_cli_daemon-key.testpass
+)
+
 add_custom_target(run-systests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/
     DEPENDS
@@ -112,3 +144,8 @@ add_custom_target(run-systests
         test_cli.testpass
         test_ocred.testpass
 )
+
+add_custom_target(run-coverage-systests
+    DEPENDS test_cli_connection.testpass
+)
+add_dependencies(run-coverage-systests run-systests)

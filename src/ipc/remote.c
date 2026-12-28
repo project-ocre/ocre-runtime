@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <ocre/ipc/channel.h>
+#include <ocre/ipc/key.h>
 #include <ocre/ipc/remote.h>
 #include <ocre/ipc/tcp.h>
 
@@ -149,6 +150,30 @@ static void discard_sigpipe(void)
 	}
 }
 
+static int fail(const struct call *call)
+{
+	const char *host = call->address->host;
+	const char *port = call->address->port;
+	const char *reason = call->channel.error == EPROTO ? "The daemon has sent something that is not valid"
+			     : call->channel.error	   ? strerror(call->channel.error)
+							   : "It was closed before the answer";
+
+	if (call->channel.tls_status == OCRE_PLATFORM_TLS_REFUSED) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "The daemon at 'tcp://%s:%s' has another key", host,
+			       port);
+	} else if (call->channel.tls_status == OCRE_PLATFORM_TLS_NO_TLS) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "The daemon at 'tcp://%s:%s' does not use a key", host,
+			       port);
+	} else if (call->channel.tls_status == OCRE_PLATFORM_TLS_READY) {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Lost the connection to 'tcp://%s:%s': %s", host, port,
+			       reason);
+	} else {
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Failed to use the key with 'tcp://%s:%s'", host, port);
+	}
+
+	return -1;
+}
+
 /* Copy everything until there is a message, and until what came before it is written */
 static int wait_for_message(struct call *call)
 {
@@ -207,14 +232,7 @@ static int wait_for_message(struct call *call)
 		discard_sigpipe();
 
 		if (failed) {
-			const char *reason = channel->error == EPROTO
-						     ? "The daemon has sent something that is not valid"
-					     : channel->error ? strerror(channel->error)
-							      : "It was closed before the answer";
-
-			ocre_error_set(call->error, OCRE_ERROR_FAILED, "Lost the connection to 'tcp://%s:%s': %s",
-				       call->address->host, call->address->port, reason);
-			return -1;
+			return fail(call);
 		}
 	}
 
@@ -312,10 +330,31 @@ static int exchange(struct call *call, const struct ocre_ipc_message *request, c
 	return wait_for_message(call) || decode_answer(call, answer) ? -1 : 0;
 }
 
-int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const struct ocre_ipc_message *request, const int *fds,
-			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+/* Prepare the encryption with the only key in the file */
+static struct ocre_platform_tls *open_tls(int socket, const char *key_file, struct ocre_error *error)
+{
+	struct ocre_platform_tls_key key;
+	struct ocre_platform_tls *tls = NULL;
+
+	if (!ocre_ipc_key_read(key_file, NULL, &key, error)) {
+		tls = ocre_platform_tls_open(socket, &key, NULL, NULL);
+
+		if (!tls) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to prepare the encryption");
+		}
+	}
+
+	ocre_ipc_key_clear(&key);
+
+	return tls;
+}
+
+int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file,
+			 const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
+			 struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int ret = -1;
+	struct ocre_platform_tls *tls = NULL;
 	sigset_t signals, old_signals;
 
 	*answer = (struct ocre_ipc_message){0};
@@ -335,7 +374,11 @@ int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const struct oc
 	}
 
 	const int s = connect_daemon(address, wait, error);
-	if (s < 0) {
+	if (s < 0 || (key_file && !(tls = open_tls(s, key_file, error)))) {
+		if (s >= 0) {
+			close(s);
+		}
+
 		free(call);
 		return -1;
 	}
@@ -343,13 +386,16 @@ int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const struct oc
 	call->address = address;
 	call->wait = wait;
 	call->error = error;
-	ocre_ipc_channel_open(&call->channel, s, ANSWER_MAX);
+	ocre_ipc_channel_open(&call->channel, s, tls, ANSWER_MAX);
 
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGPIPE);
 	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
 
 	ret = exchange(call, request, fds, answer);
+
+	ocre_ipc_channel_shutdown(&call->channel);
+	discard_sigpipe();
 
 	pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
 

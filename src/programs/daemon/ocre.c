@@ -25,10 +25,11 @@ static int read_options(int argc, char **argv)
 {
 	int i = 1;
 	const char *address = NULL;
+	const char *key_file = NULL;
 	bool allow = false;
 
 	while (i < argc) {
-		const char **value = !strcmp(argv[i], "-H") ? &address : NULL;
+		const char **value = !strcmp(argv[i], "-H") ? &address : !strcmp(argv[i], "-K") ? &key_file : NULL;
 
 		if (!allow && !strcmp(argv[i], "--allow-tcp-without-key")) {
 			allow = true;
@@ -48,7 +49,7 @@ static int read_options(int argc, char **argv)
 		i += 2;
 	}
 
-	if ((address && setenv("OCRE_SOCKET", address, 1)) ||
+	if ((address && setenv("OCRE_SOCKET", address, 1)) || (key_file && setenv("OCRE_KEY_FILE", key_file, 1)) ||
 	    (allow && setenv("OCRE_ALLOW_TCP_WITHOUT_KEY", "1", 1))) {
 		perror("setenv");
 		exit(1);
@@ -62,7 +63,8 @@ int main(int argc, char *argv[])
 	const int count = read_options(argc, argv);
 
 	if (count < 0) {
-		fprintf(stderr, "Usage: %s [-H ADDRESS] [--allow-tcp-without-key] [-v] <COMMAND>\n", argv[0]);
+		fprintf(stderr, "Usage: %s [-H ADDRESS] [-K KEY_FILE] [--allow-tcp-without-key] [-v] <COMMAND>\n",
+			argv[0]);
 		return 1;
 	}
 
@@ -105,6 +107,9 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "                            tcp://HOST:PORT (default: %s).\n",
 			OCRE_IPC_DEFAULT_SOCKET_PATH);
 		fprintf(stderr, "                            OCRE_SOCKET does the same\n");
+		fprintf(stderr,
+			"  -K KEY_FILE               The file with your key for a tcp:// address. OCRE_KEY_FILE\n");
+		fprintf(stderr, "                            does the same\n");
 		fprintf(stderr,
 			"  --allow-tcp-without-key   Use a tcp:// address of another system without encryption\n");
 		fprintf(stderr, "These must be the first options.\n");

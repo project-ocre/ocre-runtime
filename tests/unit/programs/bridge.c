@@ -79,7 +79,7 @@ static int open_pipe(void *arg, int ends[2], bool terminal)
 	return pipe2(ends, O_CLOEXEC);
 }
 
-static const struct ocre_bridge_ops ops = {connect_server, open_pipe, &bridge};
+static const struct ocre_bridge_ops ops = {connect_server, open_pipe, NULL, &bridge};
 
 void setUp(void)
 {
@@ -118,7 +118,7 @@ static void connect_client(const struct ocre_ipc_message *received)
 
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
 	client = ends[0];
-	bridge = ocre_bridge_create(&ops, ends[1], received, now);
+	bridge = ocre_bridge_create(&ops, ends[1], NULL, received, now);
 	TEST_ASSERT_NOT_NULL(bridge);
 }
 
@@ -411,7 +411,7 @@ static void test_failures(void)
 	}
 
 	fail_alloc_start(1);
-	TEST_ASSERT_NULL(ocre_bridge_create(&ops, 0, NULL, now));
+	TEST_ASSERT_NULL(ocre_bridge_create(&ops, 0, NULL, NULL, now));
 }
 
 static void test_timeouts(void)

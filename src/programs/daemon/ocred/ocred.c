@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include <ocre/ipc/address.h>
+#include <ocre/ipc/key.h>
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 
@@ -51,6 +52,9 @@
 
 static bool verbose;
 
+/* The keys for the clients in the network. NULL if they do not need one. */
+static const char *key_file;
+
 static int usage(const char *argv0)
 {
 	fprintf(stderr, "Usage: %s [options]\n", argv0);
@@ -60,6 +64,7 @@ static int usage(const char *argv0)
 	fprintf(stderr, "  -w WORKDIR               Specifies a working directory\n");
 	fprintf(stderr, "  -H ADDRESS               Listen on unix://PATH, a path, or tcp://HOST:PORT. It can be\n");
 	fprintf(stderr, "                           given several times (default: %s)\n", OCRE_IPC_DEFAULT_SOCKET_PATH);
+	fprintf(stderr, "  -K KEY_FILE              Whoever uses a tcp:// address needs a key of this file\n");
 	fprintf(stderr, "  --allow-tcp-without-key  Let everybody who can reach a tcp:// address control the daemon\n");
 	fprintf(stderr, "  -G GROUP                 The members of this group can also use the socket\n");
 	fprintf(stderr, "  -P PID_FILE              Write the process ID to this file (default: none)\n");
@@ -330,7 +335,10 @@ static void start_helper(const struct listeners *listeners, struct local *local,
 	signal(SIGCHLD, SIG_DFL);
 	pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
 
-	ocred_helper_run(local, client, remote, can_wait, verbose);
+	const struct ocred_client info = {
+		.socket = client, .remote = remote, .key_file = key_file, .can_wait = can_wait};
+
+	ocred_helper_run(local, &info, verbose);
 	ocre_local_close(local);
 
 	exit(0);
@@ -426,7 +434,7 @@ int main(int argc, char *argv[])
 		{0},
 	};
 
-	while ((opt = getopt_long(argc, argv, "+hvw:H:G:P:l:", long_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+hvw:H:K:G:P:l:", long_options, NULL)) != -1) {
 		int rc = 0;
 
 		switch (opt) {
@@ -440,6 +448,9 @@ int main(int argc, char *argv[])
 				break;
 			case 'H':
 				rc = add_address(&listeners, optarg);
+				break;
+			case 'K':
+				rc = set_option(&key_file, "Key file");
 				break;
 			case 'G':
 				rc = set_option(&group, "Group");
@@ -476,10 +487,30 @@ int main(int argc, char *argv[])
 		remote = remote || !listeners.items[i].address.path;
 	}
 
-	if (remote && !allow_without_key) {
+	if (key_file && allow_without_key) {
+		fprintf(stderr, "Use either a key or --allow-tcp-without-key\n\n");
+		return usage(argv[0]);
+	}
+
+	if (key_file && !remote) {
+		fprintf(stderr, "The key is only for a tcp:// address, and there is none\n\n");
+		return usage(argv[0]);
+	}
+
+	if (remote && !key_file && !allow_without_key) {
 		fprintf(stderr,
-			"Everybody who can reach a tcp:// address could control this daemon. If this is what you "
-			"want, use --allow-tcp-without-key\n");
+			"Everybody who can reach a tcp:// address could control this daemon. Use -K KEY_FILE. If you "
+			"do not want a key, use --allow-tcp-without-key\n");
+		return 1;
+	}
+
+	/* The file is read again for each client, but it is better to find an error now */
+
+	struct ocre_error error = {0};
+
+	if (key_file && ocre_ipc_key_read(key_file, NULL, NULL, &error)) {
+		fprintf(stderr, "%s\n", error.text);
+		ocre_error_clear(&error);
 		return 1;
 	}
 
@@ -512,7 +543,6 @@ int main(int argc, char *argv[])
 		goto finish_pid_file;
 	}
 
-	struct ocre_error error = {0};
 	struct local *local = ocre_local_open(workdir, false, &error);
 	if (!local) {
 		fprintf(stderr, "%s\n", error.text);
@@ -539,7 +569,7 @@ int main(int argc, char *argv[])
 
 	fprintf(stderr, "\n");
 
-	if (remote) {
+	if (remote && !key_file) {
 		fprintf(stderr,
 			"Warning: there is no key, so everybody who can reach the tcp:// address can control this "
 			"daemon\n");
