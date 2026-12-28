@@ -24,10 +24,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board:
-          - sim
-          - mps2-an521 # QEMU, for the library
-          - qemu-armv7a # QEMU, for the command line
+        include:
+          - board: sim
+            suites: lib ocre context container client_context client_container input_output programs download
+          - board: sim
+            suites: cli
+          - board: mps2-an521 # QEMU
+            suites: lib ocre context container client_context client_container input_output programs download
+          - board: qemu-armv7a # QEMU
+            suites: cli
     steps:
       - name: Clean other workspace
         run: rm -rf ../.west
@@ -43,6 +48,6 @@ jobs:
       - name: Configure git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # Most of the time is for building NuttX, which the suites share, so there is only one job for each board
+      # Most of the time is for building NuttX, so the suites that share a build are in the same job
       - name: Build and run
-        run: tests/system/nuttx/run_suites.sh ${{ matrix.board }}
+        run: tests/system/nuttx/run_suites.sh ${{ matrix.board }} ${{ matrix.suites }}
