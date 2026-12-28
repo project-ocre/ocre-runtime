@@ -21,6 +21,7 @@
  */
 
 extern const struct ocre_vfs_driver ocre_vfs_null_driver;	/**< A file that is always empty */
+extern const struct ocre_vfs_driver ocre_vfs_random_driver;	/**< Random numbers, also for keys */
 extern const struct ocre_vfs_driver ocre_vfs_timer_driver;	/**< A file to read each time that a timer expires */
 extern const struct ocre_vfs_driver ocre_vfs_timerfd_driver;	/**< A file that works like a timerfd of Linux */
 extern const struct ocre_vfs_driver ocre_vfs_tcp_client_driver; /**< Connections to a server */

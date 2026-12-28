@@ -170,6 +170,9 @@ class Target:
     #: Another one, which does not lead to the test
     other_interface = None
 
+    #: It has random numbers that are good enough for keys
+    has_secure_random = True
+
     #: A GPIO port where pin 0 can be used as an output
     gpio_port = None
 
@@ -720,6 +723,8 @@ class Zephyr(Target):
 
 
 class Firmware(Zephyr):
+    has_secure_random = False
+
     def __init__(self, build_dir):
         self.build_dir = build_dir
         # Inside of QEMU, this is the computer
@@ -878,6 +883,7 @@ class Nuttx(Target):
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     has_connected_button = True
+    has_secure_random = False
     container_port = 2324
     has_shutdown = False
     can_signal_processes = False
@@ -1062,6 +1068,7 @@ class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
     system = "nuttx-board"
     has_connected_button = False
+    has_secure_random = True
     ssh_port = 2222
     interface = "wlan0"
     other_interface = "lo"

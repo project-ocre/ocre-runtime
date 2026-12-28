@@ -537,6 +537,8 @@ void test_invalid_devices(void)
 		"/../x=null",
 		"/dev/x=null,",
 		"/dev/x=null,option",
+		"/dev/x=random,nowait=1",
+		"/dev/x=random,nonblock",
 		"/dev/x=timerfd,every=1",
 		"/dev/x=timer,every=0",
 		"/dev/x=timer,every=",
@@ -674,6 +676,33 @@ void test_filesystem(void)
 void test_null(void)
 {
 	run(LIST("null"), NULL, NULL, LIST("/dev/null=null"));
+}
+
+/* The simulators have no source of random numbers, so they need CONFIG_OCRE_VFS_RANDOM_TEST */
+
+void test_random(void)
+{
+	const struct ocre_container_args args = {
+		.argv = LIST("random"),
+		.devices = LIST("/dev/random=random", "/dev/urandom=random,nowait"),
+	};
+	struct ocre_container *containers[2];
+
+	/* Nobody owns them, so there can be several at the same time */
+
+	for (int i = 0; i < 2; i++) {
+		containers[i] = create("vfs.wasm", &args);
+		TEST_ASSERT_NOT_NULL(containers[i]);
+	}
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
+	}
+
+	for (int i = 0; i < 2; i++) {
+		expect_success(containers[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i], NULL));
+	}
 }
 
 void test_timer(void)
@@ -1159,7 +1188,7 @@ void test_every_device(void)
 	int listener;
 
 	snprintf(echo, sizeof(echo), "/net/echo=tcp_client,dst=127.0.0.1,port=%d", start_server(&listener));
-	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null", "/dev/tick=timer", echo));
+	run(LIST("every_device"), NULL, NULL, LIST("/dev/null=null", "/dev/tick=timer", "/dev/random=random", echo));
 	stop_server(listener);
 }
 
@@ -2589,6 +2618,7 @@ int main(void)
 	RUN_TEST(test_list);
 	RUN_TEST(test_filesystem);
 	RUN_TEST(test_null);
+	RUN_TEST(test_random);
 	RUN_TEST(test_timer);
 	RUN_TEST(test_timerfd);
 	RUN_TEST(test_limit);

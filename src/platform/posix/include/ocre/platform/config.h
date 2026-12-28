@@ -31,6 +31,7 @@
 #define CONFIG_OCRE_VFS			 1    /**< The virtual files */
 #define CONFIG_OCRE_VFS_MAX_FILES	 256  /**< How many virtual files each container can have open */
 #define CONFIG_OCRE_VFS_NULL		 1    /**< The driver 'null' */
+#define CONFIG_OCRE_VFS_RANDOM		 1    /**< The driver 'random' */
 #define CONFIG_OCRE_VFS_TIMER		 1    /**< The driver 'timer' */
 #define CONFIG_OCRE_VFS_TIMERFD		 1    /**< The driver 'timerfd' */
 #define CONFIG_OCRE_VFS_TCP_CLIENT	 1    /**< The driver 'tcp_client' */

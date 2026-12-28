@@ -89,6 +89,9 @@ static const struct ocre_vfs_driver *const builtin_drivers[] = {
 #ifdef CONFIG_OCRE_VFS_NULL
 	&ocre_vfs_null_driver,
 #endif
+#ifdef CONFIG_OCRE_VFS_RANDOM
+	&ocre_vfs_random_driver,
+#endif
 #ifdef CONFIG_OCRE_VFS_TIMER
 	&ocre_vfs_timer_driver,
 #endif

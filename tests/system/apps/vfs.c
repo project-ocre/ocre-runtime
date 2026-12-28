@@ -374,6 +374,75 @@ static int test_timerfd(void)
 
 /* What the documentation says about every file that is not a regular one (docs/using/vfs/Mounting.md) */
 
+/* Both files of the driver random. The program must not notice which system it is. */
+
+static int check_random(const char *path)
+{
+	/* What each read returns, although there is room for more */
+
+	static const struct {
+		size_t size, expected;
+	} reads[] = {{1, 1}, {16, 16}, {255, 255}, {256, 256}, {257, 256}, {4096, 256}};
+	char numbers[2][32] = {{0}};
+	struct pollfd pfd = {.events = POLLIN | POLLOUT};
+	struct stat st;
+
+	int fd = open(path, O_RDWR);
+	CHECK(fd >= 0);
+	CHECK(!fstat(fd, &st) && S_ISCHR(st.st_mode) && !st.st_size);
+
+	for (size_t i = 0; i < sizeof(reads) / sizeof(reads[0]); i++) {
+		CHECK(read(fd, large[0], reads[i].size) == (ssize_t)reads[i].expected);
+	}
+
+	/* All the buffers together count as one */
+
+	const struct iovec parts[] = {{large[0], 200}, {large[1], 200}};
+
+	CHECK(readv(fd, parts, 2) == 256);
+
+	/* It is ready since the first read, so nothing waits anymore */
+
+	pfd.fd = fd;
+	CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == (POLLIN | POLLOUT));
+	CHECK(!fcntl(fd, F_SETFL, O_NONBLOCK));
+
+	/* If they are the same, the file always returns the same ones. The probability that this happens to random
+	 * numbers is 1 / 2^256.
+	 */
+
+	for (int i = 0; i < 2; i++) {
+		CHECK(read(fd, numbers[i], sizeof(numbers[i])) == sizeof(numbers[i]));
+	}
+
+	CHECK(memcmp(numbers[0], numbers[1], sizeof(numbers[0])));
+
+	/* This is discarded, also if it is much */
+
+	CHECK(write(fd, "hello", 5) == 5);
+	CHECK(write(fd, large[0], 4096) == 4096);
+	CHECK(!close(fd));
+
+	fd = open(path, O_WRONLY);
+	CHECK(fd >= 0);
+	CHECK(FAILS(read(fd, numbers[0], 1), EBADF));
+	CHECK(!close(fd));
+
+	/* The C library reads again until it has everything */
+
+	FILE *file = fopen(path, "r");
+	CHECK(file);
+	CHECK(fread(large[0], 1, 5000, file) == 5000);
+	CHECK(!fclose(file));
+
+	return 0;
+}
+
+static int test_random(void)
+{
+	return check_random("/dev/random") || check_random("/dev/urandom");
+}
+
 static int check_every_device(const char *path, mode_t type)
 {
 	const struct timespec times[2] = {{.tv_sec = 1}, {.tv_sec = 1}};
@@ -431,6 +500,7 @@ static int test_every_device(void)
 
 	CHECK(!check_every_device("/dev/null", S_IFCHR));
 	CHECK(!check_every_device("/dev/tick", S_IFCHR));
+	CHECK(!check_every_device("/dev/random", S_IFCHR));
 	CHECK(!check_every_device("/net/echo", S_IFSOCK));
 
 	/* The directories that lead to them */
@@ -2635,6 +2705,7 @@ int main(int argc, char **argv)
 	} tests[] = {
 		{"list", test_list},
 		{"null", test_null},
+		{"random", test_random},
 		{"timer", test_timer},
 		{"timerfd", test_timerfd},
 		{"poll_mixed", test_poll_mixed},
