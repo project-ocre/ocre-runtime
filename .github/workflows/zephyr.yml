@@ -105,8 +105,12 @@ jobs:
         run: |
           . /opt/zephyr-venv/bin/activate
           CERTIFICATES=$(grep '^/' ocre-runtime/src/samples/firmware/certificates.conf | paste -s -d ';' -)
-          west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr \
-            -- -DCONFIG_BUILD_OUTPUT_META=y "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
+          set -- -DCONFIG_BUILD_OUTPUT_META=y "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES"
+          case "${{ matrix.board }}" in
+            # With the network of the computer. Otherwise, it needs a special network interface.
+            native_sim*) set -- "$@" -DEXTRA_CONF_FILE=boards/overlay-nsos.conf ;;
+          esac
+          west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr -- "$@"
 
       - name: Create the SBOM and the licenses of the firmware
         # Zephyr cannot do it for the simulator
@@ -173,3 +177,37 @@ jobs:
             echo "[ERROR] Expected log not found: $EXPECTED_LOG"
             exit 1
           fi
+
+  test-firmware:
+    name: Command Line (${{ matrix.board }}, as published)
+    needs: build-zephyr
+    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
+    strategy:
+      matrix:
+        board:
+          - native_sim/native/64
+    steps:
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Set sane board name
+        run: |
+          BOARD=${{ matrix.board }}
+          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> $GITHUB_ENV
+
+      - name: Download the firmware
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
+        with:
+          name: ocre-zephyr-${{ env.BOARD_NAME }}-firmware
+          path: build
+
+      - name: Run test
+        run: |
+          chmod +x build/zephyr/zephyr.exe
+          tests/system/cli/test_cli.py firmware --published build

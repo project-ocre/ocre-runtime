@@ -97,6 +97,8 @@ SOMETIMES = (
      "After a restart, somebody has to connect the board to the network. This needs --connect."),
     ("has_https", BOARDS, "This needs --certificates"),
     ("has_network", BOARDS, "This needs --address"),
+    ("has_public_server", LINUX + FIRMWARE,
+     "Only for the firmware for the boards, with --published"),
     ("has_two_terminals", BOARDS,
      "The second terminal needs --address"),
     ("has_wasi_sdk", LINUX + FIRMWARE,
@@ -106,10 +108,21 @@ SOMETIMES = (
     ("start_delay", BOARDS, "As can_crash"),
 )
 
+# Only for a firmware that is built as for the users, with --published
+PUBLISHED = (
+    ("has_https", ("zephyr-sim", "nuttx-sim", "nuttx-qemu"),
+     "Only the firmware for the boards has https"),
+    ("has_https", BOARDS,
+     "It only trusts public authorities, and not the ones of the test. test_public_server checks it."),
+    ("has_test_options", FIRMWARE,
+     "It does not have them"),
+)
 
-def compare(target, missing):
+
+def compare(target, missing, published):
     """missing: the names that the target does not have. Returns what is different from the lists."""
-    allowed = {name for name, names, _ in SKIPS if target in names}
+    reasons = SKIPS + PUBLISHED if published else SKIPS
+    allowed = {name for name, names, _ in reasons if target in names}
     sometimes = {name for name, names, _ in SOMETIMES if target in names}
     return [f"{target} does not have {name}. If this is right, add the reason to skips.py."
             for name in sorted(missing - allowed - sometimes)] + [

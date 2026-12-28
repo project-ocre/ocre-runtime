@@ -35,6 +35,9 @@ class Terminal:
     # Command of the shell that prints the status of the last one, and nothing else
     status_command = None
 
+    # The messages of the system, which can be between the lines of the output. They are not on the screen of the test.
+    log = None
+
     # The commands that ended, in all the terminals, and if they succeeded
     finished = []
 
@@ -58,7 +61,8 @@ class Terminal:
     @property
     def screen(self):
         """What was written and is not expected yet"""
-        text = COLOR.sub(b"", self.raw)
+        text = self.log.sub(b"", self.raw) if self.log else self.raw
+        text = COLOR.sub(b"", text)
         text = text.replace(b"\r", b"").replace(b"\0", b"")
         return text.decode("utf-8", "replace")[self.start:]
 
@@ -180,6 +184,11 @@ class LinuxTerminal(ProcessTerminal):
 class ZephyrShell:
     status_command = "retval"
 
+    # A message of the log. If the shell waits for a command, it first removes the prompt, and shows it again after it.
+    log = re.compile(rb"(?P<erased>\x1b\[\d+D\x1b\[J)?"
+                     rb"(?:(?:\x1b\[[0-9;]*m)*\[\d\d:\d\d:\d\d\.\d{3},\d{3}\] (?:\x1b\[[0-9;]*m)*<\w{3}> [^\n]*(?:\n|$))+"
+                     rb"(?(erased)(?:(?:\x1b\[[0-9;]*m)*ocre:~\$ )?)")
+
     def setup(self):
         self.type("\r")
         self.expect("$ ", 60)
@@ -202,8 +211,14 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
     prompt = "ocre:~$ "
 
     def __init__(self, build_dir):
-        super().__init__(["west", "build", "-d",
-                          build_dir, "-t", "run"], raw=True)
+        program = os.path.abspath(os.path.join(
+            build_dir, "zephyr", "zephyr.exe"))
+        if os.path.exists(program):
+            # The simulator. The flash is a file in the current directory.
+            super().__init__([program], raw=True, cwd=build_dir)
+        else:
+            super().__init__(["west", "build", "-d",
+                              build_dir, "-t", "run"], raw=True)
         # It can still have to build something
         self.expect(self.prompt, 120)
         self.setup()
@@ -286,6 +301,7 @@ class NuttxShell:
     prompt = "nsh> "
     status_command = "echo $?"
     is_paused = False
+    log = re.compile(rb"<(?:err|wrn|inf|dbg)> \w+: [^\n]*(?:\n|$)")
 
     # It tells the number of each program that it starts for a pipe
     background = re.compile(r"^sh \[\d+:\d+\]\n", re.MULTILINE)

@@ -705,7 +705,7 @@ class Images(TestCase):
                 server.url("closed.wasm"): not_complete,
                 server.url("incomplete.wasm"): not_complete,
                 f"http://{target.server}:1/x.wasm": f"Failed to connect to '{target.server}': Connection refused",
-                f"ftp://{target.server}/x.wasm": "Only http and https are supported"}.items():
+                f"ftp://{target.server}/x.wasm": target.only_http}.items():
             with self.subTest(url):
                 self.refuses(f"ocre pull {url}",
                              f"Pulling '{url.rsplit('/', 1)[1]}' from '{url}'\nFailed to download '{url}': {reason}")
@@ -840,8 +840,8 @@ class Redirections(TestCase):
     @needs("has_network")
     def test_invalid(self):
         for location, reason in {None: "The server answered with the status 302\n",
-                                 "ftp://127.0.0.1/x": "Only http and https are supported\n",
-                                 "file:///etc/passwd": "Only http and https are supported\n",
+                                 "ftp://127.0.0.1/x": f"{target.only_http}\n",
+                                 "file:///etc/passwd": f"{target.only_http}\n",
                                  "mailto:a": "", "http://": ""}.items():
             with self.subTest(location):
                 server.redirections["old"] = (302, location)
@@ -1708,6 +1708,7 @@ class NuttxDaemon(TestCase):
                 [int(line[priority]) for line in lines[1:] if line[program] != daemon and line[kind] == "Task"])
 
     @needs("has_network")
+    @needs("has_test_options")
     def test_busy_containers(self):
         # NuttX always runs the thread with the highest priority. So everything that controls the containers has to be
         # above them: ocred, also what it does for a command, the shell and the ocre command.
@@ -1811,6 +1812,7 @@ class NuttxDaemon(TestCase):
         target.start_daemon()
         self.assertStatus("CREATED", "c", second)
 
+    @needs("has_test_options")
     def test_silent_client(self):
         # A program that connects and sends nothing gives its place back after 10 seconds
         for _ in range(8):
@@ -1840,6 +1842,7 @@ class NuttxDaemon(TestCase):
         self.ok(f"request {arguments} > /tmp/answer.txt")
         return self.ok("cat /tmp/answer.txt; rm /tmp/answer.txt")
 
+    @needs("has_test_options")
     def test_invalid_requests(self):
         # The rules are in the unit tests. This is what a client in another language gets.
         self.assertRegex(self.request("info"),
@@ -1871,6 +1874,7 @@ class NuttxDaemon(TestCase):
         self.ok('request -c "ocre 1 create%image=cli.wasm%id=c%%"')
         self.assertStatus("CREATED", "c")
 
+    @needs("has_test_options")
     def test_reasons(self):
         # The code is for a program, and the text is what the ocre command shows
         self.ok("ocre run -d -n c cli.wasm wait")
@@ -1895,6 +1899,7 @@ class NuttxDaemon(TestCase):
         self.assertEqual("ocre 1 error not_running\nmessage=Container 'c' is not running\n\n",
                          self.request("attach%id=c", "-f 3"))
 
+    @needs("has_test_options")
     def test_remove_while_nobody_reads_the_logs(self):
         # ocred needs the list of the containers to start them. It must not wait for a user who stopped the output of a
         # terminal, because then nobody else gets an answer either.
@@ -1911,6 +1916,7 @@ class NuttxDaemon(TestCase):
         first.wait(5)
         self.assertEqual({"boot": ("RUNNING", "cli.wasm")}, self.containers())
 
+    @needs("has_test_options")
     def test_client_leaves(self):
         # At any time: before ocred has the request, before the container starts, and later
         self.ok("ocre create -n c cli.wasm wait")
@@ -1991,6 +1997,7 @@ class NuttxDaemon(TestCase):
                     self.assertEqual("137\n", self.ok(f"ocre wait {name}"))
                 self.assertStatus(status, name)
 
+    @needs("has_test_options")
     def test_client_does_not_read(self):
         # The socket keeps 1024 bytes, so the list does not fit
         names = [f"a-container-with-a-long-name-{i:02}" for i in range(25)]
@@ -2766,6 +2773,21 @@ class TcpServer(TestCase):
                              "Failed to create container: The option 'interface' does not work on this system")
 
 
+class PublicServer(TestCase):
+    """The firmware of a release, with a server in the internet. The other tests have their own servers and authorities."""
+
+    @needs("has_public_server")
+    def test_public_server(self):
+        # GitHub sends the client to another server, which has a large certificate. So it needs the most memory, also
+        # while other containers run and somebody uses SSH. The file is not a program, but every file can be an image.
+        self.ok("ocre run -d -n c cli.wasm wait")
+        self.pulled.append("license")
+        self.ok(
+            "ocre pull https://github.com/project-ocre/ocre-runtime/raw/main/LICENSE license", timeout=120)
+        self.assertGreater(self.images()["license"][1], 10000)
+
+
+@needs("has_test_options")
 class SharedMemory(TestCase):
     """Containers with the ocre:shared_heap capability"""
 
@@ -3979,6 +4001,7 @@ class Logs(TestCase):
         self.assertEqual("two\n", self.ok("ocre logs c > /dev/null"))
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_reader_gone(self):
         self.ok("ocre run -d -n c cli.wasm repeat 50000", timeout=60)
         self.ok("ocre wait c", timeout=60)
@@ -4248,6 +4271,7 @@ class Pipes(TestCase):
     """The input and output of the command, with other programs"""
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_large_output(self):
         # Nothing is lost, even if it is slow to read, and more than what the log keeps
         self.ok(f"seq {target.log_size // 3} > large.txt")
@@ -4266,6 +4290,7 @@ class Pipes(TestCase):
             self.ok(f"rm {name}.txt")
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_reader_gone(self):
         # The program is told that nobody reads its output, and exits
         self.assertEqual("y\n", self.ok(
@@ -4274,6 +4299,7 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_two_terminals")
+    @needs("has_test_options")
     def test_kill_with_endless_output(self):
         second.start_command("yes | ocre run -n c cli.wasm cat > /dev/null")
         second.wait(1)
@@ -4305,6 +4331,7 @@ class Pipes(TestCase):
         self.ok("rm out.txt")
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_detached_does_not_keep_the_pipe(self):
         # A detached container has no input, so the program before the pipe must not wait for somebody to read
         self.assertEqual("c\n", self.ok(
@@ -4325,6 +4352,7 @@ class Pipes(TestCase):
         second.finish_command()
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_kill_with_blocked_output(self):
         # Nobody reads it, but the pipe is open
         write = target.group(first, "yes | ocre run -n c cli.wasm cat")
@@ -4577,6 +4605,7 @@ class Attach(TestCase):
         self.assertLess(slow, size // 2)
 
     @needs("has_redirection")
+    @needs("has_test_options")
     def test_container_does_not_read(self):
         # It has an input, but more arrives than what fits before it. The user can still leave.
         self.ok("ocre run -d -i -n c cli.wasm wait")
@@ -4720,6 +4749,10 @@ def main():
     board = programs.add_parser("board", help="with the firmware for Zephyr")
     nuttx_board = programs.add_parser(
         "nuttx-board", help="with the firmware for NuttX")
+    for arguments in (firmware, nuttx, board, nuttx_board):
+        arguments.add_argument(
+            "--published", action="store_true",
+            help="the firmware is the one for the users, without the options of the tests")
     for arguments in (board, nuttx_board):
         arguments.add_argument(
             "serial", help="serial port with the console of the board, such as /dev/ttyACM0")
@@ -4769,16 +4802,16 @@ def main():
     elif args.target == "nuttx-board":
         target = targets.NuttxBoard(
             args.serial, args.address, args.server, args.certificates,
-            args.connect and args.connect.read().splitlines())
+            args.connect and args.connect.read().splitlines(), args.published)
     elif args.target == "board":
         target = targets.Board(
             args.serial, args.address, args.server, args.certificates,
-            args.connect and args.connect.read().splitlines())
+            args.connect and args.connect.read().splitlines(), args.published)
     else:
         target = targets.Firmware(args.build_dir)
 
     differences = skips.compare(
-        target.system, {name for name in needed if not getattr(target, name)})
+        target.system, {name for name in needed if not getattr(target, name)}, getattr(args, "published", False))
     if differences:
         sys.exit("\n".join(differences))
 
