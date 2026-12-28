@@ -245,15 +245,6 @@ static ssize_t read_input(void *arg, void *data, size_t size)
 	return len > 0 ? len : 0;
 }
 
-static bool ignore_output(void *arg, const void *data, size_t len)
-{
-	(void)arg;
-	(void)data;
-	(void)len;
-
-	return true;
-}
-
 /* Receive the request and the files. Returns an error if it is not valid. Then it is the answer. If the client is gone
  * or takes too long, received is false after this. The main thread does not wait for the connection before that.
  */
@@ -321,7 +312,7 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 
 static void execute(struct client *client, const struct ocre_ipc_message *request, struct ocre_ipc_message *answer)
 {
-	const struct ocre_platform_stream input = {.read = read_input, .write = ignore_output, .arg = client};
+	const struct ocre_platform_stream input = {.read = read_input, .arg = client};
 	const struct ocred_execution execution = {
 		.context = context,
 		.fds = client->fds,

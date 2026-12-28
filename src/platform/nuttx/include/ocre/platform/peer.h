@@ -23,11 +23,6 @@ static inline int ocre_platform_check_peer(int socket, const char *system_path, 
 	return 0;
 }
 
-static inline char *ocre_platform_explain_access(const char *path)
-{
-	(void)path;
-
-	return NULL;
-}
+char *ocre_platform_explain_access(const char *path);
 
 #endif /* OCRE_PLATFORM_PEER_H */

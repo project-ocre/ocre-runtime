@@ -38,6 +38,10 @@ static ssize_t stream_write(struct file *filep, const char *buffer, size_t size)
 {
 	const struct ocre_platform_stream *stream = filep->f_priv;
 
+	if (!stream->write) {
+		return -EBADF;
+	}
+
 	return stream->write(stream->arg, buffer, size) ? (ssize_t)size : -EPIPE;
 }
 

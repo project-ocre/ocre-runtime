@@ -298,23 +298,12 @@ static ssize_t tls_recv(void *arg, struct webclient_tls_connection *connection, 
 	return rc < 0 ? to_errno(rc) : rc;
 }
 
-static int tls_get_poll_info(void *arg, struct webclient_tls_connection *connection, struct webclient_poll_info *info)
-{
-	/* This is only for clients that do not block */
-
-	(void)arg;
-	(void)connection;
-	(void)info;
-
-	return -ENOTSUP;
-}
-
+/* The others are only for clients that do not block, and for proxies */
 static const struct webclient_tls_ops tls_ops = {
 	.connect = tls_connect,
 	.send = tls_send,
 	.recv = tls_recv,
 	.close = tls_close,
-	.get_poll_info = tls_get_poll_info,
 };
 
 static void init_tls(struct download *download)

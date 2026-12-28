@@ -459,6 +459,16 @@ class General(TestCase):
         self.assertEqual("hello\n", self.ok(
             "ocre run --rm cli.wasm out hello"))
 
+    def test_wait_for_the_output(self):
+        # A program can ask if it is possible to write, before it does
+        self.assertEqual("writable\n", self.ok(
+            "ocre run --rm cli.wasm writable"))
+        # Also when nobody sees it
+        self.ok("ocre run -d -n c cli.wasm writable")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("writable\n", self.ok("ocre logs c"))
+        self.ok("ocre rm c")
+
     def test_long_forms(self):
         self.assertEqual("c\n", self.ok(
             "ocre container create -n c cli.wasm out hello"))
