@@ -56,7 +56,7 @@ python3 tests/system/cli/test_cli.py daemonless build/src/programs/daemonless/oc
 sudo tests/system/cli/gpio_sim.sh remove
 ```
 
-In a container, such as a Devcontainer, run the script on the computer, and start the container with `--privileged -v /dev:/dev`. If the chip is not there, these cases are skipped. CI has a job with it.
+In a container, such as a Devcontainer, run the script on the computer, and start the container with `--privileged -v /dev:/dev -v /sys/kernel/config:/sys/kernel/config`. If the chip is not there, these cases are skipped. CI has a job with it.
 
 The case for the driver [`mmio`](../../using/vfs/drivers/mmio.md) needs registers that nobody uses. **Only run it in a virtual machine.** Set `OCRE_TEST_REGISTERS` to the address of a device there, and run it as root. For example, the machine `virt` of QEMU for Arm has a clock at `0x9010000`. The case never reads or writes the registers. CI does not run it, but the [unit tests](UnitTests.md) use the same code with usual files.
 

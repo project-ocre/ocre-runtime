@@ -33,7 +33,7 @@ create)
     line=0
     for name in $NAMES; do
         mkdir $CHIP/bank0/line$line
-        echo $name > $CHIP/bank0/line$line/name
+        echo "$name" > $CHIP/bank0/line$line/name
         line=$((line + 1))
     done
     echo 1 > $CHIP/live
