@@ -68,6 +68,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `apps-shell-ctrl-c.patch` ([4501](https://github.com/apache/nuttx-apps/pull/4501)) | With a pipe, Ctrl-C only ends the last program |
 | `nuttx-crypto-des.patch` | The crypto of NuttX, which the SSH server needs, always has DES. This adds `CONFIG_CRYPTO_SW_DES`, to leave it out: its license wants an acknowledgement in the advertising of your product |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
+| `nuttx-wait-signal.patch`, `apps-shell-signal-status.patch` | The exit status of a command after Ctrl-C is 1 and not 130 |
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
 | `nuttx-local-closed-files.patch` | `ocred` refuses a request with "Expected 3 file descriptors, but got 0" if the program closes its connection right after it, for example with [`cancel_fd`](../building/application/OcreLibrary.md#cancel-a-call-that-waits) |
 | `nuttx-pty-nonblock.patch` | A container with a [pseudo terminal](../using/vfs/drivers/bind.md) can wait for ever, although the driver opens it with `O_NONBLOCK` |

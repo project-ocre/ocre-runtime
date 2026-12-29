@@ -1,0 +1,237 @@
+sched: Tell the parent which signal ended a child.
+
+waitpid() and waitid() reported a program that a signal had ended as one that
+returned 1, and so did SIGCHLD. WIFSIGNALED() was always 0. So a shell could not
+know that the user pressed Ctrl-C. Now they work as in POSIX.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/include/nuttx/sched.h b/include/nuttx/sched.h
+--- a/include/nuttx/sched.h
++++ b/include/nuttx/sched.h
+@@ -426,6 +426,7 @@
+ 
+   uint8_t ch_flags;                 /* Child status:  See CHILD_FLAG_* defines */
+   uint8_t ch_stopsig;               /* Signal that stopped the child           */
++  uint8_t ch_termsig;               /* Signal that ended the child, or 0       */
+   pid_t   ch_pid;                   /* Child task ID                           */
+ #ifdef CONFIG_SCHED_PROCESS_GROUPS
+   pid_t   ch_pgid;                  /* Child process group ID at exit          */
+@@ -567,6 +568,10 @@
+ #  endif
+ #endif
+ 
++  /* The end of the group ***************************************************/
++
++  uint8_t tg_termsig;               /* Signal that ends the group, or 0     */
++
+   /* Group membership *******************************************************/
+ 
+ #ifdef HAVE_GROUP_MEMBERS
+diff --git a/include/sys/wait.h b/include/sys/wait.h
+--- a/include/sys/wait.h
++++ b/include/sys/wait.h
+@@ -40,28 +40,31 @@
+  * Encoded is as follows as 2 bytes of _info(MS) then two bytes of code (LS).
+  * Code:
+  *   0 - Child has exited, info is the exit code.
++ *   1-0x7e - The signal with this number ended the child, info is 0.
+  *   0x7f - Child has stopped, info is the signal that stopped it.
+  *   0xffff (all of the 2 bytes) - Child has continued.
+- *   Other values - Not implemented
+  */
+ 
+ #define WEXITSTATUS(s)  (((s) >> 8) & 0xff) /* Return exit status */
+ #define WIFEXITED(s)    (((s) & 0xff) == 0) /* True: Child exited normally */
+ 
+ #define WIFCONTINUED(s) ((s) == 0xffff)     /* True: Child has been continued */
+-#define WIFSIGNALED(s)  (0)                 /* True: Child exited due to uncaught signal */
++
++/* True: Child exited due to uncaught signal */
++
++#define WIFSIGNALED(s)  (((s) & 0x7f) != 0 && ((s) & 0x7f) != 0x7f)
+ 
+ /* True: Child is currently stopped */
+ 
+ #define WIFSTOPPED(s)   (((s) & 0xff) == 0x7f)
+ 
+ #define WSTOPSIG(s)     (((s) >> 8) & 0xff) /* Return signal number that caused process to stop */
+-#define WTERMSIG(s)     (((s) >> 8) & 0x7f) /* Return signal number that caused process to terminate */
+-#define WCOREDUMP(s)    (((s) >> 8) & 0x80) /* True: Child has produced a core dump */
++#define WTERMSIG(s)     ((s) & 0x7f)        /* Return signal number that caused process to terminate */
++#define WCOREDUMP(s)    ((s) & 0x80)        /* True: Child has produced a core dump */
+ 
+ /* Make a status value in the encoding above (not POSIX, as on other
+- * systems): the status of a child that exited with r (s is 0), and the
+- * status of a child that the signal s stopped.
++ * systems): the status of a child that exited with r (s is 0) or that the
++ * signal s ended (r is 0), and the status of a child that s stopped.
+  */
+ 
+ #define W_EXITCODE(r, s) (((r) << 8) | (s))
+diff --git a/sched/sched/sched.h b/sched/sched/sched.h
+--- a/sched/sched/sched.h
++++ b/sched/sched/sched.h
+@@ -54,6 +54,8 @@
+ 
+ #define WAIT_STOPPED(signo)      ((((signo) & 0xff) << 8) | 0x7f)
+ #define WAIT_CONTINUED           0xffff
++#define WAIT_EXITED(status)      (((status) & 0xff) << 8)
++#define WAIT_SIGNALED(signo)     ((signo) & 0x7f)
+ 
+ /* The state of a task is indicated both by the task_state field of the TCB
+  * and by a series of task lists.  All of these tasks lists are declared
+diff --git a/sched/sched/sched_waitid.c b/sched/sched/sched_waitid.c
+--- a/sched/sched/sched_waitid.c
++++ b/sched/sched/sched_waitid.c
+@@ -102,6 +102,11 @@
+       info->si_code   = CLD_CONTINUED;
+       info->si_status = SIGCONT;
+     }
++  else if (child->ch_termsig != 0)
++    {
++      info->si_code   = CLD_KILLED;
++      info->si_status = child->ch_termsig;
++    }
+   else
+     {
+       info->si_code   = CLD_EXITED;
+@@ -418,7 +423,8 @@
+ 
+       if (!retains && child_selected(info, idtype, id, options))
+         {
+-          if (info->si_code == CLD_EXITED && (options & WNOWAIT) == 0)
++          if ((info->si_code == CLD_EXITED || info->si_code == CLD_KILLED) &&
++              (options & WNOWAIT) == 0)
+             {
+               nxsched_reaped(info->si_pid);
+             }
+diff --git a/sched/sched/sched_waitpid.c b/sched/sched/sched_waitpid.c
+--- a/sched/sched/sched_waitpid.c
++++ b/sched/sched/sched_waitpid.c
+@@ -179,9 +179,13 @@
+         {
+           *stat_loc = WAIT_CONTINUED;
+         }
++      else if (info.si_code == CLD_KILLED)
++        {
++          *stat_loc = WAIT_SIGNALED(info.si_status);
++        }
+       else
+         {
+-          *stat_loc = info.si_status << 8;
++          *stat_loc = WAIT_EXITED(info.si_status);
+         }
+     }
+ 
+diff --git a/sched/signal/sig_default.c b/sched/signal/sig_default.c
+--- a/sched/signal/sig_default.c
++++ b/sched/signal/sig_default.c
+@@ -227,6 +227,17 @@
+    * child pthread.
+    */
+ 
++  /* The parent wants to know what ended the process, except if it already
++   * ends for another reason.
++   */
++
++#ifdef HAVE_GROUP_MEMBERS
++  if ((rtcb->group->tg_flags & GROUP_FLAG_EXITING) == 0)
++#endif
++    {
++      rtcb->group->tg_termsig = signo;
++    }
++
+ #ifdef HAVE_GROUP_MEMBERS
+   /* Kill all of the children of the task.  This will not kill the currently
+    * running task/pthread (this_task).  It will kill the main thread of the
+diff --git a/sched/task/task_exithook.c b/sched/task/task_exithook.c
+--- a/sched/task/task_exithook.c
++++ b/sched/task/task_exithook.c
+@@ -155,7 +155,8 @@
+            * of the task group exits.
+            */
+ 
+-          child->ch_status = status;
++          child->ch_status  = status;
++          child->ch_termsig = ctcb->group->tg_termsig;
+ #ifdef CONFIG_SCHED_USER_IDENTITY
+           child->ch_uid    = ctcb->group->tg_uid;
+ #endif
+@@ -348,9 +349,8 @@
+       nxtask_exitusage(pgrp, ctcb);
+       nxtask_groupexit(pgrp, chgrp->tg_pid);
+ 
+-      /* Create the siginfo structure.  We don't actually know the cause.
+-       * That is a bug. Let's just say that the child task just exited
+-       * for now.
++      /* Create the siginfo structure.  The child exited, or a signal ended
++       * it.
+        */
+ 
+       /* Zero the whole siginfo first: sigaction-queued signals carry a
+@@ -361,7 +361,8 @@
+ 
+       memset(&info, 0, sizeof(siginfo_t));
+       info.si_signo           = SIGCHLD;
+-      info.si_code            = CLD_EXITED;
++      info.si_code            = chgrp->tg_termsig != 0 ?
++                                CLD_KILLED : CLD_EXITED;
+       info.si_errno           = OK;
+       info.si_value.sival_ptr = NULL;
+       info.si_pid             = chgrp->tg_pid;
+@@ -370,7 +371,8 @@
+ #else
+       info.si_uid             = 0;
+ #endif
+-      info.si_status          = pgrp->tg_exitcode;
++      info.si_status          = chgrp->tg_termsig != 0 ?
++                                chgrp->tg_termsig : pgrp->tg_exitcode;
+ 
+       /* Send the signal to one thread in the group */
+ 
+@@ -417,9 +419,8 @@
+ 
+ #endif /* CONFIG_SCHED_CHILD_STATUS */
+ 
+-      /* Create the siginfo structure.  We don't actually know the cause.
+-       * That is a bug. Let's just say that the child task just exited
+-       * for now.
++      /* Create the siginfo structure.  The child exited, or a signal ended
++       * it.
+        */
+ 
+       /* Zero the whole siginfo first: sigaction-queued signals carry a
+@@ -430,7 +431,8 @@
+ 
+       memset(&info, 0, sizeof(siginfo_t));
+       info.si_signo           = SIGCHLD;
+-      info.si_code            = CLD_EXITED;
++      info.si_code            = ctcb->group->tg_termsig != 0 ?
++                                CLD_KILLED : CLD_EXITED;
+       info.si_errno           = OK;
+       info.si_value.sival_ptr = NULL;
+       info.si_pid             = ctcb->group->tg_pid;
+@@ -439,7 +441,8 @@
+ #else
+       info.si_uid             = 0;
+ #endif
+-      info.si_status          = status;
++      info.si_status          = ctcb->group->tg_termsig != 0 ?
++                                ctcb->group->tg_termsig : status;
+ 
+       /* Send the signal.  We need to use this internal interface so that we
+        * can provide the correct si_code value with the signal.
+@@ -542,7 +545,9 @@
+ 
+           if (group->tg_statloc != NULL)
+             {
+-              *group->tg_statloc = status << 8;
++              *group->tg_statloc = group->tg_termsig != 0 ?
++                                   WAIT_SIGNALED(group->tg_termsig) :
++                                   WAIT_EXITED(status);
+             }
+         }
+ 
