@@ -81,8 +81,9 @@ And then you can proceed to building one of the sample applications below.
 | Not proposed yet | The network of QEMU with `mps2/an521`, after there was no buffer for a packet. Without it, nothing arrives anymore, for example during a download with https | Not in Zephyr yet |
 | Not proposed yet | The time of `pthread_cond_timedwait()` and similar functions. Without it, they can end up to 1 ms too early. In `native_sim`, a container that uses a timer can then stop the whole program | Not in Zephyr yet |
 | Not proposed yet | Sending without waiting. Without it, a send with `O_NONBLOCK` waits up to one second if there is no free network buffer | Not in Zephyr yet |
+| Not proposed yet | Busy threads on Cortex-M. Without it, a busy thread can keep the others with the same priority from running, for example the other threads of its container. This happens if the clock interrupts a thread that begins to wait | Not in Zephyr yet |
 
-If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you need the corrections if your containers use the network, and the pull requests for the Pico Plus 2 W. Without them, Zephyr says that it does not find the board. Use the same branch, or a version of Zephyr that has all of them.
+If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you need the corrections if your containers use the network or more than one thread, and the pull requests for the Pico Plus 2 W. Without them, Zephyr says that it does not find the board. Use the same branch, or a version of Zephyr that has all of them.
 
 When there is a release with all of them, `west.yml` goes back to it.
 
