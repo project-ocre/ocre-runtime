@@ -30,7 +30,12 @@
  */
 #define COLLECT_MS	  10
 
-/* How long the client can take to close the connection after it has everything */
+/* After the answer, the client should close the connection first. The end that does this has to remember the connection
+ * for some time, and a small device only has a few of them. If the client does not do it, we begin.
+ */
+#define FINISH_TIMEOUT_MS 500
+
+/* How long the client can take to close the connection after we did */
 #define CLOSE_TIMEOUT_MS  2000
 
 struct ocre_bridge {
@@ -43,7 +48,8 @@ struct ocre_bridge {
 		RECEIVING, /* The request */
 		WAITING,   /* The server does what the client wants, and there can be streams */
 		ANSWERING, /* The answer of the server goes to the client */
-		CLOSING,   /* The client has everything, but maybe did not read it yet */
+		FINISHED,  /* The answer was sent, and the client should close the connection */
+		CLOSING,   /* We have closed our end, but the client maybe did not read everything yet */
 	} state;
 
 	int local; /* The connection to the server. Negative if there is none. */
@@ -365,8 +371,31 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		}
 	}
 
+	if (rc && channel->tls && (bridge->state == ANSWERING || bridge->state == FINISHED)) {
+		/* The client has closed the encryption, but the end of the connection itself comes after that. Wait for
+		 * it, or we would still be the first one.
+		 */
+
+		ocre_platform_tls_close(channel->tls);
+		channel->tls = NULL;
+		channel->out_len = 0;
+		close_fd(&bridge->local);
+		bridge->state = FINISHED;
+		bridge->deadline = now + FINISH_TIMEOUT_MS;
+		return true;
+	}
+
 	if (rc) {
 		return false;
+	}
+
+	if (bridge->state == FINISHED && now >= bridge->deadline) {
+		/* If it was closed completely now, the client could lose what it did not read yet */
+
+		ocre_ipc_channel_shutdown(channel);
+		bridge->state = CLOSING;
+		bridge->deadline = now + CLOSE_TIMEOUT_MS;
+		return true;
 	}
 
 	if (bridge->state != WAITING && now >= bridge->deadline) {
@@ -397,11 +426,8 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		}
 
 		if (!channel->out_len && !copy_answer(bridge)) {
-			/* If it was closed now, the client could lose what it did not read yet */
-
-			ocre_ipc_channel_shutdown(channel);
-			bridge->state = CLOSING;
-			bridge->deadline = now + CLOSE_TIMEOUT_MS;
+			bridge->state = FINISHED;
+			bridge->deadline = now + FINISH_TIMEOUT_MS;
 		}
 	}
 
