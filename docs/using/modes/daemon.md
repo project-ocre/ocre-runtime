@@ -109,7 +109,7 @@ What it does depends on the command:
 | `ocre pull` | Cancels the download |
 | Any other | Ends the command |
 
-You get the shell back at once, or when the container has ended. If it does not end, press Ctrl-C again. This is the same if the command is a part of a pipeline, such as `ocre logs -f web | cat`. The exit status is 130, but not always for `ocre attach`.
+If this kills the container, you get the shell back when it has ended. If this takes too long, press Ctrl-C again. In all the other cases, you get the shell back at once. This is the same if the command is a part of a pipeline, such as `ocre logs -f web | cat`. The exit status is 130, but not always for `ocre attach`.
 
 If the terminal is gone, for example because a connection was lost, `ocre attach` leaves the container running. The other commands do the same as with Ctrl-C.
 
