@@ -180,7 +180,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell` or `v
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 - `tests/system/zephyr/shell` - Tests the `ocre` command of the monolithic mode, with several shells at the same time
-- `tests/system/zephyr/vfs` - Tests the [virtual files](../../using/vfs/README.md) and, except on `native_sim`, the POSIX timers of the Ocre SDK
+- `tests/system/zephyr/vfs` - Tests the [virtual files](../../using/vfs/README.md) and the POSIX timers of the Ocre SDK
 
 To run the test:
 
