@@ -1,0 +1,52 @@
+libs/libc: Fail if the path is too long in openat() and the similar functions.
+
+These functions put the path of the directory and the path that they get
+together. If the result did not fit, they used the beginning of it, which is
+the path of another file. For example, unlinkat() could delete this other file.
+Now they fail with ENAMETOOLONG.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/libs/libc/misc/lib_getfullpath.c b/libs/libc/misc/lib_getfullpath.c
+--- a/libs/libc/misc/lib_getfullpath.c
++++ b/libs/libc/misc/lib_getfullpath.c
+@@ -45,7 +45,8 @@
+  *
+  * Returned Value:
+  *   Zero on success.  -EINVAL if path or fullpath is NULL.  -ENOENT if
+- *   path is an empty string.
++ *   path is an empty string.  -ENAMETOOLONG if the full path does not fit in
++ *   fulllen bytes.
+  *
+  ****************************************************************************/
+ 
+@@ -66,7 +67,11 @@
+     {
+       /* The path is absolute, then dirfd is ignored. */
+ 
+-      strlcpy(fullpath, path, fulllen);
++      if (strlcpy(fullpath, path, fulllen) >= fulllen)
++        {
++          return -ENAMETOOLONG;
++        }
++
+       return 0;
+     }
+ 
+@@ -103,7 +108,13 @@
+           return -ENOTDIR;
+         }
+ 
+-      strlcat(fullpath, path, fulllen);
++      /* A path that is cut off would be the one of another file */
++
++      if (strlcat(fullpath, path, fulllen) >= fulllen)
++        {
++          return -ENAMETOOLONG;
++        }
++
+       return 0;
+     }
+ }
