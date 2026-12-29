@@ -366,7 +366,7 @@ static void receive_error(int fd, struct ocre_error *error)
 		len = ocre_process_read_text(fd, &text);
 	} while (len > 0 || (len < 0 && errno == EINTR));
 
-	ocre_error_set(error, message.code, "%s", text.len ? text.text : "Not enough memory");
+	ocre_process_set_error(error, message.code, &text);
 	free(text.text);
 }
 
