@@ -388,13 +388,20 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
  * called while the container runs. But if the container is already waiting for input, it still gets this from the old
  * one.
  *
- * The container has its own copy of the file descriptor. So the caller can close it, and still has to do this.
+ * On NuttX, the container has its own copy of the file descriptor. So the caller can close it, and still has to do
+ * this.
+ *
+ * On Zephyr, a container cannot read a terminal itself, so ocre_container_start_and_wait() and ocre_container_start()
+ * do it. The file descriptor must be valid until they return, and a new one is only for the next time that the
+ * container starts. In a file descriptor of ocre_platform_open_stream(), such as a shell, somebody types: it must not
+ * block, the container gets complete lines, and Ctrl-C is ignored, so look for it yourself. From others, such as a
+ * socket, the container gets everything as it is.
  *
  * This is only for a container that was created with -1 as its standard input. Before the first call, this is the one
  * of this program. For a detached container, use ocre_container_attach().
  *
- * Only the Ocre Library on NuttX has this. On Linux and Zephyr it always fails, and the clients of the daemon do not
- * have this function.
+ * The Ocre Library has this on NuttX, and on Zephyr if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero. On Linux, it always
+ * fails. In a client of the daemon, it is only for the next time that the container starts.
  *
  * @param container A pointer to the container
  * @param stdin_fd The file descriptor to read from. With a negative number, the container has no input: it only finds

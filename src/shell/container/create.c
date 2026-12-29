@@ -249,7 +249,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	int exit_status = 0;
 
 	if (run) {
-		ocre_container_set_foreground(container, session->io->out, session->io->err);
+		ocre_shell_use_terminal(session, container);
 
 		const int rc = ocre_container_start_and_wait(container, &exit_status, session->io->cancel, &error);
 		if (rc > 0) {

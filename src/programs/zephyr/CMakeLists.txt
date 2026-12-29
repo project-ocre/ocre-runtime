@@ -71,12 +71,13 @@ foreach(header library context container)
     set(header ${CMAKE_CURRENT_LIST_DIR}/../../ocre/include/ocre/${header}.h)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${header})
     file(READ ${header} content)
-    string(REGEX MATCHALL "ocre_[a-z0-9_]+\\(" functions "${content}")
+    # Only the declarations: a comment can also have the name of a function that the client does not have
+    string(REGEX MATCHALL "\n[a-z][^\n(]*[ *]ocre_[a-z0-9_]+\\(" functions "${content}")
     list(APPEND api_functions ${functions})
 endforeach()
 
 list(REMOVE_DUPLICATES api_functions)
-list(TRANSFORM api_functions REPLACE "ocre_(.+)\\(" "ocre_\\1=ocre_client_\\1")
+list(TRANSFORM api_functions REPLACE "^.*[ *]ocre_(.+)\\(" "ocre_\\1=ocre_client_\\1")
 target_compile_definitions(OcreShell PRIVATE ${api_functions})
 
 target_include_directories(OcreShell

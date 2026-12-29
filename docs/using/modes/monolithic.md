@@ -56,7 +56,7 @@ NuttX and Zephyr are also different from each other:
 | The server | The program `ocred`, which can be stopped and started again | A thread of the firmware, which is always there |
 | The `ocre` command | A program | A command of the shell. It runs in the thread of the shell |
 | The input and output of a command | [Files and pipes](#files-and-pipes) are possible | Only the shell |
-| The input of a container that is not detached | The one of the command | It has none |
+| The input of a container that is not detached | The one of the command | What you type in the shell |
 | The shell over the network | [SSH](../RemoteShell.md#nuttx) | [SSH](../RemoteShell.md#zephyr) |
 | Another computer can control the containers | With the [remote control](../RemoteControl.md#nuttx-and-zephyr), if it is in the build | The same |
 | Another program can control the containers | Yes, with the [client library](../../building/application/ClientLibrary.md) | Your application has the context itself, and calls the functions of the [Ocre Library](../../building/application/OcreLibrary.md) |
@@ -135,11 +135,12 @@ With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not p
 ### Input and output
 
 - The output and the errors of a container both go to the shell. Files and pipes as input and output are not possible.
-- A container that is not detached has no input, so it reads the end of the input at once. Create it with `-d -i`, and use [`ocre attach`](../cli/ocre.md#container-attach).
+- A container that is not detached gets what you type, one line at a time. A line can have at most 127 characters, and Backspace deletes the last one. After Ctrl-D at the start of a line, the container finds the end of its input, until it starts again.
+- With MCUmgr, a container that is not detached has no input, so it finds the end of it at once.
 
 ### Ctrl-C
 
-It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command.
+It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command. If the command runs a container that is not detached, the container gets them.
 
 A download with `ocre pull` cannot be interrupted.
 

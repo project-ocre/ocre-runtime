@@ -127,8 +127,6 @@ static void forget_user(struct client *client)
 
 /* The next functions run in the thread of the client */
 
-#ifdef CONFIG_OCRE_CONTAINER_INPUT
-
 /* Only one client can give its input to a container. If it already reads the one of another client, this one has to
  * keep it.
  */
@@ -164,23 +162,6 @@ static void release_input(struct client *client)
 		pthread_mutex_unlock(&mutex);
 	}
 }
-
-#else
-
-/* A container that is not detached has no input */
-
-static void use_input(struct client *client, struct ocre_container *container)
-{
-	(void)client;
-	(void)container;
-}
-
-static void release_input(struct client *client)
-{
-	(void)client;
-}
-
-#endif
 
 static void set_foreground(void *arg, struct ocre_container *container, bool keep)
 {

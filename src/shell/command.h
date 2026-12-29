@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <ocre/ocre.h>
 #include <ocre/shell/shell.h>
@@ -86,6 +87,18 @@ int ocre_shell_cmd_container_stop(const struct ocre_shell_session *session, int 
  * @return The container, or NULL if there is no such container, after telling the user
  */
 struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id);
+
+/** @brief Connect a container to the terminal of the user, for the next time that it starts without '-d' */
+static inline void ocre_shell_use_terminal(const struct ocre_shell_session *session, struct ocre_container *container)
+{
+	ocre_container_set_foreground(container, session->io->out, session->io->err);
+
+	/* On the other systems, it is the input of this program, and the container has it anyway */
+
+	if (session->io->in != STDIN_FILENO) {
+		ocre_container_set_input(container, session->io->in);
+	}
+}
 
 /**
  * @brief Check a name that the user has typed

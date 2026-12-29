@@ -338,6 +338,13 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 	return 0;
 }
 
+int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
+{
+	record("input(%s %d) ", container->id, stdin_fd);
+
+	return 0;
+}
+
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys, struct ocre_error *error)
 {

@@ -823,6 +823,10 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	ocre_container_set_foreground(container, -1, -1);
 
+	if (!container->explicit_stdio[0]) {
+		container->stdio[0] = STDIN_FILENO;
+	}
+
 	return wait.cancelled ? 1 : rc ? -1 : 0;
 }
 
@@ -1018,6 +1022,17 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 	if (!container->explicit_stdio[2]) {
 		container->stdio[2] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
 	}
+
+	return 0;
+}
+
+int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
+{
+	if (!container || container->detached || container->explicit_stdio[0]) {
+		return -1;
+	}
+
+	container->stdio[0] = stdin_fd;
 
 	return 0;
 }

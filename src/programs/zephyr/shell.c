@@ -29,6 +29,12 @@
 struct terminal {
 	const struct shell *sh;
 	bool stuck;
+
+	/* A container reads what the user types. This is in the thread of the server, and only one can read it. So this
+	 * one also looks for the end, for who waits for the command.
+	 */
+	atomic_t in_use;
+	atomic_t cancelled;
 };
 
 /* The functions of Zephyr wait without a limit. Returns false if the rest was thrown away. */
@@ -98,10 +104,10 @@ static bool write_to_shell(void *arg, const void *data, size_t len)
 #define CTRL_C		0x03
 
 /* While a command runs, its shell does not read what the user types */
-static ssize_t read_from_shell(void *arg, void *data, size_t size)
+static ssize_t read_from_shell(const struct terminal *terminal, void *data, size_t size)
 {
 	size_t len = 0;
-	const struct shell *sh = ((struct terminal *)arg)->sh;
+	const struct shell *sh = terminal->sh;
 
 	/* An error means that the terminal is gone, for example because the connection of SSH was lost. The shell only
 	 * ends after its command, and nobody can log in again before that.
@@ -110,6 +116,22 @@ static ssize_t read_from_shell(void *arg, void *data, size_t size)
 	const int error = sh->iface->api->read(sh->iface, data, size, &len);
 
 	return error ? error : (ssize_t)len;
+}
+
+/* For a container, or for who is attached to one */
+static ssize_t read_input(void *arg, void *data, size_t size)
+{
+	struct terminal *terminal = arg;
+
+	atomic_set(&terminal->in_use, true);
+
+	const ssize_t len = read_from_shell(terminal, data, size);
+
+	if (len < 0 || memchr(data, CTRL_C, len)) {
+		atomic_set(&terminal->cancelled, true);
+	}
+
+	return len;
 }
 
 struct cancel {
@@ -124,7 +146,15 @@ static ssize_t read_cancel(void *arg, void *data, size_t size)
 {
 	const struct cancel *cancel = arg;
 
-	if (k_uptime_get() - cancel->start_time < CANCEL_AFTER_MS) {
+	if (atomic_cas(&cancel->terminal->cancelled, true, false)) {
+		/* After this, the container does not read anymore, and the user can also cancel what comes next */
+
+		atomic_set(&cancel->terminal->in_use, false);
+		*(char *)data = CTRL_C;
+		return 1;
+	}
+
+	if (atomic_get(&cancel->terminal->in_use) || k_uptime_get() - cancel->start_time < CANCEL_AFTER_MS) {
 		return 0;
 	}
 
@@ -141,7 +171,7 @@ int ocre_shell_zephyr(const struct shell *sh, size_t argc, char **argv)
 	struct terminal terminal = {.sh = sh};
 	const struct ocre_platform_stream functions = {
 		.write = write_to_shell,
-		.read = has_user ? read_from_shell : NULL,
+		.read = has_user ? read_input : NULL,
 		.arg = &terminal,
 	};
 
