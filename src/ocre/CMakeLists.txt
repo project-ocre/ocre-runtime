@@ -19,6 +19,7 @@ target_sources(OcreCore
     sha256/sha256.c
     util/detach_keys.c
     util/directory.c
+    util/file.c
     util/line.c
     util/names.c
     util/rm_rf.c

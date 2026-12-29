@@ -12,8 +12,10 @@ target_sources(OcreOci
     digest.c
     document.c
     files.c
+    info.c
     json.c
     layer.c
+    names.c
     needs.c
     reference.c
     text.c

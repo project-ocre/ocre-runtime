@@ -28,6 +28,17 @@ ocre_add_unit_test(oci_names
     LIBRARIES OcreTestOci
 )
 
+ocre_add_unit_test(oci_image_names
+    SOURCES image_names.c
+    LIBRARIES OcreTestOci
+    WRAP write
+)
+
+ocre_add_unit_test(oci_info
+    SOURCES info.c
+    LIBRARIES OcreTestOci
+)
+
 ocre_add_unit_test(oci_json
     SOURCES json.c
     LIBRARIES OcreTestOci
