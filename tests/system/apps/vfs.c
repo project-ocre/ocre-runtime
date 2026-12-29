@@ -563,6 +563,7 @@ static int test_vectors(void)
 
 	memset(large, 'x', sizeof(large));
 	CHECK(writev(fd, too_large, 3) == 65536 + 64);
+	memset(large, 'y', sizeof(large));
 	CHECK(lseek(fd, 0, SEEK_SET) == 0);
 	CHECK(readv(fd, too_large, 3) == 65536 + 64);
 	CHECK(!memcmp(large[0], "abcdefgx", 8) && large[1][5599] == 'x');
@@ -1406,9 +1407,9 @@ static int test_udp(bool is_told)
 	CHECK(write(server, buffer, received) == received);
 	CHECK(read(client, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "hello", 5));
 
-	/* The same multicast address as above, for IPv6. Not all the systems have this. */
+	/* The same multicast address as above, for IPv6. A system without IPv6 does not know this form. */
 
-	CHECK(FAILS(write(server, "[::ffff:e000:1]:9\nhello", 23), EACCES) || !is_told);
+	CHECK(FAILS(write(server, "[::ffff:e000:1]:9\nhello", 23), EACCES) || errno == EINVAL);
 
 	return 0;
 }

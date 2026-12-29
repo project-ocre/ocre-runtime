@@ -1861,8 +1861,9 @@ static void test_udp_server(void)
 
 	/* Nobody is there. The answer is about somebody else for the next datagram, so the file does not tell it. */
 
-	const int nobody = find_port();
+	int nobody = 0;
 
+	close(udp_on(AF_INET, &nobody));
 	TEST_ASSERT_EQUAL_INT(1, send_to(server, "127.0.0.1", nobody, "x"));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(server, &timeout));
 
