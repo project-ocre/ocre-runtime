@@ -105,6 +105,9 @@ struct ocre_container_files {
 	 * The file descriptors for the standard input, output and error, or negative for the ones that do not change.
 	 * They have priority over what the container uses otherwise, and what it writes to them is not in the log. The
 	 * container has its own copies, so the caller can close them, and still has to do this. NULL for none.
+	 *
+	 * The ones for the output have no effect if the container was created with its own standard output or error,
+	 * because then the runtime engine writes to these files itself.
 	 */
 	const int *own;
 
