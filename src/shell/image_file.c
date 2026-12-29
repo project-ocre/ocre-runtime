@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -41,9 +40,10 @@ static int usage_load(const struct ocre_shell_session *session)
 	return -1;
 }
 
+/* Also with something else than http. Then the download tells what is possible. */
 static bool is_url(const char *file)
 {
-	return !strncasecmp(file, "http://", strlen("http://")) || !strncasecmp(file, "https://", strlen("https://"));
+	return strstr(file, "://");
 }
 
 int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc, char **argv)

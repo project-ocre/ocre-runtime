@@ -1193,6 +1193,7 @@ static void test_image_load(void)
 
 	ASSERT_ACCEPTED("load HTTP://host/a", "download(HTTP://host/a fd=2 name=- platform=-) ");
 	ASSERT_ACCEPTED("load -t c https://host/a", "download(https://host/a fd=2 name=c platform=-) ");
+	ASSERT_ACCEPTED("load ftp://host/a", "download(ftp://host/a fd=2 name=- platform=-) ");
 
 	snprintf(command, sizeof(command), "load %s", tmp_path("missing"));
 	TEST_ASSERT_EQUAL_INT(1, run(command));

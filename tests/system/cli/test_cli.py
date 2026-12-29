@@ -17,6 +17,10 @@ import faulthandler
 import functools
 import hashlib
 import http.server
+import importlib.machinery
+import importlib.util
+import io
+import json
 import os
 import pathlib
 import re
@@ -28,6 +32,7 @@ import socketserver
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -46,6 +51,12 @@ import examples  # noqa: E402 pylint: disable=wrong-import-position
 from guards import select  # noqa: E402 pylint: disable=wrong-import-position
 
 APPS = ROOT / "tests/system/apps"
+
+# The script of the users, which has no ending
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("ocre_image", str(ROOT / "ocre-sdk/tools/ocre-image"))
+ocre_image = importlib.util.module_from_spec(importlib.util.spec_from_loader("ocre_image", _loader))
+_loader.exec_module(ocre_image)
 
 CTRL_C = "\x03"
 CTRL_X = "\x18"
@@ -95,7 +106,7 @@ OUTSIDE = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
 
 
 # A proxy gets the complete URL, and not only the path
-URL_FOR_PROXY = "http://ocre.invalid/cli.wasm"
+URL_FOR_PROXY = "http://ocre.invalid/cli.tar"
 
 # The password is "p@ss:/"
 PROXY_LOGIN = "user:p%40ss%3a%2F"
@@ -165,22 +176,22 @@ class ImageServer:
                     self.end_headers()
                     self.wfile.write(text)
                     return
-                if name == "closed.wasm":
+                if name == "closed.tar":
                     # Not even a status
                     return
-                if name == "slow.wasm":
+                if name == "slow.tar":
                     # The rest never comes
                     self.send_response(200)
                     self.send_header("Content-Length",
-                                     str(len(images["data.wasm"])))
+                                     str(len(images["data.tar"])))
                     self.end_headers()
-                    self.wfile.write(images["data.wasm"][:50000])
+                    self.wfile.write(images["data.tar"][:50000])
                     self.wfile.flush()
                     stop.wait()
                     return
-                if name == "steady.wasm":
+                if name == "steady.tar":
                     # It takes some seconds, but there is always something new
-                    data = images["cli.wasm"]
+                    data = images["cli.tar"]
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
@@ -190,27 +201,27 @@ class ImageServer:
                         self.wfile.flush()
                         time.sleep(0.7)
                     return
-                if name == "chunked.wasm":
+                if name == "chunked.tar":
                     # The length is not known in advance
                     self.protocol_version = "HTTP/1.1"
                     self.send_response(200)
                     self.send_header("Transfer-Encoding", "chunked")
                     self.send_header("Connection", "close")
                     self.end_headers()
-                    data = images["cli.wasm"]
+                    data = images["cli.tar"]
                     for i in range(0, len(data), 100):
                         self.wfile.write(b"%x\r\n%s\r\n" % (
                             len(data[i:i + 100]), data[i:i + 100]))
                     self.wfile.write(b"0\r\n\r\n")
                     return
-                if name == "kept-open.wasm":
+                if name == "kept-open.tar":
                     # The last chunks arrive together. Then the server waits for another request, as most do, if the
                     # client does not ask it to close the connection. So nothing more comes, not even its end.
                     self.protocol_version = "HTTP/1.1"
                     self.send_response(200)
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
-                    data = images["cli.wasm"]
+                    data = images["cli.tar"]
                     self.wfile.write(b"%x\r\n%s\r\n" % (
                         len(data) - 20, data[:-20]))
                     self.wfile.flush()
@@ -221,19 +232,19 @@ class ImageServer:
                     if self.headers.get("Connection", "").lower() != "close":
                         stop.wait(120)
                     return
-                if name == "incomplete.wasm":
+                if name == "incomplete.tar":
                     self.send_response(200)
                     self.send_header("Content-Length",
-                                     str(len(images["data.wasm"])))
+                                     str(len(images["data.tar"])))
                     self.end_headers()
-                    self.wfile.write(images["data.wasm"][:1000])
+                    self.wfile.write(images["data.tar"][:1000])
                     return
-                if name in ("no-length.wasm", "clean-end.wasm"):
+                if name in ("no-length.tar", "clean-end.tar"):
                     # Only the end of the connection tells that it is complete
                     self.send_response(200)
                     self.end_headers()
-                    self.wfile.write(images["cli.wasm"])
-                    if context and name == "clean-end.wasm":
+                    self.wfile.write(images["cli.tar"])
+                    if context and name == "clean-end.tar":
                         # TLS can tell that nothing is missing. Python does not do it when it closes the connection.
                         self.connection.settimeout(5)
                         with contextlib.suppress(OSError):
@@ -293,19 +304,46 @@ class ImageServer:
         self.server.server_close()
 
 
+def make_image(name, program, files=(), arguments=()):
+    """An image as ocre-image makes it. It does not check the program, because some are not valid on purpose."""
+    layout = ocre_image.Layout()
+    layer = ocre_image.tar([(f"{name}.wasm", program, 0o755), *files])
+    descriptor = layout.add(ocre_image.LAYER, layer)
+    settings = {"Entrypoint": [f"/{name}.wasm"], **({"Cmd": list(arguments)} if arguments else {})}
+    config = layout.add(ocre_image.CONFIG, ocre_image.to_json({
+        "os": "wasip1", "architecture": "wasm", "created": "2026-12-20T10:00:00Z", "config": settings,
+        "rootfs": {"type": "layers", "diff_ids": [ocre_image.digest_of(layer)]}}))
+    manifest = layout.add(ocre_image.MANIFEST, ocre_image.to_json({
+        "schemaVersion": 2, "mediaType": ocre_image.MANIFEST, "config": config, "layers": [descriptor]}))
+    manifest["annotations"] = {ocre_image.NAME_ANNOTATION: f"{name}:latest"}
+    layout.images = [manifest]
+    return layout.to_bytes()
+
+
+def digest_of_image(data):
+    """The digest of the only image in a file, and the size of its layer"""
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        manifest, = json.load(archive.extractfile("index.json"))["manifests"]
+        name = "blobs/sha256/" + manifest["digest"].partition(":")[2]
+        return manifest["digest"], json.load(archive.extractfile(name))["layers"][0]["size"]
+
+
 def setUpModule():
     global images, server, first, second
-    images = {
-        **{f"{name}.wasm": read_app(name) for name in ("cli", "network", "shared_heap", "sockets", "threads")},
-        **{f"{name}.wasm": data for name, data in INVALID_IMAGES.items()},
-        "loop.wasm": LOOP,
-        "old.wasm": OCRE_API,
-        "outside.wasm": OUTSIDE,
-        "data.wasm": bytes(range(256)) * 400,
+    programs = {
+        **{name: read_app(name) for name in ("cli", "network", "shared_heap", "sockets", "threads")},
+        **INVALID_IMAGES,
+        "loop": LOOP,
+        "old": OCRE_API,
+        "outside": OUTSIDE,
         # The name that the examples of the documentation use
-        "hello-world.wasm": read_app("cli"),
-        URL_FOR_PROXY: read_app("cli"),
+        "hello-world": read_app("cli"),
     }
+    images = {f"{name}.tar": make_image(name, program) for name, program in programs.items()}
+    images["data.tar"] = make_image("data", read_app("cli"), [("data", bytes(range(256)) * 400, 0o644)])
+    images[URL_FOR_PROXY] = images["cli.tar"]
+    # For the containers that are a client
+    images["text.txt"] = INVALID_IMAGES["text"]
     server = ImageServer(images)
     target.proxy = f"http://{PROXY_LOGIN}@{target.server}:{server.port}"
     target.start()
@@ -313,15 +351,15 @@ def setUpModule():
     second = target.open_terminal() if target.has_two_terminals else None
     if target.has_network:
         # They can be there from the last time, or from a firmware with images
-        for name in ("cli.wasm", "hello-world.wasm"):
+        for name in ("cli", "hello-world"):
             first.run(f"ocre image rm {name}")
-        pull_program()
+        load_program()
     # This does not test anything
     Terminal.finished.clear()
 
 
-def pull_program():
-    output, success = first.run(f"ocre pull {server.url('cli.wasm')}", 60)
+def load_program():
+    output, success = first.run(f"ocre load {server.url('cli.tar')}", 60)
     assert success, output
 
 
@@ -448,7 +486,7 @@ class TestCase(unittest.TestCase):
             if self.failed:
                 # The case did not remove its own ones. With a flash, the next run would find them.
                 for name in self.images():
-                    if name != "cli.wasm":
+                    if name != "cli:latest":
                         first.run(f"ocre image rm {name}")
             self.assertEqual({}, self.containers())
             self.assertEqual([], self.volumes())
@@ -486,9 +524,9 @@ class TestCase(unittest.TestCase):
         return {name: (status.strip(), image) for name, status, image in (line.split("\t") for line in lines[1:])}
 
     def images(self):
-        lines = self.ok("ocre image ls").splitlines()
-        self.assertEqual(["SHA-256", "SIZE", "NAME"], lines[0].split())
-        return {name: (digest, int(size)) for digest, size, name in (line.split("\t") for line in lines[1:])}
+        """The digest and the size of each image, by its complete name"""
+        lines = self.ok("ocre image ls --porcelain").splitlines()
+        return {name: (digest, int(size)) for name, size, digest, _, _ in (line.split("\t") for line in lines)}
 
     def volumes(self):
         lines = self.ok("ocre volume ls").splitlines()
@@ -498,7 +536,7 @@ class TestCase(unittest.TestCase):
     def pull(self, name):
         """Download a program that is only for this test"""
         self.pulled.append(name)
-        self.ok(f"ocre pull {server.url(name)}")
+        self.ok(f"ocre load {server.url(name + '.tar')}")
 
     def wait_until_ready(self, name="c"):
         """Wait until the program has written this. Then the handler is there."""
@@ -509,7 +547,7 @@ class TestCase(unittest.TestCase):
         self.fail("The program is not ready")
 
     def assertStatus(self, expected, name, terminal=None):
-        self.assertEqual((expected, "cli.wasm"),
+        self.assertEqual((expected, "cli"),
                          self.containers(terminal)[name])
 
     def wait_for_log(self, name, text):
@@ -540,35 +578,35 @@ class General(TestCase):
 
     def test_verbose(self):
         self.assertIn("ID\tSTATUS\tIMAGE\n", self.ok("ocre -v ps"))
-        output = self.ok("ocre -v run -n c cli.wasm out hello")
+        output = self.ok("ocre -v run -n c cli out hello")
         self.assertIn(target.verbose_message, output)
         self.assertIn("hello\n", output)
         # The messages are only for the user
         self.assertEqual("hello\n", self.ok("ocre logs c"))
         self.ok("ocre rm c")
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm cli.wasm out hello"))
+            "ocre run --rm cli out hello"))
 
     def test_wait_for_the_output(self):
         # A program can ask if it is possible to write, before it does
         self.assertEqual("writable\n", self.ok(
-            "ocre run --rm cli.wasm writable"))
+            "ocre run --rm cli writable"))
         # Also when nobody sees it
-        self.ok("ocre run -d -n c cli.wasm writable")
+        self.ok("ocre run -d -n c cli writable")
         self.assertEqual("0\n", self.ok("ocre wait c"))
         self.assertEqual("writable\n", self.ok("ocre logs c"))
         self.ok("ocre rm c")
 
     def test_long_forms(self):
         self.assertEqual("c\n", self.ok(
-            "ocre container create -n c cli.wasm out hello"))
+            "ocre container create -n c cli out hello"))
         self.assertEqual("hello\n", self.ok("ocre container start c"))
         self.assertEqual("0\n", self.ok("ocre container wait c"))
         self.assertEqual("hello\n", self.ok("ocre container logs c"))
         self.assertEqual(self.ok("ocre ps"), self.ok("ocre container ps"))
         self.assertEqual("c\n", self.ok("ocre container rm c"))
         self.assertEqual("c\n", self.ok(
-            "ocre container run -d -n c cli.wasm wait"))
+            "ocre container run -d -n c cli wait"))
         self.assertEqual("c\n", self.ok("ocre container pause c"))
         self.assertEqual("c\n", self.ok("ocre container unpause c"))
         self.assertEqual("c\n", self.ok("ocre container kill c"))
@@ -603,12 +641,12 @@ class General(TestCase):
         section = page.split("\n## Examples\n")[1]
         commands = [line for line in section.split("```sh\n")[1].split("```")[0].splitlines()
                     if line.startswith("ocre ")]
-        self.pulled.append("hello-world.wasm")
+        self.pulled.append("hello-world")
         expected = {
-            "pull": "\nhello-world.wasm\n",
-            "images": "\thello-world.wasm\n",
+            "pull": "\nhello-world\n",
+            "images": "\thello-world\n",
             "run": "mycontainer\n",
-            "ps": "\thello-world.wasm\n",
+            "ps": "\thello-world\n",
             "wait": "0\n",
             "rm": "mycontainer\n",
         }
@@ -622,15 +660,15 @@ class General(TestCase):
     def test_porcelain(self):
         # For scripts: the same as the lists for people, without a header, and with a format that does not change
         self.assertEqual("", self.ok("ocre ps --porcelain"))
-        self.ok("ocre run -d -n c -v data:/data cli.wasm wait")
-        self.ok("ocre create -n other cli.wasm")
-        self.assertEqual(["c\tRUNNING\tcli.wasm\t1", "other\tCREATED\tcli.wasm\t0"],
+        self.ok("ocre run -d -n c -v data:/data cli wait")
+        self.ok("ocre create -n other cli")
+        self.assertEqual(["c\tRUNNING\tcli\t1", "other\tCREATED\tcli\t0"],
                          sorted(self.ok("ocre ps --porcelain").splitlines()))
-        self.assertEqual("other\tCREATED\tcli.wasm\t0\n",
+        self.assertEqual("other\tCREATED\tcli\t0\n",
                          self.ok("ocre ps --porcelain other"))
         lines = self.ok("ocre image ls --porcelain").splitlines()
         self.assertEqual(self.images(), {name: (digest, int(size))
-                         for name, size, digest in (line.split("\t") for line in lines)})
+                         for name, size, digest, _, _ in (line.split("\t") for line in lines)})
         self.assertEqual(self.volumes(),
                          sorted(self.ok("ocre volume ls --porcelain").splitlines()))
         self.assertIn("data", self.volumes())
@@ -642,8 +680,8 @@ class General(TestCase):
             for command in ("ocre boot", "ocre shutdown"):
                 self.fails(command, f"{command}'\n")
             return
-        self.ok("ocre run -d -n c --restart always cli.wasm wait")
-        self.ok("ocre run -d -n other cli.wasm wait")
+        self.ok("ocre run -d -n c --restart always cli wait")
+        self.ok("ocre run -d -n other cli wait")
         # Nothing happens to the ones that are running
         self.assertEqual("", self.ok("ocre boot"))
         self.assertStatus("RUNNING", "c")
@@ -677,15 +715,14 @@ class General(TestCase):
             "ocre ps nothing": "Failed to get container: Container 'nothing' does not exist\n",
             "ocre ps a b": "requires at most one argument",
             "ocre images a b": "requires at most one argument",
-            "ocre image rm": "requires exactly one argument",
-            "ocre image rm a b": "requires exactly one argument",
+            "ocre image rm": "requires at least one argument",
             "ocre logs -x c": "Invalid option",
             "ocre logs -f": "requires exactly one argument",
             "ocre attach --nothing c": "Invalid option",
             "ocre attach --detach-keys": "Option '--detach-keys' needs a value",
             "ocre attach -x c": "Invalid option '-x'",
             "ocre stop -t": "Option '-t' needs a value",
-            "ocre pull a b c": "requires one or two arguments",
+            "ocre load a b": "loads one file",
         }
         for command in ("start", "stop", "kill", "pause", "unpause", "wait", "rm", "logs", "attach"):
             message = "requires exactly one argument"
@@ -702,41 +739,41 @@ class General(TestCase):
         cases = {
             "": "requires arguments",
             "-d": "requires at least one non option argument",
-            "-x cli.wasm": "Invalid option '-x'",
-            "--nothing cli.wasm": "Invalid option '--nothing'",
+            "-x cli": "Invalid option '-x'",
+            "--nothing cli": "Invalid option '--nothing'",
             "-n": "Option '-n' needs a value",
             "--restart": "Option '--restart' needs a value",
-            "-i -i cli.wasm": "can be set only once",
-            "-n A cli.wasm": "Invalid characters in container ID 'A'",
-            "A": "Invalid characters in image ID 'A'",
-            ".a": "Invalid characters in image ID '.a'",
-            "-d -d cli.wasm": "can be set only once",
-            "-n a -n b cli.wasm": "can be set only once",
-            "-r a -r b cli.wasm": "can be set only once",
-            "--rm --rm cli.wasm": "can be set only once",
-            "--restart no --restart no cli.wasm": "can be set only once",
-            "-d --restart nothing cli.wasm":
+            "-i -i cli": "can be set only once",
+            "-n A cli": "Invalid characters in container ID 'A'",
+            "A": "'A'",
+            ".a": "'.a'",
+            "-d -d cli": "can be set only once",
+            "-n a -n b cli": "can be set only once",
+            "-r a -r b cli": "can be set only once",
+            "--rm --rm cli": "can be set only once",
+            "--restart no --restart no cli": "can be set only once",
+            "-d --restart nothing cli":
                 "Failed to create container: Invalid restart policy 'nothing'. Valid are no, "
                 "on-failure[:MAX_RETRIES], always and unless-stopped\n",
-            "-r nothing cli.wasm": "Failed to create container: There is no runtime engine 'nothing'\n",
-            "-v A:/b cli.wasm": "source must be absolute path or the name of a volume",
-            "-v a/b:/b cli.wasm": "source must be absolute path or the name of a volume",
-            "-v .a:/b cli.wasm": "source must be absolute path or the name of a volume",
-            "-v a:b cli.wasm": "destination must be absolute path",
-            "-v a:/ cli.wasm": "destination must not be '/'",
-            "-v /a cli.wasm": "must be <source>:<destination>[:ro]",
-            "-v /a:/b:rw cli.wasm": "the only option is 'ro'",
-            "-v /a:/:ro cli.wasm": "destination must not be '/'",
-            "-v /a:b cli.wasm": "destination must be absolute path",
-            "-v /a:/ cli.wasm": "destination must not be '/'",
+            "-r nothing cli": "Failed to create container: There is no runtime engine 'nothing'\n",
+            "-v A:/b cli": "source must be absolute path or the name of a volume",
+            "-v a/b:/b cli": "source must be absolute path or the name of a volume",
+            "-v .a:/b cli": "source must be absolute path or the name of a volume",
+            "-v a:b cli": "destination must be absolute path",
+            "-v a:/ cli": "destination must not be '/'",
+            "-v /a cli": "must be <source>:<destination>[:ro]",
+            "-v /a:/b:rw cli": "the only option is 'ro'",
+            "-v /a:/:ro cli": "destination must not be '/'",
+            "-v /a:b cli": "destination must be absolute path",
+            "-v /a:/ cli": "destination must not be '/'",
             "-D": "Option '-D' needs a value",
-            "-D /a cli.wasm": "must be PATH=DRIVER[,OPTION[=VALUE]]...",
-            "-D a=null cli.wasm": "path must be absolute",
-            "-D /a=nothing cli.wasm": "Failed to create container: There is no driver 'nothing'\n",
-            "-D /a=null,nothing=1 cli.wasm":
+            "-D /a cli": "must be PATH=DRIVER[,OPTION[=VALUE]]...",
+            "-D a=null cli": "path must be absolute",
+            "-D /a=nothing cli": "Failed to create container: There is no driver 'nothing'\n",
+            "-D /a=null,nothing=1 cli":
                 "Failed to create container: The driver 'null' does not have the option 'nothing'\n",
-            "-D /a=timer,every=x cli.wasm": f"Failed to create container: {TIMER_OPTIONS}\n",
-            "-D /a=null -D /a=null cli.wasm": "Failed to create container: Something else is mounted on '/a'\n",
+            "-D /a=timer,every=x cli": f"Failed to create container: {TIMER_OPTIONS}\n",
+            "-D /a=null -D /a=null cli": "Failed to create container: Something else is mounted on '/a'\n",
         }
         for command in ("create", "run"):
             for options, message in cases.items():
@@ -748,45 +785,45 @@ class General(TestCase):
 
 class Images(TestCase):
     def assertImage(self, name, data):
-        self.assertEqual((hashlib.sha256(data).hexdigest(),
-                         len(data)), self.images()[name])
+        self.assertEqual(digest_of_image(data), self.images()[f"{name}:latest"])
 
     @needs("has_network")
-    def test_pull(self):
-        output = self.ok(f"ocre pull {server.url('data.wasm')}", timeout=60)
-        self.assertTrue(output.endswith("\ndata.wasm\n"), output)
-        self.assertImage("data.wasm", images["data.wasm"])
-        url = server.url("data.wasm")
-        self.refuses(f"ocre pull {url}", f"Pulling 'data.wasm' from '{url}'\n"
-                     f"Failed to download '{url}': Image 'data.wasm' already exists")
-        lines = self.ok("ocre image ls data.wasm").splitlines()
-        self.assertEqual(2, len(lines))
-        self.assertTrue(lines[1].endswith("\tdata.wasm"))
-        self.ok("ocre image rm data.wasm")
-        self.assertNotIn("data.wasm", self.images())
+    def test_load(self):
+        url = server.url("data.tar")
+        for _ in range(2):
+            # The second time, it is already there, and this is fine
+            output = self.ok(f"ocre load {url}", timeout=60)
+            self.assertEqual("Loaded data:latest\n", re.sub(r"^( *\d+%)+\n", "", output))
+            self.assertImage("data", images["data.tar"])
+        digest, size = digest_of_image(images["data.tar"])
+        self.assertEqual("NAME         DIGEST        PLATFORM     SIZE    CREATED\n"
+                         f"data:latest  {digest[7:19]}  wasip1/wasm  {(size + 512) // 1024} KB  2026-12-20\n",
+                         self.ok("ocre image ls data"))
+        self.ok("ocre image rm data")
+        self.assertNotIn("data:latest", self.images())
 
     @needs("has_network")
     def test_pull_with_another_name(self):
-        self.ok(f"ocre image pull {server.url('cli.wasm')} other.wasm")
-        self.assertImage("other.wasm", images["cli.wasm"])
+        self.ok(f"ocre load -t other {server.url('cli.tar')}")
+        self.assertImage("other", images["cli.tar"])
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm other.wasm out hello"))
-        self.ok("ocre image rm other.wasm")
+            "ocre run --rm other out hello"))
+        self.ok("ocre image rm other")
 
     @needs("has_network")
     def test_pull_in_chunks(self):
-        self.ok(f"ocre pull {server.url('chunked.wasm')}")
-        self.assertImage("chunked.wasm", images["cli.wasm"])
-        self.ok("ocre image rm chunked.wasm")
-        self.ok(f"ocre pull {server.url('kept-open.wasm')}", timeout=60)
-        self.assertImage("kept-open.wasm", images["cli.wasm"])
-        self.ok("ocre image rm kept-open.wasm")
+        self.ok(f"ocre load -t chunked {server.url('chunked.tar')}")
+        self.assertImage("chunked", images["cli.tar"])
+        self.ok("ocre image rm chunked")
+        self.ok(f"ocre load -t kept-open {server.url('kept-open.tar')}", timeout=60)
+        self.assertImage("kept-open", images["cli.tar"])
+        self.ok("ocre image rm kept-open")
 
     @needs("has_network")
     def test_pull_slowly(self):
-        self.ok(f"ocre pull {server.url('steady.wasm')}", timeout=60)
-        self.assertImage("steady.wasm", images["cli.wasm"])
-        self.ok("ocre image rm steady.wasm")
+        self.ok(f"ocre load -t steady {server.url('steady.tar')}", timeout=60)
+        self.assertImage("steady", images["cli.tar"])
+        self.ok("ocre image rm steady")
 
     @needs("has_proxy")
     @needs("has_network")
@@ -800,21 +837,21 @@ class Images(TestCase):
             with self.subTest(url):
                 server.redirections["to-proxy"] = (302, URL_FOR_PROXY)
                 server.redirections["http://ocre.invalid/from-proxy"] = (
-                    302, server.url("cli.wasm"))
+                    302, server.url("cli.tar"))
                 server.login = None
-                self.ok(f"ocre pull {url} proxy.wasm")
-                self.assertImage("proxy.wasm", images["cli.wasm"])
+                self.ok(f"ocre load -t proxy {url}")
+                self.assertImage("proxy", images["cli.tar"])
                 self.assertEqual(PROXY_LOGIN_SENT, server.login)
                 self.assertEqual(
-                    "/cli.wasm" if "from" in url else URL_FOR_PROXY, server.requests[-1])
-                self.ok("ocre image rm proxy.wasm")
+                    "/cli.tar" if "from" in url else URL_FOR_PROXY, server.requests[-1])
+                self.ok("ocre image rm proxy")
         # This is not valid, so the proxy must not get it
         server.redirections["to-proxy"] = (302, "http://")
         self.fails(
-            f"ocre pull {server.url('to-proxy')} proxy.wasm", "Failed to download")
+            f"ocre load -t proxy {server.url('to-proxy')}", "Failed to load image: ")
         self.assertEqual("/to-proxy", server.requests[-1])
         server.expected_login = "Basic other"
-        self.fails(f"ocre pull {URL_FOR_PROXY} proxy.wasm",
+        self.fails(f"ocre load -t proxy {URL_FOR_PROXY}",
                    "The proxy needs another user or password")
 
     @needs("has_network")
@@ -822,27 +859,30 @@ class Images(TestCase):
         before = self.images()
         not_complete = "The answer of the server is not complete, or not valid"
         for url, reason in {
-                server.url("missing.wasm"): "The server answered with the status 404",
-                server.url("closed.wasm"): not_complete,
-                server.url("incomplete.wasm"): not_complete,
-                f"http://{target.server}:1/x.wasm": f"Failed to connect to '{target.server}': Connection refused",
-                f"ftp://{target.server}/x.wasm": target.only_http}.items():
+                server.url("missing.tar"): "The server answered with the status 404",
+                server.url("closed.tar"): not_complete,
+                server.url("incomplete.tar"): not_complete,
+                f"http://{target.server}:1/x.tar": f"Failed to connect to '{target.server}': Connection refused",
+                f"ftp://{target.server}/x.tar": target.only_http}.items():
             with self.subTest(url):
-                self.refuses(f"ocre pull {url}",
-                             f"Pulling '{url.rsplit('/', 1)[1]}' from '{url}'\nFailed to download '{url}': {reason}")
-        url = server.url("cli.wasm")
-        self.fails(f"ocre pull {url} ../x", "Invalid characters")
-        self.fails("ocre pull nothing", "Cannot determine image name")
-        self.fails("ocre pull", "requires one or two arguments")
+                self.refuses(f"ocre load {url}", f"Failed to load image: {reason}")
+        url = server.url("cli.tar")
+        self.fails(f"ocre load -t ../x {url}", "'../x' is not a name of an image")
+        self.fails("ocre load nothing", "Failed to open 'nothing'")
         self.assertEqual(before, self.images())
 
     @needs("has_network")
     def test_invalid_images(self):
-        self.ok("ocre run -d -n other cli.wasm wait")
-        for name in INVALID_IMAGES:
+        self.ok("ocre run -d -n other cli wait")
+        for name, program in INVALID_IMAGES.items():
             with self.subTest(name):
-                self.ok(f"ocre pull {server.url(name)}.wasm")
-                _, success = first.run(f"ocre run -n c {name}.wasm")
+                if not program.startswith(HEADER):
+                    # The first bytes already tell that it is not a program
+                    self.fails(f"ocre load {server.url(name + '.tar')}", "Failed to load image: ")
+                    self.assertNotIn(f"{name}:latest", self.images())
+                    continue
+                self.ok(f"ocre load {server.url(name + '.tar')}")
+                _, success = first.run(f"ocre run -n c {name}")
                 if "c" in self.containers():
                     # It was only found out when it started
                     self.assertNotEqual("RUNNING", self.containers()["c"][0])
@@ -850,33 +890,32 @@ class Images(TestCase):
                     self.ok("ocre rm c")
                 else:
                     self.assertFalse(success)
-                self.ok(f"ocre image rm {name}.wasm")
+                self.ok(f"ocre image rm {name}")
         self.assertStatus("RUNNING", "other")
 
     @needs("has_network")
     def test_remove_used_image(self):
-        self.ok(f"ocre pull {server.url('cli.wasm')} used.wasm")
-        message = "Failed to remove image: Image 'used.wasm' is used by container 'c'"
-        self.ok("ocre run -d -n c used.wasm out hello wait")
-        self.refuses("ocre image rm used.wasm", message)
+        # Another image than "cli", because the last name of an image can never be removed while a container uses it
+        self.ok(f"ocre load -t used {server.url('data.tar')}", timeout=60)
+        message = "Failed to remove image: Image 'used' is used by container 'c'"
+        self.ok("ocre run -d -n c used out hello wait")
+        self.refuses("ocre image rm used", message)
         self.ok("ocre kill c")
-        self.refuses("ocre image rm used.wasm", message)
+        self.refuses("ocre image rm used", message)
         # So it can be started again
         self.ok("ocre start c")
         self.ok("ocre kill c")
         self.ok("ocre rm c")
-        self.ok("ocre image rm used.wasm")
-        self.assertNotIn("used.wasm", self.images())
+        self.ok("ocre image rm used")
+        self.assertNotIn("used:latest", self.images())
 
     def test_missing_image(self):
-        missing = "Image 'missing.wasm' does not exist"
         for command in ("create", "run", "run -d", "run --rm"):
-            self.refuses(f"ocre {command} -n c missing.wasm",
-                         f"Failed to create container: {missing}")
-        self.refuses("ocre image rm missing.wasm",
-                     f"Failed to remove image: {missing}")
-        self.refuses("ocre image ls missing.wasm",
-                     f"Failed to get image: {missing}")
+            self.refuses(f"ocre {command} -n c missing", "Failed to create container: There is no local image 'missing'. "
+                         "To download one, give the full name, such as ghcr.io/user/missing")
+        missing = "Image 'missing:latest' does not exist"
+        self.refuses("ocre image rm missing", f"Failed to remove image: {missing}")
+        self.refuses("ocre image ls missing", f"Failed to get image: {missing}")
         self.assertEqual({}, self.containers())
 
 
@@ -888,20 +927,18 @@ class Redirections(TestCase):
         server.requests.clear()
         self.addCleanup(server.redirections.clear)
         # If a test fails, the next one can still use this name
-        self.addCleanup(lambda: first.run("ocre image rm moved.wasm"))
+        self.addCleanup(lambda: first.run("ocre image rm moved"))
 
     def assertPulled(self, path, requests):
-        self.ok(f"ocre pull {server.url(path)} moved.wasm")
-        data = images["cli.wasm"]
-        self.assertEqual((hashlib.sha256(data).hexdigest(),
-                         len(data)), self.images()["moved.wasm"])
+        self.ok(f"ocre load -t moved {server.url(path)}")
+        self.assertEqual(digest_of_image(images["cli.tar"]), self.images()["moved:latest"])
         self.assertEqual(requests, server.requests)
-        self.ok("ocre image rm moved.wasm")
+        self.ok("ocre image rm moved")
         server.requests.clear()
 
     def assertRefused(self, path, message, requests=1):
         before = self.images()
-        self.fails(f"ocre pull {server.url(path)} moved.wasm", message)
+        self.fails(f"ocre load -t moved {server.url(path)}", message)
         self.assertEqual(before, self.images())
         self.assertEqual(requests, len(server.requests))
         server.requests.clear()
@@ -910,45 +947,45 @@ class Redirections(TestCase):
     def test_status(self):
         for status in (301, 302, 303, 307, 308):
             with self.subTest(status):
-                server.redirections["old"] = (status, server.url("cli.wasm"))
-                self.assertPulled("old", ["/old", "/cli.wasm"])
+                server.redirections["old"] = (status, server.url("cli.tar"))
+                self.assertPulled("old", ["/old", "/cli.tar"])
 
     @needs("has_network")
     def test_relative(self):
-        address = f"//{target.server}:{server.port}/cli.wasm"
-        for location, path in {"/cli.wasm": "/cli.wasm", "../cli.wasm?a=/../b": "/cli.wasm?a=/../b",
-                               "../../../cli.wasm": "/cli.wasm", address: "/cli.wasm",
-                               "/cli.wasm#end": "/cli.wasm"}.items():
+        address = f"//{target.server}:{server.port}/cli.tar"
+        for location, path in {"/cli.tar": "/cli.tar", "../cli.tar?a=/../b": "/cli.tar?a=/../b",
+                               "../../../cli.tar": "/cli.tar", address: "/cli.tar",
+                               "/cli.tar#end": "/cli.tar"}.items():
             with self.subTest(location):
                 server.redirections["a/old"] = (302, location)
                 self.assertPulled("a/old?b=/c/", ["/a/old?b=/c/", path])
         server.redirections["a/old"] = (302, "new")
-        server.redirections["a/new"] = (302, "/cli.wasm")
-        self.assertPulled("a/old", ["/a/old", "/a/new", "/cli.wasm"])
+        server.redirections["a/new"] = (302, "/cli.tar")
+        self.assertPulled("a/old", ["/a/old", "/a/new", "/cli.tar"])
 
     @needs("has_network")
     def test_several(self):
         # As many as possible
         for i in range(1, 10):
             server.redirections[f"r{i}"] = (302, f"r{i + 1}")
-        server.redirections["r10"] = (302, "cli.wasm")
-        requests = [f"/r{i}" for i in range(1, 11)] + ["/cli.wasm"]
+        server.redirections["r10"] = (302, "cli.tar")
+        requests = [f"/r{i}" for i in range(1, 11)] + ["/cli.tar"]
         self.assertPulled("r1", requests)
         # And one more
         server.redirections["r0"] = (302, "r1")
         self.assertRefused(
-            "r0", "': Too many redirections. The maximum is 10\n", 11)
+            "r0", "Failed to load image: Too many redirections. The maximum is 10\n", 11)
 
     @needs("has_network")
     def test_loop(self):
         server.redirections["loop"] = (301, "loop")
         self.assertRefused(
-            "loop", "': Too many redirections. The maximum is 10\n", 11)
+            "loop", "Failed to load image: Too many redirections. The maximum is 10\n", 11)
 
     @needs("has_network")
     def test_long(self):
         # The storage services have a signature there
-        path = "/cli.wasm?signature=" + "x" * 2000
+        path = "/cli.tar?signature=" + "x" * 2000
         server.redirections["long"] = (302, path)
         self.assertPulled("long", ["/long", path])
         path += "x" * 2000
@@ -967,14 +1004,14 @@ class Redirections(TestCase):
             with self.subTest(location):
                 server.redirections["old"] = (302, location)
                 self.assertRefused(
-                    "old", f"Failed to download '{server.url('old')}': {reason}")
+                    "old", f"Failed to load image: {reason}")
 
     @needs("has_network")
     def test_ends_badly(self):
-        server.redirections["old"] = (302, "missing.wasm")
+        server.redirections["old"] = (302, "missing.tar")
         self.assertRefused("old", "404", 2)
-        server.redirections["old"] = (302, "closed.wasm")
-        self.assertRefused("old", "Failed to download", 2)
+        server.redirections["old"] = (302, "closed.tar")
+        self.assertRefused("old", "Failed to load image: ", 2)
 
 
 class Https(TestCase):
@@ -987,7 +1024,7 @@ class Https(TestCase):
         https = ImageServer(images, context)
         self.addCleanup(https.stop)
         # If a test fails, the next one can still use this name
-        self.addCleanup(lambda: first.run("ocre image rm https.wasm"))
+        self.addCleanup(lambda: first.run("ocre image rm https"))
         return https
 
     def trusted(self, key):
@@ -995,14 +1032,14 @@ class Https(TestCase):
         return str(pathlib.Path(target.certificates, key).resolve())
 
     def assertPulled(self, url):
-        self.ok(f"ocre pull {url} https.wasm", timeout=60)
+        self.ok(f"ocre load -t https {url}", timeout=60)
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm https.wasm out hello"))
-        self.ok("ocre image rm https.wasm")
+            "ocre run --rm https out hello"))
+        self.ok("ocre image rm https")
 
     def assertRefused(self, https, message):
         before = self.images()
-        self.fails(f"ocre pull {https.url('cli.wasm')} https.wasm", message)
+        self.fails(f"ocre load -t https {https.url('cli.tar')}", message)
         self.assertEqual(before, self.images())
         # Not even the name of the image was sent
         self.assertEqual([], https.requests)
@@ -1012,28 +1049,27 @@ class Https(TestCase):
         for key in certificates.KEYS:
             with self.subTest(key):
                 https = self.serve(self.trusted(key), key)
-                self.assertPulled(https.url("cli.wasm"))
-                self.assertPulled(https.url("chunked.wasm"))
-                self.assertPulled(https.url("kept-open.wasm"))
+                self.assertPulled(https.url("cli.tar"))
+                self.assertPulled(https.url("chunked.tar"))
+                self.assertPulled(https.url("kept-open.tar"))
                 self.fails(
-                    f"ocre pull {https.url('missing.wasm')}", "404")
+                    f"ocre load {https.url('missing.tar')}", "404")
 
     @needs("has_https")
     def test_large_pull(self):
         https = self.serve(self.trusted("ec"))
-        self.ok(f"ocre pull {https.url('data.wasm')}", timeout=60)
-        self.assertEqual(hashlib.sha256(images["data.wasm"]).hexdigest(),
-                         self.images()["data.wasm"][0])
-        self.ok("ocre image rm data.wasm")
+        self.ok(f"ocre load {https.url('data.tar')}", timeout=60)
+        self.assertEqual(digest_of_image(images["data.tar"]), self.images()["data:latest"])
+        self.ok("ocre image rm data")
 
     @needs("has_https")
     def test_lost_connection(self):
         # Anybody in the network can close a connection
         https = self.serve(self.trusted("ec"))
         before = self.images()
-        for name in ("closed.wasm", "incomplete.wasm"):
-            self.fails(f"ocre pull {https.url(name)}",
-                       "Failed to download")
+        for name in ("closed.tar", "incomplete.tar"):
+            self.fails(f"ocre load {https.url(name)}",
+                       "Failed to load image: ")
         self.assertEqual(before, self.images())
 
     @needs("has_https")
@@ -1044,27 +1080,27 @@ class Https(TestCase):
             # The length of this answer is not the one of the image
             self.addCleanup(redirecting.redirections.clear)
             redirecting.redirections["old"] = (
-                302, https.url("no-length.wasm"))
+                302, https.url("no-length.tar"))
         before = self.images()
-        for url in (https.url("no-length.wasm"), https.url("old"), server.url("old")):
+        for url in (https.url("no-length.tar"), https.url("old"), server.url("old")):
             # Newer versions of curl notice by themselves that TLS did not end, and have another message
-            self.fails(f"ocre pull {url} https.wasm",
-                       "Failed to download")
+            self.fails(f"ocre load -t https {url}",
+                       "Failed to load image: ")
         self.assertEqual(before, self.images())
         if target.has_clean_end:
-            self.assertPulled(https.url("clean-end.wasm"))
+            self.assertPulled(https.url("clean-end.tar"))
         else:
-            self.fails(f"ocre pull {https.url('clean-end.wasm')} https.wasm",
+            self.fails(f"ocre load -t https {https.url('clean-end.tar')}",
                        "does not tell the length")
         # With http, somebody could change the image anyway
-        self.assertPulled(server.url("no-length.wasm"))
+        self.assertPulled(server.url("no-length.tar"))
 
     @needs("has_https")
     @needs("has_localhost")
     def test_name(self):
         # A server with several names needs to know which one it is
         https = self.serve(self.trusted("ec"), names="DNS:localhost")
-        self.assertPulled(https.url("cli.wasm", "localhost"))
+        self.assertPulled(https.url("cli.tar", "localhost"))
         self.assertEqual(["localhost"], https.names)
 
     @needs("has_https")
@@ -1078,10 +1114,10 @@ class Https(TestCase):
             "ec"), names=f"DNS:ocre.invalid,IP:{target.server}")
         address = f"ocre.invalid:{https.port}"
         server.redirections["to-proxy"] = (302,
-                                           https.url("cli.wasm", "ocre.invalid"))
-        https.redirections["from-proxy"] = (302, https.url("cli.wasm"))
-        for url, requests in ((https.url("cli.wasm", "ocre.invalid"), [address]),
-                              (https.url("chunked.wasm",
+                                           https.url("cli.tar", "ocre.invalid"))
+        https.redirections["from-proxy"] = (302, https.url("cli.tar"))
+        for url, requests in ((https.url("cli.tar", "ocre.invalid"), [address]),
+                              (https.url("chunked.tar",
                                "ocre.invalid"), [address]),
                               (server.url("to-proxy"), ["/to-proxy", address]),
                               (https.url("from-proxy", "ocre.invalid"), [address])):
@@ -1094,13 +1130,13 @@ class Https(TestCase):
                 self.assertEqual("ocre.invalid", https.names[0])
                 self.assertEqual(PROXY_LOGIN_SENT, server.login)
         wrong = self.serve(self.trusted("ec"))
-        self.fails(f"ocre pull {wrong.url('cli.wasm', 'ocre.invalid')} https.wasm",
+        self.fails(f"ocre load -t https {wrong.url('cli.tar', 'ocre.invalid')}",
                    "The certificate of the server is not for 'ocre.invalid'")
         self.assertEqual([], wrong.requests)
-        self.fails(f"ocre pull {https.url('cli.wasm', 'refused.invalid')} https.wasm",
+        self.fails(f"ocre load -t https {https.url('cli.tar', 'refused.invalid')}",
                    "The proxy does not connect to 'refused.invalid'")
         server.expected_login = "Basic other"
-        self.fails(f"ocre pull {https.url('cli.wasm', 'ocre.invalid')} https.wasm",
+        self.fails(f"ocre load -t https {https.url('cli.tar', 'ocre.invalid')}",
                    "The proxy needs another user or password")
 
     @needs("has_https")
@@ -1109,14 +1145,14 @@ class Https(TestCase):
             # It has the same name as one that is trusted
             certificates.create_authority(directory, "ec")
             self.assertRefused(self.serve(
-                directory), f"': The certificate of '{target.server}' is not trusted\n")
+                directory), f"Failed to load image: The certificate of '{target.server}' is not trusted\n")
 
     @needs("has_https")
     def test_wrong_name(self):
         https = self.serve(self.trusted(
             "ec"), names="DNS:other.example,IP:192.0.2.1")
         self.assertRefused(
-            https, f"': The certificate of the server is not for '{target.server}'\n")
+            https, f"Failed to load image: The certificate of the server is not for '{target.server}'\n")
 
     @needs("has_https")
     def test_expired(self):
@@ -1124,9 +1160,9 @@ class Https(TestCase):
             "ec"), start="20200101000000Z", end="20200201000000Z")
         if target.has_date:
             self.assertRefused(
-                https, f"': The certificate of '{target.server}' has expired, or is not valid yet\n")
+                https, f"Failed to load image: The certificate of '{target.server}' has expired, or is not valid yet\n")
         else:
-            self.assertPulled(https.url("cli.wasm"))
+            self.assertPulled(https.url("cli.tar"))
 
     @needs("has_https")
     def test_redirection(self):
@@ -1134,18 +1170,18 @@ class Https(TestCase):
         other = self.serve(self.trusted("rsa"), "rsa")
         self.addCleanup(server.redirections.clear)
         server.redirections["old"] = (302, https.url("old"))
-        https.redirections["old"] = (302, other.url("cli.wasm"))
+        https.redirections["old"] = (302, other.url("cli.tar"))
         self.assertPulled(server.url("old"))
         self.assertPulled(https.url("old"))
-        self.assertEqual(["/cli.wasm"] * 2, other.requests)
+        self.assertEqual(["/cli.tar"] * 2, other.requests)
 
     @needs("has_https")
     def test_redirection_to_http(self):
         https = self.serve(self.trusted("ec"))
-        https.redirections["old"] = (302, server.url("cli.wasm"))
+        https.redirections["old"] = (302, server.url("cli.tar"))
         before = len(server.requests)
-        self.fails(f"ocre pull {https.url('old')} https.wasm",
-                   "': The server redirects from https to http, which is not allowed\n")
+        self.fails(f"ocre load -t https {https.url('old')}",
+                   "Failed to load image: The server redirects from https to http, which is not allowed\n")
         self.assertEqual(["/old"], https.requests)
         self.assertEqual(before, len(server.requests))
 
@@ -1163,15 +1199,15 @@ class Https(TestCase):
                 (unknown, f"The certificate of '{ip}' is not trusted\n"),
                 (wrong, f"The certificate of the server is not for '{ip}'\n")):
             with self.subTest(message):
-                https.redirections["old"] = (302, other.url("cli.wasm"))
+                https.redirections["old"] = (302, other.url("cli.tar"))
                 self.fails(
-                    f"ocre pull {https.url('old')} https.wasm", message)
+                    f"ocre load -t https {https.url('old')}", message)
                 self.assertEqual([], other.requests)
 
 
 class Containers(TestCase):
     def test_life(self):
-        self.assertEqual("c\n", self.ok("ocre create -n c cli.wasm out hello"))
+        self.assertEqual("c\n", self.ok("ocre create -n c cli out hello"))
         self.assertStatus("CREATED", "c")
         self.refuses(
             "ocre wait c", "Failed to wait for container: Container 'c' has not started")
@@ -1189,7 +1225,7 @@ class Containers(TestCase):
 
     def test_detached(self):
         self.assertEqual("c\n", self.ok(
-            "ocre run -d -n c cli.wasm out hello wait"))
+            "ocre run -d -n c cli out hello wait"))
         self.assertStatus("RUNNING", "c")
         self.refuses(
             "ocre start c", "Failed to start container: Container 'c' is already running")
@@ -1203,10 +1239,10 @@ class Containers(TestCase):
             "ocre kill c", "Failed to kill container: Container 'c' is not running")
 
     def test_exited_and_stopped(self):
-        self.ok("ocre run -d -n exited cli.wasm exit 3")
+        self.ok("ocre run -d -n exited cli exit 3")
         # It can finish its work, so the exit code does not tell that the user has stopped it
         self.ok(
-            "ocre run -d -n c cli.wasm on-stop continue out ready wait")
+            "ocre run -d -n c cli on-stop continue out ready wait")
         self.wait_until_ready()
         self.ok("ocre stop c")
         self.assertEqual("3\n", self.ok("ocre wait exited"))
@@ -1225,22 +1261,22 @@ class Containers(TestCase):
     def test_kill_waits(self):
         # The container has ended when "ocre kill" returns, so the next command never has to wait
         for _ in range(20):
-            self.ok("ocre create -d -n c cli.wasm wait")
+            self.ok("ocre create -d -n c cli wait")
             for _ in range(2):
                 self.ok("ocre start c")
                 self.ok("ocre kill c")
             self.ok("ocre rm c")
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         self.ok("ocre pause c")
         self.ok("ocre kill c")
         self.assertStatus("STOPPED", "c")
-        self.ok("ocre run -d --rm -n removed cli.wasm wait")
+        self.ok("ocre run -d --rm -n removed cli wait")
         self.ok("ocre kill removed")
         self.assertEqual(["c"], list(self.containers()))
 
     @needs("can_signal_processes")
     def test_kill_takes_too_long(self):
-        self.ok("ocre run -d -n c cli.wasm out ready wait")
+        self.ok("ocre run -d -n c cli out ready wait")
         self.wait_until_ready()
         supervisors = target.supervisors()
         target.send_signal(signal.SIGSTOP, supervisors)
@@ -1260,20 +1296,21 @@ class Containers(TestCase):
     def test_exit_status(self):
         for code in (0, 1, 42, 255):
             self.assertEqual(("", f"{code}\n"), self.run_and_wait(
-                f"cli.wasm exit {code}"))
+                f"cli exit {code}"))
 
     @needs("can_change_files")
     def test_failed_start(self):
         # It is as if nobody had tried to start it
-        image = os.path.join(target.workdir, "images", "cli.wasm")
-        self.ok("ocre create -n c cli.wasm exit 3")
+        layers = os.path.join(target.workdir, "images", "layers")
+        moved = os.path.join(target.workdir, "layers")
+        self.ok("ocre create -n c cli exit 3")
         for status in ("CREATED", "EXITED"):
             with self.subTest(status):
-                # Somebody removes the file, and not with "ocre image rm", which refuses it
-                os.rename(image, f"{image}.moved")
+                # Somebody removes the files, and not with "ocre image rm", which refuses it
+                os.rename(layers, moved)
                 try:
                     self.refuses("ocre start c",
-                                 "Failed to start container: Image 'cli.wasm' does not exist")
+                                 "Failed to start container: Image 'cli' does not exist")
                     self.assertStatus(status, "c")
                     if status == "EXITED":
                         # From the last time that it could start
@@ -1282,22 +1319,22 @@ class Containers(TestCase):
                         self.refuses("ocre wait c",
                                      "Failed to wait for container: Container 'c' has not started")
                 finally:
-                    os.rename(f"{image}.moved", image)
+                    os.rename(moved, layers)
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
     @needs("has_network")
     def test_not_executed(self):
-        self.pull("outside.wasm")
-        first.run("ocre run -n c outside.wasm")
+        self.pull("outside")
+        first.run("ocre run -n c outside")
         self.assertEqual("127\n", self.ok("ocre wait c"))
         self.ok("ocre rm c")
         # This succeeds, because it is only found out after the start
-        self.ok("ocre create -d -n c outside.wasm")
+        self.ok("ocre create -d -n c outside")
         self.ok("ocre start c")
         self.assertEqual("127\n", self.ok("ocre wait c"))
         self.ok("ocre rm c")
-        first.run("ocre run --rm -n c outside.wasm")
+        first.run("ocre run --rm -n c outside")
         self.assertEqual({}, self.containers())
 
     @needs("can_change_files")
@@ -1308,7 +1345,7 @@ class Containers(TestCase):
             with self.subTest(options):
                 path = target.make_directory(first, f"source{number}")
                 self.ok(
-                    f"ocre create -n c {options.format(path)} cli.wasm out hello")
+                    f"ocre create -n c {options.format(path)} cli out hello")
                 os.rmdir(path)
                 if starts:
                     # The runtime engine opens a directory, so this can be tried again with a restart policy
@@ -1321,17 +1358,17 @@ class Containers(TestCase):
                 os.mkdir(path)
                 self.assertEqual("hello\n", self.ok("ocre start c"))
                 self.ok("ocre rm c")
-        self.refuses("ocre create -n c -v /does/not/exist:/a cli.wasm",
+        self.refuses("ocre create -n c -v /does/not/exist:/a cli",
                      "Failed to create container: Cannot use '/does/not/exist': No such file or directory")
         self.assertEqual({}, self.containers())
 
     def test_exceptions(self):
-        self.ok("ocre run -d -n other cli.wasm wait")
+        self.ok("ocre run -d -n other cli wait")
         for error in ("trap", "memory", "divide", "recurse", "call"):
             with self.subTest(error):
                 first.run("ocre rm c")
                 self.ok(
-                    f"ocre create -d -n c cli.wasm out before {error} out after")
+                    f"ocre create -d -n c cli out before {error} out after")
                 # It can be started again
                 for _ in range(2):
                     self.ok("ocre start c")
@@ -1346,48 +1383,48 @@ class Containers(TestCase):
 
     def test_arguments(self):
         self.assertEqual("args\none\ntwo words\n-d\n--rm\n",
-                         self.ok('ocre run --rm cli.wasm args one "two words" -d --rm'))
+                         self.ok('ocre run --rm cli args one "two words" -d --rm'))
 
     def test_long_line(self):
         # Nothing is lost, also if the user pastes it
         text = "0123456789" * 20
         for _ in range(3):
             with first.paused():
-                first.start_command(f"ocre run --rm cli.wasm out {text}")
+                first.start_command(f"ocre run --rm cli out {text}")
             self.assertEqual((f"{text}\n", True), first.finish_command())
 
     def test_environment(self):
         self.assertEqual("A=1\nEMPTY=\nB=x=y\n", self.ok(
-            "ocre run --rm -e A=1 -e EMPTY= -e B=x=y cli.wasm env"))
+            "ocre run --rm -e A=1 -e EMPTY= -e B=x=y cli env"))
 
     @needs("variable")
     def test_environment_of_the_command(self):
         # The options have priority over these, and the container does not get them
         self.assertEqual("A=1\n", self.ok(
-            "OCRE_WORKDIR=/does/not/exist OCRE_SOCKET=/does/not/exist ocre run --rm -e A=1 cli.wasm env"))
+            "OCRE_WORKDIR=/does/not/exist OCRE_SOCKET=/does/not/exist ocre run --rm -e A=1 cli env"))
         self.assertIn(target.variable, first.run("ocre help")[0])
 
     def test_names(self):
-        self.ok("ocre create -n c cli.wasm")
-        self.refuses("ocre create -n c cli.wasm",
+        self.ok("ocre create -n c cli")
+        self.refuses("ocre create -n c cli",
                      "Failed to create container: Container with ID 'c' already exists")
         # A name like an option would be taken for one by the other commands
         for name in ("A", "a/b", "..", ".a", "a:b", "'a b'", "a+", "-", "-q"):
-            self.fails(f"ocre create -n {name} cli.wasm", "Invalid characters")
+            self.fails(f"ocre create -n {name} cli", "Invalid characters")
         for name in ("a-b_c.9", "0", "a-", "_"):
             self.assertEqual(f"{name}\n", self.ok(
-                f"ocre create -n {name} cli.wasm"))
+                f"ocre create -n {name} cli"))
             self.ok(f"ocre rm {name}")
         # Without a name, there is a random one
-        name = self.ok("ocre create cli.wasm").strip()
+        name = self.ok("ocre create cli").strip()
         self.assertEqual({"c", name}, set(self.containers()))
-        expected = f"ID\tSTATUS\tIMAGE\n{name}\tCREATED\tcli.wasm\n"
+        expected = f"ID\tSTATUS\tIMAGE\n{name}\tCREATED\tcli\n"
         self.assertEqual(expected, self.ok(f"ocre ps {name}"))
 
     def test_create_with_options(self):
         # They are the same as for "ocre run", but nothing happens until it starts
         self.ok(
-            "ocre create -d -i -n c -r wamr/wasip1 -e A=1 cli.wasm env out ready cat")
+            "ocre create -d -i -n c -r wamr/wasip1 -e A=1 cli env out ready cat")
         self.assertStatus("CREATED", "c")
         self.assertEqual("c\n", self.ok("ocre start c"))
         self.wait_until_ready()
@@ -1401,7 +1438,7 @@ class Containers(TestCase):
         first.finish_command()
         self.assertEqual("A=1\nready\nhello\n", self.ok("ocre logs c"))
         directory = target.make_directory(first, "one")
-        self.ok(f"ocre create -n other -k filesystem -v data:/data -v {directory}:/one cli.wasm "
+        self.ok(f"ocre create -n other -k filesystem -v data:/data -v {directory}:/one cli "
                 "write /one/a.txt 1 write /a.txt 2 read /a.txt")
         self.assertEqual(["data"], self.volumes())
         self.assertEqual("2\n", self.ok("ocre start other"))
@@ -1410,8 +1447,8 @@ class Containers(TestCase):
         # Two of them also fit in the boards with little memory
         names = ["a", "b"]
         for name in names:
-            self.ok(f"ocre run -d -n {name} cli.wasm wait")
-        self.assertEqual({name: ("RUNNING", "cli.wasm")
+            self.ok(f"ocre run -d -n {name} cli wait")
+        self.assertEqual({name: ("RUNNING", "cli")
                          for name in names}, self.containers())
         self.ok("ocre kill b")
         self.assertEqual("137\n", self.ok("ocre wait b"))
@@ -1420,18 +1457,18 @@ class Containers(TestCase):
 
     def test_runtime(self):
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -r wamr/wasip1 cli.wasm out hello"))
+            "ocre run --rm -r wamr/wasip1 cli out hello"))
 
     def test_several_capabilities(self):
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -k filesystem -k networking cli.wasm out hello"))
+            "ocre run --rm -k filesystem -k networking cli out hello"))
 
     def test_ocre_api(self):
         # It does not exist anymore, so tell the user what to use instead. The messages are the ones of
         # docs/containers/FromOcreApi.md.
         for command in ("create -n c -k ocre:api", "run -n c -k ocre:api", "run -d -n c -k filesystem -k ocre:api"):
             with self.subTest(command):
-                self.refuses(f"ocre {command} cli.wasm out hello",
+                self.refuses(f"ocre {command} cli out hello",
                              "Failed to create container: The capability 'ocre:api' does not exist anymore. Use virtual "
                              "files instead, with the option '-D'")
                 self.assertEqual({}, self.containers())
@@ -1439,53 +1476,53 @@ class Containers(TestCase):
     @needs("has_network")
     def test_ocre_api_image(self):
         # An old image that needs the functions
-        self.ok("ocre run -d -n other cli.wasm wait")
-        self.pull("old.wasm")
+        self.ok("ocre run -d -n other cli wait")
+        self.pull("old")
         for command in ("create", "run", "run -d", "create -k filesystem"):
             with self.subTest(command):
-                self.fails(f"ocre {command} -n c old.wasm",
+                self.fails(f"ocre {command} -n c old",
                            "Failed to create container: The image needs 'ocre_sleep' of 'ocre:api', which does not "
                            "exist anymore. Use virtual files instead\n")
-        self.assertEqual({"other": ("RUNNING", "cli.wasm")}, self.containers())
+        self.assertEqual({"other": ("RUNNING", "cli")}, self.containers())
 
     def test_mounts(self):
         one, two = (target.make_directory(first, name)
                     for name in ("one", "two"))
         options = f"-v {one}:/one -v {two}:/dir/two"
         self.ok(
-            f"ocre run --rm {options} cli.wasm write /one/a.txt 1 write /dir/two/a.txt 2")
+            f"ocre run --rm {options} cli write /one/a.txt 1 write /dir/two/a.txt 2")
         # Nothing is left of the old content
         self.ok(
-            f"ocre run --rm {options} cli.wasm write /one/a.txt long write /one/a.txt 1")
+            f"ocre run --rm {options} cli write /one/a.txt long write /one/a.txt 1")
         # Another container sees the same
         self.assertEqual("2\n1\n", self.ok(
-            f"ocre run --rm {options} cli.wasm read /dir/two/a.txt read /one/a.txt"))
+            f"ocre run --rm {options} cli read /dir/two/a.txt read /one/a.txt"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"{options} cli.wasm read /one/missing.txt"))
+            f"{options} cli read /one/missing.txt"))
         # Without virtual files, the runtime engine only knows the directories, and not what is above them
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"{options} cli.wasm ls /"))
+            f"{options} cli ls /"))
         self.assertEqual("one\ndir\ndev\n", self.ok(
-            f"ocre run --rm {options} -D /dev/null=null cli.wasm ls /"))
+            f"ocre run --rm {options} -D /dev/null=null cli ls /"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            "cli.wasm read /one/a.txt"))
+            "cli read /one/a.txt"))
 
     def test_read_only_mounts(self):
         one = target.make_directory(first, "one")
-        self.ok("ocre run --rm -v data:/data cli.wasm write /data/a.txt volume")
-        self.ok(f"ocre run --rm -v {one}:/one cli.wasm write /one/a.txt hello")
+        self.ok("ocre run --rm -v data:/data cli write /data/a.txt volume")
+        self.ok(f"ocre run --rm -v {one}:/one cli write /one/a.txt hello")
         file = f"{one}/a.txt"
         options = f"-v {one}:/one:ro -v data:/data:ro -v {file}:/file:ro -v {file}:/rw"
         self.assertEqual("hello\nvolume\nhello\n", self.ok(
-            f"ocre run --rm {options} cli.wasm read /one/a.txt read /data/a.txt read /file"))
+            f"ocre run --rm {options} cli read /one/a.txt read /data/a.txt read /file"))
         for path in ("/one/a.txt", "/one/b.txt", "/data/a.txt", "/data/b.txt", "/file"):
             with self.subTest(path):
                 self.assertEqual(("", "104\n"), self.run_and_wait(
-                    f"{options} cli.wasm write {path} changed"))
+                    f"{options} cli write {path} changed"))
         self.assertEqual("changed\n", self.ok(
-            f"ocre run --rm {options} cli.wasm write /rw changed read /one/a.txt"))
+            f"ocre run --rm {options} cli write /rw changed read /one/a.txt"))
         # A volume is also in use if it is read-only
-        self.ok("ocre create -n c -v data:/data:ro cli.wasm read /data/a.txt")
+        self.ok("ocre create -n c -v data:/data:ro cli read /data/a.txt")
         self.refuses("ocre volume rm data",
                      "Failed to remove volume: Volume 'data' is used by container 'c'")
         self.assertEqual("volume\n", self.ok("ocre start c"))
@@ -1499,11 +1536,11 @@ class Containers(TestCase):
         inside = target.make_directory(first, "private/inside")
         self.addCleanup(os.chmod, directory, 0o755)
         with target.limited_user() as (user, ocre):
-            self.ok(f"{ocre} pull {server.url('cli.wasm')}")
+            self.ok(f"{ocre} load {server.url('cli.tar')}")
             os.chmod(directory, 0)
             for path in (directory, inside):
                 for command in ("create", "run", "run -d"):
-                    self.fails(f"{ocre} {command} -n c -v {path}:/data cli.wasm",
+                    self.fails(f"{ocre} {command} -n c -v {path}:/data cli",
                                f"Failed to create container: The user '{user}' cannot read '{path}'\n")
             self.assertEqual("ID\tSTATUS\tIMAGE\n", self.ok(f"{ocre} ps"))
             # It is checked again each time that the container starts
@@ -1511,7 +1548,7 @@ class Containers(TestCase):
             for options in ("", "-d"):
                 with self.subTest(options):
                     self.ok(f"{ocre} create {options} -n c -v {directory}:/data "
-                            "cli.wasm out hello")
+                            "cli out hello")
                     os.chmod(directory, 0)
                     self.fails(f"{ocre} start c",
                                f"Failed to start container: The user '{user}' cannot read '{directory}'\n")
@@ -1524,32 +1561,32 @@ class Containers(TestCase):
             # To read is enough. The container finds out that it cannot write.
             os.chmod(directory, 0o555)
             self.ok(
-                f"{ocre} create -n c -v {directory}:/data cli.wasm write /data/a.txt hello")
+                f"{ocre} create -n c -v {directory}:/data cli write /data/a.txt hello")
             first.run(f"{ocre} start c")
             self.assertEqual("104\n", self.ok(f"{ocre} wait c"))
             self.ok(f"{ocre} rm c")
 
     def test_filesystem(self):
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            "cli.wasm write /a.txt hello"))
+            "cli write /a.txt hello"))
         # Each container has its own files
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -k filesystem cli.wasm write /a.txt hello read /a.txt"))
+            "ocre run --rm -k filesystem cli write /a.txt hello read /a.txt"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            "-k filesystem cli.wasm read /a.txt"))
+            "-k filesystem cli read /a.txt"))
 
     def test_stream_is_not_a_directory(self):
         # 54 is ENOTDIR, and 76 says that the stream does not have this right
         for fd in range(3):
             output, _ = self.run_and_wait(
-                f"-k filesystem cli.wasm mkdir {fd} ocre-test-directory")
+                f"-k filesystem cli mkdir {fd} ocre-test-directory")
             self.assertIn(output, ("error 54\n", "error 76\n"))
 
     def test_automatic_removal(self):
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -n c cli.wasm out hello"))
+            "ocre run --rm -n c cli out hello"))
         self.assertEqual({}, self.containers())
-        self.ok("ocre create --rm -n c cli.wasm out hello")
+        self.ok("ocre create --rm -n c cli out hello")
         self.assertStatus("CREATED", "c")
         self.assertIn("hello\n", self.ok("ocre start c"))
         self.assertEqual({}, self.containers())
@@ -1558,10 +1595,10 @@ class Containers(TestCase):
     @needs("has_two_terminals")
     def test_list_while_containers_disappear(self):
         # A container with "--rm" can be gone at any moment. This is not an error.
-        self.ok("ocre create -n c cli.wasm")
+        self.ok("ocre create -n c cli")
         # The shell of NuttX has no loops. The containers have a lower priority than the commands, so without the second
         # one, which waits, there could be too many of them for the memory of a device.
-        commands = ["ocre run -d --rm cli.wasm", "ocre run --rm cli.wasm"]
+        commands = ["ocre run -d --rm cli", "ocre run --rm cli"]
         second.start_command(target.group(
             second, *commands * 20, "echo done"))
         deadline = time.monotonic() + 120
@@ -1570,8 +1607,8 @@ class Containers(TestCase):
             lines = self.ok("ocre ps").splitlines()
             self.assertEqual("ID\tSTATUS\tIMAGE", lines[0])
             for line in lines[1:]:
-                self.assertRegex(line, r"^[a-z0-9]+\t[A-Z]+ *\tcli\.wasm$")
-            self.assertIn("c\tCREATED\tcli.wasm", lines)
+                self.assertRegex(line, r"^[a-z0-9]+\t[A-Z]+ *\tcli$")
+            self.assertIn("c\tCREATED\tcli", lines)
             second.wait(0.01)
         # Every one was started, and the detached ones printed their ID. NuttX does not tell if a script succeeded.
         output, _ = second.finish_command()
@@ -1579,7 +1616,7 @@ class Containers(TestCase):
 
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
-        self.ok("ocre run -d --rm -n c cli.wasm wait")
+        self.ok("ocre run -d --rm -n c cli wait")
         second.start_command("ocre wait c")
         second.wait(0.5)
         self.ok("ocre kill c")
@@ -1591,14 +1628,14 @@ class Containers(TestCase):
     def test_detached_containers_remove_themselves(self):
         # Always the same name, so each one has to be gone before the next one
         for i in range(5):
-            self.ok(f"ocre run -d --rm -n c cli.wasm out {i}")
+            self.ok(f"ocre run -d --rm -n c cli out {i}")
             for _ in range(50):
                 if not self.containers():
                     break
                 first.wait(0.05)
             self.assertEqual({}, self.containers())
         # Until then, it is like any other container
-        self.ok("ocre run -d --rm -n c cli.wasm wait")
+        self.ok("ocre run -d --rm -n c cli wait")
         self.assertStatus("RUNNING", "c")
         self.refuses(
             "ocre rm c", "Failed to remove container: Container 'c' is running")
@@ -1608,13 +1645,13 @@ class Containers(TestCase):
         self.assertEqual({}, self.containers())
 
     def test_wait_again(self):
-        self.ok("ocre run -d -n c cli.wasm exit 7")
+        self.ok("ocre run -d -n c cli exit 7")
         for _ in range(3):
             self.assertEqual("7\n", self.ok("ocre wait c"))
 
     @needs("has_two_terminals")
     def test_wait_in_another_terminal(self):
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         second.start_command("ocre wait c")
         second.wait(0.5)
         # Nothing appears until the end
@@ -1628,9 +1665,9 @@ class Containers(TestCase):
         # The options of one command must not appear in the other one
         for i in range(5):
             first.start_command(
-                f"ocre run --rm -n a -e A={i} -e B=1 -v one:/one cli.wasm env")
+                f"ocre run --rm -n a -e A={i} -e B=1 -v one:/one cli env")
             second.start_command(
-                f"ocre run -n b -e C={i} -k filesystem --rm cli.wasm env")
+                f"ocre run -n b -e C={i} -k filesystem --rm cli env")
             self.assertEqual((f"A={i}\nB=1\n", True), first.finish_command())
             self.assertEqual((f"C={i}\n", True), second.finish_command())
 
@@ -1648,21 +1685,21 @@ class ExitStatus(TestCase):
         for code in (0, 1, 3, 125, 255):
             with self.subTest(code):
                 self.assertEqual(code, self.status(
-                    f"ocre run --rm cli.wasm exit {code}"))
-        self.assertEqual(7, self.status("ocre run -n c cli.wasm exit 7"))
+                    f"ocre run --rm cli exit {code}"))
+        self.assertEqual(7, self.status("ocre run -n c cli exit 7"))
         self.assertEqual("7\n", self.ok("ocre wait c"))
         self.assertEqual(7, self.status("ocre start c"))
         self.assertEqual(7, self.status("ocre container start c"))
         self.ok("ocre rm c")
         # An error in the program
-        self.assertEqual(134, self.status("ocre run --rm cli.wasm trap"))
+        self.assertEqual(134, self.status("ocre run --rm cli trap"))
         self.assertEqual(134, self.status(
-            "ocre container run --rm cli.wasm trap"))
+            "ocre container run --rm cli trap"))
         self.assertEqual({}, self.containers())
 
     def test_detached(self):
         # Only the start counts, because nobody waits for the end
-        self.assertEqual(0, self.status("ocre run -d -n c cli.wasm exit 3"))
+        self.assertEqual(0, self.status("ocre run -d -n c cli exit 3"))
         self.assertEqual("3\n", self.ok("ocre wait c"))
         self.assertEqual(0, self.status("ocre start c"))
         self.assertEqual("3\n", self.ok("ocre wait c"))
@@ -1673,7 +1710,7 @@ class ExitStatus(TestCase):
     def test_ended_by_another_command(self):
         for command, expected in (("kill", 137), ("stop", 143)):
             with self.subTest(command):
-                second.start_command("ocre run --rm cli.wasm out ready wait")
+                second.start_command("ocre run --rm cli out ready wait")
                 second.expect("ready\n")
                 name = next(iter(self.containers()))
                 self.ok(f"ocre {command} {name}")
@@ -1682,15 +1719,15 @@ class ExitStatus(TestCase):
 
     @needs("has_network")
     def test_not_executed(self):
-        self.pull("outside.wasm")
-        self.assertEqual(127, self.status("ocre run --rm outside.wasm"))
+        self.pull("outside")
+        self.assertEqual(127, self.status("ocre run --rm outside"))
 
     def test_not_started(self):
         # This is not what a container returns, so a script can tell them apart
-        self.ok("ocre run -d -n running cli.wasm wait")
-        for command in ("ocre run", "ocre run -x cli.wasm", "ocre run -n", "ocre run missing.wasm",
-                        "ocre run -n running cli.wasm", "ocre run -D /a=missing cli.wasm",
-                        "ocre container run missing.wasm", "ocre start", "ocre start missing",
+        self.ok("ocre run -d -n running cli wait")
+        for command in ("ocre run", "ocre run -x cli", "ocre run -n", "ocre run missing",
+                        "ocre run -n running cli", "ocre run -D /a=missing cli",
+                        "ocre container run missing", "ocre start", "ocre start missing",
                         "ocre start running", "ocre container start missing"):
             with self.subTest(command):
                 self.assertEqual(125, self.status(command))
@@ -1698,7 +1735,7 @@ class ExitStatus(TestCase):
 
     @needs("has_socket_option")
     def test_no_daemon(self):
-        for command, expected in (("run cli.wasm", 125), ("start c", 125), ("ps", 1)):
+        for command, expected in (("run cli", 125), ("start c", 125), ("ps", 1)):
             with self.subTest(command):
                 self.assertEqual(expected, self.status(
                     f"{target.ocre} -H ./missing.sock {command}"))
@@ -1721,20 +1758,20 @@ class ExitStatus(TestCase):
     def test_no_working_directory(self):
         # The program ends before it reads the command
         self.ok("echo text > file.txt")
-        for command in ("run cli.wasm", "start c", "ps"):
+        for command in ("run cli", "start c", "ps"):
             with self.subTest(command):
                 self.assertEqual(1, self.status(
                     f"{target.ocre} -w ./file.txt {command}"))
         self.ok("rm file.txt")
 
     def test_failures(self):
-        self.ok("ocre create -n c cli.wasm")
+        self.ok("ocre create -n c cli")
         for command in ("ocre", "ocre nothing", "ocre -x ps", "ocre container", "ocre image", "ocre volume",
-                        "ocre create", "ocre create -n c cli.wasm", "ocre create missing.wasm",
+                        "ocre create", "ocre create -n c cli", "ocre create missing",
                         "ocre wait c", "ocre wait missing", "ocre kill c", "ocre stop c", "ocre pause c",
                         "ocre unpause c", "ocre attach c", "ocre rm missing", "ocre ps missing",
-                        "ocre logs missing", "ocre image rm missing.wasm", "ocre volume rm missing",
-                        "ocre pull"):
+                        "ocre logs missing", "ocre image rm missing", "ocre volume rm missing",
+                        "ocre save missing"):
             with self.subTest(command):
                 self.assertEqual(1, self.status(command))
         for command in ("ocre help", "ocre version", "ocre ps", "ocre images", "ocre volume ls", "ocre rm c"):
@@ -1753,7 +1790,7 @@ class CtrlC(TestCase):
         self.assertNotIn("Failed", output)
 
     def test_run(self):
-        first.start_command("ocre run -n c cli.wasm out hello wait")
+        first.start_command("ocre run -n c cli out hello wait")
         first.expect("hello\n")
         self.interrupt(first)
         # As for any other command that the user interrupts
@@ -1762,14 +1799,14 @@ class CtrlC(TestCase):
         # The same for one that already exists, and that never waits
         self.ok("ocre rm c")
         what = "busy" if target.has_preemption else "wait"
-        self.ok(f"ocre create -n c cli.wasm out hello {what}")
+        self.ok(f"ocre create -n c cli out hello {what}")
         first.start_command("ocre start c")
         first.expect("hello\n")
         self.interrupt(first)
         self.assertEqual("137\n", self.ok("ocre wait c"))
 
     def test_automatic_removal(self):
-        first.start_command("ocre run --rm -n c cli.wasm out hello wait")
+        first.start_command("ocre run --rm -n c cli out hello wait")
         first.expect("hello\n")
         self.interrupt(first)
         for _ in range(50):
@@ -1779,7 +1816,7 @@ class CtrlC(TestCase):
         self.assertEqual({}, self.containers())
 
     def test_wait(self):
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         first.start_command("ocre wait c")
         first.wait(0.5)
         self.interrupt(first)
@@ -1790,7 +1827,7 @@ class CtrlC(TestCase):
 
     def test_logs(self):
         # Not every terminal sends a signal for Ctrl-C, so the command has to look for it
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         for terminal, line in ((first, "tick 020\n"), (second, "tick 040\n")):
             if terminal:
                 with self.subTest(line):
@@ -1820,27 +1857,27 @@ class NuttxDaemon(TestCase):
         target.stop_daemon()
         self.fails("ocre ps", "Is it running?")
         self.assertEqual(1, first.status)
-        self.fails("ocre run cli.wasm", "Is it running?")
+        self.fails("ocre run cli", "Is it running?")
         self.assertEqual(125, first.status)
         # This does not need it
         self.ok("ocre version")
 
     def test_start_again(self):
         before = self.images()
-        self.ok("ocre run -d -n always --restart always cli.wasm wait")
-        self.ok("ocre run -d -n paused cli.wasm wait")
+        self.ok("ocre run -d -n always --restart always cli wait")
+        self.ok("ocre run -d -n paused cli wait")
         self.ok("ocre pause paused")
-        self.ok("ocre create -n created cli.wasm")
-        self.ok("ocre run -d --rm -n gone cli.wasm wait")
+        self.ok("ocre create -n created cli")
+        self.ok("ocre run -d --rm -n gone cli wait")
         for _ in range(3):
             self.stop_daemon()
             target.start_daemon()
             # As after a restart of the device
-            self.assertEqual({name: ("CREATED", "cli.wasm")
+            self.assertEqual({name: ("CREATED", "cli")
                              for name in ("always", "created", "paused")}, self.containers())
             self.assertEqual(before, self.images())
             self.assertEqual("hello\n", self.ok(
-                "ocre run --rm cli.wasm out hello"))
+                "ocre run --rm cli out hello"))
             # The end of ocred is not the same as "ocre stop"
             for _ in range(100):
                 if self.containers()["always"][0] == "RUNNING":
@@ -1857,13 +1894,13 @@ class NuttxDaemon(TestCase):
         self.fails("ocred -w", "Usage: ")
         # The other one keeps its working directory
         self.fails("ocred -w /tmp/other", "ocred is already running")
-        self.ok("ocre run --rm cli.wasm")
+        self.ok("ocre run --rm cli")
 
     def test_containers_can_finish(self):
         directory = target.make_directory(first, "stop")
-        self.ok(f"ocre run -d -n clean -v {directory}:/dir cli.wasm "
+        self.ok(f"ocre run -d -n clean -v {directory}:/dir cli "
                 "on-stop continue out ready wait write /dir/a.txt goodbye")
-        self.ok("ocre run -d -n slow cli.wasm on-stop ignore out ready wait")
+        self.ok("ocre run -d -n slow cli on-stop ignore out ready wait")
         for name in ("clean", "slow"):
             self.wait_until_ready(name)
         start = time.monotonic()
@@ -1873,7 +1910,7 @@ class NuttxDaemon(TestCase):
         self.assertLess(time.monotonic() - start, 40)
         target.start_daemon()
         self.assertEqual("goodbye\n", self.ok(
-            f"ocre run --rm -v {directory}:/dir cli.wasm read /dir/a.txt"))
+            f"ocre run --rm -v {directory}:/dir cli read /dir/a.txt"))
 
     def priorities(self):
         """The priority of each thread of ocred, and the ones of the other programs, such as the shell"""
@@ -1890,7 +1927,7 @@ class NuttxDaemon(TestCase):
     def test_busy_containers(self):
         # NuttX always runs the thread with the highest priority. So everything that controls the containers has to be
         # above them: ocred, also what it does for a command, the shell and the ocre command.
-        self.pull("threads.wasm")
+        self.pull("threads")
         # A command that is not complete yet
         first.run("request &")
         first.wait(0.5)
@@ -1899,9 +1936,9 @@ class NuttxDaemon(TestCase):
         # Its threads stay for the next request
         self.assertLessEqual(2, len(daemon))
         self.assertEqual(1, len(set(daemon.values())), daemon)
-        self.ok("ocre run -d -n busy cli.wasm out ready busy")
+        self.ok("ocre run -d -n busy cli out ready busy")
         self.wait_until_ready("busy")
-        self.ok("ocre run -d -n threads threads.wasm")
+        self.ok("ocre run -d -n threads threads")
         # The second one creates another thread. ocred can also have more threads of its own now, if a command took longer.
         server, = set(daemon.values())
         for _ in range(20):
@@ -1917,7 +1954,7 @@ class NuttxDaemon(TestCase):
         # All the commands work, and also another container
         self.assertStatus("RUNNING", "busy")
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm cli.wasm out hello"))
+            "ocre run --rm cli out hello"))
         self.assertEqual("busy\n", self.ok("ocre kill busy"))
         self.assertEqual("137\n", self.ok("ocre wait busy"))
 
@@ -1926,7 +1963,7 @@ class NuttxDaemon(TestCase):
         # Each container reads from the terminal that starts it, although ocred did not create them
         for name in ("a", "b"):
             self.ok(
-                f"ocre create -n {name} cli.wasm out ready line line")
+                f"ocre create -n {name} cli out ready line line")
         self.stop_daemon()
         target.start_daemon()
         for terminal, name in ((first, "a"), (second, "b")):
@@ -1947,8 +1984,8 @@ class NuttxDaemon(TestCase):
         first.run(f"rm {directory}/go.txt")
         # It fails until the file is there, and then it runs forever
         self.ok(
-            f"ocre run -d -n c -v {directory}:/dir --restart always cli.wasm out again read /dir/go.txt wait")
-        self.ok("ocre run -d --rm -n removed cli.wasm wait")
+            f"ocre run -d -n c -v {directory}:/dir --restart always cli out again read /dir/go.txt wait")
+        self.ok("ocre run -d --rm -n removed cli wait")
         second.start_command("ocre logs -f c")
         # The next start is 3.2 seconds after this one
         for _ in range(6):
@@ -1967,10 +2004,10 @@ class NuttxDaemon(TestCase):
         # The next command closes the input of a container that was removed, and then uses its number again. But who
         # started the container could still be about to give it back.
         for i in range(10):
-            second.start_command("ocre run --rm cli.wasm")
+            second.start_command("ocre run --rm cli")
             second.wait(i * 0.02)
             first.start_command(
-                f"ocre run --rm -n c{i} cli.wasm out ready cat")
+                f"ocre run --rm -n c{i} cli out ready cat")
             first.expect("ready\n")
             self.assertTrue(second.finish_command()[1])
             for text in ("one", "two"):
@@ -1983,7 +2020,7 @@ class NuttxDaemon(TestCase):
 
     @needs("has_two_terminals")
     def test_commands_when_it_stops(self):
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         second.start_command("ocre logs -f c")
         second.expect("tick 002\n")
         self.stop_daemon()
@@ -1997,7 +2034,7 @@ class NuttxDaemon(TestCase):
         for _ in range(8):
             first.run("request &")
         first.wait(0.5)
-        self.fails("ocre run cli.wasm", "Too many commands are running")
+        self.fails("ocre run cli", "Too many commands are running")
         self.assertEqual(125, first.status)
         first.wait(11)
         first.synchronize()
@@ -2052,26 +2089,27 @@ class NuttxDaemon(TestCase):
                 self.assertEqual(
                     f"ocre 1 error {expected}\n\n", self.answer(f'{options} "{text}"'))
         # Who only wants to be sure that ocred gets the request does not have to wait
-        self.ok('request -c "ocre 1 create%image=cli.wasm%id=c%%"')
+        self.ok('request -c "ocre 1 create%image=cli%id=c%%"')
         self.assertStatus("CREATED", "c")
 
     @needs("has_test_options")
     def test_reasons(self):
         # The code is for a program, and the text is what the ocre command shows
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         other = "not_found\nmessage=Container 'other' does not exist"
         for text, expected in (
                 ("containers%id=other", other),
                 ("kill%id=other", other),
-                ("create%image=cli.wasm%id=c",
+                ("create%image=cli%id=c",
                  "exists\nmessage=Container with ID 'c' already exists"),
-                ("create%image=other.wasm",
-                 "not_found\nmessage=Image 'other.wasm' does not exist"),
+                ("create%image=other",
+                 "not_found\nmessage=There is no local image 'other'. To download one, give the full name, such as "
+                 "ghcr.io/user/other"),
                 ("remove%id=c", "in_use\nmessage=Container 'c' is running"),
-                ("remove_image%name=cli.wasm",
-                 "in_use\nmessage=Image 'cli.wasm' is used by container 'c'"),
+                ("remove_image%name=cli",
+                 "in_use\nmessage=Image 'cli' is used by container 'c'"),
                 ("unpause%id=c", "not_running\nmessage=Container 'c' is not paused"),
-                ("create%image=cli.wasm%device=/a=missing", "failed\nmessage=There is no driver 'missing'")):
+                ("create%image=cli%device=/a=missing", "failed\nmessage=There is no driver 'missing'")):
             with self.subTest(text):
                 self.assertEqual(
                     f"ocre 1 error {expected}\n\n", self.request(text))
@@ -2084,10 +2122,10 @@ class NuttxDaemon(TestCase):
     def test_remove_while_nobody_reads_the_logs(self):
         # ocred needs the list of the containers to start them. It must not wait for a user who stopped the output of a
         # terminal, because then nobody else gets an answer either.
-        self.ok("ocre run -d -n boot --restart always cli.wasm wait")
+        self.ok("ocre run -d -n boot --restart always cli wait")
         self.stop_daemon()
         target.start_daemon()
-        self.ok("ocre run -d -n c cli.wasm repeat 300")
+        self.ok("ocre run -d -n c cli repeat 300")
         self.ok("ocre wait c")
         first.run("ocre logs c | request -w 40000 &")
         first.wait(0.5)
@@ -2095,12 +2133,12 @@ class NuttxDaemon(TestCase):
         first.finish_command(timeout=5)
         # CONFIG_OCRE_START_DELAY
         first.wait(5)
-        self.assertEqual({"boot": ("RUNNING", "cli.wasm")}, self.containers())
+        self.assertEqual({"boot": ("RUNNING", "cli")}, self.containers())
 
     @needs("has_test_options")
     def test_client_leaves(self):
         # At any time: before ocred has the request, before the container starts, and later
-        self.ok("ocre create -n c cli.wasm wait")
+        self.ok("ocre create -n c cli wait")
         for delay_ms in (0, 1, 2, 5, 10, 50):
             self.ok(f'request -c -w {delay_ms} -f 3 "ocre 1 start%id=c%%"')
             # The runtime engine needs up to one second. Any other command would remind ocred of the container.
@@ -2150,10 +2188,10 @@ class NuttxDaemon(TestCase):
 
     def test_ctrl_c_ends_a_pipeline(self):
         # The first command writes nothing, so it would not notice that the other one is gone
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         for terminal in filter(None, (first, second)):
             terminal.start_command(
-                "ocre wait c | ocre run --rm -n other cli.wasm out ready cat")
+                "ocre wait c | ocre run --rm -n other cli out ready cat")
             terminal.expect("ready\n")
             terminal.type(CTRL_C)
             self.assertFalse(terminal.finish_command()[1])
@@ -2166,9 +2204,9 @@ class NuttxDaemon(TestCase):
     @needs("has_two_terminals")
     def test_end_commands_with_a_signal(self):
         # The other way to interrupt them
-        self.ok("ocre run -d -n c cli.wasm out ready wait")
+        self.ok("ocre run -d -n c cli out ready wait")
         for command, name, status in (("ocre logs -f c", "c", "RUNNING"),
-                                      ("ocre run -n other cli.wasm out ready wait", "other", "STOPPED")):
+                                      ("ocre run -n other cli out ready wait", "other", "STOPPED")):
             with self.subTest(command):
                 second.start_command(command)
                 second.expect("ready\n")
@@ -2183,7 +2221,7 @@ class NuttxDaemon(TestCase):
         # The socket keeps 1024 bytes, so the list does not fit
         names = [f"a-container-with-a-long-name-{i:02}" for i in range(25)]
         for name in names:
-            self.ok(f"ocre create -n {name} cli.wasm")
+            self.ok(f"ocre create -n {name} cli")
         answer = self.request("containers", "-w 2000")
         self.assertGreater(len(answer), 1500)
         self.assertEqual(names, re.findall("^id=(.*)$", answer, re.MULTILINE))
@@ -2205,7 +2243,7 @@ class NuttxDaemon(TestCase):
             if first.run("ocre ps")[1]:
                 break
             first.wait(0.1)
-        self.refuses("ocre create -D /a=missing cli.wasm",
+        self.refuses("ocre create -D /a=missing cli",
                      "Failed to create container: There is no driver 'missing'")
         self.ok("pkill -15 ocred")
         while target.is_daemon_running():
@@ -2218,7 +2256,7 @@ class NuttxDaemon(TestCase):
 
     def test_places_after_ctrl_c(self):
         # ocred still has to notice that nobody waits anymore, but the container goes on
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         for _ in range(8):  # CONFIG_OCRE_MAX_COMMANDS
             first.start_command("ocre wait c")
             first.wait(0.5)
@@ -2230,7 +2268,7 @@ class NuttxDaemon(TestCase):
         self.assertStatus("RUNNING", "c")
 
     def test_too_many_commands(self):
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         for _ in range(8):
             first.run("ocre wait c &")
         first.wait(0.5)
@@ -2247,8 +2285,8 @@ class NuttxDaemon(TestCase):
         return sum(int(line.split()[1]) for line in lines[1:])
 
     def test_memory(self):
-        commands = ("ocre ps", "ocre run --rm -k filesystem cli.wasm write /a.txt hello", "ocre nothing",
-                    "ocre create -n a -e", "ocre run -d -n c cli.wasm out hello", "ocre wait c", "ocre logs c",
+        commands = ("ocre ps", "ocre run --rm -k filesystem cli write /a.txt hello", "ocre nothing",
+                    "ocre create -n a -e", "ocre run -d -n c cli out hello", "ocre wait c", "ocre logs c",
                     "ocre rm c")
         for command in commands * 2:
             first.run(command)
@@ -2259,12 +2297,12 @@ class NuttxDaemon(TestCase):
 
     def test_memory_after_ctrl_c(self):
         # NuttX gets back the memory and the files of a program that Ctrl-C ends
-        commands = ("ocre run --rm cli.wasm out ready wait", "ocre logs -f c", "ocre stop c", "ocre wait c",
+        commands = ("ocre run --rm cli out ready wait", "ocre logs -f c", "ocre stop c", "ocre wait c",
                     "ocre attach c")
 
         def interrupt():
             self.ok(
-                "ocre run -d -n c cli.wasm on-stop ignore out ready wait")
+                "ocre run -d -n c cli on-stop ignore out ready wait")
             for command in commands:
                 first.start_command(command)
                 if command.startswith("ocre run"):
@@ -2278,7 +2316,7 @@ class NuttxDaemon(TestCase):
             self.ok("ocre rm c")
 
         # ocred keeps a thread for each command that has run at the same time as others. It needs no more than these.
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         for _ in range(5):
             first.run("ocre wait c &")
         first.wait(0.5)
@@ -2330,7 +2368,7 @@ class Remote(TestCase):
     @needs("remote_key")
     def test_removed_key(self):
         # Without a restart. The ones that are already connected stay.
-        second.start_command("ocre run -n c cli.wasm out ready wait")
+        second.start_command("ocre run -n c cli out ready wait")
         second.expect("ready\n")
         new = ("new", secrets.token_hex(32))
         self.addCleanup(target.write_device_keys, target.remote_key)
@@ -2416,8 +2454,8 @@ class Remote(TestCase):
     @needs("can_cut_network")
     def test_lost_network(self):
         # One is silent, and the other one always sends something. The system notices both in another way.
-        self.ok("ocre run -d -n b cli.wasm tick")
-        second.start_command("ocre run -n c cli.wasm out ready wait")
+        self.ok("ocre run -d -n b cli tick")
+        second.start_command("ocre run -n c cli out ready wait")
         second.expect("ready\n")
         third = target.open_terminal()
         self.addCleanup(third.close)
@@ -2445,7 +2483,7 @@ class Remote(TestCase):
     def test_stopped_client(self):
         # With Ctrl-Z, it does not read anymore, but it is still there. The container has more output than what fits
         # anywhere, and must not be killed after the time of test_lost_network.
-        second.start_command("ocre run -n c cli.wasm repeat 999999")
+        second.start_command("ocre run -n c cli repeat 999999")
         second.expect("line 000001\n")
         second.type("\x1a")
         second.expect(second.prompt)
@@ -2461,14 +2499,14 @@ class Remote(TestCase):
         # More than what fits anywhere in between, so the container has to wait
         slow = target.group(first, "sleep 2", "cat")
         self.assertEqual("".join(f"line {i:06}\n" for i in range(1, 20001)), self.ok(
-            f"ocre run --rm cli.wasm repeat 20000 | {slow}", timeout=60))
+            f"ocre run --rm cli repeat 20000 | {slow}", timeout=60))
 
     @needs("remote_key")
     @needs("can_signal_processes")
     def test_key_is_secret(self):
         # A container could have an error that shows its memory, and everybody can see the arguments of a program
-        self.ok("ocre run -d -n c cli.wasm wait")
-        second.start_command("ocre run -n d cli.wasm out ready wait")
+        self.ok("ocre run -d -n c cli wait")
+        second.start_command("ocre run -n d cli out ready wait")
         second.expect("ready\n")
         digits = target.remote_key[1]
         secret = (bytes.fromhex(digits), digits.encode())
@@ -2514,7 +2552,7 @@ class Stop(TestCase):
             with self.subTest(command):
                 options = "-i" if command == "cat" else ""
                 first.run("ocre rm c")
-                self.ok(f"ocre run -d {options} -n c cli.wasm "
+                self.ok(f"ocre run -d {options} -n c cli "
                         f"on-stop continue out ready {command} out goodbye exit 3")
                 self.wait_until_ready()
                 self.assertEqual("c\n", self.ok("ocre stop c"))
@@ -2525,7 +2563,7 @@ class Stop(TestCase):
                 self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
 
     def test_no_handler(self):
-        self.ok("ocre run -d -n c cli.wasm wait")
+        self.ok("ocre run -d -n c cli wait")
         self.assertEqual("c\n", self.ok("ocre container stop c"))
         self.assertEqual("143\n", self.ok("ocre wait c"))
         self.refuses(
@@ -2535,7 +2573,7 @@ class Stop(TestCase):
         self.assertStatus("RUNNING", "c")
 
     def test_kill_does_not_ask(self):
-        self.ok("ocre run -d -n c cli.wasm on-stop continue out ready wait out goodbye")
+        self.ok("ocre run -d -n c cli on-stop continue out ready wait out goodbye")
         self.wait_until_ready()
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
@@ -2544,7 +2582,7 @@ class Stop(TestCase):
     def test_error_after_handler(self):
         # The handler has worked. What goes wrong after it is an error, as at any other time.
         self.ok(
-            "ocre run -d -n c cli.wasm on-stop continue out ready wait trap")
+            "ocre run -d -n c cli on-stop continue out ready wait trap")
         self.wait_until_ready()
         self.ok("ocre stop c")
         self.assertEqual("134\n", self.ok("ocre wait c"))
@@ -2568,28 +2606,28 @@ class Stop(TestCase):
                 with open(os.path.join(directory, "stop.c"), "w", encoding="utf-8") as f:
                     f.write(source)
                 subprocess.run(command, shell=True, check=True, cwd=directory)
-                with open(os.path.join(directory, "stop.wasm"), "rb") as f:
-                    images["stop.wasm"] = f.read()
-                self.ok(f"ocre pull {server.url('stop.wasm')}")
-                self.ok("ocre run -d -n c stop.wasm")
+                with open(os.path.join(directory, "stop"), "rb") as f:
+                    images["stop.tar"] = f.read()
+                self.ok(f"ocre load {server.url('stop.tar')}")
+                self.ok("ocre run -d -n c stop")
                 first.wait(2)
                 self.ok("ocre stop c")
                 self.assertEqual(status, self.ok("ocre wait c"))
                 output = self.ok("ocre logs c")
                 self.assertEqual(end, output.replace("working\n", ""))
                 self.ok("ocre rm c")
-                self.ok("ocre image rm stop.wasm")
+                self.ok("ocre image rm stop")
 
     @needs("has_network")
     @needs("has_preemption")
     def test_without_raise(self):
         # A program that does not have the function for it, and never calls the system
-        self.ok(f"ocre pull {server.url('loop.wasm')}")
-        self.ok("ocre run -d -n c loop.wasm")
+        self.ok(f"ocre load {server.url('loop.tar')}")
+        self.ok("ocre run -d -n c loop")
         self.ok("ocre stop c")
         self.assertEqual("143\n", self.ok("ocre wait c"))
         self.ok("ocre rm c")
-        self.ok("ocre image rm loop.wasm")
+        self.ok("ocre image rm loop")
 
     def test_too_long(self):
         commands = ["on-stop ignore out ready wait"]
@@ -2598,7 +2636,7 @@ class Stop(TestCase):
         for command in commands:
             with self.subTest(command):
                 first.run("ocre rm c")
-                self.ok(f"ocre run -d -n c cli.wasm {command}")
+                self.ok(f"ocre run -d -n c cli {command}")
                 self.wait_until_ready()
                 self.ok("ocre stop -t 1 c")
                 self.assertEqual("137\n", self.ok("ocre wait c"))
@@ -2609,7 +2647,7 @@ class Stop(TestCase):
             with self.subTest(command):
                 options = "-i" if command == "cat" else ""
                 first.run("ocre rm c")
-                self.ok(f"ocre run -d {options} -n c cli.wasm "
+                self.ok(f"ocre run -d {options} -n c cli "
                         f"on-stop continue out ready {command} out goodbye exit 4")
                 self.wait_until_ready()
                 self.ok("ocre pause c")
@@ -2619,14 +2657,14 @@ class Stop(TestCase):
                 self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
 
     def test_restart_policy(self):
-        self.ok("ocre run -d -n c --restart always cli.wasm out again wait")
+        self.ok("ocre run -d -n c --restart always cli out again wait")
         self.ok("ocre stop c")
         first.wait(1)
         self.assertStatus("STOPPED", "c")
         self.assertEqual("again\n", self.ok("ocre logs c"))
         # While it waits to start again
         self.ok("ocre rm c")
-        self.ok("ocre run -d -n c --restart always cli.wasm out again")
+        self.ok("ocre run -d -n c --restart always cli out again")
         first.wait(1)
         self.ok("ocre stop c")
         self.assertStatus("STOPPED", "c")
@@ -2636,13 +2674,13 @@ class Stop(TestCase):
 
     def check_signal(self, get_processes):
         """The system sends SIGTERM to processes. This is not the same as "ocre stop", but the containers do not see it."""
-        self.ok("ocre run -d -n clean cli.wasm "
+        self.ok("ocre run -d -n clean cli "
                 "on-stop continue out ready wait out goodbye exit 3")
-        self.ok("ocre run -d -n paused --restart always cli.wasm "
+        self.ok("ocre run -d -n paused --restart always cli "
                 "on-stop continue out ready wait out goodbye exit 4")
         self.ok(
-            "ocre run -d -n slow cli.wasm on-stop ignore out ready wait")
-        self.ok("ocre run -d -n default cli.wasm out ready wait")
+            "ocre run -d -n slow cli on-stop ignore out ready wait")
+        self.ok("ocre run -d -n default cli out ready wait")
         for name in ("clean", "paused", "slow", "default"):
             self.wait_until_ready(name)
         self.ok("ocre pause paused")
@@ -2677,7 +2715,7 @@ class Stop(TestCase):
         # The supervisor does not know who wanted this, so the restart policy counts
         for policy, runs in (("no", 1), ("always", 2)):
             with self.subTest(policy):
-                self.ok(f"ocre run -d -n c --restart {policy} cli.wasm "
+                self.ok(f"ocre run -d -n c --restart {policy} cli "
                         "on-stop continue out ready wait exit 3")
                 self.wait_until_ready()
                 target.send_signal(
@@ -2701,7 +2739,7 @@ class Stop(TestCase):
         self.check_signal(lambda: target.processes().keys() - target.daemons())
 
     def test_automatic_removal(self):
-        self.ok("ocre run -d --rm -n c cli.wasm wait")
+        self.ok("ocre run -d --rm -n c cli wait")
         self.assertEqual("c\n", self.ok("ocre stop c"))
         self.assertEqual({}, self.containers())
 
@@ -2709,7 +2747,7 @@ class Stop(TestCase):
     def test_not_detached(self):
         # Somebody still waits for it in another terminal
         second.start_command(
-            "ocre run -n c cli.wasm on-stop continue out ready wait out goodbye exit 3")
+            "ocre run -n c cli on-stop continue out ready wait out goodbye exit 3")
         second.expect("ready\n")
         start = time.monotonic()
         self.assertEqual("c\n", self.ok("ocre stop c"))
@@ -2727,7 +2765,7 @@ class Stop(TestCase):
 
 class Pause(TestCase):
     def test_pause(self):
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         self.refuses("ocre unpause c",
                      "Failed to unpause container: Container 'c' is not paused")
         for _ in range(2):
@@ -2754,13 +2792,13 @@ class Pause(TestCase):
     @needs("has_preemption")
     def test_without_calls(self):
         # It never waits, and does not call the system. The other one shows that the processor is free.
-        self.ok("ocre run -d -n c cli.wasm out ready busy")
+        self.ok("ocre run -d -n c cli out ready busy")
         self.wait_until_ready()
         for _ in range(2):
             self.ok("ocre pause c")
             self.assertStatus("PAUSED", "c")
             self.assertEqual("hello\n", self.ok(
-                "ocre run --rm cli.wasm out hello"))
+                "ocre run --rm cli out hello"))
             self.ok("ocre unpause c")
             self.assertStatus("RUNNING", "c")
         self.ok("ocre pause c")
@@ -2770,7 +2808,7 @@ class Pause(TestCase):
     def test_kill_while_paused(self):
         for command in ("wait", "tick"):
             with self.subTest(command):
-                self.ok(f"ocre run -d -n c cli.wasm {command}")
+                self.ok(f"ocre run -d -n c cli {command}")
                 self.ok("ocre pause c")
                 first.wait(0.3)
                 before = self.ok("ocre logs c")
@@ -2788,14 +2826,14 @@ class Pause(TestCase):
                 self.ok("ocre rm c")
 
     def test_kill_with_restart_policy(self):
-        self.ok("ocre run -d -n c --restart always cli.wasm wait")
+        self.ok("ocre run -d -n c --restart always cli wait")
         self.ok("ocre pause c")
         self.ok("ocre kill c")
         first.wait(1)
         self.assertStatus("STOPPED", "c")
 
     def test_not_running(self):
-        self.ok("ocre create -n c cli.wasm")
+        self.ok("ocre create -n c cli")
         not_running = "Failed to pause container: Container 'c' is not running"
         self.refuses("ocre pause c", not_running)
         self.refuses("ocre unpause c",
@@ -2806,7 +2844,7 @@ class Pause(TestCase):
     @needs("has_two_terminals")
     def test_not_detached(self):
         # Somebody still waits for it in another terminal
-        second.start_command("ocre run -n c cli.wasm tick")
+        second.start_command("ocre run -n c cli tick")
         second.expect("tick 002\n")
         self.assertEqual("c\n", self.ok("ocre pause c"))
         self.assertStatus("PAUSED", "c")
@@ -2826,40 +2864,40 @@ class Pause(TestCase):
 class Volumes(TestCase):
     def test_life(self):
         self.assertEqual([], self.volumes())
-        self.ok("ocre run -n c -v data:/data cli.wasm write /data/a.txt hello")
+        self.ok("ocre run -n c -v data:/data cli write /data/a.txt hello")
         self.assertEqual(["data"], self.volumes())
         # It is still there without the container
         self.ok("ocre rm c")
         self.assertEqual(["data"], self.volumes())
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -v data:/other cli.wasm read /other/a.txt"))
+            "ocre run --rm -v data:/other cli read /other/a.txt"))
         self.ok("ocre volume rm data")
         self.assertEqual([], self.volumes())
         # The next one with this name is new
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            "-v data:/data cli.wasm read /data/a.txt"))
+            "-v data:/data cli read /data/a.txt"))
 
     def test_several(self):
         # The shell of Zephyr accepts at most 20 arguments
         options = "-v one:/one -v two:/dir/two"
-        self.ok(f"ocre create -n c {options} cli.wasm "
+        self.ok(f"ocre create -n c {options} cli "
                 "write /one/a.txt 1 write /dir/two/a.txt 2")
         # They are created together with the container
         self.assertEqual(["one", "two"], self.volumes())
         self.ok("ocre start c")
         # Also together with its own files
         self.assertEqual("1\n2\n3\n", self.ok(
-            f"ocre run --rm {options} -k filesystem cli.wasm "
+            f"ocre run --rm {options} -k filesystem cli "
             "read /one/a.txt read /dir/two/a.txt write /a.txt 3 read /a.txt"))
         self.ok("ocre rm c")
         self.ok("ocre volume rm one")
         self.assertEqual("2\n", self.ok(
-            "ocre run --rm -v two:/data cli.wasm read /data/a.txt"))
+            "ocre run --rm -v two:/data cli read /data/a.txt"))
 
     def test_used(self):
         message = "Failed to remove volume: Volume 'data' is used by container 'c'"
         self.ok(
-            "ocre run -d -n c -v data:/data cli.wasm write /data/a.txt hello out ready wait")
+            "ocre run -d -n c -v data:/data cli write /data/a.txt hello out ready wait")
         # In the flash of a board, it takes a moment until the file is there
         self.wait_until_ready()
         self.refuses("ocre volume rm data", message)
@@ -2868,17 +2906,17 @@ class Volumes(TestCase):
         self.refuses("ocre volume rm data", message)
         # Nothing was removed
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm -v data:/data cli.wasm read /data/a.txt"))
+            "ocre run --rm -v data:/data cli read /data/a.txt"))
         self.ok("ocre rm c")
         self.ok("ocre volume rm data")
         self.assertEqual([], self.volumes())
 
     def test_shared(self):
         # The first one still runs, and has its files open
-        self.ok("ocre run -d -n c -v data:/data cli.wasm write /data/a.txt hello wait")
+        self.ok("ocre run -d -n c -v data:/data cli write /data/a.txt hello wait")
         for _ in range(50):
             output, _ = first.run(
-                "ocre run --rm -v data:/data cli.wasm read /data/a.txt")
+                "ocre run --rm -v data:/data cli read /data/a.txt")
             if output == "hello\n":
                 break
             first.wait(0.1)
@@ -2900,9 +2938,9 @@ class Network(TestCase):
                 lines.append(line)
                 self.wfile.write(b"The server got: " + line)
 
-        self.pull("network.wasm")
+        self.pull("network")
         with serve(Handler) as port:
-            arguments = f"network.wasm connect {target.server} {port} hello"
+            arguments = f"network connect {target.server} {port} hello"
             self.assertEqual(("The server got: hello\n", "0\n"),
                              self.run_and_wait(f"-k networking {arguments}"))
             self.assertEqual([b"hello\n"], lines)
@@ -2923,12 +2961,12 @@ class Network(TestCase):
 
     @needs("has_network")
     def test_server(self):
-        self.pull("network.wasm")
+        self.pull("network")
         port = target.choose_port()
         self.assertEqual(("", "2\n"), self.run_and_wait(
-            f"network.wasm listen {port} 3"))
+            f"network listen {port} 3"))
         self.ok(
-            f"ocre run -d -n c -k networking network.wasm listen {port} 3")
+            f"ocre run -d -n c -k networking network listen {port} 3")
         self.wait_until_ready()
         for text in (b"one\n", b"two\n" * 1000):
             with socket.create_connection((target.address, port), 10) as client:
@@ -2950,10 +2988,10 @@ class Network(TestCase):
 
     @needs("has_network")
     def test_end_without_clients(self):
-        self.pull("network.wasm")
+        self.pull("network")
         for command, status in (("kill", "137\n"), ("stop", "143\n")):
             with self.subTest(command):
-                self.ok("ocre run -d -n c -k networking network.wasm "
+                self.ok("ocre run -d -n c -k networking network "
                         f"listen {target.choose_port()} 1")
                 self.wait_until_ready()
                 self.ok(f"ocre {command} c")
@@ -2967,14 +3005,14 @@ class Network(TestCase):
         names = "tcp\ntcp-listen\n{}dns\nsockets\n".format(
             "udp\nudp-listen\n" if target.has_udp else "")
         self.assertEqual(names, self.ok(
-            "ocre run --rm -k networking cli.wasm ls /net"))
+            "ocre run --rm -k networking cli ls /net"))
         for options in ("-k networking", "-D /net=net"):
             with self.subTest(options):
                 self.assertEqual("This is not WebAssembly\nend\n", self.ok(
-                    f"ocre run --rm {options} cli.wasm talk /net/tcp/{address} 'GET /text.wasm' out '' out end"))
+                    f"ocre run --rm {options} cli talk /net/tcp/{address} 'GET /text.txt' out '' out end"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"cli.wasm connect /net/tcp/{address}"))
-        self.refuses("ocre create -k networking -D /net=null cli.wasm",
+            f"cli connect /net/tcp/{address}"))
+        self.refuses("ocre create -k networking -D /net=null cli",
                      "Failed to create container: There are two devices in '/net'")
 
     @needs("has_network")
@@ -2992,24 +3030,24 @@ class Network(TestCase):
             with self.subTest(options):
                 device = f"-D /net=net,{options}"
                 self.assertEqual(f"{names}ok\n", self.ok(
-                    f"ocre run --rm {device} cli.wasm ls /net connect {possible} out ok"))
+                    f"ocre run --rm {device} cli ls /net connect {possible} out ok"))
                 for path in others:
                     self.assertEqual(("", "104\n"), self.run_and_wait(
-                        f"{device} cli.wasm connect {path}"))
+                        f"{device} cli connect {path}"))
         for options, message in (
                 ("connect=example.com", "The option 'connect' cannot have a value"),
                 ("listen=0", "Invalid value for the option 'listen': '0'"),
                 ("port=80", "The driver 'net' does not have the option 'port'")):
             with self.subTest(options):
-                self.refuses(f"ocre create -D /net=net,{options} cli.wasm",
+                self.refuses(f"ocre create -D /net=net,{options} cli",
                              f"Failed to create container: {message}")
-        self.refuses("ocre create -D /tcp=tcp_client cli.wasm",
+        self.refuses("ocre create -D /tcp=tcp_client cli",
                      "Failed to create container: The options dst=HOST and port=PORT are needed. If the container has "
                      "to choose the server, use the driver 'net' with the option 'connect'")
 
     @needs("has_network")
     def test_addresses(self):
-        run = "ocre run --rm -k networking cli.wasm"
+        run = "ocre run --rm -k networking cli"
         self.assertEqual("192.0.2.1\n", self.ok(
             f"{run} read /net/dns/192.0.2.1"))
         # A connection knows both sides. It is the first file that needs a socket.
@@ -3023,7 +3061,7 @@ class Network(TestCase):
     @needs("knows_localhost")
     def test_localhost(self):
         output = self.ok(
-            "ocre run --rm -k networking cli.wasm read /net/dns/localhost")
+            "ocre run --rm -k networking cli read /net/dns/localhost")
         self.assertLessEqual(set(output.splitlines()), {"127.0.0.1", "[::1]"})
         self.assertTrue(output)
 
@@ -3031,18 +3069,18 @@ class Network(TestCase):
     def test_names(self):
         with serve(NameServer, socketserver.ThreadingUDPServer, target.name_server_port):
             self.assertEqual("192.0.2.1\n", self.ok(
-                "ocre run --rm -k networking cli.wasm read /net/dns/one.test"))
+                "ocre run --rm -k networking cli read /net/dns/one.test"))
             for name in ("empty.test", "other.test"):
                 with self.subTest(name):
                     self.assertEqual(("", "104\n"), self.run_and_wait(
-                        f"-k networking cli.wasm read /net/dns/{name}"))
+                        f"-k networking cli read /net/dns/{name}"))
 
     @needs("has_network")
     def test_sockets_and_files(self):
         # The program checks that one is never taken for the other
-        self.pull("sockets.wasm")
+        self.pull("sockets")
         self.assertEqual(("", "0\n"), self.run_and_wait(
-            "-k networking -k filesystem sockets.wasm"))
+            "-k networking -k filesystem sockets"))
 
 
 @needs("has_network")
@@ -3055,7 +3093,7 @@ class TcpServer(TestCase):
         self.device = f"-D /s=tcp_server,port={self.port}"
 
     def start(self, name, commands):
-        self.ok(f"ocre run -d -n {name} {self.device} cli.wasm {commands}")
+        self.ok(f"ocre run -d -n {name} {self.device} cli {commands}")
         self.wait_until_ready(name)
 
     def connect(self):
@@ -3102,12 +3140,12 @@ class TcpServer(TestCase):
         self.device = f"-D /s=tcp_server,port={port}"
         self.start("server", "open /s out ready serve /s 1")
         self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={port} cli.wasm connect /c put /c hello next /c 1"))
+            f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={port} cli connect /c put /c hello next /c 1"))
         self.assertEqual("0\n", self.ok("ocre wait server"))
 
     def test_same_port(self):
         self.start("one", "open /s out ready accept /s x put x 1 wait")
-        two = f"{self.device} cli.wasm open /s"
+        two = f"{self.device} cli open /s"
         self.assertEqual(("", "104\n"), self.run_and_wait(two))
         client = self.connect()
         self.assertEqual(b"1\n", client.recv(100))
@@ -3161,7 +3199,7 @@ class TcpServer(TestCase):
 
     def test_lost_client(self):
         # With "out ready", there are too many words for the shell of Zephyr
-        self.ok(f"ocre run -d -n c {self.device} cli.wasm "
+        self.ok(f"ocre run -d -n c {self.device} cli "
                 "open /s accept /s x finish x accept /s y finish y")
         first.wait(1)
         client = self.connect()
@@ -3181,11 +3219,11 @@ class TcpServer(TestCase):
         # The container chooses the server
         address = f"{target.server}:{server.port}"
         self.assertEqual("This is not WebAssembly\nend\n", self.ok(
-            f"ocre run --rm -D /n=net,connect cli.wasm talk /n/tcp/{address} 'GET /text.wasm' out '' out end"))
+            f"ocre run --rm -D /n=net,connect cli talk /n/tcp/{address} 'GET /text.txt' out '' out end"))
         for path in ("", "/", f"/{target.server}", f"/{target.server}:", f"/x/../{address}/a", f"/{target.server}:1"):
             with self.subTest(path):
                 self.assertEqual(("", "104\n"), self.run_and_wait(
-                    f"-D /n=net,connect cli.wasm connect /n/tcp{path}"))
+                    f"-D /n=net,connect cli connect /n/tcp{path}"))
 
     @needs("interface")
     def test_interface(self):
@@ -3195,9 +3233,9 @@ class TcpServer(TestCase):
         for device, path in ((f"/web={web}", "/web"), ("/net=net,", f"/net/tcp/{address}")):
             with self.subTest(device):
                 self.assertEqual("This is not WebAssembly\nend\n", self.ok(
-                    f"ocre run --rm -D {device}{interface} cli.wasm talk {path} 'GET /text.wasm' out '' out end"))
+                    f"ocre run --rm -D {device}{interface} cli talk {path} 'GET /text.txt' out '' out end"))
                 self.assertEqual(("", "104\n"), self.run_and_wait(
-                    f"-D {device}interface=missing cli.wasm connect {path}"))
+                    f"-D {device}interface=missing cli connect {path}"))
         self.device += f",{interface}"
         self.start("c", "open /s out ready serve /s 1")
         client = self.connect()
@@ -3218,12 +3256,12 @@ class TcpServer(TestCase):
         if target.other_interface == "lo":
             # The programs of the same device can connect
             self.assertEqual("hello\n", self.ok(
-                f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={self.port} cli.wasm connect /c next /c 1"))
+                f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={self.port} cli connect /c next /c 1"))
 
     @needs("other_interface")
     def test_client_of_another_interface(self):
         # It cannot reach the server of the test
-        command = "cli.wasm out ready connect /c out connected"
+        command = "cli out ready connect /c out connected"
         address = f"dst={target.server},port={server.port}"
         device = f"-D /c=tcp_client,{address},interface="
         self.ok(f"ocre run -d -n c {device}{target.other_interface} {command}")
@@ -3237,7 +3275,7 @@ class TcpServer(TestCase):
     def test_no_interface(self):
         for options in ("tcp_client,dst=x,port=80", "tcp_server,port=80", "net"):
             with self.subTest(options):
-                self.refuses(f"ocre create -D /x={options},interface=eth0 cli.wasm",
+                self.refuses(f"ocre create -D /x={options},interface=eth0 cli",
                              "Failed to create container: The option 'interface' does not work on this system")
 
 
@@ -3253,7 +3291,7 @@ class Udp(TestCase):
     def start(self, commands, device="/net=net,udp"):
         """A server for everybody. Returns a socket to talk to it."""
         path = f"/net/udp-listen/{self.port}"
-        self.ok(f"ocre run -d -n server -D {device} cli.wasm "
+        self.ok(f"ocre run -d -n server -D {device} cli "
                 + commands.format(path))
         self.wait_until_ready("server")
         client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -3264,7 +3302,7 @@ class Udp(TestCase):
     def test_client(self):
         with serve(UdpAnswer, socketserver.ThreadingUDPServer) as port:
             path = f"/net/udp/{target.server}:{port}"
-            commands = "cli.wasm connect {0} put {0} hello next {0} 1".format(
+            commands = "cli connect {0} put {0} hello next {0} 1".format(
                 path)
             for options in ("-k networking", "-D /net=net,udp"):
                 with self.subTest(options):
@@ -3299,7 +3337,7 @@ class Udp(TestCase):
     def test_same_port(self):
         self.start("connect {0} out ready wait")
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"-k networking cli.wasm connect /net/udp-listen/{self.port}"))
+            f"-k networking cli connect /net/udp-listen/{self.port}"))
         # The first one still has it
         self.assertStatus("RUNNING", "server")
 
@@ -3307,7 +3345,7 @@ class Udp(TestCase):
         self.start("connect {0} out ready wait")
         # TCP and UDP have different ports with the same number
         self.ok(
-            f"ocre run --rm -k networking cli.wasm connect /net/tcp-listen/{self.port}")
+            f"ocre run --rm -k networking cli connect /net/tcp-listen/{self.port}")
         for command, status in (("stop", "143\n"), ("start", None), ("kill", "137\n")):
             self.ok(f"ocre {command} server")
             if status:
@@ -3315,7 +3353,7 @@ class Udp(TestCase):
             else:
                 self.wait_until_ready("server")
         self.ok(
-            f"ocre run --rm -k networking cli.wasm connect /net/udp-listen/{self.port}")
+            f"ocre run --rm -k networking cli connect /net/udp-listen/{self.port}")
 
     def test_nobody_reads(self):
         # What arrives is lost, but it does not stop the rest of the device
@@ -3328,7 +3366,7 @@ class Udp(TestCase):
                 time.sleep(0.02)
         path = f"/net/tcp/{target.server}:{server.port}"
         self.assertEqual("This is not WebAssembly\nend\n", self.ok(
-            f"ocre run --rm -k networking cli.wasm talk {path} 'GET /text.wasm' out '' out end"))
+            f"ocre run --rm -k networking cli talk {path} 'GET /text.txt' out '' out end"))
         self.assertStatus("RUNNING", "server")
 
 
@@ -3338,16 +3376,15 @@ class PublicServer(TestCase):
     @needs("has_public_server")
     def test_public_server(self):
         # GitHub sends the client to another server, which has a large certificate. So it needs the most memory, also
-        # while other containers run and somebody uses SSH. The file is not a program, but every file can be an image.
+        # while other containers run and somebody uses SSH. The file is not an image, and only its content can tell this.
         # In the simulators, the way to the internet is the proxy of the tests. This can restart the daemon.
         target.use_proxy()
-        self.ok("ocre run -d -n c cli.wasm wait")
-        self.pulled.append("license")
+        self.ok("ocre run -d -n c cli wait")
         ImageServer.ports.add(443)
         self.addCleanup(ImageServer.ports.discard, 443)
-        self.ok(
-            "ocre pull https://github.com/project-ocre/ocre-runtime/raw/main/LICENSE license", timeout=120)
-        self.assertGreater(self.images()["license"][1], 10000)
+        output, success = first.run("ocre load https://github.com/project-ocre/ocre-runtime/raw/main/LICENSE", 120)
+        self.assertFalse(success, output)
+        self.assertIn("Failed to load image: This is not a tar file", output)
 
 
 class RandomNumbers(TestCase):
@@ -3366,19 +3403,19 @@ class RandomNumbers(TestCase):
         self.assertIn("There are no random numbers, so https, SSH and containers without a name do not work. Start QEMU "
                       "with this option: -device virtio-rng-device,bus=virtio-mmio-bus.1\n", start)
         output, success = terminal.run(
-            f"ocre pull https://{target.server}:{server.port}/cli.wasm")
+            f"ocre load https://{target.server}:{server.port}/cli.tar")
         self.assertFalse(success, output)
         self.assertIn("': Failed to prepare https: ", output)
         # What does not need them still works
-        output, success = terminal.run(f"ocre pull {server.url('cli.wasm')}")
+        output, success = terminal.run(f"ocre load {server.url('cli.tar')}")
         self.assertTrue(success, output)
-        output, success = terminal.run("ocre create cli.wasm")
+        output, success = terminal.run("ocre create cli")
         self.assertFalse(success, output)
         output, success = terminal.run(
-            "ocre create -n c -D /dev/random=random cli.wasm")
+            "ocre create -n c -D /dev/random=random cli")
         self.assertFalse(success, output)
         self.assertEqual(("hello\n", True), terminal.run(
-            "ocre run --rm -n c cli.wasm out hello"))
+            "ocre run --rm -n c cli out hello"))
 
 
 @needs("has_test_options")
@@ -3388,10 +3425,10 @@ class SharedMemory(TestCase):
     @needs("has_network")
     def test_shared(self):
         # Each one adds one to the same byte, and exits with the value from before
-        self.pull("shared_heap.wasm")
+        self.pull("shared_heap")
         for name in ("a", "b"):
             self.ok(
-                f"ocre create -n {name} -k ocre:shared_heap shared_heap.wasm")
+                f"ocre create -n {name} -k ocre:shared_heap shared_heap")
         values = []
         for name in ("a", "b", "a"):
             first.run(f"ocre start {name}")
@@ -3400,7 +3437,7 @@ class SharedMemory(TestCase):
         self.assertEqual(
             [(values[0] + i) % 256 for i in range(3)], values)
         # Without the capability, there is no memory at this address
-        self.assertEqual("134\n", self.run_and_wait("shared_heap.wasm")[1])
+        self.assertEqual("134\n", self.run_and_wait("shared_heap")[1])
 
 
 class Devices(TestCase):
@@ -3409,19 +3446,19 @@ class Devices(TestCase):
     def test_timer(self):
         start = time.monotonic()
         # Each time that it is opened, it is another timer
-        self.assertEqual("1\n1\n", self.ok("ocre run --rm -D /dev/tick=timer,once=300 cli.wasm "
+        self.assertEqual("1\n1\n", self.ok("ocre run --rm -D /dev/tick=timer,once=300 cli "
                                            "read /dev/tick read /dev/tick"))
         self.assertGreater(time.monotonic() - start, 0.6)
         # Only the first time is short
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,every=3600s,after=300 cli.wasm read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,every=3600s,after=300 cli read /dev/tick")
         self.wait_for_log("c", "1\n")
         self.ok("ocre kill c")
 
     def test_timerfd(self):
         # The example of docs/using/vfs/drivers/timerfd.md starts one. This one does not run, so it is not at its end.
         self.ok(
-            "ocre run -d -n c -D /dev/timerfd=timerfd cli.wasm out ready read /dev/timerfd")
+            "ocre run -d -n c -D /dev/timerfd=timerfd cli out ready read /dev/timerfd")
         self.wait_for_log("c", "ready\n")
         first.wait(0.5)
         self.assertStatus("RUNNING", "c")
@@ -3430,17 +3467,17 @@ class Devices(TestCase):
 
     def test_null(self):
         options = "-D /dev/null=null -D /empty=null"
-        self.assertEqual("end\n", self.ok(f"ocre run --rm {options} cli.wasm "
+        self.assertEqual("end\n", self.ok(f"ocre run --rm {options} cli "
                                           "write /dev/null hello read /dev/null read /empty out end"))
         # Only the containers that have it
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            "cli.wasm read /dev/null"))
+            "cli read /dev/null"))
 
     def test_random(self):
         for options in ("random,nowait", "random"):
             with self.subTest(options):
                 # What is written is discarded. A read never returns more than this, on all the systems.
-                command = f"-D /dev/random={options} cli.wasm write /dev/random seed " \
+                command = f"-D /dev/random={options} cli write /dev/random seed " \
                     "open /dev/random size /dev/random size /dev/random"
                 if options == "random" and not target.has_secure_random:
                     self.refuses(f"ocre create {command}",
@@ -3449,7 +3486,7 @@ class Devices(TestCase):
                     continue
                 self.assertEqual("0256\n0256\n",
                                  self.ok(f"ocre run --rm {command}"))
-        self.refuses("ocre create -D /dev/random=random,nowait=1 cli.wasm",
+        self.refuses("ocre create -D /dev/random=random,nowait=1 cli",
                      "Failed to create container: The only option is nowait, which has no value")
 
     def test_errors(self):
@@ -3461,7 +3498,7 @@ class Devices(TestCase):
                 ("/a=,ro", "must be PATH=DRIVER[,OPTION[=VALUE]]..."),
                 ("a=null", "path must be absolute")):
             with self.subTest(device):
-                self.fails(f"ocre create -D {device} cli.wasm",
+                self.fails(f"ocre create -D {device} cli",
                            f"Invalid device format: '{device}': {message}")
         for options, message in (
                 ("-D /a=missing", "There is no driver 'missing'"),
@@ -3487,12 +3524,12 @@ class Devices(TestCase):
                  "The path of a directory cannot have ':': '/a:b'"),
                 ("-D /a=timer,once=0", TIMER_OPTIONS)):
             with self.subTest(options):
-                self.refuses(f"ocre create {options} cli.wasm",
+                self.refuses(f"ocre create {options} cli",
                              f"Failed to create container: {message}")
 
     def test_saved(self):
         # The devices are still there each time that it is started
-        self.ok("ocre create -n c -D /dev/null=null -k filesystem cli.wasm "
+        self.ok("ocre create -n c -D /dev/null=null -k filesystem cli "
                 "write /dev/null nothing read /dev/null write /a.txt hello read /a.txt")
         for _ in range(3):
             self.assertEqual("hello\n", self.ok("ocre start c"))
@@ -3500,7 +3537,7 @@ class Devices(TestCase):
     def test_kill(self):
         # It waits for one hour
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm out ready read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli out ready read /dev/tick")
         for _ in range(2):
             self.wait_for_log("c", "ready\n")
             self.assertStatus("RUNNING", "c")
@@ -3511,7 +3548,7 @@ class Devices(TestCase):
 
     def test_stop(self):
         # While it waits for one hour. The handler runs immediately, and not only when the container is killed.
-        self.ok("ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm "
+        self.ok("ocre run -d -n c -D /dev/tick=timer,once=3600000 cli "
                 "on-stop continue out ready read /dev/tick exit 3")
         self.wait_for_log("c", "ready\n")
         start = time.monotonic()
@@ -3522,7 +3559,7 @@ class Devices(TestCase):
         self.ok("ocre rm c")
         # Without a handler
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli.wasm out ready read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,once=3600000 cli out ready read /dev/tick")
         self.wait_for_log("c", "ready\n")
         self.ok("ocre stop c")
         self.assertEqual("143\n", self.ok("ocre wait c"))
@@ -3530,7 +3567,7 @@ class Devices(TestCase):
     def test_pause(self):
         # It writes how many times the timer has expired since the last time. This is 1 if it is fast enough.
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,every=100 cli.wasm read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,every=100 cli read /dev/tick")
         first.wait(0.5)
         for _ in range(2):
             self.ok("ocre pause c")
@@ -3550,7 +3587,7 @@ class Devices(TestCase):
 
     def test_kill_while_paused(self):
         self.ok(
-            "ocre run -d -n c -D /dev/tick=timer,every=100 cli.wasm read /dev/tick")
+            "ocre run -d -n c -D /dev/tick=timer,every=100 cli read /dev/tick")
         for _ in range(2):
             first.wait(0.5)
             self.ok("ocre pause c")
@@ -3567,51 +3604,51 @@ class Devices(TestCase):
 
     def test_bind_file(self):
         one = target.make_directory(first, "one")
-        self.ok(f"ocre run --rm -v {one}:/one cli.wasm write /one/a.txt hello")
+        self.ok(f"ocre run --rm -v {one}:/one cli write /one/a.txt hello")
         file = f"bind,src={one}/a.txt"
         self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm -D /etc/app.conf={file},ro cli.wasm read /etc/app.conf"))
+            f"ocre run --rm -D /etc/app.conf={file},ro cli read /etc/app.conf"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"-D /etc/app.conf={file},ro cli.wasm write /etc/app.conf changed"))
+            f"-D /etc/app.conf={file},ro cli write /etc/app.conf changed"))
         self.assertEqual("changed\n", self.ok(
-            f"ocre run --rm -D /a={file} -D /b={file},ro cli.wasm write /a changed read /b"))
-        self.refuses(f"ocre create -D /a=bind,src={one}/missing.txt cli.wasm",
+            f"ocre run --rm -D /a={file} -D /b={file},ro cli write /a changed read /b"))
+        self.refuses(f"ocre create -D /a=bind,src={one}/missing.txt cli",
                      f"Failed to create container: Cannot use '{one}/missing.txt': No such file or directory")
 
     def test_bind_directory(self):
         one = target.make_directory(first, "one")
         options = (f"-D /rw=bind,src={one} -D /ro=bind,ro,src={one} "
                    "-D /ro/null=null")
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {options} cli.wasm write /rw/a.txt hello "
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {options} cli write /rw/a.txt hello "
                                             "write /ro/null nothing read /ro/a.txt"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"{options} cli.wasm write /ro/a.txt changed"))
+            f"{options} cli write /ro/a.txt changed"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"{options} cli.wasm write /ro/b.txt new"))
+            f"{options} cli write /ro/b.txt new"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"{options} cli.wasm read /ro/../../a.txt"))
+            f"{options} cli read /ro/../../a.txt"))
         self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {options} cli.wasm read /rw/a.txt"))
+            f"ocre run --rm {options} cli read /rw/a.txt"))
 
     @needs("has_network")
     def test_tcp_client(self):
         # The container does not have the network, only this server
         web = f"/net/web=tcp_client,dst={target.server},port={server.port}"
         output = self.ok(
-            f"ocre run --rm -D {web} cli.wasm talk /net/web 'GET /text.wasm' out '' out end")
+            f"ocre run --rm -D {web} cli talk /net/web 'GET /text.txt' out '' out end")
         self.assertEqual("This is not WebAssembly\nend\n", output)
         refused = f"/net/refused=tcp_client,dst={target.server},port=1"
         self.assertEqual(("", "104\n"), self.run_and_wait(
-            f"-D {refused} cli.wasm read /net/refused"))
+            f"-D {refused} cli read /net/refused"))
 
     @needs("gpio_port")
     def test_gpio(self):
         led = f"/dev/led=gpio,port={target.gpio_port},pin={target.gpio_pin}"
-        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli.wasm write /dev/led/value 1 read /dev/led/value "
+        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli write /dev/led/value 1 read /dev/led/value "
                                            "write /dev/led/value toggle read /dev/led/value"))
-        self.refuses(f"ocre create -D {led},edge=sharp cli.wasm",
+        self.refuses(f"ocre create -D {led},edge=sharp cli",
                      "Failed to create container: Invalid value for the option 'edge': 'sharp'")
-        self.refuses(f"ocre create -D {led},out,edge=both cli.wasm",
+        self.refuses(f"ocre create -D {led},out,edge=both cli",
                      "Failed to create container: A pin can have out, which has no value, or edge=rising|falling|both, "
                      "but not both of them")
 
@@ -3619,9 +3656,9 @@ class Devices(TestCase):
     def test_gpio_name(self):
         led = f"/dev/led=gpio,name={target.led}"
         # At the end, it is off
-        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli.wasm write /dev/led/value toggle read /dev/led/value "
+        self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli write /dev/led/value toggle read /dev/led/value "
                                            "write /dev/led/value toggle read /dev/led/value"))
-        self.refuses("ocre create -D /dev/led=gpio,name=missing,out cli.wasm",
+        self.refuses("ocre create -D /dev/led=gpio,name=missing,out cli",
                      "Failed to create container: This board does not have a pin with the name 'missing'")
 
     @needs("has_gpio_inputs")
@@ -3631,9 +3668,9 @@ class Devices(TestCase):
         # Nobody presses it
         for options, level in target.pulled_levels.items():
             self.assertEqual(f"{level}\n", self.ok(
-                f"ocre run --rm -D {button},{options} cli.wasm read /dev/button/value"), options)
+                f"ocre run --rm -D {button},{options} cli read /dev/button/value"), options)
         for options in ("low,pull=up,edge=rising", "edge=falling", "edge=both"):
-            self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
+            self.ok(f"ocre create -n c -D {button},{options} cli")
             self.ok("ocre rm c")
 
     @needs("pins")
@@ -3642,9 +3679,9 @@ class Devices(TestCase):
         for pin, uses in target.pins.items():
             for options in uses:
                 self.ok(
-                    f"ocre create -n a -D /dev/x=gpio,{pin}{options} cli.wasm")
+                    f"ocre create -n a -D /dev/x=gpio,{pin}{options} cli")
                 for others in uses:
-                    self.fails(f"ocre create -D /dev/x=gpio,{pin}{others} cli.wasm",
+                    self.fails(f"ocre create -D /dev/x=gpio,{pin}{others} cli",
                                "Failed to create container: A container already has")
                 self.ok("ocre rm a")
 
@@ -3652,16 +3689,16 @@ class Devices(TestCase):
     def test_gpio_until_removed(self):
         led = f"gpio,name={target.led},out"
         # Not twice in the same container. When this fails, the pin is free again.
-        self.fails(f"ocre create -D /dev/x={led} -D /dev/y={led} cli.wasm",
+        self.fails(f"ocre create -D /dev/x={led} -D /dev/y={led} cli",
                    "Failed to create container: A container already has")
-        self.ok(f"ocre run -d -n a -D /dev/x={led} cli.wasm wait")
-        self.fails(f"ocre create -D /dev/x={led} cli.wasm",
+        self.ok(f"ocre run -d -n a -D /dev/x={led} cli wait")
+        self.fails(f"ocre create -D /dev/x={led} cli",
                    "Failed to create container: A container already has")
         self.ok("ocre stop a")
-        self.fails(f"ocre create -D /dev/x={led} cli.wasm",
+        self.fails(f"ocre create -D /dev/x={led} cli",
                    "Failed to create container: A container already has")
         self.ok("ocre rm a")
-        self.ok(f"ocre create -n b -D /dev/x={led} cli.wasm")
+        self.ok(f"ocre create -n b -D /dev/x={led} cli")
 
     @needs("gpio_port")
     @needs("gpio_name")
@@ -3670,20 +3707,20 @@ class Devices(TestCase):
         port, pin = target.gpio_port, target.gpio_pin
         pins = (f"port={port},pin={pin}", f"name={target.gpio_name}")
         for one, other in (pins, reversed(pins)):
-            self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli.wasm")
-            self.fails(f"ocre create -D /dev/x=gpio,{other},out cli.wasm",
+            self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli")
+            self.fails(f"ocre create -D /dev/x=gpio,{other},out cli",
                        "Failed to create container: A container already has")
             self.ok("ocre rm a")
 
     @needs("has_connected_button")
     def test_gpio_button(self):
-        led = "ocre run --rm -D /dev/led=gpio,name=led0,out cli.wasm write /dev/led/value"
+        led = "ocre run --rm -D /dev/led=gpio,name=led0,out cli write /dev/led/value"
         button = "/dev/button=gpio,name=sw0"
         self.assertEqual(
-            "0\n", self.ok(f"ocre run --rm -D {button} cli.wasm read /dev/button/value"))
+            "0\n", self.ok(f"ocre run --rm -D {button} cli read /dev/button/value"))
         for edge, pressed, released in (("rising", "1\n", "1\n"), ("falling", "", "0\n"), ("both", "1\n", "1\n0\n")):
             # One container waits for what another one does, with another pin
-            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli.wasm open /dev/button/edge out ready "
+            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli open /dev/button/edge out ready "
                     f"next /dev/button/edge {released.count(chr(10))}")
             self.wait_for_log("a", "ready\n")
             self.ok(f"{led} 1")
@@ -3694,22 +3731,22 @@ class Devices(TestCase):
             self.ok("ocre rm a")
         # Reading the level does not take the change away
         go = "/dev/go=messages,topic=go"
-        self.ok(f"ocre run -d -n a -D {go} -D {button},edge=both cli.wasm ls /dev/button "
+        self.ok(f"ocre run -d -n a -D {go} -D {button},edge=both cli ls /dev/button "
                 "open /dev/button/edge await /dev/go read /dev/button/value next /dev/button/edge 1")
         self.wait_for_log("a", "value\nedge\nready\n")
         self.ok(f"{led} 1")
-        self.ok(f"ocre run --rm -D {go} cli.wasm write /dev/go go")
+        self.ok(f"ocre run --rm -D {go} cli write /dev/go go")
         self.assertEqual("0\n", self.ok("ocre wait a"))
         self.assertEqual("value\nedge\nready\n1\n1\n",
                          self.ok("ocre logs a"))
         self.ok(f"{led} 0")
         self.ok("ocre rm a")
         # A container that is refused does not take the changes away from the one that waits
-        self.ok(f"ocre run -d -n a -D {button},edge=rising cli.wasm "
+        self.ok(f"ocre run -d -n a -D {button},edge=rising cli "
                 "open /dev/button/edge out ready next /dev/button/edge 1")
         self.wait_for_log("a", "ready\n")
         for options in ("", ",edge=rising", ",edge=falling", ",out"):
-            self.fails(f"ocre create -D {button}{options} cli.wasm",
+            self.fails(f"ocre create -D {button}{options} cli",
                        "Failed to create container: A container already has")
         self.ok(f"{led} 1")
         self.assertEqual("0\n", self.ok("ocre wait a"))
@@ -3718,7 +3755,7 @@ class Devices(TestCase):
         # An output cannot be an input, the console is not a pin, there is only one port, and it does not have this pin
         for options in ("name=led0", "name=led0,edge=both", "name=console", "name=", "name=../dev/led0",
                         "port=gpio1,pin=0", "port=gpio0,pin=1000000000"):
-            self.fails(f"ocre create -D /dev/x=gpio,{options} cli.wasm",
+            self.fails(f"ocre create -D /dev/x=gpio,{options} cli",
                        "Failed to create container: ")
 
     @needs("can_change_pins")
@@ -3726,7 +3763,7 @@ class Devices(TestCase):
         button = f"/dev/button=gpio,name={target.button}"
         for edge, up, down in (("rising", "1\n", ""), ("falling", "", "0\n"), ("both", "1\n", "0\n")):
             target.change_pin(0)
-            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli.wasm open /dev/button/edge out ready "
+            self.ok(f"ocre run -d -n a -D {button},edge={edge} cli open /dev/button/edge out ready "
                     f"next /dev/button/edge {len(up + down) // 2}")
             self.wait_for_log("a", "ready\n")
             target.change_pin(1)
@@ -3741,28 +3778,28 @@ class Devices(TestCase):
             target.change_pin(level)
             for options, expected in (("", level), (",low", 1 - level)):
                 self.assertEqual(f"{expected}\n", self.ok(
-                    f"ocre run --rm -D {pin}{options} cli.wasm read /dev/button/value"))
+                    f"ocre run --rm -D {pin}{options} cli read /dev/button/value"))
 
     @needs("has_mmio")
     def test_mmio(self):
         first = target.registers
         self.ok(
-            f"ocre run -d -n a -D /dev/x=mmio,addr={first:#x},size=0x20,width=4,ro cli.wasm wait")
+            f"ocre run -d -n a -D /dev/x=mmio,addr={first:#x},size=0x20,width=4,ro cli wait")
         # Each register belongs to one container until it is removed
         others = (f"addr={first:#x},size=0x20,ro",
                   f"addr={first + 0x1c:#x},size=8", f"addr={first + 4:#x},size=4,ro")
         for options in others:
-            self.fails(f"ocre create -D /dev/x=mmio,{options} cli.wasm",
+            self.fails(f"ocre create -D /dev/x=mmio,{options} cli",
                        "Failed to create container: A container already has the registers")
         self.ok(
-            f"ocre create -n b -D /dev/x=mmio,addr={first + 0x20:#x},size=4 cli.wasm")
+            f"ocre create -n b -D /dev/x=mmio,addr={first + 0x20:#x},size=4 cli")
         self.ok("ocre rm b")
         self.ok("ocre stop a")
-        self.refuses(f"ocre create -D /dev/x=mmio,{others[0]} cli.wasm",
+        self.refuses(f"ocre create -D /dev/x=mmio,{others[0]} cli",
                      "Failed to create container: A container already has the registers from "
                      f"{first:#x} to {first + 0x1f:#x}")
         self.ok("ocre rm a")
-        self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli.wasm")
+        self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli")
 
 
 @needs("has_wasi_sdk")
@@ -3808,7 +3845,7 @@ class Documentation(TestCase):
         names = {word for command in example.commands for word in command.split()
                  if word in self.programs}
         for name in names:
-            self.ok(f"ocre pull {server.url(name)}", timeout=60)
+            self.ok(f"ocre load {server.url(name)}", timeout=60)
         # The exit code of the last one can be the one of a program that shows an error
         for command in example.commands[:-1]:
             self.ok(self.prepare(change(command)))
@@ -3872,7 +3909,7 @@ class Messages(TestCase):
     def send(self, device, *commands):
         """Run another container that sends something. It never waits for the ones that read."""
         self.assertEqual("", self.ok(
-            f"ocre run --rm -D {device} cli.wasm {' '.join(commands)}"))
+            f"ocre run --rm -D {device} cli {' '.join(commands)}"))
 
     def assertReceived(self, expected, name):
         """The container ends after it got everything"""
@@ -3880,13 +3917,13 @@ class Messages(TestCase):
         self.assertEqual("ready\n" + expected, self.ok(f"ocre logs {name}"))
 
     def topics(self, device="/bus=messages"):
-        return self.ok(f"ocre run --rm -D {device} cli.wasm ls /bus").splitlines()
+        return self.ok(f"ocre run --rm -D {device} cli ls /bus").splitlines()
 
     def test_several_readers(self):
         # It does not matter how a container reaches the topic
-        self.start("one", "-D /in=messages,topic=a cli.wasm "
+        self.start("one", "-D /in=messages,topic=a cli "
                    "open /in out ready next /in 2")
-        self.start("two", "-D /bus=messages cli.wasm "
+        self.start("two", "-D /bus=messages cli "
                    "open /bus/a open /bus/b out ready next /bus/a 2 next /bus/b 1")
         self.send("/out=messages,topic=a,wo", "write /out 1", "write /out 2")
         self.send("/out=messages,topic=b", "write /out 3")
@@ -3897,18 +3934,18 @@ class Messages(TestCase):
         # Without any reader, and then with one that is not interested
         self.send("/bus=messages", "write /bus/a 1")
         self.start(
-            "other", "-D /bus=messages cli.wasm open /bus/b out ready wait")
+            "other", "-D /bus=messages cli open /bus/b out ready wait")
         self.send("/bus=messages", "write /bus/a 2")
         self.start(
-            "c", "-D /bus=messages cli.wasm open /bus/a out ready next /bus/a 1")
+            "c", "-D /bus=messages cli open /bus/a out ready next /bus/a 1")
         self.send("/bus=messages", "write /bus/a 3")
         self.assertReceived("3\n", "c")
 
     def test_slow_reader(self):
         # It does not read until the other container already sent everything
-        self.start("slow", "-D /bus=messages cli.wasm open /bus/a open /bus/go "
+        self.start("slow", "-D /bus=messages cli open /bus/a open /bus/go "
                    "out ready next /bus/go 1 next /bus/a 16")
-        self.start("fast", "-D /in=messages,topic=a cli.wasm "
+        self.start("fast", "-D /in=messages,topic=a cli "
                    "open /in out ready next /in 1")
         self.send("/bus=messages", "send /bus/a 20")
         self.send("/bus=messages", "write /bus/go go")
@@ -3919,24 +3956,24 @@ class Messages(TestCase):
 
     def test_lost(self):
         # It knows how many messages it lost
-        self.start("slow", "-D /bus=messages,lost cli.wasm open /bus/a open /bus/go "
+        self.start("slow", "-D /bus=messages,lost cli open /bus/a open /bus/go "
                    "out ready next /bus/go 1 next /bus/a 16")
         self.send("/bus=messages", "send /bus/a 20")
         self.send("/bus=messages", "write /bus/go go")
         self.assertReceived("0\ngo\n4\nline 000005\n" + "".join(
             f"0\nline {n:06}\n" for n in range(6, 21)), "slow")
-        self.start("all", "-D /bus=messages,ro,lost cli.wasm "
+        self.start("all", "-D /bus=messages,ro,lost cli "
                    "open /bus/.all out ready next /bus/.all 1")
         self.send("/bus=messages", "write /bus/a 1")
         self.assertReceived("a\n0\n1\n", "all")
 
     def test_lost_with_several_senders(self):
         # At the same time. Each message is either received or counted.
-        self.start("reader", "-D /bus=messages,lost cli.wasm open /bus/a open /bus/go "
+        self.start("reader", "-D /bus=messages,lost cli open /bus/a open /bus/go "
                    "out ready next /bus/go 1 next /bus/a 16")
         for name in ("one", "two", "three"):
             self.ok(
-                f"ocre run -d -n {name} -D /bus=messages,wo cli.wasm send /bus/a 100")
+                f"ocre run -d -n {name} -D /bus=messages,wo cli send /bus/a 100")
         for name in ("one", "two", "three"):
             self.assertEqual("0\n", self.ok(f"ocre wait {name}"))
         self.send("/bus=messages", "write /bus/go go")
@@ -3947,15 +3984,15 @@ class Messages(TestCase):
 
     def test_reader_never_reads(self):
         self.start(
-            "c", "-D /bus=messages cli.wasm open /bus/a open /bus/.all out ready wait")
+            "c", "-D /bus=messages cli open /bus/a open /bus/.all out ready wait")
         self.send("/bus=messages", "send /bus/a 500")
         self.assertStatus("RUNNING", "c")
 
     def check_killed_reader(self, kill):
-        self.start("killed", "-D /bus=messages cli.wasm open /bus/a open /bus/b "
+        self.start("killed", "-D /bus=messages cli open /bus/a open /bus/b "
                    "out ready next /bus/a 1")
         self.start(
-            "c", "-D /bus=messages cli.wasm open /bus/a out ready next /bus/a 1")
+            "c", "-D /bus=messages cli open /bus/a out ready next /bus/a 1")
         self.assertEqual(["a", "b"], self.topics())
         kill()
         self.assertEqual("137\n", self.ok("ocre wait killed"))
@@ -3988,7 +4025,7 @@ class Messages(TestCase):
             lambda: target.send_signal(signal.SIGKILL, processes["killed"]))
 
     def test_stop(self):
-        self.start("c", "-D /bus=messages cli.wasm on-stop continue open /bus/a "
+        self.start("c", "-D /bus=messages cli on-stop continue open /bus/a "
                    "out ready next /bus/a 1")
         start = time.monotonic()
         self.ok("ocre stop c")
@@ -3997,9 +4034,9 @@ class Messages(TestCase):
         self.assertEqual("107\n", self.ok("ocre wait c"))
 
     def test_buses(self):
-        self.start("one", "-D /in=messages,topic=a,bus=one cli.wasm "
+        self.start("one", "-D /in=messages,topic=a,bus=one cli "
                    "open /in out ready next /in 1")
-        self.start("default", "-D /in=messages,topic=a cli.wasm "
+        self.start("default", "-D /in=messages,topic=a cli "
                    "open /in out ready next /in 1")
         self.assertEqual(["a"], self.topics("/bus=messages,bus=one"))
         self.assertEqual([], self.topics("/bus=messages,bus=two"))
@@ -4012,29 +4049,29 @@ class Messages(TestCase):
         for path in ("/bus/../one/a", "/bus/one/a", "/bus/..", "/bus/one,a", "/bus/.a", "/bus/A"):
             with self.subTest(path):
                 self.assertEqual(("", "104\n"), self.run_and_wait(
-                    f"-D /bus=messages cli.wasm write {path} 1"))
+                    f"-D /bus=messages cli write {path} 1"))
 
     @needs("has_other_context")
     def test_other_context(self):
         self.start(
-            "c", "-D /in=messages,topic=a cli.wasm open /in out ready next /in 1")
+            "c", "-D /in=messages,topic=a cli open /in out ready next /in 1")
         with target.other_context() as other:
             self.assertEqual("", self.ok(
-                f"{other} run --rm -D /bus=messages cli.wasm ls /bus write /bus/a 1"))
+                f"{other} run --rm -D /bus=messages cli ls /bus write /bus/a 1"))
         self.send("/bus=messages", "write /bus/a 2")
         self.assertReceived("2\n", "c")
 
     def test_permissions(self):
-        self.start("reader", "-D /ro=messages,ro cli.wasm open /ro/a open /ro/.all "
+        self.start("reader", "-D /ro=messages,ro cli open /ro/a open /ro/.all "
                    "out ready next /ro/a 1 next /ro/.all 1")
         for arguments, status in (
-                ("-D /x=messages,ro cli.wasm write /x/a 1", 104),
-                ("-D /x=messages,topic=a,ro cli.wasm write /x 1", 104),
-                ("-D /x=messages,wo cli.wasm open /x/a", 104),
-                ("-D /x=messages,topic=a,wo cli.wasm open /x", 104),
+                ("-D /x=messages,ro cli write /x/a 1", 104),
+                ("-D /x=messages,topic=a,ro cli write /x 1", 104),
+                ("-D /x=messages,wo cli open /x/a", 104),
+                ("-D /x=messages,topic=a,wo cli open /x", 104),
                 # The names of the topics are also a secret
-                ("-D /x=messages,wo cli.wasm ls /x", 105),
-                ("-D /x=messages,wo cli.wasm open /x/.all", 104)):
+                ("-D /x=messages,wo cli ls /x", 105),
+                ("-D /x=messages,wo cli open /x/.all", 104)):
             with self.subTest(arguments):
                 self.assertEqual(("", f"{status}\n"),
                                  self.run_and_wait(arguments))
@@ -4042,27 +4079,27 @@ class Messages(TestCase):
         self.assertReceived("1\na\n1\n", "reader")
         for options in ("ro,wo", "lost=1", "wo,lost", "topic=A", "topic=", "topic=a/b", "topic=.all", "bus=..", "bus=", "ro=1"):
             with self.subTest(options):
-                self.fails(f"ocre create -D /x=messages,{options} cli.wasm",
+                self.fails(f"ocre create -D /x=messages,{options} cli",
                            "Failed to create container: ")
 
     def test_same_topic_twice(self):
         # Each open file has its own queue, also in the same container
         lines = "line 000001\nline 000002\n"
         self.assertEqual(lines * 2, self.ok(
-            "ocre run -D /a=messages,topic=x,ro -D /b=messages cli.wasm open /a open /b/x "
+            "ocre run -D /a=messages,topic=x,ro -D /b=messages cli open /a open /b/x "
             "send /b/x 2 next /a 2 next /b/x 2"))
         self.assertEqual(lines * 2, self.ok(
-            "ocre run -D /a=messages,topic=x -D /b=messages,topic=x cli.wasm open /a open /b "
+            "ocre run -D /a=messages,topic=x -D /b=messages,topic=x cli open /a open /b "
             "send /a 2 next /a 2 next /b 2"))
 
     def test_all_topics(self):
         self.start(
-            "log", "-D /bus=messages,ro cli.wasm open /bus/.all out ready next /bus/.all 4")
+            "log", "-D /bus=messages,ro cli open /bus/.all out ready next /bus/.all 4")
         # This is not a topic, and nobody has one open
         self.assertEqual([], self.topics())
         # These topics are newer
         self.start(
-            "one", "-D /in=messages,topic=a cli.wasm open /in out ready next /in 2")
+            "one", "-D /in=messages,topic=a cli open /in out ready next /in 2")
         self.send("/bus=messages", "write /bus/a 1", "write /bus/b 2")
         self.send("/bus=messages,bus=other", "write /bus/a 0")
         self.send("/out=messages,topic=c,wo", "write /out 3")
@@ -4070,10 +4107,10 @@ class Messages(TestCase):
         self.assertReceived("a\n1\nb\n2\nc\n3\na\n4\n", "log")
         self.assertReceived("1\n4\n", "one")
         # It can only be read, and only with the whole bus
-        for arguments in ("-D /bus=messages cli.wasm write /bus/.all 1",
-                          "-D /bus/a=messages,topic=a cli.wasm open /bus/.all",
-                          "-D /bus/a=messages,topic=a cli.wasm open /bus/a/.all",
-                          "-D /bus/a=messages,topic=a cli.wasm open /bus/a/../.all"):
+        for arguments in ("-D /bus=messages cli write /bus/.all 1",
+                          "-D /bus/a=messages,topic=a cli open /bus/.all",
+                          "-D /bus/a=messages,topic=a cli open /bus/a/.all",
+                          "-D /bus/a=messages,topic=a cli open /bus/a/../.all"):
             with self.subTest(arguments):
                 self.assertEqual(("", "104\n"), self.run_and_wait(arguments))
 
@@ -4093,7 +4130,7 @@ class Stream(TestCase):
         self.wait_for_log(name, "ready\n")
 
     def go(self):
-        self.ok("ocre run --rm -D /go=messages,topic=go cli.wasm write /go go")
+        self.ok("ocre run --rm -D /go=messages,topic=go cli write /go go")
 
     def assertEnds(self, expected, name):
         """The container ends without an error. It wrote "ready", and then this."""
@@ -4106,32 +4143,32 @@ class Stream(TestCase):
     def test_several_clients(self):
         # The server has both connections at the same time, and answers the last one first
         self.start(
-            "server", f"{self.SERVER} cli.wasm open /s out ready serve /s 2")
+            "server", f"{self.SERVER} cli open /s out ready serve /s 2")
         self.start(
-            "one", f"{self.CLIENT} cli.wasm connect /c put /c 1 out ready finish /c")
+            "one", f"{self.CLIENT} cli connect /c put /c 1 out ready finish /c")
         self.assertEqual("2\nend\n", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 2 finish /c"))
+            f"ocre run --rm {self.CLIENT} cli connect /c put /c 2 finish /c"))
         self.assertEnds("1\nend\n", "one")
         self.assertEnds("", "server")
 
     def test_nothing_is_lost(self):
         # More than the buffers can hold, in both directions
         self.start(
-            "one", f"{self.SERVER} cli.wasm open /s out ready accept /s x pump x 500")
+            "one", f"{self.SERVER} cli open /s out ready accept /s x pump x 500")
         self.assertEqual(self.LINES + "end\n", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c finish /c"))
+            f"ocre run --rm {self.CLIENT} cli connect /c finish /c"))
         self.assertEnds("", "one")
         self.start(
-            "two", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+            "two", f"{self.SERVER} cli open /s out ready accept /s x finish x")
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c pump /c 300"))
+            f"ocre run --rm {self.CLIENT} cli connect /c pump /c 300"))
         self.assertEnds(self.LINES[:300 * 12] + "end\n", "two")
 
     def test_pause(self):
         self.start(
-            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x pump x 1000")
+            "server", f"{self.SERVER} cli open /s out ready accept /s x pump x 1000")
         self.start(
-            "client", f"{self.CLIENT} cli.wasm connect /c out ready wait")
+            "client", f"{self.CLIENT} cli connect /c out ready wait")
         # The server waits, and nobody else notices it
         self.ok("ocre pause client")
         first.wait(0.5)
@@ -4143,11 +4180,11 @@ class Stream(TestCase):
 
     def test_paused_server(self):
         self.start(
-            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+            "server", f"{self.SERVER} cli open /s out ready accept /s x finish x")
         self.ok("ocre pause server")
         # It still listens. This client does not have to wait for it.
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 1"))
+            f"ocre run --rm {self.CLIENT} cli connect /c put /c 1"))
         self.ok("ocre unpause server")
         self.assertEnds("1\nend\n", "server")
 
@@ -4155,10 +4192,10 @@ class Stream(TestCase):
         # This has to be the same everywhere, also with packets
         for packet in ("", ",packet"):
             with self.subTest(packet):
-                self.start("server", f"{self.SERVER}{packet} {self.GO} cli.wasm open /s await /go "
+                self.start("server", f"{self.SERVER}{packet} {self.GO} cli open /s await /go "
                            "accept /s x put x rest")
                 self.start(
-                    "client", f"{self.CLIENT}{packet} cli.wasm connect /c put /c question out ready finish /c")
+                    "client", f"{self.CLIENT}{packet} cli connect /c put /c question out ready finish /c")
                 self.go()
                 self.assertEnds("rest\nerror 15\nend\n", "client")
                 self.assertEnds("", "server")
@@ -4167,70 +4204,70 @@ class Stream(TestCase):
 
     def test_not_accepted(self):
         self.start(
-            "server", f"{self.SERVER} {self.GO} cli.wasm open /s await /go")
+            "server", f"{self.SERVER} {self.GO} cli open /s await /go")
         self.start(
-            "client", f"{self.CLIENT} cli.wasm connect /c out ready finish /c")
+            "client", f"{self.CLIENT} cli connect /c out ready finish /c")
         self.go()
         self.assertEnds("error 15\nend\n", "client")
 
     def test_packet(self):
         # The server only reads one of them
-        self.start("server", f"{self.SERVER},packet {self.GO} cli.wasm open /s await /go "
+        self.start("server", f"{self.SERVER},packet {self.GO} cli open /s await /go "
                    "accept /s x next x 1")
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.CLIENT},packet cli.wasm connect /c put /c 1 put /c 2"))
+            f"ocre run --rm {self.CLIENT},packet cli connect /c put /c 1 put /c 2"))
         # Both sides need the option
-        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.assertRefused(f"{self.CLIENT} cli connect /c")
         self.go()
         self.assertEnds("1\n", "server")
 
     def test_who_can_connect(self):
-        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.assertRefused(f"{self.CLIENT} cli connect /c")
         # It is not enough that the container runs
-        self.start("server", f"{self.SERVER} {self.GO} cli.wasm await /go "
+        self.start("server", f"{self.SERVER} {self.GO} cli await /go "
                    "open /s out listening accept /s x")
-        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.assertRefused(f"{self.CLIENT} cli connect /c")
         self.go()
         self.wait_for_log("server", "ready\nlistening\n")
-        self.assertRefused(f"{self.SERVER} cli.wasm open /s")
-        self.assertRefused("-D /c=stream,name=b cli.wasm connect /c")
-        self.assertRefused("-D /c=stream,name=a,bus=other cli.wasm connect /c")
+        self.assertRefused(f"{self.SERVER} cli open /s")
+        self.assertRefused("-D /c=stream,name=b cli connect /c")
+        self.assertRefused("-D /c=stream,name=a,bus=other cli connect /c")
         for path in ("/c/../a", "/c/a", "/c/.."):
             with self.subTest(path):
                 self.assertRefused(
-                    f"-D /c=stream,name=b cli.wasm connect {path}")
+                    f"-D /c=stream,name=b cli connect {path}")
         self.assertEqual("", self.ok(
-            "ocre run --rm -D /c=stream,name=a,bus=default cli.wasm connect /c"))
+            "ocre run --rm -D /c=stream,name=a,bus=default cli connect /c"))
         self.assertEnds("listening\n", "server")
 
     @needs("has_other_context")
     def test_other_context(self):
         self.start(
-            "server", f"{self.SERVER} cli.wasm open /s out ready accept /s x finish x")
+            "server", f"{self.SERVER} cli open /s out ready accept /s x finish x")
         with target.other_context() as other:
             # Nobody listens there, so the program ends with an error
             self.assertEqual(("", False), first.run(
-                f"{other} run --rm {self.CLIENT} cli.wasm connect /c out connected"))
+                f"{other} run --rm {self.CLIENT} cli connect /c out connected"))
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c put /c 1"))
+            f"ocre run --rm {self.CLIENT} cli connect /c put /c 1"))
         self.assertEnds("1\nend\n", "server")
 
     def check_killed_server(self, kill):
         self.start(
-            "killed", f"{self.SERVER} cli.wasm open /s out ready accept /s x put x 1 wait")
-        self.ok(f"ocre run -d -n client {self.CLIENT} cli.wasm connect /c next /c 1 "
+            "killed", f"{self.SERVER} cli open /s out ready accept /s x put x 1 wait")
+        self.ok(f"ocre run -d -n client {self.CLIENT} cli connect /c next /c 1 "
                 "out ready finish /c")
         self.wait_for_log("client", "1\nready\n")
         kill()
         self.assertEqual("137\n", self.ok("ocre wait killed"))
-        self.assertRefused(f"{self.CLIENT} cli.wasm connect /c")
+        self.assertRefused(f"{self.CLIENT} cli connect /c")
         self.assertEqual("0\n", self.ok("ocre wait client"))
         self.assertEqual("1\nready\nend\n", self.ok("ocre logs client"))
         # It can start again
         self.ok("ocre start killed")
         self.wait_for_log("killed", "ready\n")
         self.assertEqual("1\n", self.ok(
-            f"ocre run --rm {self.CLIENT} cli.wasm connect /c next /c 1"))
+            f"ocre run --rm {self.CLIENT} cli connect /c next /c 1"))
 
     def test_killed_server(self):
         self.check_killed_server(lambda: self.ok("ocre kill killed"))
@@ -4252,11 +4289,11 @@ class Stream(TestCase):
     def test_full_queue(self):
         # Four clients wait for accept(). The next one waits in open(), and all that ends a container also ends this.
         self.start(
-            "server", f"{self.SERVER} {self.GO} cli.wasm open /s await /go accept /s x wait")
-        self.start("full", f"{self.CLIENT} cli.wasm connect /c connect /c connect /c connect /c "
+            "server", f"{self.SERVER} {self.GO} cli open /s await /go accept /s x wait")
+        self.start("full", f"{self.CLIENT} cli connect /c connect /c connect /c connect /c "
                    "out ready wait")
         waiting = self.CLIENT + \
-            " cli.wasm on-stop continue out ready connect /c out connected"
+            " cli on-stop continue out ready connect /c out connected"
         for command, status in (("stop", "104\n"), ("kill", "137\n")):
             with self.subTest(command):
                 self.start("c", waiting)
@@ -4277,8 +4314,8 @@ class Stream(TestCase):
     def test_stop(self):
         for name, arguments in (
                 ("server",
-                 f"{self.SERVER} cli.wasm on-stop continue open /s out ready accept /s x accept /s y"),
-                ("client", f"{self.CLIENT} cli.wasm on-stop continue connect /c out ready next /c 1")):
+                 f"{self.SERVER} cli on-stop continue open /s out ready accept /s x accept /s y"),
+                ("client", f"{self.CLIENT} cli on-stop continue connect /c out ready next /c 1")):
             self.start(name, arguments)
         for name, status in (("client", "107\n"), ("server", "108\n")):
             start = time.monotonic()
@@ -4290,7 +4327,7 @@ class Stream(TestCase):
         for options in ("", ",server", ",name=", ",name=A", ",name=.a", ",name=a/b", ",name=a,bus=..",
                         ",name=a,bus=", ",name=a,server=1", ",name=a,packet=1", ",name=a,ro"):
             with self.subTest(options):
-                self.fails(f"ocre create -D /x=stream{options} cli.wasm",
+                self.fails(f"ocre create -D /x=stream{options} cli",
                            "Failed to create container: ")
 
 
@@ -4316,33 +4353,33 @@ class Pipe(TestCase):
     def test_both_sides(self):
         # The first one does not wait for the second one to open it, and to write
         self.start(
-            "first", f"{self.PIPE} cli.wasm connect /p put /p 1 shut /p out ready finish /p")
+            "first", f"{self.PIPE} cli connect /p put /p 1 shut /p out ready finish /p")
         self.assertEqual("1\nend\n", self.ok(
-            f"ocre run --rm {self.PIPE} cli.wasm connect /p put /p 2 shut /p finish /p"))
+            f"ocre run --rm {self.PIPE} cli connect /p put /p 2 shut /p finish /p"))
         self.assertEnds("2\nend\n", "first")
 
     def test_nothing_is_lost(self):
         # More than the buffers can hold, in both directions
         self.start(
-            "one", f"{self.PIPE} cli.wasm connect /p out ready pump /p 500 shut /p finish /p")
+            "one", f"{self.PIPE} cli connect /p out ready pump /p 500 shut /p finish /p")
         # The first one waits until this one has read everything
         self.assertEqual(self.LINES + "end\n", self.ok(
-            f"ocre run --rm {self.PIPE} cli.wasm connect /p finish /p"))
+            f"ocre run --rm {self.PIPE} cli connect /p finish /p"))
         self.assertEnds("end\n", "one")
         self.start(
-            "two", f"{self.PIPE} cli.wasm connect /p out ready finish /p")
+            "two", f"{self.PIPE} cli connect /p out ready finish /p")
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.PIPE} cli.wasm connect /p pump /p 300"))
+            f"ocre run --rm {self.PIPE} cli connect /p pump /p 300"))
         self.assertEnds(self.LINES[:300 * 12] + "end\n", "two")
 
     def test_pause(self):
         self.start(
-            "paused", f"{self.PIPE} cli.wasm connect /p out ready finish /p")
+            "paused", f"{self.PIPE} cli connect /p out ready finish /p")
         self.ok("ocre pause paused")
         # It still has its side
         self.start(
-            "other", f"{self.PIPE} cli.wasm connect /p out ready pump /p 300 shut /p finish /p")
-        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
+            "other", f"{self.PIPE} cli connect /p out ready pump /p 300 shut /p finish /p")
+        self.assertRefused(f"{self.PIPE} cli connect /p")
         self.ok("ocre unpause paused")
         self.assertEnds("end\n", "other")
         self.assertEnds(self.LINES[:300 * 12] + "end\n", "paused")
@@ -4352,66 +4389,66 @@ class Pipe(TestCase):
         for packet in ("", ",packet"):
             with self.subTest(packet):
                 self.start(
-                    "c", f"{self.PIPE}{packet} cli.wasm connect /p put /p question out ready finish /p")
+                    "c", f"{self.PIPE}{packet} cli connect /p put /p question out ready finish /p")
                 self.assertEqual("", self.ok(
-                    f"ocre run --rm {self.PIPE}{packet} cli.wasm connect /p put /p answer"))
+                    f"ocre run --rm {self.PIPE}{packet} cli connect /p put /p answer"))
                 self.assertEnds("answer\nend\n", "c")
                 self.ok("ocre rm c")
 
     def test_packet(self):
         self.start(
-            "first", f"{self.PIPE},packet cli.wasm connect /p put /p 1 put /p 2 out ready wait")
+            "first", f"{self.PIPE},packet cli connect /p put /p 1 put /p 2 out ready wait")
         # Both sides need the option
-        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
+        self.assertRefused(f"{self.PIPE} cli connect /p")
         self.assertEqual("1\n", self.ok(
-            f"ocre run --rm {self.PIPE},packet cli.wasm connect /p next /p 1"))
+            f"ocre run --rm {self.PIPE},packet cli connect /p next /p 1"))
 
     def test_one_direction(self):
         self.start(
-            "reader", f"{self.PIPE},ro cli.wasm open /p out ready finish /p")
-        self.assertRefused(f"{self.PIPE},ro cli.wasm connect /p")
-        self.assertRefused(f"{self.PIPE},wo cli.wasm connect /p")
-        self.assertRefused(f"{self.PIPE},wo cli.wasm open /p")
+            "reader", f"{self.PIPE},ro cli open /p out ready finish /p")
+        self.assertRefused(f"{self.PIPE},ro cli connect /p")
+        self.assertRefused(f"{self.PIPE},wo cli connect /p")
+        self.assertRefused(f"{self.PIPE},wo cli open /p")
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.PIPE},wo cli.wasm send /p 3"))
+            f"ocre run --rm {self.PIPE},wo cli send /p 3"))
         self.assertEnds(self.LINES[:3 * 12] + "end\n", "reader")
 
     def test_who_can_connect(self):
         self.start(
-            "first", f"{self.PIPE} cli.wasm connect /p out ready next /p 1")
+            "first", f"{self.PIPE} cli connect /p out ready next /p 1")
         # These are other pipes, and there is nobody on the other side. So what they write is lost.
         for device in ("/p=pipe,name=b", "/p=pipe,name=a,bus=other"):
             with self.subTest(device):
                 self.assertEqual("", self.ok(
-                    f"ocre run --rm -D {device} cli.wasm connect /p put /p 0"))
+                    f"ocre run --rm -D {device} cli connect /p put /p 0"))
         for path in ("/p/a", "/p/.."):
             with self.subTest(path):
-                self.assertRefused(f"{self.PIPE} cli.wasm connect {path}")
+                self.assertRefused(f"{self.PIPE} cli connect {path}")
         self.assertEqual("", self.ok(
-            "ocre run --rm -D /p=pipe,name=a,bus=default cli.wasm connect /p put /p 1"))
+            "ocre run --rm -D /p=pipe,name=a,bus=default cli connect /p put /p 1"))
         self.assertEnds("1\n", "first")
 
     def test_third(self):
         for name in ("one", "two"):
-            self.start(name, f"{self.PIPE} cli.wasm connect /p out ready wait")
-        self.assertRefused(f"{self.PIPE} cli.wasm connect /p")
-        self.assertRefused(f"{self.PIPE},ro cli.wasm open /p")
+            self.start(name, f"{self.PIPE} cli connect /p out ready wait")
+        self.assertRefused(f"{self.PIPE} cli connect /p")
+        self.assertRefused(f"{self.PIPE},ro cli open /p")
 
     @needs("has_other_context")
     def test_other_context(self):
         self.start(
-            "c", f"{self.PIPE} cli.wasm connect /p out ready next /p 1")
+            "c", f"{self.PIPE} cli connect /p out ready next /p 1")
         with target.other_context() as other:
             self.assertEqual("", self.ok(
-                f"{other} run --rm {self.PIPE} cli.wasm connect /p put /p 0"))
+                f"{other} run --rm {self.PIPE} cli connect /p put /p 0"))
         self.assertEqual("", self.ok(
-            f"ocre run --rm {self.PIPE} cli.wasm connect /p put /p 1"))
+            f"ocre run --rm {self.PIPE} cli connect /p put /p 1"))
         self.assertEnds("1\n", "c")
 
     def check_killed(self, kill):
         self.start(
-            "killed", f"{self.PIPE} cli.wasm connect /p put /p 1 out ready wait")
-        self.start("c", f"{self.PIPE} cli.wasm connect /p next /p 1 out ready finish /p",
+            "killed", f"{self.PIPE} cli connect /p put /p 1 out ready wait")
+        self.start("c", f"{self.PIPE} cli connect /p next /p 1 out ready finish /p",
                    "1\nready\n")
         kill()
         self.assertEqual("137\n", self.ok("ocre wait killed"))
@@ -4442,7 +4479,7 @@ class Pipe(TestCase):
 
     def test_stop(self):
         self.start(
-            "c", f"{self.PIPE} cli.wasm on-stop continue connect /p out ready next /p 1")
+            "c", f"{self.PIPE} cli on-stop continue connect /p out ready next /p 1")
         start = time.monotonic()
         self.ok("ocre stop c")
         self.assertEqual("107\n", self.ok("ocre wait c"))
@@ -4452,7 +4489,7 @@ class Pipe(TestCase):
         for options in ("", ",ro", ",name=", ",name=A", ",name=a/b", ",name=a,bus=..", ",name=a,packet=1",
                         ",name=a,ro=1", ",name=a,ro,wo", ",name=a,server"):
             with self.subTest(options):
-                self.fails(f"ocre create -D /x=pipe{options} cli.wasm",
+                self.fails(f"ocre create -D /x=pipe{options} cli",
                            "Failed to create container: ")
 
 
@@ -4471,7 +4508,7 @@ class Restart(TestCase):
 
     def test_maximum(self):
         start = time.monotonic()
-        self.ok("ocre run -d -n c --restart on-failure:2 cli.wasm out again exit 3")
+        self.ok("ocre run -d -n c --restart on-failure:2 cli out again exit 3")
         # This continues until it does not start again
         self.assertEqual("again\n" * 3, self.ok("ocre logs -f c", timeout=30))
         # It waits for 100 ms, and then for 200 ms
@@ -4480,19 +4517,19 @@ class Restart(TestCase):
 
     def test_created(self):
         # The policy is only for after the first start, which the user does
-        self.ok("ocre create -d -n c --restart always cli.wasm out again")
+        self.ok("ocre create -d -n c --restart always cli out again")
         first.wait(1)
         self.assertStatus("CREATED", "c")
         self.ok("ocre start c")
         self.wait_for_runs(3)
 
     def test_failures(self):
-        self.ok("ocre run -d -n c --restart on-failure cli.wasm out again trap")
+        self.ok("ocre run -d -n c --restart on-failure cli out again trap")
         self.wait_for_runs(3)
         self.ok("ocre kill c")
         self.ok("ocre rm c")
         # This is not a failure
-        self.ok("ocre run -d -n c --restart on-failure cli.wasm out again")
+        self.ok("ocre run -d -n c --restart on-failure cli out again")
         self.assertEqual("again\n", self.ok("ocre logs -f c"))
         self.assertEqual(1, self.runs())
 
@@ -4501,7 +4538,7 @@ class Restart(TestCase):
         # As with an error in the runtime engine. SIGALRM has the number 14, and nobody else uses it here.
         for options, runs, status in (("", 1, "142\n"), ("--restart on-failure:1", 2, None)):
             with self.subTest(options):
-                self.ok(f"ocre run -d -n c {options} cli.wasm out again wait")
+                self.ok(f"ocre run -d -n c {options} cli out again wait")
                 self.wait_for_runs(1)
                 target.send_signal(
                     signal.SIGALRM, target.container_processes())
@@ -4516,7 +4553,7 @@ class Restart(TestCase):
     @needs("can_signal_processes")
     def test_crash_when_not_detached(self):
         # It has run, so this is how it ended, and not a failure to start
-        second.start_command("ocre run -n c cli.wasm out again wait")
+        second.start_command("ocre run -n c cli out again wait")
         second.expect("again\n")
         target.send_signal(signal.SIGALRM, target.container_processes())
         self.assertEqual("", second.finish_command()[0])
@@ -4528,7 +4565,7 @@ class Restart(TestCase):
         for policy in ("always", "unless-stopped"):
             with self.subTest(policy):
                 self.ok(
-                    f"ocre run -d -n c --restart {policy} cli.wasm out again")
+                    f"ocre run -d -n c --restart {policy} cli out again")
                 self.wait_for_runs(3)
                 # It runs, or it waits for the next start. The test cannot know it, and both are the same for these
                 # commands. The unit tests of the library and test_daemonless stop the clock to look at the second one.
@@ -4548,13 +4585,13 @@ class Restart(TestCase):
                 self.ok("ocre rm c")
 
     def test_no(self):
-        self.ok("ocre run -d -n c --restart no cli.wasm out again exit 1")
+        self.ok("ocre run -d -n c --restart no cli out again exit 1")
         self.ok("ocre wait c")
         first.wait(0.5)
         self.assertEqual(1, self.runs())
 
     def test_ctrl_c(self):
-        self.ok("ocre run -d -n c --restart always cli.wasm out again tick")
+        self.ok("ocre run -d -n c --restart always cli out again tick")
         first.start_command("ocre attach c")
         first.expect("tick ")
         first.type(CTRL_C)
@@ -4577,17 +4614,17 @@ class Restart(TestCase):
                 ("-d --restart nothing", invalid.format("nothing"))):
             for command in ("create", "run"):
                 with self.subTest(options, command=command):
-                    self.refuses(f"ocre {command} -n c {options} cli.wasm",
+                    self.refuses(f"ocre {command} -n c {options} cli",
                                  f"Failed to create container: {message}")
                     self.assertNotIn("c", self.containers())
         # This is the same as without it
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm --restart no cli.wasm out hello"))
+            "ocre run --rm --restart no cli out hello"))
 
 
 class Logs(TestCase):
     def test_logs(self):
-        self.ok("ocre create -d -n c cli.wasm out one err two out three")
+        self.ok("ocre create -d -n c cli out one err two out three")
         self.assertEqual("", self.ok("ocre logs c"))
         # Only since it was last started
         for _ in range(2):
@@ -4602,20 +4639,20 @@ class Logs(TestCase):
     def test_errors(self):
         # The runtime engine tells what went wrong, also if this is right after the start
         for _ in range(10):
-            self.ok("ocre run -d -n c cli.wasm out before trap")
+            self.ok("ocre run -d -n c cli out before trap")
             self.assertEqual("134\n", self.ok("ocre wait c"))
             self.assertEqual("before\n", self.ok("ocre logs c 2> /dev/null"))
             self.assertIn("unreachable", self.ok("ocre logs c > /dev/null"))
             self.ok("ocre rm c")
 
     def test_not_detached(self):
-        self.ok("ocre run -n c cli.wasm out hello")
+        self.ok("ocre run -n c cli out hello")
         self.assertEqual("hello\n", self.ok("ocre logs c"))
 
     def test_limit(self):
         # Each line has 12 characters
         count = target.log_size // 12 * 2
-        self.ok(f"ocre run -d -n c cli.wasm repeat {count}", timeout=60)
+        self.ok(f"ocre run -d -n c cli repeat {count}", timeout=60)
         self.ok("ocre wait c", timeout=60)
         if target.log_size > 100000:
             # Too much to look at all of it
@@ -4634,7 +4671,7 @@ class Logs(TestCase):
 
     @needs("has_redirection")
     def test_streams(self):
-        self.ok("ocre run -d -n c cli.wasm out one err two")
+        self.ok("ocre run -d -n c cli out one err two")
         self.ok("ocre wait c")
         self.assertEqual("one\n", self.ok("ocre logs c 2> /dev/null"))
         self.assertEqual("two\n", self.ok("ocre logs c > /dev/null"))
@@ -4642,7 +4679,7 @@ class Logs(TestCase):
     @needs("has_redirection")
     @needs("has_test_options")
     def test_reader_gone(self):
-        self.ok("ocre run -d -n c cli.wasm repeat 50000", timeout=60)
+        self.ok("ocre run -d -n c cli repeat 50000", timeout=60)
         self.ok("ocre wait c", timeout=60)
         # Who only wants the beginning does not get a message
         self.assertEqual(1, self.ok("ocre logs c | head -n 1").count("\n"))
@@ -4654,7 +4691,7 @@ class Logs(TestCase):
 
     @needs("has_two_terminals")
     def test_follow(self):
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         first.start_command("ocre logs -f c")
         second.start_command("ocre logs -f c")
         for terminal in (first, second):
@@ -4686,18 +4723,18 @@ class Crash(TestCase):
 
     @needs("can_crash")
     def test_containers(self):
-        self.ok("ocre create -n created cli.wasm")
-        self.ok("ocre run -d -n c cli.wasm out hello wait")
-        self.ok("ocre run --rm -v data:/data cli.wasm write /data/a.txt hello")
+        self.ok("ocre create -n created cli")
+        self.ok("ocre run -d -n c cli out hello wait")
+        self.ok("ocre run --rm -v data:/data cli write /data/a.txt hello")
         before = self.images()
         for _ in range(2):
             self.crash()
             if target.keeps_images:
                 self.assertEqual(before, self.images())
                 self.assertEqual("hello\n", self.ok(
-                    "ocre run --rm -v data:/data cli.wasm read /data/a.txt"))
+                    "ocre run --rm -v data:/data cli read /data/a.txt"))
             elif target.has_network:
-                pull_program()
+                load_program()
             if target.keeps_containers:
                 self.assertStatus("CREATED", "created")
                 if target.keeps_results:
@@ -4708,7 +4745,7 @@ class Crash(TestCase):
                 self.ok("ocre start c")
             else:
                 self.assertEqual({}, self.containers())
-                self.ok("ocre run -d -n c cli.wasm out hello wait")
+                self.ok("ocre run -d -n c cli out hello wait")
             self.assertStatus("RUNNING", "c")
             self.wait_for_log("c", "hello\n")
 
@@ -4721,11 +4758,11 @@ class Crash(TestCase):
             name for name, (status, _) in self.containers().items() if status == "RUNNING"))
 
     def check_start_at_boot(self, end, status):
-        self.ok("ocre create -d -n created --restart always cli.wasm wait")
+        self.ok("ocre create -d -n created --restart always cli wait")
         for policy in ("no", "on-failure", "always", "unless-stopped"):
             for name in (policy, f"killed-{policy}"):
                 self.ok(f"ocre run -d -n {name} --restart {policy} "
-                        "cli.wasm out hello wait")
+                        "cli out hello wait")
                 self.wait_for_log(name, "hello\n")
                 if name != policy:
                     self.ok(f"ocre kill {name}")
@@ -4769,21 +4806,21 @@ class Crash(TestCase):
 
     @needs("start_delay")
     def test_start_after_reset(self):
-        self.ok("ocre create -d -n created --restart always cli.wasm wait")
+        self.ok("ocre create -d -n created --restart always cli wait")
         # The number of containers is limited by the files that Zephyr can open
         for name, policy in (("no", "no"), ("always", "always"), ("killed-always", "always"),
                              ("unless-stopped", "unless-stopped"), ("killed-unless-stopped", "unless-stopped")):
             self.ok(f"ocre run -d -n {name} --restart {policy} "
-                    "cli.wasm out hello wait")
+                    "cli out hello wait")
             if name.startswith("killed"):
                 self.ok(f"ocre kill {name}")
         self.ok("ocre run -d -n files --restart always -v data:/data "
-                "cli.wasm write /data/a.txt text out hello wait")
+                "cli write /data/a.txt text out hello wait")
         self.wait_for_log("files", "hello\n")
-        self.ok("ocre run -d --rm -n gone cli.wasm wait")
+        self.ok("ocre run -d --rm -n gone cli wait")
         for i in range(2):
             self.ok(
-                "ocre run -d -n removed --restart always cli.wasm out hello wait")
+                "ocre run -d -n removed --restart always cli out hello wait")
             unless_stopped = "killed-unless-stopped" if i else "unless-stopped"
             self.crash_and_wait(
                 ["always", "files", "killed-always", unless_stopped])
@@ -4792,7 +4829,7 @@ class Crash(TestCase):
             for name in ("created", "no"):
                 self.assertStatus("CREATED", name)
             self.assertEqual("text\n", self.ok(
-                "ocre run --rm -v data:/data cli.wasm read /data/a.txt"))
+                "ocre run --rm -v data:/data cli read /data/a.txt"))
             # The last thing that the user wants is what counts
             if not i:
                 self.ok("ocre kill unless-stopped")
@@ -4803,8 +4840,8 @@ class Crash(TestCase):
 
     @needs("start_delay")
     def test_settings_after_reset(self):
-        self.ok("ocre run -d -i -n input cli.wasm cat")
-        self.ok("ocre create -n all -e A=B -k filesystem cli.wasm env args read /a.txt")
+        self.ok("ocre run -d -i -n input cli cat")
+        self.ok("ocre create -n all -e A=B -k filesystem cli env args read /a.txt")
         self.ok("ocre start all")
         expected = self.ok("ocre logs all")
         self.assertIn("A=B\n", expected)
@@ -4823,9 +4860,9 @@ class Crash(TestCase):
         def content():
             with open(target.flash_file, "rb") as f:
                 return hashlib.sha256(f.read()).hexdigest()
-        self.ok("ocre create -d -n always --restart always cli.wasm out hello")
+        self.ok("ocre create -d -n always --restart always cli out hello")
         self.ok(
-            "ocre create -d -n failure --restart on-failure cli.wasm out hello exit 1")
+            "ocre create -d -n failure --restart on-failure cli out hello exit 1")
         created = content()
         self.ok("ocre start always")
         started = content()
@@ -4839,8 +4876,8 @@ class Crash(TestCase):
                 first.wait(0.1)
             else:
                 self.fail(f"{name} does not start again")
-        self.ok("ocre run --rm cli.wasm out hello")
-        self.ok("ocre run -d --rm cli.wasm out hello")
+        self.ok("ocre run --rm cli out hello")
+        self.ok("ocre run -d --rm cli out hello")
         # The user has already wanted this before
         self.ok("ocre kill always")
         self.ok("ocre start always")
@@ -4859,11 +4896,11 @@ class Crash(TestCase):
     @needs("can_crash")
     @needs("has_shutdown")
     def test_shutdown_lets_containers_finish(self):
-        self.ok("ocre run -d -n clean cli.wasm "
+        self.ok("ocre run -d -n clean cli "
                 "on-stop continue out ready wait out goodbye exit 3")
-        self.ok("ocre run -d -n other cli.wasm "
+        self.ok("ocre run -d -n other cli "
                 "on-stop continue out ready wait out goodbye exit 4")
-        self.ok("ocre run -d -n slow --restart always cli.wasm "
+        self.ok("ocre run -d -n slow --restart always cli "
                 "on-stop ignore out ready wait")
         for name in ("clean", "other", "slow"):
             self.wait_for_log(name, "ready\n")
@@ -4881,7 +4918,7 @@ class Crash(TestCase):
     def test_shutdown_between_two_starts(self):
         for policy in ("always", "unless-stopped"):
             self.ok(
-                f"ocre run -d -n {policy} --restart {policy} cli.wasm out again")
+                f"ocre run -d -n {policy} --restart {policy} cli out again")
         # Most of the time, they are waiting to start again
         first.wait(1)
         self.shut_down()
@@ -4899,15 +4936,15 @@ class Crash(TestCase):
     @needs("keeps_images")
     def test_pull(self):
         before = self.images()
-        first.start_command(f"ocre pull {server.url('slow.wasm')}")
+        first.start_command(f"ocre load {server.url('slow.tar')}")
         first.wait(2)
         self.crash()
         # There is no image that looks fine, but is not
         self.assertEqual(before, self.images())
-        self.ok(f"ocre pull {server.url('cli.wasm')} slow.wasm")
+        self.ok(f"ocre load -t slow {server.url('cli.tar')}")
         self.assertEqual("hello\n", self.ok(
-            "ocre run --rm slow.wasm out hello"))
-        self.ok("ocre image rm slow.wasm")
+            "ocre run --rm slow out hello"))
+        self.ok("ocre image rm slow")
 
 
 class Pipes(TestCase):
@@ -4921,7 +4958,7 @@ class Pipes(TestCase):
         self.ok(f"seq {target.log_size // 3} > large.txt")
         slow = target.group(first, "sleep 1", "cat")
         first.run(
-            f"cat large.txt | ocre run -n c cli.wasm cat | {slow} > output.txt")
+            f"cat large.txt | ocre run -n c cli cat | {slow} > output.txt")
         self.ok("cmp large.txt output.txt")
         # The log has the end of it
         self.ok("ocre logs c > logs.txt")
@@ -4939,7 +4976,7 @@ class Pipes(TestCase):
     def test_reader_gone(self):
         # The program is told that nobody reads its output, and exits
         self.assertEqual("y\n", self.ok(
-            "yes | ocre run -n c cli.wasm cat | head -n 1"))
+            "yes | ocre run -n c cli cat | head -n 1"))
         self.assertEqual("100\n", self.ok("ocre wait c"))
 
     @needs("has_redirection")
@@ -4947,7 +4984,7 @@ class Pipes(TestCase):
     @needs("has_test_options")
     @needs("has_foreground_input")
     def test_kill_with_endless_output(self):
-        second.start_command("yes | ocre run -n c cli.wasm cat > /dev/null")
+        second.start_command("yes | ocre run -n c cli cat > /dev/null")
         second.wait(1)
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
@@ -4955,11 +4992,11 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     def test_redirection(self):
-        self.ok("ocre run -d -n c cli.wasm out one wait")
+        self.ok("ocre run -d -n c cli out one wait")
         self.ok("ocre ps > ps.txt")
         self.assertEqual(self.ok("ocre ps"), self.ok("cat ps.txt"))
         # The output of a container that is not detached
-        self.ok("ocre run --rm cli.wasm out two > out.txt")
+        self.ok("ocre run --rm cli out two > out.txt")
         self.assertEqual("two\n", self.ok("cat out.txt"))
         self.ok("rm ps.txt")
         self.ok("rm out.txt")
@@ -4968,11 +5005,11 @@ class Pipes(TestCase):
     @needs("has_foreground_input")
     def test_redirection_and_pipe(self):
         # The files are only for the first command
-        self.ok("ocre run --rm cli.wasm out one > in.txt")
+        self.ok("ocre run --rm cli out one > in.txt")
         self.assertEqual("two\none\n", self.ok(
-            "ocre run --rm cli.wasm out two cat < in.txt | ocre run --rm cli.wasm cat"))
+            "ocre run --rm cli out two cat < in.txt | ocre run --rm cli cat"))
         self.assertEqual("three\n", self.ok(
-            "ocre run --rm cli.wasm out two > out.txt | ocre run --rm cli.wasm out three"))
+            "ocre run --rm cli out two > out.txt | ocre run --rm cli out three"))
         self.assertEqual("two\n", self.ok("cat out.txt"))
         self.ok("rm in.txt")
         self.ok("rm out.txt")
@@ -4982,17 +5019,17 @@ class Pipes(TestCase):
     def test_detached_does_not_keep_the_pipe(self):
         # A detached container has no input, so the program before the pipe must not wait for somebody to read
         self.assertEqual("c\n", self.ok(
-            "yes | ocre run -d -n c cli.wasm wait"))
+            "yes | ocre run -d -n c cli wait"))
         self.assertStatus("RUNNING", "c")
 
     @needs("has_two_terminals")
     @needs("has_separate_terminals")
     def test_terminal_does_not_read(self):
         # The terminal of the user can stop to take the output at any moment. Nobody else waits for it.
-        second.start_command("ocre run -n c cli.wasm repeat 500000")
+        second.start_command("ocre run -n c cli repeat 500000")
         first.wait(2)
         self.assertStatus("RUNNING", "c")
-        self.ok("ocre run -d -n other cli.wasm out hello")
+        self.ok("ocre run -d -n other cli out hello")
         self.assertEqual("0\n", self.ok("ocre wait other"))
         self.assertEqual("c\n", self.ok("ocre kill c"))
         self.assertEqual("137\n", self.ok("ocre wait c"))
@@ -5009,7 +5046,7 @@ class Pipes(TestCase):
     @needs("has_foreground_input")
     def test_kill_with_blocked_output(self):
         # Nobody reads it, but the pipe is open
-        write = target.group(first, "yes | ocre run -n c cli.wasm cat")
+        write = target.group(first, "yes | ocre run -n c cli cat")
         kill = target.group(first, "sleep 1", "ocre kill c", "ocre wait c")
         self.assertEqual("c\n137\n", first.run(f"{write} | {kill}")[0])
 
@@ -5020,7 +5057,7 @@ class Pipes(TestCase):
         write = target.group(first, "sleep 1", "echo one",
                              "sleep 1", "echo two")
         second.start_command(
-            f"{write} | ocre run --rm -n c cli.wasm cat > /dev/null")
+            f"{write} | ocre run --rm -n c cli cat > /dev/null")
         second.wait(0.5)
         self.assertEqual("one\ntwo\n", self.ok("ocre logs -f c"))
         second.finish_command()
@@ -5030,7 +5067,7 @@ class Pipes(TestCase):
     @needs("has_foreground_input")
     def test_input_of_each_start(self):
         # The container is the same, but the input is the one of the command that starts it
-        self.ok("ocre create -n c cli.wasm cat")
+        self.ok("ocre create -n c cli cat")
         for text in ("one", "two"):
             self.ok(f"echo {text} > input.txt")
             self.assertEqual(f"{text}\n", self.ok(
@@ -5042,7 +5079,7 @@ class Pipes(TestCase):
     def test_input_from_the_terminal(self):
         # The same container again gets a new input, and nothing of the last one
         first.start_command(
-            f"ocre run -n c cli.wasm {'cat' if target.has_terminal_end else 'line'}")
+            f"ocre run -n c cli {'cat' if target.has_terminal_end else 'line'}")
         for text in ("one", "two"):
             first.wait(0.5)
             first.type(f"{text}\r")
@@ -5058,7 +5095,7 @@ class Pipes(TestCase):
 
     @needs("has_foreground_input")
     def test_ctrl_c_while_it_reads(self):
-        for command in ("ocre run -n c cli.wasm out ready cat", "ocre start c"):
+        for command in ("ocre run -n c cli out ready cat", "ocre start c"):
             with self.subTest(command):
                 first.start_command(command)
                 first.expect("ready\n")
@@ -5078,7 +5115,7 @@ class Pipes(TestCase):
     def test_shell_after_ctrl_c(self):
         # Until it has ended, the container can read the terminal. So the shell must not be back before this, or the
         # container takes the next command. Nobody ends it while its supervisor is stopped.
-        self.ok("ocre create -n c cli.wasm out ready cat")
+        self.ok("ocre create -n c cli out ready cat")
         for again in (False, True):
             with self.subTest(again=again):
                 first.start_command("ocre start c")
@@ -5121,7 +5158,7 @@ class Attach(TestCase):
         self.assertStatus("RUNNING", "c", terminal)
 
     def test_input(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat")
+        self.ok("ocre run -d -i -n c cli cat")
         self.attach(first)
         # What the user sees while typing, where it is possible to correct it, and what the container gets and writes. If
         # the computer is busy, Linux can deliver the first one later.
@@ -5139,7 +5176,7 @@ class Attach(TestCase):
         self.assertEqual("hello\n\x18x\n", self.ok("ocre logs c"))
 
     def test_end_of_the_input(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat out end")
+        self.ok("ocre run -d -i -n c cli cat out end")
         self.attach(first)
         first.type("hello\r")
         first.expect("hello\n")
@@ -5156,7 +5193,7 @@ class Attach(TestCase):
 
     def test_input_of_the_next_start(self):
         go = "-D /go=messages,topic=go"
-        self.ok(f"ocre run -d -i -n c {go} cli.wasm await /go cat out end")
+        self.ok(f"ocre run -d -i -n c {go} cli await /go cat out end")
         self.wait_until_ready()
         self.attach(first)
         first.type("unread\r")
@@ -5170,7 +5207,7 @@ class Attach(TestCase):
             with self.subTest(previous):
                 self.ok("ocre start c")
                 self.wait_until_ready()
-                self.ok(f"ocre run --rm {go} cli.wasm write /go go")
+                self.ok(f"ocre run --rm {go} cli write /go go")
                 self.attach(first)
                 first.type("again\r")
                 first.expect("again\n")
@@ -5183,7 +5220,7 @@ class Attach(TestCase):
 
     def test_input_after_a_restart(self):
         self.ok(
-            "ocre run -d -i -n c --restart always cli.wasm out begin cat out end")
+            "ocre run -d -i -n c --restart always cli out begin cat out end")
         self.attach(first)
         for _ in range(2):
             first.type("hello\r")
@@ -5197,7 +5234,7 @@ class Attach(TestCase):
 
     @needs("has_two_terminals")
     def test_several(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat")
+        self.ok("ocre run -d -i -n c cli cat")
         self.attach(first)
         self.attach(second)
         second.wait(0.5)
@@ -5217,7 +5254,7 @@ class Attach(TestCase):
 
     def test_after_pause(self):
         # The program waited for the input the whole time, and does not notice the pause
-        self.ok("ocre run -d -i -n c cli.wasm out ready cat")
+        self.ok("ocre run -d -i -n c cli out ready cat")
         self.wait_until_ready()
         self.ok("ocre pause c")
         first.wait(1.5)
@@ -5232,7 +5269,7 @@ class Attach(TestCase):
 
     def test_paused(self):
         # It gets the input as soon as it continues
-        self.ok("ocre run -d -i -n c cli.wasm out ready cat")
+        self.ok("ocre run -d -i -n c cli out ready cat")
         self.wait_until_ready()
         self.ok("ocre pause c")
         self.attach(first)
@@ -5254,7 +5291,7 @@ class Attach(TestCase):
             "ocre attach c", "Failed to attach to container: Container 'c' is not running")
 
     def test_other_keys(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat")
+        self.ok("ocre run -d -i -n c cli cat")
         self.attach(first, "--detach-keys ctrl-p,ctrl-q")
         first.type("\x10\x11")
         self.assertLeft(first)
@@ -5264,7 +5301,7 @@ class Attach(TestCase):
         self.assertFalse(first.run("ocre attach --detach-keys nothing c")[1])
 
     def test_only_output(self):
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         self.attach(first)
         first.type("nothing\r")
         self.assertNotIn("nothing", first.expect("tick 010\n"))
@@ -5273,7 +5310,7 @@ class Attach(TestCase):
 
     @needs("has_redirection")
     def test_error_stream(self):
-        self.ok("ocre run -d -i -n c cli.wasm line err problem")
+        self.ok("ocre run -d -i -n c cli line err problem")
         output = self.ok("echo hello | ocre attach c 2> errors.txt")
         self.assertIn("hello\n", output)
         self.assertNotIn("problem", output)
@@ -5283,7 +5320,7 @@ class Attach(TestCase):
     @needs("has_redirection")
     @needs("has_two_terminals")
     def test_streams(self):
-        self.ok("ocre run -d -i -n c cli.wasm cat err problem")
+        self.ok("ocre run -d -i -n c cli cat err problem")
         second.start_command("ocre attach c 2> errors.txt")
         second.wait(0.5)
         second.type("hello\r")
@@ -5298,7 +5335,7 @@ class Attach(TestCase):
     @needs("has_engine_messages_in_log")
     def test_slow_reader(self):
         # After "ocre stop", it writes much more than what fits in the pipes, but nobody reads it yet
-        self.ok("ocre run -d -n c cli.wasm "
+        self.ok("ocre run -d -n c cli "
                 "on-stop continue out ready wait repeat 50000")
         self.wait_until_ready()
         second.start_command(
@@ -5320,7 +5357,7 @@ class Attach(TestCase):
     @needs("has_test_options")
     def test_container_does_not_read(self):
         # It has an input, but more arrives than what fits before it. The user can still leave.
-        self.ok("ocre run -d -i -n c cli.wasm line wait")
+        self.ok("ocre run -d -i -n c cli line wait")
         first.start_command("yes | ocre attach c")
         # Before it is attached, Ctrl-C only ends the client, without a message. With a board, this can take seconds.
         first.expect("y\n")
@@ -5334,7 +5371,7 @@ class Attach(TestCase):
 
     @needs("has_redirection")
     def test_input_from_a_pipe(self):
-        self.ok("ocre run -d -i -n c cli.wasm line")
+        self.ok("ocre run -d -i -n c cli line")
         write = target.group(first, target.leave_command, "sleep 2")
         # These keys are not special, so this goes on until the container has read them
         output = self.ok(f"{write} | ocre attach c")
@@ -5345,7 +5382,7 @@ class Attach(TestCase):
     @needs("has_two_terminals")
     def test_lost_connection(self):
         global second
-        self.ok("ocre run -d -i -n c cli.wasm cat")
+        self.ok("ocre run -d -i -n c cli cat")
         self.attach(second)
         second.type("one\r")
         second.expect("one\n")
@@ -5362,7 +5399,7 @@ class Attach(TestCase):
     @needs("has_two_terminals")
     def test_lost_connection_of_run(self):
         global second
-        second.start_command("ocre run -n c cli.wasm tick")
+        second.start_command("ocre run -n c cli tick")
         second.expect("tick ")
         # The shell of the lost connection needs the end of its command. Otherwise, nobody could connect anymore.
         second = target.reopen_terminal(second)
@@ -5373,7 +5410,7 @@ class Attach(TestCase):
     @needs("has_preemption")
     def test_busy(self):
         # Who is attached looks for keys again and again. This must not give a busy container all the time.
-        self.ok("ocre run -d -n c cli.wasm out ready busy")
+        self.ok("ocre run -d -n c cli out ready busy")
         self.wait_for_log("c", "ready\n")
         self.attach(second)
         for _ in range(3):
@@ -5383,7 +5420,7 @@ class Attach(TestCase):
 
     @needs("has_two_terminals")
     def test_ends_with_the_container(self):
-        self.ok("ocre run -d -n c cli.wasm tick")
+        self.ok("ocre run -d -n c cli tick")
         self.attach(second)
         second.expect("tick ")
         self.ok("ocre kill c")
@@ -5394,8 +5431,7 @@ class Attach(TestCase):
 # What docs/using/cli and docs/using/vfs document, but not every target has, with the attribute of the target that
 # tells it
 NOT_EVERYWHERE = {
-    "has_network": ["ocre pull", "ocre image pull",
-                    "-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
+    "has_network": ["-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
                     "-D tcp_server", "-D tcp_server,port=PORT",
                     "-D net", "-D net,connect", "-D net,listen", "-D net,listen=PORT"],
     "has_udp": ["-D net,udp"],
@@ -5521,7 +5557,7 @@ def main():
     args, others = parser.parse_known_args()
 
     if args.target == "image":
-        pathlib.Path(args.file).write_bytes(read_app("cli"))
+        pathlib.Path(args.file).write_bytes(make_image("cli", read_app("cli")))
         return
 
     if args.target == "certificates":

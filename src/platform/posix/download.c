@@ -91,6 +91,7 @@ static size_t check_header(char *line, size_t size, size_t count, void *arg)
 }
 
 struct output {
+	CURL *curl;
 	ocre_platform_download_write write;
 	void *arg;
 };
@@ -98,6 +99,15 @@ struct output {
 static size_t write_data(char *data, size_t size, size_t count, void *arg)
 {
 	const struct output *output = arg;
+	long status = 0;
+
+	/* Any other answer has a text that explains it, and not the file. The status is the reason, and not this text.
+	 */
+
+	curl_easy_getinfo(output->curl, CURLINFO_RESPONSE_CODE, &status);
+	if (status != 200) {
+		return size * count;
+	}
 
 	return output->write(output->arg, data, size * count) ? 0 : size * count;
 }
@@ -249,6 +259,8 @@ static int download(const char *url, struct output *output, int messages, char *
 		strcpy(reason, "Failed to initialize libcurl");
 		return -1;
 	}
+
+	output->curl = curl;
 
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");

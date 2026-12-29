@@ -44,8 +44,9 @@ struct download {
 	struct proxy proxy;
 	char *next; /* The next URL, if it needs another proxy */
 	bool https;
-	bool has_length; /* Its answer tells it, so the web client finds out if something is missing */
-	bool lost;	 /* The connection ended, and it was maybe not the server */
+	bool has_length;	    /* Its answer tells it, so the web client finds out if something is missing */
+	bool lost;		    /* The connection ended, and it was maybe not the server */
+	const unsigned int *status; /* Of the answer that arrives now */
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	bool prepared;
 	mbedtls_entropy_context entropy;
@@ -65,7 +66,9 @@ static int write_data(char **buffer, int offset, int end, int *size, void *arg)
 		return -ETIMEDOUT;
 	}
 
-	if (write_output(*buffer + offset, end - offset)) {
+	/* Any other answer has a text that explains it, and not the file */
+
+	if (*download->status == 200 && write_output(*buffer + offset, end - offset)) {
 		return -ECANCELED;
 	}
 
@@ -485,6 +488,7 @@ static int send_request(struct download *download, const char *url)
 	context.buflen = sizeof(download->buffer);
 	context.sink_callback = write_data;
 	context.sink_callback_arg = download;
+	download->status = &context.http_status;
 	context.header_callback = check_header;
 	context.header_callback_arg = download;
 
