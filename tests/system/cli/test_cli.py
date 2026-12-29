@@ -3511,6 +3511,11 @@ class Devices(TestCase):
         # Nobody presses it
         self.assertEqual("0\n", self.ok(
             f"ocre run --rm -D {button},pull=down cli.wasm read /dev/button/value"))
+        if target.has_pulled_level:
+            for options, level in (("pull=up", 1), ("low,pull=up", 0), ("low,pull=down", 1),
+                                   ("low,pull=up,edge=rising", 0), ("pull=up,edge=both", 1), ("pull=down", 0)):
+                self.assertEqual(f"{level}\n", self.ok(
+                    f"ocre run --rm -D {button},{options} cli.wasm read /dev/button/value"), options)
         for options in ("low,pull=up,edge=rising", "edge=falling", "edge=both"):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
@@ -3545,7 +3550,7 @@ class Devices(TestCase):
     @needs("gpio_port")
     def test_gpio_name_and_port(self):
         # Both are the same pin
-        pins = (f"port={target.gpio_port},pin=0", f"name={target.led}")
+        pins = (f"port={target.gpio_port},pin=0", f"name={target.gpio_name}")
         for one, other in (pins, reversed(pins)):
             self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli.wasm")
             self.fails(f"ocre create -D /dev/x=gpio,{other},out cli.wasm",
@@ -3592,9 +3597,9 @@ class Devices(TestCase):
         self.assertEqual("0\n", self.ok("ocre wait a"))
         self.assertEqual("ready\n1\n", self.ok("ocre logs a"))
         self.ok(f"{led} 0")
-        # An output cannot be an input, the console is not a pin, and there are no ports
+        # An output cannot be an input, the console is not a pin, there is only one port, and it does not have this pin
         for options in ("name=led0", "name=led0,edge=both", "name=console", "name=", "name=../dev/led0",
-                        "port=gpio0,pin=0"):
+                        "port=gpio1,pin=0", "port=gpio0,pin=1000000000"):
             self.fails(f"ocre create -D /dev/x=gpio,{options} cli.wasm",
                        "Failed to create container: ")
 

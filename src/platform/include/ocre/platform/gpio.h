@@ -42,8 +42,8 @@ enum ocre_platform_gpio_edge {
 /** Which pin, and how to use it. The driver has checked that the options fit together. */
 struct ocre_platform_gpio_options {
 	/**
-	 * The name that the board gives to the pin, or NULL. Then the port and the number are not used. active_low and
-	 * pull are only used on Linux, where the board does not say them.
+	 * The name that the board gives to the pin, or NULL. With it, the port and the number are not used, and
+	 * active_low and pull only on Linux, where the board does not say them.
 	 */
 	const char *name;
 

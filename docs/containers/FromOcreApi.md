@@ -140,8 +140,8 @@ Each pin is a directory. The program uses the files in it, such as `/dev/led/val
 |-----------------|--------------------|
 | `ocre_gpio_init()` | Nothing |
 | `ocre_gpio_configure_by_name("led0", OCRE_GPIO_DIR_OUTPUT)` | `-D /dev/led=gpio,name=led0,out` |
-| `ocre_gpio_configure(port, 7, OCRE_GPIO_DIR_OUTPUT)` | `-D /dev/led=gpio,port=gpio0,pin=7,out`, on Zephyr. The port is its [label](../using/vfs/drivers/gpio.md#names-and-ports-on-zephyr), and not a number. On Linux, it is the [chip](../using/vfs/drivers/gpio.md#names-and-ports-on-linux), such as `gpiochip0`. On NuttX, each pin has a [name](../using/vfs/drivers/gpio.md#names-on-nuttx) instead |
-| `ocre_gpio_configure(port, 13, OCRE_GPIO_DIR_INPUT)` | `-D /dev/button=gpio,port=gpio0,pin=13,pull=up`, not on NuttX. Before, an input always had this resistor |
+| `ocre_gpio_configure(port, 7, OCRE_GPIO_DIR_OUTPUT)` | `-D /dev/led=gpio,port=gpio0,pin=7,out`. On Zephyr, the port is its [label](../using/vfs/drivers/gpio.md#names-and-ports-on-zephyr), and not a number. On Linux, it is the [chip](../using/vfs/drivers/gpio.md#names-and-ports-on-linux), such as `gpiochip0`. On NuttX, it is always [`gpio0`](../using/vfs/drivers/gpio.md#names-and-ports-on-nuttx) |
+| `ocre_gpio_configure(port, 13, OCRE_GPIO_DIR_INPUT)` | `-D /dev/button=gpio,port=gpio0,pin=13,pull=up`. Before, an input always had this resistor |
 | `ocre_gpio_pin_set()`, `ocre_gpio_set_by_name()` | Write `1` or `0` to `/dev/led/value`. With `name`, `1` means on. Before, it always meant high |
 | `ocre_gpio_pin_toggle()`, `ocre_gpio_toggle_by_name()` | Write `toggle` to the same file |
 | `ocre_gpio_pin_get()`, `ocre_gpio_get_by_name()` | `pread()` of `/dev/button/value`, with the offset 0. It returns `0` or `1` as text. With `name`, `1` means on or pressed. Before, it always meant high |

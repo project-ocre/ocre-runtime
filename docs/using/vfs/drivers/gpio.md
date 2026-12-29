@@ -28,7 +28,7 @@ It works on Linux, NuttX and Zephyr. The image does not have to know which syste
 | Option         | What it does |
 |----------------|--------------|
 | `name=NAME`    | The [name that the board gives to the pin](#names), such as `GPIO17`<!-- only: nuttx, zephyr --> on Linux, or `led0` in a firmware<!-- end --> |
-| `port=LABEL`   | Without `name`: the chip that has the pin, such as [`gpiochip0`](#names-and-ports-on-linux).<!-- only: nuttx, zephyr --> On Zephyr, the label of the port in the devicetree, such as `gpio0` or `gpioa`.<!-- end --> Needed |
+| `port=LABEL`   | Without `name`: the chip that has the pin, such as [`gpiochip0`](#names-and-ports-on-linux).<!-- only: nuttx, zephyr --> On Zephyr, the label of the port in the devicetree, such as `gpio0` or `gpioa`. On NuttX, always [`gpio0`](#names-and-ports-on-nuttx).<!-- end --> Needed |
 | `pin=N`        | Without `name`: the number of the pin in this port, from 0. Needed |
 | `low`          | The pin is active when it is low. Then `1` means low, and `0` means high.<!-- only: nuttx, zephyr --> With `name`, only on Linux<!-- end --> |
 | `pull=up`, `pull=down` | Enables the resistor of the pin.<!-- only: nuttx, zephyr --> With `name`, only on Linux<!-- end --> |
@@ -38,8 +38,6 @@ It works on Linux, NuttX and Zephyr. The image does not have to know which syste
 | `edge=both`    | The same, for both |
 
 The options decide what the container can do with the pin. The container cannot change them.
-
-On NuttX, a pin always has a name. So `port`, `pin`, `low` and `pull` do not exist there. <!-- only: nuttx, zephyr -->
 
 ### Names
 
@@ -80,13 +78,16 @@ This needs Linux 5.10 or newer. A pin that the kernel or another program already
 
 <!-- only: nuttx, zephyr -->
 
-### Names on NuttX
+### Names and ports on NuttX
 
-`name=NAME` is the device `/dev/NAME`, which the board or the application has registered as a pin. `ls /dev` shows the ones that exist.
+NuttX has a device for each pin. The board or the application registers it, and `ls /dev` shows the ones that exist.
 
-NuttX itself registers other pins of the boards as `gpio0`, `gpio1` and so on, only as examples. It sets the ones that are outputs to low when it starts. Which ones they are, is in its documentation of the board. To have your own names, use `gpio_pin_register_byname()` of NuttX, as in [pins.c](../../../../src/samples/firmware/nuttx/app/pins.c). The level of the device is what the container sees, so if a pin is active when it is low, the functions that you register have to invert it.
+- **`name=NAME`** is the device `/dev/NAME`. Its level is what the container sees, so if the pin is active when it is low, the functions of this device have to invert it. They also choose the resistor. So with `name`, the options `low` and `pull` are not possible.
+- **`port=gpio0,pin=N`** is the device `/dev/gpioN`, which is what NuttX calls a pin without a name. There is only this port. The number is the one that the board has chosen for the device, and it can be another one than the number of the pin of the chip.
 
-The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge.
+NuttX itself registers some pins of the boards as `gpio0`, `gpio1` and so on, only as examples. It sets the ones that are outputs to low when it starts. Which ones they are, is in its documentation of the board. For your own pins, use `gpio_pin_register_byname()` or `gpio_pin_register()` of NuttX, as in [pins.c](../../../../src/samples/firmware/nuttx/app/pins.c).
+
+The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge. The pins of an I/O expander, which `gpio_lower_half()` registers, can be changed. `pull` needs a pin that can be changed too. Together with `edge`, it also needs the method `go_setpull`, which is in [our corrections for NuttX](../../../contributing/BuildSystemNuttx.md).
 
 Each open file `edge` of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If there are too few, the log of Ocre says it once, and the pin looks as if it did not change.
 
@@ -124,7 +125,7 @@ It does not matter if the pin is given by its `name`, or by its `port` and numbe
 
 <!-- only: nuttx, zephyr -->
 
-On NuttX, Ocre only knows the names. If two names are the same pin of the chip, such as `led0` and one of the `gpio0`, `gpio1` and so on, Ocre does not see it. Do not use both.
+On NuttX, Ocre only knows the devices. If two of them are the same pin of the chip, such as `led0` and one of the `gpio0`, `gpio1` and so on, Ocre does not see it. Do not use both.
 
 <!-- end -->
 
@@ -173,16 +174,16 @@ The container is not created if there is no such name, port or pin, if the pin c
 | | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|---|---|---|
 | The driver | Yes | Yes | Yes |
-| Option `name` | The [name of the line](#names-and-ports-on-linux), such as `GPIO17` | Every `/dev/NAME` that is a [pin](#names-on-nuttx) | The [aliases](#names-and-ports-on-zephyr) `led0` to `led15` and `sw0` to `sw15` |
-| Options `port` and `pin` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | No, the container is not created | Yes |
-| Options `low` and `pull` | Yes, also with `name` | No, the container is not created | Yes, but not with `name` |
-| `out` or `edge`, and the pin has another type | The kernel configures the pin, if the chip can do it | Not every pin can be [changed](#names-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
-| Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre does not see it | Ocre refuses the second one |
+| Option `name` | The [name of the line](#names-and-ports-on-linux), such as `GPIO17` | Every `/dev/NAME` that is a [pin](#names-and-ports-on-nuttx) | The [aliases](#names-and-ports-on-zephyr) `led0` to `led15` and `sw0` to `sw15` |
+| Options `port` and `pin` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | Yes. `port=gpio0,pin=N` is [`/dev/gpioN`](#names-and-ports-on-nuttx) | Yes |
+| Options `low` and `pull` | Yes, also with `name` | Yes, but not with `name` | The same |
+| `out` or `edge`, and the pin has another type | The kernel configures the pin, if the chip can do it | Not every pin can be [changed](#names-and-ports-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
+| Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre only sees it if it is the same device | Ocre refuses the second one |
 | A pin of a container that is [stopped](#one-container-for-each-pin) | Only the containers of the same working directory cannot have it | No container can have it | The same |
 | The level of an output when the container ends | The [chip decides](#when-the-pin-is-configured), and `0` when it starts again | It stays | It stays |
-| `pull`, and the chip has no such resistor | The kernel ignores it | - | The driver of the port decides |
+| `pull`, and the chip has no such resistor | The kernel ignores it | The driver of the pin decides | The driver of the port decides |
 | How many files `edge` of a pin can be open | No limit | `CONFIG_DEV_GPIO_NPOLLWAITERS` less one. The firmware sample has 8, and the default of NuttX is 1 | No limit |
-| In the simulator and in QEMU | The [module `gpio-sim`](../../../contributing/tests/EndToEndTests.md#pins-on-linux) of the kernel | `led0`, which is connected to `sw0` | `led0`, and in the simulator also the other pins of the port `gpio0`. |
+| In the simulator and in QEMU | The [module `gpio-sim`](../../../contributing/tests/EndToEndTests.md#pins-on-linux) of the kernel | `led0`, which is connected to `sw0`. In the simulator, also the pins 0 to 3 of the port `gpio0`, which are connected to nothing | `led0`, and in the simulator also the other pins of the port `gpio0`. |
 | Option of the build | It is always there, except with `-DOCRE_VFS_GPIO=OFF` | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_DEV_GPIO`, if `CONFIG_DEV_GPIO_NPOLLWAITERS` is not 0 | `CONFIG_OCRE_VFS_GPIO`. Enabled by default with `CONFIG_GPIO` <!-- only: nuttx, zephyr --> |
 
 <!-- only: nuttx, zephyr -->

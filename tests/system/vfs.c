@@ -26,9 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef __ZEPHYR__
-#include <zephyr/drivers/gpio/gpio_emul.h>
-#else
+#ifndef __ZEPHYR__
 #include <termios.h>
 #endif
 
@@ -49,17 +47,20 @@
 #ifdef CONFIG_OCRE_GPIO_LED_STRIP
 #include "led_strip.h"
 #endif
-#include "temperature.h"
 
-/* The containers are in the directory apps */
+/* All the systems have the driver gpio, but only these have pins that a test can control */
 
-#ifdef CONFIG_GPIO_EMUL
-#define GPIO_NODELABEL gpio0
-#define GPIO_PORT      "gpio0"
-#else
+#if defined(CONFIG_GPIO_EMUL) || defined(__NuttX__)
+#define HAS_TEST_PINS
+#include "pins.h"
+#elif defined(__ZEPHYR__)
 #define GPIO_NODELABEL gpio_led0
 #define GPIO_PORT      "gpio_led0"
 #endif
+
+#include "temperature.h"
+
+/* The containers are in the directory apps */
 
 static struct ocre_context *context;
 static int input[2];
@@ -587,7 +588,7 @@ void test_invalid_devices(void)
 		"/dev/x=pipe,name=a,ro,wo",
 		"/dev/x=pipe,name=a,server",
 		"/=messages",
-#ifdef __ZEPHYR__
+#ifdef GPIO_PORT
 		"/dev/x=gpio",
 		"/dev/x=gpio,port=" GPIO_PORT,
 		"/dev/x=gpio,pin=0",
@@ -607,9 +608,8 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,name=led0,pull=up",
 		"/dev/x=gpio,name=led0,out,port=" GPIO_PORT,
 		"/dev/x=gpio,name=led0,out,pin=0",
-#ifdef CONFIG_GPIO_EMUL
-		/* The alias is for another type of device */
-		"/dev/x=gpio,name=sw1",
+#ifdef HAS_TEST_PINS
+		"/dev/x=gpio,name=" NO_PIN_NAME,
 #endif
 #ifdef CONFIG_OCRE_GPIO_LED_STRIP
 		/* These LEDs are only outputs, and the strip of the last one is not ready */
@@ -618,7 +618,7 @@ void test_invalid_devices(void)
 		"/dev/x=gpio,name=led4,out",
 #endif
 #else
-		/* On NuttX a pin only has a name. On Linux this could never be a chip. */
+		/* This could never be a chip */
 		"/dev/x=gpio,port=missing/chip,pin=0",
 		"/dev/x=gpio",
 		"/dev/x=gpio,name=missing/pin,out,edge=both",
@@ -2061,18 +2061,14 @@ void test_threads(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
-#ifdef __ZEPHYR__
-
-#define GPIO_DEVICE DEVICE_DT_GET(DT_NODELABEL(GPIO_NODELABEL))
-
-#ifdef CONFIG_GPIO_EMUL
+#ifdef HAS_TEST_PINS
 void test_gpio_output(void)
 {
 	run(LIST("gpio_output"), NULL, NULL,
 	    LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", "/dev/led-low=gpio,port=" GPIO_PORT ",pin=1,out,low"));
 
-	TEST_ASSERT_EQUAL_INT(1, gpio_emul_output_get(GPIO_DEVICE, 0));
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_output_get(GPIO_DEVICE, 1));
+	TEST_ASSERT_EQUAL_INT(1, get_output(0));
+	TEST_ASSERT_EQUAL_INT(0, get_output(1));
 }
 
 void test_gpio_input(void)
@@ -2102,15 +2098,15 @@ void test_gpio_input(void)
 		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), others[i]);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, 0));
+	set_input(2, 0);
+	set_input(3, 0);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	for (int level = 1; level >= 0; level--) {
 		wait_until_ready();
 		usleep(50000);
-		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 3, level));
-		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, level));
+		set_input(3, level);
+		set_input(2, level);
 	}
 
 	expect_success(container);
@@ -2118,19 +2114,19 @@ void test_gpio_input(void)
 
 	/* Nobody uses the interrupt anymore */
 
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 1));
+	set_input(2, 1);
 }
 
-/* A pin belongs to one container, from when it is created until it is removed. led0 is the pin 0. */
+/* A pin belongs to one container, from when it is created until it is removed. A name can be the same pin. */
 void test_gpio_one_owner(void)
 {
 	static const char *const devices[] = {
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,out",
-		"/dev/x=gpio,name=led0,out",
+		"/dev/x=gpio,name=" PIN_0_NAME ",out",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0",
 		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,edge=both",
 	};
-	const struct ocre_container_args twice = {.devices = LIST(devices[0], "/dev/y=gpio,name=led0,out")};
+	const struct ocre_container_args twice = {.devices = LIST(devices[0], "/dev/y=gpio,name=" PIN_0_NAME ",out")};
 	const struct ocre_container_args neighbor = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=1,out")};
 
 	/* Also not twice in the same container. When this fails, the pin is free again. */
@@ -2140,17 +2136,16 @@ void test_gpio_one_owner(void)
 	for (int i = 0; i < 4; i++) {
 		const struct ocre_container_args args = {.devices = LIST(devices[i])};
 		struct ocre_container *owner = create("vfs.wasm", &args);
-		gpio_flags_t before = 0, after = 0;
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(owner, devices[i]);
-		TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, 0, &before));
+
+		const unsigned int setup = get_pin_setup(0);
 
 		for (int j = 0; j < 4; j++) {
 			const struct ocre_container_args other_args = {.devices = LIST(devices[j])};
 
 			TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), devices[j]);
-			TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, 0, &after));
-			TEST_ASSERT_EQUAL_HEX32(before, after);
+			TEST_ASSERT_EQUAL_HEX32(setup, get_pin_setup(0));
 		}
 
 		/* The other pins are free */
@@ -2163,30 +2158,23 @@ void test_gpio_one_owner(void)
 	}
 }
 
-/* What the devicetree of the test says about these pins: check boards/native_sim_64.overlay */
-
-#define LOW_LED_PIN 6
-#define BUTTON_PIN  5
-
 void test_gpio_name(void)
 {
 	const struct ocre_container_args args = {
 		.argv = LIST("gpio_name"),
 		.devices = LIST("/dev/led=gpio,name=led1,out", "/dev/button=gpio,name=sw0,edge=both"),
 	};
-	gpio_flags_t flags = 0;
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, BUTTON_PIN, 1));
-	TEST_ASSERT_EQUAL_INT(1, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_flags_get(GPIO_DEVICE, BUTTON_PIN, &flags));
-	TEST_ASSERT_TRUE(flags & GPIO_PULL_UP);
+	set_input(BUTTON_PIN, 1);
+	TEST_ASSERT_EQUAL_INT(1, get_output(LOW_LED_PIN));
+	TEST_ASSERT_TRUE(has_pull_up(BUTTON_PIN));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	wait_until_ready();
 	usleep(50000);
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_output_get(GPIO_DEVICE, LOW_LED_PIN));
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, BUTTON_PIN, 0));
+	TEST_ASSERT_EQUAL_INT(0, get_output(LOW_LED_PIN));
+	set_input(BUTTON_PIN, 0);
 	expect_success(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
@@ -2303,13 +2291,13 @@ void test_gpio_more(void)
 	struct ocre_container *container = create("vfs.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, 0));
+	set_input(2, 0);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	for (int level = 1; level >= 0; level--) {
 		wait_until_ready();
 		usleep(50000);
-		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 2, level));
+		set_input(2, level);
 	}
 
 	expect_success(container);
@@ -2326,7 +2314,8 @@ void test_documentation_button(void)
 	struct ocre_container *container = create("button.wasm", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
-	TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, 1));
+	TEST_ASSERT_TRUE(has_pull_up(4));
+	set_input(4, 1);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	usleep(200000);
 
@@ -2336,13 +2325,13 @@ void test_documentation_button(void)
 		 */
 
 		for (int level = 0; level < 5; level++) {
-			TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, level % 2));
-			k_busy_wait(1000);
+			set_input(4, level % 2);
+			wait_1_ms();
 		}
 
 		expect_output(expected[i]);
 		usleep(50000);
-		TEST_ASSERT_EQUAL_INT(0, gpio_emul_input_set(GPIO_DEVICE, 4, 1));
+		set_input(4, 1);
 		usleep(50000);
 	}
 
@@ -2354,7 +2343,7 @@ void test_end_waiting_for_button(void)
 {
 	end_waiting("read-button", "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=rising");
 }
-#else
+#elif defined(__ZEPHYR__)
 /* The registers of a device that really exists, and which Zephyr also uses */
 void test_gpio_register(void)
 {
@@ -2373,7 +2362,7 @@ void test_gpio_register(void)
 }
 #endif
 
-#ifndef CONFIG_OCRE_SHARED_HEAP
+#if defined(__ZEPHYR__) && !defined(CONFIG_OCRE_SHARED_HEAP)
 /* A container must not run without what it asked for */
 void test_no_shared_heap(void)
 {
@@ -2385,7 +2374,6 @@ void test_no_shared_heap(void)
 
 	TEST_ASSERT_NULL(create("vfs.wasm", &args));
 }
-#endif
 #endif
 
 /* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
@@ -2622,6 +2610,12 @@ int main(void)
 		return 1;
 	}
 
+#ifdef HAS_TEST_PINS
+	if (create_pins()) {
+		return 1;
+	}
+#endif
+
 	UNITY_BEGIN();
 	RUN_TEST(test_paths);
 	RUN_TEST(test_find);
@@ -2680,8 +2674,7 @@ int main(void)
 	RUN_TEST(test_posix_timers);
 	RUN_TEST(test_threads);
 	RUN_TEST(test_start_function_of_thread);
-#ifdef __ZEPHYR__
-#ifdef CONFIG_GPIO_EMUL
+#ifdef HAS_TEST_PINS
 	RUN_TEST(test_gpio_output);
 	RUN_TEST(test_gpio_input);
 	RUN_TEST(test_gpio_one_owner);
@@ -2693,12 +2686,11 @@ int main(void)
 	RUN_TEST(test_gpio_more);
 	RUN_TEST(test_end_waiting_for_button);
 	RUN_TEST(test_documentation_button);
-#else
+#elif defined(__ZEPHYR__)
 	RUN_TEST(test_gpio_register);
 #endif
-#ifndef CONFIG_OCRE_SHARED_HEAP
+#if defined(__ZEPHYR__) && !defined(CONFIG_OCRE_SHARED_HEAP)
 	RUN_TEST(test_no_shared_heap);
-#endif
 #endif
 #ifndef CONFIG_ARCH_POSIX
 	/* The two threads of vfs_race.c compute at the same time, for one second. In the simulator of Zephyr, the clock
