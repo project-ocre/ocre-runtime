@@ -86,12 +86,16 @@ RUN mkdir -p /tmp/zephyrproject/ocre-runtime
 
 COPY west.yml /tmp/zephyrproject/ocre-runtime/west.yml
 
-RUN . /opt/zephyr-venv/bin/activate && \
+# GitHub only answers a few requests without a login, and in CI many computers share them. The token is a secret of the
+# build, so it is not in the image. Without it, this works too.
+RUN --mount=type=secret,id=github_token \
+    TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" && \
+    . /opt/zephyr-venv/bin/activate && \
     cd /tmp/zephyrproject && \
     west init -l ocre-runtime && \
     west update -n zephyr && \
     west packages pip --install && \
-    west sdk install --install-base /opt -t \
+    west sdk install ${TOKEN:+--personal-access-token "$TOKEN"} --install-base /opt -t \
         x86_64-zephyr-elf \
         aarch64-zephyr-elf \
         arm-zephyr-eabi \
