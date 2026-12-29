@@ -9,6 +9,7 @@
 #define OCRE_RUNTIME_VTABLE_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <semaphore.h>
 
@@ -35,6 +36,15 @@ struct ocre_runtime_create_args {
 	 * only valid until create() returns.
 	 */
 	const char *img_path;
+
+	/** @brief Where the program begins in this file, in bytes */
+	uint64_t img_offset;
+
+	/** @brief Size of the program in bytes. 0 is everything after the offset. */
+	size_t img_size;
+
+	/** @brief Name of the image, for messages. NULL if it has none. It is only valid until create() returns. */
+	const char *image;
 
 	/** @brief Working directory of the context that the instance belongs to
 	 *

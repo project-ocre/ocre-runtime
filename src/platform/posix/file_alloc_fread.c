@@ -19,7 +19,17 @@
 
 LOG_MODULE_REGISTER(file_alloc_fread, CONFIG_OCRE_LOG_LEVEL);
 
-void *ocre_platform_load_file(const char *path, size_t *size)
+/* How much there is to load. Returns 0 if the file does not have it. */
+static size_t get_size(uint64_t file_size, uint64_t offset, size_t size)
+{
+	if (offset >= file_size || size > file_size - offset || (!size && file_size - offset > SIZE_MAX)) {
+		return 0;
+	}
+
+	return size ? size : (size_t)(file_size - offset);
+}
+
+void *ocre_platform_load_file(const char *path, uint64_t offset, size_t *size)
 {
 	int save_errno;
 	void *buffer = NULL;
@@ -53,18 +63,24 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 		goto error;
 	}
 
-	const size_t file_size = finfo.st_size;
+	const size_t length = get_size((uint64_t)finfo.st_size, offset, *size);
 
-	if (!file_size) {
-		LOG_ERR("File is empty");
+	if (!length) {
+		LOG_ERR("File '%s' does not have %zu bytes at this place", path, *size);
 		save_errno = EINVAL;
 		goto error;
 	}
 
-	buffer = ocre_platform_malloc(file_size);
+	buffer = ocre_platform_malloc(length);
 	if (!buffer) {
-		LOG_ERR("Failed to allocate memory for file buffer size=%zu", file_size);
+		LOG_ERR("Failed to allocate memory for file buffer size=%zu", length);
 		save_errno = ENOMEM;
+		goto error;
+	}
+
+	if (offset && fseeko(fp, (off_t)offset, SEEK_SET)) {
+		save_errno = errno;
+		LOG_ERR("Failed to go to the start of the program: errno=%d", save_errno);
 		goto error;
 	}
 
@@ -72,10 +88,10 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 
 	errno = 0;
 
-	const size_t done = fread(buffer, 1, file_size, fp);
-	if (done != file_size) {
+	const size_t done = fread(buffer, 1, length, fp);
+	if (done != length) {
 		save_errno = errno ? errno : EIO;
-		LOG_ERR("Failed to read file: %zu of %zu bytes errno=%d", done, file_size, save_errno);
+		LOG_ERR("Failed to read file: %zu of %zu bytes errno=%d", done, length, save_errno);
 		goto error;
 	}
 
@@ -83,9 +99,9 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 		LOG_ERR("Failed to close file: errno=%d", errno);
 	}
 
-	*size = file_size;
+	*size = length;
 
-	LOG_INF("File '%s' (size=%zu) loaded successfully", path, file_size);
+	LOG_INF("File '%s' (size=%zu) loaded successfully", path, length);
 
 	return buffer;
 

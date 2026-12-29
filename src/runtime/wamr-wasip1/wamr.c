@@ -584,12 +584,13 @@ static const char **add_network(const char **devices, struct ocre_error *error)
 #endif
 
 /* Load the file of the image. The user knows its name, and not its path. */
-static bool load_image(struct wamr_context *context, const char *path, struct ocre_error *error)
+static bool load_image(struct wamr_context *context, const struct ocre_runtime_create_args *args)
 {
-	const char *slash = strrchr(path, '/');
-	const char *name = slash ? slash + 1 : path;
+	struct ocre_error *error = args->error;
+	const char *name = args->image ? args->image : args->img_path;
 
-	context->buffer = ocre_platform_load_file(path, &context->size);
+	context->size = args->img_size;
+	context->buffer = ocre_platform_load_file(args->img_path, args->img_offset, &context->size);
 	if (!context->buffer) {
 		const int saved_errno = errno;
 
@@ -690,7 +691,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 	context->stdout_fd = args->stdout_fd ? args->stdout_fd : STDOUT_FILENO;
 	context->stderr_fd = args->stderr_fd ? args->stderr_fd : STDERR_FILENO;
 
-	if (!load_image(context, args->img_path, error)) {
+	if (!load_image(context, args)) {
 		goto error;
 	}
 

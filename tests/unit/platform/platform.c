@@ -64,7 +64,7 @@ static void check_load(size_t size)
 
 	int fds = count_open_fds();
 	size_t loaded_size = 0;
-	void *loaded = ocre_platform_load_file(tmp_path("file"), &loaded_size);
+	void *loaded = ocre_platform_load_file(tmp_path("file"), 0, &loaded_size);
 
 	TEST_ASSERT_NOT_NULL(loaded);
 	TEST_ASSERT_EQUAL_size_t(size, loaded_size);
@@ -96,15 +96,88 @@ static void test_load_file_in_parts(void)
 	check_load(64 * 1024 + 3);
 }
 
-/* The runtime engine changes the image in memory while it loads it */
-static void test_load_file_is_a_private_copy(void)
+/* A program is a part of the tar file of its layer. A mapping can only begin at a page, and these do not. */
+
+static void check_load_part(const uint8_t *data, size_t file_size, uint64_t offset, size_t size)
 {
-	size_t size;
+	int fds = count_open_fds();
+	size_t loaded_size = size;
+	uint8_t *loaded = ocre_platform_load_file(tmp_path("file"), offset, &loaded_size);
+
+	TEST_ASSERT_NOT_NULL(loaded);
+	TEST_ASSERT_EQUAL_size_t(size ? size : file_size - offset, loaded_size);
+	TEST_ASSERT_EQUAL_INT(0, memcmp(data + offset, loaded, loaded_size));
+
+	/* All of it can be written, up to the last byte */
+
+	loaded[0] ^= 1;
+	loaded[loaded_size - 1] ^= 1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(loaded, loaded_size));
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+static void test_load_part(void)
+{
+	static const size_t offsets[] = {0, 1, 512, 4095, 4096, 4097, 65536, 70000};
+	static const size_t sizes[] = {0, 1, 511, 4096, 20000};
+	const size_t size = 200 * 1024 + 7;
+	uint8_t *data = malloc(size);
+
+	TEST_ASSERT_NOT_NULL(data);
+
+	for (size_t i = 0; i < size; i++) {
+		data[i] = (uint8_t)(i * 31 + i / 251);
+	}
+
+	tmp_write("file", data, size);
+
+	for (int i = 0; i < 2; i++) {
+		for (size_t j = 0; j < sizeof(offsets) / sizeof(offsets[0]); j++) {
+			for (size_t k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+				check_load_part(data, size, offsets[j], sizes[k]);
+			}
+		}
+
+		check_load_part(data, size, size - 1, 0);
+		check_load_part(data, size, size - 100, 100);
+		short_reads = true;
+	}
+
+	free(data);
+}
+
+/* Behind the end of the file there is nothing. A mapping of it would end the program at the first access. */
+
+static void test_load_part_outside(void)
+{
+	static const struct {
+		uint64_t offset;
+		size_t size;
+	} parts[] = {{3, 0}, {3, 1}, {4, 0}, {0, 4}, {2, 2}, {1, SIZE_MAX}, {UINT64_MAX, 1}, {UINT64_MAX, 0}};
+	int fds = count_open_fds();
 
 	tmp_write("file", "abc", 3);
 
-	char *first = ocre_platform_load_file(tmp_path("file"), &size);
-	char *second = ocre_platform_load_file(tmp_path("file"), &size);
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		size_t size = parts[i].size;
+
+		errno = 0;
+		TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("file"), parts[i].offset, &size));
+		TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+	}
+
+	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
+}
+
+/* The runtime engine changes the image in memory while it loads it */
+static void test_load_file_is_a_private_copy(void)
+{
+	size_t size = 0;
+
+	tmp_write("file", "abc", 3);
+
+	char *first = ocre_platform_load_file(tmp_path("file"), 0, &size);
+	char *second = ocre_platform_load_file(tmp_path("file"), 0, &size);
 	TEST_ASSERT_NOT_NULL(first);
 	TEST_ASSERT_NOT_NULL(second);
 
@@ -113,7 +186,7 @@ static void test_load_file_is_a_private_copy(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(first, size));
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(second, size));
 
-	char *third = ocre_platform_load_file(tmp_path("file"), &size);
+	char *third = ocre_platform_load_file(tmp_path("file"), 0, &size);
 	TEST_ASSERT_NOT_NULL(third);
 	TEST_ASSERT_EQUAL_CHAR('a', third[0]);
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_unload_file(third, size));
@@ -121,7 +194,7 @@ static void test_load_file_is_a_private_copy(void)
 
 static void test_load_file_errors(void)
 {
-	size_t size;
+	size_t size = 0;
 	int fds = count_open_fds();
 
 	tmp_write("empty", "", 0);
@@ -130,17 +203,17 @@ static void test_load_file_errors(void)
 	/* Who calls it prints errno */
 
 	errno = 0;
-	TEST_ASSERT_NULL(ocre_platform_load_file(NULL, &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(NULL, 0, &size));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
-	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("missing"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("missing"), 0, &size));
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
-	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("empty"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("empty"), 0, &size));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 
 	/* Only a regular file can be an image */
 
 	errno = 0;
-	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("directory"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("directory"), 0, &size));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
@@ -149,7 +222,7 @@ static void test_load_file_errors(void)
 /* Opening it waits until somebody writes to it. This test has it open, so that a loader without the check ends too. */
 static void test_load_fifo(void)
 {
-	size_t size;
+	size_t size = 0;
 
 	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("fifo"), 0600));
 
@@ -158,7 +231,7 @@ static void test_load_fifo(void)
 	TEST_ASSERT_EQUAL_INT(3, write(fd, "abc", 3));
 
 	errno = 0;
-	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("fifo"), &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("fifo"), 0, &size));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 
 	/* And it was not read */
@@ -178,7 +251,7 @@ static void test_load_file_without_memory(void)
 	/* mmap() does not need this allocation, so there it works */
 
 	fail_alloc_start(1);
-	void *buffer = ocre_platform_load_file(tmp_path("file"), &size);
+	void *buffer = ocre_platform_load_file(tmp_path("file"), 0, &size);
 
 	if (fail_alloc_stop()) {
 		TEST_ASSERT_NULL(buffer);
@@ -249,6 +322,8 @@ int main(void)
 	RUN_TEST(test_load_file);
 	RUN_TEST(test_load_large_file);
 	RUN_TEST(test_load_file_in_parts);
+	RUN_TEST(test_load_part);
+	RUN_TEST(test_load_part_outside);
 	RUN_TEST(test_load_file_is_a_private_copy);
 	RUN_TEST(test_load_file_errors);
 	RUN_TEST(test_load_fifo);
