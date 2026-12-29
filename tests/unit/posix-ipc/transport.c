@@ -720,6 +720,7 @@ struct slow_daemon {
 	int listener;
 	int cancel;   /* What to write to when there is a request, or -1 */
 	bool answers; /* Before this */
+	bool stalls;  /* After the first half of the answer */
 };
 
 static void *slow_daemon(void *arg)
@@ -730,6 +731,10 @@ static void *slow_daemon(void *arg)
 	const int s = accept(d->listener, NULL, NULL);
 
 	TEST_ASSERT_EQUAL_INT(1, recv(s, &c, 1, 0));
+
+	if (d->stalls) {
+		TEST_ASSERT_EQUAL_INT(5, send(s, answer, 5, MSG_NOSIGNAL));
+	}
 
 	if (d->answers) {
 		TEST_ASSERT_EQUAL_INT(strlen(answer), send(s, answer, strlen(answer), MSG_NOSIGNAL));
@@ -747,6 +752,38 @@ static void *slow_daemon(void *arg)
 	close(s);
 
 	return NULL;
+}
+
+/* The daemon stops in the middle of its answer. The user can still leave. */
+static void test_half_an_answer_and_a_signal(void)
+{
+	sigset_t alarms, wait_mask;
+	pthread_t thread;
+	struct sigaction old_action;
+	struct ocre_error error = {0};
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+	const struct sigaction action = {.sa_handler = handle_alarm};
+	const struct itimerval soon = {.it_value = {.tv_usec = 200000}};
+	int listener = listen_at(tmp_path("socket"));
+	struct slow_daemon daemon = {.listener = listener, .cancel = -1, .stalls = true};
+
+	sigemptyset(&alarms);
+	sigaddset(&alarms, SIGALRM);
+	pthread_sigmask(SIG_BLOCK, &alarms, &wait_mask);
+	sigaction(SIGALRM, &action, &old_action);
+
+	struct ocre_ipc_wait wait = {.mask = &wait_mask, .cancel_fd = -1};
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, slow_daemon, &daemon));
+	setitimer(ITIMER_REAL, &soon, NULL);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error));
+	ASSERT_ERROR("Interrupted by a signal", &error);
+	pthread_join(thread, NULL);
+	ocre_ipc_clear(&answer);
+	sigaction(SIGALRM, &old_action, NULL);
+	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
+	close(listener);
 }
 
 static void test_call_cancelled(void)
@@ -864,6 +901,7 @@ int main(void)
 	RUN_TEST(test_exchange_answer_without_reading);
 	RUN_TEST(test_exchange_client_gone);
 	RUN_TEST(test_call_ended_by_a_signal);
+	RUN_TEST(test_half_an_answer_and_a_signal);
 	RUN_TEST(test_call_cancelled);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();

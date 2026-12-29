@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -19,6 +20,19 @@ static const int signals[OCRE_PLATFORM_TERMINAL_SIGNALS] = {SIGTERM, SIGHUP, SIG
 static void handle_signal(int signal)
 {
 	(void)signal;
+}
+
+/* The signals that the program handles itself do not mean that the user wants to leave. They have to wait. */
+static void block_handled_signals(const sigset_t *ending, sigset_t *mask)
+{
+	struct sigaction action;
+
+	for (int i = 1; i < NSIG; i++) {
+		if (!sigismember(ending, i) && !sigaction(i, NULL, &action) && action.sa_handler != SIG_DFL &&
+		    action.sa_handler != SIG_IGN) {
+			sigaddset(mask, i);
+		}
+	}
 }
 
 /* Get every key immediately. Only the input changes, not how the output is shown. */
@@ -47,7 +61,6 @@ static bool set_raw(int fd, struct termios *old)
 void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd)
 {
 	sigset_t blocked;
-	struct sigaction other;
 	const struct sigaction action = {.sa_handler = handle_signal};
 	const struct sigaction ignore = {.sa_handler = SIG_IGN};
 
@@ -59,16 +72,8 @@ void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd
 
 	pthread_sigmask(SIG_BLOCK, &blocked, &terminal->old_mask);
 
-	/* The signals that the program handles itself do not mean that the user wants to leave. They have to wait. */
-
 	terminal->wait_mask = terminal->old_mask;
-
-	for (int i = 1; i < NSIG; i++) {
-		if (!sigismember(&blocked, i) && !sigaction(i, NULL, &other) && other.sa_handler != SIG_DFL &&
-		    other.sa_handler != SIG_IGN) {
-			sigaddset(&terminal->wait_mask, i);
-		}
-	}
+	block_handled_signals(&blocked, &terminal->wait_mask);
 
 	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], signals[i] == SIGPIPE ? &ignore : &action, &terminal->old_actions[i]);
@@ -83,10 +88,18 @@ static const int ending_signals[] = {SIGTERM, SIGHUP, SIGINT};
 
 #define ENDING_SIGNALS_COUNT (sizeof(ending_signals) / sizeof(ending_signals[0]))
 
+/* What the handler needs. If another thread gets a signal just when it is not held anymore, these are still valid. */
 static struct ocre_platform_signals *held;
+static pthread_t waiting_thread;
 
+/* A signal is for the whole program, so any thread can get it. Only the one that waits has to know. */
 static void hold_signal(int signal)
 {
+	if (!pthread_equal(pthread_self(), waiting_thread)) {
+		pthread_kill(waiting_thread, signal);
+		return;
+	}
+
 	held->arrived = signal;
 }
 
@@ -110,8 +123,10 @@ bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
 
 	signals->arrived = 0;
 	held = signals;
+	waiting_thread = pthread_self();
 	pthread_sigmask(SIG_BLOCK, &blocked, &signals->old_mask);
 	signals->wait_mask = signals->old_mask;
+	block_handled_signals(&blocked, &signals->wait_mask);
 
 	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
 		sigaction(ending_signals[i], &action, NULL);

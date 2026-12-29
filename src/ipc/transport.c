@@ -28,60 +28,6 @@ static bool is_disconnected(int error)
 	return error == ECONNRESET || error == EPIPE;
 }
 
-static int receive_answer(int socket, struct ocre_ipc_message *answer, struct ocre_error *error)
-{
-	int ret = -1;
-	char *data = NULL;
-	size_t size = 0;
-	size_t len = 0;
-
-	while (!ocre_ipc_find_end(data, len)) {
-		if (len == size) {
-			size = size ? 2 * size : RECEIVE_SIZE;
-
-			char *new_data = realloc(data, size);
-			if (!new_data) {
-				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-				goto finish;
-			}
-
-			data = new_data;
-		}
-
-		ssize_t n = recv(socket, data + len, size - len, 0);
-		if (n < 0 && errno == EINTR) {
-			continue;
-		}
-
-		if (n == 0 || (n < 0 && is_disconnected(errno))) {
-			ret = 1;
-			goto finish;
-		}
-
-		if (n < 0) {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to receive the answer: %s", strerror(errno));
-			goto finish;
-		}
-
-		len += n;
-	}
-
-	if (ocre_ipc_decode(data, len, true, answer)) {
-		const char *reason = ocre_ipc_get(answer, "message");
-
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: %s", reason ? reason : "not enough memory");
-		ocre_ipc_clear(answer);
-		goto finish;
-	}
-
-	ret = 0;
-
-finish:
-	free(data);
-
-	return ret;
-}
-
 /* Wait until there is something to receive. Fails if the client is gone before this, or if something else ends it */
 static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait, struct ocre_error *error)
 {
@@ -120,6 +66,66 @@ static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait, s
 	}
 }
 
+/* With a mask, one of its signals also ends this if the rest of the answer does not come */
+static int receive_answer(int socket, const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	struct ocre_ipc_wait rest = {.mask = mask, .cancel_fd = -1};
+	int ret = -1;
+	char *data = NULL;
+	size_t size = 0;
+	size_t len = 0;
+
+	while (!ocre_ipc_find_end(data, len)) {
+		if (len == size) {
+			size = size ? 2 * size : RECEIVE_SIZE;
+
+			char *new_data = realloc(data, size);
+			if (!new_data) {
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+				goto finish;
+			}
+
+			data = new_data;
+		}
+
+		if (mask && wait_for_answer(socket, -1, &rest, error)) {
+			goto finish;
+		}
+
+		ssize_t n = recv(socket, data + len, size - len, 0);
+		if (n < 0 && errno == EINTR) {
+			continue;
+		}
+
+		if (n == 0 || (n < 0 && is_disconnected(errno))) {
+			ret = 1;
+			goto finish;
+		}
+
+		if (n < 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to receive the answer: %s", strerror(errno));
+			goto finish;
+		}
+
+		len += n;
+	}
+
+	if (ocre_ipc_decode(data, len, true, answer)) {
+		const char *reason = ocre_ipc_get(answer, "message");
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: %s", reason ? reason : "not enough memory");
+		ocre_ipc_clear(answer);
+		goto finish;
+	}
+
+	ret = 0;
+
+finish:
+	free(data);
+
+	return ret;
+}
+
 /* The path is only set if it is the one of the system. Check ocre_platform_check_peer(). */
 static int exchange(int socket, const char *system_path, const struct ocre_ipc_message *request, const int *fds,
 		    int client, struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
@@ -153,7 +159,7 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 		goto finish;
 	}
 
-	ret = receive_answer(socket, answer, error);
+	ret = receive_answer(socket, wait ? wait->mask : NULL, answer, error);
 
 finish:
 	free(data);
