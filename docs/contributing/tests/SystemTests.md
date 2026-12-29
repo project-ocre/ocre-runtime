@@ -145,7 +145,7 @@ And these are the boards:
 - `mps2-an521`: an emulated Arm Cortex-M33 in QEMU, the same one that is used for Zephyr
 - `qemu-armv7a`: an emulated Arm Cortex-A7 in QEMU, only for the [end-to-end tests](EndToEndTests.md)
 
-NuttX does not exit when the tests finish. So, `run.sh` stops it when they print the result. It fails if a test fails, or if there is no result in 300 seconds.
+NuttX does not exit when the tests finish. So, `run.sh` stops it when they print the result. It fails if a test fails, or if there is no result in 300 seconds. `run_suites.sh` waits up to 600 seconds, because some of the computers of CI are slow.
 
 ### Details
 
