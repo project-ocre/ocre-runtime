@@ -257,6 +257,7 @@ static int read_proxy_answer(int sock)
 	char start[sizeof("HTTP/1.1 200")] = {0};
 	struct pollfd pfd = {.fd = sock, .events = POLLIN};
 	bool empty = false;
+	struct speed speed = {0};
 
 	/* More than this is not an answer for us */
 
@@ -266,6 +267,11 @@ static int read_proxy_answer(int sock)
 
 		if (ready <= 0 || recv(sock, &c, 1, 0) != 1) {
 			fail(ready ? ERROR_ANSWER : ERROR_TOO_SLOW);
+			return 0;
+		}
+
+		if (too_slow(&speed, 1)) {
+			fail(ERROR_TOO_SLOW);
 			return 0;
 		}
 
