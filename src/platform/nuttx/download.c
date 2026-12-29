@@ -364,9 +364,9 @@ static void explain_error(const struct download *download, int error, int status
 			fail(ERROR_ANSWER);
 			break;
 		case EPROTO:
-			/* Also a redirection that does not say to where */
+			/* Also a redirection that does not say to where. Otherwise, something else is wrong. */
 
-			if (status / 100 == 3) {
+			if (status / 100 == 3 && !download->redirections) {
 				fail(ERROR_STATUS, status);
 			} else {
 				fail(ERROR_ANSWER);
