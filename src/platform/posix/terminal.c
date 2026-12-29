@@ -95,8 +95,10 @@ static pthread_t waiting_thread;
 /* A signal is for the whole program, so any thread can get it. Only the one that waits has to know. */
 static void hold_signal(int signal)
 {
-	if (!pthread_equal(pthread_self(), waiting_thread)) {
-		pthread_kill(waiting_thread, signal);
+	const pthread_t thread = __atomic_load_n(&waiting_thread, __ATOMIC_ACQUIRE);
+
+	if (!pthread_equal(pthread_self(), thread)) {
+		pthread_kill(thread, signal);
 		return;
 	}
 
@@ -123,7 +125,7 @@ bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
 
 	signals->arrived = 0;
 	held = signals;
-	waiting_thread = pthread_self();
+	__atomic_store_n(&waiting_thread, pthread_self(), __ATOMIC_RELEASE);
 	pthread_sigmask(SIG_BLOCK, &blocked, &signals->old_mask);
 	signals->wait_mask = signals->old_mask;
 	block_handled_signals(&blocked, &signals->wait_mask);
