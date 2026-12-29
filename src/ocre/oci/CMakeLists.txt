@@ -20,6 +20,7 @@ target_sources(OcreOci
     needs.c
     reference.c
     save.c
+    settings.c
     store.c
     tar.c
     text.c
