@@ -232,6 +232,22 @@ static void explain_error(CURL *curl, CURLcode rc, bool https, const struct outp
 	}
 }
 
+/* The proxy has answered with an error, so the server did not get the request */
+static void explain_proxy(CURL *curl, long status, char *reason)
+{
+	char server[SERVER_SIZE] = "";
+	const char *url = NULL;
+
+	curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &url);
+	get_server(server, url ? url : "");
+
+	if (status == PROXY_STATUS_LOGIN) {
+		strcpy(reason, ERROR_PROXY_LOGIN);
+	} else {
+		snprintf(reason, REASON_SIZE, ERROR_PROXY_REFUSED, server);
+	}
+}
+
 static int download(const char *url, FILE *file, int messages, char *reason)
 {
 	bool has_chunks = false;
@@ -296,12 +312,24 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 	 */
 
 	long status = 0;
+	long proxy_status = 0;
+
+	/* With https, the proxy has its own answer. This one is zero without a proxy. */
+
+	curl_easy_getinfo(curl, CURLINFO_HTTP_CONNECTCODE, &proxy_status);
 
 	if (rc != CURLE_OK && interrupted) {
 		strcpy(reason, "Interrupted");
+	} else if (rc != CURLE_OK && proxy_status && proxy_status / 100 != 2) {
+		explain_proxy(curl, proxy_status, reason);
 	} else if ((rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR) &&
 		   !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
-		snprintf(reason, REASON_SIZE, ERROR_STATUS, (int)status);
+		if (status == PROXY_STATUS_LOGIN) {
+			explain_proxy(curl, status, reason);
+		} else {
+			snprintf(reason, REASON_SIZE, ERROR_STATUS, (int)status);
+		}
+
 		rc = CURLE_HTTP_RETURNED_ERROR;
 	} else if (rc != CURLE_OK) {
 		explain_error(curl, rc, https, &output, reason);

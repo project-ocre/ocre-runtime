@@ -442,8 +442,8 @@ The command prints `Failed to download 'URL'`, and after it the reason.<!-- only
 | `This firmware has no trusted certificates for https` | Choose them in the build <!-- only: nuttx, zephyr --> |
 | `The certificate of '...' is not accepted: 0x...` | There is another problem with the certificate. The number is the one of Mbed TLS <!-- only: nuttx, zephyr --> |
 | `The proxy in '...' is not valid` | Check the value of this [variable](#a-proxy-for-the-downloads) <!-- only: nuttx, zephyr --> |
-| `The proxy needs another user or password` | They are in the [variable](#a-proxy-for-the-downloads) too <!-- only: nuttx, zephyr --> |
-| `The proxy does not connect to '...'` | Check if the proxy allows this server and its port <!-- only: nuttx, zephyr --> |
+| `The proxy needs another user or password` | They are in the [variable](#a-proxy-for-the-downloads) too |
+| `The proxy does not connect to '...'` | Check if the proxy allows this server and its port |
 | `Failed to create file`, or `Failed to write the file` | There is no space, or the user cannot write there |
 | `Not enough memory` | Stop a container, and try it again |
 | `Another download of this image is still running` | Wait until it has ended |
