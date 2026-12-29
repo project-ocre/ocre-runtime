@@ -103,6 +103,9 @@ PROXY_LOGIN_SENT = "Basic " + base64.b64encode(b"user:p@ss:/").decode()
 
 
 class ImageServer:
+    #: The ports of all the servers of the test
+    ports = set()
+
     def __init__(self, images, context=None):
         """With a context from the ssl module, it only accepts https"""
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -123,7 +126,8 @@ class ImageServer:
                 if not self.is_allowed():
                     return
                 host, port = self.path.rsplit(":", 1)
-                if host == "refused.invalid":
+                # Everybody in the network can use this server, so it only connects to the other ones of the test
+                if host == "refused.invalid" or int(port) not in ImageServer.ports:
                     self.send_error(403)
                     return
                 # The names that do not exist are servers of the test
@@ -262,6 +266,7 @@ class ImageServer:
         self.stop_event = stop = threading.Event()
         self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         self.port = self.server.server_address[1]
+        ImageServer.ports.add(self.port)
         self.scheme = "http"
         #: The paths that were requested
         self.requests = requests = []
@@ -282,6 +287,7 @@ class ImageServer:
         return f"{self.scheme}://{host or target.server}:{self.port}/{name}"
 
     def stop(self):
+        ImageServer.ports.discard(self.port)
         self.stop_event.set()
         self.server.shutdown()
         self.server.server_close()
@@ -3145,7 +3151,9 @@ class TcpServer(TestCase):
         client.sendall(b"hello\n")
         client.settimeout(1)
         with self.assertRaises(socket.timeout):
-            client.recv(100)
+            received = client.recv(100)
+            status = self.ok("ocre ps c")
+            self.fail(f"It has sent {received} while paused: {status}")
         self.ok("ocre unpause c")
         client.settimeout(10)
         self.assertEqual("hello\n", self.receive(client))
@@ -5358,7 +5366,6 @@ class Attach(TestCase):
         self.assertStatus("STOPPED", "c", second)
 
     @needs("has_two_terminals")
-    @needs("has_two_terminals")
     @needs("has_preemption")
     def test_busy(self):
         # Who is attached looks for keys again and again. This must not give a busy container all the time.
@@ -5370,6 +5377,7 @@ class Attach(TestCase):
         second.type("\x18d")
         self.assertLeft(second)
 
+    @needs("has_two_terminals")
     def test_ends_with_the_container(self):
         self.ok("ocre run -d -n c cli.wasm tick")
         self.attach(second)
