@@ -924,8 +924,15 @@ static void test_set_input(void)
 }
 
 /* A client chooses them when it starts the container. They are only for one run, and what is written is not logged. */
-static void test_set_files(void)
+static int start_with(struct ocre_container *container, const int own[3], struct ocre_error *error)
 {
+	return ocre_container_start_with_files(container, &(const struct ocre_container_files){.own = own}, NULL, -1,
+					       error);
+}
+
+static void test_start_with_files(void)
+{
+	const int others[] = {-1, errors[1], errors[1]};
 	const int own[] = {keyboard[0], screen[1], -1};
 	const int invalid[] = {keyboard[0], screen[1], 1000};
 	const int fds = count_open_fds();
@@ -935,8 +942,7 @@ static void test_set_files(void)
 	struct fake_container *f = fake_last();
 	const int stopped_fds = count_open_fds();
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_files(container, own, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, start_with(container, own, NULL));
 	type("typed");
 	expect_input(f, "typed");
 	TEST_ASSERT_TRUE(fake_stream_write(f, 1, "out\n"));
@@ -944,11 +950,14 @@ static void test_set_files(void)
 	expect(screen[0], "out\n");
 	expect_nothing(errors[0]);
 
-	/* They belong to this run */
+	/* They belong to this run, also if somebody else tries to start it */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_files(container, own, &problem));
+	TEST_ASSERT_NOT_EQUAL_INT(0, start_with(container, others, &problem));
 	TEST_ASSERT_EQUAL_STRING("Container 'c' is already running", problem.text);
 	ocre_error_clear(&problem);
+	TEST_ASSERT_TRUE(fake_stream_write(f, 1, "out\n"));
+	expect(screen[0], "out\n");
+	expect_nothing(errors[0]);
 	finish_container(container, f);
 	TEST_ASSERT_EQUAL_INT(stopped_fds, count_open_fds());
 	TEST_ASSERT_EQUAL_INT(0, logs(container));
@@ -966,15 +975,11 @@ static void test_set_files(void)
 
 	/* If it fails, it has none of them */
 
-	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_set_files(container, invalid, &problem));
+	TEST_ASSERT_NOT_EQUAL_INT(0, start_with(container, invalid, &problem));
 	TEST_ASSERT_EQUAL_STRING("Failed to use the files of the client: Bad file descriptor", problem.text);
 	ocre_error_clear(&problem);
 	TEST_ASSERT_EQUAL_INT(stopped_fds, count_open_fds());
-
-	/* It is removed before it starts */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_files(container, own, NULL));
-	TEST_ASSERT_EQUAL_INT(stopped_fds + 2, count_open_fds());
+	ASSERT_STATUS(EXITED, container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
@@ -1463,7 +1468,7 @@ int main(void)
 	RUN_TEST(test_set_input);
 	RUN_TEST(test_input_of_detached_containers);
 	RUN_TEST(test_set_input_of_others);
-	RUN_TEST(test_set_files);
+	RUN_TEST(test_start_with_files);
 	RUN_TEST(test_attach_output);
 	RUN_TEST(test_attach_input);
 	RUN_TEST(test_attach_ctrl_d);

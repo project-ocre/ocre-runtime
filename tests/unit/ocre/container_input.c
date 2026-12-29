@@ -34,11 +34,19 @@ static int cancel[2];
 /* If the keyboard is a shell, or for example a connection */
 static atomic_bool is_terminal;
 
+/* To stop who reads the keyboard before it reads */
+static atomic_bool hold_reader, reader_is_held;
+
 /* Linux does not need these two */
 
 bool ocre_platform_is_terminal(int fd)
 {
-	TEST_ASSERT_EQUAL_INT(keyboard[0], fd);
+	if (fd == keyboard[0]) {
+		while (hold_reader) {
+			reader_is_held = true;
+			usleep(1000);
+		}
+	}
 
 	return is_terminal;
 }
@@ -123,6 +131,7 @@ void setUp(void)
 {
 	fake_stream_reset();
 	is_terminal = true;
+	hold_reader = reader_is_held = false;
 	TEST_ASSERT_EQUAL_INT(0, pipe2(keyboard, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(screen, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(cancel, O_NONBLOCK));
@@ -172,6 +181,40 @@ static void test_shell(void)
 		finish(&worker);
 		expect(screen[0], "end\n");
 	}
+}
+
+/* Who has waited for a run can still read a line when the next run is already there, which is of somebody else */
+static void test_line_after_the_end(void)
+{
+	int other[2];
+	struct worker old, new;
+	struct ocre_container *container = create();
+
+	TEST_ASSERT_EQUAL_INT(0, pipe2(other, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	hold_reader = true;
+	start(&old, container, 1);
+
+	while (!reader_is_held) {
+		usleep(1000);
+	}
+
+	type("old\r");
+	fake_exit(fake_last(), 0);
+
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, other[0]));
+	start(&new, container, 2);
+	hold_reader = false;
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&old));
+	TEST_ASSERT_EQUAL_INT(4, write(other[1], "new\r", 4));
+	expect(fake_last()->fds[0], "new\n");
+	finish(&new);
+	close(other[0]);
+	close(other[1]);
 }
 
 /* Everything arrives as it is, also if this is more than what the container takes at once */
@@ -257,6 +300,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_shell);
+	RUN_TEST(test_line_after_the_end);
 	RUN_TEST(test_connection);
 	RUN_TEST(test_cancelled);
 	RUN_TEST(test_not_possible);
