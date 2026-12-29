@@ -253,7 +253,7 @@ static void fake_teardown(void)
 	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
-/* Zephyr does not send signals to threads, so nothing can interrupt the wait there */
+/* Zephyr has no pthread_kill(), and its sigaction() fails with ENOSYS. So nothing can interrupt the wait there. */
 #ifndef __ZEPHYR__
 
 static void fake_signal_handler(int sig)
@@ -317,10 +317,6 @@ void test_ocre_container_wait_paused(void)
 	fake_teardown();
 }
 
-/* It needs five threads at the same time. This suite does not have them on Zephyr: pthread_create() fails with EINVAL
- * there, and CONFIG_POSIX_THREAD_THREADS_MAX is not set for it.
- */
-#ifndef __ZEPHYR__
 void test_ocre_container_wait_restarted(void)
 {
 	pthread_t waiters[4];
@@ -360,7 +356,6 @@ void test_ocre_container_wait_restarted(void)
 
 	fake_teardown();
 }
-#endif
 
 void test_ocre_context_destroy_paused(void)
 {
@@ -427,8 +422,6 @@ void test_ocre_initialize_vtable_init_err_no_deinit(void)
 	TEST_ASSERT_EQUAL_INT(1, fake_deinit_count);
 }
 
-#ifndef __ZEPHYR__
-
 extern const struct ocre_runtime_vtable ocre_wamr_vtable;
 
 /* A runtime engine that uses the built-in one, and only knows the image */
@@ -450,31 +443,36 @@ void test_runtime_engine_defaults(void)
 		.runtime = "image",
 		.argv = (const char *[]){"Zirigdum", NULL},
 	};
-	static char output[4096];
-	int stdout_pair[2];
 	int status = -1;
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&runtime, NULL}));
 
 	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	struct ocre_container *container =
 		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
 
-	/* It writes to the output of this program, so this is a socket while it runs */
+#ifndef __ZEPHYR__
+	/* It writes to the output of this program, so this is a socket while it runs. Zephyr has no dup2(). */
 
+	static char output[4096];
+	int stdout_pair[2];
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 	fflush(stdout);
 
 	const int saved = dup(STDOUT_FILENO);
 
 	dup2(stdout_pair[1], STDOUT_FILENO);
+#endif
 
 	const int rc = ocre_container_start(container, NULL) || ocre_container_wait(container, &status, -1, NULL);
 
+#ifndef __ZEPHYR__
 	fflush(stdout);
 	dup2(saved, STDOUT_FILENO);
 	close(saved);
 	close(stdout_pair[1]);
+#endif
 
 	/* The runtime engine must be valid until here */
 
@@ -482,14 +480,15 @@ void test_runtime_engine_defaults(void)
 
 	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_EQUAL_INT(0, status);
+
+#ifndef __ZEPHYR__
 	TEST_ASSERT_GREATER_THAN_INT(0, read(stdout_pair[0], output, sizeof(output) - 1));
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "argv[0]="), output);
 	TEST_ASSERT_NULL(strstr(output, "Zirigdum"));
 
 	close(stdout_pair[0]);
+#endif
 }
-
-#endif /* __ZEPHYR__ */
 
 int main(void)
 {
@@ -503,9 +502,9 @@ int main(void)
 	RUN_TEST(test_ocre_initialize_init_called);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_start_interrupted);
+#endif
 	RUN_TEST(test_ocre_container_wait_restarted);
 	RUN_TEST(test_runtime_engine_defaults);
-#endif
 	RUN_TEST(test_ocre_container_wait_paused);
 	RUN_TEST(test_ocre_context_destroy_paused);
 	RUN_TEST(test_ocre_container_set_input_detached);

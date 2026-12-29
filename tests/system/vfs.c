@@ -2386,8 +2386,7 @@ void test_no_shared_heap(void)
 	TEST_ASSERT_NULL(create("vfs.wasm", &args));
 }
 #endif
-
-#else
+#endif
 
 /* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
 void test_races(void)
@@ -2441,23 +2440,17 @@ void test_bind_link(void)
 void test_bind_long_path(void)
 {
 	char directory[] = HOST_DIRECTORY;
-	char link[128], device[160];
+	char writable[160], shared[160];
 
 	make_directory(directory);
-	snprintf(link, sizeof(link), "%s/loop", directory);
-
-	if (symlink(".", link)) {
-		TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
-		TEST_IGNORE_MESSAGE("The file system has no symbolic links");
-	}
-
-	snprintf(device, sizeof(device), "/shared=bind,src=%s,ro", directory);
-	run(LIST("bind_long_path"), NULL, NULL, LIST(device));
-
-	clear_directory(directory);
+	snprintf(writable, sizeof(writable), "/writable=bind,src=%s", directory);
+	snprintf(shared, sizeof(shared), "/shared=bind,src=%s,ro", directory);
+	run(LIST("bind_long_path"), NULL, NULL, LIST(writable, shared));
 	TEST_ASSERT_EQUAL_INT(0, rmdir(directory));
 }
 
+#ifndef __ZEPHYR__
+/* shutdown() fails with ENOTSUP on Zephyr: its TCP cannot close only one side */
 void test_tcp_client_half_close(void)
 {
 	char echo[64];
@@ -2467,6 +2460,7 @@ void test_tcp_client_half_close(void)
 	run(LIST("tcp_half_close"), NULL, NULL, LIST(echo));
 	stop_server(listener);
 }
+#endif
 
 void test_tcp_client_name(void)
 {
@@ -2518,6 +2512,8 @@ void test_end_waiting_to_send(void)
 	close(listener);
 }
 
+#ifndef __ZEPHYR__
+/* Zephyr has no files for devices, and no pseudo terminals */
 void test_bind_device(void)
 {
 	char terminal[128];
@@ -2558,7 +2554,6 @@ void test_bind_device(void)
 	close(slave);
 	close(master);
 }
-
 #endif
 
 #ifdef CONFIG_OCRE_VFS_MMIO
@@ -2710,25 +2705,22 @@ int main(void)
 #ifndef CONFIG_OCRE_SHARED_HEAP
 	RUN_TEST(test_no_shared_heap);
 #endif
-#else
+#endif
+#ifndef CONFIG_ARCH_POSIX
 	/* The two threads of vfs_race.c compute at the same time, for one second. In the simulator of Zephyr, the clock
-	 * stands still while a program computes. On a board, a thread that a container creates does not have the
-	 * priority of the thread of its container, so only one of the two runs.
+	 * stands still while a program computes.
 	 */
 
 	RUN_TEST(test_races);
-
-	/* These need the devices of Linux, a DNS server, or what the sockets of Zephyr do not have: to close only one
-	 * side, and a queue for connections that nobody accepts.
-	 */
-
+#endif
 	RUN_TEST(test_bind_link);
 	RUN_TEST(test_bind_long_path);
-	RUN_TEST(test_bind_device);
-	RUN_TEST(test_tcp_client_half_close);
 	RUN_TEST(test_tcp_client_name);
 	RUN_TEST(test_end_waiting_to_connect);
 	RUN_TEST(test_end_waiting_to_send);
+#ifndef __ZEPHYR__
+	RUN_TEST(test_bind_device);
+	RUN_TEST(test_tcp_client_half_close);
 #endif
 #ifdef CONFIG_OCRE_VFS_MMIO
 	RUN_TEST(test_mmio);

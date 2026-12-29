@@ -1745,31 +1745,58 @@ static int test_bind_link(void)
 
 static int test_bind_long_path(void)
 {
-	char path[1000];
-	int opened = 0;
+	/* With the "/", each one has 51 bytes. "/shared" and 80 of them are 4087 bytes, and Ocre allows 4096. */
+
+	static const char name[] = "a-directory-with-a-name-of-exactly-fifty-bytes----";
+	const int most = 80;
+	int depth = 0, opened = 0;
 	int next;
-	int dir = open("/shared", O_RDONLY | O_DIRECTORY);
+
+	/* Each directory is in the one before. Some systems only allow short paths, so there are fewer of them. */
+
+	int dir = open("/writable", O_RDONLY | O_DIRECTORY);
 
 	CHECK(dir >= 0);
 
-	/* 199 bytes: "loop/loop/ ... /loop" */
-
-	path[0] = '\0';
-
-	for (int i = 0; i < 40; i++) {
-		strcat(path, i ? "/loop" : "loop");
+	while (depth <= most && !mkdirat(dir, name, 0777)) {
+		next = openat(dir, name, O_RDONLY | O_DIRECTORY);
+		CHECK(next >= 0 && !close(dir));
+		dir = next;
+		depth++;
 	}
 
-	while ((next = openat(dir, path, O_RDONLY | O_DIRECTORY)) >= 0 && opened < 100) {
+	CHECK(depth > most || (depth > 0 && errno == ENAMETOOLONG));
+	CHECK(!close(dir));
+
+	/* The same directories, but Ocre has to know their paths, because they are read-only */
+
+	dir = open("/shared", O_RDONLY | O_DIRECTORY);
+	CHECK(dir >= 0);
+
+	while ((next = openat(dir, name, O_RDONLY | O_DIRECTORY)) >= 0) {
 		CHECK(!close(dir));
 		dir = next;
 		opened++;
 	}
 
-	/* "/shared" and 20 times the path with a "/" are 4007 bytes */
-
-	CHECK(next < 0 && errno == ENAMETOOLONG && opened == 20);
+	CHECK(errno == ENAMETOOLONG && opened == (depth < most ? depth : most));
 	CHECK(!close(dir));
+
+	/* The innermost one first */
+
+	for (; depth > 0; depth--) {
+		dir = open("/writable", O_RDONLY | O_DIRECTORY);
+		CHECK(dir >= 0);
+
+		for (int i = 1; i < depth; i++) {
+			next = openat(dir, name, O_RDONLY | O_DIRECTORY);
+			CHECK(next >= 0 && !close(dir));
+			dir = next;
+		}
+
+		CHECK(!unlinkat(dir, name, AT_REMOVEDIR));
+		CHECK(!close(dir));
+	}
 
 	return 0;
 }
