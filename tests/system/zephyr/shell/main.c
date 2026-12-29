@@ -271,6 +271,13 @@ static void test_container(void)
 	}
 }
 
+/* Nobody can type or press Ctrl-C there, so this waits until the container has ended */
+static void test_foreground_without_user(void)
+{
+	assert_contains("argv[1]=one\r\n", run("ocre run --rm print_args.wasm one", 0));
+	TEST_ASSERT_NULL(strstr(run("ocre ps", 0), "print_args.wasm"));
+}
+
 static void test_attach(void)
 {
 	start_users();
@@ -652,6 +659,7 @@ int main(void)
 	RUN_TEST(test_errors);
 	RUN_TEST(test_long_message);
 	RUN_TEST(test_container);
+	RUN_TEST(test_foreground_without_user);
 	RUN_TEST(test_no_keyboard);
 	RUN_TEST(test_attach);
 	RUN_TEST(test_attach_long_line);

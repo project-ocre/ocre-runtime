@@ -78,18 +78,18 @@ static inline ssize_t ocre_platform_read_available(int fd, void *data, size_t si
 
 /** There are no signals. Check ocre_platform_signals_hold(). */
 struct ocre_platform_signals {
-	sigset_t wait_mask; /**< Not used */
+	sigset_t wait_mask; /**< Only for ocre_platform_wait(), which ignores it */
 	int arrived;	    /**< Always 0 */
 };
 
 /**
- * @brief Nothing can end the program
+ * @brief Nothing can end the program, so nothing arrives
  */
 static inline bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
 {
 	*signals = (struct ocre_platform_signals){0};
 
-	return false;
+	return true;
 }
 
 /**
