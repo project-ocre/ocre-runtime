@@ -544,8 +544,6 @@ The connections and the servers have the differences of [`tcp_client`](tcp_clien
 | No socket is left in the device | `EMFILE` or `ENFILE` | `ENOMEM` | `ENOENT` |
 | [A network only for the containers](#several-networks) | Yes, with the daemon | No | No <!-- only: daemon --> |
 
-In the simulator of NuttX, two programs can have the same port for UDP, because it creates every socket with `SO_REUSEADDR`. On the boards, the second one gets `EADDRINUSE`. <!-- only: nuttx -->
-
 **A program that sends more than 1472 bytes in a datagram only works on Linux.** Even there, such a datagram is sent in several packets, and is lost if one of them is lost. <!-- only: nuttx, zephyr -->
 
 <!-- only: nuttx, zephyr -->

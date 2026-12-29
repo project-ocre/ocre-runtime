@@ -2907,7 +2907,7 @@ class Network(TestCase):
             output, r"^1\nstate connected\nlocal [\d.]+:\d+\nremote " + re.escape(address) + r"\n$")
 
     @needs("has_network")
-    @needs("has_localhost")
+    @needs("knows_localhost")
     def test_localhost(self):
         output = self.ok(
             "ocre run --rm -k networking cli.wasm read /net/dns/localhost")
@@ -3181,7 +3181,6 @@ class Udp(TestCase):
         if target.knows_clients:
             self.assertEqual(client.getsockname(), (match[1], int(match[2])))
 
-    @needs("has_exclusive_udp_ports")
     def test_same_port(self):
         self.start("connect {0} out ready wait")
         self.assertEqual(("", "104\n"), self.run_and_wait(

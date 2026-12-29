@@ -1,0 +1,34 @@
+arch/sim: Only reuse the addresses of TCP sockets.
+
+The simulator creates every socket of the computer with SO_REUSEADDR. With
+UDP, two programs could then use the same port at the same time, and only one
+of them got the data. bind() of the second one has to fail with EADDRINUSE.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/sim/src/sim/posix/sim_hostusrsock.c b/arch/sim/src/sim/posix/sim_hostusrsock.c
+--- a/arch/sim/src/sim/posix/sim_hostusrsock.c
++++ b/arch/sim/src/sim/posix/sim_hostusrsock.c
+@@ -433,12 +433,16 @@
+       return -errno;
+     }
+ 
+-  /* Reuse all addresses to avoid bind fail if the
+-   * nuttx exits unexpectedly.
++  /* Reuse the addresses of TCP to avoid bind fail if the nuttx exits
++   * unexpectedly.  With UDP, there are no old connections that keep the
++   * address, and two sockets could have the same one.
+    */
+ 
+-  host_uninterruptible(setsockopt, ret, SOL_SOCKET, SO_REUSEADDR,
+-                       &opt, sizeof(opt));
++  if ((type & NUTTX_SOCK_TYPE_MASK) == NUTTX_SOCK_STREAM)
++    {
++      host_uninterruptible(setsockopt, ret, SOL_SOCKET, SO_REUSEADDR,
++                           &opt, sizeof(opt));
++    }
+ 
+   sock_nonblock(ret, true);
+   host_usrsock_set_fd(ret, &g_active_read_fds);
