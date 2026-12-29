@@ -196,7 +196,7 @@ CONFIG_NETUTILS_DHCPC_RETRIES=10
 
 The third one is for clients that connect to the device. NuttX also needs their hardware address to answer, and with Wi-Fi this request or its answer can get lost. By default, NuttX then sends nothing to this client for 10 seconds, and many clients give up before.
 
-The last one is for `renew`, which asks the router for an address. After a restart of the device, some routers only answer a later request. By default, `renew` fails after 3 requests, which are 9 seconds. With 10, it can take 30 seconds.
+The last one is for `renew`, which asks the router for an address. After a restart of the device, some routers only answer a later request. `renew` first asks for an offer, and then for the address. By default, it gives up after 3 requests without an answer in one of these two steps, which are 9 seconds. With 10, one step can take 30 seconds, and both together almost a minute.
 
 ### Downloads with https
 

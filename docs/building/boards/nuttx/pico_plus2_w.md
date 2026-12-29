@@ -34,6 +34,8 @@ It has the firmware of the Wi-Fi chip, a CYW43439 of Infineon. The build downloa
 
 ## Flash
 
+**If the board had [our firmware with Zephyr](../zephyr/pico_plus2_w.md) before,** its files are lost, so copy what you need first. Both systems use the same part of the flash for their files, but not from the same address. After you flash NuttX, [remove everything](#remove-all-files) from this part.
+
 ### With USB
 
 1. Hold the BOOT button while you connect the board to the computer. It appears as a USB disk.
@@ -50,9 +52,9 @@ probe-rs reset --chip RP235x
 
 Both ways only write the firmware, which takes less than a minute. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
 
-If the board had [our firmware with Zephyr](../zephyr/pico_plus2_w.md) before, remove everything from this part of the flash. Both systems use it for their files, but not in the same place, so one can damage the files of the other.
+### Remove all files
 
-To remove everything from it, type this in the [console](#serial-console), and reset the board:
+This removes the images, volumes and containers. Type it in the [console](#serial-console), and reset the board:
 
 ```
 nsh> pkill -15 ocred
