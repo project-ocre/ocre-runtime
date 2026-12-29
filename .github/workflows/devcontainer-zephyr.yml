@@ -75,3 +75,5 @@ jobs:
           target: ocre-ci
           push: true
           tags: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ needs.necessary.outputs.devcontainer-tag }}
+          secrets: |
+            github_token=${{ github.token }}
