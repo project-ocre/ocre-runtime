@@ -54,9 +54,6 @@
 
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
-/* The runtime engine if neither the user nor the image names one */
-#define DEFAULT_RUNTIME		"wamr/wasip1"
-
 #define LOG_FOLLOW_INTERVAL_US	100000
 
 /* How often to look for something typed or written. This has to be longer than CONFIG_TIMESLICE_SIZE of Zephyr: each
@@ -1344,7 +1341,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 	const char *runtime = config->runtime	   ? config->runtime
 			      : image.info.runtime ? image.info.runtime
-						   : DEFAULT_RUNTIME;
+						   : OCRE_DEFAULT_RUNTIME;
 
 	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
 	if (usable && !container->runtime) {

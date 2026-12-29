@@ -168,7 +168,8 @@ static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, 
 }
 
 /**
- * @brief Add the fields about an image. This can be the function for ocre_context_get_images().
+ * @brief Add the fields about an image. This can be the function for ocre_context_get_images() and
+ * ocre_context_prune_images().
  *
  * @param answer A struct ocre_ipc_message
  */
@@ -178,9 +179,53 @@ static inline void ocre_answer_add_image(void *answer, const struct ocre_image *
 
 	snprintf(size, sizeof(size), "%ju", (uintmax_t)image->size);
 
-	ocre_ipc_add(answer, "name", image->name);
+	/* The name is always there, because it is the first field of each image */
+
+	ocre_ipc_add(answer, "name", image->name ? image->name : "");
+	ocre_ipc_add(answer, "digest", image->digest);
+	ocre_ipc_add(answer, "platform", image->platform);
 	ocre_ipc_add(answer, "size", size);
-	ocre_ipc_add(answer, "sha256", image->sha256);
+	ocre_ipc_add(answer, "created", image->created);
+}
+
+/** @brief Add a field about an image. This can be the function for ocre_context_inspect_image(). */
+static inline void ocre_answer_add_image_field(void *answer, const char *field, const char *value)
+{
+	ocre_ipc_add(answer, field, value);
+}
+
+/** @brief Add the name of an image that was stored. This can be the function in struct ocre_image_options. */
+static inline void ocre_answer_add_name(void *answer, const char *name)
+{
+	ocre_ipc_add(answer, "name", name);
+}
+
+/**
+ * @brief Get the values of a field that can be there more than once
+ *
+ * @return The values, ending with NULL. They belong to the message, and only the array has to be freed. NULL if there
+ * is no memory.
+ */
+static inline const char **ocre_answer_get_list(const struct ocre_ipc_message *message, const char *name)
+{
+	size_t count = 0;
+	const char *field = NULL;
+
+	while ((field = ocre_ipc_next(message, field))) {
+		count += ocre_ipc_value(field, name) != NULL;
+	}
+
+	const char **values = calloc(count + 1, sizeof(*values));
+
+	for (count = 0; values && (field = ocre_ipc_next(message, field));) {
+		const char *value = ocre_ipc_value(field, name);
+
+		if (value) {
+			values[count++] = value;
+		}
+	}
+
+	return values;
 }
 
 /**

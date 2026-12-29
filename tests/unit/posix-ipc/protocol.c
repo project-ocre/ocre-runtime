@@ -665,7 +665,8 @@ static void test_table_of_the_page(void)
 		} else {
 			TEST_ASSERT_EQUAL_INT_MESSAGE(count_names(cell), count, info->name);
 			TEST_ASSERT_EQUAL_MESSAGE(info->required == 0 && count > 0,
-						  strstr(cell, "only this one") != NULL, info->name);
+						  strstr(cell, "only this one") || strstr(cell, "optional"),
+						  info->name);
 		}
 	}
 }

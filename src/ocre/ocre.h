@@ -19,6 +19,9 @@
 /** Where the images are, in the working directory */
 #define OCRE_IMAGES_DIR		   "images"
 
+/** The runtime engine of a container, if neither the user nor the image asks for another one */
+#define OCRE_DEFAULT_RUNTIME	   "wamr/wasip1"
+
 /** The settings of a container, in its directory. With them, it can be loaded by another process. */
 #define OCRE_CONTAINER_CONFIG_FILE "config"
 

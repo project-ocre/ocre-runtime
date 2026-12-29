@@ -673,12 +673,15 @@ static void test_remove_volume(void)
 	TEST_ASSERT_TRUE(tmp_exists("images"));
 }
 
+static void ignore_image(void *arg, const struct ocre_image *image)
+{
+}
+
 static void test_remove_image(void)
 {
-	static const char *const invalid[] = {"", ".", "..", "../images", "a/b", "missing"};
+	static const char *const invalid[] = {"", ".", "..", "../images", "a/b", "missing", "image.wasm@sha256:1"};
 
-	tmp_write("images/image.wasm", "abc", 3);
-	tmp_write("images/image", "abc", 3);
+	store_image(tmp_dir, "image", NULL);
 	tmp_write("file", "abc", 3);
 
 	struct ocre_container *a = create_with_args("a", NULL);
@@ -689,17 +692,17 @@ static void test_remove_image(void)
 	/* A similar name is another image */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "image", NULL));
-	TEST_ASSERT_FALSE(tmp_exists("images/image"));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_get_images(context, "image", ignore_image, NULL, NULL));
 
 	/* Not until no container uses it */
 
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm", NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, a, NULL));
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_remove_image(context, "image.wasm", NULL));
-	TEST_ASSERT_TRUE(tmp_exists("images/image.wasm"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_images(context, "image.wasm", ignore_image, NULL, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, b, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "image.wasm", NULL));
-	TEST_ASSERT_FALSE(tmp_exists("images/image.wasm"));
+	TEST_ASSERT_NOT_EQUAL(0, ocre_context_get_images(context, "image.wasm", ignore_image, NULL, NULL));
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, ocre_context_remove_image(context, invalid[i], NULL), invalid[i]);

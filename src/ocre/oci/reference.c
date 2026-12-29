@@ -248,6 +248,10 @@ char *ocre_oci_reference_get_name(const char *text, struct ocre_error *error)
 	if (reference.digest) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "An image cannot get a name with a digest, such as '%.256s'",
 			       text);
+	} else if (!reference.host && !strcmp(reference.path, "sha256")) {
+		/* Nobody could use it, because everybody would look for a digest */
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "An image cannot get the name '%s', which is a digest", text);
 	} else {
 		name = ocre_util_path("%s%s%s:%s", reference.host ? reference.host : "", reference.host ? "/" : "",
 				      reference.path, reference.tag);

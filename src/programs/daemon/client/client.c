@@ -359,6 +359,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.capabilities = (char **)arguments->capabilities,
 		.mounts = (char **)arguments->mounts,
 		.devices = (char **)arguments->devices,
+		.no_needs = (char **)arguments->no_needs,
 	};
 
 	request.fields = ocre_container_config_encode(&config, &request.size);
@@ -395,6 +396,22 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	}
 
 	pthread_mutex_unlock(&context->mutex);
+
+	const char *field = NULL;
+
+	while (container && arguments->warning && (field = ocre_ipc_next(&answer, field))) {
+		const char *warning = ocre_ipc_value(field, "warning");
+
+		if (warning) {
+			/* It goes to the terminal, so do not trust it. An error replaces what does not belong there. */
+
+			struct ocre_error text = {0};
+
+			ocre_error_set(&text, OCRE_ERROR_FAILED, "%s", warning);
+			arguments->warning(arguments->warning_arg, text.text);
+			ocre_error_clear(&text);
+		}
+	}
 
 finish:
 	ocre_ipc_clear(&answer);
@@ -516,15 +533,24 @@ void ocre_container_release(struct ocre_container *container)
 	pthread_mutex_unlock(mutex);
 }
 
-static int remove_by_name(const struct ocre_context *context, enum ocre_ipc_request request, const char *name,
-			  struct ocre_error *error)
+/* The same as in the library */
+static int check_arguments(bool valid, const char *missing, struct ocre_error *error)
 {
 	if (error) {
 		*error = (struct ocre_error){0};
 	}
 
-	if (!context || !name) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no name");
+	if (!valid) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no %s", missing);
+	}
+
+	return valid ? 0 : -1;
+}
+
+static int remove_by_name(const struct ocre_context *context, enum ocre_ipc_request request, const char *name,
+			  struct ocre_error *error)
+{
+	if (check_arguments(context && name, "name", error)) {
 		return -1;
 	}
 
@@ -571,69 +597,107 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 	return rc;
 }
 
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
-			    struct ocre_error *error)
+/* Load images. Either the file or the URL is used. */
+static int load_images(const struct ocre_context *context, const char *url, const int fds[OCRE_IPC_STDIO_COUNT],
+		       const char *name, const struct ocre_image_options *options, struct ocre_error *error)
 {
+	const char *field = NULL;
 	struct ocre_ipc_message answer;
-	struct ocre_ipc_message request = {.request = OCRE_IPC_PULL};
-
-	if (error) {
-		*error = (struct ocre_error){0};
-	}
-
-	if (!context || !url || !name) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context, no URL or no name");
-		return -1;
-	}
-
-	/* Only the last one is used */
-
-	const int fds[OCRE_IPC_STDIO_COUNT] = {messages_fd, messages_fd, messages_fd};
+	struct ocre_ipc_message request = {.request = OCRE_IPC_LOAD};
 
 	ocre_ipc_add(&request, "name", name);
 	ocre_ipc_add(&request, "url", url);
+	ocre_ipc_add(&request, "platform", options ? options->platform : NULL);
+
+	const enum ocre_ipc_error rc = call_with_files(context, &request, fds, NULL, &answer, error);
+
+	while (!rc && options && options->loaded && (field = ocre_ipc_next(&answer, field))) {
+		const char *loaded = ocre_ipc_value(field, "name");
+
+		if (is_printable(loaded)) {
+			options->loaded(options->loaded_arg, loaded);
+		}
+	}
+
+	ocre_ipc_clear(&answer);
+
+	return rc ? -1 : 0;
+}
+
+int ocre_context_load_image(struct ocre_context *context, int fd, const char *name,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	const int fds[OCRE_IPC_STDIO_COUNT] = {fd, -1, -1};
+
+	if (check_arguments(context && fd >= 0, "file", error)) {
+		return -1;
+	}
+
+	return load_images(context, NULL, fds, name, options, error);
+}
+
+int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+				const struct ocre_image_options *options, struct ocre_error *error)
+{
+	const int fds[OCRE_IPC_STDIO_COUNT] = {-1, -1, messages_fd};
+
+	if (check_arguments(context && url, "URL", error)) {
+		return -1;
+	}
+
+	return load_images(context, url, fds, name, options, error);
+}
+
+int ocre_context_save_image(struct ocre_context *context, const char *const *names, int fd, struct ocre_error *error)
+{
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_SAVE};
+	const int fds[OCRE_IPC_STDIO_COUNT] = {-1, fd, -1};
+
+	if (check_arguments(context && names && *names && fd >= 0, "name or file", error)) {
+		return -1;
+	}
+
+	for (; *names; names++) {
+		ocre_ipc_add(&request, "name", *names);
+	}
 
 	const enum ocre_ipc_error rc = call_with_files(context, &request, fds, NULL, &answer, error);
 
 	ocre_ipc_clear(&answer);
 
-	return rc == OCRE_IPC_ERROR_EXISTS ? 1 : rc ? -1 : 0;
+	return rc ? -1 : 0;
 }
 
-/* Everything here is shown to the user, so do not trust it */
-static bool parse_image(const char *name, const char *size, const char *sha256, struct ocre_image *image)
+int ocre_context_tag_image(struct ocre_context *context, const char *name, const char *new_name,
+			   struct ocre_error *error)
 {
-	char *end;
-
-	if (!ocre_is_valid_name(name) || !size || !sha256 || size[0] < '0' || size[0] > '9') {
-		return false;
-	}
-
-	image->name = name;
-	image->size = strtoull(size, &end, 10);
-	image->sha256 = sha256;
-
-	return *end == '\0' && strspn(sha256, "0123456789abcdef") == strlen(sha256);
-}
-
-int ocre_context_get_images(struct ocre_context *context, const char *name,
-			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
-			    struct ocre_error *error)
-{
-	static const char *const names[] = {"name", "size", "sha256"};
-	const char *values[3];
-	const char *last = NULL;
-	int ret = 0;
-	struct ocre_image image;
 	struct ocre_ipc_message answer;
-	struct ocre_ipc_message request = {.request = OCRE_IPC_IMAGES};
+	struct ocre_ipc_message request = {.request = OCRE_IPC_TAG_IMAGE};
 
-	if (error) {
-		*error = (struct ocre_error){0};
+	if (check_arguments(context && name && new_name, "name", error)) {
+		return -1;
 	}
 
-	if (!context || !callback) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no function");
+	ocre_ipc_add(&request, "name", name);
+	ocre_ipc_add(&request, "new_name", new_name);
+
+	const enum ocre_ipc_error rc = call(context, &request, NULL, NULL, &answer, error);
+
+	ocre_ipc_clear(&answer);
+
+	return rc ? -1 : 0;
+}
+
+int ocre_context_inspect_image(struct ocre_context *context, const char *name,
+			       void (*callback)(void *arg, const char *field, const char *value), void *arg,
+			       struct ocre_error *error)
+{
+	const char *field = NULL;
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_INSPECT_IMAGE};
+
+	if (check_arguments(context && name && callback, "name or function", error)) {
 		return -1;
 	}
 
@@ -643,14 +707,112 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 		return -1;
 	}
 
-	while (!ret && (last = read_entry(&answer, last, names, values, 3)) && values[0]) {
-		if (parse_image(values[0], values[1], values[2], &image)) {
-			callback(arg, &image);
-		} else {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid image");
-			ret = -1;
-		}
+	while ((field = ocre_ipc_next(&answer, field))) {
+		/* All the names that we know are shorter, but a newer daemon can have other ones */
+
+		char type[32] = {0};
+		const char *value = strchr(field, '=') + 1;
+
+		strncpy(type, field, sizeof(type) - 1);
+		type[strcspn(type, "=")] = '\0';
+		callback(arg, type, value);
 	}
+
+	ocre_ipc_clear(&answer);
+
+	return 0;
+}
+
+/* Everything here is shown to the user, so do not trust it. An image can have no name, and an old file no digest. */
+static bool parse_image(const char *const values[5], struct ocre_image *image)
+{
+	char *end;
+	const char *size = values[2];
+
+	*image = (struct ocre_image){
+		.name = *values[0] ? values[0] : NULL,
+		.digest = values[1],
+		.platform = values[3],
+		.created = values[4],
+	};
+
+	if (!size || size[0] < '0' || size[0] > '9' || (!image->name && !image->digest)) {
+		return false;
+	}
+
+	image->size = strtoull(size, &end, 10);
+
+	return !*end && (!image->name || is_printable(image->name)) &&
+	       (!image->digest || is_printable(image->digest)) && (!image->platform || is_printable(image->platform)) &&
+	       (!image->created || is_printable(image->created));
+}
+
+/* Give each image of an answer to the function */
+static int read_images(const struct ocre_ipc_message *answer,
+		       void (*callback)(void *arg, const struct ocre_image *image), void *arg, struct ocre_error *error)
+{
+	static const char *const names[] = {"name", "digest", "size", "platform", "created"};
+	const char *values[5];
+	const char *last = NULL;
+	struct ocre_image image;
+
+	while ((last = read_entry(answer, last, names, values, 5)) && values[0]) {
+		if (!parse_image(values, &image)) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid image");
+			return -1;
+		}
+
+		callback(arg, &image);
+	}
+
+	return 0;
+}
+
+int ocre_context_get_images(struct ocre_context *context, const char *name,
+			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			    struct ocre_error *error)
+{
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_IMAGES};
+
+	if (check_arguments(context && callback, "function", error)) {
+		return -1;
+	}
+
+	ocre_ipc_add(&request, "name", name);
+
+	if (call(context, &request, NULL, NULL, &answer, error)) {
+		return -1;
+	}
+
+	const int ret = read_images(&answer, callback, arg, error);
+
+	ocre_ipc_clear(&answer);
+
+	return ret;
+}
+
+int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_run,
+			      void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			      struct ocre_error *error)
+{
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_PRUNE_IMAGES};
+
+	if (check_arguments(context && callback, "function", error)) {
+		return -1;
+	}
+
+	ocre_ipc_add(&request, "all", all ? "1" : NULL);
+	ocre_ipc_add(&request, "dry_run", dry_run ? "1" : NULL);
+
+	const enum ocre_ipc_error rc = call(context, &request, NULL, NULL, &answer, error);
+
+	if (rc) {
+		return rc == OCRE_IPC_ERROR_IN_USE ? 1 : -1;
+	}
+
+	const int ret = read_images(&answer, callback, arg, error);
 
 	ocre_ipc_clear(&answer);
 

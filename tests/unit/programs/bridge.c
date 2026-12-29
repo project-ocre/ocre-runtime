@@ -489,14 +489,14 @@ static void test_server_crashed(void)
 /* The request was already received by somebody else */
 static void test_received_request(void)
 {
-	struct ocre_ipc_message received = {.request = OCRE_IPC_PULL};
+	struct ocre_ipc_message received = {.request = OCRE_IPC_LOAD};
 
-	ocre_ipc_add(&received, "name", "a.wasm");
-	ocre_ipc_add(&received, "url", "http://x/a.wasm");
+	ocre_ipc_add(&received, "name", "a:1");
+	ocre_ipc_add(&received, "url", "http://x/a.tar");
 	ocre_ipc_add(&received, "streams", "inside");
 	connect_client(&received);
 	ocre_ipc_clear(&received);
-	receive_request("ocre 1 pull\nname=a.wasm\nurl=http://x/a.wasm\n\n");
+	receive_request("ocre 1 load\nname=a:1\nurl=http://x/a.tar\n\n");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
 }

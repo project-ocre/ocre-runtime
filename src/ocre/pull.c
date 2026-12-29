@@ -7,19 +7,32 @@
 
 #include <ocre/ocre.h>
 
-#include "image_pull.h"
+#include "context.h"
+#include "image.h"
+#include "image_download.h"
+#include "oci/load.h"
 
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
-			    struct ocre_error *error)
+int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+				const struct ocre_image_options *options, struct ocre_error *error)
 {
+	int ret = -1;
+
 	if (error) {
 		*error = (struct ocre_error){0};
 	}
 
-	if (!context || !url || !name) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context, no URL or no name");
+	if (!context || !url) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no URL");
 		return -1;
 	}
 
-	return ocre_image_pull(ocre_context_get_working_directory(context), url, name, messages_fd, error);
+	struct ocre_oci_load *load = ocre_image_load(ocre_context_get_working_directory(context), name, options, error);
+
+	if (load && !ocre_image_download(&load, url, messages_fd, error)) {
+		ret = ocre_context_store_images(context, load, error);
+	}
+
+	ocre_oci_load_destroy(load);
+
+	return ret;
 }

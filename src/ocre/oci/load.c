@@ -44,7 +44,9 @@
 #define DEFAULT_PLATFORM "wasip1/wasm"
 
 struct ocre_oci_load {
-	struct ocre_oci_load_options options;
+	struct ocre_oci_load_options options; /* Its texts are the next ones */
+	char *images_dir;
+	char **platforms;
 	char *name; /* Complete, or NULL */
 	char *temporary_dir;
 	struct ocre_oci_tar *tar;
@@ -267,7 +269,17 @@ struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *o
 	};
 
 	load->options = *options;
+	load->options.name = NULL;
+	load->options.images_dir = load->images_dir = strdup(options->images_dir);
+	load->platforms = ocre_util_string_array_deep_dup((const char **)options->platforms);
+	load->options.platforms = (const char *const *)load->platforms;
 	load->fd = -1;
+
+	if (!load->images_dir || !load->platforms) {
+		no_memory(error);
+		ocre_oci_load_destroy(load);
+		return NULL;
+	}
 
 	if (options->name && !(load->name = ocre_oci_reference_get_name(options->name, error))) {
 		ocre_oci_load_destroy(load);
@@ -791,6 +803,29 @@ static bool is_name(const char *text)
 	return text && strpbrk(text, "/:");
 }
 
+/* The digest is the same, so everything is the same. But it can be the one of an index with several platforms, and only
+ * the program for one of them is here. A container could use it, so this does not replace it.
+ */
+static int check_stored(const struct ocre_oci_load *load, const char *dir, struct ocre_error *error)
+{
+	int ret = -1;
+	struct ocre_oci_info info;
+
+	if (ocre_oci_store_read_info(load->options.images_dir, dir, &info)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image that is here cannot be read: %s", strerror(errno));
+	} else if (info.program && info.platform &&
+		   ocre_oci_platform_check(info.platform, load->options.platforms, NULL)) {
+		ocre_error_set(error, OCRE_ERROR_EXISTS,
+			       "This image is already here, with the program for '%s'. Remove it first", info.platform);
+	} else {
+		ret = 0;
+	}
+
+	ocre_oci_info_clear(&info);
+
+	return ret;
+}
+
 static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
 		      struct ocre_error *error)
 {
@@ -816,9 +851,7 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 			no_memory(error);
 		}
 	} else if (!stat(info, &st)) {
-		/* The digest is the same, so everything is the same */
-
-		ret = 0;
+		ret = check_stored(load, id, error);
 	} else {
 		ret = find_manifest(load, entry, &image, error) || store_image(load, &image, dir, error) ? -1 : 0;
 
@@ -932,6 +965,8 @@ void ocre_oci_load_destroy(struct ocre_oci_load *load)
 	ocre_oci_tar_destroy(load->tar);
 	free(load->temporary_dir);
 	free(load->index);
+	free(load->images_dir);
+	ocre_util_string_array_free(load->platforms);
 	free(load->name);
 	free(load);
 }

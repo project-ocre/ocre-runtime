@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* ocre_platform_download_file() for Linux */
+/* ocre_platform_download() for Linux */
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -17,8 +17,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -42,18 +40,6 @@ static int https_port;
 static pid_t https_server;
 static int proxy_socket;
 
-/* How many times a file was written to the disk while the image did not exist yet */
-static atomic_int synced;
-
-int __real_fsync(int fd);
-
-int __wrap_fsync(int fd)
-{
-	synced += !tmp_exists("images/a");
-
-	return __real_fsync(fd);
-}
-
 /* Only clang has this. The coverage reports use gcc, without a sanitizer. */
 #ifndef __has_feature
 #define __has_feature(x) 0
@@ -70,7 +56,6 @@ void setUp(void)
 {
 	tmp_dir_create();
 	tmp_mkdir("images");
-	synced = 0;
 
 	for (size_t i = 0; i < sizeof(data); i++) {
 		data[i] = (char)(i * 31 + i / 251);
@@ -95,13 +80,53 @@ void tearDown(void)
 	tmp_dir_remove();
 }
 
+/* Who gets the data: a file, which is removed after a failure */
+struct sink {
+	const char *path;
+	size_t left; /* How much can be written before it fails */
+	struct ocre_error *error;
+};
+
+static int write_file(void *arg, const void *piece, size_t size)
+{
+	struct sink *sink = arg;
+
+	if (!piece) {
+		unlink(sink->path);
+		return 0;
+	}
+
+	if (size > sink->left) {
+		ocre_error_set(sink->error, OCRE_ERROR_FAILED, "No space left on device");
+		return -1;
+	}
+
+	sink->left -= size;
+
+	const int fd = open(sink->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	const bool written = fd >= 0 && write(fd, piece, size) == (ssize_t)size;
+
+	close(fd);
+
+	return written ? 0 : -1;
+}
+
+static int download_file(const char *url, const char *path, size_t max, int messages, struct ocre_error *error)
+{
+	struct sink sink = {.path = path, .left = max, .error = error};
+
+	unlink(path);
+
+	return ocre_platform_download(url, write_file, &sink, messages, error);
+}
+
 /* As the user sees it: there is only the progress before the reason */
 static int download_url(const char *url)
 {
 	struct ocre_error error = {0};
 
 	capture_start();
-	int result = ocre_platform_download_file(url, tmp_path("images/a"), STDERR_FILENO, &error);
+	int result = download_file(url, tmp_path("images/a"), SIZE_MAX, STDERR_FILENO, &error);
 
 	if (error.code) {
 		fprintf(stderr, "Failed to download '%s': %s\n", url, error.text);
@@ -174,9 +199,6 @@ static void test_download(void)
 	TEST_ASSERT_EQUAL_INT(0, download("/file"));
 	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
 
-	/* After a power failure, a file with the name of the image must have its content */
-
-	TEST_ASSERT_EQUAL_INT(1, synced);
 	assert_downloaded();
 	assert_open_fds(fds);
 }
@@ -194,61 +216,6 @@ static void test_download_special_characters(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, download("/file[1-2]{a,b}"));
 	TEST_ASSERT_EQUAL_STRING("GET /file[1-2]{a,b} HTTP/1.1", http_server_last_request());
-	assert_downloaded();
-}
-
-static void test_download_permissions(void)
-{
-	struct stat st;
-	mode_t old = umask(0027);
-
-	TEST_ASSERT_EQUAL_INT(0, download("/file"));
-	TEST_ASSERT_EQUAL_HEX(0027, umask(old));
-	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("images/a"), &st));
-	TEST_ASSERT_EQUAL_HEX(0640, st.st_mode & 0777);
-}
-
-/* The system crashed during the last download */
-static void test_download_replaces_leftovers(void)
-{
-	static char leftover[sizeof(data) + 1000];
-
-	tmp_write("images/.a", leftover, sizeof(leftover));
-
-	TEST_ASSERT_EQUAL_INT(0, download("/file"));
-	assert_downloaded();
-
-	tmp_write("images/.a", leftover, sizeof(leftover));
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, download("/missing"));
-	assert_nothing_left();
-}
-
-static void test_download_same_image_twice(void)
-{
-	/* As another process that downloads it */
-
-	tmp_write("images/.a", "abc", 3);
-
-	int fd = open(tmp_path("images/.a"), O_RDONLY | O_CLOEXEC);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(0, flock(fd, LOCK_EX));
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, download("/file"));
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "still running"));
-	TEST_ASSERT_FALSE(tmp_exists("images/a"));
-
-	/* It was not modified */
-
-	struct stat st;
-	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("images/.a"), &st));
-	TEST_ASSERT_EQUAL_INT(3, st.st_size);
-
-	/* It crashes */
-
-	close(fd);
-
-	TEST_ASSERT_EQUAL_INT(0, download("/file"));
 	assert_downloaded();
 }
 
@@ -315,38 +282,17 @@ static void test_download_no_server(void)
 	port = http_server_start(data, sizeof(data));
 }
 
+/* Whoever gets the data tells the reason, and it is the only one */
 static void test_download_no_space(void)
 {
-	const struct rlimit small = {.rlim_cur = 100000, .rlim_max = RLIM_INFINITY};
-	const struct rlimit unlimited = {.rlim_cur = RLIM_INFINITY, .rlim_max = RLIM_INFINITY};
+	char url[64];
+	struct ocre_error error = {0};
 
-	/* Writing more than this to a file fails */
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/file", port);
 
-	signal(SIGXFSZ, SIG_IGN);
-	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &small));
-	int result = download("/file");
-	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &unlimited));
-
-	TEST_ASSERT_NOT_EQUAL(0, result);
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "/file': Failed to write the file: File too large\n"),
-				     captured_stderr);
-	assert_nothing_left();
-}
-
-static void test_download_without_directory(void)
-{
-	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("images")));
-	TEST_ASSERT_NOT_EQUAL(0, download("/file"));
-	tmp_mkdir("images");
-	TEST_ASSERT_EQUAL_STRING("", http_server_last_request());
-}
-
-static void test_download_without_memory(void)
-{
-	fail_alloc_start(1);
-	int result = download("/file");
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-	TEST_ASSERT_NOT_EQUAL(0, result);
+	TEST_ASSERT_NOT_EQUAL(0, download_file(url, tmp_path("images/a"), 100000, -1, &error));
+	TEST_ASSERT_EQUAL_STRING("No space left on device", error.text);
+	ocre_error_clear(&error);
 	assert_nothing_left();
 }
 
@@ -372,7 +318,7 @@ static int interrupt_download(bool has_handler)
 
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d/stall", port);
 	snprintf(path, sizeof(path), "%s", tmp_path("images/a"));
-	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/a"));
 
 	pid_t pid = fork();
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
@@ -384,7 +330,7 @@ static int interrupt_download(bool has_handler)
 			signal(SIGINT, remember_signal);
 		}
 
-		int failed = ocre_platform_download_file(url, path, STDERR_FILENO, NULL);
+		int failed = download_file(url, path, SIZE_MAX, STDERR_FILENO, NULL);
 
 		/* With _exit(), this process would not be in the coverage report */
 
@@ -434,7 +380,7 @@ static void *run_job(void *arg)
 	struct job *job = arg;
 
 	int messages = open("/dev/null", O_WRONLY | O_CLOEXEC);
-	job->result = ocre_platform_download_file(job->url, job->path, messages, NULL);
+	job->result = download_file(job->url, job->path, SIZE_MAX, messages, NULL);
 	close(messages);
 
 	return NULL;
@@ -461,7 +407,7 @@ static void test_download_interrupted_in_threads(void)
 	snprintf(first.path, sizeof(first.path), "%s", tmp_path("images/b"));
 	snprintf(second.url, sizeof(second.url), "http://127.0.0.1:%d/stall", port);
 	snprintf(second.path, sizeof(second.path), "%s", tmp_path("images/a"));
-	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/a"));
 
 	delivered = 0;
 	signal(SIGINT, remember_signal);
@@ -505,7 +451,7 @@ static void test_download_interrupted_in_thread_without_signals(void)
 
 	snprintf(job.url, sizeof(job.url), "http://127.0.0.1:%d/stall", port);
 	snprintf(job.path, sizeof(job.path), "%s", tmp_path("images/a"));
-	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/.a"));
+	snprintf(temporary, sizeof(temporary), "%s", tmp_path("images/a"));
 
 	delivered = 0;
 	signal(SIGTERM, remember_signal);
@@ -742,15 +688,10 @@ int main(void)
 	RUN_TEST(test_download);
 	RUN_TEST(test_download_redirect);
 	RUN_TEST(test_download_special_characters);
-	RUN_TEST(test_download_permissions);
-	RUN_TEST(test_download_replaces_leftovers);
-	RUN_TEST(test_download_same_image_twice);
 	RUN_TEST(test_download_errors);
 	RUN_TEST(test_download_invalid_urls);
 	RUN_TEST(test_download_no_server);
 	RUN_TEST(test_download_no_space);
-	RUN_TEST(test_download_without_directory);
-	RUN_TEST(test_download_without_memory);
 	RUN_TEST(test_download_interrupted);
 	RUN_TEST(test_download_interrupted_in_threads);
 	RUN_TEST(test_download_interrupted_in_thread_without_signals);

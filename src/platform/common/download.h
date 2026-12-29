@@ -13,7 +13,7 @@
  * @brief What the downloads of Zephyr and NuttX have in common, where all the users of a working directory are in one
  * program
  *
- * Only the file that has ocre_platform_download_file() includes this: the functions are static, so that the platform
+ * Only the file that has ocre_platform_download() includes this: the functions are static, so that the platform
  * has no more global names.
  */
 
@@ -32,14 +32,6 @@
 #include <ocre/platform/download.h>
 
 #include "download_errors.h"
-
-/**
- * @brief Name of the file until the download is complete
- *
- * If the system crashes, this file is still there, and the next download replaces it. So there is never more than one.
- * The name of an image cannot begin with a dot.
- */
-#define TEMPORARY_NAME ".download"
 
 #ifndef CONFIG_OCRE_DOWNLOAD_HTTPS
 #undef ERROR_SCHEMA
@@ -102,21 +94,24 @@ static bool too_slow(struct speed *speed, size_t received)
 	return slow;
 }
 
+/** Who gets the data. There is only one download at a time. */
+static ocre_platform_download_write output;
+static void *output_arg; /**< The first argument of output */
+
 /**
  * @brief Download with the function of the system. Only one at a time.
  *
  * @param url The URL
- * @param filepath Path of the file to create. It only exists after the download is complete.
- * @param error Why it failed. This is what fail() has set. Check ocre_error_set().
- * @param download The function of the system. It removes the file if it fails, and calls fail().
+ * @param write Who gets the data, with its argument. The function of the system calls write_output() for it.
+ * @param error Why it failed. This is what fail() has set, or write(). Check ocre_error_set().
+ * @param download The function of the system. If it fails, it calls fail().
  *
  * @return 0 on success, negative on failure, also if another download is running
  */
-static int download_one(const char *url, const char *filepath, struct ocre_error *error,
-			int (*download)(const char *url, const char *path))
+static int download_one(const char *url, ocre_platform_download_write write, void *arg, struct ocre_error *error,
+			int (*download)(const char *url))
 {
 	static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-	int rc = -1;
 
 	if (pthread_mutex_trylock(&mutex)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
@@ -124,36 +119,29 @@ static int download_one(const char *url, const char *filepath, struct ocre_error
 	}
 
 	reason[0] = '\0';
+	output = write;
+	output_arg = arg;
 
-	const char *name = strrchr(filepath, '/');
-	const size_t directory_len = name ? name + 1 - filepath : 0;
+	const int rc = download(url);
 
-	char *temporary = malloc(directory_len + sizeof(TEMPORARY_NAME));
-	if (!temporary) {
-		fail(ERROR_NO_MEMORY);
-		goto finish;
-	}
-
-	memcpy(temporary, filepath, directory_len);
-	strcpy(temporary + directory_len, TEMPORARY_NAME);
-
-	/* The final name only exists after the download is complete */
-
-	rc = download(url, temporary);
-	if (!rc && rename(temporary, filepath)) {
-		fail(ERROR_CREATE_FILE, filepath, strerror(errno));
-		unlink(temporary);
-		rc = -1;
-	}
-
-	free(temporary);
-
-finish:
 	if (rc) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
+		(void)write(arg, NULL, 0);
 	}
 
 	pthread_mutex_unlock(&mutex);
+
+	return rc ? -1 : 0;
+}
+
+/** @brief Give data to who wants it. Returns 0 to go on. Otherwise, it has already told why, but not in fail(). */
+static int write_output(const void *data, size_t size)
+{
+	const int rc = output(output_arg, data, size);
+
+	if (rc) {
+		fail(ERROR_WRITE);
+	}
 
 	return rc;
 }

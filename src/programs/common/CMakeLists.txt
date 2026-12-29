@@ -40,7 +40,7 @@ add_library(OcreContainerProcess STATIC
     supervisor.c
     ../daemon/ocred/server.c
     ${OCRE_CORE_SOURCES}
-    ../../ocre/image_pull.c
+    ../../ocre/image_download.c
 )
 
 # The client implements the same API, and it is the one that the shell uses. So here, all the functions in the headers of

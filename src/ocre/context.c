@@ -31,6 +31,8 @@
 #include "container_store.h"
 #include "context.h"
 #include "image.h"
+#include "oci/load.h"
+#include "oci/store.h"
 #include "ocre.h"
 #include "restart.h"
 #include "util/directory.h"
@@ -62,6 +64,8 @@ LOG_MODULE_REGISTER(context, CONFIG_OCRE_LOG_LEVEL);
 
 struct ocre_context {
 	pthread_mutex_t mutex;
+	pthread_mutex_t images_mutex; /* for whoever changes the images. Locked before the other one. */
+	int saving;		      /* how many save images now, so none can be removed. Needs the first mutex. */
 	char *working_directory;
 	struct container_node *containers;
 	void *shared_heap; /* NULL until a container needs it */
@@ -76,6 +80,7 @@ struct container_node {
 	struct ocre_container *container;
 	char *working_directory;
 	char **mounts;		     /* to know which volumes are used */
+	char *image_digest;	     /* NULL if it was saved before version 0.9.0 */
 	bool kept;		     /* its directory stays when the context is destroyed */
 	struct container_node *next; /* needed for singly- or doubly-linked lists */
 };
@@ -99,6 +104,7 @@ static void free_node(struct ocre_context *context, struct container_node *node)
 
 	free(node->working_directory);
 	ocre_util_string_array_free(node->mounts);
+	free(node->image_digest);
 	free(node);
 }
 
@@ -198,12 +204,21 @@ struct ocre_context *ocre_context_create(const char *workdir, void *shared_heap,
 		goto error;
 	}
 
+	rc = pthread_mutex_init(&context->images_mutex, NULL);
+	if (rc) {
+		LOG_ERR("Failed to initialize the mutex of the images: rc=%d", rc);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize the context: %s", strerror(rc));
+		pthread_mutex_destroy(&context->mutex);
+		goto error;
+	}
+
 	/* Set working directory */
 
 	context->working_directory = strdup(workdir);
 	if (!context->working_directory) {
 		LOG_ERR("Failed to allocate memory for the path of the working directory");
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		pthread_mutex_destroy(&context->images_mutex);
 		pthread_mutex_destroy(&context->mutex);
 		goto error;
 	}
@@ -291,7 +306,11 @@ int ocre_context_close(struct ocre_context *context)
 		free_node(context, node);
 	}
 
-	int rc = pthread_mutex_destroy(&context->mutex);
+	int rc = pthread_mutex_destroy(&context->images_mutex);
+	if (!rc) {
+		rc = pthread_mutex_destroy(&context->mutex);
+	}
+
 	if (rc) {
 		LOG_ERR("Failed to destroy context mutex: rc=%d", rc);
 		return -1;
@@ -479,6 +498,13 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		own.image_digest = image_digest;
 	}
 
+	node->image_digest = own.image_digest ? strdup(own.image_digest) : NULL;
+	if (own.image_digest && !node->image_digest) {
+		LOG_ERR("Failed to allocate memory for the digest of the image");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		goto error;
+	}
+
 	/* Build the path to the working dir and create it */
 
 #if CONFIG_OCRE_FILESYSTEM
@@ -601,6 +627,7 @@ error:
 
 	if (node) {
 		ocre_util_string_array_free(node->mounts);
+		free(node->image_digest);
 	}
 
 	free(node);
@@ -975,31 +1002,26 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
 	return node ? 0 : -1;
 }
 
-static bool uses_volume(const struct container_node *node, const char *name)
+/* Every function of the API begins with this */
+static int check_arguments(bool valid, const char *missing, struct ocre_error *error)
 {
-	return ocre_volume_is_in_mounts(node->mounts, name);
-}
-
-static bool uses_image(const struct container_node *node, const char *name)
-{
-	return !strcmp(ocre_container_get_image(node->container), name);
-}
-
-/* Remove something that the containers use, but only if none of them uses it */
-static int remove_unused(struct ocre_context *context, const char *kind, const char *name,
-			 bool (*is_used)(const struct container_node *node, const char *name),
-			 int (*remove_it)(const char *workdir, const char *name, struct ocre_error *error),
-			 struct ocre_error *error)
-{
-	int ret = 0;
-	const struct container_node *node = NULL;
-
 	if (error) {
 		*error = (struct ocre_error){0};
 	}
 
-	if (!context || !name) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no name");
+	if (!valid) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no %s", missing);
+	}
+
+	return valid ? 0 : -1;
+}
+
+int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error)
+{
+	int ret = 0;
+	const struct container_node *node = NULL;
+
+	if (check_arguments(context && name, "name", error)) {
 		return -1;
 	}
 
@@ -1009,8 +1031,8 @@ static int remove_unused(struct ocre_context *context, const char *kind, const c
 
 	LL_FOREACH(context->containers, node)
 	{
-		if (is_used(node, name)) {
-			ocre_error_set(error, OCRE_ERROR_IN_USE, "%s '%s' is used by container '%s'", kind, name,
+		if (ocre_volume_is_in_mounts(node->mounts, name)) {
+			ocre_error_set(error, OCRE_ERROR_IN_USE, "Volume '%s' is used by container '%s'", name,
 				       ocre_container_get_id(node->container));
 			ret = 1;
 			break;
@@ -1018,7 +1040,7 @@ static int remove_unused(struct ocre_context *context, const char *kind, const c
 	}
 
 	if (!ret) {
-		ret = remove_it(context->working_directory, name, error);
+		ret = ocre_volume_remove(context->working_directory, name, error);
 	}
 
 	unlock_context(context);
@@ -1026,26 +1048,188 @@ static int remove_unused(struct ocre_context *context, const char *kind, const c
 	return ret;
 }
 
-int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error)
+/* The caller has locked the context */
+static int find_image_user(void *arg, const char *digest, char **id, struct ocre_error *error)
 {
-	return remove_unused(context, "Volume", name, uses_volume, ocre_volume_remove, error);
+	const struct ocre_context *context = arg;
+	const struct container_node *node = NULL;
+
+	LL_FOREACH(context->containers, node)
+	{
+		if (node->image_digest && !strcmp(node->image_digest, digest)) {
+			*id = strdup(ocre_container_get_id(node->container));
+
+			if (!*id) {
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+				return -1;
+			}
+
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static void lock_images(struct ocre_context *context)
+{
+	const int rc = pthread_mutex_lock(&context->images_mutex);
+
+	if (rc) {
+		LOG_ERR("Failed to lock the images: rc=%d", rc);
+	}
+}
+
+static void unlock_images(struct ocre_context *context)
+{
+	const int rc = pthread_mutex_unlock(&context->images_mutex);
+
+	if (rc) {
+		LOG_ERR("Failed to unlock the images: rc=%d", rc);
+	}
+}
+
+/* No container can be created until the images are removed. Returns 1 if somebody needs the images now. */
+static int lock_to_remove(struct ocre_context *context, struct ocre_error *error)
+{
+	lock_images(context);
+	lock_context(context);
+
+	if (!context->saving) {
+		return 0;
+	}
+
+	unlock_context(context);
+	unlock_images(context);
+	ocre_error_set(error, OCRE_ERROR_IN_USE, OCRE_IMAGES_ARE_SAVED);
+
+	return 1;
 }
 
 int ocre_context_remove_image(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
-	return remove_unused(context, "Image", name, uses_image, ocre_image_remove, error);
+	const struct ocre_image_users users = {.find = find_image_user, .arg = context};
+
+	if (check_arguments(context && name, "name", error)) {
+		return -1;
+	}
+
+	int ret = lock_to_remove(context, error);
+
+	if (!ret) {
+		ret = ocre_image_remove(context->working_directory, name, &users, error);
+		unlock_context(context);
+		unlock_images(context);
+	}
+
+	return ret;
+}
+
+int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_run,
+			      void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			      struct ocre_error *error)
+{
+	const struct ocre_image_users users = {.find = find_image_user, .arg = context};
+
+	if (check_arguments(context && callback, "function", error)) {
+		return -1;
+	}
+
+	int ret = lock_to_remove(context, error);
+
+	if (!ret) {
+		ret = ocre_image_prune(context->working_directory, all, dry_run, &users, callback, arg, error);
+		unlock_context(context);
+		unlock_images(context);
+	}
+
+	return ret;
+}
+
+int ocre_context_tag_image(struct ocre_context *context, const char *name, const char *new_name,
+			   struct ocre_error *error)
+{
+	if (check_arguments(context && name && new_name, "name", error)) {
+		return -1;
+	}
+
+	lock_images(context);
+
+	const int ret = ocre_image_tag(context->working_directory, name, new_name, error);
+
+	unlock_images(context);
+
+	return ret;
+}
+
+int ocre_context_store_images(struct ocre_context *context, struct ocre_oci_load *load, struct ocre_error *error)
+{
+	lock_images(context);
+
+	const int ret = ocre_oci_load_finish(load, error);
+
+	unlock_images(context);
+
+	return ret;
+}
+
+int ocre_context_load_image(struct ocre_context *context, int fd, const char *name,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	int ret = -1;
+
+	if (check_arguments(context && fd >= 0, "file", error)) {
+		return -1;
+	}
+
+	struct ocre_oci_load *load = ocre_image_load(context->working_directory, name, options, error);
+
+	if (load && !ocre_image_load_read(load, fd, error)) {
+		ret = ocre_context_store_images(context, load, error);
+	}
+
+	ocre_oci_load_destroy(load);
+
+	return ret;
+}
+
+int ocre_context_save_image(struct ocre_context *context, const char *const *names, int fd, struct ocre_error *error)
+{
+	if (check_arguments(context && names && *names && fd >= 0, "name or file", error)) {
+		return -1;
+	}
+
+	/* Whoever reads the file can be very slow, or stop. So the others only cannot remove the images until then. */
+
+	lock_context(context);
+	context->saving++;
+	unlock_context(context);
+
+	const int ret = ocre_image_save(context->working_directory, names, fd, error);
+
+	lock_context(context);
+	context->saving--;
+	unlock_context(context);
+
+	return ret;
+}
+
+int ocre_context_inspect_image(struct ocre_context *context, const char *name,
+			       void (*callback)(void *arg, const char *field, const char *value), void *arg,
+			       struct ocre_error *error)
+{
+	if (check_arguments(context && name && callback, "name or function", error)) {
+		return -1;
+	}
+
+	return ocre_image_inspect(context->working_directory, name, callback, arg, error);
 }
 
 int ocre_context_get_images(struct ocre_context *context, const char *name,
 			    void (*callback)(void *arg, const struct ocre_image *image), void *arg,
 			    struct ocre_error *error)
 {
-	if (error) {
-		*error = (struct ocre_error){0};
-	}
-
-	if (!context || !callback) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no function");
+	if (check_arguments(context && callback, "function", error)) {
 		return -1;
 	}
 

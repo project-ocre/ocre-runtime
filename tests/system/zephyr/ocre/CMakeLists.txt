@@ -29,5 +29,8 @@ set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/../../ocre.c PROPERTIES CO
 target_link_libraries(app
     PUBLIC
     OcreCore
+    # The hash, for the images that the tests make
+    OcreOci
+    OcrePlatform
     Unity
 )

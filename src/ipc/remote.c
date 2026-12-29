@@ -259,7 +259,7 @@ static int encode_request(struct call *call, const struct ocre_ipc_message *requ
 	const char *field = NULL;
 	struct ocre_ipc_message copy = {.request = request->request};
 	const bool shows_output = request->request == OCRE_IPC_START;
-	const bool shows_messages = shows_output || request->request == OCRE_IPC_PULL;
+	const bool shows_messages = shows_output || ocre_ipc_get(request, "url");
 
 	while ((field = ocre_ipc_next(request, field))) {
 		char name[32] = {0};
@@ -295,7 +295,8 @@ static int exchange(struct call *call, const struct ocre_ipc_message *request, c
 {
 	/* Only these have an input. The others give any file for it. */
 
-	const bool has_input = request->request == OCRE_IPC_START || request->request == OCRE_IPC_ATTACH;
+	const bool has_input = request->request == OCRE_IPC_START || request->request == OCRE_IPC_ATTACH ||
+			       (request->request == OCRE_IPC_LOAD && !ocre_ipc_get(request, "url"));
 
 	if (encode_request(call, request, fds) || wait_for_message(call) || decode_answer(call, answer)) {
 		return -1;

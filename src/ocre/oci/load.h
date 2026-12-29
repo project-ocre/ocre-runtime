@@ -39,7 +39,7 @@ struct ocre_oci_load;
 /**
  * @brief Start to read a file
  *
- * @param options What to do. The texts must stay until the end.
+ * @param options What to do. The texts are copied.
  * @param error Why it failed. Can be NULL.
  *
  * @return The file, to be freed with ocre_oci_load_destroy(), or NULL on failure

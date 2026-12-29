@@ -17,6 +17,7 @@
 #include <ocre/ocre.h>
 
 #include "../../../src/ocre/context.h"
+#include "../../../src/ocre/util/string_array.h"
 #include "../../../src/programs/common/process.h"
 #include "../../../src/programs/common/shared_heap.h"
 
@@ -32,6 +33,14 @@ static bool fork_fails;
 /* What happens in the process while it loads the image, and after it. Neither of them is called in this process. */
 static struct ocre_container *(*load_image)(struct ocre_error *e);
 static void (*clean_up)(void);
+
+/* What the image adds to the container, and what the process that checks it tells about this */
+static const char *devices[4];
+static const char *warnings[4];
+static struct ocre_container_additions additions;
+
+/* More than what fits in a pipe */
+static char long_text[200000];
 
 int __real_pipe2(int ends[2], int flags);
 
@@ -75,10 +84,26 @@ int ocre_context_close(struct ocre_context *context)
 }
 
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
-						   const struct ocre_container_config *config, bool saved, int stdin_fd,
-						   int stdout_fd, int stderr_fd, struct ocre_error *e)
+						   const struct ocre_container_config *config, int stdin_fd,
+						   int stdout_fd, int stderr_fd,
+						   struct ocre_container_additions *new_additions, struct ocre_error *e)
 {
+	for (int i = 0; devices[i]; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_string_array_append(&new_additions->devices, devices[i]));
+	}
+
+	for (int i = 0; warnings[i]; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_string_array_append(&new_additions->warnings, warnings[i]));
+	}
+
 	return load_image(e);
+}
+
+void ocre_container_additions_clear(struct ocre_container_additions *old)
+{
+	ocre_util_string_array_free(old->devices);
+	ocre_util_string_array_free(old->warnings);
+	memset(old, 0, sizeof(*old));
 }
 
 /* The process that checks a container never does this */
@@ -108,22 +133,26 @@ void setUp(void)
 	pipe_fails = false;
 	fork_fails = false;
 	clean_up = NULL;
+	memset(devices, 0, sizeof(devices));
+	memset(warnings, 0, sizeof(warnings));
 }
 
 void tearDown(void)
 {
 	ocre_error_clear(&error);
+	ocre_container_additions_clear(&additions);
 }
 
-/* The function under test does not empty the structure, so this does it, as its callers */
+/* The function under test does not empty the structures, so this does it, as its callers */
 static int check(struct ocre_container *(*load)(struct ocre_error *e))
 {
 	const struct ocre_container_config config = {.image = "image.wasm"};
 
 	load_image = load;
 	error = (struct ocre_error){0};
+	ocre_container_additions_clear(&additions);
 
-	return ocre_process_check("dir", "c", &config, &error);
+	return ocre_process_check("dir", "c", &config, &additions, &error);
 }
 
 static struct ocre_container *load_valid(struct ocre_error *e)
@@ -136,9 +165,6 @@ static struct ocre_container *load_missing(struct ocre_error *e)
 	ocre_error_set(e, OCRE_ERROR_NOT_FOUND, "Image 'image.wasm' does not exist");
 	return NULL;
 }
-
-/* More than what fits in a pipe */
-static char long_text[200000];
 
 static struct ocre_container *load_long_text(struct ocre_error *e)
 {
@@ -167,6 +193,37 @@ static void clean_up_killed(void)
 static void test_valid(void)
 {
 	ASSERT_SUCCEEDS(check(load_valid) == 0);
+	TEST_ASSERT_NULL(additions.devices);
+	TEST_ASSERT_NULL(additions.warnings);
+}
+
+/* What the image adds arrives in the other process, whatever is in the texts */
+static void test_additions(void)
+{
+	memset(long_text, 'x', sizeof(long_text) - 1);
+	devices[0] = "/data=bind,src=/a b";
+	devices[1] = "/dev/null=null";
+	warnings[0] = long_text;
+	warnings[1] = "";
+	warnings[2] = "Two\nlines";
+	ASSERT_SUCCEEDS(check(load_valid) == 0);
+	TEST_ASSERT_EQUAL_STRING_ARRAY(devices, additions.devices, 2);
+	TEST_ASSERT_NULL(additions.devices[2]);
+	TEST_ASSERT_EQUAL_STRING_ARRAY(warnings, additions.warnings, 3);
+	TEST_ASSERT_NULL(additions.warnings[3]);
+
+	/* Only one of them */
+
+	devices[0] = NULL;
+	ASSERT_SUCCEEDS(check(load_valid) == 0);
+	TEST_ASSERT_NULL(additions.devices);
+	TEST_ASSERT_EQUAL_STRING_ARRAY(warnings, additions.warnings, 3);
+
+	/* Nothing is added to a container that does not work */
+
+	ASSERT_FAILS(NOT_FOUND, "Image 'image.wasm' does not exist", check(load_missing) == -1);
+	TEST_ASSERT_NULL(additions.devices);
+	TEST_ASSERT_NULL(additions.warnings);
 }
 
 static void test_reason(void)
@@ -212,6 +269,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_valid);
+	RUN_TEST(test_additions);
 	RUN_TEST(test_reason);
 	RUN_TEST(test_ended_by_a_signal);
 	RUN_TEST(test_ended_without_a_reason);

@@ -303,7 +303,7 @@ static void ignore_volume(void *arg, const char *name)
 static void test_lists(void)
 {
 	create_container("c");
-	tmp_write("images/a", "x", 1);
+	store_image(tmp_dir, "a", NULL);
 
 	ASSERT_SUCCEEDS(!ocre_context_get_containers(context, NULL, ignore_container, NULL, &error));
 	ASSERT_SUCCEEDS(!ocre_context_get_containers(context, "c", ignore_container, NULL, &error));
@@ -314,10 +314,8 @@ static void test_lists(void)
 
 	ASSERT_SUCCEEDS(!ocre_context_get_images(context, NULL, ignore_image, NULL, &error));
 	ASSERT_SUCCEEDS(!ocre_context_get_images(context, "a", ignore_image, NULL, &error));
-	ASSERT_FAILS(NOT_FOUND, "Image 'x' does not exist",
+	ASSERT_FAILS(NOT_FOUND, "Image 'x:latest' does not exist",
 		     ocre_context_get_images(context, "x", ignore_image, NULL, &error));
-	ASSERT_FAILS(NOT_FOUND, "Image '../images/a' does not exist",
-		     ocre_context_get_images(context, "../images/a", ignore_image, NULL, &error));
 	ASSERT_FAILS(FAILED, "There is no context or no function",
 		     ocre_context_get_images(NULL, NULL, ignore_image, NULL, &error));
 
@@ -332,7 +330,6 @@ static void test_remove(void)
 	struct ocre_container *container;
 
 	ASSERT_SUCCEEDS((container = create("image.wasm", "c", &args)));
-	tmp_write("images/image.wasm", "x", 1);
 
 	ASSERT_FAILS(IN_USE, "Volume 'data' is used by container 'c'",
 		     ocre_context_remove_volume(context, "data", &error) == 1);
@@ -360,7 +357,7 @@ static void test_remove(void)
 	ASSERT_FAILS(FAILED, "There is no context or no name", ocre_context_remove_volume(context, NULL, &error) < 0);
 
 	ASSERT_SUCCEEDS(!ocre_context_remove_image(context, "image.wasm", &error));
-	ASSERT_FAILS(NOT_FOUND, "Image 'image.wasm' does not exist",
+	ASSERT_FAILS(NOT_FOUND, "Image 'image.wasm:latest' does not exist",
 		     ocre_context_remove_image(context, "image.wasm", &error) < 0);
 	ASSERT_FAILS(FAILED, "There is no context or no name", ocre_context_remove_image(context, NULL, &error) < 0);
 }

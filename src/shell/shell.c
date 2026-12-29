@@ -58,7 +58,8 @@ static int print_usage(const struct ocre_shell_session *session)
 	ocre_shell_message(session, "  unpause   container unpause\n");
 	ocre_shell_message(session, "  rm        container rm\n");
 	ocre_shell_message(session, "  images    image ls\n");
-	ocre_shell_message(session, "  pull      image pull\n");
+	ocre_shell_message(session, "  load      image load\n");
+	ocre_shell_message(session, "  save      image save\n");
 	return -1;
 }
 
@@ -96,7 +97,8 @@ static const struct {
 	{"unpause", "unpause", ocre_shell_cmd_container}, //
 	{"rm", "rm", ocre_shell_cmd_container},		  //
 	{"images", "ls", ocre_shell_cmd_image},		  //
-	{"pull", "pull", ocre_shell_cmd_image},		  //
+	{"load", "load", ocre_shell_cmd_image},		  //
+	{"save", "save", ocre_shell_cmd_image},		  //
 };
 
 struct ocre_container *ocre_shell_find_container(const struct ocre_shell_session *session, const char *id)
@@ -138,6 +140,18 @@ bool ocre_shell_check_name(const struct ocre_shell_session *session, const char 
 			   kind, name);
 
 	return false;
+}
+
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv)
+{
+	/* A long option has a value from another command, or none */
+
+	const char short_form[] = {'-', (char)optopt, '\0'};
+	const char *last = argv[optind - 1];
+	const bool is_long = !strncmp(last, "--", 2) || optopt <= 0;
+
+	ocre_shell_message(session, opt == ':' ? "Option '%s' needs a value\n\n" : "Invalid option '%s'\n\n",
+			   is_long ? last : short_form);
 }
 
 /* Run a command, or a command of a group. Returns what the user gets as the exit status. */

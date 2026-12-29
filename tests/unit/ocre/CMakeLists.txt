@@ -120,7 +120,12 @@ ocre_add_unit_test(storage
 
 ocre_add_unit_test(pull
     SOURCES pull.c
-    LIBRARIES OcrePull OcreTestLibrary
+    LIBRARIES OcrePull OcreTestOci OcreTestLibrary
+)
+
+ocre_add_unit_test(images
+    SOURCES images.c
+    LIBRARIES OcreTestOci OcreTestLibrary
 )
 
 # These are not a part of the public interface

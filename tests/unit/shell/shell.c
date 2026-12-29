@@ -7,6 +7,8 @@
 
 /* Commands of the shell, as defined in docs/using/cli/ocre.md. The messages for humans are not checked. */
 
+#define _GNU_SOURCE
+
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +24,14 @@
 #include "fake_ocre.h"
 #include "files.h"
 
-#define SHA256_OF_ABC "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#define DIGEST	     "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#define SHORT_DIGEST "ba7816bf8f01"
+#define IMAGE(name_)                                                                                                   \
+	((struct ocre_image){.name = (name_),                                                                          \
+			     .digest = DIGEST,                                                                         \
+			     .platform = "wasip1/wasm",                                                                \
+			     .size = 27648,                                                                            \
+			     .created = "2026-12-20T10:00:00Z"})
 
 void setUp(void)
 {
@@ -277,8 +286,6 @@ static void test_create_invalid_options(void)
 		"-n .a image",
 		"-n A image",
 		"-n a/b image",
-		"Image",
-		"../image",
 		/* Mounts */
 		"-v volume image",
 		"-v volume: image",
@@ -441,9 +448,8 @@ static void test_exit_status(void)
 /* Not a number that a container usually returns */
 static void test_exit_status_of_failures(void)
 {
-	static const char *const not_started[] = {"run",       "run -x image",	"run -n",
-						  "run Image", "start",		"start missing",
-						  "start c c", "container run", "container start"};
+	static const char *const not_started[] = {"run",	   "run -x image", "run -n",	    "start",
+						  "start missing", "start c c",	   "container run", "container start"};
 	static const char *const failed[] = {
 		"",	     "nothing",	     "-x ps",	      "create",	    "create -x image",
 		"container", "wait missing", "pause missing", "rm missing", "ps missing",
@@ -807,6 +813,8 @@ static void test_shortcuts(void)
 		{"unpause c", "container unpause c", OCRE_CONTAINER_STATUS_PAUSED},
 		{"rm c", "container rm c", OCRE_CONTAINER_STATUS_EXITED},
 		{"images", "image ls", OCRE_CONTAINER_STATUS_EXITED},
+		{"load http://host/a", "image load http://host/a", OCRE_CONTAINER_STATUS_EXITED},
+		{"save a", "image save a", OCRE_CONTAINER_STATUS_EXITED},
 	};
 
 	for (size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); i++) {
@@ -815,8 +823,11 @@ static void test_shortcuts(void)
 
 		for (int j = 0; j < 2; j++) {
 			fake_ocre_reset();
-			fake.images[0] = (struct ocre_image){.name = "image.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
+			fake.images[0] = IMAGE("image.wasm");
 			add_container("c", shortcuts[i].status);
+
+			fake.loaded[0] = "a:latest";
+			fake.saved_content = "x";
 
 			/* So that "start" prints its ID, as the others */
 
@@ -943,86 +954,322 @@ static void test_ps_failures(void)
 
 static void test_image_ls(void)
 {
-	fake.images[0] = (struct ocre_image){.name = "abc.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
-	fake.images[1] = (struct ocre_image){.name = "large", .size = 5000000000, .sha256 = ""};
+	fake.images[0] = IMAGE("ghcr.io/user/hello:1.0");
+	fake.images[1] = (struct ocre_image){.name = "a:1", .digest = "sha256:0123456789abcdef", .size = 5000000000};
+	fake.images[2] = IMAGE(NULL);
 
 	ASSERT_ACCEPTED("image ls", "");
-	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
-	TEST_ASSERT_TRUE(has_line("\t5000000000\t", "large", ""));
-	TEST_ASSERT_EQUAL_INT(3, count_lines());
+	TEST_ASSERT_EQUAL_STRING("NAME                    DIGEST        PLATFORM     SIZE    CREATED\n"
+				 "ghcr.io/user/hello:1.0  ba7816bf8f01  wasip1/wasm  27 KB   2026-12-20\n"
+				 "a:1                     0123456789ab  -            4.7 GB  -\n"
+				 "<none>                  ba7816bf8f01  wasip1/wasm  27 KB   2026-12-20\n",
+				 captured_stdout);
 
-	ASSERT_ACCEPTED("image ls abc.wasm", "");
-	TEST_ASSERT_TRUE(has_line(SHA256_OF_ABC, "\t3\t", "abc.wasm"));
+	ASSERT_ACCEPTED("images ghcr.io/user/hello:1.0", "");
+	TEST_ASSERT_TRUE(has_line("ghcr.io/user/hello:1.0", SHORT_DIGEST, "27 KB"));
 	TEST_ASSERT_EQUAL_INT(2, count_lines());
+
+	ASSERT_ACCEPTED("images --digests", "");
+	TEST_ASSERT_TRUE(has_line("ghcr.io/user/hello:1.0", " " DIGEST " ", "27 KB"));
+
+	/* An image without a name can only be used with its digest */
+
+	ASSERT_ACCEPTED("images -q", "");
+	TEST_ASSERT_EQUAL_STRING("ghcr.io/user/hello:1.0\na:1\n" DIGEST "\n", captured_stdout);
 
 	ASSERT_REFUSED("image ls missing");
 	TEST_ASSERT_EQUAL_STRING("Failed to get image: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
+static void test_image_sizes(void)
+{
+	static const struct {
+		uint64_t size;
+		const char *text;
+	} sizes[] = {
+		{0, "0 B"},
+		{1023, "1023 B"},
+		{1024, "1 KB"},
+		{1536, "2 KB"},
+		{27000, "26 KB"},
+		{1048575, "1.0 MB"},
+		{1048576, "1.0 MB"},
+		{1500000, "1.4 MB"},
+		{1073741824, "1.0 GB"},
+		{UINT64_C(1) << 42, "4096.0 GB"},
+	};
+
+	for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+		char expected[32];
+
+		snprintf(expected, sizeof(expected), "  %s  ", sizes[i].text);
+		fake.images[0] = (struct ocre_image){.name = "a", .digest = DIGEST, .size = sizes[i].size};
+		ASSERT_ACCEPTED("images", "");
+		TEST_ASSERT_TRUE_MESSAGE(has_line("a  ", expected, ""), captured_stdout);
+	}
+}
+
 static void test_image_ls_empty(void)
 {
 	ASSERT_ACCEPTED("images", "");
-	TEST_ASSERT_EQUAL_INT(1, count_lines());
+	TEST_ASSERT_EQUAL_STRING("NAME  DIGEST  PLATFORM  SIZE  CREATED\n", captured_stdout);
+	ASSERT_ACCEPTED("images -q", "");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+}
+
+/* The files of older versions are not images, but the user has to know that they still need space */
+static void test_image_old_files(void)
+{
+	fake.images[0] = IMAGE("a:1");
+	fake.images[1] = (struct ocre_image){.name = "old.wasm", .size = 3};
+
+	ASSERT_ACCEPTED("images", "");
+	TEST_ASSERT_NOT_NULL(strstr(captured_stdout,
+				    "\n\nImages of older versions, which cannot be used anymore: old.wasm"
+				    "\nTo remove one: ocre image rm NAME\n"));
+	ASSERT_ACCEPTED("images -q", "");
+	TEST_ASSERT_EQUAL_STRING("a:1\n", captured_stdout);
+	ASSERT_ACCEPTED("images --porcelain", "");
+	TEST_ASSERT_NULL(strstr(captured_stdout, "old.wasm"));
 }
 
 static void test_image_wrong_arguments(void)
 {
-	ASSERT_REFUSED("image ls a b");
-	ASSERT_REFUSED("image ls ../file");
-	ASSERT_REFUSED("image rm");
-	ASSERT_REFUSED("image rm a b");
-	ASSERT_REFUSED("image rm ../file");
-	ASSERT_REFUSED("image pull");
+	static const char *const commands[] = {
+		"image ls a b",	     "image ls -x",	  "image ls --porcelain -q", "image rm",
+		"image tag",	     "image tag a",	  "image tag a b c",	     "image inspect",
+		"image inspect a b", "image inspect -f",  "image inspect -x a",	     "image prune a",
+		"image prune -x",    "image save",	  "image save -o",	     "image save -x a",
+		"image load a b",    "image load -i a b", "image load -t",	     "image load --platform",
+		"image load --x a",  "image pull a",
+	};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(1, run(commands[i]), commands[i]);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", fake.calls, commands[i]);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, commands[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Usage: ocre image "), commands[i]);
+	}
+
+	/* The user knows which option it is */
+
+	run("image load --platform");
+	TEST_ASSERT_EQUAL_STRING_LEN("Option '--platform' needs a value\n", captured_stderr, 34);
+	run("image load --x a");
+	TEST_ASSERT_EQUAL_STRING_LEN("Invalid option '--x'\n", captured_stderr, 21);
+	run("image prune -ax");
+	TEST_ASSERT_EQUAL_STRING_LEN("Invalid option '-x'\n", captured_stderr, 20);
 
 	/* The daemon stopped */
 
 	fake.list_fails = true;
 	ASSERT_REFUSED("image ls");
 	TEST_ASSERT_EQUAL_STRING("Failed to list images: " FAKE_OCRE_REASON "\n", captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 	ASSERT_REFUSED("image ls a");
+
+	/* Only one image cannot be read */
+
+	fake.images[0] = IMAGE("a:1");
+	TEST_ASSERT_EQUAL_INT(1, run("image ls"));
+	TEST_ASSERT_TRUE(has_line("a:1", SHORT_DIGEST, ""));
+	TEST_ASSERT_EQUAL_STRING("Failed to list images: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
 static void test_image_rm(void)
 {
 	ASSERT_ACCEPTED("image rm a", "remove_image(a) ");
+	ASSERT_ACCEPTED("image rm a b:1", "remove_image(a) remove_image(b:1) ");
 
-	/* With 1, a container uses it */
-
-	for (fake.result = -1; fake.result <= 1; fake.result += 2) {
-		TEST_ASSERT_EQUAL_INT(1, run("image rm a"));
-		TEST_ASSERT_EQUAL_STRING("Failed to remove image: " FAKE_OCRE_REASON "\n", captured_stderr);
-	}
-}
-
-static void test_image_pull(void)
-{
-	ASSERT_ACCEPTED("image pull http://host/path/a.wasm", "pull(http://host/path/a.wasm a.wasm fd=2) ");
-	TEST_ASSERT_EQUAL_STRING("a.wasm\n", captured_stdout);
-	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "Digest: abc\n"));
-
-	ASSERT_ACCEPTED("pull http://host/path/a.wasm b.wasm", "pull(http://host/path/a.wasm b.wasm fd=2) ");
-	TEST_ASSERT_EQUAL_STRING("b.wasm\n", captured_stdout);
-}
-
-static void test_image_pull_errors(void)
-{
-	/* No valid name */
-
-	ASSERT_REFUSED("pull a");
-	ASSERT_REFUSED("pull http://host/");
-	ASSERT_REFUSED("pull http://host/A");
-	ASSERT_REFUSED("pull http://host/a ../a");
-	ASSERT_REFUSED("pull http://host/a b c");
-
-	/* With 1, it already exists */
+	/* With 1, a container uses it. The others are still removed. */
 
 	for (fake.result = -1; fake.result <= 1; fake.result += 2) {
-		TEST_ASSERT_EQUAL_INT(1, run("pull http://host/a"));
-		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
-		TEST_ASSERT_EQUAL_STRING("Pulling 'a' from 'http://host/a'\n"
-					 "Failed to download 'http://host/a': " FAKE_OCRE_REASON "\n",
+		TEST_ASSERT_EQUAL_INT(1, run("image rm a b"));
+		TEST_ASSERT_EQUAL_STRING("remove_image(a) remove_image(b) ", fake.calls);
+		TEST_ASSERT_EQUAL_STRING("Failed to remove image: " FAKE_OCRE_REASON "\n"
+					 "Failed to remove image: " FAKE_OCRE_REASON "\n",
 					 captured_stderr);
 	}
+}
+
+static void test_image_tag(void)
+{
+	ASSERT_ACCEPTED("image tag a b:1", "tag(a b:1) ");
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("image tag a b"));
+	TEST_ASSERT_EQUAL_STRING("Failed to tag image: " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+static void test_image_inspect(void)
+{
+	static const char *const fields[] = {"name", "a:1", "env", "A=\n\\\x1b[31m\x7f", "env", "B=caf\xc3\xa9", NULL};
+
+	memcpy(fake.fields, fields, sizeof(fields));
+	ASSERT_ACCEPTED("image inspect a", "inspect(a) ");
+	TEST_ASSERT_EQUAL_STRING("name: a:1\nenv: A=\\n\\\\\\x1b[31m\\x7f\nenv: B=caf\xc3\xa9\n", captured_stdout);
+	ASSERT_ACCEPTED("image inspect -f name a", "inspect(a) ");
+	TEST_ASSERT_EQUAL_STRING("a:1\n", captured_stdout);
+	ASSERT_ACCEPTED("image inspect -f missing a", "inspect(a) ");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("image inspect a"));
+	TEST_ASSERT_EQUAL_STRING("Failed to inspect image: " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+static void test_image_prune(void)
+{
+	ASSERT_ACCEPTED("image prune", "prune(all=0 dry_run=0) ");
+	TEST_ASSERT_EQUAL_STRING("0 images, 0 B\n", captured_stdout);
+
+	fake.images[0] = IMAGE(NULL);
+	ASSERT_ACCEPTED("image prune -n", "prune(all=0 dry_run=1) ");
+	TEST_ASSERT_EQUAL_STRING("sha256:" SHORT_DIGEST "\n1 image, 27 KB\n", captured_stdout);
+
+	fake.images[1] = IMAGE("a:1");
+	ASSERT_ACCEPTED("image prune -a", "prune(all=1 dry_run=0) ");
+	TEST_ASSERT_EQUAL_STRING("sha256:" SHORT_DIGEST "\na:1\n2 images, 54 KB\n", captured_stdout);
+
+	/* It fails after some were removed */
+
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("image prune -a -n"));
+	TEST_ASSERT_EQUAL_STRING("sha256:" SHORT_DIGEST "\na:1\n2 images, 54 KB\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("Failed to remove images: " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+/* Run a command with this file as its input. NULL is a terminal. */
+static int run_with_input(const char *command, const char *path)
+{
+	int master = -1;
+	const int saved = dup(STDIN_FILENO);
+	int fd = path ? open(path, O_RDONLY) : -1;
+
+	if (!path) {
+		master = posix_openpt(O_RDWR | O_NOCTTY);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
+		TEST_ASSERT_EQUAL_INT(0, grantpt(master));
+		TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
+		fd = open(ptsname(master), O_RDWR | O_NOCTTY);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(fd, STDIN_FILENO));
+	close(fd);
+
+	const int result = run(command);
+
+	dup2(saved, STDIN_FILENO);
+	close(saved);
+
+	if (master >= 0) {
+		close(master);
+	}
+
+	return result;
+}
+
+static void test_image_load(void)
+{
+	char command[256];
+
+	tmp_write("a.tar", "content", 7);
+	fake.loaded[0] = "a:1";
+	fake.loaded[1] = "b:2";
+
+	snprintf(command, sizeof(command), "load %s", tmp_path("a.tar"));
+	ASSERT_ACCEPTED(command, "load(content name=- platform=-) ");
+	TEST_ASSERT_EQUAL_STRING("Loaded a:1\nLoaded b:2\n", captured_stdout);
+	snprintf(command, sizeof(command), "load -t c --platform wasip1/arm -i %s", tmp_path("a.tar"));
+	ASSERT_ACCEPTED(command, "load(content name=c platform=wasip1/arm) ");
+
+	/* The standard input, but nobody can type an image */
+
+	TEST_ASSERT_EQUAL_INT(0, run_with_input("load", tmp_path("a.tar")));
+	TEST_ASSERT_EQUAL_STRING("load(stdin contentname=- platform=-) ", fake.calls);
+	TEST_ASSERT_EQUAL_INT(1, run_with_input("load", NULL));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_EQUAL_STRING_LEN("'ocre image load' needs a file or a URL here\n", captured_stderr, 45);
+
+	ASSERT_ACCEPTED("load HTTP://host/a", "download(HTTP://host/a fd=2 name=- platform=-) ");
+	ASSERT_ACCEPTED("load -t c https://host/a", "download(https://host/a fd=2 name=c platform=-) ");
+
+	snprintf(command, sizeof(command), "load %s", tmp_path("missing"));
+	TEST_ASSERT_EQUAL_INT(1, run(command));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "/missing': No such file or directory\n"),
+				     captured_stderr);
+
+	fake.result = -1;
+	snprintf(command, sizeof(command), "load %s", tmp_path("a.tar"));
+	TEST_ASSERT_EQUAL_INT(1, run(command));
+	TEST_ASSERT_EQUAL_STRING("Failed to load image: " FAKE_OCRE_REASON "\n", captured_stderr);
+	TEST_ASSERT_EQUAL_INT(1, run("load http://host/a"));
+	TEST_ASSERT_EQUAL_STRING("Failed to load image: " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+static void assert_file(const char *name, const char *expected)
+{
+	char content[32] = "";
+	FILE *f = fopen(tmp_path(name), "rb");
+
+	TEST_ASSERT_NOT_NULL(f);
+	TEST_ASSERT_EQUAL_size_t(strlen(expected), fread(content, 1, sizeof(content) - 1, f));
+	fclose(f);
+	TEST_ASSERT_EQUAL_STRING(expected, content);
+}
+
+static void test_image_save(void)
+{
+	char command[256];
+
+	tmp_write("a.tar", "the old file", 12);
+	fake.saved_content = "content";
+
+	/* If it fails, the old one is still there, and nothing else */
+
+	snprintf(command, sizeof(command), "save -o %s a b:1", tmp_path("a.tar"));
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run(command));
+	TEST_ASSERT_EQUAL_STRING("Failed to save image: " FAKE_OCRE_REASON "\n", captured_stderr);
+	assert_file("a.tar", "the old file");
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+	fake.result = 0;
+	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	assert_file("a.tar", "content");
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+
+	/* The standard output, but not a terminal */
+
+	ASSERT_ACCEPTED("save a", "save(stdout names=[a]) ");
+	TEST_ASSERT_EQUAL_STRING("content", captured_stdout);
+
+	/* A device is not replaced by a file */
+
+	ASSERT_ACCEPTED("save -o /dev/null a", "save(file names=[a]) ");
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("save -o /dev/null a"));
+	TEST_ASSERT_EQUAL_INT(0, access("/dev/null", W_OK));
+	TEST_ASSERT_EQUAL_INT(-1, access("/dev/null.partial", F_OK));
+	TEST_ASSERT_EQUAL_INT(1, run("save a"));
+
+	snprintf(command, sizeof(command), "save -o %s a", tmp_path("missing/a.tar"));
+	TEST_ASSERT_EQUAL_INT(1, run(command));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_EQUAL_STRING_LEN("Failed to create '", captured_stderr, 18);
+}
+
+/* Warnings do not change the result, and the other output is only the ID */
+static void test_create_needs(void)
+{
+	fake.warnings[0] = "The first one";
+	fake.warnings[1] = "The second one";
+	ASSERT_ACCEPTED("create -n c --no-need led --no-need all ghcr.io/user/hello:1.0",
+			"create(ghcr.io/user/hello:1.0 runtime=- id=c detached=0 fds=0,0,0 argv=[] envp=[] "
+			"capabilities=[] mounts=[] no_needs=[led|all]) ");
+	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("Warning: The first one\nWarning: The second one\n", captured_stderr);
 }
 
 static void test_logs(void)
@@ -1216,8 +1463,8 @@ static void test_porcelain(void)
 	add_container("a", OCRE_CONTAINER_STATUS_RUNNING);
 	add_container("b", OCRE_CONTAINER_STATUS_EXITED);
 	fake.containers[0].detached = true;
-	fake.images[0] = (struct ocre_image){.name = "abc.wasm", .size = 3, .sha256 = SHA256_OF_ABC};
-	fake.images[1] = (struct ocre_image){.name = "empty", .size = 0, .sha256 = ""};
+	fake.images[0] = IMAGE("a:1");
+	fake.images[1] = (struct ocre_image){.digest = DIGEST};
 	fake.volumes[0] = "data";
 	fake.volumes[1] = "other";
 
@@ -1227,9 +1474,10 @@ static void test_porcelain(void)
 	TEST_ASSERT_EQUAL_STRING("b\tEXITED\timage.wasm\t0\n", captured_stdout);
 
 	ASSERT_ACCEPTED("images --porcelain", "");
-	TEST_ASSERT_EQUAL_STRING("abc.wasm\t3\t" SHA256_OF_ABC "\nempty\t0\t\n", captured_stdout);
-	ASSERT_ACCEPTED("image ls --porcelain abc.wasm", "");
-	TEST_ASSERT_EQUAL_STRING("abc.wasm\t3\t" SHA256_OF_ABC "\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("a:1\t27648\t" DIGEST "\twasip1/wasm\t2026-12-20T10:00:00Z\n\t0\t" DIGEST "\t\t\n",
+				 captured_stdout);
+	ASSERT_ACCEPTED("image ls --porcelain a:1", "");
+	TEST_ASSERT_EQUAL_STRING("a:1\t27648\t" DIGEST "\twasip1/wasm\t2026-12-20T10:00:00Z\n", captured_stdout);
 
 	ASSERT_ACCEPTED("volume ls --porcelain", "");
 	TEST_ASSERT_EQUAL_STRING("data\nother\n", captured_stdout);
@@ -1327,8 +1575,14 @@ int main(void)
 	RUN_TEST(test_image_ls_empty);
 	RUN_TEST(test_image_wrong_arguments);
 	RUN_TEST(test_image_rm);
-	RUN_TEST(test_image_pull);
-	RUN_TEST(test_image_pull_errors);
+	RUN_TEST(test_image_sizes);
+	RUN_TEST(test_image_old_files);
+	RUN_TEST(test_image_tag);
+	RUN_TEST(test_image_inspect);
+	RUN_TEST(test_image_prune);
+	RUN_TEST(test_image_load);
+	RUN_TEST(test_image_save);
+	RUN_TEST(test_create_needs);
 	RUN_TEST(test_logs);
 	RUN_TEST(test_attach);
 	RUN_TEST(test_separate_shells);

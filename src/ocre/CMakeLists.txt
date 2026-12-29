@@ -62,7 +62,7 @@ target_include_directories(OcreCore
 if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
     add_library(OcrePull
         pull.c
-        image_pull.c
+        image_download.c
     )
 
     target_link_libraries(OcrePull
