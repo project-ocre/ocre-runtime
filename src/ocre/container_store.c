@@ -20,6 +20,7 @@
 #include "container_store.h"
 #include "ocre.h"
 #include "util/directory.h"
+#include "util/file.h"
 
 #ifndef O_CLOEXEC
 /* There are no other processes, for example on Zephyr */
@@ -33,118 +34,23 @@ static char *get_path(const char *dir, const char *name, const char *file)
 	return ocre_util_path("%s/%s%s%s", dir, name, *file ? "/" : "", file);
 }
 
-/* Returns when it is on the disk */
-static int write_file(const char *path, const void *data, size_t len)
+int ocre_container_store_write_config(const char *dir, const struct ocre_container_config *config)
 {
-	/* The settings can have secrets in the environment variables */
+	size_t len;
 
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	if (fd < 0) {
+	char *data = ocre_container_config_encode(config, &len);
+	if (!data) {
+		errno = ENOMEM;
 		return -1;
 	}
 
-	const ssize_t written = write(fd, data, len);
-
-	int ret = written != (ssize_t)len || fsync(fd) ? -1 : 0;
-	if (written >= 0 && written != (ssize_t)len) {
-		errno = ENOSPC;
-	}
-
+	const int ret = ocre_util_replace_file(dir, OCRE_CONTAINER_CONFIG_FILE, data, len);
 	const int error = errno;
 
-	close(fd);
-	errno = error;
-
-	return ret;
-}
-
-/* On Linux, a new or a removed file is only on the disk after this. NuttX also takes this path. It is not an error if
- * the system does not need it, or cannot do it.
- */
-static void sync_directory(const char *dir)
-{
-#ifdef O_DIRECTORY
-	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-
-	if (fd >= 0) {
-		(void)fsync(fd);
-		close(fd);
-	}
-#else
-	(void)dir;
-#endif
-}
-
-int ocre_container_store_write_config(const char *dir, const struct ocre_container_config *config)
-{
-	int ret = -1;
-	size_t len;
-
-	/* Replace the file at once, so there is never half of it, even if the power is lost */
-
-	char *data = ocre_container_config_encode(config, &len);
-	char *path = get_path(dir, OCRE_CONTAINER_CONFIG_FILE, "");
-	char *new_path = get_path(dir, "." OCRE_CONTAINER_CONFIG_FILE, "");
-
-	if (data && path && new_path) {
-		ret = write_file(new_path, data, len) || rename(new_path, path) ? -1 : 0;
-	} else {
-		errno = ENOMEM;
-	}
-
-	const int error = errno;
-
-	if (!ret) {
-		sync_directory(dir);
-	} else if (new_path) {
-		/* The disk can be full */
-
-		unlink(new_path);
-	}
-
-	free(new_path);
-	free(path);
 	free(data);
 	errno = error;
 
 	return ret;
-}
-
-/* Returns the content of a file, to be freed, or NULL on error */
-static char *read_file(const char *path, size_t *len)
-{
-	struct stat st;
-	char *data = NULL;
-
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		return NULL;
-	}
-
-	if (!fstat(fd, &st) && !(data = malloc(st.st_size + 1))) {
-		errno = ENOMEM;
-	}
-
-	if (data) {
-		/* On Zephyr, pread() only works for shared memory. For files, fs_read() has no offset. */
-
-		const ssize_t count = read(fd, data, st.st_size);
-
-		if (count != st.st_size) {
-			errno = count < 0 ? errno : EIO;
-			free(data);
-			data = NULL;
-		}
-
-		*len = st.st_size;
-	}
-
-	const int error = errno;
-
-	close(fd);
-	errno = error;
-
-	return data;
 }
 
 int ocre_container_store_read_config(const char *dir, struct ocre_container_config *config)
@@ -160,7 +66,7 @@ int ocre_container_store_read_config(const char *dir, struct ocre_container_conf
 		return -1;
 	}
 
-	char *data = read_file(path, &len);
+	char *data = ocre_util_read_file(path, &len);
 	if (data) {
 		ret = ocre_container_config_decode(data, len, config);
 	}
@@ -202,7 +108,7 @@ int ocre_container_store_set_restart(const char *dir, bool restart)
 	const int error = errno;
 
 	if (!ret) {
-		sync_directory(dir);
+		ocre_util_sync_directory(dir);
 	}
 
 	free(path);
