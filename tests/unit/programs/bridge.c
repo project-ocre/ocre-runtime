@@ -31,6 +31,9 @@ static int client;
 static int server;
 static int64_t now;
 
+/* How long each ocre_bridge_handle() takes */
+static int64_t handling_time;
+
 /* What the server has received */
 static struct ocre_ipc_message request;
 static int files[OCRE_IPC_STDIO_COUNT];
@@ -88,6 +91,7 @@ void setUp(void)
 	client = -1;
 	server = -1;
 	now = 1000000;
+	handling_time = 0;
 	fail_connect = false;
 	pipes_before_failure = OCRE_IPC_STDIO_COUNT;
 	pipe_count = 0;
@@ -127,7 +131,7 @@ static bool run(void)
 {
 	for (int i = 0; i < 1000; i++) {
 		struct pollfd pfds[OCRE_BRIDGE_PFDS];
-		const int64_t deadline = ocre_bridge_get_events(bridge, pfds);
+		const int64_t deadline = ocre_bridge_get_events(bridge, pfds, now);
 
 		if (!poll(pfds, OCRE_BRIDGE_PFDS, 0) && deadline > now) {
 			return true;
@@ -138,6 +142,8 @@ static bool run(void)
 			bridge = NULL;
 			return false;
 		}
+
+		now += handling_time;
 	}
 
 	TEST_FAIL_MESSAGE("The bridge is never ready. It would use all the time of the processor.");
@@ -270,7 +276,7 @@ static void test_streams(void)
 	send_to(files[1], "last output");
 	answer("ocre 1 ok\nexit_code=3\n\n");
 	TEST_ASSERT_TRUE(run());
-	assert_received(client, "data 1 5\nlast end 0\nend 2\n");
+	assert_received(client, "end 0\ndata 1 5\nlast end 2\n");
 	now += 1000000;
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "");
@@ -278,6 +284,95 @@ static void test_streams(void)
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "data 1 6\noutputend 1\nocre 1 ok\nexit_code=3\n\n");
 	assert_closed(client);
+}
+
+/* Many short lines must not need a packet for each one */
+static void test_short_output(void)
+{
+	char block[OCRE_IPC_STREAM_CHUNK];
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 10000\nmore 2 100\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 start\nid=web\n\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+
+	/* The first one does not wait */
+
+	send_to(files[1], "one\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 4\none\n");
+
+	/* What comes soon after it goes together, also from the other stream */
+
+	send_to(files[1], "two\n");
+	TEST_ASSERT_TRUE(run());
+	now += 9;
+	send_to(files[1], "three\n");
+	send_to(files[2], "err\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "");
+	now++;
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 10\ntwo\nthree\ndata 2 4\nerr\n");
+
+	/* The input of the container never waits */
+
+	send_to(client, "data 0 2\nin");
+	TEST_ASSERT_TRUE(run());
+	assert_received(files[0], "in");
+
+	/* After a pause, there is no reason to wait */
+
+	now += 10;
+	TEST_ASSERT_TRUE(run());
+	send_to(files[1], "four\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 5\nfour\n");
+
+	/* A complete block does not start to wait */
+
+	now += 10;
+	TEST_ASSERT_TRUE(run());
+	memset(block, 'x', sizeof(block));
+
+	for (int i = 0; i < 2; i++) {
+		char received[sizeof(block) + 20];
+
+		TEST_ASSERT_EQUAL_INT(sizeof(block), write(files[1], block, sizeof(block)));
+		TEST_ASSERT_TRUE(run());
+		TEST_ASSERT_EQUAL_INT(sizeof(block) + strlen("data 1 4096\n"),
+				      recv(client, received, sizeof(received), MSG_DONTWAIT));
+	}
+
+	/* The time begins after the send. On a small device, this takes long, and the container cannot run. */
+
+	handling_time = 50;
+	send_to(files[1], "slow\n");
+	TEST_ASSERT_TRUE(run());
+	handling_time = 0;
+	assert_received(client, "data 1 5\nslow\n");
+	send_to(files[1], "a\n");
+	TEST_ASSERT_TRUE(run());
+	send_to(files[1], "b\n");
+	now += 9;
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "");
+	now++;
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 4\na\nb\n");
+	now += 10;
+	TEST_ASSERT_TRUE(run());
+
+	/* The end does not wait either */
+
+	send_to(files[1], "five\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 5\nfive\n");
+	send_to(files[1], "six\n");
+	answer("ocre 1 ok\nexit_code=0\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "end 0\ndata 1 4\nsix\nend 2\nend 1\nocre 1 ok\nexit_code=0\n\n");
 }
 
 /* A container that was started before still has the files */
@@ -467,6 +562,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_without_streams);
 	RUN_TEST(test_streams);
+	RUN_TEST(test_short_output);
 	RUN_TEST(test_files_stay_open);
 	RUN_TEST(test_client_gone);
 	RUN_TEST(test_invalid_block);

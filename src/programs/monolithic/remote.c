@@ -198,12 +198,13 @@ static bool process(void)
 	struct pollfd pfds[2 + PLACES * OCRE_BRIDGE_PFDS];
 
 	const bool end = stopping;
+	const int64_t now = get_time_ms();
 
 	for (int i = 0; i < PLACES; i++) {
 		struct pollfd *own = &pfds[2 + i * OCRE_BRIDGE_PFDS];
 
 		if (clients[i].bridge) {
-			const int64_t next = ocre_bridge_get_events(clients[i].bridge, own);
+			const int64_t next = ocre_bridge_get_events(clients[i].bridge, own, now);
 
 			deadline = next < deadline ? next : deadline;
 			active = true;

@@ -24,12 +24,19 @@
 /* How long the client can take to send the request, or to receive the next part of the answer */
 #define CLIENT_TIMEOUT_MS 10000
 
+/* A program often writes each line on its own, and each block needs a packet, with its encryption. On a small device,
+ * this takes several milliseconds, and the container cannot run in this time. So after a short output was sent, wait a
+ * moment, and send what comes in it together.
+ */
+#define COLLECT_MS	  10
+
 /* How long the client can take to close the connection after it has everything */
 #define CLOSE_TIMEOUT_MS  2000
 
 struct ocre_bridge {
 	const struct ocre_bridge_ops *ops;
 	int64_t deadline;
+	int64_t collect_until; /* While the channel is collecting. Zero if this time did not begin yet. */
 
 	enum {
 		CHECKING,  /* The key */
@@ -271,8 +278,14 @@ void ocre_bridge_destroy(struct ocre_bridge *bridge)
 	free(bridge);
 }
 
-int64_t ocre_bridge_get_events(const struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS])
+int64_t ocre_bridge_get_events(struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS], int64_t now)
 {
+	/* Not when the output was read, because to send it can take longer than this time */
+
+	if (bridge->channel.collecting && !bridge->collect_until) {
+		bridge->collect_until = now + COLLECT_MS;
+	}
+
 	ocre_ipc_channel_get_events(&bridge->channel, pfds);
 
 	/* The answer has to wait until the client has all the output, and until there is space for it */
@@ -288,7 +301,11 @@ int64_t ocre_bridge_get_events(const struct ocre_bridge *bridge, struct pollfd p
 		return 0;
 	}
 
-	return bridge->state == WAITING ? INT64_MAX : bridge->deadline;
+	if (bridge->state == WAITING) {
+		return bridge->channel.collecting ? bridge->collect_until : INT64_MAX;
+	}
+
+	return bridge->deadline;
 }
 
 /* Give the next part of the answer to the client. Returns false after the last one. */
@@ -358,6 +375,13 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 
 	if (bridge->state == RECEIVING && channel->has_message) {
 		handle_request(bridge, now);
+	}
+
+	if (channel->read_little) {
+		channel->collecting = true;
+		bridge->collect_until = 0;
+	} else if (now >= bridge->collect_until) {
+		channel->collecting = false;
 	}
 
 	/* Everything that the container has written is already in the files when the answer comes */

@@ -397,7 +397,7 @@ void ocre_ipc_channel_get_events(const struct ocre_ipc_channel *channel, struct 
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		const struct ocre_ipc_stream *stream = &channel->streams[i];
-		const bool wanted = stream->receives || (stream->window && get_room(channel));
+		const bool wanted = stream->receives || (!channel->collecting && stream->window && get_room(channel));
 
 		pfds[1 + i] = (struct pollfd){
 			.fd = wanted ? stream->fd : -1,
@@ -456,6 +456,7 @@ static void read_file(struct ocre_ipc_channel *channel, int i)
 
 	const int len = snprintf(header, sizeof(header), "data %d %zd\n", i, n);
 
+	channel->read_little = (size_t)n < count;
 	memcpy(end, header, len);
 	memmove(end + len, end + HEADER_MAX, n);
 	channel->out_len += len + n;
@@ -571,6 +572,7 @@ int ocre_ipc_channel_handle(struct ocre_ipc_channel *channel, const struct pollf
 
 	/* Before we can see that the connection is closed. So what came before that is not lost. */
 
+	channel->read_little = false;
 	handle_files(channel, pfds + 1);
 
 	/* With encryption, there can be more than what fits at once, and poll() would not tell it */

@@ -62,9 +62,11 @@ struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int so
 /**
  * @brief Get what to wait for before ocre_bridge_handle()
  *
+ * @param now The time in milliseconds
+ *
  * @return Do not wait longer than this. INT64_MAX to wait forever.
  */
-int64_t ocre_bridge_get_events(const struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS]);
+int64_t ocre_bridge_get_events(struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS], int64_t now);
 
 /**
  * @brief Do what is possible now

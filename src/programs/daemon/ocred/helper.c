@@ -230,8 +230,8 @@ static void run_bridge(struct bridge_process *process, const struct ocre_ipc_mes
 	while (bridge && active) {
 		struct pollfd pfds[OCRE_BRIDGE_PFDS];
 		struct timespec timeout = {0};
-		const int64_t deadline = ocre_bridge_get_events(bridge, pfds);
 		const int64_t now = ocred_server_now();
+		const int64_t deadline = ocre_bridge_get_events(bridge, pfds, now);
 
 		if (deadline > now) {
 			timeout.tv_sec = (deadline - now) / 1000;
