@@ -15,9 +15,11 @@ target_sources(OcreOci
     info.c
     json.c
     layer.c
+    load.c
     names.c
     needs.c
     reference.c
+    store.c
     tar.c
     text.c
     ../../miniz/miniz_tinfl.c

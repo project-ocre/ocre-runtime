@@ -276,3 +276,18 @@ int read_layer(struct layer_test *test, const struct bytes *input, struct ocre_o
 
 	return check_error(rc, &error);
 }
+
+struct bytes read_archive(const char *name)
+{
+	struct layer_test test = {.media = OCRE_OCI_MEDIA_TAR_GZIP};
+	struct ocre_oci_files files = {0};
+	struct bytes gzip = read_data(name);
+
+	/* Everything is unpacked before the digest is compared, and nobody knows it here */
+
+	ASSERT_FAILS("another digest", read_layer(&test, &gzip, &files));
+	ocre_oci_files_free(&files);
+	bytes_free(&gzip);
+
+	return test.tar;
+}

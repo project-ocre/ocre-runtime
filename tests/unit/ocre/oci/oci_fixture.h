@@ -71,6 +71,9 @@ struct layer_test {
 /** @brief Read a complete layer. Returns 0 on success, negative on failure. The reason is in error_text. */
 int read_layer(struct layer_test *test, const struct bytes *input, struct ocre_oci_files *files);
 
+/** @brief Read a compressed tar file of the directory data. Returns it without the compression. */
+struct bytes read_archive(const char *name);
+
 /** The reason of the last failure of read_layer() and check_error(). It is empty after a success. */
 extern char error_text[1024];
 

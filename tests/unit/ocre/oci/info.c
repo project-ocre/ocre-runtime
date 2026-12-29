@@ -112,6 +112,14 @@ static void test_minimum(void)
 	TEST_ASSERT_EQUAL_UINT64(0, info.size);
 }
 
+/* A Wasm OCI Artifact has only the program, and the name of the image is its name */
+
+static void test_artifact(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, DECODE("platform=wasip1/wasm\0program_layer=" HEX_1 "\0"));
+	TEST_ASSERT_NULL(info.program);
+}
+
 /* A newer Ocre has written the file */
 
 static void test_unknown_name(void)
@@ -124,7 +132,6 @@ static void test_damaged(void)
 {
 	ASSERT_INVALID("");
 	ASSERT_INVALID("program=hello.wasm\0program_layer=" HEX_1 "\0");
-	ASSERT_INVALID("platform=wasip1/wasm\0program_layer=" HEX_1 "\0");
 	ASSERT_INVALID("platform=wasip1/wasm\0program=hello.wasm\0");
 	ASSERT_INVALID(MINIMUM "platform=wasip1/wasm\0");
 	ASSERT_INVALID(MINIMUM "nothing\0");
@@ -149,6 +156,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_format);
 	RUN_TEST(test_minimum);
+	RUN_TEST(test_artifact);
 	RUN_TEST(test_unknown_name);
 	RUN_TEST(test_damaged);
 	RUN_TEST(test_numbers);

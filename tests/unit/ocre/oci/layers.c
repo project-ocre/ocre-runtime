@@ -7,6 +7,7 @@
 
 /* The layers of an image: tar, gzip, and the digests. Everything here comes in pieces, and most of it is damaged. */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -685,6 +686,8 @@ static int refuse_data(void *context, const void *data, size_t size)
 	(void)data;
 	(void)size;
 
+	errno = ENOSPC;
+
 	return -1;
 }
 
@@ -703,7 +706,7 @@ static void test_failed_layer(void)
 	struct ocre_oci_layer *layer = ocre_oci_layer_create(&options, &error);
 
 	TEST_ASSERT_NOT_NULL(layer);
-	ASSERT_FAILS("Layer 1 of the image cannot be stored",
+	ASSERT_FAILS("Layer 1 of the image cannot be stored: No space left on device",
 		     check_error(ocre_oci_layer_write(layer, "a", 1, &error), &error));
 
 	/* Nothing more is possible */

@@ -205,7 +205,7 @@ int ocre_oci_info_decode(const char *data, size_t len, struct ocre_oci_info *inf
 
 	/* Without these, no container can start */
 
-	if (!info->platform || !info->program || !info->program_layer) {
+	if (!info->platform || !info->program_layer) {
 		errno = EINVAL;
 		return -1;
 	}
