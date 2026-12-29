@@ -103,7 +103,7 @@ On a connection that worked before:
 |---|---|---|---|
 | Who configures the network | The system | The user or the [application](../../../building/application/NuttxConfiguration.md#networking) | The [application](../../../building/application/ZephyrConfiguration.md#networking) <!-- only: nuttx, zephyr --> |
 | Names of servers | Yes | With [options](#options-of-the-systems) | With [options](#options-of-the-systems) |
-| The device itself, as `127.0.0.1` or `localhost` | Yes | With an [option](#options-of-the-systems) | Yes |
+| The device itself, as `127.0.0.1` or `localhost` | Yes | With an [option](#options-of-the-systems) | Yes, but the name needs an [option](#options-of-the-systems) |
 | Connections for each option `-D` | 256 | 5 by default | The same |
 | Data that can wait, for each direction | Much, often some megabytes | Usually only some KB | The same |
 | `shutdown()` | Yes | Yes | Only with `SHUT_RD`. The others fail with `ENOTSUP` |
@@ -125,7 +125,7 @@ On Linux, the driver is always there, and there is nothing to configure.
 | The driver | `CONFIG_OCRE_VFS_TCP_CLIENT`. Enabled by default with TCP and IPv4 | The same option. Enabled by default with TCP |
 | Connections for each option `-D` | `CONFIG_OCRE_VFS_NET_SOCKETS`. They also count for the [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs | The same option. They also count for the [limits](../../../building/application/ZephyrConfiguration.md#limits) of all the containers and the application together |
 | Names of servers. They also need the address of a DNS server, but numbers always work | `CONFIG_NETDB_DNSCLIENT` | `CONFIG_DNS_RESOLVER`, which the driver enables by default |
-| `127.0.0.1` and `localhost` | `CONFIG_NET_LOOPBACK`, which our firmware has. Without it, use the address of the device. In the simulator, `127.0.0.1` is the computer | Nothing. In the simulator with [NSOS](../../../building/boards/zephyr/simulator.md#network), it is the computer |
+| `127.0.0.1` and `localhost` | `CONFIG_NET_LOOPBACK`, which our firmware has. Without it, use the address of the device. In the simulator, `127.0.0.1` is the computer | Nothing for `127.0.0.1`. The name needs `CONFIG_NET_LOOPBACK`, which our firmware has. In the simulator with [NSOS](../../../building/boards/zephyr/simulator.md#network), it is the computer |
 | Notice a server that has disappeared | `CONFIG_NET_TCP_KEEPALIVE`, which the driver enables | The same option, which the driver enables by default |
 
 On Zephyr, `CONFIG_NET_TCP_PKT_ALLOC_TIMEOUT` is how long a `write()` with `O_NONBLOCK` can wait. The connection can be very slow with the default number of network buffers: `CONFIG_NET_PKT_TX_COUNT`, `CONFIG_NET_BUF_TX_COUNT` and the ones for RX. There can also be one more thread for each path of `tcp_client`, and up to `CONFIG_OCRE_VFS_NET_LOOKUPS` for each one of `net`, while the address of a name is looked up, and another one for all the connections together, also the ones of `tcp_server` and `net`.

@@ -34,7 +34,7 @@ With `interface=eth0`, the server only gets the connections that arrive at the i
 |--------|---------------|
 | Linux  | Nothing since Linux 5.7. With an older kernel, Ocre needs the capability `CAP_NET_RAW`, for example as `root`. `ip link` shows the names |
 | NuttX  | `CONFIG_NET_BINDTODEVICE`, which the driver enables. `ifconfig` shows the names, such as `eth0`, `wlan0` or `lo`. In the simulator, they are the ones of the computer <!-- only: nuttx, zephyr --> |
-| Zephyr | `CONFIG_NET_INTERFACE_NAME`, which is enabled by default. `net iface` shows the names, such as `eth0` or `wlan0`. It does not work in the simulator with `CONFIG_NET_NATIVE_OFFLOADED_SOCKETS` <!-- only: nuttx, zephyr --> |
+| Zephyr | `CONFIG_NET_INTERFACE_NAME`, which is enabled by default. `net iface` shows the names, such as `eth0` or `wlan0`, and `lo` with `CONFIG_NET_LOOPBACK`. It does not work in the simulator with `CONFIG_NET_NATIVE_OFFLOADED_SOCKETS` <!-- only: nuttx, zephyr --> |
 
 If the system cannot do it, the container is not created, and the message says why. If there is only no interface with this name, there is a warning, because it can appear later. Until then, `open()` fails with `ENODEV`.
 
