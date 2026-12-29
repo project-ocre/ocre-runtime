@@ -365,16 +365,7 @@ static void test_start_and_keep(void)
 
 static void test_start_detached(void)
 {
-	static const char *const direct[] = {"start\nid=a\ndirect_stdin=1", "start\nid=a\ndirect_stdout=1",
-					     "start\nid=a\ndirect_stderr=1"};
 	struct ocre_container *container = create_container("a");
-
-	/* A container that writes somewhere else than the user wants would be worse than a failure */
-
-	for (int i = 0; i < 3; i++) {
-		ASSERT_ERROR("failed", "On this system, a detached container cannot use the files of the client",
-			     direct[i]);
-	}
 
 	ASSERT_ANSWER("ok", "start\nid=a");
 	ASSERT_STATUS(RUNNING, container);
@@ -384,6 +375,34 @@ static void test_start_detached(void)
 
 	TEST_ASSERT_EQUAL_INT(0, foreground_count);
 	finish_container(container, fake_last());
+}
+
+/* A container has the files that the client has chosen, and nobody else reads or writes there */
+static void test_start_with_files(void)
+{
+	char text[8] = "";
+	struct ocre_container *container = create_container("a");
+	struct fake_container *f = fake_last();
+
+	ASSERT_ANSWER("ok", "start\nid=a\ndirect_stdin=1\ndirect_stdout=1");
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_TRUE(fake_stream_write(f, 1, "out\n"));
+	TEST_ASSERT_TRUE(fake_stream_write(f, 2, "err\n"));
+	expect(screen[0], "out\n");
+	TEST_ASSERT_EQUAL_INT(-1, read(errors[0], text, sizeof(text)));
+
+	/* Without a copy of the input, the caller could not close it */
+
+	TEST_ASSERT_EQUAL_INT(2, write(keyboard[1], "in", 2));
+	TEST_ASSERT_EQUAL_INT(2, read(f->fds[0], text, sizeof(text)));
+	TEST_ASSERT_EQUAL_STRING("in", text);
+	TEST_ASSERT_NOT_EQUAL_INT(keyboard[0], f->fds[0]);
+	TEST_ASSERT_EQUAL_INT(0, foreground_count);
+
+	/* It already runs, so it keeps the ones that it has */
+
+	ASSERT_ERROR("in_use", "Container 'a' is already running", "start\nid=a\ndirect_stderr=1");
+	finish_container(container, f);
 }
 
 static void test_wait(void)
@@ -622,6 +641,7 @@ int main(void)
 	RUN_TEST(test_start);
 	RUN_TEST(test_start_and_keep);
 	RUN_TEST(test_start_detached);
+	RUN_TEST(test_start_with_files);
 	RUN_TEST(test_wait);
 	RUN_TEST(test_control);
 	RUN_TEST(test_missing_container);

@@ -134,7 +134,7 @@ tests/system/nuttx/run_suites.sh sim
 These are the tests:
 
 - `lib`, `ocre`, `context`, `container` and `input_output`: the same as on the other platforms
-- `client_context` and `client_container`: two of them again, with the [client library](../../building/application/ClientLibrary.md) and `ocred`
+- `client_context`, `client_container` and `client_input_output`: three of them again, with the [client library](../../building/application/ClientLibrary.md) and `ocred`
 - `vfs`: the virtual files and the POSIX timers of the Ocre SDK. `build.sh` also builds the programs of its containers, with the WASI SDK. In QEMU, there are fewer [random calls](#random-calls), as on Zephyr
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device

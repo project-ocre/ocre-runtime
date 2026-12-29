@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../../ocre/container.h"
 #include "../../ocre/container_config.h"
 #include "../../ocre/ocre.h"
 #include "answer.h"
@@ -65,6 +66,22 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 	}
 }
 
+/* The files that the client has chosen belong to the container, also if the client does not wait for it anymore */
+static int set_files(const struct ocred_execution *execution, struct ocre_container *container,
+		     const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	static const char *const names[OCRE_IPC_STDIO_COUNT] = {"direct_stdin", "direct_stdout", "direct_stderr"};
+	int files[OCRE_IPC_STDIO_COUNT];
+	bool any = false;
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		files[i] = ocre_ipc_get(request, names[i]) ? execution->fds[i] : -1;
+		any = any || files[i] >= 0;
+	}
+
+	return any ? ocre_container_set_files(container, files, error) : 0;
+}
+
 static void start(const struct ocred_execution *execution, struct ocre_container *container,
 		  const struct ocre_ipc_message *request, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
@@ -80,14 +97,11 @@ static void start(const struct ocred_execution *execution, struct ocre_container
 		return;
 	}
 
-	if (ocre_container_is_detached(container)) {
-		if (ocre_ipc_get(request, "direct_stdin") || ocre_ipc_get(request, "direct_stdout") ||
-		    ocre_ipc_get(request, "direct_stderr")) {
-			ocre_error_set(error, OCRE_ERROR_FAILED,
-				       "On this system, a detached container cannot use the files of the client");
-			return;
-		}
+	if (set_files(execution, container, request, error)) {
+		return;
+	}
 
+	if (ocre_container_is_detached(container)) {
 		ocre_container_start(container, error);
 		return;
 	}
