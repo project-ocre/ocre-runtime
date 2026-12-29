@@ -2236,6 +2236,28 @@ class Remote(TestCase):
         self.assertGreater(elapsed, limit - 1)
         self.assertLess(elapsed, limit + 3)
 
+    def test_client_does_not_close(self):
+        # Our client closes the connection after the answer. If another one does not, the daemon has to do it.
+        request = b"ocre 1 info\n\n"
+        if target.remote_key:
+            name, key = target.remote_key
+            command = ("openssl", "s_client", "-quiet", "-tls1_3", "-connect", target.remote_address.removeprefix("tcp://"),
+                       "-psk_identity", name, "-psk", key)
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as client:
+                self.addCleanup(client.kill)
+                client.stdin.write(request)
+                client.stdin.flush()
+                # This is until the end of the connection. The input of the program is still open.
+                output = client.stdout.read()
+        else:
+            client = self.connect()
+            client.sendall(request)
+            output = b""
+            while data := client.recv(1000):
+                output += data
+        self.assertTrue(output.startswith(b"ocre 1 ok\n"), output)
+
     def test_all_places(self):
         # Then the others in the network have to wait, but not the ones on the device
         clients = [self.connect() for _ in range(target.remote_places)]
