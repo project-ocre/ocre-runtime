@@ -76,9 +76,10 @@ static int check_above(const struct ocre_oci_files *files, const char *path, str
 		const struct ocre_oci_file *file = &files->files[i];
 
 		if (file->type != OCRE_OCI_DIRECTORY && is_below(path, file->path, strlen(file->path))) {
-			ocre_error_set(error, OCRE_ERROR_FAILED,
-				       "The image is not valid: it has the file '/%.256s', but '/%.256s' is not a directory",
-				       path, file->path);
+			ocre_error_set(
+				error, OCRE_ERROR_FAILED,
+				"The image is not valid: it has the file '/%.256s', but '/%.256s' is not a directory",
+				path, file->path);
 			return -1;
 		}
 	}

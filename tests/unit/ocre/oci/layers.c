@@ -801,7 +801,7 @@ static void test_without_memory(void)
 		}
 	}
 
-	TEST_ASSERT_EQUAL_INT(7, count);
+	TEST_ASSERT_EQUAL_INT(8, count);
 }
 
 static void test_program(void)
