@@ -25,14 +25,7 @@
 #include <sys/socket.h>
 
 /** For the name of the variable. Its value can have a password. */
-#define ERROR_PROXY	    "The proxy in '%s' is not valid. A valid one is, for example, http://example.com:3128"
-/** The status 407 */
-#define ERROR_PROXY_LOGIN   "The proxy needs another user or password"
-/** For the name of the server */
-#define ERROR_PROXY_REFUSED "The proxy does not connect to '%.64s'"
-
-/** The HTTP status if the proxy does not accept the user and the password */
-#define PROXY_STATUS_LOGIN  407
+#define ERROR_PROXY "The proxy in '%s' is not valid. A valid one is, for example, http://example.com:3128"
 
 /** The proxy for one URL. If there is none, everything is NULL. */
 struct proxy {

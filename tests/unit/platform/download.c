@@ -40,6 +40,7 @@ static char data[3 * 1024 * 1024 + 7];
 static int port;
 static int https_port;
 static pid_t https_server;
+static int proxy_socket;
 
 /* How many times a file was written to the disk while the image did not exist yet */
 static atomic_int synced;
@@ -87,6 +88,8 @@ void tearDown(void)
 	}
 
 	unsetenv("SSL_CERT_FILE");
+	unsetenv("http_proxy");
+	unsetenv("https_proxy");
 	fail_alloc_stop();
 	http_server_stop();
 	tmp_dir_remove();
@@ -673,6 +676,64 @@ static void test_download_https_redirect(void)
 	assert_nothing_left();
 }
 
+/* Answer one request */
+static void *run_proxy(void *arg)
+{
+	char request[1024];
+	const char *answer = arg;
+	const int s = accept(proxy_socket, NULL, NULL);
+
+	if (read(s, request, sizeof(request)) <= 0 || write(s, answer, strlen(answer)) < 0) {
+		abort();
+	}
+
+	close(s);
+
+	return NULL;
+}
+
+/* The same text as on the other systems */
+static void test_download_proxy_fails(void)
+{
+	static const struct {
+		const char *url;
+		const char *answer;
+		const char *reason;
+	} cases[] = {
+		{"https://nothing.invalid/a", "HTTP/1.1 403 No\r\nContent-Length: 0\r\n\r\n",
+		 "The proxy does not connect to 'nothing.invalid'"},
+		{"https://nothing.invalid/a", "HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n",
+		 "The proxy needs another user or password"},
+		{"http://nothing.invalid/a", "HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n",
+		 "The proxy needs another user or password"},
+	};
+	char url[64];
+	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	socklen_t len = sizeof(address);
+
+	proxy_socket = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	TEST_ASSERT_EQUAL_INT(0, bind(proxy_socket, (const struct sockaddr *)&address, sizeof(address)));
+	TEST_ASSERT_EQUAL_INT(0, listen(proxy_socket, 1));
+	TEST_ASSERT_EQUAL_INT(0, getsockname(proxy_socket, (struct sockaddr *)&address, &len));
+	snprintf(url, sizeof(url), "http://user:password@127.0.0.1:%d", ntohs(address.sin_port));
+	setenv("http_proxy", url, 1);
+	setenv("https_proxy", url, 1);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char expected[256];
+		pthread_t thread;
+
+		snprintf(expected, sizeof(expected), "Failed to download '%s': %s\n", cases[i].url, cases[i].reason);
+		TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, run_proxy, (void *)cases[i].answer));
+		TEST_ASSERT_NOT_EQUAL_INT(0, download_url(cases[i].url));
+		TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, NULL));
+		TEST_ASSERT_EQUAL_STRING(expected, captured_stderr);
+		assert_nothing_left();
+	}
+
+	close(proxy_socket);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -693,5 +754,6 @@ int main(void)
 	RUN_TEST(test_download_interrupted_in_thread_without_signals);
 	RUN_TEST(test_download_https);
 	RUN_TEST(test_download_https_redirect);
+	RUN_TEST(test_download_proxy_fails);
 	return UNITY_END();
 }

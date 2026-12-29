@@ -51,12 +51,19 @@
 #define ERROR_EXPIRED	     "The certificate of '%.64s' has expired, or is not valid yet"
 /** For the name of the server */
 #define ERROR_WRONG_NAME     "The certificate of the server is not for '%.64s'"
+/** The proxy has answered with PROXY_STATUS_LOGIN */
+#define ERROR_PROXY_LOGIN    "The proxy needs another user or password"
+/** For the name of the server, if the proxy answers with any other error */
+#define ERROR_PROXY_REFUSED  "The proxy does not connect to '%.64s'"
 /** For the path of the file, and the error of the system */
 #define ERROR_CREATE_FILE    "Failed to create file '%s': %s"
 /** For the error of the system */
 #define ERROR_WRITE_FILE     "Failed to write the file: %s"
 /** There is no memory for the download itself */
 #define ERROR_NO_MEMORY	     "Not enough memory"
+
+/** The HTTP status if the proxy does not accept the user and the password */
+#define PROXY_STATUS_LOGIN   407
 
 /**
  * @brief Get the name of the server from a URL
