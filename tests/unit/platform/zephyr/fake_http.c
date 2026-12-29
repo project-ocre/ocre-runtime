@@ -21,6 +21,7 @@
 struct fake_answer fake_answer;
 char fake_request[4096];
 char fake_host[128];
+char fake_header[128];
 int fake_timeout;
 int fake_requests;
 int fake_waits;
@@ -271,6 +272,8 @@ int http_client_req(int sock, struct http_request *req, int32_t timeout, void *u
 {
 	snprintf(fake_request, sizeof(fake_request), "%s %s", req->host, req->url);
 	snprintf(fake_host, sizeof(fake_host), req->port ? "%s:%s" : "%s", req->host, req->port);
+	snprintf(fake_header, sizeof(fake_header), "%s", req->header_fields ? req->header_fields[0] : "");
+	fake_header[strcspn(fake_header, "\r")] = '\0';
 	fake_timeout = timeout;
 	fake_requests++;
 	req->internal.user_data = user_data;

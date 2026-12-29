@@ -74,6 +74,7 @@ struct http_request {
 	const char *protocol;
 	const char *host;
 	const char *port;
+	const char **header_fields;
 };
 
 int http_client_req(int sock, struct http_request *req, int32_t timeout, void *user_data);

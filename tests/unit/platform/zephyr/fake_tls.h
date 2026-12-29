@@ -32,6 +32,7 @@ struct fake_tls {
 	int handshakes; /**< The ones that were successful */
 	int waits;	/**< How many times we waited for data */
 	int discarded;	/**< How many connections do not stay in Zephyr after close() */
+	int tunnels;	/**< How many TLS sockets have used another connection */
 
 	/* The certificates that are trusted */
 

@@ -65,6 +65,18 @@ target_compile_definitions(test_download_zephyr_https PRIVATE
     CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG=3151
 )
 
+# The proxy of NuttX and Zephyr
+ocre_add_unit_test(proxy
+    SOURCES
+        proxy.c
+    LIBRARIES
+        OcreCommon
+)
+
+target_include_directories(test_proxy PRIVATE
+    ../../../src/platform/include
+)
+
 # The lock of the working directory on Zephyr, which is a list in memory
 ocre_add_unit_test(lock_zephyr
     SOURCES

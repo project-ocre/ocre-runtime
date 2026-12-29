@@ -203,7 +203,7 @@ The options are the same as for [`container create`](#container-create), which a
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
-Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: zephyr --> On Zephyr, it has [no input](../modes/monolithic.md#input-and-output).<!-- end -->
+Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: zephyr --> On Zephyr, there are [some differences](../modes/monolithic.md#input-and-output).<!-- end -->
 
 ### `container start`
 
@@ -411,7 +411,7 @@ http and https URLs are supported. With https, the certificate of the server and
 | Expired certificates | Refused | Refused with an [option of the build](../../building/application/NuttxConfiguration.md#expired-certificates). In our samples it is off, so they are accepted, because the boards do not know the date | The same, with [this option](../../building/application/ZephyrConfiguration.md#expired-certificates) |
 | A server with https that does not tell the length of the image | Refused only with HTTP/1 | Refused, except if the server ends the encryption before it closes the connection | Refused |
 | Length of the URL of a redirection | No limit | 2500 characters in our firmware. For your own, [choose it](../../how-it-works/Platform.md#nuttx) | 2048 characters |
-| Proxy | From the usual environment variables, such as `https_proxy` | Not supported | Not supported |
+| [Proxy](#a-proxy-for-the-downloads) | From the usual environment variables, such as `https_proxy` | The same | The same |
 | Time to connect to the server | 60 seconds | 60 seconds with http. With https, the network of NuttX decides | 3 seconds by default, with an [option of the build](../../building/application/ZephyrConfiguration.md#servers) |
 | Two downloads at the same time | Possible, but not of the same image | The second one fails | The second one fails |
 | Progress | Shown, if the output is a terminal | Not shown | Not shown |
@@ -441,6 +441,9 @@ The command prints `Failed to download 'URL'`, and after it the reason.<!-- only
 | `The certificate of the server is not for '...'` | The URL must have one of the names in the certificate. An IP address only works if it is there |
 | `This firmware has no trusted certificates for https` | Choose them in the build <!-- only: nuttx, zephyr --> |
 | `The certificate of '...' is not accepted: 0x...` | There is another problem with the certificate. The number is the one of Mbed TLS <!-- only: nuttx, zephyr --> |
+| `The proxy in '...' is not valid` | Check the value of this [variable](#a-proxy-for-the-downloads) <!-- only: nuttx, zephyr --> |
+| `The proxy needs another user or password` | They are in the [variable](#a-proxy-for-the-downloads) too <!-- only: nuttx, zephyr --> |
+| `The proxy does not connect to '...'` | Check if the proxy allows this server and its port <!-- only: nuttx, zephyr --> |
 | `Failed to create file`, or `Failed to write the file` | There is no space, or the user cannot write there |
 | `Not enough memory` | Stop a container, and try it again |
 | `Another download of this image is still running` | Wait until it has ended |
@@ -450,6 +453,52 @@ The command prints `Failed to download 'URL'`, and after it the reason.<!-- only
 | `Failed to prepare https` | The same on NuttX. In QEMU, check if it has the [device for random numbers](../../building/boards/nuttx/qemu.md#start). The number is the one of Mbed TLS <!-- only: nuttx --> |
 
 On Linux, there can also be other texts, which come from `libcurl`.
+
+#### A proxy for the downloads
+
+If the device can only reach the servers through a proxy, these environment variables have it, on all the systems:
+
+| Variable | What it is |
+|----------|------------|
+| `http_proxy` | The proxy for http, such as `http://proxy.example.com:3128`. It can have a user and a password: `http://user:password@proxy.example.com:3128`. Write `%40` for a `@` in the password |
+| `https_proxy` | The same for https. The proxy only connects us to the server, and cannot see or change the image |
+| `no_proxy` | The servers that are used without the proxy, separated by commas, such as `example.com,192.0.2.1`. This is also for the names that end with `.example.com`. `*` is for all |
+
+Each URL of a redirection can need another proxy, or none.
+
+The variables have to be the ones of the program that downloads the image:
+
+- Daemonless on Linux: the ones of the `ocre` command. <!-- only: daemonless -->
+- With the daemon: the ones of `ocred`, for example [in its service](../Packages.md#security-of-the-daemon). <!-- only: daemon -->
+- NuttX: the ones of `ocred`. Set them in the shell before you start it: <!-- only: nuttx -->
+
+  <!-- only: nuttx -->
+
+  ```text
+  nsh> pkill -15 ocred
+  nsh> set http_proxy http://proxy.example.com:3128
+  nsh> set https_proxy http://proxy.example.com:3128
+  nsh> ocred &
+  ```
+
+  <!-- end -->
+
+- Zephyr: there is only one environment, for the complete firmware. If the application has `CONFIG_POSIX_ENV_SHELL`, as our firmware, the shell can change it: <!-- only: zephyr -->
+
+  <!-- only: zephyr -->
+
+  ```text
+  ocre:~$ posix env set http_proxy=http://proxy.example.com:3128
+  ocre:~$ posix env set https_proxy=http://proxy.example.com:3128
+  ```
+
+  <!-- end -->
+
+<!-- only: nuttx, zephyr -->
+
+On NuttX and Zephyr, the variables are lost when the device restarts. Your application can set them with `setenv()`, on NuttX before it starts `ocred`. There are also some limits: the proxy always needs a port, it cannot be a SOCKS proxy, the connection to it cannot have https, and `no_proxy` cannot have a range of addresses such as `192.0.2.0/24`.
+
+<!-- end -->
 
 #### Trust other certificates on Linux
 

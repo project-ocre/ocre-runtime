@@ -10,6 +10,8 @@
 
 #include <stddef.h>
 
+#define ARG_UNUSED(argument)		   (void)(argument)
+
 #define MIN(a, b)			   ((a) < (b) ? (a) : (b))
 
 #define ARRAY_SIZE(array)		   (sizeof(array) / sizeof((array)[0]))

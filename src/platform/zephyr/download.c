@@ -27,7 +27,9 @@
 #include <zephyr/sys/util.h>
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+#include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
+#include <zephyr/sys/fdtable.h>
 #include <zephyr/net/tls_credentials.h>
 #endif
 
@@ -41,6 +43,7 @@
 #include <ocre/platform/download.h>
 
 #include "../common/download.h"
+#include "../common/proxy.h"
 
 /* Zephyr also counts the generator of native_sim as a source for keys, but its numbers are always the same ones */
 
@@ -64,6 +67,7 @@ struct download {
 	/* The last request */
 	int sock;
 	bool https;
+	bool from_proxy; /* The answer comes from a proxy, which can also have its own ones */
 	bool headers_complete;
 	bool has_length;
 	bool redirected;
@@ -272,7 +276,9 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 	if (rsp->http_status_code != HTTP_200_OK) {
 		/* There is none if the server has closed the connection before */
 
-		if (rsp->http_status_code) {
+		if (download->from_proxy && rsp->http_status_code == HTTP_407_PROXY_AUTHENTICATION_REQUIRED) {
+			fail(ERROR_PROXY_LOGIN);
+		} else if (rsp->http_status_code) {
 			fail(ERROR_STATUS, rsp->http_status_code);
 		}
 
@@ -456,6 +462,99 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
 	return sock;
 }
 
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+/* With a proxy, TLS has to use a connection that already exists. But a TLS socket of Zephyr always opens its own one,
+ * as a normal socket for TCP. So this is another kind of socket, which only exists for this moment, and gives it the
+ * connection to the proxy.
+ */
+static struct {
+	int sock;
+	k_tid_t thread;
+	struct socket_op_vtable functions;
+} tunnel = {.sock = -1};
+
+static bool wants_tunnel(int family, int type, int protocol)
+{
+	ARG_UNUSED(family);
+
+	return tunnel.sock >= 0 && tunnel.thread == k_current_get() && type == SOCK_STREAM && protocol == IPPROTO_TCP;
+}
+
+static int connect_tunnel(void *obj, const struct net_sockaddr *address, net_socklen_t len)
+{
+	/* It is already connected */
+
+	ARG_UNUSED(obj);
+	ARG_UNUSED(address);
+	ARG_UNUSED(len);
+
+	return 0;
+}
+
+static int take_tunnel(int family, int type, int protocol)
+{
+	const struct fd_op_vtable *functions;
+	const int sock = tunnel.sock;
+
+	ARG_UNUSED(family);
+	ARG_UNUSED(type);
+	ARG_UNUSED(protocol);
+
+	void *obj = zvfs_get_fd_obj_and_vtable(sock, &functions, NULL);
+	if (!obj) {
+		return -1;
+	}
+
+	/* Everything else is the same as before. There is only one download at a time. */
+
+	tunnel.functions = *CONTAINER_OF(functions, struct socket_op_vtable, fd_vtable);
+	tunnel.functions.connect = connect_tunnel;
+	tunnel.sock = -1;
+	zvfs_finalize_typed_fd(sock, obj, &tunnel.functions.fd_vtable, ZVFS_MODE_IFSOCK);
+
+	return sock;
+}
+
+/* Before all the others */
+NET_SOCKET_REGISTER(ocre_tunnel, 10, NET_AF_UNSPEC, wants_tunnel, take_tunnel);
+
+/* Returns the TLS socket, or -1 on error. The connection to the proxy belongs to it, or is closed. */
+static int start_tls(int sock, const char *hostname)
+{
+	/* Nobody uses the address, but TLS needs one */
+
+	struct sockaddr_storage peer = {0};
+	socklen_t len = sizeof(peer);
+
+	if (getpeername(sock, (struct sockaddr *)&peer, &len)) {
+		fail(ERROR_ANSWER);
+		close(sock);
+		return -1;
+	}
+
+	const struct addrinfo address = {
+		.ai_family = peer.ss_family,
+		.ai_socktype = SOCK_STREAM,
+		.ai_addr = (struct sockaddr *)&peer,
+		.ai_addrlen = len,
+	};
+
+	tunnel.thread = k_current_get();
+	tunnel.sock = sock;
+
+	const int ret = connect_server(&address, hostname, true);
+
+	if (tunnel.sock >= 0) {
+		/* There was a problem before it was used */
+
+		close(tunnel.sock);
+		tunnel.sock = -1;
+	}
+
+	return ret;
+}
+#endif
+
 /* Connect to the first address that works. Returns the socket, or -1 on error.
  *
  * Do not ask for both families at once: if the DNS server does not answer for IPv6, getaddrinfo() of Zephyr 4.5.1
@@ -487,6 +586,32 @@ static int connect_name(const char *hostname, const char *port, bool https)
 	if (!found) {
 		fail(ERROR_ADDRESS, hostname);
 	}
+
+	return sock;
+}
+
+/* Connect to the server, or to the proxy. host is the name for the Host header. Returns the socket, or -1 on error. */
+static int connect_for_url(const struct proxy *proxy, const char *hostname, const char *host, const char *port,
+			   bool https)
+{
+	if (!proxy->url) {
+		return connect_name(hostname, port, https);
+	}
+
+	const int sock = connect_name(proxy->host, proxy->port, false);
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	if (https && sock >= 0) {
+		if (ask_proxy(sock, proxy, host, port)) {
+			close(sock);
+			return -1;
+		}
+
+		return start_tls(sock, hostname);
+	}
+#else
+	(void)host;
+#endif
 
 	return sock;
 }
@@ -575,6 +700,7 @@ static int send_request(struct download *download, const char *url, const char *
 	char *hostname = NULL;
 	char *host = NULL;
 	char *response = NULL;
+	struct proxy proxy = {0};
 
 	/* Parse URL */
 
@@ -653,7 +779,11 @@ static int send_request(struct download *download, const char *url, const char *
 
 	/* Connection */
 
-	sock = connect_name(hostname, port_str, https);
+	if (find_proxy(&proxy, url)) {
+		goto finish;
+	}
+
+	sock = connect_for_url(&proxy, hostname, host, port_str, https);
 	if (sock < 0) {
 		goto finish;
 	}
@@ -665,12 +795,18 @@ static int send_request(struct download *download, const char *url, const char *
 		.on_header_value = header_value_cb,
 		.on_headers_complete = headers_complete_cb,
 	};
+	const char *headers[] = {proxy.headers, NULL};
+	const bool for_proxy = proxy.url && !https;
 	struct http_request req;
 
 	memset(&req, 0, sizeof(req));
 
 	req.method = HTTP_GET;
-	req.url = url + parsed_url.field_data[UF_PATH].off;
+
+	/* A proxy has to know the server too. With https, it does not see the request. */
+
+	req.url = for_proxy ? url : url + parsed_url.field_data[UF_PATH].off;
+	req.header_fields = for_proxy && *proxy.headers ? headers : NULL;
 	req.host = host;
 
 	/* The server needs it in the Host header, to know which of its sites this is for */
@@ -688,6 +824,7 @@ static int send_request(struct download *download, const char *url, const char *
 
 	download->sock = sock;
 	download->https = https;
+	download->from_proxy = for_proxy;
 	download->headers_complete = false;
 	download->redirected = false;
 	download->name_len = 0;
@@ -719,6 +856,7 @@ finish:
 		close(sock);
 	}
 
+	free_proxy(&proxy);
 	free(host);
 	free(hostname);
 

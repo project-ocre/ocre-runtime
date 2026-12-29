@@ -32,6 +32,9 @@ extern char fake_request[4096];
 /** Its Host header */
 extern char fake_host[128];
 
+/** The first line that the caller has added to the header, without its end. Empty if there is none. */
+extern char fake_header[128];
+
 /** The time limit that the HTTP client got for it, in milliseconds */
 extern int fake_timeout;
 
