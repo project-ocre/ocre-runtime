@@ -23,8 +23,8 @@ struct ocre_error;
  * that.
  *
  * @param images_dir The directory of the images
- * @param names The images, ending with NULL. Each is a name, or "sha256:" with a complete digest, and then the image
- * has no name in the file.
+ * @param names The images, ending with NULL. Each is what ocre_oci_store_find() takes. With a digest,
+ * the image has no name in the file.
  * @param fd Where to write to. It can be a pipe or a socket.
  * @param error Why it failed. Can be NULL.
  *

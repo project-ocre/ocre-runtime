@@ -82,6 +82,11 @@ ocre_add_unit_test(oci_save
     WRAP write
 )
 
+ocre_add_unit_test(oci_store
+    SOURCES store.c
+    LIBRARIES OcreTestOci
+)
+
 ocre_add_unit_test(oci_images
     SOURCES images.c
     LIBRARIES OcreTestOci
