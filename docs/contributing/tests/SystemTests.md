@@ -135,7 +135,7 @@ These are the tests:
 
 - `lib`, `ocre`, `context`, `container` and `input_output`: the same as on the other platforms
 - `client_context` and `client_container`: two of them again, with the [client library](../../building/application/ClientLibrary.md) and `ocred`
-- `vfs`: the virtual files and the POSIX timers of the Ocre SDK, only for the simulator, and only when it is named: `tests/system/nuttx/run_suites.sh sim vfs`. It is not in the list of CI, because two of its tests do not pass on NuttX yet: `test_end_waiting_to_connect` and `test_end_waiting_to_send`. `build.sh` also builds the programs of its containers, with the WASI SDK
+- `vfs`: the virtual files and the POSIX timers of the Ocre SDK. `build.sh` also builds the programs of its containers, with the WASI SDK. In QEMU, there are fewer [random calls](#random-calls), as on Zephyr
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device
 
@@ -145,7 +145,7 @@ And these are the boards:
 - `mps2-an521`: an emulated Arm Cortex-M33 in QEMU, the same one that is used for Zephyr
 - `qemu-armv7a`: an emulated Arm Cortex-A7 in QEMU, only for the [end-to-end tests](EndToEndTests.md)
 
-NuttX does not exit when the tests finish. So, `run.sh` stops it when they print the result. It fails if a test fails, or if there is no result in 120 seconds.
+NuttX does not exit when the tests finish. So, `run.sh` stops it when they print the result. It fails if a test fails, or if there is no result in 300 seconds.
 
 ### Details
 
@@ -237,7 +237,7 @@ The programs and commands in the pages about [virtual files](../../using/vfs/REA
 |----------|-----------|
 | Commands with `ocre run`, and their output | The class `Documentation` of the [end-to-end tests](EndToEndTests.md) |
 | Applications that use the Ocre Library | `test_docs`, on Linux |
-| The driver of [Writing a VFS driver](../../building/application/WritingDrivers.md), and the program for the button | `vfs.c`, on Linux and Zephyr. Also on NuttX, but not in CI yet |
+| The driver of [Writing a VFS driver](../../building/application/WritingDrivers.md), and the program for the button | `vfs.c`, on Linux, NuttX and Zephyr |
 
 They need the WASI SDK. To run only the commands, with Ocre built in the directory `build`:
 

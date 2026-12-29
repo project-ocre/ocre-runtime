@@ -55,7 +55,7 @@ Start with the quickest one that covers your change:
 | `src/programs/zephyr` | System (`shell`) and end-to-end on Zephyr |
 | `src/shell`, `docs/using/cli` | Unit, end-to-end for all the targets, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/platform/linux` | Unit, and end-to-end with the [pins of the kernel](EndToEndTests.md#pins-on-linux) |
-| `src/vfs`, `src/platform/nuttx/gpio.c`, `src/platform/zephyr/gpio.c` | Unit, system on Linux and Zephyr, end-to-end on NuttX (there, the [system test](SystemTests.md#nuttx) `vfs` is not complete yet) |
+| `src/vfs`, `src/platform/nuttx/gpio.c`, `src/platform/zephyr/gpio.c` | Unit, system on all the systems, end-to-end on NuttX |
 | `docs/using/vfs`, and the other pages about virtual files | System and end-to-end on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) and the options of the drivers, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/ipc`, `src/programs/daemon/client` | Unit, system of the daemon and daemonless, end-to-end on NuttX and Zephyr |
 | `src/programs/daemon/ocred` | Unit, system of the daemon and daemonless |
@@ -170,7 +170,7 @@ CI runs all of this for each pull request, except for the tests on real hardware
 ## Add a test
 
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
-- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, NuttX and Zephyr, and the last three also with the daemon and daemonless. For the virtual files, the file is `vfs.c`, on Linux and Zephyr, and on NuttX, but [not in CI yet](SystemTests.md#nuttx).
+- For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, NuttX and Zephyr, and the last three also with the daemon and daemonless. For the virtual files, the file is `vfs.c`, also on all three.
 - For a command, or for what the user sees, add a case to the [end-to-end tests](EndToEndTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless, and for the firmware with NuttX and with Zephyr. Every documented command and option needs one, or this test fails.
 - For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
 

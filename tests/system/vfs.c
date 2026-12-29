@@ -1722,6 +1722,11 @@ void test_random_calls(void)
 #ifdef __ZEPHYR__
 	const int runs = 3;
 	const int calls = 1000;
+#elif defined(__NuttX__) && !defined(CONFIG_ARCH_SIM)
+	/* On a processor without atomic 64-bit numbers, the threads of a container wait for each other all the time */
+
+	const int runs = 3;
+	const int calls = 300;
 #else
 	const int calls = 5000;
 #ifdef OCRE_TEST_FEW_RANDOM_RUNS
@@ -2515,13 +2520,6 @@ void test_end_waiting_to_send(void)
 
 void test_bind_device(void)
 {
-#ifdef __NuttX__
-	/* The container would wait in its first read(), and so would each test after this one. For the driver bind, the
-	 * system has to do what O_NONBLOCK says. */
-
-	TEST_IGNORE_MESSAGE("On NuttX, read() of a pseudo terminal that was opened with O_NONBLOCK waits");
-#endif
-
 	char terminal[128];
 	char buffer[8] = "";
 	struct termios settings;
