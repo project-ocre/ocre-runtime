@@ -124,7 +124,8 @@ struct ocre_container {
 	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
 	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 	int typed_input; /* The same where it cannot read this itself, so who waits for it does this. -1 if not. */
-	int files[3];	 /* Only for one run, -1 for none. Check ocre_container_start_with_files(). */
+	const struct ocre_container_files *input_owner; /* The client that has given the input, only to compare it */
+	int files[3]; /* Only for one run, -1 for none. Check ocre_container_start_with_files(). */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -1657,6 +1658,26 @@ static int set_files_locked(struct ocre_container *container, const int stdio[3]
 #endif
 }
 
+static int set_input_locked(struct ocre_container *container, int stdin_fd)
+{
+	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN) {
+		LOG_DBG("Container '%s' was removed", container->id);
+#ifdef CAN_TYPE_INPUT
+	} else if (!container->detached && container->stdin_fd == STDIN_FILENO) {
+		container->typed_input = stdin_fd;
+		return 0;
+#endif
+	} else if (container->own_input < 0) {
+		LOG_ERR("The input of container '%s' cannot be changed", container->id);
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
+	} else {
+		return change_own_input(container, stdin_fd);
+#endif
+	}
+
+	return -1;
+}
+
 /* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
 static int start_container(struct ocre_container *container, const struct ocre_container_files *files,
 			   bool *not_started, int *exit_status, int cancel_fd, struct ocre_error *error)
@@ -1679,12 +1700,18 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 
 	/* Only now. If somebody else has started it, that run keeps its files. */
 
+	/* cppcheck-suppress knownConditionTrueFalse ; it always fails on a system that cannot copy file descriptors */
 	if (files && files->own && set_files_locked(container, files->own, error)) {
 		goto finish;
 	}
 
 	if (files && files->foreground) {
 		set_foreground_locked(container, files->foreground[0], files->foreground[1]);
+	}
+
+	if (files && files->input) {
+		set_input_locked(container, *files->input);
+		container->input_owner = files;
 	}
 
 	/* Before it runs, because it could reset the device */
@@ -1770,6 +1797,13 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 	}
 
 finish:
+	/* The input belongs to the caller. If somebody else has started the container again, it is not ours anymore. */
+
+	if (files && container->input_owner == files) {
+		container->input_owner = NULL;
+		set_input_locked(container, -1);
+	}
+
 	unlock(container);
 
 	return ret;
@@ -2486,8 +2520,6 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
 
 int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 {
-	int ret = -1;
-
 	if (!container) {
 		LOG_ERR("Invalid container");
 		return -1;
@@ -2495,20 +2527,7 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 
 	lock(container);
 
-	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN) {
-		LOG_DBG("Container '%s' was removed", container->id);
-#ifdef CAN_TYPE_INPUT
-	} else if (!container->detached && container->stdin_fd == STDIN_FILENO) {
-		container->typed_input = stdin_fd;
-		ret = 0;
-#endif
-	} else if (container->own_input < 0) {
-		LOG_ERR("The input of container '%s' cannot be changed", container->id);
-#ifdef CONFIG_OCRE_CONTAINER_INPUT
-	} else {
-		ret = change_own_input(container, stdin_fd);
-#endif
-	}
+	const int ret = set_input_locked(container, stdin_fd);
 
 	unlock(container);
 

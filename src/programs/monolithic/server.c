@@ -85,7 +85,6 @@ struct client {
 
 	struct ocre_container *foreground; /* The container that it waits for. It is killed if the user is gone. */
 	bool killing;			   /* The main thread uses it now, so it must stay valid */
-	struct ocre_container *input;	   /* It reads the input of this client. Only one client can do this. */
 };
 
 /* On NuttX, these keep their values after the program ends, so they are initialized each time that it starts */
@@ -127,49 +126,9 @@ static void forget_user(struct client *client)
 
 /* The next functions run in the thread of the client */
 
-/* Only one client can give its input to a container. If it already reads the one of another client, this one has to
- * keep it.
- */
-static void use_input(struct client *client, struct ocre_container *container)
-{
-	bool used = false;
-
-	pthread_mutex_lock(&mutex);
-
-	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		used = used || (clients[i].used && clients[i].input == container);
-	}
-
-	if (!used) {
-		client->input = container;
-	}
-
-	pthread_mutex_unlock(&mutex);
-
-	if (!used) {
-		ocre_container_set_input(container, client->fds[STDIN_FILENO]);
-	}
-}
-
-/* The user has to get it back. If the container was removed, this fails, but then it is already closed. */
-static void release_input(struct client *client)
-{
-	if (client->input) {
-		ocre_container_set_input(client->input, -1);
-
-		pthread_mutex_lock(&mutex);
-		client->input = NULL;
-		pthread_mutex_unlock(&mutex);
-	}
-}
-
 static void set_foreground(void *arg, struct ocre_container *container, bool keep)
 {
 	struct client *client = arg;
-
-	if (container) {
-		use_input(client, container);
-	}
 
 	pthread_mutex_lock(&mutex);
 
@@ -180,10 +139,6 @@ static void set_foreground(void *arg, struct ocre_container *container, bool kee
 	}
 
 	pthread_mutex_unlock(&mutex);
-
-	if (!container) {
-		release_input(client);
-	}
 
 	/* The user could already be gone */
 

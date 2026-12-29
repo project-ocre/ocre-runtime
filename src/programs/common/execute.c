@@ -97,6 +97,7 @@ static void start(const struct ocred_execution *execution, struct ocre_container
 	}
 
 	files.foreground = &execution->fds[STDOUT_FILENO];
+	files.input = &execution->fds[STDIN_FILENO];
 	execution->set_foreground(execution->arg, container, keep);
 
 	/* Without "keep", the container ends if the user is gone, so this always gets its exit status */
