@@ -234,7 +234,7 @@ static void test_result(void)
 
 	assert_contains("Ocre version:", version);
 	assert_contains("Mode: monolithic\r\n", version);
-	assert_contains("print_args.wasm", run("ocre image ls", 0));
+	assert_contains("print_args", run("ocre image ls", 0));
 	assert_contains("ID\tSTATUS\tIMAGE", run("ocre ps", 0));
 }
 
@@ -263,9 +263,9 @@ static void test_long_message(void)
 static void test_container(void)
 {
 	for (int i = 0; i < 2; i++) {
-		assert_contains("id", run("ocre run -d -n id print_args.wasm one", 0));
+		assert_contains("id", run("ocre run -d -n id print_args one", 0));
 		assert_contains("0", run("ocre wait id", 0));
-		assert_contains("id\tEXITED\tprint_args.wasm", run("ocre ps", 0));
+		assert_contains("id\tEXITED\tprint_args", run("ocre ps", 0));
 		assert_contains("argv[1]=one\r\n", run("ocre logs id", 0));
 		assert_contains("id", run("ocre rm id", 0));
 	}
@@ -282,7 +282,7 @@ static void test_attach(void)
 {
 	start_users();
 
-	type(&alice, "ocre run -d -i -n id cat.wasm\r");
+	type(&alice, "ocre run -d -i -n id cat\r");
 	expect(&alice, "\nid\r\n");
 	type(&alice, "ocre attach id\r");
 	type(&bob, "ocre attach id\r");
@@ -309,7 +309,7 @@ static void test_attach(void)
 	expect(&bob, "still running");
 	expect(&bob, "bob:~$ ");
 	type(&bob, "ocre ps\r");
-	expect(&bob, "id\tRUNNING\tcat.wasm");
+	expect(&bob, "id\tRUNNING\tcat");
 
 	/* The other one kills the container */
 
@@ -333,7 +333,7 @@ static void test_attach_long_line(void)
 	memset(line, 'x', sizeof(line) - 1);
 	line[sizeof(line) - 1] = '\0';
 
-	type(&alice, "ocre run -d -i -n id cat.wasm\r");
+	type(&alice, "ocre run -d -i -n id cat\r");
 	expect(&alice, "\nid\r\n");
 	type(&alice, "ocre attach --detach-keys ctrl-a id\r");
 	expect(&alice, "Attached");
@@ -362,8 +362,8 @@ static void test_follow_logs(void)
 {
 	start_users();
 
-	write_image(ocre, "cli.wasm", cli_wasm, sizeof(cli_wasm));
-	type(&alice, "ocre run -d -n id cli.wasm tick\r");
+	write_image(ocre, "cli", cli_wasm, sizeof(cli_wasm));
+	type(&alice, "ocre run -d -n id cli tick\r");
 	expect(&alice, "\nid\r\n");
 	expect(&alice, "alice:~$ ");
 	type(&bob, "ocre logs -f id\r");
@@ -397,13 +397,13 @@ static void test_foreground(void)
 {
 	start_users();
 
-	type(&bob, "ocre run --rm print_args.wasm one\r");
+	type(&bob, "ocre run --rm print_args one\r");
 	expect(&bob, "argv[1]=one\r\n");
 	expect(&bob, "bob:~$ ");
 
 	/* It can be started again from another one */
 
-	type(&bob, "ocre create -n id print_args.wasm two\r");
+	type(&bob, "ocre create -n id print_args two\r");
 	expect(&bob, "id\r\n");
 	expect(&bob, "bob:~$ ");
 
@@ -426,13 +426,13 @@ static void test_ctrl_c(void)
 {
 	start_users();
 
-	write_image(ocre, "cli.wasm", cli_wasm, sizeof(cli_wasm));
-	type(&bob, "ocre create -n id cli.wasm tick\r");
+	write_image(ocre, "cli", cli_wasm, sizeof(cli_wasm));
+	type(&bob, "ocre create -n id cli tick\r");
 	expect(&bob, "\nid\r\n");
 	expect(&bob, "bob:~$ ");
 
 	for (int i = 0; i < 2; i++) {
-		type(&bob, i ? "ocre start id\r" : "ocre run --rm cli.wasm tick\r");
+		type(&bob, i ? "ocre start id\r" : "ocre run --rm cli tick\r");
 		expect(&bob, "tick 001");
 		type(&bob, "\003");
 		expect(&bob, "bob:~$ ");
@@ -442,14 +442,14 @@ static void test_ctrl_c(void)
 	}
 
 	type(&bob, "ocre ps\r");
-	expect(&bob, "id\tSTOPPED\tcli.wasm\r\n");
+	expect(&bob, "id\tSTOPPED\tcli\r\n");
 	expect(&bob, "bob:~$ ");
 	TEST_ASSERT_NULL(strstr(bob.screen, "tick"));
 	type(&bob, "ocre rm id\r");
 	expect(&bob, "\nid\r\n");
 	expect(&bob, "bob:~$ ");
 
-	type(&alice, "ocre run -d -n id cli.wasm tick\r");
+	type(&alice, "ocre run -d -n id cli tick\r");
 	expect(&alice, "\nid\r\n");
 	expect(&alice, "alice:~$ ");
 
@@ -473,7 +473,7 @@ static void test_ctrl_c(void)
 	}
 
 	type(&bob, "ocre ps\r");
-	expect(&bob, "id\tRUNNING\tcli.wasm");
+	expect(&bob, "id\tRUNNING\tcli");
 	expect(&bob, "bob:~$ ");
 
 	/* What is typed at the beginning of a command is for the next one */
@@ -500,7 +500,7 @@ static void test_stuck_terminal(void)
 {
 	start_users();
 
-	type(&bob, "ocre run -n id cli.wasm tick\r");
+	type(&bob, "ocre run -n id cli tick\r");
 	expect(&bob, "tick 001");
 	set_stuck(&bob, true);
 
@@ -523,7 +523,7 @@ static void test_stuck_terminal(void)
 
 	/* The output comes back together with the terminal, also after the time when it is thrown away */
 
-	type(&bob, "ocre run --rm cli.wasm tick\r");
+	type(&bob, "ocre run --rm cli tick\r");
 	expect(&bob, "tick 001");
 	set_stuck(&bob, true);
 	k_msleep(7000);
@@ -539,7 +539,7 @@ static void test_lost_terminal(void)
 {
 	start_users();
 
-	type(&bob, "ocre run -n id cli.wasm tick\r");
+	type(&bob, "ocre run -n id cli tick\r");
 	expect(&bob, "tick 001");
 
 	k_mutex_lock(&bob.mutex, K_FOREVER);
@@ -557,7 +557,7 @@ static void test_lost_terminal(void)
 
 	/* A detached container continues */
 
-	type(&bob, "ocre run -d -n id cli.wasm tick\r");
+	type(&bob, "ocre run -d -n id cli tick\r");
 	expect(&bob, "\nid\r\n");
 	expect(&bob, "bob:~$ ");
 	type(&bob, "ocre logs -f id\r");
@@ -581,7 +581,7 @@ static void test_lost_terminal(void)
 /* Without a keyboard, there would be no way to leave */
 static void test_no_keyboard(void)
 {
-	assert_contains("id", run("ocre run -d -i -n id cat.wasm", 0));
+	assert_contains("id", run("ocre run -d -i -n id cat", 0));
 	assert_contains("not possible to attach", run("ocre attach id", 1));
 	assert_contains("not possible to follow", run("ocre logs -f id", 1));
 	assert_contains("id", run("ocre kill id", 0));

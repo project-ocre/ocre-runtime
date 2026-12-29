@@ -449,7 +449,7 @@ void test_runtime_engine_defaults(void)
 
 	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 
 #ifndef __ZEPHYR__
 	/* It writes to the output of this program, so this is a socket while it runs. Zephyr has no dup2(). */

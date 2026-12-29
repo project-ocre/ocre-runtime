@@ -29,9 +29,8 @@ struct ocre_context *context;
 struct ocre_container *hello_world;
 struct ocre_container *forever; /* It only exits when it is killed */
 
-/* The images written by the test. They are removed at the end of it, because without a daemon the image is only loaded
- * when the container starts. */
-static char created_images[2][256];
+/* The images of the test. They are removed at the end of it, because a container uses its image until then. */
+static char created_images[2][32];
 
 void setUp(void)
 {
@@ -43,10 +42,10 @@ void setUp(void)
 	context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 
-	write_image(context, "sleep.wasm", sleep_wasm, sizeof(sleep_wasm));
+	write_image(context, "sleep", sleep_wasm, sizeof(sleep_wasm));
 
-	hello_world = ocre_context_create_container(context, "hello-world.wasm", "hello", false, NULL, NULL);
-	forever = ocre_context_create_container(context, "sleep.wasm", NULL, true, NULL, NULL);
+	hello_world = ocre_context_create_container(context, "hello-world", "hello", false, NULL, NULL);
+	forever = ocre_context_create_container(context, "sleep", NULL, true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(hello_world);
 	TEST_ASSERT_NOT_NULL(forever);
 }
@@ -65,17 +64,17 @@ void tearDown(void)
 	int rc_hello_world = hello_world ? ocre_context_remove_container(context, hello_world, NULL) : 0;
 	int rc_forever = forever ? ocre_context_remove_container(context, forever, NULL) : 0;
 
-	remove_image(context, "sleep.wasm");
-
-	int rc_context = ocre_destroy_context(context);
-	ocre_deinitialize();
+	remove_image(context, "sleep");
 
 	for (size_t i = 0; i < sizeof(created_images) / sizeof(created_images[0]); i++) {
 		if (created_images[i][0]) {
-			unlink(created_images[i]);
+			ocre_context_remove_image(context, created_images[i], NULL);
 			created_images[i][0] = '\0';
 		}
 	}
+
+	int rc_context = ocre_destroy_context(context);
+	ocre_deinitialize();
 
 	TEST_ASSERT_EQUAL_INT(0, rc_hello_world);
 	TEST_ASSERT_EQUAL_INT(0, rc_forever);
@@ -201,7 +200,7 @@ void test_ocre_container_get_image_null(void)
 
 void test_ocre_container_get_image_forever(void)
 {
-	TEST_ASSERT_EQUAL_STRING("sleep.wasm", ocre_container_get_image(forever));
+	TEST_ASSERT_EQUAL_STRING("sleep", ocre_container_get_image(forever));
 }
 
 void test_ocre_container_get_id_null(void)
@@ -281,17 +280,11 @@ void test_ocre_container_stop_wamr(void)
 static struct ocre_container *create_from_bytes(const char *image, const uint8_t *data, size_t size,
 						const struct ocre_container_args *args)
 {
-	char *path = created_images[created_images[0][0] ? 1 : 0];
+	char *name = created_images[created_images[0][0] ? 1 : 0];
 
-	TEST_ASSERT_EQUAL_INT_MESSAGE('\0', path[0], "Too many images in the same test");
-	snprintf(path, sizeof(created_images[0]), "%s/images/%s", ocre_context_get_working_directory(context), image);
-
-	/* The functions from stdio.h do not use the filesystem of Zephyr on native_sim */
-
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL(size, write(fd, data, size));
-	TEST_ASSERT_EQUAL_INT(0, close(fd));
+	TEST_ASSERT_EQUAL_INT_MESSAGE('\0', name[0], "Too many images in the same test");
+	write_image(context, image, data, size);
+	snprintf(name, sizeof(created_images[0]), "%s", image);
 
 	struct ocre_container *container = ocre_context_create_container(context, image, NULL, true, args, NULL);
 
@@ -310,7 +303,7 @@ void test_ocre_container_main_without_start(void)
 		0x02, 0x00, 0x04, 'm',	'a',  'i',  'n',  0x00, 0x00, 0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b,
 	};
 
-	struct ocre_container *container = create_from_bytes("main.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("main", module, sizeof(module), NULL);
 
 	for (int i = 0; i < 2; i++) {
 		int status = -1;
@@ -333,7 +326,7 @@ void test_ocre_container_main_without_result(void)
 		'y',  0x02, 0x00, 0x04, 'm',  'a',  'i',  'n',	0x00, 0x00, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
 	};
 
-	struct ocre_container *container = create_from_bytes("main.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("main", module, sizeof(module), NULL);
 
 	/* The second time makes sure that the arguments of the container are not modified */
 
@@ -354,7 +347,7 @@ void test_ocre_container_filesystem_twice(void)
 	};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, false, &args, NULL);
+		ocre_context_create_container(context, "hello-world", NULL, false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	int status = -1;
@@ -373,7 +366,7 @@ void test_ocre_container_closed_connection(void)
 		.capabilities = (const char *[]){"filesystem", "networking", NULL},
 	};
 
-	struct ocre_container *container = create_from_bytes("sockets.wasm", sockets_wasm, sizeof(sockets_wasm), &args);
+	struct ocre_container *container = create_from_bytes("sockets", sockets_wasm, sizeof(sockets_wasm), &args);
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -433,7 +426,7 @@ void test_ocre_container_mount(void)
 
 	const struct ocre_container_args args = {.mounts = (const char *[]){mount, NULL}};
 
-	struct ocre_container *container = create_from_bytes("mount.wasm", module, sizeof(module), &args);
+	struct ocre_container *container = create_from_bytes("mount", module, sizeof(module), &args);
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -455,7 +448,7 @@ void test_ocre_container_kill_right_after_start(void)
 		0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b,
 	};
 
-	struct ocre_container *container = create_from_bytes("loop.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("loop", module, sizeof(module), NULL);
 
 	for (int i = 0; i < 100; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -492,7 +485,7 @@ void test_ocre_container_recursion(void)
 		0x0b, 0x09, 0x00, 0x20, 0x00, 0x10, 0x01, 0x41, 0x01, 0x6a, 0x0b,
 	};
 
-	struct ocre_container *container = create_from_bytes("recursion.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("recursion", module, sizeof(module), NULL);
 
 	/* It is aborted, and the others, which can be in the same process, are not affected */
 
@@ -552,7 +545,7 @@ void test_ocre_container_nested_calls(void)
 	module[position] |= calls & 0x7f;
 	module[position + 1] = calls >> 7;
 
-	struct ocre_container *container = create_from_bytes("calls.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("calls", module, sizeof(module), NULL);
 	int status = -1;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -594,7 +587,7 @@ void test_ocre_container_resolve_name(void)
 
 	const struct ocre_container_args args = {.capabilities = (const char *[]){"networking", NULL}};
 
-	struct ocre_container *container = create_from_bytes("resolve.wasm", module, sizeof(module), &args);
+	struct ocre_container *container = create_from_bytes("resolve", module, sizeof(module), &args);
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -614,7 +607,7 @@ void test_ocre_container_trap(void)
 		0x00, 0x06, '_',  's',	't',  'a',  'r',  't',	0x00, 0x00, 0x0a, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0b,
 	};
 
-	struct ocre_container *container = create_from_bytes("trap.wasm", module, sizeof(module), NULL);
+	struct ocre_container *container = create_from_bytes("trap", module, sizeof(module), NULL);
 
 	int status = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -642,7 +635,7 @@ void test_ocre_container_start_and_wait(void)
 
 	const struct ocre_container_args args = {.auto_remove = true};
 	struct ocre_container *removed =
-		ocre_context_create_container(context, "return1.wasm", "removed", false, &args, NULL);
+		ocre_context_create_container(context, "return1", "removed", false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(removed);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start_and_wait(removed, &status, -1, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(1, 0), status);
@@ -766,7 +759,7 @@ static void run_files_with_mount(const char **capabilities)
 		.mounts = (const char *[]){mount, NULL},
 	};
 
-	struct ocre_container *container = create_from_bytes("files.wasm", files_wasm, sizeof(files_wasm), &args);
+	struct ocre_container *container = create_from_bytes("files", files_wasm, sizeof(files_wasm), &args);
 
 	int status = -1;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -802,7 +795,7 @@ void test_ocre_container_not_executed(void)
 {
 	const struct ocre_container_args missing = {.mounts = (const char *[]){"/does/not/exist:/mnt", NULL}};
 
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world.wasm", NULL, true, &missing, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "hello-world", NULL, true, &missing, NULL));
 
 	/* The runtime engine opens the directories after the container is started, so the start succeeds */
 
@@ -814,7 +807,7 @@ void test_ocre_container_not_executed(void)
 	snprintf(mount, sizeof(mount), "%s:/mnt", directory);
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "hello-world.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "hello-world", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	remove_mount_source(directory);
 
@@ -839,7 +832,7 @@ void test_ocre_container_volume(void)
 
 	const struct ocre_container_args args = {.mounts = (const char *[]){"test-volume:/data", NULL}};
 
-	struct ocre_container *first = create_from_bytes("files.wasm", files_wasm, sizeof(files_wasm), &args);
+	struct ocre_container *first = create_from_bytes("files", files_wasm, sizeof(files_wasm), &args);
 
 	/* The volume is new, so there is no in.txt in it (see apps/files.c) */
 
@@ -855,7 +848,7 @@ void test_ocre_container_volume(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first, NULL));
 	host_check_content(directory, "out.txt", "pong");
 
-	struct ocre_container *second = create_from_bytes("files2.wasm", files_wasm, sizeof(files_wasm), &args);
+	struct ocre_container *second = create_from_bytes("files2", files_wasm, sizeof(files_wasm), &args);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(second, &status, -1, NULL));
@@ -885,7 +878,7 @@ void test_ocre_container_filesystem_isolated(void)
 	};
 	const struct ocre_container_args other_args = {.capabilities = capabilities};
 
-	struct ocre_container *late = create_from_bytes("late.wasm", files_wasm, sizeof(files_wasm), &late_args);
+	struct ocre_container *late = create_from_bytes("late", files_wasm, sizeof(files_wasm), &late_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(late, NULL));
 
 	char late_directory[256];
@@ -897,7 +890,7 @@ void test_ocre_container_filesystem_isolated(void)
 
 	TEST_ASSERT_TRUE(host_exists(late_directory, "ready.txt"));
 
-	struct ocre_container *other = create_from_bytes("other.wasm", files_wasm, sizeof(files_wasm), &other_args);
+	struct ocre_container *other = create_from_bytes("other", files_wasm, sizeof(files_wasm), &other_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other, NULL));
 
 	/* Nothing is mounted at /data, so the first five steps fail (see apps/files.c). The one in the root works. */
@@ -932,8 +925,8 @@ void test_ocre_container_shared_heap(void)
 	const char *capabilities[] = {"ocre:shared_heap", NULL};
 	const struct ocre_container_args args = {.capabilities = capabilities};
 	struct ocre_container *containers[] = {
-		create_from_bytes("a.wasm", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
-		create_from_bytes("b.wasm", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
+		create_from_bytes("a", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
+		create_from_bytes("b", shared_heap_wasm, sizeof(shared_heap_wasm), &args),
 	};
 	int previous = -1;
 
@@ -959,7 +952,7 @@ void test_ocre_container_shared_heap(void)
 void test_ocre_container_threads(void)
 {
 	const struct ocre_container_args args = {.argv = (const char *[]){"all", NULL}};
-	struct ocre_container *container = create_from_bytes("threads.wasm", threads_wasm, sizeof(threads_wasm), &args);
+	struct ocre_container *container = create_from_bytes("threads", threads_wasm, sizeof(threads_wasm), &args);
 
 	/* Each time, it creates threads until there are no more. So the ones of the last time must be free again. */
 
@@ -976,7 +969,7 @@ void test_ocre_container_threads(void)
 
 void test_ocre_container_threads_stop_and_kill(void)
 {
-	struct ocre_container *container = create_from_bytes("threads.wasm", threads_wasm, sizeof(threads_wasm), NULL);
+	struct ocre_container *container = create_from_bytes("threads", threads_wasm, sizeof(threads_wasm), NULL);
 
 	for (int i = 0; i < 2; i++) {
 		int status = -1;

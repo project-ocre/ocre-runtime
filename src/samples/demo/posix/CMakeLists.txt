@@ -21,7 +21,9 @@ set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads)
 target_link_libraries(ocre_demo PRIVATE Threads::Threads)
 
-add_dependencies(ocre_demo ${OCRE_DEMO_IMAGES})
+foreach(image IN ITEMS ${OCRE_DEMO_IMAGES})
+    add_dependencies(ocre_demo ocre_image_${image})
+endforeach()
 
 add_custom_target(run-demo
     COMMAND pwd

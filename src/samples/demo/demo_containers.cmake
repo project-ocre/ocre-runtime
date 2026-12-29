@@ -5,9 +5,9 @@
 
 # The images that main.c runs
 set(OCRE_DEMO_IMAGES
-    "hello-world.wasm"
-    "filesystem.wasm"
-    "shared-filesystem-writer.wasm"
-    "shared-filesystem-reader.wasm"
-    "sleep5_return0.wasm"
+    "hello-world"
+    "filesystem"
+    "shared-filesystem-writer"
+    "shared-filesystem-reader"
+    "sleep5_return0"
 )

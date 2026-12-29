@@ -443,7 +443,7 @@ static void run(const char **argv, const char **capabilities, const char **mount
 		.mounts = mounts,
 		.devices = devices,
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -646,11 +646,11 @@ void test_invalid_devices(void)
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		const struct ocre_container_args args = {.devices = LIST("/dev/ok=test", invalid[i])};
 
-		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &args), invalid[i]);
+		TEST_ASSERT_NULL_MESSAGE(create("vfs", &args), invalid[i]);
 	}
 
 	const struct ocre_container_args twice = {.devices = LIST("/dev/x=null", "/dev//x/=null")};
-	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+	TEST_ASSERT_NULL(create("vfs", &twice));
 
 	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&test_vfs_driver));
 }
@@ -694,7 +694,7 @@ void test_random(void)
 	/* Nobody owns them, so there can be several at the same time */
 
 	for (int i = 0; i < 2; i++) {
-		containers[i] = create("vfs.wasm", &args);
+		containers[i] = create("vfs", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 	}
 
@@ -742,7 +742,7 @@ void test_freopen(void)
 void test_poll_mixed(void)
 {
 	const struct ocre_container_args args = {.argv = LIST("poll_mixed"), .devices = LIST("/dev/tick=timer")};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -791,7 +791,7 @@ void test_documentation_driver(void)
 
 	for (int i = 0; i < 2; i++) {
 		const struct ocre_container_args args = {.devices = LIST(cases[i].device)};
-		struct ocre_container *container = create("room.wasm", &args);
+		struct ocre_container *container = create("room", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
 		temperature_set(values[0]);
@@ -813,7 +813,7 @@ void test_documentation_driver(void)
 	}
 
 	const struct ocre_container_args wrong = {.devices = LIST("/dev/room=temperature,unit=kelvin")};
-	TEST_ASSERT_NULL(create("room.wasm", &wrong));
+	TEST_ASSERT_NULL(create("room", &wrong));
 }
 
 /* Kills and stops a container that waits in a function. Check test_wait() in apps/vfs.c for the operations. The second
@@ -825,7 +825,7 @@ static void end_waiting_with(const char *operation, const char *device, const ch
 			.argv = LIST("wait", operation, stop ? "stop" : NULL),
 			.devices = LIST(device, second),
 		};
-		struct ocre_container *container = create("vfs.wasm", &args);
+		struct ocre_container *container = create("vfs", &args);
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(container, operation);
 
@@ -916,7 +916,7 @@ void test_messages_between_containers(void)
 	for (int i = 0; i < 2; i++) {
 		const struct ocre_container_args args = {.argv = LIST(tests[i]), .devices = LIST("/bus=messages")};
 
-		containers[i] = create("vfs.wasm", &args);
+		containers[i] = create("vfs", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
@@ -960,7 +960,7 @@ void test_stream_between_containers(void)
 			.devices = LIST(i ? "/client=stream,name=a" : "/server=stream,name=a,server"),
 		};
 
-		containers[i] = create("vfs.wasm", &args);
+		containers[i] = create("vfs", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
@@ -993,7 +993,7 @@ void test_pipe_between_containers(void)
 	const struct ocre_container_args args = {.argv = LIST("pipe_side"), .devices = LIST("/pipe=pipe,name=a")};
 
 	for (int i = 0; i < 2; i++) {
-		containers[i] = create("vfs.wasm", &args);
+		containers[i] = create("vfs", &args);
 		TEST_ASSERT_NOT_NULL(containers[i]);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 		wait_until_ready();
@@ -1159,7 +1159,7 @@ void test_network(void)
 
 	const struct ocre_container_args twice = {.capabilities = LIST("networking"), .devices = LIST("/net=null")};
 
-	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+	TEST_ASSERT_NULL(create("vfs", &twice));
 }
 
 void test_udp(void)
@@ -1325,13 +1325,13 @@ void test_invalid_bind(void)
 
 		const struct ocre_container_args args = {.devices = LIST("/dev/ok=test", device)};
 
-		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &args), device);
+		TEST_ASSERT_NULL_MESSAGE(create("vfs", &args), device);
 	}
 
 	/* The path of the source has to be absolute. Zephyr has no other paths. */
 
 	const struct ocre_container_args relative = {.devices = LIST("/dev/x=bind,src=.")};
-	TEST_ASSERT_NULL(create("vfs.wasm", &relative));
+	TEST_ASSERT_NULL(create("vfs", &relative));
 
 	snprintf(device, sizeof(device), "%s:/dir", directory);
 
@@ -1339,7 +1339,7 @@ void test_invalid_bind(void)
 		.mounts = LIST(device),
 		.devices = LIST("/dir=null"),
 	};
-	TEST_ASSERT_NULL(create("vfs.wasm", &mounted_twice));
+	TEST_ASSERT_NULL(create("vfs", &mounted_twice));
 
 	/* Without the mistakes, the same sources are accepted */
 
@@ -1349,7 +1349,7 @@ void test_invalid_bind(void)
 	snprintf(file, sizeof(file), "/dev/y=bind,src=%s/data,ro", directory);
 
 	const struct ocre_container_args valid = {.devices = LIST(device, file)};
-	struct ocre_container *container = create("vfs.wasm", &valid);
+	struct ocre_container *container = create("vfs", &valid);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
@@ -1392,7 +1392,7 @@ void test_bind_file(void)
 		.argv = LIST("bind_file"),
 		.devices = LIST(file, read_only, gone),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	remove_host(directory, "gone");
@@ -1458,7 +1458,7 @@ void test_bind_root(void)
 	/* The capability also mounts something there */
 
 	const struct ocre_container_args twice = {.capabilities = LIST("filesystem"), .devices = LIST(root)};
-	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+	TEST_ASSERT_NULL(create("vfs", &twice));
 
 	remove_directory(directory);
 }
@@ -1503,7 +1503,7 @@ static int try_memory(const char *device)
 			.argv = LIST(number),
 			.devices = LIST("/tick=timer", device, "/null=null"),
 		};
-		struct ocre_container *container = create("hostile.wasm", &args);
+		struct ocre_container *container = create("hostile", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -1533,13 +1533,13 @@ static void run_hostile(const char **capabilities)
 	fill_directory(directory);
 	snprintf(device, sizeof(device), "/ro=bind,ro,src=%s", directory);
 
-	write_image(context, "hostile.wasm", hostile_wasm, sizeof(hostile_wasm));
+	write_image(context, "hostile", hostile_wasm, sizeof(hostile_wasm));
 
 	const struct ocre_container_args args = {
 		.capabilities = capabilities,
 		.devices = LIST("/tick=timer", device, "/null=null"),
 	};
-	struct ocre_container *container = create("hostile.wasm", &args);
+	struct ocre_container *container = create("hostile", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -1562,7 +1562,7 @@ static void run_hostile(const char **capabilities)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-	remove_image(context, "hostile.wasm");
+	remove_image(context, "hostile");
 
 	/* This fails if there is anything else in them */
 
@@ -1743,13 +1743,13 @@ void test_random_calls(void)
 	input[0] = -1;
 
 	for (int i = seed; i < seed + runs; i++) {
-		run_random("vfs_random_threads.wasm", i, calls, i % 2 ? "net" : "wild-net");
+		run_random("vfs_random_threads", i, calls, i % 2 ? "net" : "wild-net");
 	}
 
 	for (int i = seed; i < seed + runs; i++) {
-		run_random("vfs_random.wasm", i, calls, NULL);
-		run_random("vfs_random.wasm", i, calls, "wild");
-		run_random("vfs_random_threads.wasm", i, calls, NULL);
+		run_random("vfs_random", i, calls, NULL);
+		run_random("vfs_random", i, calls, "wild");
+		run_random("vfs_random_threads", i, calls, NULL);
 	}
 }
 
@@ -1821,7 +1821,7 @@ void test_no_memory(void)
 				.mounts = LIST(data),
 				.devices = LIST("/test=test", "/dev/null=null", "/data/null=null"),
 			};
-			struct ocre_container *container = create("vfs.wasm", &args);
+			struct ocre_container *container = create("vfs", &args);
 
 			TEST_ASSERT_NOT_NULL(container);
 			TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -1858,7 +1858,7 @@ void test_no_memory_to_start(void)
 
 	create_directory(directory);
 	snprintf(mount, sizeof(mount), "%s:/mount", directory);
-	write_image(context, "start.wasm", start_first_wasm, sizeof(start_first_wasm));
+	write_image(context, "start", start_first_wasm, sizeof(start_first_wasm));
 
 	const struct ocre_container_args args = {
 		.mounts = LIST(mount),
@@ -1867,7 +1867,7 @@ void test_no_memory_to_start(void)
 
 	for (int n = 1;; n++) {
 		fail_alloc_start(n);
-		container = create("start.wasm", &args);
+		container = create("start", &args);
 
 		if (!fail_alloc_stop()) {
 			break;
@@ -1904,7 +1904,7 @@ void test_no_memory_to_start(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-	remove_image(context, "start.wasm");
+	remove_image(context, "start");
 	remove_directory(directory);
 
 	/* Without a start function, the virtual files are prepared after the instance exists, which is another path */
@@ -1912,7 +1912,7 @@ void test_no_memory_to_start(void)
 	const struct ocre_container_args later = {.argv = LIST("null"), .devices = LIST("/dev/null=null")};
 	int status = 0;
 
-	container = create("vfs.wasm", &later);
+	container = create("vfs", &later);
 	TEST_ASSERT_NOT_NULL(container);
 
 	fail_attach = -1;
@@ -1944,7 +1944,7 @@ void test_nothing_is_lost(void)
 		.mounts = LIST(data),
 		.devices = LIST("/dev/null=null", "/dev/tick=timer", "/test=test", echo),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 	int before = 0;
 
 	TEST_ASSERT_NOT_NULL(container);
@@ -1975,9 +1975,9 @@ static void run_start(const uint8_t *image, size_t size)
 {
 	const struct ocre_container_args args = {.devices = LIST("/null=null")};
 
-	write_image(context, "start.wasm", image, size);
+	write_image(context, "start", image, size);
 
-	struct ocre_container *container = create("start.wasm", &args);
+	struct ocre_container *container = create("start", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -1987,7 +1987,7 @@ static void run_start(const uint8_t *image, size_t size)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-	remove_image(context, "start.wasm");
+	remove_image(context, "start");
 }
 
 void test_start_function_is_first(void)
@@ -2014,20 +2014,20 @@ void test_usual_files(void)
 	make_directory(directory);
 	write_host_text(directory, "in.txt", "ping");
 	snprintf(mount, sizeof(mount), "%s:/data", directory);
-	write_image(context, "files.wasm", files_wasm, sizeof(files_wasm));
+	write_image(context, "files", files_wasm, sizeof(files_wasm));
 
 	const struct ocre_container_args args = {
 		.capabilities = LIST("filesystem"),
 		.mounts = LIST(mount),
 		.devices = LIST("/data/null=null"),
 	};
-	struct ocre_container *container = create("files.wasm", &args);
+	struct ocre_container *container = create("files", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	expect_success(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-	remove_image(context, "files.wasm");
+	remove_image(context, "files");
 
 	expect_host(directory, "out.txt", "pong");
 	remove_host(directory, "sub/f.txt");
@@ -2042,7 +2042,7 @@ void test_usual_files(void)
 void test_posix_timers(void)
 {
 	const struct ocre_container_args args = {.devices = LIST("/dev/timerfd=timerfd")};
-	struct ocre_container *container = create("posix_timers.wasm", &args);
+	struct ocre_container *container = create("posix_timers", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -2053,7 +2053,7 @@ void test_posix_timers(void)
 void test_threads(void)
 {
 	const struct ocre_container_args args = {.devices = LIST("/dev/tick=timer")};
-	struct ocre_container *container = create("vfs_threads.wasm", &args);
+	struct ocre_container *container = create("vfs_threads", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -2078,7 +2078,7 @@ void test_gpio_input(void)
 		.devices = LIST("/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=both",
 				"/dev/level=gpio,port=" GPIO_PORT ",pin=3"),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 
@@ -2095,7 +2095,7 @@ void test_gpio_input(void)
 	for (int i = 0; i < 5; i++) {
 		const struct ocre_container_args other_args = {.devices = LIST(others[i])};
 
-		TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), others[i]);
+		TEST_ASSERT_NULL_MESSAGE(create("vfs", &other_args), others[i]);
 	}
 
 	set_input(2, 0);
@@ -2131,11 +2131,11 @@ void test_gpio_one_owner(void)
 
 	/* Also not twice in the same container. When this fails, the pin is free again. */
 
-	TEST_ASSERT_NULL(create("vfs.wasm", &twice));
+	TEST_ASSERT_NULL(create("vfs", &twice));
 
 	for (int i = 0; i < 4; i++) {
 		const struct ocre_container_args args = {.devices = LIST(devices[i])};
-		struct ocre_container *owner = create("vfs.wasm", &args);
+		struct ocre_container *owner = create("vfs", &args);
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(owner, devices[i]);
 
@@ -2144,13 +2144,13 @@ void test_gpio_one_owner(void)
 		for (int j = 0; j < 4; j++) {
 			const struct ocre_container_args other_args = {.devices = LIST(devices[j])};
 
-			TEST_ASSERT_NULL_MESSAGE(create("vfs.wasm", &other_args), devices[j]);
+			TEST_ASSERT_NULL_MESSAGE(create("vfs", &other_args), devices[j]);
 			TEST_ASSERT_EQUAL_HEX32(setup, get_pin_setup(0));
 		}
 
 		/* The other pins are free */
 
-		struct ocre_container *other = create("vfs.wasm", &neighbor);
+		struct ocre_container *other = create("vfs", &neighbor);
 
 		TEST_ASSERT_NOT_NULL(other);
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
@@ -2164,7 +2164,7 @@ void test_gpio_name(void)
 		.argv = LIST("gpio_name"),
 		.devices = LIST("/dev/led=gpio,name=led1,out", "/dev/button=gpio,name=sw0,edge=both"),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	set_input(BUTTON_PIN, 1);
@@ -2213,18 +2213,18 @@ void test_gpio_led_strip(void)
 
 	/* The LEDs keep their level when the first container is removed. For the second one, they are off again. */
 
-	struct ocre_container *first = create("vfs.wasm", &args);
+	struct ocre_container *first = create("vfs", &args);
 	TEST_ASSERT_NOT_NULL(first);
 	expect_strip(0, 0, BRIGHTNESS);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first, NULL));
 	expect_success(first);
 	expect_strip(BRIGHTNESS, 0, 0);
-	TEST_ASSERT_NULL(create("vfs.wasm", &args));
+	TEST_ASSERT_NULL(create("vfs", &args));
 	expect_strip(BRIGHTNESS, 0, 0);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, first, NULL));
 	expect_strip(BRIGHTNESS, 0, 0);
 
-	struct ocre_container *second = create("vfs.wasm", &args);
+	struct ocre_container *second = create("vfs", &args);
 	TEST_ASSERT_NOT_NULL(second);
 	expect_strip(0, 0, BRIGHTNESS);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second, NULL));
@@ -2237,7 +2237,7 @@ void test_gpio_led_strip(void)
 	/* The strip does not get the color */
 
 	test_led_strip_fail(true);
-	TEST_ASSERT_NULL(create("vfs.wasm", &args));
+	TEST_ASSERT_NULL(create("vfs", &args));
 	test_led_strip_fail(false);
 	expect_strip(BRIGHTNESS, 0, 0);
 }
@@ -2288,7 +2288,7 @@ void test_gpio_more(void)
 			LIST("/dev/led=gpio,port=" GPIO_PORT ",pin=0,out", "/dev/level=gpio,port=" GPIO_PORT ",pin=3",
 			     "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=falling"),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	set_input(2, 0);
@@ -2311,7 +2311,7 @@ void test_documentation_button(void)
 	const struct ocre_container_args args = {
 		.devices = LIST("/dev/button=gpio,port=" GPIO_PORT ",pin=4,low,pull=up,edge=rising"),
 	};
-	struct ocre_container *container = create("button.wasm", &args);
+	struct ocre_container *container = create("button", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_TRUE(has_pull_up(4));
@@ -2372,7 +2372,7 @@ void test_no_shared_heap(void)
 		.devices = LIST("/dev/null=null"),
 	};
 
-	TEST_ASSERT_NULL(create("vfs.wasm", &args));
+	TEST_ASSERT_NULL(create("vfs", &args));
 }
 #endif
 
@@ -2393,7 +2393,7 @@ void test_races(void)
 			.mounts = LIST(data),
 			.devices = LIST("/data/data=null", "/data/sub/null=null"),
 		};
-		struct ocre_container *container = create("vfs_race.wasm", &args);
+		struct ocre_container *container = create("vfs_race", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -2527,7 +2527,7 @@ void test_bind_device(void)
 		.argv = LIST("bind_device"),
 		.devices = LIST(terminal, "/dev/zero=bind,src=/dev/zero,ro"),
 	};
-	struct ocre_container *container = create("vfs.wasm", &args);
+	struct ocre_container *container = create("vfs", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -2582,19 +2582,19 @@ void test_mmio_one_owner(void)
 	for (int i = 0; i < 8; i++) {
 		const struct ocre_container_args args = {.devices = LIST(device)};
 		const struct ocre_container_args other_args = {.devices = LIST(other_device)};
-		struct ocre_container *owner = create("vfs.wasm", &args);
+		struct ocre_container *owner = create("vfs", &args);
 
 		snprintf(other_device, sizeof(other_device), "/dev/x=mmio,addr=%p,size=%d%s",
 			 (void *)&registers[others[i].first], 4 * others[i].count, others[i].options);
 
-		struct ocre_container *other = create("vfs.wasm", &other_args);
+		struct ocre_container *other = create("vfs", &other_args);
 
 		TEST_ASSERT_NOT_NULL(owner);
 		TEST_ASSERT_TRUE_MESSAGE(others[i].allowed == (other != NULL), other_device);
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner, NULL));
 
 		if (!other) {
-			other = create("vfs.wasm", &other_args);
+			other = create("vfs", &other_args);
 			TEST_ASSERT_NOT_NULL_MESSAGE(other, other_device);
 		}
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));

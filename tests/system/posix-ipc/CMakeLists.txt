@@ -13,13 +13,13 @@ if(NOT CMAKE_C_COMPILER)
 endif()
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
-    "return0.wasm"
-    "return1.wasm"
-    "sleep5_return0.wasm"
-    "print_args.wasm"
-    "cat.wasm"
-    "hello-world.wasm"
-    "filesystem.wasm"
+    "return0"
+    "return1"
+    "sleep5_return0"
+    "print_args"
+    "cat"
+    "hello-world"
+    "filesystem"
 )
 
 include(../../sanitizer.cmake)

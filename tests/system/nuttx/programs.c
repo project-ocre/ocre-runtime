@@ -56,8 +56,8 @@ static int kill_program(int argc, char *argv[])
 	CHECK(context);
 
 	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", NULL, true,
-		&(const struct ocre_container_args){.stdin_fd = in[1], .stdout_fd = out[1]}, NULL);
+		context, "cat", NULL, true, &(const struct ocre_container_args){.stdin_fd = in[1], .stdout_fd = out[1]},
+		NULL);
 	CHECK(container);
 	CHECK(!ocre_container_start(container, NULL));
 

@@ -88,9 +88,9 @@ int main(int argc, char *argv[])
 
 	/* The last one would sleep for longer */
 
-	if (run(ocre, "hello-world.wasm", NULL, 0) || run(ocre, "filesystem.wasm", &filesystem, 0) ||
-	    run(ocre, "shared-filesystem-writer.wasm", &shared, 0) ||
-	    run(ocre, "shared-filesystem-reader.wasm", &shared, 0) || run(ocre, "sleep5_return0.wasm", NULL, 2)) {
+	if (run(ocre, "hello-world", NULL, 0) || run(ocre, "filesystem", &filesystem, 0) ||
+	    run(ocre, "shared-filesystem-writer", &shared, 0) || run(ocre, "shared-filesystem-reader", &shared, 0) ||
+	    run(ocre, "sleep5_return0", NULL, 2)) {
 		return 1;
 	}
 
