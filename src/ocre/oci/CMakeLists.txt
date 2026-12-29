@@ -18,6 +18,7 @@ target_sources(OcreOci
     names.c
     needs.c
     reference.c
+    tar.c
     text.c
     ../../miniz/miniz_tinfl.c
     ../../platform/common/sha256.c

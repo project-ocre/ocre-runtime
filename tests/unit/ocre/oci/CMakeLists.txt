@@ -54,6 +54,11 @@ ocre_add_unit_test(oci_files
     LIBRARIES OcreTestOci
 )
 
+ocre_add_unit_test(oci_tar
+    SOURCES tar.c
+    LIBRARIES OcreTestOci
+)
+
 ocre_add_unit_test(oci_layers
     SOURCES layers.c
     LIBRARIES OcreTestOci
