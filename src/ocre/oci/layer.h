@@ -35,7 +35,7 @@ struct ocre_oci_layer_options {
 
 	/**
 	 * Store a part of the tar file, or of the program. This is called before the digest is known, so do not use the
-	 * result before ocre_oci_layer_finish() has succeeded. Returns negative on failure. Can be NULL.
+	 * result before ocre_oci_layer_finish() has succeeded. Returns negative on failure, with errno. Can be NULL.
 	 */
 	int (*write)(void *context, const void *data, size_t size);
 	void *context; /**< For write */

@@ -1,0 +1,964 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <ocre/error.h>
+#include <ocre/platform/config.h>
+#include <ocre/platform/sha256.h>
+
+#include "../util/directory.h"
+#include "../util/file.h"
+#include "../util/rm_rf.h"
+#include "../util/string_array.h"
+#include "../util/unique_random_id.h"
+#include "document.h"
+#include "info.h"
+#include "layer.h"
+#include "load.h"
+#include "names.h"
+#include "reference.h"
+#include "store.h"
+#include "tar.h"
+
+#ifndef O_CLOEXEC
+/* There are no other processes, for example on Zephyr */
+#define O_CLOEXEC 0
+#endif
+
+#define BLOBS		 "blobs/sha256/"
+#define HEX_SIZE	 (2 * OCRE_OCI_DIGEST_SIZE)
+#define LABEL_PREFIX	 "org.project-ocre."
+#define NEED_PREFIX	 LABEL_PREFIX "need."
+#define READ_SIZE	 4096
+#define DEFAULT_PLATFORM "wasip1/wasm"
+
+struct ocre_oci_load {
+	struct ocre_oci_load_options options;
+	char *name; /* Complete, or NULL */
+	char *temporary_dir;
+	struct ocre_oci_tar *tar;
+	int fd; /* The part that is being stored, or -1 */
+	bool in_index;
+	bool is_old_docker; /* It has manifest.json, as each file of Docker */
+	char *index;	    /* index.json */
+	size_t index_size;
+};
+
+/* An image on its way from the file to its directory. A text of a document has a zero after it. */
+struct image {
+	struct ocre_oci_descriptor descriptor; /* Of the manifest */
+	char *index;			       /* NULL if there is none */
+	size_t index_size;
+	char *manifest_text;
+	char *config_text;
+	char *platform; /* In the index, or NULL */
+	struct ocre_oci_manifest manifest;
+	struct ocre_oci_config config;
+	struct ocre_oci_files files;
+	struct ocre_oci_info info;
+};
+
+static int no_memory(struct ocre_error *error)
+{
+	ocre_error_set(error, OCRE_ERROR_FAILED, "There is not enough memory");
+
+	return -1;
+}
+
+static int not_stored(struct ocre_error *error)
+{
+	ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be stored: %s", strerror(errno));
+
+	return -1;
+}
+
+static int invalid(struct ocre_error *error, const char *problem)
+{
+	ocre_error_set(error, OCRE_ERROR_FAILED, "The file is not valid: %s", problem);
+
+	return -1;
+}
+
+static void to_hex(const uint8_t *digest, char *hex)
+{
+	for (int i = 0; i < OCRE_OCI_DIGEST_SIZE; i++) {
+		sprintf(hex + 2 * i, "%02x", digest[i]);
+	}
+}
+
+/* Reading the file */
+
+static int close_part(struct ocre_oci_load *load, struct ocre_error *error)
+{
+	const int fd = load->fd;
+
+	load->fd = -1;
+	load->in_index = false;
+
+	return fd >= 0 && close(fd) ? not_stored(error) : 0;
+}
+
+static int add_entry(void *context, const struct ocre_oci_file *file, struct ocre_error *error)
+{
+	struct ocre_oci_load *load = context;
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char text[OCRE_OCI_DIGEST_TEXT_SIZE + 1];
+	const char *path = file->path;
+
+	if (close_part(load, error)) {
+		return -1;
+	}
+
+	if (!strncmp(path, "./", 2)) {
+		path += 2;
+	}
+
+	if (file->type != OCRE_OCI_FILE) {
+		return 0;
+	}
+
+	if (!strcmp(path, "index.json")) {
+		if (load->index || file->size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
+			return invalid(error, load->index ? "it has two index.json" : "index.json is too large");
+		}
+
+		load->index = calloc(1, (size_t)file->size + 1);
+		load->in_index = true;
+
+		return load->index ? 0 : no_memory(error);
+	}
+
+	if (!strcmp(path, "manifest.json")) {
+		load->is_old_docker = true;
+		return 0;
+	}
+
+	/* Nothing else is stored, so no name in the file can become a path here */
+
+	if (strncmp(path, BLOBS, strlen(BLOBS)) || strlen(path) != strlen(BLOBS) + HEX_SIZE) {
+		return 0;
+	}
+
+	snprintf(text, sizeof(text), "sha256:%s", path + strlen(BLOBS));
+	if (ocre_oci_digest_parse(text, digest)) {
+		return 0;
+	}
+
+	char *target = ocre_util_path("%s/%s", load->temporary_dir, path + strlen(BLOBS));
+	if (!target) {
+		return no_memory(error);
+	}
+
+	load->fd = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	free(target);
+
+	return load->fd < 0 ? not_stored(error) : 0;
+}
+
+static int write_all(int fd, const void *data, size_t size)
+{
+	const char *bytes = data;
+
+	while (size) {
+		const ssize_t written = write(fd, bytes, size);
+
+		if (written <= 0) {
+			errno = written ? errno : ENOSPC;
+			return -1;
+		}
+
+		bytes += written;
+		size -= (size_t)written;
+	}
+
+	return 0;
+}
+
+static int add_content(void *context, const void *data, size_t size, struct ocre_error *error)
+{
+	struct ocre_oci_load *load = context;
+
+	if (load->in_index) {
+		/* The size in the header was checked */
+
+		memcpy(load->index + load->index_size, data, size);
+		load->index_size += size;
+	} else if (load->fd >= 0 && write_all(load->fd, data, size)) {
+		return not_stored(error);
+	}
+
+	return 0;
+}
+
+static void report_invalid(void *context, const char *problem, struct ocre_error *error)
+{
+	(void)context;
+	invalid(error, problem);
+}
+
+static int too_large(void *context, struct ocre_error *error)
+{
+	(void)context;
+
+	return invalid(error, "it is too large");
+}
+
+/* The complete name: with its tag, and without a digest */
+static char *make_name(const char *text, struct ocre_error *error)
+{
+	struct ocre_oci_reference reference;
+
+	if (ocre_oci_reference_parse(text, &reference, error)) {
+		return NULL;
+	}
+
+	char *name = NULL;
+
+	if (reference.digest) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "An image cannot get a name with a digest, such as '%.256s'",
+			       text);
+	} else {
+		name = ocre_util_path("%s%s%s:%s", reference.host ? reference.host : "", reference.host ? "/" : "",
+				      reference.path, reference.tag);
+		if (!name) {
+			no_memory(error);
+		}
+	}
+
+	ocre_oci_reference_free(&reference);
+
+	return name;
+}
+
+static int create_temporary_dir(struct ocre_oci_load *load, struct ocre_error *error)
+{
+	char id[OCRE_RANDOM_ID_SIZE];
+
+	for (int i = 0; i < OCRE_RANDOM_ID_TRIES; i++) {
+		if (ocre_util_generate_random_id(id)) {
+			break;
+		}
+
+		free(load->temporary_dir);
+		load->temporary_dir = ocre_util_path("%s/.load-%s", load->options.images_dir, id);
+		if (!load->temporary_dir) {
+			return no_memory(error);
+		}
+
+		if (!mkdir(load->temporary_dir, 0755)) {
+			return 0;
+		}
+
+		if (errno != EEXIST) {
+			break;
+		}
+	}
+
+	not_stored(error);
+
+	/* It is not ours */
+
+	free(load->temporary_dir);
+	load->temporary_dir = NULL;
+
+	return -1;
+}
+
+struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *options, struct ocre_error *error)
+{
+	struct ocre_oci_load *load = calloc(1, sizeof(*load));
+
+	if (!load) {
+		no_memory(error);
+		return NULL;
+	}
+
+	const struct ocre_oci_tar_options tar_options = {
+		.max_size = INT64_MAX,
+		.entry = add_entry,
+		.content = add_content,
+		.invalid = report_invalid,
+		.too_large = too_large,
+		.context = load,
+	};
+
+	load->options = *options;
+	load->fd = -1;
+
+	if (options->name && !(load->name = make_name(options->name, error))) {
+		ocre_oci_load_destroy(load);
+		return NULL;
+	}
+
+	load->tar = ocre_oci_tar_create(&tar_options);
+	if (!load->tar) {
+		no_memory(error);
+	}
+
+	if (!load->tar || create_temporary_dir(load, error)) {
+		ocre_oci_load_destroy(load);
+		return NULL;
+	}
+
+	return load;
+}
+
+int ocre_oci_load_write(struct ocre_oci_load *load, const void *data, size_t size, struct ocre_error *error)
+{
+	return ocre_oci_tar_write(load->tar, data, size, error);
+}
+
+/* Storing the images */
+
+/* Returns the content of a document in the file, to be freed, or NULL on failure */
+static char *read_document(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor,
+			   struct ocre_error *error)
+{
+	char hex[HEX_SIZE + 1];
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	struct stat st;
+	size_t size = 0;
+	char *text = NULL;
+
+	to_hex(descriptor->digest, hex);
+
+	char *path = ocre_util_path("%s/%s", load->temporary_dir, hex);
+	if (!path) {
+		no_memory(error);
+		return NULL;
+	}
+
+	if (stat(path, &st)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is not complete: sha256:%s is missing", hex);
+	} else if (st.st_size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
+		invalid(error, "a document is too large");
+	} else if (!(text = ocre_util_read_file(path, &size))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
+	}
+
+	free(path);
+
+	if (!text) {
+		return NULL;
+	}
+
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+
+	if (!hash || ocre_platform_sha256_update(hash, text, size) || ocre_platform_sha256_finish(hash, digest)) {
+		no_memory(error);
+	} else if (size != descriptor->size || memcmp(digest, descriptor->digest, sizeof(digest))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is damaged: sha256:%s has another content", hex);
+	} else {
+		ocre_platform_sha256_destroy(hash);
+		return text;
+	}
+
+	ocre_platform_sha256_destroy(hash);
+	free(text);
+
+	return NULL;
+}
+
+static int write_output(void *context, const void *data, size_t size)
+{
+	const int *fd = context;
+
+	return *fd < 0 ? 0 : write_all(*fd, data, size);
+}
+
+static int read_input(int fd, struct ocre_oci_layer *layer, struct ocre_error *error)
+{
+	ssize_t count;
+	int ret = 0;
+	char *buffer = malloc(READ_SIZE);
+
+	if (!buffer) {
+		return no_memory(error);
+	}
+
+	while (!ret && (count = read(fd, buffer, READ_SIZE))) {
+		if (count < 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
+			ret = -1;
+		} else if (ocre_oci_layer_write(layer, buffer, (size_t)count, error)) {
+			ret = -1;
+		}
+	}
+
+	free(buffer);
+
+	return ret ? ret : ocre_oci_layer_finish(layer, error);
+}
+
+/* Check a layer, add its files to the table, and unpack it to new_path if that is not NULL */
+static int check_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index, const char *path,
+		       const char *new_path, struct ocre_error *error)
+{
+	int output = -1;
+	const struct ocre_oci_layer_options options = {
+		.descriptor = &image->manifest.layers[index],
+		.diff_id = image->config.diff_ids ? image->config.diff_ids[index] : NULL,
+		.max_size = load->options.max_size,
+		.index = index,
+		.files = &image->files,
+		.write = write_output,
+		.context = &output,
+	};
+	int ret = -1;
+
+	const int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		if (errno == ENOENT) {
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "The file is not complete: layer %u of the image is missing", index + 1);
+		} else {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
+		}
+
+		return -1;
+	}
+
+	if (new_path) {
+		output = open(new_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	}
+
+	if (new_path && output < 0) {
+		not_stored(error);
+	} else {
+		struct ocre_oci_layer *layer = ocre_oci_layer_create(&options, error);
+
+		ret = layer ? read_input(fd, layer, error) : -1;
+		ocre_oci_layer_destroy(layer);
+	}
+
+	if (output >= 0) {
+		if (!ret && fsync(output)) {
+			ret = not_stored(error);
+		}
+
+		if (close(output) && !ret) {
+			ret = not_stored(error);
+		}
+	}
+
+	close(fd);
+
+	return ret;
+}
+
+/* A file that is complete, but maybe not on the disk */
+static int move_file(const char *path, const char *new_path, struct ocre_error *error)
+{
+	const int fd = open(path, O_RDWR | O_CLOEXEC);
+
+	if (fd < 0 || fsync(fd)) {
+		not_stored(error);
+
+		if (fd >= 0) {
+			close(fd);
+		}
+
+		return -1;
+	}
+
+	close(fd);
+
+	return rename(path, new_path) ? not_stored(error) : 0;
+}
+
+static int store_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index,
+		       struct ocre_error *error)
+{
+	const struct ocre_oci_descriptor *descriptor = &image->manifest.layers[index];
+	const bool is_gzip = descriptor->media == OCRE_OCI_MEDIA_TAR_GZIP;
+	const char *images_dir = load->options.images_dir;
+	char blob[HEX_SIZE + 1];
+	char hex[HEX_SIZE + 1];
+	struct stat st;
+	int ret = -1;
+
+	/* It is stored under the digest of what is in it, so it is there only once */
+
+	to_hex(descriptor->digest, blob);
+	to_hex(image->config.diff_ids ? image->config.diff_ids[index] : descriptor->digest, hex);
+
+	char *source = ocre_util_path("%s/%s", load->temporary_dir, blob);
+	char *unpacked = ocre_util_path("%s/.%s", load->temporary_dir, hex);
+	char *target = ocre_util_path("%s/layers/%s", images_dir, hex);
+	char *compressed = ocre_util_path("%s/layers/%s.gz", images_dir, hex);
+
+	image->info.layers[index] = strdup(hex);
+
+	if (!source || !unpacked || !target || !compressed || !image->info.layers[index]) {
+		no_memory(error);
+	} else {
+		const bool exists = !stat(target, &st);
+
+		ret = check_layer(load, image, index, source, is_gzip && !exists ? unpacked : NULL, error);
+
+		if (!ret && !exists) {
+			ret = move_file(is_gzip ? unpacked : source, target, error);
+		}
+
+		if (!ret && is_gzip && load->options.keep_compressed && stat(compressed, &st)) {
+			ret = move_file(source, compressed, error);
+		}
+
+		if (!ret && stat(target, &st)) {
+			ret = not_stored(error);
+		}
+
+		if (!ret) {
+			image->info.size += (uint64_t)st.st_size;
+		}
+	}
+
+	free(source);
+	free(unpacked);
+	free(target);
+	free(compressed);
+
+	return ret;
+}
+
+static bool is_compiled(const char *platform)
+{
+	const char *processor = strchr(platform, '/');
+
+	return !processor || (strcmp(processor, "/wasm") && strncmp(processor, "/wasm/", strlen("/wasm/")));
+}
+
+static bool has_ending(const char *path, const char *ending)
+{
+	const size_t len = strlen(path);
+	const size_t ending_len = strlen(ending);
+
+	return len > ending_len && !strcmp(path + len - ending_len, ending);
+}
+
+/* The path is often only wrong. If the image has a program, the message says where. */
+static void no_program(const struct image *image, struct ocre_error *error)
+{
+	for (size_t i = 0; i < image->files.count; i++) {
+		const struct ocre_oci_file *file = &image->files.files[i];
+
+		if (file->type == OCRE_OCI_FILE &&
+		    (has_ending(file->path, ".wasm") || has_ending(file->path, ".aot"))) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The image has no file '/%.256s'. It has: '/%.256s'",
+				       image->config.program, file->path);
+			return;
+		}
+	}
+
+	ocre_error_set(error, OCRE_ERROR_FAILED, "The image has no file '/%.256s'", image->config.program);
+}
+
+/* Find the program, and check that it is one */
+static int find_program(const struct ocre_oci_load *load, struct image *image, struct ocre_error *error)
+{
+	struct ocre_oci_info *info = &image->info;
+	char head[OCRE_OCI_PROGRAM_HEAD_SIZE];
+	unsigned int layer = 0;
+	uint64_t offset = 0;
+	uint64_t size = info->size;
+
+	if (!image->manifest.is_artifact) {
+		const struct ocre_oci_file *file = ocre_oci_files_find(&image->files, image->config.program);
+
+		if (!file || file->type != OCRE_OCI_FILE) {
+			no_program(image, error);
+			return -1;
+		}
+
+		layer = file->layer;
+		offset = file->offset;
+		size = file->size;
+	}
+
+	info->program_offset = offset;
+	info->program_size = size;
+	info->program_layer = strdup(info->layers[layer]);
+
+	char *path = ocre_util_path("%s/layers/%s", load->options.images_dir, info->layers[layer]);
+	if (!path || !info->program_layer) {
+		free(path);
+		return no_memory(error);
+	}
+
+	const int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t count = -1;
+
+	free(path);
+
+	if (fd >= 0) {
+		if (lseek(fd, (off_t)offset, SEEK_SET) == (off_t)offset) {
+			count = read(fd, head, size < sizeof(head) ? (size_t)size : sizeof(head));
+		}
+
+		close(fd);
+	}
+
+	if (count < 0) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
+		return -1;
+	}
+
+	return ocre_oci_program_check(image->config.program ? image->config.program : "", head, (size_t)count,
+				      is_compiled(info->platform), error);
+}
+
+static int copy_text(char **target, const char *text)
+{
+	*target = text ? strdup(text) : NULL;
+
+	return text && !*target ? -1 : 0;
+}
+
+static int copy_list(char ***target, char *const *list)
+{
+	*target = list ? ocre_util_string_array_deep_dup((const char **const)list) : NULL;
+
+	return list && !*target ? -1 : 0;
+}
+
+/* The labels are one list in the config: a name, and then its value. The needs have a list of their own. */
+static int copy_labels(struct ocre_oci_info *info, char *const *labels)
+{
+	size_t count = 0;
+	size_t needs = 0;
+	size_t others = 0;
+
+	while (labels && labels[count]) {
+		count += 2;
+	}
+
+	info->needs = calloc(count / 2 + 1, sizeof(char *));
+	info->labels = calloc(count / 2 + 1, sizeof(char *));
+
+	if (!info->needs || !info->labels) {
+		return -1;
+	}
+
+	for (size_t i = 0; i < count; i += 2) {
+		const char *name = labels[i];
+		char **item = &info->labels[others];
+
+		if (!strcmp(name, LABEL_PREFIX "runtime") || !strcmp(name, LABEL_PREFIX "aot")) {
+			continue;
+		}
+
+		if (!strncmp(name, NEED_PREFIX, strlen(NEED_PREFIX))) {
+			/* An empty one has only removed the need of the image below */
+
+			if (!*labels[i + 1]) {
+				continue;
+			}
+
+			name += strlen(NEED_PREFIX);
+			item = &info->needs[needs++];
+		} else {
+			others++;
+		}
+
+		*item = ocre_util_path("%s=%s", name, labels[i + 1]);
+		if (!*item) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static int make_info(struct image *image, struct ocre_error *error)
+{
+	const struct ocre_oci_config *config = &image->config;
+	struct ocre_oci_info *info = &image->info;
+
+	/* An artifact does not have to say its platform. Then it is the usual one. */
+
+	const char *platform = config->platform ? config->platform : DEFAULT_PLATFORM;
+
+	info->layers = calloc(image->manifest.layers_count + 1, sizeof(char *));
+
+	if (!info->layers || copy_text(&info->platform, platform) || copy_text(&info->created, config->created) ||
+	    copy_text(&info->runtime, config->runtime) || copy_text(&info->aot, config->aot) ||
+	    copy_text(&info->workdir, config->workdir) || copy_text(&info->program, config->program) ||
+	    copy_list(&info->entrypoint, config->entrypoint) || copy_list(&info->command, config->command) ||
+	    copy_list(&info->environment, config->environment) || copy_list(&info->volumes, config->volumes) ||
+	    copy_list(&info->ports, config->ports) || copy_labels(info, config->labels)) {
+		return no_memory(error);
+	}
+
+	return 0;
+}
+
+/* The file with the settings is the last one: with it, the directory is an image */
+static int write_directory(const char *dir, const struct image *image, struct ocre_error *error)
+{
+	size_t size;
+	int ret = -1;
+
+	if (ocre_util_create_directory(dir, error)) {
+		return -1;
+	}
+
+	char *info = ocre_oci_info_encode(&image->info, &size);
+	if (!info) {
+		return no_memory(error);
+	}
+
+	if ((!image->index || !ocre_util_replace_file(dir, "index", image->index, image->index_size)) &&
+	    !ocre_util_replace_file(dir, "manifest", image->manifest_text, (size_t)image->descriptor.size) &&
+	    !ocre_util_replace_file(dir, "config", image->config_text, (size_t)image->manifest.config.size) &&
+	    !ocre_util_replace_file(dir, "info", info, size)) {
+		ret = 0;
+	} else {
+		not_stored(error);
+	}
+
+	free(info);
+
+	return ret;
+}
+
+static int store_image(const struct ocre_oci_load *load, struct image *image, const char *dir, struct ocre_error *error)
+{
+	image->manifest_text = read_document(load, &image->descriptor, error);
+	if (!image->manifest_text ||
+	    ocre_oci_manifest_parse(image->manifest_text, (size_t)image->descriptor.size, &image->manifest, error)) {
+		return -1;
+	}
+
+	image->config_text = read_document(load, &image->manifest.config, error);
+	if (!image->config_text || ocre_oci_config_parse(image->config_text, (size_t)image->manifest.config.size,
+							 &image->manifest, image->platform, &image->config, error)) {
+		return -1;
+	}
+
+	/* An artifact is decided by its file, because some tools write a wrong platform */
+
+	if (!image->manifest.is_artifact &&
+	    ocre_oci_platform_check(image->config.platform, load->options.platforms, error)) {
+		return -1;
+	}
+
+	if (make_info(image, error)) {
+		return -1;
+	}
+
+	for (size_t i = 0; i < image->manifest.layers_count; i++) {
+		if (store_layer(load, image, (unsigned int)i, error)) {
+			return -1;
+		}
+	}
+
+	return find_program(load, image, error) ? -1 : write_directory(dir, image, error);
+}
+
+/* Go from an entry of index.json to the manifest, if there is another index between them */
+static int find_manifest(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
+			 struct image *image, struct ocre_error *error)
+{
+	struct ocre_oci_index index;
+	int ret = -1;
+
+	image->descriptor = entry->descriptor;
+
+	if (entry->descriptor.media != OCRE_OCI_MEDIA_INDEX) {
+		return copy_text(&image->platform, entry->platform) ? no_memory(error) : 0;
+	}
+
+	image->index = read_document(load, &entry->descriptor, error);
+	image->index_size = (size_t)entry->descriptor.size;
+
+	if (!image->index || ocre_oci_index_parse(image->index, image->index_size, &index, error)) {
+		return -1;
+	}
+
+	const struct ocre_oci_index_entry *selected = ocre_oci_index_select(&index, load->options.platforms, error);
+
+	if (selected && selected->descriptor.media == OCRE_OCI_MEDIA_INDEX) {
+		invalid(error, "an index has another index in it");
+	} else if (selected) {
+		image->descriptor = selected->descriptor;
+		ret = copy_text(&image->platform, selected->platform) ? no_memory(error) : 0;
+	}
+
+	ocre_oci_index_free(&index);
+
+	return ret;
+}
+
+static void free_image(struct image *image)
+{
+	free(image->index);
+	free(image->manifest_text);
+	free(image->config_text);
+	free(image->platform);
+	ocre_oci_manifest_free(&image->manifest);
+	ocre_oci_config_free(&image->config);
+	ocre_oci_files_free(&image->files);
+	ocre_oci_info_clear(&image->info);
+}
+
+/* Some programs only write the tag into the file */
+static bool is_name(const char *text)
+{
+	return text && strpbrk(text, "/:");
+}
+
+static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
+		      struct ocre_error *error)
+{
+	struct image image = {0};
+	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+	struct stat st;
+	int ret = -1;
+
+	if (!load->name && !is_name(entry->name)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The image in the file has no name. Give it one with '-t NAME'");
+		return -1;
+	}
+
+	ocre_oci_store_get_dir(entry->descriptor.digest, id);
+
+	char *name = load->name ? strdup(load->name) : make_name(entry->name, error);
+	char *dir = ocre_util_path("%s/%s", load->options.images_dir, id);
+	char *info = ocre_util_path("%s/%s/info", load->options.images_dir, id);
+
+	if (!name || !dir || !info) {
+		if (!dir || !info || load->name) {
+			no_memory(error);
+		}
+	} else if (!stat(info, &st)) {
+		/* The digest is the same, so everything is the same */
+
+		ret = 0;
+	} else {
+		ret = find_manifest(load, entry, &image, error) || store_image(load, &image, dir, error) ? -1 : 0;
+
+		if (ret) {
+			/* Also the layers that were already stored. If this fails, the next one that cleans removes
+			 * them. */
+
+			(void)ocre_oci_store_clean(load->options.images_dir, false);
+		}
+	}
+
+	if (!ret && ocre_oci_names_set(load->options.images_dir, name, entry->descriptor.digest)) {
+		ret = not_stored(error);
+	}
+
+	if (!ret && load->options.loaded) {
+		load->options.loaded(load->options.context, name);
+	}
+
+	free_image(&image);
+	free(name);
+	free(dir);
+	free(info);
+
+	return ret;
+}
+
+/* An entry for another platform is only skipped if there is one that fits */
+static bool is_platform_right(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
+{
+	return !entry->platform || !ocre_oci_platform_check(entry->platform, load->options.platforms, NULL);
+}
+
+static int load_images(const struct ocre_oci_load *load, const struct ocre_oci_index *index, struct ocre_error *error)
+{
+	size_t count = 0;
+
+	for (size_t i = 0; i < index->count; i++) {
+		count += index->entries[i].is_image && is_platform_right(load, &index->entries[i]);
+	}
+
+	if (!count) {
+		/* This says which platforms there are */
+
+		ocre_oci_index_select(index, load->options.platforms, error);
+		return -1;
+	}
+
+	if (count > 1 && load->name) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The file has %zu images, so they cannot get one name", count);
+		return -1;
+	}
+
+	for (size_t i = 0; i < index->count; i++) {
+		const struct ocre_oci_index_entry *entry = &index->entries[i];
+
+		if (entry->is_image && is_platform_right(load, entry) && load_entry(load, entry, error)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+int ocre_oci_load_finish(struct ocre_oci_load *load, struct ocre_error *error)
+{
+	struct ocre_oci_index index;
+
+	if (ocre_oci_tar_finish(load->tar, error) || close_part(load, error)) {
+		return -1;
+	}
+
+	if (!load->index) {
+		return invalid(error, load->is_old_docker
+					      ? "it has the old format of Docker. Save it with Docker 25 or later, or "
+						"with 'podman save --format oci-archive'"
+					      : "it has no index.json, so it is not an image");
+	}
+
+	char *layers_dir = ocre_util_path("%s/layers", load->options.images_dir);
+	if (!layers_dir) {
+		return no_memory(error);
+	}
+
+	int ret = ocre_util_create_directory(layers_dir, error);
+
+	if (!ret && !(ret = ocre_oci_index_parse(load->index, load->index_size, &index, error))) {
+		ret = load_images(load, &index, error);
+		ocre_oci_index_free(&index);
+	}
+
+	free(layers_dir);
+
+	return ret;
+}
+
+void ocre_oci_load_destroy(struct ocre_oci_load *load)
+{
+	if (!load) {
+		return;
+	}
+
+	if (load->fd >= 0) {
+		close(load->fd);
+	}
+
+	if (load->temporary_dir) {
+		ocre_util_rm_rf(load->temporary_dir);
+	}
+
+	ocre_oci_tar_destroy(load->tar);
+	free(load->temporary_dir);
+	free(load->index);
+	free(load->name);
+	free(load);
+}

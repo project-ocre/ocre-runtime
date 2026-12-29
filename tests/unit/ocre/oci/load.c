@@ -1,0 +1,762 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Files with images are stored, as the programs in data/make_images.sh have written them */
+
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <unity.h>
+
+#include "oci/info.h"
+#include "oci/load.h"
+#include "oci/names.h"
+#include "oci/store.h"
+#include "util/rm_rf.h"
+
+#include "fail_alloc.h"
+#include "oci_fixture.h"
+
+#define NAME "ghcr.io/user/hello:1.0"
+
+static const char *const wasm_only[] = {"wasip1/wasm", NULL};
+static const char *const arm_first[] = {"wasip1/arm/v8m", "wasip1/wasm", NULL};
+
+static char dir[] = "/tmp/ocre-load-XXXXXX";
+static struct bytes tar;
+static struct ocre_oci_load_options options;
+static struct ocre_oci_info info;
+static char loaded[256]; /* The names, each with a space after it */
+
+/* 0 is never. Otherwise, the n-th call fails. */
+static int fail_write;
+
+ssize_t __real_write(int fd, const void *data, size_t len);
+ssize_t __wrap_write(int fd, const void *data, size_t len);
+
+ssize_t __wrap_write(int fd, const void *data, size_t len)
+{
+	if (fail_write && !--fail_write) {
+		errno = ENOSPC;
+		return -1;
+	}
+
+	return __real_write(fd, data, len);
+}
+
+static void add_loaded(void *context, const char *name)
+{
+	TEST_ASSERT_EQUAL_PTR(dir, context);
+	strcat(loaded, name);
+	strcat(loaded, " ");
+}
+
+void setUp(void)
+{
+	strcpy(dir + strlen(dir) - 6, "XXXXXX");
+	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+	fail_write = 0;
+	loaded[0] = '\0';
+	options = (struct ocre_oci_load_options){
+		.images_dir = dir,
+		.platforms = wasm_only,
+		.max_size = 1024 * 1024,
+		.loaded = add_loaded,
+		.context = dir,
+	};
+}
+
+void tearDown(void)
+{
+	fail_write = 0;
+	bytes_free(&tar);
+	ocre_oci_info_clear(&info);
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+}
+
+static int load(size_t piece)
+{
+	struct ocre_error error = {0};
+	struct ocre_oci_load *load = ocre_oci_load_create(&options, &error);
+	int rc = load ? 0 : -1;
+
+	for (size_t i = 0; !rc && i < tar.size; i += piece) {
+		rc = ocre_oci_load_write(load, tar.data + i, piece < tar.size - i ? piece : tar.size - i, &error);
+	}
+
+	if (!rc) {
+		rc = ocre_oci_load_finish(load, &error);
+	}
+
+	ocre_oci_load_destroy(load);
+
+	return check_error(rc, &error);
+}
+
+/* The files in the storage, without the ones in a directory whose name is given */
+
+static int count_files(const char *path)
+{
+	int count = 0;
+	char name[512];
+	const struct dirent *entry;
+	DIR *d = opendir(path);
+
+	while (d && (entry = readdir(d))) {
+		struct stat st;
+
+		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
+			continue;
+		}
+
+		/* Nothing hidden is left */
+
+		TEST_ASSERT_NOT_EQUAL_MESSAGE('.', entry->d_name[0], entry->d_name);
+		snprintf(name, sizeof(name), "%s/%s", path, entry->d_name);
+		TEST_ASSERT_EQUAL_INT(0, stat(name, &st));
+		count += S_ISDIR(st.st_mode) ? count_files(name) : 1;
+	}
+
+	if (d) {
+		closedir(d);
+	}
+
+	return count;
+}
+
+static struct bytes read_stored(const char *directory, const char *file)
+{
+	struct bytes bytes = {0};
+	char path[512];
+	char buffer[4096];
+	size_t n;
+
+	snprintf(path, sizeof(path), "%s/%s/%s", dir, directory, file);
+
+	FILE *f = fopen(path, "rb");
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0) {
+		bytes_add(&bytes, buffer, n);
+	}
+
+	fclose(f);
+
+	return bytes;
+}
+
+static void assert_digest_is(const char *directory, const char *file, const char *hex)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+	struct bytes bytes = read_stored(directory, file);
+
+	make_digest(bytes.data, bytes.size, digest);
+	ocre_oci_store_get_dir(digest, id);
+	TEST_ASSERT_EQUAL_STRING(hex, id + strlen("sha256-"));
+	bytes_free(&bytes);
+}
+
+/* Check everything that was stored: the digests, and the program where the settings say it is */
+
+static void check_stored(const char *name, bool has_index, const char *program)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+	uint64_t size = 0;
+
+	ocre_oci_info_clear(&info);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_oci_names_find(dir, name, digest), name);
+	ocre_oci_store_get_dir(digest, id);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_read_info(dir, id, &info));
+	assert_digest_is(id, has_index ? "index" : "manifest", id + strlen("sha256-"));
+
+	for (int i = 0; info.layers[i]; i++) {
+		struct bytes layer = read_stored("layers", info.layers[i]);
+
+		size += layer.size;
+		assert_digest_is("layers", info.layers[i], info.layers[i]);
+
+		if (!strcmp(info.layers[i], info.program_layer)) {
+			TEST_ASSERT_EQUAL_UINT64(8, info.program_size);
+			TEST_ASSERT_LESS_OR_EQUAL_UINT64(layer.size, info.program_offset + 8);
+			TEST_ASSERT_EQUAL_MEMORY(program, layer.data + info.program_offset, 8);
+		}
+
+		bytes_free(&layer);
+	}
+
+	TEST_ASSERT_EQUAL_UINT64(size, info.size);
+}
+
+static void check_settings(void)
+{
+	TEST_ASSERT_EQUAL_STRING("hello.wasm", info.program);
+	TEST_ASSERT_EQUAL_STRING("/hello.wasm", info.entrypoint[0]);
+	TEST_ASSERT_NULL(info.entrypoint[1]);
+	TEST_ASSERT_EQUAL_STRING("--port", info.command[0]);
+	TEST_ASSERT_EQUAL_STRING("80", info.command[1]);
+	TEST_ASSERT_NULL(info.command[2]);
+
+	/* The order of the labels is not always the same */
+
+	const int server = strncmp(info.needs[0], "server=", 7) ? 1 : 0;
+
+	TEST_ASSERT_EQUAL_STRING("server=/dev/server=connection,about=Where to\\, or address", info.needs[server]);
+	TEST_ASSERT_EQUAL_STRING("led=/dev/led=pin,out,optional", info.needs[!server]);
+	TEST_ASSERT_NULL(info.needs[2]);
+}
+
+/* What the programs write, in small and large pieces */
+
+static void test_programs(void)
+{
+	static const struct {
+		const char *file;
+		bool has_index;
+		int files; /* names, 3 or 4 in the directory, and the layers */
+		int compressed;
+	} images[] = {
+		{"ocre-image.tar.gz", false, 5, 0},
+		{"ocre-image-gzip.tar.gz", false, 5, 1},
+		{"ocre-image-platforms.tar.gz", true, 6, 0},
+		{"buildx.tar.gz", true, 7, 0},
+		{"buildx-gzip.tar.gz", false, 6, 2},
+		{"docker.tar.gz", false, 6, 2},
+		{"podman.tar.gz", false, 6, 0},
+		{"podman-gzip.tar.gz", false, 6, 2},
+	};
+	static const size_t pieces[] = {1000000, 100, 4096};
+
+	for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); i++) {
+		for (size_t j = 0; j < sizeof(pieces) / sizeof(pieces[0]); j++) {
+			tar = read_archive(images[i].file);
+			options.keep_compressed = j == 1;
+			TEST_ASSERT_EQUAL_INT_MESSAGE(0, load(pieces[j]), images[i].file);
+			TEST_ASSERT_EQUAL_STRING(NAME " ", loaded);
+			check_stored(NAME, images[i].has_index, "\0asm\1\0\0\0");
+			check_settings();
+			TEST_ASSERT_EQUAL_INT_MESSAGE(images[i].files + (j == 1 ? images[i].compressed : 0),
+						      count_files(dir), images[i].file);
+			tearDown();
+			setUp();
+		}
+	}
+}
+
+static void test_other_platform(void)
+{
+	tar = read_archive("ocre-image-platforms.tar.gz");
+	options.platforms = arm_first;
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, true, "\0aot\6\0\0\0");
+	check_settings();
+	TEST_ASSERT_EQUAL_STRING("wasip1/arm/v8m", info.platform);
+	TEST_ASSERT_EQUAL_STRING("wamr-6", info.aot);
+}
+
+static void test_no_platform(void)
+{
+	static const char *const riscv[] = {"wasip1/riscv64", NULL};
+
+	tar = read_archive("ocre-image.tar.gz");
+	options.platforms = riscv;
+	TEST_ASSERT_EQUAL_INT(-1, load(4096));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error_text, "wasip1/wasm"), error_text);
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+static void test_artifact(void)
+{
+	tar = read_archive("ocre-image-artifact.tar.gz");
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+	TEST_ASSERT_NULL(info.program);
+	TEST_ASSERT_NULL(info.entrypoint);
+	TEST_ASSERT_EQUAL_STRING("wasip1/wasm", info.platform);
+	TEST_ASSERT_EQUAL_UINT64(0, info.program_offset);
+}
+
+static void test_zstd(void)
+{
+	tar = read_archive("buildx-zstd.tar.gz");
+	ASSERT_FAILS("is compressed with zstd", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_STRING("", loaded);
+}
+
+/* The same image two times, and under another name: it is stored once. Another image has the same layer. */
+
+static void test_share(void)
+{
+	tar = read_archive("ocre-image.tar.gz");
+	ASSERT_WORKS(load(4096));
+	ASSERT_WORKS(load(4096));
+	options.name = "other";
+	ASSERT_WORKS(load(4096));
+	TEST_ASSERT_EQUAL_STRING(NAME " " NAME " other:latest ", loaded);
+	TEST_ASSERT_EQUAL_INT(5, count_files(dir));
+	check_stored("other:latest", false, "\0asm\1\0\0\0");
+	bytes_free(&tar);
+
+	/* The old image stays, without this name */
+
+	tar = read_archive("ocre-image-gzip.tar.gz");
+	options.name = NULL;
+	ASSERT_WORKS(load(4096));
+	TEST_ASSERT_EQUAL_STRING("other:latest " NAME " ", loaded + 2 * strlen(NAME " "));
+	check_stored("other:latest", false, "\0asm\1\0\0\0");
+	check_stored("ghcr.io/user/hello:1.0", false, "\0asm\1\0\0\0");
+	TEST_ASSERT_GREATER_THAN_INT(7, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
+	check_stored("other:latest", false, "\0asm\1\0\0\0");
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+static void test_name(void)
+{
+	tar = read_archive("ocre-image.tar.gz");
+	options.name = "Not/Valid";
+	TEST_ASSERT_EQUAL_INT(-1, load(4096));
+	options.name = "hello@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+	ASSERT_FAILS("a name with a digest", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+/* The next ones only have what is necessary to reach the error */
+
+static void make_file(const char *index)
+{
+	bytes_free(&tar);
+	tar_add(&tar, '0', "index.json", index);
+	tar_end(&tar);
+}
+
+#define HEX_1		   "1111111111111111111111111111111111111111111111111111111111111111"
+#define MANIFEST	   "\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"size\":2,"
+#define ENTRY(annotations) "{" MANIFEST "\"digest\":\"sha256:" HEX_1 "\"" annotations "}"
+#define INDEX(entries)	   "{\"schemaVersion\":2,\"manifests\":[" entries "]}"
+#define NAMED(name)	   ENTRY(",\"annotations\":{\"org.opencontainers.image.ref.name\":\"" name "\"}")
+
+static void test_file_without_name(void)
+{
+	make_file(INDEX(ENTRY("")));
+	ASSERT_FAILS("has no name. Give it one with '-t NAME'", load(4096));
+
+	/* Some programs only write the tag */
+
+	make_file(INDEX(NAMED("1.0")));
+	ASSERT_FAILS("has no name. Give it one with '-t NAME'", load(4096));
+
+	options.name = "hello";
+	ASSERT_FAILS("The file is not complete: sha256:" HEX_1 " is missing", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+static void test_several_images(void)
+{
+	make_file(INDEX(NAMED("a:1") "," NAMED("b:1")));
+	options.name = "hello";
+	ASSERT_FAILS("The file has 2 images, so they cannot get one name", load(4096));
+}
+
+static void test_wrong_document(void)
+{
+	make_file(INDEX(NAMED("a:1")));
+	tar.size -= 1024;
+	tar_add(&tar, '0', "blobs/sha256/" HEX_1, "{}");
+	tar_end(&tar);
+	ASSERT_FAILS("The file is damaged: sha256:" HEX_1 " has another content", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+static void test_not_an_image(void)
+{
+	tar_add(&tar, '0', "hello.txt", "hello");
+	tar_end(&tar);
+	ASSERT_FAILS("it has no index.json, so it is not an image", load(4096));
+
+	bytes_free(&tar);
+	tar_add(&tar, '0', "manifest.json", "[]");
+	tar_end(&tar);
+	ASSERT_FAILS("it has the old format of Docker", load(4096));
+
+	bytes_free(&tar);
+	bytes_add(&tar, "hello", 5);
+	bytes_add(&tar, NULL, 600);
+	ASSERT_FAILS("The file is not valid: it is not a tar file", load(4096));
+
+	make_file("[]");
+	TEST_ASSERT_EQUAL_INT(-1, load(4096));
+
+	bytes_free(&tar);
+	tar_add(&tar, '0', "index.json", "{}");
+	tar_add(&tar, '0', "./index.json", "{}");
+	tar_end(&tar);
+	ASSERT_FAILS("it has two index.json", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+/* A name in the file is never a path here */
+
+static void test_paths(void)
+{
+	static const char *const names[] = {
+		"/tmp/ocre-load-evil",
+		"../ocre-load-evil",
+		"blobs/sha256/../../../../../ocre-load-evil",
+		/* As long as a digest */
+		"blobs/sha256/../../../../../../../../../../../../../../..//tmp/ocre-load-evil",
+		"blobs/sha256/",
+		"names",
+		"layers/" HEX_1,
+	};
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		tar_add(&tar, '0', names[i], "evil");
+	}
+
+	TEST_ASSERT_EQUAL_size_t(strlen("blobs/sha256/" HEX_1), strlen(names[3]));
+	tar_end(&tar);
+	ASSERT_FAILS("it has no index.json", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(-1, access("/tmp/ocre-load-evil", F_OK));
+}
+
+/* The connection was lost. No part of the image is there. */
+
+static void test_not_complete(void)
+{
+	tar = read_archive("buildx.tar.gz");
+
+	const size_t size = tar.size;
+
+	for (tar.size = 0; tar.size < size - 10240; tar.size += 512) {
+		TEST_ASSERT_EQUAL_INT(-1, load(4096));
+		TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	}
+
+	tar.size = size;
+	ASSERT_WORKS(load(4096));
+}
+
+static void to_text(const void *data, size_t size, char *text)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+
+	make_digest(data, size, digest);
+	ocre_oci_store_get_dir(digest, id);
+	strcpy(text, id + strlen("sha256-"));
+}
+
+static void add_blob(const void *data, size_t size, char *hex)
+{
+	char name[100];
+
+	to_text(data, size, hex);
+	snprintf(name, sizeof(name), "blobs/sha256/%s", hex);
+	tar_header(&tar, '0', name, size, "");
+	tar_content(&tar, data, size);
+}
+
+/* An image with one layer, which has two files with these names */
+
+static void make_image(const char *entrypoint, const char *first, const char *second)
+{
+	struct bytes layer = {0};
+	char layer_hex[65], config_hex[65], manifest_hex[65];
+	char config[512], manifest[1024], index[1024];
+
+	tar_add(&layer, '0', first, "x");
+	tar_add(&layer, '0', second, "x");
+	tar_end(&layer);
+	add_blob(layer.data, layer.size, layer_hex);
+	snprintf(config, sizeof(config),
+		 "{\"os\":\"wasip1\",\"architecture\":\"wasm\",\"config\":{\"Entrypoint\":[\"%s\"]},"
+		 "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"sha256:%s\"]}}",
+		 entrypoint, layer_hex);
+	add_blob(config, strlen(config), config_hex);
+	snprintf(manifest, sizeof(manifest),
+		 "{\"schemaVersion\":2,\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+		 "\"digest\":\"sha256:%s\",\"size\":%zu},\"layers\":[{\"mediaType\":"
+		 "\"application/vnd.oci.image.layer.v1.tar\",\"digest\":\"sha256:%s\",\"size\":%zu}]}",
+		 config_hex, strlen(config), layer_hex, layer.size);
+	add_blob(manifest, strlen(manifest), manifest_hex);
+	snprintf(index, sizeof(index),
+		 "{\"schemaVersion\":2,\"manifests\":[{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\","
+		 "\"digest\":\"sha256:%s\",\"size\":%zu}]}",
+		 manifest_hex, strlen(manifest));
+	tar_add(&tar, '0', "index.json", index);
+	tar_end(&tar);
+	bytes_free(&layer);
+}
+
+/* The path of the program is wrong. The layer was already stored, and goes away again. */
+
+static void test_no_program(void)
+{
+	options.name = "hello";
+	make_image("/hello.wasm", "readme", "app/hello.wasm");
+	ASSERT_FAILS("The image has no file '/hello.wasm'. It has: '/app/hello.wasm'", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	bytes_free(&tar);
+
+	make_image("/hello.wasm", "readme", "app.wasm/readme");
+	ASSERT_FAILS("The image has no file '/hello.wasm'", load(4096));
+	TEST_ASSERT_NULL_MESSAGE(strstr(error_text, "It has"), error_text);
+	bytes_free(&tar);
+
+	make_image("/app", "readme", "app/hello.wasm");
+	ASSERT_FAILS("The image has no file '/app'. It has: '/app/hello.wasm'", load(4096));
+	bytes_free(&tar);
+
+	make_image("/readme", "readme", "hello.wasm");
+	ASSERT_FAILS("'/readme' is not a WebAssembly file", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+/* The documents are there, but a layer is not */
+
+static void test_missing_layer(void)
+{
+	tar = read_archive("ocre-image.tar.gz");
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+
+	/* The name of its file in the tar file becomes another one, with the right checksum */
+
+	for (size_t i = 0; i < tar.size; i += 512) {
+		if (strstr((const char *)tar.data + i, info.layers[0]) == (const char *)tar.data + i + 13) {
+			tar.data[i] = 'x';
+			tar_checksum(tar.data + i);
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	ASSERT_FAILS("The file is not complete: layer 1 of the image is missing", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
+/* A byte is wrong somewhere: either it is in something that nobody needs, or there is no image */
+
+static void test_damaged(void)
+{
+	int refused = 0;
+
+	tar = read_archive("docker.tar.gz");
+
+	for (size_t i = 0; i < tar.size; i += 97) {
+		tar.data[i] ^= 1;
+		loaded[0] = '\0';
+
+		if (load(4096)) {
+			TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+			refused++;
+		} else {
+			check_stored(NAME, false, "\0asm\1\0\0\0");
+			check_settings();
+		}
+
+		tar.data[i] ^= 1;
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+		TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(10, refused);
+}
+
+/* There is already an image, and the disk is full at each write once. The old image does not change. */
+
+static void test_no_space(void)
+{
+	int n = 1;
+
+	tar = read_archive("ocre-image.tar.gz");
+	options.name = "old";
+	ASSERT_WORKS(load(4096));
+	bytes_free(&tar);
+
+	const int files = count_files(dir);
+
+	tar = read_archive("podman-gzip.tar.gz");
+	options.name = NULL;
+	options.keep_compressed = true;
+
+	for (;; n++) {
+		fail_write = n;
+
+		const int rc = load(4096);
+
+		if (fail_write) {
+			TEST_ASSERT_EQUAL_INT(0, rc);
+			break;
+		}
+
+		TEST_ASSERT_EQUAL_INT(-1, rc);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error_text, "No space left on device"), error_text);
+		check_stored("old:latest", false, "\0asm\1\0\0\0");
+
+		/* Only the last write is the one of the name. Then the image is there, but has none. */
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
+
+		if (count_files(dir) != files) {
+			uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+
+			TEST_ASSERT_EQUAL_INT(1, ocre_oci_names_find(dir, NAME, digest));
+		}
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(8, n);
+	check_stored("old:latest", false, "\0asm\1\0\0\0");
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+static void test_no_memory(void)
+{
+	bool failed = true;
+	int n;
+
+	tar = read_archive("docker.tar.gz");
+
+	for (n = 1; failed; n++) {
+		struct ocre_error error = {0};
+
+		loaded[0] = '\0';
+		fail_alloc_start(n);
+
+		struct ocre_oci_load *load = ocre_oci_load_create(&options, &error);
+		int rc = load ? ocre_oci_load_write(load, tar.data, tar.size, &error) : -1;
+
+		rc = rc ? rc : ocre_oci_load_finish(load, &error);
+		failed = fail_alloc_stop();
+		ocre_oci_load_destroy(load);
+		check_error(rc, &error);
+
+		if (rc) {
+			TEST_ASSERT_TRUE(failed);
+		} else {
+			check_stored(NAME, false, "\0asm\1\0\0\0");
+			check_settings();
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+		TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(50, n);
+}
+
+static void write_stored(const char *name, const char *text)
+{
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+
+	FILE *file = fopen(path, "w");
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
+	fputs(text, file);
+	fclose(file);
+}
+
+static void make_stored_dir(const char *name)
+{
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+}
+
+/* What a loss of the power can leave */
+
+static void test_clean(void)
+{
+	tar = read_archive("ocre-image.tar.gz");
+	ASSERT_WORKS(load(4096));
+
+	const int files = count_files(dir);
+
+	make_stored_dir("sha256-" HEX_1);
+	write_stored("sha256-" HEX_1 "/manifest", "{}");
+	write_stored("layers/" HEX_1, "x");
+	write_stored("layers/" HEX_1 ".gz", "x");
+	TEST_ASSERT_EQUAL_INT(files + 3, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
+	TEST_ASSERT_EQUAL_INT(files, count_files(dir));
+
+	/* Somebody could be loading an image now. What is not ours stays. */
+
+	make_stored_dir(".load-1234567");
+	write_stored(".load-1234567/x", "x");
+	write_stored(".names", "x");
+	write_stored("old.wasm", "x");
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
+
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s/.load-1234567/x", dir);
+	TEST_ASSERT_EQUAL_INT(0, access(path, F_OK));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
+	TEST_ASSERT_EQUAL_INT(files + 1, count_files(dir));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+/* An image that cannot be read could need any layer */
+
+static void test_clean_damaged(void)
+{
+	make_stored_dir("layers");
+	make_stored_dir("sha256-" HEX_1);
+	write_stored("sha256-" HEX_1 "/info", "damaged");
+	write_stored("layers/" HEX_1, "x");
+	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_clean(dir, true));
+	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+	TEST_ASSERT_EQUAL_INT(2, count_files(dir));
+}
+
+static void test_clean_empty(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_clean("/tmp/ocre-load-nothing", true));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+}
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_programs);
+	RUN_TEST(test_other_platform);
+	RUN_TEST(test_no_platform);
+	RUN_TEST(test_artifact);
+	RUN_TEST(test_zstd);
+	RUN_TEST(test_share);
+	RUN_TEST(test_name);
+	RUN_TEST(test_file_without_name);
+	RUN_TEST(test_several_images);
+	RUN_TEST(test_wrong_document);
+	RUN_TEST(test_not_an_image);
+	RUN_TEST(test_paths);
+	RUN_TEST(test_not_complete);
+	RUN_TEST(test_no_program);
+	RUN_TEST(test_missing_layer);
+	RUN_TEST(test_damaged);
+	RUN_TEST(test_no_space);
+	RUN_TEST(test_no_memory);
+	RUN_TEST(test_clean);
+	RUN_TEST(test_clean_damaged);
+	RUN_TEST(test_clean_empty);
+	return UNITY_END();
+}

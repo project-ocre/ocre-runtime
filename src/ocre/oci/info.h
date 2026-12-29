@@ -26,7 +26,7 @@ struct ocre_oci_info {
 	char *runtime;		 /**< The label org.project-ocre.runtime */
 	char *aot;		 /**< The label org.project-ocre.aot */
 	char *workdir;		 /**< Where the program starts */
-	char *program;		 /**< Path of the program, without a '/' at the start */
+	char *program;		 /**< Path of the program, without a '/' at the start. NULL for an artifact */
 	char *program_layer;	 /**< The layer where it is: 64 hexadecimal digits */
 	uint64_t program_offset; /**< Where it begins in the tar file of the layer */
 	uint64_t program_size;
@@ -60,7 +60,8 @@ char *ocre_oci_info_encode(const struct ocre_oci_info *info, size_t *len);
  * @param len How many bytes it has
  * @param[out] info Should be cleared with ocre_oci_info_clear(), even on failure
  *
- * @return 0 on success, -1 on error, with errno. If it is damaged, or if it has no program, errno is EINVAL.
+ * @return 0 on success, -1 on error, with errno. If it is damaged, or if it does not say where the program is, errno is
+ * EINVAL.
  */
 int ocre_oci_info_decode(const char *data, size_t len, struct ocre_oci_info *info);
 

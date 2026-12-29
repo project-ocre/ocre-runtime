@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,8 +130,8 @@ static int put_output(struct ocre_oci_layer *layer, const uint8_t *data, size_t 
 	}
 
 	if (layer->options.write && layer->options.write(layer->options.context, data, size) < 0) {
-		ocre_error_set(layer->error, OCRE_ERROR_FAILED, "Layer %u of the image cannot be stored",
-			       layer->options.index + 1);
+		ocre_error_set(layer->error, OCRE_ERROR_FAILED, "Layer %u of the image cannot be stored: %s",
+			       layer->options.index + 1, strerror(errno));
 		return -1;
 	}
 

@@ -70,6 +70,12 @@ ocre_add_unit_test(oci_without_gzip
     LIBRARIES OcreTestOci
 )
 
+ocre_add_unit_test(oci_load
+    SOURCES load.c
+    LIBRARIES OcreTestOci
+    WRAP write
+)
+
 ocre_add_unit_test(oci_images
     SOURCES images.c
     LIBRARIES OcreTestOci
