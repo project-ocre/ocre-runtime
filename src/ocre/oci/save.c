@@ -24,8 +24,6 @@
 #include "document.h"
 #include "info.h"
 #include "json.h"
-#include "names.h"
-#include "reference.h"
 #include "save.h"
 #include "store.h"
 
@@ -296,30 +294,16 @@ static int add_image(struct save *save, const uint8_t *digest, const char *name)
 	return ret;
 }
 
-/* A name, or a complete digest */
 static int find_image(struct save *save, const char *text)
 {
 	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char *name;
 
-	if (!ocre_oci_digest_parse(text, digest)) {
-		return add_image(save, digest, NULL);
-	}
-
-	char *name = ocre_oci_reference_get_name(text, save->error);
-	if (!name) {
+	if (ocre_oci_store_find(save->images_dir, text, digest, &name, save->error)) {
 		return -1;
 	}
 
-	const int rc = ocre_oci_names_find(save->images_dir, name, digest);
-	int ret = -1;
-
-	if (rc < 0) {
-		not_read(save);
-	} else if (rc) {
-		ocre_error_set(save->error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
-	} else {
-		ret = add_image(save, digest, name);
-	}
+	const int ret = add_image(save, digest, name);
 
 	free(name);
 

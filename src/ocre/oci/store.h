@@ -13,6 +13,8 @@
 
 #include "info.h"
 
+struct ocre_error;
+
 /**
  * @file
  * @brief The images that are here
@@ -37,6 +39,65 @@ void ocre_oci_store_get_dir(const uint8_t *digest, char *dir);
  * @return 0 on success, -1 on error. If this is not an image, errno is ENOENT.
  */
 int ocre_oci_store_read_info(const char *images_dir, const char *dir, struct ocre_oci_info *info);
+
+/** What ocre_oci_store_list() tells about an image */
+struct ocre_oci_image {
+	const char *name;      /**< The complete name, or NULL if the image has lost it */
+	const uint8_t *digest; /**< Its OCRE_OCI_DIGEST_SIZE bytes */
+	const struct ocre_oci_info *info;
+};
+
+/**
+ * @brief Go through the images: once for each name, and then the ones without a name
+ *
+ * @param images_dir The directory of the images
+ * @param callback Gets each one. If it does not return 0, this is the end.
+ * @param arg For the callback
+ *
+ * @return 0 on success, -1 on error, or what the callback returned. An image that cannot be read is left out, and does
+ * not hide the others. Then this is an error too.
+ */
+int ocre_oci_store_list(const char *images_dir, int (*callback)(void *arg, const struct ocre_oci_image *image),
+			void *arg);
+
+/**
+ * @brief Find an image by what the user has written
+ *
+ * This is a name, "sha256:" with at least 12 digits, or a name with a digest. A local name is also found with the names
+ * that Docker and Podman use for it in their files.
+ *
+ * @param images_dir The directory of the images
+ * @param text What the user has written
+ * @param[out] digest The digest of the image
+ * @param[out] name Its complete name, to be freed by the caller, or NULL if it was found by its digest. Can be NULL.
+ * @param error Why it failed: OCRE_ERROR_NOT_FOUND if there is no such image. Can be NULL.
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_oci_store_find(const char *images_dir, const char *text, uint8_t *digest, char **name,
+			struct ocre_error *error);
+
+/**
+ * @brief Check if an image has another name than this one
+ *
+ * @param images_dir The directory of the images
+ * @param digest The image
+ * @param name The name that does not count, or NULL
+ *
+ * @return 1 if it has one, 0 if not, -1 on error
+ */
+int ocre_oci_store_has_name(const char *images_dir, const uint8_t *digest, const char *name);
+
+/**
+ * @brief Remove a name of an image. The last one also removes the image. Nobody can be using it.
+ *
+ * @param images_dir The directory of the images
+ * @param digest The image
+ * @param name The name, or NULL to remove the image with all its names
+ *
+ * @return 0 on success, -1 on error
+ */
+int ocre_oci_store_remove(const char *images_dir, const uint8_t *digest, const char *name);
 
 /**
  * @brief Remove what belongs to no image: directories that are not complete, and layers
