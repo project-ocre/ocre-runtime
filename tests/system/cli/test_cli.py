@@ -3339,11 +3339,10 @@ class PublicServer(TestCase):
     def test_public_server(self):
         # GitHub sends the client to another server, which has a large certificate. So it needs the most memory, also
         # while other containers run and somebody uses SSH. The file is not a program, but every file can be an image.
+        # In the simulators, the way to the internet is the proxy of the tests. This can restart the daemon.
+        target.use_proxy()
         self.ok("ocre run -d -n c cli.wasm wait")
         self.pulled.append("license")
-
-        # In the simulators, the way to the internet is the proxy of the tests
-
         ImageServer.ports.add(443)
         self.addCleanup(ImageServer.ports.discard, 443)
         self.ok(
