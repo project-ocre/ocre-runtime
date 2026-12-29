@@ -21,6 +21,7 @@
 
 #include <ocre/ipc/protocol.h>
 #include <ocre/platform/local.h>
+#include <ocre/platform/tls.h>
 
 #include "../../../src/programs/common/bridge.h"
 #include "../common/fail_alloc.h"
@@ -175,6 +176,15 @@ static void assert_closed(int fd)
 	TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(0, read(fd, &byte, 1), "There is something to read");
 }
 
+/* The client has the answer. If it does not close the connection, the bridge does it after a moment. */
+static void assert_finished(void)
+{
+	assert_received(client, "");
+	now += 500;
+	TEST_ASSERT_TRUE(run());
+	assert_closed(client);
+}
+
 /* What the server gets from any local client */
 static void receive_request(const char *expected)
 {
@@ -241,10 +251,10 @@ static void test_without_streams(void)
 	close_fd(&server);
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "\n\n");
-	assert_closed(client);
 
-	/* It only ends after the client has closed its side */
+	/* The client has to close the connection first, so that the client has to remember it, and not the device */
 
+	assert_received(client, "");
 	close_fd(&client);
 	TEST_ASSERT_FALSE(run());
 }
@@ -283,7 +293,7 @@ static void test_streams(void)
 	send_to(client, "more 1 100\n");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "data 1 6\noutputend 1\nocre 1 ok\nexit_code=3\n\n");
-	assert_closed(client);
+	assert_finished();
 }
 
 /* Many short lines must not need a packet for each one */
@@ -427,7 +437,7 @@ static void test_server_crashed(void)
 	answer("");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "end 0\nend 1\nend 2\n");
-	assert_closed(client);
+	assert_finished();
 }
 
 /* The request was already received by somebody else */
@@ -451,7 +461,7 @@ static void check_refused(const char *text, const char *expected)
 	send_to(client, text);
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, expected);
-	assert_closed(client);
+	assert_finished();
 	tearDown();
 	setUp();
 }
@@ -509,6 +519,64 @@ static void test_failures(void)
 	TEST_ASSERT_NULL(ocre_bridge_create(&ops, 0, NULL, NULL, now));
 }
 
+/* Everybody who knows the name has this key. It is only for this test. */
+static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *key)
+{
+	(void)arg;
+	*key = (struct ocre_platform_tls_key){.key = "0123456789"};
+	strncpy(key->name, name, OCRE_PLATFORM_TLS_NAME_MAX);
+
+	return 0;
+}
+
+/* The end of the encryption comes before the end of the connection. The bridge must not close it between them. */
+static void test_end_of_encryption(void)
+{
+	int ends[2];
+	char text[100] = {0};
+	struct ocre_platform_tls_key key;
+	enum ocre_platform_tls_status status = OCRE_PLATFORM_TLS_WANT_WRITE;
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, ends));
+	client = ends[0];
+	find_key(NULL, "laptop", &key);
+
+	struct ocre_platform_tls *tls = ocre_platform_tls_open(client, &key, NULL, NULL);
+	struct ocre_platform_tls *server_tls = ocre_platform_tls_open(ends[1], NULL, find_key, NULL);
+
+	TEST_ASSERT_NOT_NULL(tls);
+	TEST_ASSERT_NOT_NULL(server_tls);
+	bridge = ocre_bridge_create(&ops, ends[1], server_tls, NULL, now);
+	TEST_ASSERT_NOT_NULL(bridge);
+
+	for (int i = 0; i < 10 && status != OCRE_PLATFORM_TLS_READY; i++) {
+		status = ocre_platform_tls_handshake(tls);
+		TEST_ASSERT_TRUE(run());
+	}
+
+	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_TLS_READY, status);
+	TEST_ASSERT_EQUAL_INT(13, ocre_platform_tls_send(tls, "ocre 1 info\n\n", 13));
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 info\n\n");
+
+	/* The client has the whole answer, but the server did not close its side yet */
+
+	send_to(server, "ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT(11, ocre_platform_tls_receive(tls, text, sizeof(text)));
+	TEST_ASSERT_EQUAL_STRING("ocre 1 ok\n\n", text);
+	ocre_platform_tls_shutdown(tls);
+	ocre_platform_tls_close(tls);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "");
+	assert_closed(server);
+
+	/* Now the connection itself */
+
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+}
+
 static void test_timeouts(void)
 {
 	/* The request does not come */
@@ -551,6 +619,13 @@ static void test_timeouts(void)
 	receive_request("ocre 1 info\n\n");
 	answer("ocre 1 ok\n\n");
 	TEST_ASSERT_TRUE(run());
+	now += 499;
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 ok\n\n");
+	assert_received(client, "");
+	now++;
+	TEST_ASSERT_TRUE(run());
+	assert_closed(client);
 	now += 1999;
 	TEST_ASSERT_TRUE(run());
 	now++;
@@ -570,6 +645,7 @@ int main(void)
 	RUN_TEST(test_received_request);
 	RUN_TEST(test_refused);
 	RUN_TEST(test_failures);
+	RUN_TEST(test_end_of_encryption);
 	RUN_TEST(test_timeouts);
 	return UNITY_END();
 }

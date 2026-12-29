@@ -110,7 +110,9 @@ ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
 
 `-k` is the security of the network. `1` is WPA2, and `wifi connect --help` shows the others. The password is visible in the console, and in its history until the next reset.
 
-The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. Then download an image, and run it:
+The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. If there is none after 20 seconds, type `wifi disconnect`, and connect again: after a restart of the board, the router can still have the old connection.
+
+Then download an image, and run it:
 
 ```
 ocre:~$ ocre pull http://192.168.1.2:8000/hello-world.wasm

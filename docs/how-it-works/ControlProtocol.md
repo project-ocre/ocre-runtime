@@ -45,6 +45,8 @@ There is one connection for each request:
 
 You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). Only a request with [`streams=inside`](#streams-inside-the-connection) takes something after it.
 
+With TCP, it is different: do not shut down your side, and close the connection as soon as you have the answer. The side that closes first has to remember the connection for some time, and a small device only has a few of them. If you do not close it, the daemon does it after half a second.
+
 There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Who can connect can run containers, and mount directories with the permissions of the daemon.
 
 On Linux, a client must check who listens before it sends its files, with `SO_PEERCRED`. Any user can create a socket in `/tmp`. Trust your own user and root. At `/run/ocre/ocre.sock`, also trust the owner of `/run/ocre`, if others cannot write there.
@@ -174,9 +176,10 @@ The daemon never closes your files, only its own copies, before it sends the ans
 A client that cannot send file descriptors, for example because the connection is forwarded by SSH, sends the field `streams=inside` instead. Then the three streams travel in the connection. This is possible on Linux, and in TCP connections.
 
 1. The client sends the request.
-2. The daemon answers `ok`, or an error, and then closes the connection. This `ok` only means that the request is accepted.
+2. The daemon answers `ok`. This `ok` only means that the request is accepted. An error is already the answer, and nothing follows it.
 3. Both sides send blocks.
-4. The daemon sends the answer to the request, which has the same format as always, and closes the connection.
+4. The daemon sends the answer to the request, which has the same format as always.
+5. The client closes the connection.
 
 A block is a line that ends with a line feed. After `data`, the bytes follow, without anything at their end. `STREAM` is 0 for the standard input, 1 for the output, and 2 for the error.
 

@@ -958,7 +958,7 @@ class Board(Zephyr):
         self.console_used = False
 
     def connect(self):
-        for _ in range(3):
+        for _ in range(5):
             for command in self.connect_commands:
                 try:
                     self.console.run(command, timeout=60)
@@ -972,6 +972,10 @@ class Board(Zephyr):
                 if f"{self.address}/" in self.console.run("net ipv4")[0]:
                     return
                 self.console.wait(1)
+            # After a restart, the router can still have the old Wi-Fi connection. Then no address comes with the new
+            # one, and connecting again does nothing while there is one.
+            self.console.run("wifi disconnect", timeout=60)
+            self.console.wait(1)
         raise AssertionError("The board does not get its address")
 
     def crash(self, first, second):

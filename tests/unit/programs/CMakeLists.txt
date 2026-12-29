@@ -82,5 +82,5 @@ ocre_add_unit_test(bridge
     SOURCES
         bridge.c
         ../../../src/programs/common/bridge.c
-    LIBRARIES OcreRemote OcrePlatform
+    LIBRARIES OcreRemote OcrePlatformTls OcrePlatform
 )
