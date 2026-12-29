@@ -76,6 +76,14 @@ struct ocre_ipc_channel {
 
 	size_t out_len; /**< What is not sent yet */
 
+	/** The last ocre_ipc_channel_handle() has read from a file, and there was less than what fits in a block. So
+	 * if more comes soon, it could go into one block together.
+	 */
+	bool read_little;
+
+	/** The owner can set this to read from the files later. ocre_ipc_channel_drain() reads them anyway. */
+	bool collecting;
+
 	/* The rest is internal */
 
 	size_t message_size;
