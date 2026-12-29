@@ -50,6 +50,31 @@ void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
  */
 bool ocre_platform_is_terminal(int fd);
 
+/** The signals of the user that end this program, while a container uses its terminal */
+struct ocre_platform_signals {
+	/** The signals to block while waiting. If one of the others arrives, the wait has to end. */
+	sigset_t wait_mask;
+
+	volatile sig_atomic_t arrived; /**< Its number. 0 if there was none */
+
+	sigset_t old_mask; /**< What ocre_platform_signals_release() restores */
+};
+
+/**
+ * @brief From now on, SIGTERM, SIGHUP and SIGINT do not end the program
+ *
+ * They only end a wait with the mask. Only one thread can use this at the same time.
+ *
+ * @param signals Until ocre_platform_signals_release()
+ *
+ * @return false if the program ignores one of them or handles it itself. Then nothing has changed, and there is nothing
+ * to release.
+ */
+bool ocre_platform_signals_hold(struct ocre_platform_signals *signals);
+
+/** @brief The opposite of ocre_platform_signals_hold(). If one has arrived, it ends the program now. */
+void ocre_platform_signals_release(const struct ocre_platform_signals *signals);
+
 /**
  * @brief Read what is there, without waiting, from a file descriptor that can also block
  *

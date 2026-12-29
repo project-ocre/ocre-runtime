@@ -775,6 +775,21 @@ int ocre_container_start(struct ocre_container *container, struct ocre_error *er
 	return ocre_container_start_and_wait(container, NULL, -1, error);
 }
 
+/* After a signal, the daemon kills the container, because its client is gone. But this takes a moment, and until then
+ * the container still reads the terminal. If this program ended now, it would take what the user types for the shell.
+ * With another signal, the user does not have to wait.
+ */
+static void wait_for_the_end(struct ocre_container *container, const struct ocre_platform_signals *signals)
+{
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = OCRE_IPC_WAIT};
+	struct ocre_ipc_wait wait = {.mask = &signals->wait_mask, .cancel_fd = -1};
+
+	ocre_ipc_add(&request, "id", container->id);
+	call(container->context, &request, NULL, &wait, &answer, NULL);
+	ocre_ipc_clear(&answer);
+}
+
 int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
 				  struct ocre_error *error)
 {
@@ -809,7 +824,22 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 	const int fds[OCRE_IPC_STDIO_COUNT] = {has_input ? container->stdio[0] : -1, container->stdio[1],
 					       container->stdio[2]};
 
+	struct ocre_platform_signals signals;
+	const bool shares_terminal =
+		!container->detached && cancel_fd < 0 && ocre_connection_is_local(container->context->connection);
+	const bool held = shares_terminal && ocre_platform_signals_hold(&signals);
+
+	wait.mask = held ? &signals.wait_mask : NULL;
+
 	const enum ocre_ipc_error rc = call_with_files(container->context, &request, fds, &wait, &answer, error);
+
+	if (held && signals.arrived) {
+		wait_for_the_end(container, &signals);
+	}
+
+	if (held) {
+		ocre_platform_signals_release(&signals);
+	}
 
 	/* A container that is not detached has ended, and this is its exit status */
 

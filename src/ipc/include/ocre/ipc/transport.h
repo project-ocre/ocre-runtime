@@ -28,6 +28,7 @@
  * @param request The request
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent along, or NULL
  * @param client Give up if this other socket is disconnected before the answer. Negative to always wait.
+ * @param mask The signals to block while waiting, as in ppoll(). One of the others ends the wait. NULL if none does.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear(), even on failure.
  * @param error Why there is no answer. Check ocre_error_set().
  *
@@ -35,7 +36,7 @@
  * error is not set. Negative otherwise.
  */
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
-		      struct ocre_ipc_message *answer, struct ocre_error *error);
+		      const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error);
 
 /**
  * @brief What can end the wait for an answer. Then the call fails, and the daemon sees that the client is gone.

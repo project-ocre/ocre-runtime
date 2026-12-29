@@ -55,8 +55,8 @@ void ocre_local_unlock(struct local *local);
  * @param fds The standard streams of the client, if the request needs them. Otherwise NULL.
  * @param client Socket of who sent the request. If it is disconnected while waiting for the container, give up. This
  * also kills a container that is not detached, if the request was to start it. Negative if there is no such socket.
- * @param wait_mask The signals to block while a user is attached to a container. If one of the others arrives, this
- * fails. NULL if no signal should do this.
+ * @param wait_mask The signals to block while this waits for a container, or while a user is attached to it. If one of
+ * the others arrives, this fails. NULL if no signal should do this.
  * @param[out] answer The answer. Should be cleared with ocre_ipc_clear().
  */
 void ocre_local_call(struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,

@@ -8,6 +8,8 @@
 #ifndef OCRE_CLIENT_CONNECTION_H
 #define OCRE_CLIENT_CONNECTION_H
 
+#include <stdbool.h>
+
 #include <ocre/ipc/transport.h>
 
 /**
@@ -41,6 +43,11 @@ void ocre_connection_close(struct connection *connection);
  */
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
 			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error);
+
+/**
+ * @brief Tell if the containers run on this system, and use the files of the client directly
+ */
+bool ocre_connection_is_local(const struct connection *connection);
 
 /**
  * @brief From now on, write more messages to the standard error

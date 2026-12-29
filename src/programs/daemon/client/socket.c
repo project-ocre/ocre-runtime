@@ -112,6 +112,11 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
 	return rc;
 }
 
+bool ocre_connection_is_local(const struct connection *connection)
+{
+	return connection->address.path != NULL;
+}
+
 void ocre_connection_set_verbose(void)
 {
 	verbose = true;

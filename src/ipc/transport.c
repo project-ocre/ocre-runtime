@@ -162,9 +162,11 @@ finish:
 }
 
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
-		      struct ocre_ipc_message *answer, struct ocre_error *error)
+		      const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
-	return exchange(socket, NULL, request, fds, client, NULL, answer, error);
+	struct ocre_ipc_wait wait = {.mask = mask, .cancel_fd = -1};
+
+	return exchange(socket, NULL, request, fds, client, mask ? &wait : NULL, answer, error);
 }
 
 int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,

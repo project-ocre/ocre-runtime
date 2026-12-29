@@ -5061,6 +5061,38 @@ class Pipes(TestCase):
                 self.assertEqual("137\n", self.ok("ocre wait c"))
                 self.assertEqual("ready\none\n", self.ok("ocre logs c"))
 
+    @needs("has_foreground_input")
+    @needs("can_signal_processes")
+    def test_shell_after_ctrl_c(self):
+        # Until it has ended, the container can read the terminal. So the shell must not be back before this, or the
+        # container takes the next command. Nobody ends it while its supervisor is stopped.
+        self.ok("ocre create -n c cli.wasm out ready cat")
+        for again in (False, True):
+            with self.subTest(again=again):
+                first.start_command("ocre start c")
+                first.expect("ready\n")
+                supervisors = target.supervisors()
+                self.assertTrue(supervisors)
+                target.send_signal(signal.SIGSTOP, supervisors)
+                try:
+                    first.type(CTRL_C)
+                    first.wait(0.5)
+                    # With TCP, the container never reads the terminal itself
+                    back = first.prompt in first.screen
+                    if back:
+                        self.assertFalse(first.finish_command()[1])
+                    elif again:
+                        # The user does not want to wait
+                        first.type(CTRL_C)
+                        first.expect(first.prompt)
+                finally:
+                    target.send_signal(signal.SIGCONT, supervisors)
+                if not back and not again:
+                    self.assertFalse(first.finish_command()[1])
+                # After the second Ctrl-C, the container can still read the first terminal
+                self.assertEqual("137\n", self.ok("ocre wait c", terminal=second))
+                self.assertEqual("ready\n", self.ok("ocre logs c"))
+
 
 class Attach(TestCase):
     def attach(self, terminal, options=""):

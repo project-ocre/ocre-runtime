@@ -825,7 +825,7 @@ static int serve(const struct local *local, const struct store_entry *entry, enu
  * error.
  */
 static int call_container(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
-			  struct ocre_ipc_message *answer, struct ocre_error *error)
+			  const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int s;
 	int rc = 0;
@@ -857,7 +857,7 @@ static int call_container(const struct local *local, const struct ocre_ipc_messa
 			return rc;
 		}
 
-		rc = ocre_ipc_exchange(s, request, fds, client, answer, error);
+		rc = ocre_ipc_exchange(s, request, fds, client, mask, answer, error);
 		close(s);
 		ocre_store_close(&entry);
 
@@ -888,7 +888,7 @@ static int describe(const struct local *local, const char *id, int client, struc
 
 	ocre_ipc_add(&request, "id", id);
 
-	const int rc = request.failed ? -1 : call_container(local, &request, NULL, client, &info, &problem);
+	const int rc = request.failed ? -1 : call_container(local, &request, NULL, client, NULL, &info, &problem);
 	const bool exists = problem.code != OCRE_ERROR_NOT_FOUND;
 
 	for (size_t i = 0; !rc && i < sizeof(names) / sizeof(names[0]); i++) {
@@ -1040,7 +1040,7 @@ static void interrupt(const struct attached *attached)
 	ocre_ipc_add(&request, "id", attached->id);
 
 	if (!request.failed) {
-		call_container(attached->local, &request, NULL, -1, &answer, NULL);
+		call_container(attached->local, &request, NULL, -1, NULL, &answer, NULL);
 	}
 
 	ocre_ipc_clear(&answer);
@@ -1204,7 +1204,7 @@ static int attach(const struct local *local, const struct ocre_ipc_message *requ
 		goto finish;
 	}
 
-	ret = call_container(local, request, theirs, client, &accepted, error);
+	ret = call_container(local, request, theirs, client, NULL, &accepted, error);
 	attached.has_input = ocre_ipc_get(&accepted, "input");
 
 	if (accepted.error) {
@@ -1289,7 +1289,7 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 			rc = id ? describe(local, id, client, answer, &error) : list(local, client, answer, &error);
 			break;
 		default:
-			rc = call_container(local, request, fds, client, answer, &error);
+			rc = call_container(local, request, fds, client, wait_mask, answer, &error);
 			break;
 	}
 
