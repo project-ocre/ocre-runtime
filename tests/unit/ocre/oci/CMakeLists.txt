@@ -44,6 +44,11 @@ ocre_add_unit_test(oci_settings
     LIBRARIES OcreTestOci
 )
 
+ocre_add_unit_test(oci_requirements
+    SOURCES requirements.c
+    LIBRARIES OcreTestOci
+)
+
 ocre_add_unit_test(oci_json
     SOURCES json.c
     LIBRARIES OcreTestOci

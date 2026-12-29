@@ -19,6 +19,7 @@ target_sources(OcreOci
     names.c
     needs.c
     reference.c
+    requirements.c
     save.c
     settings.c
     store.c
@@ -34,6 +35,8 @@ target_link_libraries(OcreOci
     OcrePlatform
     # The hash itself, and the errors
     OcreCore
+    # Which driver serves a protocol
+    OcreVfs
 )
 
 target_include_directories(OcreOci
