@@ -444,8 +444,6 @@ void test_ocre_container_mount(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
-/* In the simulator of Zephyr, no time passes while a container runs that never waits. So nothing can end it there. */
-#if !defined(__ZEPHYR__) || !defined(CONFIG_ARCH_POSIX)
 void test_ocre_container_kill_right_after_start(void)
 {
 	/* (module (memory (export "memory") 1) (func (export "_start") (loop br 0))) */
@@ -474,7 +472,6 @@ void test_ocre_container_kill_right_after_start(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
-#endif
 
 void test_ocre_container_recursion(void)
 {
@@ -1022,9 +1019,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_main_without_result);
 	RUN_TEST(test_ocre_container_filesystem_twice);
 	RUN_TEST(test_ocre_container_mount);
-#if !defined(__ZEPHYR__) || !defined(CONFIG_ARCH_POSIX)
 	RUN_TEST(test_ocre_container_kill_right_after_start);
-#endif
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_nested_calls);
 	RUN_TEST(test_ocre_container_resolve_name);
