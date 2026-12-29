@@ -400,19 +400,63 @@ static void test_files_stay_open(void)
 	assert_received(client, "data 1 3\nlogend 1\nend 2\nocre 1 ok\n\n");
 }
 
-/* The server sees this in the same way as for a local client */
+/* The server sees this in the same way as for a local client. The container must not see it before it is killed, so its
+ * files stay open until then.
+ */
 static void test_client_gone(void)
 {
+	char byte;
+
 	connect_client(NULL);
 	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 start\nid=web\n\n");
 	close_fd(&client);
-	TEST_ASSERT_FALSE(run());
+	TEST_ASSERT_TRUE(run());
 	assert_closed(server);
+	TEST_ASSERT_EQUAL_INT(0, fcntl(files[0], F_SETFL, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(-1, read(files[0], &byte, 1));
+	TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+	TEST_ASSERT_EQUAL_INT(1, write(files[1], "x", 1));
+
+	/* The container ends */
+
+	close_fd(&files[1]);
+	TEST_ASSERT_TRUE(run());
+	close_fd(&files[0]);
+	TEST_ASSERT_TRUE(run());
+	close_fd(&files[2]);
+	TEST_ASSERT_FALSE(run());
+	tearDown();
+	setUp();
+
+	/* It goes on, and keeps the files */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nid=web\nkeep=1\nstreams=inside\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 start\nid=web\nkeep=1\n\n");
+	close_fd(&client);
+	TEST_ASSERT_TRUE(run());
+	now += 1999;
+	TEST_ASSERT_TRUE(run());
+	now++;
+	TEST_ASSERT_FALSE(run());
 	assert_closed(files[0]);
 	TEST_ASSERT_EQUAL_INT(-1, write(files[1], "x", 1));
 	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+	tearDown();
+	setUp();
+
+	/* There are no files */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 wait\nid=web\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 wait\nid=web\n\n");
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+	assert_closed(server);
 }
 
 static void test_invalid_block(void)
@@ -421,9 +465,11 @@ static void test_invalid_block(void)
 	send_to(client, "ocre 1 attach\nid=web\nstreams=inside\n\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 attach\nid=web\n\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
 	send_to(client, "data 0 99999\n");
-	TEST_ASSERT_FALSE(run());
+	TEST_ASSERT_TRUE(run());
 	assert_closed(server);
+	assert_closed(client);
 }
 
 /* Without an answer, the client must not get anything that looks like one */

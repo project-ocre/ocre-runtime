@@ -38,6 +38,11 @@
 /* How long the client can take to close the connection after we did */
 #define CLOSE_TIMEOUT_MS  2000
 
+/* How long the server can take to end its work after the client is gone. A container that goes on keeps the files, so
+ * there has to be a limit.
+ */
+#define LEAVE_TIMEOUT_MS  2000
+
 struct ocre_bridge {
 	const struct ocre_bridge_ops *ops;
 	int64_t deadline;
@@ -50,6 +55,7 @@ struct ocre_bridge {
 		ANSWERING, /* The answer of the server goes to the client */
 		FINISHED,  /* The answer was sent, and the client should close the connection */
 		CLOSING,   /* We have closed our end, but the client maybe did not read everything yet */
+		LEAVING,   /* The client is gone, and the server knows it, but still uses the files */
 	} state;
 
 	int local; /* The connection to the server. Negative if there is none. */
@@ -246,6 +252,48 @@ static void handle_request(struct ocre_bridge *bridge, int64_t now)
 	ocre_ipc_clear(&request);
 }
 
+/* The client is gone. The server kills the container that belongs to it. Until then, the files have to stay open: if
+ * the container saw the end of its input, or that nobody reads its output, it could end by itself before that, with
+ * another exit status. Returns false if there are no files.
+ */
+static bool leave(struct ocre_bridge *bridge, int64_t now)
+{
+	struct ocre_ipc_channel *channel = &bridge->channel;
+
+	close_fd(&bridge->local);
+	ocre_platform_tls_close(channel->tls);
+	channel->tls = NULL;
+	close_fd(&channel->socket);
+	bridge->state = LEAVING;
+	bridge->deadline = now + LEAVE_TIMEOUT_MS;
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		if (channel->streams[i].fd >= 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* Close the files that the server and the container do not use anymore. Returns false after the last one. */
+static bool wait_for_files(struct ocre_bridge *bridge, const struct pollfd *pfds, int64_t now)
+{
+	bool open = false;
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		int *fd = &bridge->channel.streams[i].fd;
+
+		if (pfds[i].revents) {
+			close_fd(fd);
+		}
+
+		open = open || *fd >= 0;
+	}
+
+	return open && now < bridge->deadline;
+}
+
 struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int socket, struct ocre_platform_tls *tls,
 				       const struct ocre_ipc_message *request, int64_t now)
 {
@@ -286,6 +334,20 @@ void ocre_bridge_destroy(struct ocre_bridge *bridge)
 
 int64_t ocre_bridge_get_events(struct ocre_bridge *bridge, struct pollfd pfds[OCRE_BRIDGE_PFDS], int64_t now)
 {
+	if (bridge->state == LEAVING) {
+		/* Without events, poll() only tells that the other end is closed */
+
+		for (int i = 0; i < OCRE_BRIDGE_PFDS; i++) {
+			pfds[i] = (struct pollfd){.fd = -1};
+		}
+
+		for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+			pfds[1 + i].fd = bridge->channel.streams[i].fd;
+		}
+
+		return bridge->deadline;
+	}
+
 	/* Not when the output was read, because to send it can take longer than this time */
 
 	if (bridge->channel.collecting && !bridge->collect_until) {
@@ -350,6 +412,10 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 	struct ocre_ipc_channel *channel = &bridge->channel;
 	const size_t old_len = channel->out_len;
 
+	if (bridge->state == LEAVING) {
+		return wait_for_files(bridge, pfds + 1, now);
+	}
+
 	const int rc = ocre_ipc_channel_handle(channel, pfds);
 
 	if (bridge->state == CHECKING && (rc || channel->tls_status == OCRE_PLATFORM_TLS_READY)) {
@@ -386,7 +452,7 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 	}
 
 	if (rc) {
-		return false;
+		return bridge->state == WAITING && leave(bridge, now);
 	}
 
 	if (bridge->state == FINISHED && now >= bridge->deadline) {
