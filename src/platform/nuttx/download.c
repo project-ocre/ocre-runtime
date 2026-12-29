@@ -31,6 +31,7 @@
 #include <ocre/platform/download.h>
 
 #include "../common/download.h"
+#include "../common/proxy.h"
 
 /* The complete request has to fit, with the longest URL that the web client accepts */
 #define BUFFER_SIZE (CONFIG_WEBCLIENT_MAXFILENAME + CONFIG_WEBCLIENT_MAXHOSTNAME + 1024)
@@ -41,6 +42,8 @@ struct download {
 	struct speed speed;
 	int redirections;
 	char server[SERVER_SIZE]; /* The current one */
+	struct proxy proxy;
+	char *next; /* The next URL, if it needs another proxy */
 	bool https;
 	bool has_length; /* Its answer tells it, so the web client finds out if something is missing */
 	bool lost;	 /* The connection ended, and it was maybe not the server */
@@ -81,6 +84,38 @@ static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 	return 0;
 }
 
+/* The web client uses the same proxy after a redirection. If the new URL needs another one, or none, begin again. For
+ * https, it does not know about the proxy.
+ */
+static int check_proxy(struct download *download, const char *url)
+{
+	struct proxy proxy;
+	const char *current = download->proxy.url;
+
+	/* Without a server, it is the same one, or something that the web client refuses */
+
+	if (strncasecmp(url, "http://", strlen("http://")) && strncasecmp(url, "https://", strlen("https://"))) {
+		return 0;
+	}
+
+	if (find_proxy(&proxy, url)) {
+		return -EINVAL;
+	}
+
+	const bool https = download->https || !strncasecmp(url, "https:", strlen("https:"));
+	const bool same = proxy.url && current ? !https && !strcmp(proxy.url, current) : proxy.url == current;
+
+	free_proxy(&proxy);
+
+	if (same) {
+		return 0;
+	}
+
+	download->next = strdup(url);
+
+	return download->next ? -ECANCELED : -ENOMEM;
+}
+
 /* The web client calls this for each line of the header, and follows the redirections itself */
 
 static int check_header(const char *line, bool truncated, void *arg)
@@ -90,8 +125,6 @@ static int check_header(const char *line, bool truncated, void *arg)
 	const char http[] = "http:";
 	const char length[] = "Content-Length: ";
 	const char encoding[] = "Transfer-Encoding: ";
-
-	(void)truncated;
 
 	if (too_slow(&download->speed, strlen(line))) {
 		return -ETIMEDOUT;
@@ -119,9 +152,10 @@ static int check_header(const char *line, bool truncated, void *arg)
 		return -EPERM;
 	}
 
-	get_server(download->server, line + strlen(location));
+	line += strlen(location);
+	get_server(download->server, line);
 
-	return 0;
+	return truncated ? 0 : check_proxy(download, line);
 }
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
@@ -191,11 +225,8 @@ static int tls_close(void *arg, struct webclient_tls_connection *connection)
 	return 0;
 }
 
-static int tls_connect(void *arg, const char *hostname, const char *port, unsigned int timeout,
-		       struct webclient_tls_connection **result)
+static struct webclient_tls_connection *create_connection(struct download *download, int *error)
 {
-	struct download *download = arg;
-
 	/* The server before a redirection does not matter anymore */
 
 	download->has_length = false;
@@ -204,27 +235,30 @@ static int tls_connect(void *arg, const char *hostname, const char *port, unsign
 	/* Only now, because http does not need it, but can redirect to https */
 
 	if (!download->prepared && prepare_tls(download)) {
-		return -EIO;
+		*error = -EIO;
+		return NULL;
 	}
 
 	struct webclient_tls_connection *connection = calloc(1, sizeof(*connection));
 	if (!connection) {
-		return -ENOMEM;
+		*error = -ENOMEM;
+		return NULL;
 	}
 
 	mbedtls_net_init(&connection->net);
 	mbedtls_ssl_init(&connection->ssl);
 
-	int rc = mbedtls_net_connect(&connection->net, hostname, port, MBEDTLS_NET_PROTO_TCP);
-	if (rc) {
-		tls_close(NULL, connection);
-		return rc == MBEDTLS_ERR_NET_UNKNOWN_HOST ? -EHOSTUNREACH : -ECONNREFUSED;
-	}
+	return connection;
+}
 
+/* If this fails, the connection still exists */
+static int tls_handshake(struct download *download, struct webclient_tls_connection *connection, const char *hostname,
+			 unsigned int timeout)
+{
 	mbedtls_ssl_conf_read_timeout(&download->config, timeout * 1000);
 	mbedtls_ssl_set_bio(&connection->ssl, &connection->net, mbedtls_net_send, NULL, mbedtls_net_recv_timeout);
 
-	rc = mbedtls_ssl_setup(&connection->ssl, &download->config);
+	int rc = mbedtls_ssl_setup(&connection->ssl, &download->config);
 
 	/* The certificate has to be for this name */
 
@@ -250,11 +284,47 @@ static int tls_connect(void *arg, const char *hostname, const char *port, unsign
 			fail(ERROR_TLS " (-0x%x)", hostname, (unsigned int)-rc);
 		}
 
-		tls_close(NULL, connection);
 		return error;
 	}
 
 	download->https = true;
+
+	return 0;
+}
+
+static int tls_connect(void *arg, const char *hostname, const char *port, unsigned int timeout,
+		       struct webclient_tls_connection **result)
+{
+	int error;
+	struct download *download = arg;
+
+	struct webclient_tls_connection *connection = create_connection(download, &error);
+	if (!connection) {
+		return error;
+	}
+
+	const struct proxy *proxy = &download->proxy;
+
+	const int rc = mbedtls_net_connect(&connection->net, proxy->host ? proxy->host : hostname,
+					   proxy->host ? proxy->port : port, MBEDTLS_NET_PROTO_TCP);
+	if (rc) {
+		tls_close(NULL, connection);
+		return rc == MBEDTLS_ERR_NET_UNKNOWN_HOST ? -EHOSTUNREACH : -ECONNREFUSED;
+	}
+
+	/* The web client could also do this, but it is the same on Zephyr */
+
+	if (proxy->host && ask_proxy(connection->net.fd, proxy, hostname, port)) {
+		tls_close(NULL, connection);
+		return -EIO;
+	}
+
+	error = tls_handshake(download, connection, hostname, timeout);
+	if (error) {
+		tls_close(NULL, connection);
+		return error;
+	}
+
 	*result = connection;
 
 	return 0;
@@ -298,7 +368,7 @@ static ssize_t tls_recv(void *arg, struct webclient_tls_connection *connection, 
 	return rc < 0 ? to_errno(rc) : rc;
 }
 
-/* The others are only for clients that do not block, and for proxies */
+/* The others are only for clients that do not block, and for proxies of the web client */
 static const struct webclient_tls_ops tls_ops = {
 	.connect = tls_connect,
 	.send = tls_send,
@@ -328,6 +398,10 @@ static void explain_error(const struct download *download, int error, int status
 {
 	struct in_addr address;
 
+	/* What we connect to */
+
+	const char *server = download->proxy.host ? download->proxy.host : download->server;
+
 	switch (error) {
 		case ENOMEM:
 			fail(ERROR_NO_MEMORY);
@@ -344,10 +418,10 @@ static void explain_error(const struct download *download, int error, int status
 		case EHOSTUNREACH:
 			/* The web client uses this for an unknown name, and connect() if nobody has the address */
 
-			if (inet_pton(AF_INET, download->server, &address) == 1) {
-				fail(ERROR_CONNECT, download->server, strerror(error));
+			if (inet_pton(AF_INET, server, &address) == 1) {
+				fail(ERROR_CONNECT, server, strerror(error));
 			} else {
-				fail(ERROR_ADDRESS, download->server);
+				fail(ERROR_ADDRESS, server);
 			}
 			break;
 		case ETIMEDOUT:
@@ -357,7 +431,7 @@ static void explain_error(const struct download *download, int error, int status
 			break;
 		case ECONNREFUSED:
 		case ENETUNREACH:
-			fail(ERROR_CONNECT, download->server, strerror(error));
+			fail(ERROR_CONNECT, server, strerror(error));
 			break;
 		case ECONNABORTED:
 		case ECONNRESET:
@@ -378,20 +452,40 @@ static void explain_error(const struct download *download, int error, int status
 	}
 }
 
-static int download_to_fd(const char *url, int fd)
+/* Returns negative if it fails, and also if it has to go on with the next URL */
+static int send_request(struct download *download, const char *url)
 {
 	struct webclient_context context;
 
-	struct download *download = calloc(1, sizeof(*download));
-	if (!download) {
-		fail(ERROR_NO_MEMORY);
+	download->has_length = false;
+	download->lost = false;
+	download->speed = (struct speed){0};
+	get_server(download->server, url);
+
+	/* The web client does not know what comes before the name */
+
+	if (!strstr(url, "://")) {
+		fail(ERROR_INVALID_URL);
 		return -1;
 	}
 
-	download->fd = fd;
-	get_server(download->server, url);
+	if (find_proxy(&download->proxy, url)) {
+		return -1;
+	}
+
+	const char *headers = download->proxy.headers;
+	const bool http = !strncasecmp(url, "http:", strlen("http:"));
 
 	webclient_set_defaults(&context);
+
+	if (download->proxy.url && http) {
+		/* It adds the end of the line itself */
+
+		download->proxy.headers[strcspn(headers, "\r")] = '\0';
+		context.proxy = download->proxy.url;
+		context.proxy_headers = &headers;
+		context.proxy_nheaders = *headers ? 1 : 0;
+	}
 
 	/* To connect, and for each time that it waits for the server. The complete download has no limit. */
 
@@ -407,19 +501,19 @@ static int download_to_fd(const char *url, int fd)
 	context.header_callback_arg = download;
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
-	init_tls(download);
 	context.tls_ops = &tls_ops;
 	context.tls_ctx = download;
 #endif
 
 	int rc = webclient_perform(&context);
 
-#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
-	free_tls(download);
-#endif
-
-	if (rc < 0) {
+	if (download->next) {
+		rc = -1;
+	} else if (rc < 0) {
 		explain_error(download, -rc, context.http_status);
+	} else if (context.http_status == PROXY_STATUS_LOGIN && download->proxy.url && http) {
+		fail(ERROR_PROXY_LOGIN);
+		rc = -1;
 	} else if (context.http_status != 200) {
 		fail(ERROR_STATUS, context.http_status);
 		rc = -1;
@@ -428,9 +522,42 @@ static int download_to_fd(const char *url, int fd)
 		rc = -1;
 	}
 
-	free(download);
+	free_proxy(&download->proxy);
 
 	return rc < 0 ? -1 : 0;
+}
+
+static int download_to_fd(const char *url, int fd)
+{
+	struct download *download = calloc(1, sizeof(*download));
+	if (!download) {
+		fail(ERROR_NO_MEMORY);
+		return -1;
+	}
+
+	download->fd = fd;
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	init_tls(download);
+#endif
+
+	int rc = send_request(download, url);
+
+	while (download->next) {
+		char *next = download->next;
+
+		download->next = NULL;
+		rc = send_request(download, next);
+		free(next);
+	}
+
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	free_tls(download);
+#endif
+
+	free(download);
+
+	return rc;
 }
 
 static int download_file(const char *url, const char *path)

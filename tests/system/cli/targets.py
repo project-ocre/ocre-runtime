@@ -94,6 +94,9 @@ class Target:
     #: It can download images. Otherwise, cli.wasm is already there.
     has_network = True
 
+    #: A command shows what the user types until Enter. The terminals of Linux could too, but the tests do not want it.
+    has_echo = True
+
     #: "ocre pull" can use a proxy. The test sets its URL before start().
     has_proxy = True
     proxy = None
@@ -251,6 +254,9 @@ class Target:
     def before_test(self):
         """Called before each case"""
 
+    def use_proxy(self):
+        """Called before a test needs the proxy, if this was not possible at the start"""
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -314,6 +320,7 @@ class Linux(Target):
     other_interface = other_interface()
     has_other_context = True
     has_linux_devices = True
+    has_echo = False
 
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
@@ -352,7 +359,8 @@ class Linux(Target):
         self.workdir = os.path.join(self.directory, "work")
         os.mkdir(self.workdir)
         # Everything that starts from now on has this, also the daemon. So it does not matter who downloads the images.
-        os.environ.update(http_proxy=self.proxy, no_proxy=self.server)
+        os.environ.update(http_proxy=self.proxy,
+                          https_proxy=self.proxy, no_proxy=self.server)
 
         self.certificates = os.path.join(self.directory, "certificates")
         certificates.create_authorities(self.certificates)
@@ -760,7 +768,8 @@ class OciImage(Daemon):
             "docker run": f"{self.engine} run",
             "--name ocre ": f"--name {self.name} -p {self.address}:{self.port}:{self.port} "
             f"-p {self.address}:{self.port}:{self.port}/udp "
-            f"-e http_proxy={self.proxy} -e no_proxy={self.server} "
+            f"-e http_proxy={self.proxy} -e https_proxy={self.proxy} "
+            f"-e no_proxy={self.server} "
             f"-v {self.directory}/certificates.pem:/certificates.pem:ro -e SSL_CERT_FILE=/certificates.pem ",
             "ghcr.io/project-ocre/ocre-runtime/ocre": self.image,
         }
@@ -826,11 +835,8 @@ class Zephyr(Target):
     can_change_files = False
     has_engine_messages_in_log = False
     has_users = False
-    has_terminal_end = False
     log_size = 4096
     has_redirection = False
-    has_foreground_input = False
-    has_proxy = False
     has_date = False
     has_long_urls = False
     keeps_containers = False
@@ -855,6 +861,11 @@ class Zephyr(Target):
         output, success = self.console.run(
             f"net sshd start -u test -p {self.password}")
         assert success, output
+
+    def use_proxy(self):
+        for name, value in (("http_proxy", self.proxy), ("https_proxy", self.proxy), ("no_proxy", self.server)):
+            output, success = self.console.run(f"posix env set {name}={value}")
+            assert success, output
 
     def log_in(self):
         return ZephyrSshTerminal(self.address, self.ssh_port, self.known_hosts, "test", self.password)
@@ -882,8 +893,7 @@ class Firmware(Zephyr):
             config = f.read()
         self.config = config
         qemu = "CONFIG_NET_QEMU_USER=y\n" in config
-        # QEMU has no loopback interface, and without one, Zephyr does not know the name
-        self.has_localhost = self.knows_localhost = not qemu
+        self.has_localhost = not qemu
         # Check build.sh
         self.certificates = os.path.join(
             build_dir, "..", "build.certificates")
@@ -898,6 +908,8 @@ class Firmware(Zephyr):
         self.system = "zephyr-qemu" if qemu else "zephyr-sim"
         self.has_no_interfaces = not qemu
         self.interface = "eth0" if qemu else None
+        # The one for connections inside of the device
+        self.other_interface = "lo" if qemu else None
         self.has_preemption = qemu
         self.has_test_options = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
         self.has_coverage = "CONFIG_COVERAGE=y\n" in config
@@ -968,7 +980,6 @@ class Board(Zephyr):
     start_delay = 5
 
     has_localhost = False
-    knows_localhost = False
     # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
     knows_clients = False
 
@@ -982,7 +993,8 @@ class Board(Zephyr):
             self.gpio_port = "gpio0"
             self.gpio_pin = 4
             self.has_gpio_inputs = True
-            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0, "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
+            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0,
+                                  "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
         # Check build.sh
         self.has_udp = not published and address is not None
         if self.has_udp:
@@ -1070,7 +1082,6 @@ class Nuttx(Target):
     has_engine_messages_in_log = False
     has_terminal_end = False
     has_users = False
-    has_proxy = False
     has_date = False
     has_clean_end = True
     has_localhost = False
@@ -1221,6 +1232,14 @@ class Nuttx(Target):
             if time.monotonic() > deadline:
                 raise AssertionError("ocred does not end")
 
+    def use_proxy(self):
+        # The environment is the one of who starts it
+        self.stop_daemon()
+        for name, value in (("http_proxy", self.proxy), ("https_proxy", self.proxy), ("no_proxy", self.server)):
+            output, success = self.console.run(f"set {name} {value}")
+            assert success, output
+        self.start_daemon()
+
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]
 
@@ -1283,6 +1302,7 @@ class RemoteDevice:
     has_kill_without_terminal = False
     is_nuttx = False
 
+    has_echo = Linux.has_echo
     write_command = Linux.write_command
     open_terminal = Linux.open_terminal
     file_size = Linux.file_size
@@ -1396,6 +1416,15 @@ class NuttxRemote(RemoteDevice, Nuttx):
             self.has_key_file = True
             self.stop_daemon()
             self.start_daemon()
+        else:
+            self.find_port()
+
+    def start_daemon(self):
+        super().start_daemon()
+        self.find_port()
+
+    def find_port(self):
+        # In the simulator, this can be another one each time
         ports = re.findall(
             rb"remote control listens on port (\d+)", self.console.raw)
         assert ports, self.console.raw
@@ -1448,8 +1477,10 @@ class NuttxBoard(Nuttx):
     gpio_name = "gpio4"
     has_gpio_inputs = True
     # Not with pull=down: the first RP2350 have an error (RP2350-E9)
-    pulled_levels = {"pull=up": 1, "low,pull=up": 0, "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
-    pins = {**Nuttx.pins, "port=gpio0,pin=4": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
+    pulled_levels = {"pull=up": 1, "low,pull=up": 0,
+                     "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
+    pins = {**Nuttx.pins,
+            "port=gpio0,pin=4": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
     # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
     knows_clients = False
 

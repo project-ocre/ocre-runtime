@@ -275,9 +275,11 @@ config OCRE_DOWNLOAD
     select HTTP_CLIENT
     select DNS_RESOLVER
     select NET_CONTEXT_LINGER if NET_TCP
+    select POSIX_SINGLE_PROCESS
     default n
     help
-        Enable ocre_context_pull_image(), which downloads an image over HTTP. The Ocre Shell needs it.
+        Enable ocre_context_pull_image(), which downloads an image over HTTP. The Ocre Shell needs it. The proxy is in
+        the environment variables http_proxy and https_proxy.
 
 config OCRE_VFS
     bool "Enable virtual files for containers"

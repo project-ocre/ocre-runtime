@@ -27,6 +27,36 @@ struct fake_tls fake_tls;
 
 static struct zsock_tls_cert_verify_cb callback;
 
+/* The connection of the TLS socket, if it is another kind of socket */
+static int tunnel = -1;
+static const struct fd_op_vtable *tunnel_functions;
+
+static bool is_tls(int protocol)
+{
+	return protocol == IPPROTO_TLS_1_2 || protocol == IPPROTO_TLS_1_3;
+}
+
+void *zvfs_get_fd_obj_and_vtable(int fd, const struct fd_op_vtable **vtable, void *lock)
+{
+	static struct socket_op_vtable functions;
+
+	(void)lock;
+
+	*vtable = &functions.fd_vtable;
+
+	return &fake_tls + (fd >= 0 ? 0 : 1);
+}
+
+void zvfs_finalize_typed_fd(int fd, void *obj, const struct fd_op_vtable *vtable, uint32_t mode)
+{
+	if (obj != &fake_tls || mode != ZVFS_MODE_IFSOCK) {
+		abort();
+	}
+
+	tunnel = fd;
+	tunnel_functions = vtable;
+}
+
 int tls_credential_add(sec_tag_t tag, enum tls_credential_type type, const void *cred, size_t credlen)
 {
 	(void)type;
@@ -49,6 +79,19 @@ int fake_socket(int family, int type, int protocol)
 	fake_tls.has_timeout = false;
 	fake_tls.hostname[0] = '\0';
 	callback = (struct zsock_tls_cert_verify_cb){0};
+	tunnel = -1;
+
+	/* As in Zephyr: a TLS socket is not of this kind, but it asks for a normal one */
+
+	if (fake_socket_kind.is_supported(family, type, protocol)) {
+		abort();
+	}
+
+	if (is_tls(protocol) && fake_socket_kind.is_supported(family, type, IPPROTO_TCP)) {
+		fake_tls.tunnels++;
+
+		return fake_socket_kind.create(family, type, IPPROTO_TCP);
+	}
 
 	return socket(family, type, 0);
 }
@@ -62,7 +105,7 @@ int fake_setsockopt(int s, int level, int option, const void *value, socklen_t l
 		return setsockopt(s, level, option, value, len);
 	}
 
-	if (level != SOL_TLS || (fake_tls.protocol != IPPROTO_TLS_1_2 && fake_tls.protocol != IPPROTO_TLS_1_3)) {
+	if (level != SOL_TLS || !is_tls(fake_tls.protocol)) {
 		errno = ENOPROTOOPT;
 		return -1;
 	}
@@ -93,8 +136,11 @@ int fake_connect(int s, const struct sockaddr *address, socklen_t len)
 {
 	uint32_t problems = fake_tls.problems;
 
-	int rc = connect(s, address, len);
-	if (rc || (fake_tls.protocol != IPPROTO_TLS_1_2 && fake_tls.protocol != IPPROTO_TLS_1_3)) {
+	/* The kernel would accept a second connect() only once */
+
+	int rc = s == tunnel ? ((const struct socket_op_vtable *)tunnel_functions)->connect(&fake_tls, address, len)
+			     : connect(s, address, len);
+	if (rc || !is_tls(fake_tls.protocol)) {
 		return rc;
 	}
 
@@ -125,12 +171,12 @@ int fake_connect(int s, const struct sockaddr *address, socklen_t len)
 	return 0;
 }
 
-/* It only waits */
+/* With TLS, it only waits */
 ssize_t fake_recv(int s, void *data, size_t len, int flags)
 {
-	(void)s;
-	(void)data;
-	(void)flags;
+	if (!is_tls(fake_tls.protocol)) {
+		return recv(s, data, len, flags);
+	}
 
 	fake_tls.waits++;
 
@@ -151,9 +197,8 @@ ssize_t fake_recv(int s, void *data, size_t len, int flags)
 int fake_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
 	const bool closed = fake_tls.closed_after && fake_tls.waits >= fake_tls.closed_after;
-	const bool tls = fake_tls.protocol == IPPROTO_TLS_1_2 || fake_tls.protocol == IPPROTO_TLS_1_3;
 
-	if (!tls) {
+	if (!is_tls(fake_tls.protocol)) {
 		return __wrap_poll(fds, count, timeout);
 	}
 

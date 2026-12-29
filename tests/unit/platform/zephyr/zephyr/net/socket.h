@@ -8,8 +8,12 @@
 #ifndef FAKE_SOCKET_H
 #define FAKE_SOCKET_H
 
+#include <netinet/in.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <sys/socket.h>
+
+#include <zephyr/sys/fdtable.h>
 
 /* The part of the interface of Zephyr that we use */
 
@@ -28,6 +32,28 @@ struct zsock_tls_cert_verify_cb {
 	void *ctx;
 };
 
+#define NET_AF_UNSPEC AF_UNSPEC
+#define net_sockaddr  sockaddr
+
+typedef socklen_t net_socklen_t;
+
+struct socket_op_vtable {
+	struct fd_op_vtable fd_vtable;
+	int (*connect)(void *obj, const struct net_sockaddr *address, net_socklen_t len);
+};
+
+/* Another kind of sockets. There is only one. */
+
+struct fake_socket_kind {
+	bool (*is_supported)(int family, int type, int protocol);
+	int (*create)(int family, int type, int protocol);
+};
+
+extern const struct fake_socket_kind fake_socket_kind;
+
+#define NET_SOCKET_REGISTER(name, priority, family, supported, handler)                                                \
+	const struct fake_socket_kind fake_socket_kind = {.is_supported = supported, .create = handler}
+
 /* Linux does not have TLS sockets */
 
 int fake_socket(int family, int type, int protocol);
@@ -36,10 +62,12 @@ int fake_connect(int s, const struct sockaddr *address, socklen_t len);
 ssize_t fake_recv(int s, void *data, size_t len, int flags);
 int fake_poll(struct pollfd *fds, nfds_t count, int timeout);
 
-#define socket	   fake_socket
-#define setsockopt fake_setsockopt
-#define connect	   fake_connect
-#define recv	   fake_recv
-#define poll	   fake_poll
+#define socket			 fake_socket
+#define setsockopt		 fake_setsockopt
+#define recv			 fake_recv
+#define poll			 fake_poll
+
+/* There is also a member with this name */
+#define connect(s, address, len) fake_connect(s, address, len)
 
 #endif /* FAKE_SOCKET_H */

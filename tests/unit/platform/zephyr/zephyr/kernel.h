@@ -18,4 +18,8 @@
 #define k_mutex_lock(mutex, timeout) pthread_mutex_lock(mutex)
 #define k_mutex_unlock(mutex)	     pthread_mutex_unlock(mutex)
 
+typedef pthread_t k_tid_t;
+
+#define k_current_get() pthread_self()
+
 #endif /* FAKE_KERNEL_H */

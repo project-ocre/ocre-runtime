@@ -10,7 +10,9 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <signal.h>
@@ -68,9 +70,16 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
+	unsetenv("http_proxy");
+	unsetenv("https_proxy");
+	unsetenv("no_proxy");
 	close(listener);
 	tmp_dir_remove();
 }
+
+/* The thread of a server in this process. It has open files too, so it must end before they are counted */
+static pthread_t server_thread;
+static bool has_server_thread;
 
 static int download_to(const char *url, const char *path)
 {
@@ -80,6 +89,11 @@ static int download_to(const char *url, const char *path)
 	capture_start();
 	int result = ocre_platform_download_file(url, path, STDERR_FILENO, &error);
 	capture_stop();
+
+	if (has_server_thread) {
+		has_server_thread = false;
+		TEST_ASSERT_EQUAL_INT(0, pthread_join(server_thread, NULL));
+	}
 
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
@@ -699,6 +713,64 @@ static void test_redirection_without_memory(void)
 	}
 }
 
+/* The variables of a proxy at the address of the test */
+static void set_proxy(const char *login)
+{
+	char proxy[64];
+
+	snprintf(proxy, sizeof(proxy), "http://%s127.0.0.1:%d", login, port);
+	TEST_ASSERT_EQUAL_INT(0, setenv("http_proxy", proxy, 1));
+	TEST_ASSERT_EQUAL_INT(0, setenv("https_proxy", proxy, 1));
+}
+
+/* It gets the complete URL, and looks for the server itself */
+static void test_proxy(void)
+{
+	set_proxy("");
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url("http://missing.invalid:81/a?b#c"), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("missing.invalid http://missing.invalid:81/a?b", fake_request);
+	TEST_ASSERT_EQUAL_STRING("missing.invalid:81", fake_host);
+	TEST_ASSERT_EQUAL_STRING("", fake_header);
+	assert_content("abc");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	set_proxy("me:secret@");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_url("http://missing.invalid/a"), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("Proxy-Authorization: Basic bWU6c2VjcmV0", fake_header);
+
+	/* This server does not need it */
+
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+	TEST_ASSERT_EQUAL_INT(0, setenv("no_proxy", "127.0.0.1", 1));
+	TEST_ASSERT_EQUAL_INT(0, download());
+	TEST_ASSERT_EQUAL_STRING("127.0.0.1 /dir/file.wasm", fake_request);
+	TEST_ASSERT_EQUAL_STRING("", fake_header);
+}
+
+static void test_proxy_fails(void)
+{
+	set_proxy("");
+
+	/* The proxy does not want us. Without one, this status has no meaning. */
+
+	fake_answer = (struct fake_answer){.status = 407, .parts = (const char *const[]){"text", NULL}};
+	assert_failed(download_url("http://missing.invalid/a"), "': The proxy needs another user or password\n");
+	TEST_ASSERT_EQUAL_INT(0, setenv("no_proxy", "*", 1));
+	assert_failed(download(), "': The server answered with the status 407\n");
+	TEST_ASSERT_EQUAL_INT(0, unsetenv("no_proxy"));
+
+	/* What is wrong is the proxy, and not the server */
+
+	close(listener);
+	listener = -1;
+	assert_failed(download_url("http://missing.invalid/a"),
+		      "': Failed to connect to '127.0.0.1': Connection refused\n");
+	TEST_ASSERT_EQUAL_INT(0, setenv("http_proxy", "ftp://user:secret@x", 1));
+	assert_failed(download_url("http://missing.invalid/a"), "': The proxy in 'http_proxy' is not valid.");
+	TEST_ASSERT_NULL(strstr(captured_stderr, "secret"));
+}
+
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 static int download_https(void)
 {
@@ -913,6 +985,113 @@ static void test_https_connection_fails(void)
 	assert_failed(download_https(), "Failed to connect to '127.0.0.1': Connection refused\n");
 	TEST_ASSERT_EQUAL_STRING("", fake_request);
 }
+
+struct fake_proxy {
+	const char *answer;
+	char request[256];
+};
+
+/* Read a complete request, and answer it */
+static void *run_proxy(void *arg)
+{
+	size_t len = 0;
+	struct fake_proxy *proxy = arg;
+	const int s = accept(listener, NULL, NULL);
+
+	memset(proxy->request, 0, sizeof(proxy->request));
+
+	while (!strstr(proxy->request, "\r\n\r\n")) {
+		const ssize_t n = read(s, proxy->request + len, sizeof(proxy->request) - 1 - len);
+
+		if (n <= 0) {
+			break;
+		}
+
+		len += n;
+	}
+
+	if (write(s, proxy->answer, strlen(proxy->answer)) < 0) {
+		abort();
+	}
+
+	close(s);
+
+	return NULL;
+}
+
+static int download_with_proxy(struct fake_proxy *proxy)
+{
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&server_thread, NULL, run_proxy, proxy));
+	has_server_thread = true;
+
+	return download_url("https://[::2]:444/a");
+}
+
+/* The proxy only connects us to the server, and then TLS begins in the same connection */
+static void test_https_proxy(void)
+{
+	struct fake_proxy proxy = {.answer = "HTTP/1.1 200 OK\r\nX: y\r\n\r\n"};
+
+	fake_tls = (struct fake_tls){0};
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	set_proxy("me:secret@");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_with_proxy(&proxy), captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("CONNECT [::2]:444 HTTP/1.1\r\nHost: [::2]:444\r\n"
+				 "Proxy-Authorization: Basic bWU6c2VjcmV0\r\n\r\n",
+				 proxy.request);
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.tunnels);
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.handshakes);
+	TEST_ASSERT_EQUAL_INT(TLS_PEER_VERIFY_REQUIRED, fake_tls.verify);
+	TEST_ASSERT_EQUAL_STRING("::2", fake_tls.hostname);
+
+	/* The server must not get the password */
+
+	TEST_ASSERT_EQUAL_STRING("[::2] /a", fake_request);
+	TEST_ASSERT_EQUAL_STRING("", fake_header);
+	assert_content("abc");
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* The next download without a proxy is not in the tunnel */
+
+	TEST_ASSERT_EQUAL_INT(0, setenv("no_proxy", "127.0.0.1", 1));
+	TEST_ASSERT_EQUAL_INT(0, download_https());
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.tunnels);
+}
+
+static void test_https_proxy_fails(void)
+{
+	static const struct {
+		const char *answer;
+		const char *message;
+	} cases[] = {
+		{"HTTP/1.1 407 No\r\n\r\n", "The proxy needs another user or password"},
+		{"HTTP/1.0 503 No\r\nX: y\r\n\r\n", "The proxy does not connect to '[::2]'"},
+		{"HTTP/1.1 200 OK\r\nX: y\r\n", "The answer of the server is not complete"},
+		{"", "The answer of the server is not complete"},
+		{"SSH-2.0-x\r\n\r\n", "The answer of the server is not complete"},
+	};
+
+	set_proxy("");
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		struct fake_proxy proxy = {.answer = cases[i].answer};
+
+		fake_tls = (struct fake_tls){0};
+		fake_request[0] = '\0';
+		assert_failed(download_with_proxy(&proxy), cases[i].message);
+		TEST_ASSERT_EQUAL_INT(0, fake_tls.tunnels);
+		TEST_ASSERT_EQUAL_STRING("", fake_request);
+	}
+
+	/* The certificate is as important as without a proxy */
+
+	struct fake_proxy proxy = {.answer = "HTTP/1.1 200 OK\r\n\r\n"};
+
+	fake_tls = (struct fake_tls){.problems = MBEDTLS_X509_BADCERT_NOT_TRUSTED};
+	assert_failed(download_with_proxy(&proxy), "The certificate of '::2' is not trusted");
+	TEST_ASSERT_EQUAL_INT(1, fake_tls.tunnels);
+	TEST_ASSERT_EQUAL_STRING("", fake_request);
+}
 #endif
 
 int main(void)
@@ -942,6 +1121,8 @@ int main(void)
 	RUN_TEST(test_redirection_refused);
 	RUN_TEST(test_redirection_limit);
 	RUN_TEST(test_redirection_without_memory);
+	RUN_TEST(test_proxy);
+	RUN_TEST(test_proxy_fails);
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	RUN_TEST(test_https);
 	RUN_TEST(test_https_certificates_of_the_application);
@@ -951,6 +1132,8 @@ int main(void)
 	RUN_TEST(test_https_redirection);
 	RUN_TEST(test_https_no_limit_for_the_whole_download);
 	RUN_TEST(test_https_connection_fails);
+	RUN_TEST(test_https_proxy);
+	RUN_TEST(test_https_proxy_fails);
 #endif
 	return UNITY_END();
 }

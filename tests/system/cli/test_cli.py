@@ -11,6 +11,7 @@ images come from a web server of the test. Check docs/contributing/tests/EndToEn
 """
 
 import argparse
+import base64
 import contextlib
 import faulthandler
 import functools
@@ -20,6 +21,7 @@ import os
 import pathlib
 import re
 import secrets
+import select as select_module
 import signal
 import socket
 import socketserver
@@ -95,13 +97,58 @@ OUTSIDE = (HEADER + b"\1\4\1\x60\0\0" + b"\3\2\1\0" + b"\5\3\1\0\1"
 # A proxy gets the complete URL, and not only the path
 URL_FOR_PROXY = "http://ocre.invalid/cli.wasm"
 
+# The password is "p@ss:/"
+PROXY_LOGIN = "user:p%40ss%3a%2F"
+PROXY_LOGIN_SENT = "Basic " + base64.b64encode(b"user:p@ss:/").decode()
+
 
 class ImageServer:
     def __init__(self, images, context=None):
         """With a context from the ssl module, it only accepts https"""
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
+            def is_allowed(self):
+                """As a proxy with a password"""
+                login = self.headers["Proxy-Authorization"]
+                self.owner.login = login
+                if self.owner.expected_login in (None, login):
+                    return True
+                self.send_response(407)
+                self.send_header("Proxy-Authenticate", 'Basic realm="test"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return False
+
+            def do_CONNECT(self):
                 requests.append(self.path)
+                if not self.is_allowed():
+                    return
+                host, port = self.path.rsplit(":", 1)
+                if host == "refused.invalid":
+                    self.send_error(403)
+                    return
+                # The names that do not exist are servers of the test
+                host = "127.0.0.1" if host.endswith(".invalid") else host
+                with socket.create_connection((host, int(port)), timeout=30) as other:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.flush()
+                    other.settimeout(None)
+                    ends = {self.connection: other, other: self.connection}
+                    while ends:
+                        for end in select_module.select(list(ends), [], [])[0]:
+                            data = b""
+                            with contextlib.suppress(OSError):
+                                data = end.recv(65536)
+                                ends[end].sendall(data)
+                            if not data:
+                                return
+
+            def do_GET(self):
+                # The port is optional for a proxy
+                self.path = self.path.replace(".invalid:80/", ".invalid/")
+                requests.append(self.path)
+                if self.path.startswith("http:") and not self.is_allowed():
+                    return
                 name = self.path.split("?")[0].removeprefix("/")
                 if name in redirections:
                     status, location = redirections[name]
@@ -209,6 +256,9 @@ class ImageServer:
             def log_message(self, *args):
                 pass
 
+        Handler.owner = self
+        #: The last login for the proxy, and the only one that it accepts
+        self.login = self.expected_login = None
         self.stop_event = stop = threading.Event()
         self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         self.port = self.server.server_address[1]
@@ -251,7 +301,7 @@ def setUpModule():
         URL_FOR_PROXY: read_app("cli"),
     }
     server = ImageServer(images)
-    target.proxy = f"http://{target.server}:{server.port}"
+    target.proxy = f"http://{PROXY_LOGIN}@{target.server}:{server.port}"
     target.start()
     first = target.open_terminal()
     second = target.open_terminal() if target.has_two_terminals else None
@@ -733,12 +783,33 @@ class Images(TestCase):
         self.ok("ocre image rm steady.wasm")
 
     @needs("has_proxy")
+    @needs("has_network")
     def test_pull_with_proxy(self):
+        target.use_proxy()
+        self.addCleanup(server.redirections.clear)
+        self.addCleanup(setattr, server, "expected_login", None)
         # This server does not exist, so only the proxy can answer. All the other downloads do not use it, because of
-        # "no_proxy".
-        self.ok(f"ocre pull {URL_FOR_PROXY} proxy.wasm")
-        self.assertImage("proxy.wasm", images["cli.wasm"])
-        self.ok("ocre image rm proxy.wasm")
+        # "no_proxy". After a redirection, this can change.
+        for url in (URL_FOR_PROXY, server.url("to-proxy"), "http://ocre.invalid/from-proxy"):
+            with self.subTest(url):
+                server.redirections["to-proxy"] = (302, URL_FOR_PROXY)
+                server.redirections["http://ocre.invalid/from-proxy"] = (
+                    302, server.url("cli.wasm"))
+                server.login = None
+                self.ok(f"ocre pull {url} proxy.wasm")
+                self.assertImage("proxy.wasm", images["cli.wasm"])
+                self.assertEqual(PROXY_LOGIN_SENT, server.login)
+                self.assertEqual(
+                    "/cli.wasm" if "from" in url else URL_FOR_PROXY, server.requests[-1])
+                self.ok("ocre image rm proxy.wasm")
+        # This is not valid, so the proxy must not get it
+        server.redirections["to-proxy"] = (302, "http://")
+        self.fails(
+            f"ocre pull {server.url('to-proxy')} proxy.wasm", "Failed to download")
+        self.assertEqual("/to-proxy", server.requests[-1])
+        server.expected_login = "Basic other"
+        self.fails(f"ocre pull {URL_FOR_PROXY} proxy.wasm",
+                   "The proxy needs another user or password")
 
     @needs("has_network")
     def test_pull_fails(self):
@@ -989,6 +1060,42 @@ class Https(TestCase):
         https = self.serve(self.trusted("ec"), names="DNS:localhost")
         self.assertPulled(https.url("cli.wasm", "localhost"))
         self.assertEqual(["localhost"], https.names)
+
+    @needs("has_https")
+    @needs("has_proxy")
+    def test_proxy(self):
+        # The proxy only connects us to the server. It does not see what is in the image.
+        target.use_proxy()
+        self.addCleanup(server.redirections.clear)
+        self.addCleanup(setattr, server, "expected_login", None)
+        https = self.serve(self.trusted(
+            "ec"), names=f"DNS:ocre.invalid,IP:{target.server}")
+        address = f"ocre.invalid:{https.port}"
+        server.redirections["to-proxy"] = (302,
+                                           https.url("cli.wasm", "ocre.invalid"))
+        https.redirections["from-proxy"] = (302, https.url("cli.wasm"))
+        for url, requests in ((https.url("cli.wasm", "ocre.invalid"), [address]),
+                              (https.url("chunked.wasm",
+                               "ocre.invalid"), [address]),
+                              (server.url("to-proxy"), ["/to-proxy", address]),
+                              (https.url("from-proxy", "ocre.invalid"), [address])):
+            with self.subTest(url):
+                before = len(server.requests)
+                https.names.clear()
+                server.login = None
+                self.assertPulled(url)
+                self.assertEqual(requests, server.requests[before:])
+                self.assertEqual("ocre.invalid", https.names[0])
+                self.assertEqual(PROXY_LOGIN_SENT, server.login)
+        wrong = self.serve(self.trusted("ec"))
+        self.fails(f"ocre pull {wrong.url('cli.wasm', 'ocre.invalid')} https.wasm",
+                   "The certificate of the server is not for 'ocre.invalid'")
+        self.assertEqual([], wrong.requests)
+        self.fails(f"ocre pull {https.url('cli.wasm', 'refused.invalid')} https.wasm",
+                   "The proxy does not connect to 'refused.invalid'")
+        server.expected_login = "Basic other"
+        self.fails(f"ocre pull {https.url('cli.wasm', 'ocre.invalid')} https.wasm",
+                   "The proxy needs another user or password")
 
     @needs("has_https")
     def test_unknown_authority(self):
@@ -3507,7 +3614,8 @@ class Devices(TestCase):
 
     @needs("has_gpio_inputs")
     def test_gpio_input(self):
-        button = f"/dev/button=gpio,port={target.gpio_port},pin={target.gpio_pin}"
+        port, pin = target.gpio_port, target.gpio_pin
+        button = f"/dev/button=gpio,port={port},pin={pin}"
         # Nobody presses it
         for options, level in target.pulled_levels.items():
             self.assertEqual(f"{level}\n", self.ok(
@@ -3547,7 +3655,8 @@ class Devices(TestCase):
     @needs("gpio_name")
     def test_gpio_name_and_port(self):
         # Both are the same pin
-        pins = (f"port={target.gpio_port},pin={target.gpio_pin}", f"name={target.gpio_name}")
+        port, pin = target.gpio_port, target.gpio_pin
+        pins = (f"port={port},pin={pin}", f"name={target.gpio_name}")
         for one, other in (pins, reversed(pins)):
             self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli.wasm")
             self.fails(f"ocre create -D /dev/x=gpio,{other},out cli.wasm",
@@ -4589,7 +4698,7 @@ class Crash(TestCase):
                 self.assertEqual({}, self.containers())
                 self.ok("ocre run -d -n c cli.wasm out hello wait")
             self.assertStatus("RUNNING", "c")
-            self.assertEqual("hello\n", self.ok("ocre logs c"))
+            self.wait_for_log("c", "hello\n")
 
     def shut_down(self):
         global first, second
@@ -4917,18 +5026,40 @@ class Pipes(TestCase):
         self.ok("rm input.txt")
         self.assertEqual("three\n", self.ok("echo three | ocre start c"))
 
-    @needs("has_redirection")
     @needs("has_foreground_input")
     def test_input_from_the_terminal(self):
+        # The same container again gets a new input, and nothing of the last one
         first.start_command(
             f"ocre run -n c cli.wasm {'cat' if target.has_terminal_end else 'line'}")
-        first.wait(0.5)
-        first.type("hello\r")
-        first.expect("hello\n")
-        if target.has_terminal_end:
-            first.type("\x04")
-        self.assertTrue(first.finish_command()[1])
-        self.assertEqual("hello\n", self.ok("ocre logs c"))
+        for text in ("one", "two"):
+            first.wait(0.5)
+            first.type(f"{text}\r")
+            # What the user types, and the answer
+            first.expect(f"{text}\n" * (1 + target.has_echo))
+            if target.has_terminal_end:
+                first.type("\x04")
+            self.assertTrue(first.finish_command()[1])
+            self.assertEqual(f"{text}\n", self.ok("ocre logs c"))
+            if text == "one":
+                first.start_command("ocre start c")
+        self.ok("ocre version")
+
+    @needs("has_foreground_input")
+    def test_ctrl_c_while_it_reads(self):
+        for command in ("ocre run -n c cli.wasm out ready cat", "ocre start c"):
+            with self.subTest(command):
+                first.start_command(command)
+                first.expect("ready\n")
+                first.type("one\r")
+                first.expect("one\n" * (1 + target.has_echo))
+                # The rest of the line is lost
+                first.type("two")
+                if target.has_echo:
+                    first.expect("two")
+                first.type(CTRL_C)
+                self.assertFalse(first.finish_command()[1])
+                self.assertEqual("137\n", self.ok("ocre wait c"))
+                self.assertEqual("ready\none\n", self.ok("ocre logs c"))
 
 
 class Attach(TestCase):
@@ -5194,6 +5325,18 @@ class Attach(TestCase):
         self.assertStatus("STOPPED", "c", second)
 
     @needs("has_two_terminals")
+    @needs("has_two_terminals")
+    @needs("has_preemption")
+    def test_busy(self):
+        # Who is attached looks for keys again and again. This must not give a busy container all the time.
+        self.ok("ocre run -d -n c cli.wasm out ready busy")
+        self.wait_for_log("c", "ready\n")
+        self.attach(second)
+        for _ in range(3):
+            self.assertStatus("RUNNING", "c")
+        second.type("\x18d")
+        self.assertLeft(second)
+
     def test_ends_with_the_container(self):
         self.ok("ocre run -d -n c cli.wasm tick")
         self.attach(second)
