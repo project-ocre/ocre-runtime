@@ -66,26 +66,13 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 	}
 }
 
-/* The files that the client has chosen belong to the container, also if the client does not wait for it anymore */
-static int set_files(const struct ocred_execution *execution, struct ocre_container *container,
-		     const struct ocre_ipc_message *request, struct ocre_error *error)
-{
-	static const char *const names[OCRE_IPC_STDIO_COUNT] = {"direct_stdin", "direct_stdout", "direct_stderr"};
-	int files[OCRE_IPC_STDIO_COUNT];
-	bool any = false;
-
-	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		files[i] = ocre_ipc_get(request, names[i]) ? execution->fds[i] : -1;
-		any = any || files[i] >= 0;
-	}
-
-	return any ? ocre_container_set_files(container, files, error) : 0;
-}
-
 static void start(const struct ocred_execution *execution, struct ocre_container *container,
 		  const struct ocre_ipc_message *request, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
+	static const char *const names[OCRE_IPC_STDIO_COUNT] = {"direct_stdin", "direct_stdout", "direct_stderr"};
 	int exit_status;
+	int own[OCRE_IPC_STDIO_COUNT];
+	struct ocre_container_files files = {0};
 	const bool keep = ocre_ipc_get(request, "keep");
 	const ocre_container_status_t status = ocre_container_get_status(container);
 
@@ -97,21 +84,25 @@ static void start(const struct ocred_execution *execution, struct ocre_container
 		return;
 	}
 
-	if (set_files(execution, container, request, error)) {
-		return;
+	/* These belong to the container, also if the client does not wait for it anymore */
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		own[i] = ocre_ipc_get(request, names[i]) ? execution->fds[i] : -1;
+		files.own = own[i] >= 0 ? own : files.own;
 	}
 
 	if (ocre_container_is_detached(container)) {
-		ocre_container_start(container, error);
+		ocre_container_start_with_files(container, &files, NULL, -1, error);
 		return;
 	}
 
-	ocre_container_set_foreground(container, execution->fds[STDOUT_FILENO], execution->fds[STDERR_FILENO]);
+	files.foreground = &execution->fds[STDOUT_FILENO];
 	execution->set_foreground(execution->arg, container, keep);
 
 	/* Without "keep", the container ends if the user is gone, so this always gets its exit status */
 
-	const int rc = ocre_container_start_and_wait(container, &exit_status, keep ? execution->input : -1, error);
+	const int rc =
+		ocre_container_start_with_files(container, &files, &exit_status, keep ? execution->input : -1, error);
 
 	execution->set_foreground(execution->arg, NULL, false);
 

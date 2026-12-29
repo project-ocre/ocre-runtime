@@ -124,7 +124,7 @@ struct ocre_container {
 	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
 	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 	int typed_input; /* The same where it cannot read this itself, so who waits for it does this. -1 if not. */
-	int files[3]; /* Only for one run. Check ocre_container_set_files(). -1 for the ones that it does not have. */
+	int files[3];	 /* Only for one run, -1 for none. Check ocre_container_start_with_files(). */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -1472,6 +1472,7 @@ static int create_thread(struct ocre_container *container)
 /* Who types something for a container */
 struct attached {
 	struct ocre_container *container;
+	const struct waiter *waiter; /* Only for its run. NULL for a user who stays when the container starts again. */
 	int stdin_fd;
 	int stdout_fd;
 	bool raw; /* The input is not a terminal, so there are no keys and no lines */
@@ -1529,7 +1530,15 @@ static int wait_or_cancel_locked(struct ocre_container *container, const struct 
 	unlock(container);
 	const bool cancelled = is_cancelled(cancel_fd);
 #ifdef CAN_TYPE_INPUT
-	*attached = *attached && !cancelled && send_typed(*attached) ? *attached : NULL;
+
+	if (*attached) {
+		(*attached)->waiter = waiter;
+
+		const bool more = !cancelled && send_typed(*attached);
+
+		(*attached)->waiter = NULL;
+		*attached = more ? *attached : NULL;
+	}
 #endif
 	lock(container);
 
@@ -1619,9 +1628,38 @@ static int wait_locked(struct ocre_container *container, int *status, int cancel
 	return 0;
 }
 
+/* The container gets its own copies of the files */
+static int set_files_locked(struct ocre_container *container, const int stdio[3], struct ocre_error *error)
+{
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
+	for (int i = 0; i < 3; i++) {
+		if (stdio[i] < 0) {
+			continue;
+		}
+
+		container->files[i] = fcntl(stdio[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		if (container->files[i] < 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to use the files of the client: %s",
+				       strerror(errno));
+			close_files_locked(container);
+			return -1;
+		}
+	}
+
+	return 0;
+#else
+	(void)container;
+	(void)stdio;
+
+	ocre_error_set(error, OCRE_ERROR_FAILED, "On this system, a container cannot use the files of the client");
+
+	return -1;
+#endif
+}
+
 /* not_started tells that the container could be started later. Otherwise it runs, or is already removed. */
-static int start_container(struct ocre_container *container, bool *not_started, int *exit_status, int cancel_fd,
-			   struct ocre_error *error)
+static int start_container(struct ocre_container *container, const struct ocre_container_files *files,
+			   bool *not_started, int *exit_status, int cancel_fd, struct ocre_error *error)
 {
 	int ret = -1;
 
@@ -1638,6 +1676,16 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	}
 
 	*not_started = true;
+
+	/* Only now. If somebody else has started it, that run keeps its files. */
+
+	if (files && files->own && set_files_locked(container, files->own, error)) {
+		goto finish;
+	}
+
+	if (files && files->foreground) {
+		set_foreground_locked(container, files->foreground[0], files->foreground[1]);
+	}
 
 	/* Before it runs, because it could reset the device */
 
@@ -1735,6 +1783,12 @@ int ocre_container_start(struct ocre_container *container, struct ocre_error *er
 int ocre_container_start_and_wait(struct ocre_container *container, int *status, int cancel_fd,
 				  struct ocre_error *error)
 {
+	return ocre_container_start_with_files(container, NULL, status, cancel_fd, error);
+}
+
+int ocre_container_start_with_files(struct ocre_container *container, const struct ocre_container_files *files,
+				    int *status, int cancel_fd, struct ocre_error *error)
+{
 	bool not_started = false;
 
 	if (error) {
@@ -1752,7 +1806,7 @@ int ocre_container_start_and_wait(struct ocre_container *container, int *status,
 
 	struct ocre_context *context = container->auto_remove;
 
-	int rc = start_container(container, &not_started, status, cancel_fd, error);
+	int rc = start_container(container, files, &not_started, status, cancel_fd, error);
 
 	/* If it runs, it removes itself when it ends. Nobody else does it for one that could not be started. After it
 	 * was removed, do not use the context: it can be gone too.
@@ -2186,8 +2240,8 @@ static void send_line(struct attached *attached)
 
 	lock(container);
 
-	if (container->input < 0) {
-		/* The container has no input, or somebody has ended it */
+	if (container->input < 0 || (attached->waiter && attached->waiter->exited)) {
+		/* The container has no input, or somebody has ended it. Or it already belongs to the next run. */
 
 		attached->sent = line->len;
 	} else if (!line->len) {
@@ -2459,49 +2513,4 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 	unlock(container);
 
 	return ret;
-}
-
-int ocre_container_set_files(struct ocre_container *container, const int stdio[3], struct ocre_error *error)
-{
-#ifdef CONFIG_OCRE_CONTAINER_INPUT
-	int ret = -1;
-
-	lock(container);
-
-	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_ERROR ||
-	    is_running_or_paused(container)) {
-		set_status_error(error, container, OCRE_ERROR_IN_USE, "is already running");
-		goto finish;
-	}
-
-	close_files_locked(container);
-
-	for (int i = 0; i < 3; i++) {
-		if (stdio[i] < 0) {
-			continue;
-		}
-
-		container->files[i] = fcntl(stdio[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
-		if (container->files[i] < 0) {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to use the files of the client: %s",
-				       strerror(errno));
-			close_files_locked(container);
-			goto finish;
-		}
-	}
-
-	ret = 0;
-
-finish:
-	unlock(container);
-
-	return ret;
-#else
-	(void)container;
-	(void)stdio;
-
-	ocre_error_set(error, OCRE_ERROR_FAILED, "On this system, a container cannot use the files of the client");
-
-	return -1;
-#endif
 }

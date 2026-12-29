@@ -99,20 +99,36 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
  */
 void ocre_container_hold(struct ocre_container *container);
 
+/** The files of a client, for one run of a container */
+struct ocre_container_files {
+	/**
+	 * The file descriptors for the standard input, output and error, or negative for the ones that do not change.
+	 * They have priority over what the container uses otherwise, and what it writes to them is not in the log. The
+	 * container has its own copies, so the caller can close them, and still has to do this. NULL for none.
+	 */
+	const int *own;
+
+	/** As the arguments of ocre_container_set_foreground(), or NULL */
+	const int *foreground;
+};
+
 /**
- * @brief Give a container its own files for the next run
+ * @brief Start a container with the files of a client
  *
- * This is for a client that has chosen the standard input, output or error of a container that already exists, as in
- * struct ocre_container_args. They have priority over what the container uses otherwise. What it writes to them is not
- * in the log. If the container starts again because of its restart policy, it does not have them anymore.
+ * This is ocre_container_start_and_wait() for a client that has chosen the files of a container that already exists, as
+ * in struct ocre_container_args. If the container starts again because of its restart policy, it does not have them
+ * anymore. If two clients start it at the same time, one fails, and the container has the files of the other one.
  *
- * @param container The container. It must not be running.
- * @param stdio The file descriptors for the standard input, output and error. Negative for the ones that do not change.
- * The container has its own copies, so the caller can close them, and still has to do this.
- * @param error Why it failed. Can be NULL. On Zephyr this always fails, because it cannot copy a file descriptor.
+ * @param container The container
+ * @param files The files. NULL for none.
+ * @param status As in ocre_container_start_and_wait()
+ * @param cancel_fd The same
+ * @param error Why it failed. Can be NULL. On Zephyr it always fails with files->own, because it cannot copy a file
+ * descriptor.
  *
- * @return 0 on success, -1 on failure
+ * @return As ocre_container_start_and_wait()
  */
-int ocre_container_set_files(struct ocre_container *container, const int stdio[3], struct ocre_error *error);
+int ocre_container_start_with_files(struct ocre_container *container, const struct ocre_container_files *files,
+				    int *status, int cancel_fd, struct ocre_error *error);
 
 #endif /* CONTAINER_H */
