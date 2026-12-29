@@ -122,7 +122,7 @@ These artifacts are at the bottom of the page of the run:
 | `release-files` | Only from `release.yml`: all the files of the release. `release-notes` and `release-source` are its text and the archive of the source code, for the other jobs of the same run |
 | `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
 
-`coverage.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork. It is also in the summary of the run.
+`coverage.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork. Click the comment to see the numbers of each file. It is also in the summary of the run.
 
 ## Images of the Devcontainers
 
