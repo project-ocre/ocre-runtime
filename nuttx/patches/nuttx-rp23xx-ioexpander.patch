@@ -1,0 +1,564 @@
+arch/arm/rp23xx: Add an I/O expander driver for the GPIO pins.
+
+As for the ESP32-S3: with gpio_lower_half(), each pin can be a device, such as
+/dev/gpio5, that a program can make an input, an output or an interrupt. The
+devices of the boards have a fixed type.
+
+With GPIO_LOWER_HALF, the boards do not have their own devices. But the common
+code still called the function that registers them.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the driver.
+
+diff --git a/arch/arm/src/rp23xx/CMakeLists.txt b/arch/arm/src/rp23xx/CMakeLists.txt
+--- a/arch/arm/src/rp23xx/CMakeLists.txt
++++ b/arch/arm/src/rp23xx/CMakeLists.txt
+@@ -35,6 +35,10 @@
+   rp23xx_xosc.c
+   rp23xx_pll.c)
+ 
++if(CONFIG_RP23XX_IOEXPANDER)
++  list(APPEND SRCS rp23xx_ioexpander.c)
++endif()
++
+ if(CONFIG_SMP)
+   list(APPEND SRCS rp23xx_cpustart.c rp23xx_cpucall.c)
+ endif()
+diff --git a/arch/arm/src/rp23xx/Kconfig b/arch/arm/src/rp23xx/Kconfig
+--- a/arch/arm/src/rp23xx/Kconfig
++++ b/arch/arm/src/rp23xx/Kconfig
+@@ -30,6 +30,17 @@
+ 	bool "Use RP2350B variant (QFN-80)"
+ 	default n
+ 
++config RP23XX_IOEXPANDER
++	bool "GPIO pins as an I/O expander"
++	default n
++	select IOEXPANDER
++	select IOEXPANDER_INT_ENABLE
++	---help---
++		With GPIO_LOWER_HALF, the pins can then be devices, such as
++		/dev/gpio5, that a program can make an input, an output or an
++		interrupt.  IOEXPANDER_NPINS is the number of the last pin that
++		can be used, plus one.
++
+ config RP23XX_PSRAM
+ 	bool "External QSPI PSRAM"
+ 	default n
+diff --git a/arch/arm/src/rp23xx/Make.defs b/arch/arm/src/rp23xx/Make.defs
+--- a/arch/arm/src/rp23xx/Make.defs
++++ b/arch/arm/src/rp23xx/Make.defs
+@@ -36,6 +36,10 @@
+ CHIP_CSRCS += rp23xx_xosc.c
+ CHIP_CSRCS += rp23xx_pll.c
+ 
++ifeq ($(CONFIG_RP23XX_IOEXPANDER),y)
++CHIP_CSRCS += rp23xx_ioexpander.c
++endif
++
+ ifeq ($(CONFIG_SMP),y)
+ CHIP_CSRCS += rp23xx_cpustart.c
+ CHIP_CSRCS += rp23xx_cpucall.c
+diff --git a/arch/arm/src/rp23xx/rp23xx_ioexpander.c b/arch/arm/src/rp23xx/rp23xx_ioexpander.c
+new file mode 100644
+--- /dev/null
++++ b/arch/arm/src/rp23xx/rp23xx_ioexpander.c
+@@ -0,0 +1,422 @@
++/****************************************************************************
++ * arch/arm/src/rp23xx/rp23xx_ioexpander.c
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.  The
++ * ASF licenses this file to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance with the
++ * License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
++ * License for the specific language governing permissions and limitations
++ * under the License.
++ *
++ ****************************************************************************/
++
++/****************************************************************************
++ * Included Files
++ ****************************************************************************/
++
++#include <nuttx/config.h>
++
++#include <assert.h>
++#include <errno.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++#include <nuttx/debug.h>
++#include <nuttx/ioexpander/ioexpander.h>
++
++#include "rp23xx_gpio.h"
++#include "rp23xx_ioexpander.h"
++
++/****************************************************************************
++ * Pre-processor Definitions
++ ****************************************************************************/
++
++#define RP23XX_IOE_NPINS \
++  (CONFIG_IOEXPANDER_NPINS < RP23XX_GPIO_NUM ? \
++   CONFIG_IOEXPANDER_NPINS : RP23XX_GPIO_NUM)
++
++/****************************************************************************
++ * Private Types
++ ****************************************************************************/
++
++struct rp23xx_ioe_pin_s
++{
++  bool ready;                /* The pin belongs to this driver */
++  bool invert;
++  uint8_t intcfg;            /* IOEXPANDER_VAL_ of IOEXPANDER_OPTION_INTCFG */
++#ifdef CONFIG_IOEXPANDER_INT_ENABLE
++  ioe_callback_t callback;
++  void *arg;
++#endif
++};
++
++struct rp23xx_ioe_dev_s
++{
++  struct ioexpander_dev_s dev;
++  struct rp23xx_ioe_pin_s pins[RP23XX_IOE_NPINS];
++};
++
++/****************************************************************************
++ * Private Function Prototypes
++ ****************************************************************************/
++
++static int rp23xx_ioe_direction(struct ioexpander_dev_s *dev, uint8_t pin,
++                                int direction);
++static int rp23xx_ioe_option(struct ioexpander_dev_s *dev, uint8_t pin,
++                             int opt, void *val);
++static int rp23xx_ioe_writepin(struct ioexpander_dev_s *dev, uint8_t pin,
++                               bool value);
++static int rp23xx_ioe_readpin(struct ioexpander_dev_s *dev, uint8_t pin,
++                              bool *value);
++#ifdef CONFIG_IOEXPANDER_INT_ENABLE
++static void *rp23xx_ioe_attach(struct ioexpander_dev_s *dev,
++                               ioe_pinset_t pinset, ioe_callback_t callback,
++                               void *arg);
++static int rp23xx_ioe_detach(struct ioexpander_dev_s *dev, void *handle);
++#endif
++
++/****************************************************************************
++ * Private Data
++ ****************************************************************************/
++
++static const struct ioexpander_ops_s g_rp23xx_ioe_ops =
++{
++  .ioe_direction = rp23xx_ioe_direction,
++  .ioe_option    = rp23xx_ioe_option,
++  .ioe_writepin  = rp23xx_ioe_writepin,
++  .ioe_readpin   = rp23xx_ioe_readpin,
++  .ioe_readbuf   = rp23xx_ioe_readpin,
++#ifdef CONFIG_IOEXPANDER_INT_ENABLE
++  .ioe_attach    = rp23xx_ioe_attach,
++  .ioe_detach    = rp23xx_ioe_detach,
++#endif
++};
++
++static struct rp23xx_ioe_dev_s g_rp23xx_ioe =
++{
++  .dev =
++  {
++    .ops = &g_rp23xx_ioe_ops,
++  },
++};
++
++/****************************************************************************
++ * Private Functions
++ ****************************************************************************/
++
++/****************************************************************************
++ * Name: rp23xx_ioe_direction
++ *
++ * Description:
++ *   Make a pin an input or an output, and set its resistor.  An output keeps
++ *   the level that was written last, and is low before that.
++ *
++ * Returned Value:
++ *   Zero (OK) on success; a negated errno value on failure.
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_direction(struct ioexpander_dev_s *dev, uint8_t pin,
++                                int direction)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++
++  gpioinfo("pin=%u direction=%d\n", pin, direction);
++
++  if (pin >= RP23XX_IOE_NPINS)
++    {
++      return -EINVAL;
++    }
++
++  /* The chip has no open drain */
++
++  if (direction != IOEXPANDER_DIRECTION_IN &&
++      direction != IOEXPANDER_DIRECTION_IN_PULLUP &&
++      direction != IOEXPANDER_DIRECTION_IN_PULLDOWN &&
++      direction != IOEXPANDER_DIRECTION_OUT)
++    {
++      return -ENOTSUP;
++    }
++
++  if (!priv->pins[pin].ready)
++    {
++      rp23xx_gpio_init(pin);
++      priv->pins[pin].ready = true;
++    }
++
++  rp23xx_gpio_set_pulls(pin, direction == IOEXPANDER_DIRECTION_IN_PULLUP,
++                        direction == IOEXPANDER_DIRECTION_IN_PULLDOWN);
++  rp23xx_gpio_setdir(pin, direction == IOEXPANDER_DIRECTION_OUT);
++
++  return OK;
++}
++
++/****************************************************************************
++ * Name: rp23xx_ioe_option
++ *
++ * Description:
++ *   Set if the level of a pin is inverted, and for which changes it has an
++ *   interrupt.  The interrupt is only enabled by rp23xx_ioe_attach().
++ *
++ * Returned Value:
++ *   Zero (OK) on success; a negated errno value on failure.
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_option(struct ioexpander_dev_s *dev, uint8_t pin,
++                             int opt, void *val)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++  uintptr_t value = (uintptr_t)val;
++
++  gpioinfo("pin=%u opt=%d val=%u\n", pin, opt, (unsigned int)value);
++
++  if (pin >= RP23XX_IOE_NPINS)
++    {
++      return -EINVAL;
++    }
++
++  switch (opt)
++    {
++      case IOEXPANDER_OPTION_INVERT:
++        priv->pins[pin].invert = value == IOEXPANDER_VAL_INVERT;
++        return OK;
++
++      case IOEXPANDER_OPTION_INTCFG:
++        switch (value)
++          {
++            case IOEXPANDER_VAL_DISABLE:
++            case IOEXPANDER_VAL_HIGH:
++            case IOEXPANDER_VAL_LOW:
++            case IOEXPANDER_VAL_RISING:
++            case IOEXPANDER_VAL_FALLING:
++            case IOEXPANDER_VAL_BOTH:
++              priv->pins[pin].intcfg = value;
++              return OK;
++
++            default:
++              return -EINVAL;
++          }
++
++      default:
++        return -ENOTSUP;
++    }
++}
++
++/****************************************************************************
++ * Name: rp23xx_ioe_writepin
++ *
++ * Description:
++ *   Set the level of an output.
++ *
++ * Returned Value:
++ *   Zero (OK) on success; a negated errno value on failure.
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_writepin(struct ioexpander_dev_s *dev, uint8_t pin,
++                               bool value)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++
++  if (pin >= RP23XX_IOE_NPINS)
++    {
++      return -EINVAL;
++    }
++
++  rp23xx_gpio_put(pin, value != priv->pins[pin].invert);
++
++  return OK;
++}
++
++/****************************************************************************
++ * Name: rp23xx_ioe_readpin
++ *
++ * Description:
++ *   Get the level of a pin.  For an output, this is the real level too.
++ *
++ * Returned Value:
++ *   Zero (OK) on success; a negated errno value on failure.
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_readpin(struct ioexpander_dev_s *dev, uint8_t pin,
++                              bool *value)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++
++  if (pin >= RP23XX_IOE_NPINS)
++    {
++      return -EINVAL;
++    }
++
++  *value = rp23xx_gpio_get(pin) != priv->pins[pin].invert;
++
++  return OK;
++}
++
++#ifdef CONFIG_IOEXPANDER_INT_ENABLE
++
++/****************************************************************************
++ * Name: rp23xx_ioe_interrupt
++ *
++ * Description:
++ *   Handle the interrupt of a pin.
++ *
++ * Returned Value:
++ *   Always zero (OK).
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_interrupt(int irq, void *context, void *arg)
++{
++  struct rp23xx_ioe_pin_s *pin = arg;
++  ioe_callback_t callback = pin->callback;
++  unsigned int number = pin - g_rp23xx_ioe.pins;
++
++  if (callback != NULL)
++    {
++#if CONFIG_IOEXPANDER_NPINS <= 64
++      callback(&g_rp23xx_ioe.dev, (ioe_pinset_t)1 << number, pin->arg);
++#else
++      callback(&g_rp23xx_ioe.dev, (ioe_pinset_t)number, pin->arg);
++#endif
++    }
++
++  return OK;
++}
++
++/****************************************************************************
++ * Name: rp23xx_ioe_attach
++ *
++ * Description:
++ *   Enable the interrupt of a pin.  The pin set can only have one pin.
++ *
++ * Returned Value:
++ *   A handle for rp23xx_ioe_detach(), or NULL on failure.
++ *
++ ****************************************************************************/
++
++static void *rp23xx_ioe_attach(struct ioexpander_dev_s *dev,
++                               ioe_pinset_t pinset, ioe_callback_t callback,
++                               void *arg)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++  struct rp23xx_ioe_pin_s *pin;
++  unsigned int number = 0;
++  uint32_t mode;
++  bool invert;
++
++#if CONFIG_IOEXPANDER_NPINS <= 64
++  while (number < RP23XX_IOE_NPINS && pinset != (ioe_pinset_t)1 << number)
++    {
++      number++;
++    }
++#else
++  number = pinset;
++#endif
++
++  if (number >= RP23XX_IOE_NPINS || callback == NULL)
++    {
++      return NULL;
++    }
++
++  pin    = &priv->pins[number];
++  invert = pin->invert;
++
++  switch (pin->intcfg)
++    {
++      case IOEXPANDER_VAL_HIGH:
++        mode = invert ? RP23XX_GPIO_INTR_LEVEL_LOW :
++                        RP23XX_GPIO_INTR_LEVEL_HIGH;
++        break;
++
++      case IOEXPANDER_VAL_LOW:
++        mode = invert ? RP23XX_GPIO_INTR_LEVEL_HIGH :
++                        RP23XX_GPIO_INTR_LEVEL_LOW;
++        break;
++
++      case IOEXPANDER_VAL_RISING:
++        mode = invert ? RP23XX_GPIO_INTR_EDGE_LOW :
++                        RP23XX_GPIO_INTR_EDGE_HIGH;
++        break;
++
++      case IOEXPANDER_VAL_FALLING:
++        mode = invert ? RP23XX_GPIO_INTR_EDGE_HIGH :
++                        RP23XX_GPIO_INTR_EDGE_LOW;
++        break;
++
++      case IOEXPANDER_VAL_BOTH:
++        mode = RP23XX_GPIO_INTR_EDGE_BOTH;
++        break;
++
++      default:
++        return NULL;
++    }
++
++  rp23xx_gpio_disable_irq(number);
++  pin->arg      = arg;
++  pin->callback = callback;
++  rp23xx_gpio_irq_attach(number, mode, rp23xx_ioe_interrupt, pin);
++  rp23xx_gpio_enable_irq(number);
++
++  return pin;
++}
++
++/****************************************************************************
++ * Name: rp23xx_ioe_detach
++ *
++ * Description:
++ *   Disable the interrupt of a pin.
++ *
++ * Returned Value:
++ *   Zero (OK) on success; a negated errno value on failure.
++ *
++ ****************************************************************************/
++
++static int rp23xx_ioe_detach(struct ioexpander_dev_s *dev, void *handle)
++{
++  struct rp23xx_ioe_dev_s *priv = (struct rp23xx_ioe_dev_s *)dev;
++  struct rp23xx_ioe_pin_s *pin = handle;
++
++  DEBUGASSERT(pin >= priv->pins && pin < priv->pins + RP23XX_IOE_NPINS);
++
++  rp23xx_gpio_disable_irq(pin - priv->pins);
++  pin->callback = NULL;
++
++  return OK;
++}
++
++#endif /* CONFIG_IOEXPANDER_INT_ENABLE */
++
++/****************************************************************************
++ * Public Functions
++ ****************************************************************************/
++
++/****************************************************************************
++ * Name: rp23xx_ioexpander_initialize
++ *
++ * Description:
++ *   Get the pins of the chip as an I/O expander.  With gpio_lower_half(),
++ *   they become devices that can change their type.  This does not change
++ *   any pin.
++ *
++ * Returned Value:
++ *   The I/O expander, which is always the same one.
++ *
++ ****************************************************************************/
++
++struct ioexpander_dev_s *rp23xx_ioexpander_initialize(void)
++{
++  return &g_rp23xx_ioe.dev;
++}
+diff --git a/arch/arm/src/rp23xx/rp23xx_ioexpander.h b/arch/arm/src/rp23xx/rp23xx_ioexpander.h
+new file mode 100644
+--- /dev/null
++++ b/arch/arm/src/rp23xx/rp23xx_ioexpander.h
+@@ -0,0 +1,60 @@
++/****************************************************************************
++ * arch/arm/src/rp23xx/rp23xx_ioexpander.h
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.  The
++ * ASF licenses this file to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance with the
++ * License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
++ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
++ * License for the specific language governing permissions and limitations
++ * under the License.
++ *
++ ****************************************************************************/
++
++#ifndef __ARCH_ARM_SRC_RP23XX_RP23XX_IOEXPANDER_H
++#define __ARCH_ARM_SRC_RP23XX_RP23XX_IOEXPANDER_H
++
++/****************************************************************************
++ * Included Files
++ ****************************************************************************/
++
++#include <nuttx/ioexpander/ioexpander.h>
++
++/****************************************************************************
++ * Public Function Prototypes
++ ****************************************************************************/
++
++#if defined(__cplusplus)
++extern "C"
++{
++#endif
++
++/****************************************************************************
++ * Name: rp23xx_ioexpander_initialize
++ *
++ * Description:
++ *   Get the pins of the chip as an I/O expander.  With gpio_lower_half(),
++ *   they become devices that can change their type.  This does not change
++ *   any pin.
++ *
++ * Returned Value:
++ *   The I/O expander, which is always the same one.
++ *
++ ****************************************************************************/
++
++struct ioexpander_dev_s *rp23xx_ioexpander_initialize(void);
++
++#if defined(__cplusplus)
++}
++#endif
++
++#endif /* __ARCH_ARM_SRC_RP23XX_RP23XX_IOEXPANDER_H */
+diff --git a/boards/arm/rp23xx/common/src/rp23xx_common_bringup.c b/boards/arm/rp23xx/common/src/rp23xx_common_bringup.c
+--- a/boards/arm/rp23xx/common/src/rp23xx_common_bringup.c
++++ b/boards/arm/rp23xx/common/src/rp23xx_common_bringup.c
+@@ -498,7 +498,7 @@
+     }
+ #endif
+ 
+-#ifdef CONFIG_DEV_GPIO
++#if defined(CONFIG_DEV_GPIO) && !defined(CONFIG_GPIO_LOWER_HALF)
+   ret = rp23xx_dev_gpio_init();
+   if (ret < 0)
+     {

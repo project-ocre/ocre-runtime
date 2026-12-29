@@ -191,8 +191,9 @@ class Target:
     #: It has random numbers that are good enough for keys
     has_secure_random = True
 
-    #: A GPIO port where pin 0 can be used as an output, and the name of this pin
+    #: A GPIO port, the number of a pin that can be used as an output, and the name of this pin
     gpio_port = None
+    gpio_pin = 0
     gpio_name = "led0"
 
     #: The name that the board gives to a LED
@@ -204,8 +205,8 @@ class Target:
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
 
-    #: Its resistor sets the level of that pin
-    has_pulled_level = False
+    #: What a read of that pin returns with these options, if nothing is connected to it
+    pulled_levels = {"pull=down": 0}
 
     #: The test can change the level of the button, which has this name: change_pin(). It is also pin 1 of the port.
     can_change_pins = False
@@ -329,7 +330,7 @@ class Linux(Target):
     def use_simulated_pins(self):
         self.examples = ("linux", "linux-gpio")
         self.gpio_port = "ocre-test"
-        self.led = "ocre-led0"
+        self.led = self.gpio_name = "ocre-led0"
         self.has_gpio_inputs = True
         self.can_change_pins = True
         self.button = "ocre-sw0"
@@ -957,8 +958,9 @@ class Firmware(Zephyr):
 class Board(Zephyr):
     system = "zephyr-board"
     examples = ("firmware",)
-    # Not gpio_port, because pin 0 can be the serial port
     led = "led0"
+    # It has no name
+    gpio_name = None
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     ssh_port = 22
@@ -975,6 +977,12 @@ class Board(Zephyr):
         self.has_https = certificates is not None
         self.has_test_options = not published
         self.has_mmio = not published
+        # The boards with a network have a port with this label, where this pin is free
+        if address is not None:
+            self.gpio_port = "gpio0"
+            self.gpio_pin = 4
+            self.has_gpio_inputs = True
+            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0, "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
         # Check build.sh
         self.has_udp = not published and address is not None
         if self.has_udp:
@@ -1099,7 +1107,9 @@ class Nuttx(Target):
             # The simulator of NuttX has some pins of its own
             self.gpio_port = "gpio0"
             self.gpio_name = "gpio0"
-            self.has_gpio_inputs = self.has_pulled_level = True
+            self.has_gpio_inputs = True
+            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0, "low,pull=down": 1, "low,pull=up,edge=rising": 0,
+                                  "pull=up,edge=both": 1, "pull=down": 0}
             self.pins = {**self.pins, "name=gpio1": ("", ",out"),
                          "port=gpio0,pin=0": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
         # The second terminal is a session of its SSH server. Its key and the user are new each time, and stay after a
@@ -1432,6 +1442,14 @@ class NuttxBoard(Nuttx):
     ssh_port = 2222
     interface = "wlan0"
     other_interface = "lo"
+    # It is free on both boards
+    gpio_port = "gpio0"
+    gpio_pin = 4
+    gpio_name = "gpio4"
+    has_gpio_inputs = True
+    # Not with pull=down: the first RP2350 have an error (RP2350-E9)
+    pulled_levels = {"pull=up": 1, "low,pull=up": 0, "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
+    pins = {**Nuttx.pins, "port=gpio0,pin=4": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
     # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
     knows_clients = False
 

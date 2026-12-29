@@ -94,6 +94,16 @@ nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 b
 
 There are [two versions of the board](../zephyr/esp32s3_devkitc.md#led), and the LED is not on the same pin. NuttX itself assumes 1.0, but this firmware is for 1.1. If the LED does not light, build it for 1.0 with the option `-c src/samples/firmware/nuttx/boards/esp32s3-devkit-v1.0.conf`.
 
+### Other pins
+
+A container can also use the pins of the headers that nothing else on the board needs: 1 to 18, 21, 39 to 42, 45 to 47, and the one of 38 and 48 that is not the LED. They have no [name](../../../using/vfs/drivers/gpio.md#names), so use the number. For example, with another LED on the pin 4:
+
+```
+nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+The pins 3, 45 and 46 also tell the chip how to start. So what is connected to them must not change their level while the board starts.
+
 ## Random numbers
 
 The random numbers come from the hardware. Espressif [only guarantees](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html) that nobody can predict them while Wi-Fi or Bluetooth is running, because the noise of the radio is their main source. For the downloads with https, this is always so, because they use Wi-Fi. The [SSH server](../../../using/RemoteShell.md#nuttx) creates its key when it starts for the first time, so connect the board before. If your own application creates keys, also do it while Wi-Fi is running.
