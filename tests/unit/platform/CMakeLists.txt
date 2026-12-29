@@ -66,6 +66,17 @@ target_compile_definitions(test_download_zephyr_https PRIVATE
 )
 
 # The proxy of NuttX and Zephyr
+ocre_add_unit_test(terminal_signals
+    SOURCES
+        terminal_signals.c
+        ../../../src/platform/posix/terminal.c
+)
+
+target_include_directories(test_terminal_signals PRIVATE
+    ../../../src/platform/include
+    ../../../src/platform/posix/include
+)
+
 ocre_add_unit_test(proxy
     SOURCES
         proxy.c
