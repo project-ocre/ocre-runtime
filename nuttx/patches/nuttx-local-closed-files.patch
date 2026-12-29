@@ -1,0 +1,31 @@
+net/local: Receive the files of a peer that has closed its socket.
+
+A file that was sent with SCM_RIGHTS was lost if the sender closed its socket
+before the other end called recvmsg(). The data still arrived. POSIX systems
+such as Linux deliver both. The files wait in the connection of the receiver,
+but without its peer, recvmsg() looked for them in another connection. So
+ocred refused a request of a client that did not wait for the answer.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/local/local_recvmsg.c b/net/local/local_recvmsg.c
+index 059c4049..d33e1f97 100644
+--- a/net/local/local_recvmsg.c
++++ b/net/local/local_recvmsg.c
+@@ -148,7 +148,13 @@ static void local_recvctl(FAR struct local_conn_s *conn,
+ 
+   local_lock();
+ 
+-  if (conn->lc_peer == NULL)
++  /* The files for a stream and for a socket pair are here, also after the
++   * peer has closed its socket.  Only an unconnected datagram socket finds
++   * them in the connection of the sender.
++   */
++
++  if (conn->lc_peer == NULL && conn->lc_proto != SOCK_STREAM &&
++      !conn->lc_pair)
+     {
+       peer = local_peerconn(conn);
+       if (peer == NULL)
