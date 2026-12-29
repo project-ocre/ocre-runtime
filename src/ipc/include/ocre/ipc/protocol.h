@@ -51,8 +51,12 @@ enum ocre_ipc_request {
 	OCRE_IPC_ATTACH,
 	OCRE_IPC_LOGS,
 	OCRE_IPC_IMAGES,
-	OCRE_IPC_PULL,
+	OCRE_IPC_INSPECT_IMAGE,
+	OCRE_IPC_LOAD,
+	OCRE_IPC_SAVE,
+	OCRE_IPC_TAG_IMAGE,
 	OCRE_IPC_REMOVE_IMAGE,
+	OCRE_IPC_PRUNE_IMAGES,
 	OCRE_IPC_VOLUMES,
 	OCRE_IPC_REMOVE_VOLUME,
 	OCRE_IPC_REQUEST_COUNT, /**< How many values there are before this one */
@@ -93,11 +97,11 @@ struct ocre_ipc_info {
 	const char *name; /**< As it is in the first line of the message */
 
 	/** The fields that it can have. "NAME*" can be there more than once. "NAME=VALUE" can only have this value. */
-	const char *fields[13];
+	const char *fields[14];
 
 	int required; /**< The first fields, up to this number, must be there */
 	bool files;   /**< It comes with the three standard streams of the client, as files or with "streams=inside" */
-	bool waits;   /**< It can take for as long as a container runs */
+	bool waits;   /**< It can take for as long as a container runs, or as the user wants */
 };
 
 /**

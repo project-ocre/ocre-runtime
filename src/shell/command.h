@@ -57,6 +57,12 @@ int ocre_shell_cmd_container(const struct ocre_shell_session *session, int argc,
 /** The group 'ocre image'. Check ocre_shell_cmd_container(). */
 int ocre_shell_cmd_image(const struct ocre_shell_session *session, int argc, char **argv);
 
+/** The command 'ocre image load'. The commands of 'image' that are not here are in image.c. */
+int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc, char **argv);
+
+/** The command 'ocre image save' */
+int ocre_shell_cmd_image_save(const struct ocre_shell_session *session, int argc, char **argv);
+
 /** The group 'ocre volume'. Check ocre_shell_cmd_container(). */
 int ocre_shell_cmd_volume(const struct ocre_shell_session *session, int argc, char **argv);
 
@@ -121,6 +127,14 @@ void ocre_shell_print(const struct ocre_shell_session *session, const char *form
 /** Write a message for the user, such as an error. Check ocre_shell_print(). */
 void ocre_shell_message(const struct ocre_shell_session *session, const char *format, ...)
 	__attribute__((format(printf, 2, 3)));
+
+/**
+ * @brief Tell the user which option is wrong
+ *
+ * @param opt What getopt() has returned: ':' if a value is missing, and '?' if there is no such option. The options of
+ * the command have to begin with "+:" for this.
+ */
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv);
 
 /**
  * @brief Tell the user why a command has failed, and clear the error

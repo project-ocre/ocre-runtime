@@ -5,17 +5,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* ocre_platform_download_file() for Zephyr, with a fake HTTP client that behaves as the one of Zephyr */
+/* ocre_platform_download() for Zephyr, with a fake HTTP client that behaves as the one of Zephyr */
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
-#include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -53,11 +52,15 @@ static void clear_proxies(void)
 	unsetenv("no_proxy");
 }
 
+/* How much whoever gets the data can store */
+static size_t max_size;
+
 void setUp(void)
 {
 	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
 	socklen_t len = sizeof(address);
 
+	max_size = SIZE_MAX;
 	tmp_dir_create();
 
 	/* Nobody accepts the connections, so all the ones of a test have to fit in the queue */
@@ -88,13 +91,53 @@ void tearDown(void)
 static pthread_t server_thread;
 static bool has_server_thread;
 
+/* Who gets the data: a file, which is removed after a failure */
+struct sink {
+	const char *path;
+	size_t left; /* How much can be written before it fails */
+	struct ocre_error *error;
+};
+
+static int write_file(void *arg, const void *piece, size_t size)
+{
+	struct sink *sink = arg;
+
+	if (!piece) {
+		unlink(sink->path);
+		return 0;
+	}
+
+	if (size > sink->left) {
+		ocre_error_set(sink->error, OCRE_ERROR_FAILED, "No space left on device");
+		return -1;
+	}
+
+	sink->left -= size;
+
+	const int fd = open(sink->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	const bool written = fd >= 0 && write(fd, piece, size) == (ssize_t)size;
+
+	close(fd);
+
+	return written ? 0 : -1;
+}
+
+static int download_file(const char *url, const char *path, size_t max, int messages, struct ocre_error *error)
+{
+	struct sink sink = {.path = path, .left = max, .error = error};
+
+	unlink(path);
+
+	return ocre_platform_download(url, write_file, &sink, messages, error);
+}
+
 static int download_to(const char *url, const char *path)
 {
 	const int fds = count_open_fds();
 	struct ocre_error error = {0};
 
 	capture_start();
-	int result = ocre_platform_download_file(url, path, STDERR_FILENO, &error);
+	int result = download_file(url, path, max_size, STDERR_FILENO, &error);
 	capture_stop();
 
 	if (has_server_thread) {
@@ -139,7 +182,6 @@ static void assert_failed(int result, const char *message)
 	TEST_ASSERT_NOT_EQUAL_INT(0, result);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, message), captured_stderr);
 	TEST_ASSERT_FALSE(tmp_exists("a"));
-	TEST_ASSERT_FALSE(tmp_exists(".download"));
 }
 
 static void assert_content(const char *expected)
@@ -178,17 +220,6 @@ static void test_several_parts(void)
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 	TEST_ASSERT_EQUAL_INT(0, download());
 	assert_content("abc");
-}
-
-/* The system crashed during the last download */
-static void test_replaces_leftovers(void)
-{
-	tmp_write(".download", "a longer text", strlen("a longer text"));
-	fake_answer.parts = (const char *const[]){"abc", NULL};
-
-	TEST_ASSERT_EQUAL_INT(0, download());
-	assert_content("abc");
-	TEST_ASSERT_FALSE(tmp_exists(".download"));
 }
 
 static void test_not_found(void)
@@ -236,29 +267,19 @@ static void test_connection_lost(void)
 
 static void test_no_space(void)
 {
-	const struct rlimit small = {.rlim_cur = 4, .rlim_max = RLIM_INFINITY};
-	const struct rlimit unlimited = {.rlim_cur = RLIM_INFINITY, .rlim_max = RLIM_INFINITY};
 	const char *const *const answers[] = {
 		(const char *const[]){"abcdefgh", NULL},
 		(const char *const[]){"abc", "defgh", NULL},
 		(const char *const[]){"abcdefgh", "i", NULL},
 	};
 
-	/* Writing more than this to a file fails. The messages go to a file too, so only the result is checked. */
+	/* Whoever gets the data tells the reason, and it is the only one */
 
-	signal(SIGXFSZ, SIG_IGN);
+	max_size = 4;
 
 	for (size_t i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
-		char url[64];
-
 		fake_answer.parts = answers[i];
-		snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", port);
-		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &small));
-		int result = ocre_platform_download_file(url, tmp_path("a"), -1, NULL);
-		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_FSIZE, &unlimited));
-
-		TEST_ASSERT_NOT_EQUAL_INT(0, result);
-		TEST_ASSERT_FALSE(tmp_exists("a"));
+		assert_failed(download(), "/dir/file.wasm': No space left on device\n");
 	}
 }
 
@@ -466,14 +487,6 @@ static void test_invalid_urls(void)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		assert_failed(download_url(cases[i].url), cases[i].message);
 	}
-}
-
-static void test_no_directory(void)
-{
-	char url[64];
-
-	snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", port);
-	assert_failed(download_to(url, tmp_path("missing/a")), "missing/.download': No such file or directory\n");
 }
 
 static void test_schema_in_capital_letters(void)
@@ -1116,7 +1129,6 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_one_part);
 	RUN_TEST(test_several_parts);
-	RUN_TEST(test_replaces_leftovers);
 	RUN_TEST(test_not_found);
 	RUN_TEST(test_other_status);
 	RUN_TEST(test_connection_lost);
@@ -1129,7 +1141,6 @@ int main(void)
 	RUN_TEST(test_url_parts);
 	RUN_TEST(test_addresses);
 	RUN_TEST(test_invalid_urls);
-	RUN_TEST(test_no_directory);
 	RUN_TEST(test_schema_in_capital_letters);
 	RUN_TEST(test_redirection);
 	RUN_TEST(test_redirection_relative);

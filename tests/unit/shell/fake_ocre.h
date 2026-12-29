@@ -37,6 +37,10 @@ struct fake_ocre {
 	struct ocre_container containers[FAKE_OCRE_CONTAINERS];
 	struct ocre_image images[FAKE_OCRE_IMAGES];
 	const char *volumes[FAKE_OCRE_VOLUMES];
+	const char *fields[8];	   /**< What an image says: a name, and its value, and so on */
+	const char *loaded[3];	   /**< The names of the images in a file */
+	const char *warnings[3];   /**< About the image of a new container */
+	const char *saved_content; /**< What is written to a file with images */
 
 	int result; /**< Returned by the functions that change something. Zero is success. */
 	bool create_fails;

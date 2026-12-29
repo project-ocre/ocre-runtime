@@ -38,7 +38,6 @@
 
 struct download {
 	char buffer[BUFFER_SIZE];
-	int fd;
 	struct speed speed;
 	int redirections;
 	char server[SERVER_SIZE]; /* The current one */
@@ -56,7 +55,7 @@ struct download {
 #endif
 };
 
-static int write_all(char **buffer, int offset, int end, int *size, void *arg)
+static int write_data(char **buffer, int offset, int end, int *size, void *arg)
 {
 	struct download *download = arg;
 
@@ -66,19 +65,8 @@ static int write_all(char **buffer, int offset, int end, int *size, void *arg)
 		return -ETIMEDOUT;
 	}
 
-	while (offset < end) {
-		ssize_t written = write(download->fd, *buffer + offset, end - offset);
-		if (written < 0 && errno == EINTR) {
-			continue;
-		}
-		if (written <= 0) {
-			const int error = written ? errno : EIO;
-
-			fail(ERROR_WRITE_FILE, strerror(error));
-			return -error;
-		}
-
-		offset += written;
+	if (write_output(*buffer + offset, end - offset)) {
+		return -ECANCELED;
 	}
 
 	return 0;
@@ -495,7 +483,7 @@ static int send_request(struct download *download, const char *url)
 	context.url = url;
 	context.buffer = download->buffer;
 	context.buflen = sizeof(download->buffer);
-	context.sink_callback = write_all;
+	context.sink_callback = write_data;
 	context.sink_callback_arg = download;
 	context.header_callback = check_header;
 	context.header_callback_arg = download;
@@ -527,15 +515,13 @@ static int send_request(struct download *download, const char *url)
 	return rc < 0 ? -1 : 0;
 }
 
-static int download_to_fd(const char *url, int fd)
+static int download_file(const char *url)
 {
 	struct download *download = calloc(1, sizeof(*download));
 	if (!download) {
 		fail(ERROR_NO_MEMORY);
 		return -1;
 	}
-
-	download->fd = fd;
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	init_tls(download);
@@ -560,33 +546,10 @@ static int download_to_fd(const char *url, int fd)
 	return rc;
 }
 
-static int download_file(const char *url, const char *path)
-{
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-	if (fd < 0) {
-		fail(ERROR_CREATE_FILE, path, strerror(errno));
-		return -1;
-	}
-
-	int rc = download_to_fd(url, fd);
-
-	/* This writes what is still in the buffers, so it can fail too */
-
-	if (close(fd) && !rc) {
-		fail(ERROR_WRITE_FILE, strerror(errno));
-		rc = -1;
-	}
-
-	if (rc) {
-		unlink(path);
-	}
-
-	return rc;
-}
-
-int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error)
+int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
+			   struct ocre_error *error)
 {
 	(void)messages;
 
-	return download_one(url, filepath, error, download_file);
+	return download_one(url, write, arg, error, download_file);
 }

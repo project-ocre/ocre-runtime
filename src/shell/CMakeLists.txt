@@ -12,6 +12,7 @@ target_sources(OcreShell
     print.c
     shell.c
     image.c
+    image_file.c
     volume.c
     container.c
     container/attach.c

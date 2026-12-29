@@ -197,6 +197,39 @@ static void add_container(void *arg, const struct ocre_container_info *info)
 	ocre_answer_add_container(arg, info->id, info->image, info->status, info->detached);
 }
 
+static void load(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
+		 struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	const char *name = ocre_ipc_get(request, "name");
+	const char *url = ocre_ipc_get(request, "url");
+	const struct ocre_image_options options = {
+		.platform = ocre_ipc_get(request, "platform"),
+		.loaded = ocre_answer_add_name,
+		.loaded_arg = answer,
+	};
+
+	if (url) {
+		ocre_context_download_image(execution->context, url, name, execution->fds[STDERR_FILENO], &options,
+					    error);
+	} else {
+		ocre_context_load_image(execution->context, execution->fds[STDIN_FILENO], name, &options, error);
+	}
+}
+
+static void save(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
+		 struct ocre_error *error)
+{
+	const char **names = ocre_answer_get_list(request, "name");
+
+	if (names) {
+		ocre_context_save_image(execution->context, names, execution->fds[STDOUT_FILENO], error);
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
+
+	free(names);
+}
+
 void ocred_execute(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
 		   struct ocre_ipc_message *answer)
 {
@@ -230,9 +263,22 @@ void ocred_execute(const struct ocred_execution *execution, const struct ocre_ip
 		case OCRE_IPC_REMOVE_VOLUME:
 			ocre_context_remove_volume(context, name, &error);
 			break;
-		case OCRE_IPC_PULL:
-			ocre_context_pull_image(context, ocre_ipc_get(request, "url"), name,
-						execution->fds[STDERR_FILENO], &error);
+		case OCRE_IPC_TAG_IMAGE:
+			ocre_context_tag_image(context, name, ocre_ipc_get(request, "new_name"), &error);
+			break;
+		case OCRE_IPC_INSPECT_IMAGE:
+			ocre_context_inspect_image(context, name, ocre_answer_add_image_field, answer, &error);
+			break;
+		case OCRE_IPC_PRUNE_IMAGES:
+			ocre_context_prune_images(context, ocre_ipc_get(request, "all"),
+						  ocre_ipc_get(request, "dry_run"), ocre_answer_add_image, answer,
+						  &error);
+			break;
+		case OCRE_IPC_LOAD:
+			load(execution, request, answer, &error);
+			break;
+		case OCRE_IPC_SAVE:
+			save(execution, request, &error);
 			break;
 		default:
 			call_container(execution, request, answer, &error);

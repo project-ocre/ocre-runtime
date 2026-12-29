@@ -55,10 +55,8 @@
 #define ERROR_PROXY_LOGIN    "The proxy needs another user or password"
 /** For the name of the server, if the proxy answers with any other error */
 #define ERROR_PROXY_REFUSED  "The proxy does not connect to '%.64s'"
-/** For the path of the file, and the error of the system */
-#define ERROR_CREATE_FILE    "Failed to create file '%s': %s"
-/** For the error of the system */
-#define ERROR_WRITE_FILE     "Failed to write the file: %s"
+/** Only if whoever gets the data does not say more */
+#define ERROR_WRITE	     "The data could not be stored"
 /** There is no memory for the download itself */
 #define ERROR_NO_MEMORY	     "Not enough memory"
 

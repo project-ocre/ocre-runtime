@@ -5,58 +5,138 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <dirent.h>
 #include <errno.h>
+#include <inttypes.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
 
 #include "image.h"
+#include "oci/digest.h"
+#include "oci/info.h"
+#include "oci/load.h"
+#include "oci/names.h"
+#include "oci/reference.h"
+#include "oci/requirements.h"
+#include "oci/save.h"
+#include "oci/store.h"
 #include "ocre.h"
 #include "util/directory.h"
-#include "util/sha256_file.h"
+#include "util/string_array.h"
 
 LOG_MODULE_REGISTER(image, CONFIG_OCRE_LOG_LEVEL);
 
-/* Get the path of an image, or of the directory with all of them if name is NULL */
-static char *get_path(const char *workdir, const char *name, struct ocre_error *error)
+/* What the runtime engine can run, the best one first */
+static const char *const platforms[] = {"wasip1/wasm/lime1", "wasip1/wasm", NULL};
+
+/* The tar file of a layer. This is only against files that never end. */
+#define MAX_LAYER_SIZE ((uint64_t)1 << 30)
+
+static char *get_images_dir(const char *workdir, struct ocre_error *error)
 {
-	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR "%s%s", workdir, name ? "/" : "", name ? name : "");
+	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR, workdir);
+
 	if (!path) {
-		LOG_ERR("Failed to allocate memory for image path");
+		LOG_ERR("Failed to allocate memory for the path of the images");
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 	}
 
 	return path;
 }
 
-/* Returns 1 if this is not an image */
-static int list_image(const char *workdir, const char *name,
-		      void (*callback)(void *arg, const struct ocre_image *image), void *arg, struct ocre_error *error)
+static void get_digest(const uint8_t *digest, char *text)
 {
-	struct stat st;
-	char sha256[OCRE_SHA256_SIZE] = "";
+	ocre_oci_store_get_dir(digest, text);
+	text[strlen("sha256")] = ':';
+}
 
-	char *path = get_path(workdir, name, error);
-	if (!path) {
+static void set_errno(struct ocre_error *error, const char *what)
+{
+	const int saved_errno = errno;
+
+	LOG_ERR("%s: errno=%d", what, saved_errno);
+	ocre_error_set(error, OCRE_ERROR_FAILED, "%s: %s", what, strerror(saved_errno));
+}
+
+/* List */
+
+struct listing {
+	const uint8_t *digest; /* Only this one. NULL for all */
+	const char *name;      /* Only this name. NULL for all */
+	void (*callback)(void *arg, const struct ocre_image *image);
+	void *arg;
+};
+
+static int list_image(void *arg, const struct ocre_oci_image *stored)
+{
+	const struct listing *listing = arg;
+	char digest[OCRE_OCI_IMAGE_DIR_SIZE];
+
+	if ((listing->digest && memcmp(listing->digest, stored->digest, OCRE_OCI_DIGEST_SIZE)) ||
+	    (listing->name && (!stored->name || strcmp(listing->name, stored->name)))) {
+		return 0;
+	}
+
+	get_digest(stored->digest, digest);
+
+	const struct ocre_image image = {
+		.name = stored->name,
+		.digest = digest,
+		.platform = stored->info->platform,
+		.size = stored->info->size,
+		.created = stored->info->created,
+	};
+
+	listing->callback(listing->arg, &image);
+
+	return 0;
+}
+
+/* Before version 0.9.0, an image was a single file here. The user has to know that it is not used anymore. */
+static int list_old_files(const char *images_dir, void (*callback)(void *arg, const struct ocre_image *image),
+			  void *arg)
+{
+	int ret = 0;
+	const struct dirent *entry;
+	DIR *d = opendir(images_dir);
+
+	if (!d) {
 		return -1;
 	}
 
-	int ret = stat(path, &st) || !S_ISREG(st.st_mode);
-	if (!ret) {
-		ocre_util_sha256_file(path, sha256);
+	while (!ret && (entry = readdir(d))) {
+		struct stat st;
+		char *path;
 
-		const struct ocre_image image = {.name = name, .size = st.st_size, .sha256 = sha256};
+		if (!strcmp(entry->d_name, "names") || !ocre_is_valid_name(entry->d_name)) {
+			continue;
+		}
 
-		callback(arg, &image);
+		path = ocre_util_path("%s/%s", images_dir, entry->d_name);
+
+		if (!path) {
+			ret = -1;
+		} else if (!stat(path, &st) && S_ISREG(st.st_mode)) {
+			const struct ocre_image image = {.name = entry->d_name, .size = st.st_size};
+
+			callback(arg, &image);
+		}
+
+		free(path);
 	}
 
-	free(path);
+	const int saved_errno = errno;
+
+	closedir(d);
+	errno = saved_errno;
 
 	return ret;
 }
@@ -64,79 +144,475 @@ static int list_image(const char *workdir, const char *name,
 int ocre_image_list(const char *workdir, const char *name, void (*callback)(void *arg, const struct ocre_image *image),
 		    void *arg, struct ocre_error *error)
 {
-	int ret = 0;
-	const struct dirent *entry;
+	int ret = -1;
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char *complete_name = NULL;
+	char *images_dir = get_images_dir(workdir, error);
 
-	if (name) {
-		/* This does not tell if there is another file */
+	if (!images_dir) {
+		return -1;
+	}
 
-		ret = ocre_is_valid_name(name) ? list_image(workdir, name, callback, arg, error) : 1;
-		if (ret > 0) {
-			ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
+	if (!name || !ocre_oci_store_find(images_dir, name, digest, &complete_name, error)) {
+		struct listing listing = {
+			.digest = name ? digest : NULL,
+			.name = complete_name,
+			.callback = callback,
+			.arg = arg,
+		};
+
+		/* What cannot be read does not hide the rest */
+
+		ret = ocre_oci_store_list(images_dir, list_image, &listing);
+
+		if (ret) {
+			set_errno(error, "Failed to read the images");
 		}
 
-		return ret ? -1 : 0;
-	}
-
-	char *path = get_path(workdir, NULL, error);
-	if (!path) {
-		return -1;
-	}
-
-	DIR *d = opendir(path);
-	if (!d) {
-		const int saved_errno = errno;
-
-		LOG_ERR("Failed to open directory '%s': errno=%d", path, saved_errno);
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open directory '%s': %s", path,
-			       strerror(saved_errno));
-		free(path);
-		return -1;
-	}
-
-	free(path);
-
-	while (!ret && (entry = readdir(d))) {
-		/* The other names are for example downloads that have not finished. An image could also be removed in
-		 * the meantime.
-		 */
-
-		if (ocre_is_valid_name(entry->d_name) && list_image(workdir, entry->d_name, callback, arg, error) < 0) {
+		if (!name && list_old_files(images_dir, callback, arg)) {
+			set_errno(error, "Failed to read the images");
 			ret = -1;
 		}
 	}
 
-	closedir(d);
+	free(complete_name);
+	free(images_dir);
 
 	return ret;
 }
 
-int ocre_image_remove(const char *workdir, const char *name, struct ocre_error *error)
+/* Inspect */
+
+struct inspection {
+	void (*callback)(void *arg, const char *field, const char *value);
+	void *arg;
+	const uint8_t *digest;
+};
+
+static void show(const struct inspection *inspection, const char *field, const char *value)
 {
-	/* This does not tell if there is another file */
+	if (value) {
+		inspection->callback(inspection->arg, field, value);
+	}
+}
 
-	if (!ocre_is_valid_name(name)) {
-		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
+static void show_all(const struct inspection *inspection, const char *field, char *const *values)
+{
+	for (; values && *values; values++) {
+		show(inspection, field, *values);
+	}
+}
+
+static void show_number(const struct inspection *inspection, const char *field, uint64_t value)
+{
+	char text[24];
+
+	snprintf(text, sizeof(text), "%" PRIu64, value);
+	show(inspection, field, text);
+}
+
+static int show_name(void *arg, const char *name, const uint8_t *digest)
+{
+	const struct inspection *inspection = arg;
+
+	if (!memcmp(digest, inspection->digest, OCRE_OCI_DIGEST_SIZE)) {
+		show(inspection, "name", name);
+	}
+
+	return 0;
+}
+
+/* What everybody who creates a container would be told */
+static void show_warnings(const struct inspection *inspection, const char *name, const struct ocre_oci_info *info)
+{
+	static const char *const all[] = {"all", NULL};
+	struct ocre_error problem = {0};
+	struct ocre_oci_requirements requirements = {0};
+	struct ocre_oci_given given = {.image = name, .volumes = (const char *const *)info->volumes};
+
+	if (ocre_oci_requirements_check((const char *const *)info->needs, &given, &requirements, &problem)) {
+		/* What is only missing is in the needs, and that is a list. The rest is something that only a newer
+		 * version can do.
+		 */
+
+		if (problem.text && !strchr(problem.text, '\n')) {
+			show(inspection, "warning", problem.text);
+		}
+
+		ocre_oci_requirements_clear(&requirements);
+		given.no_needs = all;
+		(void)ocre_oci_requirements_check((const char *const *)info->needs, &given, &requirements, NULL);
+	}
+
+	show_all(inspection, "warning", requirements.warnings);
+	ocre_oci_requirements_clear(&requirements);
+	ocre_error_clear(&problem);
+}
+
+int ocre_image_inspect(const char *workdir, const char *name,
+		       void (*callback)(void *arg, const char *field, const char *value), void *arg,
+		       struct ocre_error *error)
+{
+	int ret = -1;
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char dir[OCRE_OCI_IMAGE_DIR_SIZE];
+	struct ocre_oci_info info = {0};
+	char *images_dir = get_images_dir(workdir, error);
+	const struct inspection inspection = {.callback = callback, .arg = arg, .digest = digest};
+
+	if (!images_dir) {
 		return -1;
 	}
 
-	char *path = get_path(workdir, name, error);
+	if (ocre_oci_store_find(images_dir, name, digest, NULL, error)) {
+		goto finish;
+	}
+
+	ocre_oci_store_get_dir(digest, dir);
+
+	if (ocre_oci_store_read_info(images_dir, dir, &info) ||
+	    ocre_oci_names_list(images_dir, show_name, (void *)&inspection)) {
+		set_errno(error, "Failed to read the image");
+		goto finish;
+	}
+
+	const char *runtime = info.runtime ? info.runtime : OCRE_DEFAULT_RUNTIME;
+
+	get_digest(digest, dir);
+	show(&inspection, "digest", dir);
+	show(&inspection, "platform", info.platform);
+
+	if (!strcmp(runtime, OCRE_DEFAULT_RUNTIME) || ocre_get_runtime(runtime)) {
+		show(&inspection, "runtime", runtime);
+	}
+
+	show_number(&inspection, "size", info.size);
+	show(&inspection, "created", info.created);
+
+	if (info.program) {
+		char *program = ocre_util_path("/%s", info.program);
+
+		show(&inspection, "program", program);
+		free(program);
+	}
+
+	show_number(&inspection, "program_size", info.program_size);
+	show_all(&inspection, "entrypoint", info.entrypoint);
+	show_all(&inspection, "cmd", info.command);
+	show_all(&inspection, "env", info.environment);
+	show_all(&inspection, "volume", info.volumes);
+	show_all(&inspection, "port", info.ports);
+	show_all(&inspection, "need", info.needs);
+	show_all(&inspection, "label", info.labels);
+	show_warnings(&inspection, name, &info);
+	ret = 0;
+
+finish:
+	ocre_oci_info_clear(&info);
+	free(images_dir);
+
+	return ret;
+}
+
+/* Tag and remove */
+
+int ocre_image_tag(const char *workdir, const char *name, const char *new_name, struct ocre_error *error)
+{
+	int ret = -1;
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char *images_dir = get_images_dir(workdir, error);
+	char *complete_name = images_dir ? ocre_oci_reference_get_name(new_name, error) : NULL;
+
+	if (complete_name && !ocre_oci_store_find(images_dir, name, digest, NULL, error)) {
+		ret = ocre_oci_names_set(images_dir, complete_name, digest);
+
+		if (ret) {
+			set_errno(error, "Failed to save the name");
+		}
+	}
+
+	free(complete_name);
+	free(images_dir);
+
+	return ret;
+}
+
+/* Returns 1 if a container uses the image, -1 on error */
+static int check_unused(const uint8_t *digest, const char *name, const struct ocre_image_users *users,
+			struct ocre_error *error)
+{
+	char *id = NULL;
+	char text[OCRE_OCI_IMAGE_DIR_SIZE];
+
+	get_digest(digest, text);
+
+	const int rc = users->find(users->arg, text, &id, error);
+
+	if (rc > 0) {
+		ocre_error_set(error, OCRE_ERROR_IN_USE, "Image '%s' is used by container '%s'", name, id ? id : "");
+	}
+
+	free(id);
+
+	return rc;
+}
+
+/* A file from before version 0.9.0. Returns 1 if there is none. */
+static int remove_old_file(const char *images_dir, const char *name, struct ocre_error *error)
+{
+	struct stat st;
+	int ret = 1;
+
+	if (!strcmp(name, "names") || !ocre_is_valid_name(name)) {
+		return 1;
+	}
+
+	char *path = ocre_util_path("%s/%s", images_dir, name);
+
 	if (!path) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return -1;
 	}
 
-	int rc = remove(path);
-	if (rc && errno == ENOENT) {
-		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
-	} else if (rc) {
-		const int saved_errno = errno;
+	if (!stat(path, &st) && S_ISREG(st.st_mode)) {
+		ret = unlink(path);
 
-		LOG_ERR("Failed to remove image '%s': errno=%d", name, saved_errno);
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove image '%s': %s", name,
-			       strerror(saved_errno));
+		if (ret) {
+			set_errno(error, "Failed to remove the file");
+		}
 	}
 
 	free(path);
 
-	return rc ? -1 : 0;
+	return ret;
+}
+
+int ocre_image_remove(const char *workdir, const char *name, const struct ocre_image_users *users,
+		      struct ocre_error *error)
+{
+	int ret = -1;
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char *complete_name = NULL;
+	struct ocre_error problem = {0};
+	char *images_dir = get_images_dir(workdir, error);
+
+	if (!images_dir) {
+		return -1;
+	}
+
+	if (ocre_oci_store_find(images_dir, name, digest, &complete_name, &problem)) {
+		ret = problem.code == OCRE_ERROR_NOT_FOUND ? remove_old_file(images_dir, name, error) : 1;
+
+		if (ret > 0) {
+			ocre_error_set(error, problem.code, "%s", problem.text);
+			ret = -1;
+		}
+
+		goto finish;
+	}
+
+	/* The image stays if it has another name */
+
+	const int has_other = complete_name ? ocre_oci_store_has_name(images_dir, digest, complete_name) : 0;
+
+	ret = has_other ? 0 : check_unused(digest, name, users, error);
+
+	if (has_other < 0 || (!ret && ocre_oci_store_remove(images_dir, digest, complete_name))) {
+		set_errno(error, "Failed to remove the image");
+		ret = -1;
+	}
+
+finish:
+	ocre_error_clear(&problem);
+	free(complete_name);
+	free(images_dir);
+
+	return ret;
+}
+
+/* Prune */
+
+struct candidates {
+	bool all;
+	bool failed;
+	size_t count;
+	struct candidate {
+		uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+		uint64_t size;
+		char *name;
+	} *items;
+};
+
+static int add_candidate(void *arg, const struct ocre_oci_image *image)
+{
+	struct candidates *candidates = arg;
+
+	if (image->name && !candidates->all) {
+		return 0;
+	}
+
+	for (size_t i = 0; i < candidates->count; i++) {
+		if (!memcmp(candidates->items[i].digest, image->digest, OCRE_OCI_DIGEST_SIZE)) {
+			/* This is only another name */
+
+			return 0;
+		}
+	}
+
+	struct candidate *larger = realloc(candidates->items, (candidates->count + 1) * sizeof(*larger));
+
+	if (!larger) {
+		candidates->failed = true;
+		return 1;
+	}
+
+	struct candidate *item = &larger[candidates->count];
+
+	candidates->items = larger;
+	memcpy(item->digest, image->digest, OCRE_OCI_DIGEST_SIZE);
+	item->size = image->info->size;
+	item->name = image->name ? strdup(image->name) : NULL;
+	candidates->count++;
+	candidates->failed = image->name && !item->name;
+
+	return candidates->failed ? 1 : 0;
+}
+
+int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct ocre_image_users *users,
+		     void (*callback)(void *arg, const struct ocre_image *image), void *arg, struct ocre_error *error)
+{
+	int ret = 0;
+	struct candidates candidates = {.all = all};
+	char *images_dir = get_images_dir(workdir, error);
+
+	if (!images_dir) {
+		return -1;
+	}
+
+	/* One that cannot be read does not hide the others */
+
+	const int rc = ocre_oci_store_list(images_dir, add_candidate, &candidates);
+
+	if (candidates.failed) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		ret = -1;
+	} else if (rc) {
+		set_errno(error, "Failed to read all the images");
+	}
+
+	for (size_t i = 0; i < candidates.count && !ret; i++) {
+		char digest[OCRE_OCI_IMAGE_DIR_SIZE];
+		struct ocre_error used = {0};
+		const struct candidate *item = &candidates.items[i];
+
+		get_digest(item->digest, digest);
+		ret = check_unused(item->digest, digest, users, &used);
+
+		if (ret > 0) {
+			ocre_error_clear(&used);
+			ret = 0;
+			continue;
+		}
+
+		if (ret) {
+			ocre_error_set(error, used.code, "%s", used.text);
+		} else if (!dry_run && ocre_oci_store_remove(images_dir, item->digest, NULL)) {
+			set_errno(error, "Failed to remove an image");
+			ret = -1;
+		} else {
+			const struct ocre_image image = {.name = item->name, .digest = digest, .size = item->size};
+
+			callback(arg, &image);
+		}
+
+		ocre_error_clear(&used);
+	}
+
+	for (size_t i = 0; i < candidates.count; i++) {
+		free(candidates.items[i].name);
+	}
+
+	free(candidates.items);
+	free(images_dir);
+
+	return ret || rc ? -1 : 0;
+}
+
+/* Load and save */
+
+struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, const struct ocre_image_options *options,
+				      struct ocre_error *error)
+{
+	char *images_dir = get_images_dir(workdir, error);
+
+	if (!images_dir) {
+		return NULL;
+	}
+
+	const char *const chosen[] = {options ? options->platform : NULL, NULL};
+	const struct ocre_oci_load_options all = {
+		.images_dir = images_dir,
+		.name = name,
+		.platforms = chosen[0] ? chosen : platforms,
+		.max_size = MAX_LAYER_SIZE,
+#ifdef __linux__
+		.keep_compressed = true,
+#endif
+		.loaded = options ? options->loaded : NULL,
+		.context = options ? options->loaded_arg : NULL,
+	};
+	struct ocre_oci_load *load = ocre_oci_load_create(&all, error);
+
+	free(images_dir);
+
+	return load;
+}
+
+int ocre_image_load_read(struct ocre_oci_load *load, int fd, struct ocre_error *error)
+{
+	int ret = -1;
+	const size_t size = 4096;
+	char *buffer = malloc(size);
+
+	if (!buffer) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	for (;;) {
+		const ssize_t len = read(fd, buffer, size);
+
+		if (len < 0 && errno == EINTR) {
+			continue;
+		}
+
+		if (len < 0) {
+			set_errno(error, "Failed to read the file");
+		} else if (!len) {
+			ret = 0;
+		}
+
+		if (len <= 0 || ocre_oci_load_write(load, buffer, len, error)) {
+			break;
+		}
+	}
+
+	free(buffer);
+
+	return ret;
+}
+
+int ocre_image_save(const char *workdir, const char *const *names, int fd, struct ocre_error *error)
+{
+	char *images_dir = get_images_dir(workdir, error);
+
+	if (!images_dir) {
+		return -1;
+	}
+
+	const int rc = ocre_oci_save(images_dir, names, fd, error);
+
+	free(images_dir);
+
+	return rc;
 }

@@ -11,6 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <unity.h>
+
 #include "fake_ocre.h"
 
 struct fake_ocre fake;
@@ -94,6 +96,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		record_strings("devices", arguments->devices);
 	}
 
+	if (arguments->no_needs && arguments->no_needs[0]) {
+		record_strings("no_needs", arguments->no_needs);
+	}
+
 	if (arguments->restart) {
 		record(" restart=%s", arguments->restart);
 	}
@@ -106,6 +112,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 
 	if (fail(error, fake.create_fails)) {
 		return NULL;
+	}
+
+	for (int i = 0; fake.warnings[i]; i++) {
+		arguments->warning(arguments->warning_arg, fake.warnings[i]);
 	}
 
 	/* The strings of the command line are valid until the end of the test */
@@ -187,14 +197,85 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name, st
 	return fail(error, fake.result);
 }
 
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
-			    struct ocre_error *error)
+static int load(const char *name, const struct ocre_image_options *options, struct ocre_error *error)
+{
+	record("name=%s platform=%s) ", name ? name : "-", options->platform ? options->platform : "-");
+
+	for (int i = 0; fake.loaded[i]; i++) {
+		options->loaded(options->loaded_arg, fake.loaded[i]);
+	}
+
+	return fail(error, fake.result);
+}
+
+int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+				const struct ocre_image_options *options, struct ocre_error *error)
 {
 	check_context(context);
-	record("pull(%s %s fd=%d) ", url, name, messages_fd);
+	record("download(%s fd=%d ", url, messages_fd);
 
-	if (!fake.result) {
-		fake.images[0] = (struct ocre_image){.name = name, .size = 3, .sha256 = "abc"};
+	return load(name, options, error);
+}
+
+int ocre_context_load_image(struct ocre_context *context, int fd, const char *name,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	char content[64] = "";
+
+	check_context(context);
+	TEST_ASSERT_GREATER_OR_EQUAL(0, read(fd, content, sizeof(content) - 1));
+	record("load(%s %s", fd == STDIN_FILENO ? "stdin" : content, fd == STDIN_FILENO ? content : "");
+
+	return load(name, options, error);
+}
+
+int ocre_context_save_image(struct ocre_context *context, const char *const *names, int fd, struct ocre_error *error)
+{
+	check_context(context);
+	record("save(%s", fd == STDOUT_FILENO ? "stdout" : "file");
+	record_strings("names", (const char **)names);
+	record(") ");
+
+	if (fake.saved_content) {
+		TEST_ASSERT_EQUAL(strlen(fake.saved_content),
+				  write(fd, fake.saved_content, strlen(fake.saved_content)));
+	}
+
+	return fail(error, fake.result);
+}
+
+int ocre_context_tag_image(struct ocre_context *context, const char *name, const char *new_name,
+			   struct ocre_error *error)
+{
+	check_context(context);
+	record("tag(%s %s) ", name, new_name);
+
+	return fail(error, fake.result);
+}
+
+int ocre_context_inspect_image(struct ocre_context *context, const char *name,
+			       void (*callback)(void *arg, const char *field, const char *value), void *arg,
+			       struct ocre_error *error)
+{
+	check_context(context);
+	record("inspect(%s) ", name);
+
+	for (int i = 0; !fake.result && fake.fields[i]; i += 2) {
+		callback(arg, fake.fields[i], fake.fields[i + 1]);
+	}
+
+	return fail(error, fake.result);
+}
+
+int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_run,
+			      void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			      struct ocre_error *error)
+{
+	check_context(context);
+	record("prune(all=%d dry_run=%d) ", all, dry_run);
+
+	for (int i = 0; i < FAKE_OCRE_IMAGES && fake.images[i].digest; i++) {
+		callback(arg, &fake.images[i]);
 	}
 
 	return fail(error, fake.result);
@@ -211,7 +292,7 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 	for (int i = 0; i < FAKE_OCRE_IMAGES; i++) {
 		const struct ocre_image *image = &fake.images[i];
 
-		if (image->name && (!name || !strcmp(image->name, name))) {
+		if ((image->name || image->digest) && (!name || (image->name && !strcmp(image->name, name)))) {
 			callback(arg, image);
 			count++;
 		}

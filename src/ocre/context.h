@@ -17,6 +17,8 @@ struct ocre_container_additions;
 struct ocre_container_config;
 struct ocre_error;
 
+struct ocre_oci_load;
+
 /**
  * @file
  * @brief What only the library itself and the programs of Ocre do with a context
@@ -91,6 +93,19 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   int stdout_fd, int stderr_fd,
 						   struct ocre_container_additions *additions,
 						   struct ocre_error *error);
+
+/**
+ * @brief Store the images of a file that was read completely
+ *
+ * This is the last part of ocre_context_load_image(). Nobody else changes the images at the same time.
+ *
+ * @param context The context
+ * @param load From ocre_image_load(). The caller still has to destroy it.
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_store_images(struct ocre_context *context, struct ocre_oci_load *load, struct ocre_error *error);
 
 /**
  * @brief Remove a container with automatic removal, after it has ended

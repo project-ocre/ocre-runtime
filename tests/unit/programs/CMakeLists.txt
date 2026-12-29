@@ -63,7 +63,7 @@ ocre_add_unit_test(execute
         ../ocre/fake_stream.c
         ../../../src/ocre/container.c
         ../../../src/programs/common/execute.c
-    LIBRARIES OcreTestLibrary OcreIpc OcrePlatform uthash
+    LIBRARIES OcreTestOci OcreTestLibrary OcreIpc OcrePlatform uthash
 )
 
 target_include_directories(test_execute PRIVATE

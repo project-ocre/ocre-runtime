@@ -8,7 +8,6 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -17,8 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
@@ -94,21 +91,15 @@ static size_t check_header(char *line, size_t size, size_t count, void *arg)
 }
 
 struct output {
-	FILE *file;
-	int error; /* Why it was not possible to write */
+	ocre_platform_download_write write;
+	void *arg;
 };
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
-static size_t write_file(char *data, size_t size, size_t count, void *arg)
+static size_t write_data(char *data, size_t size, size_t count, void *arg)
 {
-	struct output *output = arg;
-	const size_t written = fwrite(data, size, count, output->file);
+	const struct output *output = arg;
 
-	if (written < count) {
-		output->error = errno;
-	}
-
-	return written * size;
+	return output->write(output->arg, data, size * count) ? 0 : size * count;
 }
 
 /* Without a length, only the end of the connection tells that the file is complete. But anybody in the network can
@@ -168,7 +159,7 @@ static void explain_certificate(CURL *curl, const char *server, char *reason)
 }
 
 /* Replace the text of libcurl with the one of the other systems, if there is one */
-static void explain_error(CURL *curl, CURLcode rc, bool https, const struct output *output, char *reason)
+static void explain_error(CURL *curl, CURLcode rc, bool https, char *reason)
 {
 	char server[SERVER_SIZE] = "";
 	char detail[CURL_ERROR_SIZE];
@@ -207,7 +198,7 @@ static void explain_error(CURL *curl, CURLcode rc, bool https, const struct outp
 			snprintf(reason, REASON_SIZE, ERROR_REDIRECTIONS, OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
 			break;
 		case CURLE_WRITE_ERROR:
-			snprintf(reason, REASON_SIZE, ERROR_WRITE_FILE, strerror(output->error));
+			strcpy(reason, ERROR_WRITE);
 			break;
 		case CURLE_GOT_NOTHING:
 		case CURLE_PARTIAL_FILE:
@@ -248,10 +239,9 @@ static void explain_proxy(CURL *curl, long status, char *reason)
 	}
 }
 
-static int download(const char *url, FILE *file, int messages, char *reason)
+static int download(const char *url, struct output *output, int messages, char *reason)
 {
 	bool has_chunks = false;
-	struct output output = {.file = file};
 	struct progress progress = {.fd = isatty(messages) ? messages : -1};
 
 	CURL *curl = curl_easy_init();
@@ -262,8 +252,8 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &output);
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_data);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, output);
 	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, check_header);
 	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &has_chunks);
 	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, reason);
@@ -332,7 +322,7 @@ static int download(const char *url, FILE *file, int messages, char *reason)
 
 		rc = CURLE_HTTP_RETURNED_ERROR;
 	} else if (rc != CURLE_OK) {
-		explain_error(curl, rc, https, &output, reason);
+		explain_error(curl, rc, https, reason);
 	} else if (can_be_incomplete(curl, has_chunks)) {
 		strcpy(reason, ERROR_UNKNOWN_LENGTH);
 		rc = CURLE_PARTIAL_FILE;
@@ -385,131 +375,29 @@ static void give_signals(void)
 	}
 }
 
-/* Open the temporary file, and lock it for as long as it is open. If the system crashed during the last download of the
- * same image, the file is still there, and this one replaces it.
- */
-static int open_temporary(const char *path, char *reason)
+int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
+			   struct ocre_error *error)
 {
-	while (true) {
-		struct stat ours, current;
+	int ret = -1;
+	char reason[REASON_SIZE] = "";
+	struct output output = {.write = write, .arg = arg};
 
-		int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
-		if (fd < 0) {
-			snprintf(reason, REASON_SIZE, ERROR_CREATE_FILE, path, strerror(errno));
-			return -1;
-		}
-
-		if (flock(fd, LOCK_EX | LOCK_NB)) {
-			if (errno == EWOULDBLOCK) {
-				strcpy(reason, "Another download of this image is still running");
-			} else {
-				snprintf(reason, REASON_SIZE, "Failed to lock file '%s': %s", path, strerror(errno));
-			}
-
-			close(fd);
-			return -1;
-		}
-
-		/* Another download could have finished just before we got the lock, and then this is not the temporary
-		 * file anymore
-		 */
-
-		if (!fstat(fd, &ours) && !stat(path, &current) && ours.st_dev == current.st_dev &&
-		    ours.st_ino == current.st_ino) {
-			return fd;
-		}
-
-		close(fd);
-	}
-}
-
-/* Download to an open file. It stays open. */
-static int download_to_fd(const char *url, int fd, int messages, char *reason)
-{
-	int rc = -1;
-
-	/* fclose() closes the duplicate, which does not release the lock */
-
-	int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-	FILE *file = copy < 0 || ftruncate(fd, 0) ? NULL : fdopen(copy, "wb");
-	if (!file) {
-		snprintf(reason, REASON_SIZE, "Failed to open the temporary file: %s", strerror(errno));
-
-		if (copy >= 0) {
-			/* cppcheck-suppress doubleFree ; if fdopen() fails, it does not close the file descriptor */
-			close(copy);
-		}
-
-		return -1;
-	}
+	take_signals();
 
 	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
 		strcpy(reason, "Failed to initialize libcurl");
 	} else {
-		rc = download(url, file, messages, reason);
+		ret = download(url, &output, messages, reason);
 		curl_global_cleanup();
 	}
 
-	/* This writes what is still in the buffer, so it can fail too. And the data has to be on the disk before the
-	 * file gets its final name: after a power failure, some file systems have the name, and not the content.
-	 */
-
-	if ((fclose(file) || fsync(fd)) && !rc) {
-		snprintf(reason, REASON_SIZE, ERROR_WRITE_FILE, strerror(errno));
-		rc = -1;
-	}
-
-	return rc;
-}
-
-int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error)
-{
-	int ret = -1;
-	char reason[REASON_SIZE] = "";
-
-	/* If the download fails, there must be no file with the final name. Not even for a moment. The name of an image
-	 * cannot begin with a dot.
-	 */
-
-	char *temporary = malloc(strlen(filepath) + strlen(".") + 1);
-	if (!temporary) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, ERROR_NO_MEMORY);
-		return -1;
-	}
-
-	const char *name = strrchr(filepath, '/');
-	name = name ? name + 1 : filepath;
-
-	sprintf(temporary, "%.*s.%s", (int)(name - filepath), filepath, name);
-
-	take_signals();
-
-	int fd = open_temporary(temporary, reason);
-	if (fd < 0) {
-		goto finish;
-	}
-
-	if (!download_to_fd(url, fd, messages, reason)) {
-		ret = rename(temporary, filepath);
-		if (ret) {
-			snprintf(reason, sizeof(reason), ERROR_CREATE_FILE, filepath, strerror(errno));
-		}
-	}
-
 	if (ret) {
-		unlink(temporary);
-	}
+		/* If it was write(), the reason is already there, and stays */
 
-	/* Only now somebody else can use the temporary file */
-
-	close(fd);
-
-finish:
-	if (ret) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
+		(void)write(arg, NULL, 0);
 	}
 
-	free(temporary);
 	give_signals();
 
 	return ret;

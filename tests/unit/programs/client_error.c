@@ -8,6 +8,8 @@
 /* The reasons that the client library tells. Who serves its requests is a fake, which has the next answer. */
 
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <ocre/ocre.h>
@@ -111,6 +113,12 @@ static void ignore_image(void *arg, const struct ocre_image *image)
 {
 }
 
+static void ignore_field(void *arg, const char *field, const char *value)
+{
+}
+
+static const char *const image_names[] = {"a", "b:1", NULL};
+
 static void ignore_volume(void *arg, const char *name)
 {
 }
@@ -130,7 +138,7 @@ static void test_context(void)
 }
 
 /* What each function returns if the daemon answers this */
-#define ASSERT_ALL_FAIL(expected_code, expected_text, busy, exists)                                                    \
+#define ASSERT_ALL_FAIL(expected_code, expected_text, busy)                                                            \
 	do {                                                                                                           \
 		ASSERT_FAILS(expected_code, expected_text, !create(&error));                                           \
 		ASSERT_FAILS(expected_code, expected_text, !ocre_context_get_container_by_id(context, "c", &error));   \
@@ -147,7 +155,17 @@ static void test_context(void)
 		ASSERT_FAILS(expected_code, expected_text,                                                             \
 			     ocre_context_remove_volume(context, "a", &error) == (busy ? 1 : -1));                     \
 		ASSERT_FAILS(expected_code, expected_text,                                                             \
-			     ocre_context_pull_image(context, "u", "a", 2, &error) == (exists ? 1 : -1));              \
+			     ocre_context_prune_images(context, true, true, ignore_image, NULL, &error) ==             \
+				     (busy ? 1 : -1));                                                                 \
+		ASSERT_FAILS(expected_code, expected_text, ocre_context_tag_image(context, "a", "b", &error) == -1);   \
+		ASSERT_FAILS(expected_code, expected_text,                                                             \
+			     ocre_context_inspect_image(context, "a", ignore_field, NULL, &error) == -1);              \
+		ASSERT_FAILS(expected_code, expected_text,                                                             \
+			     ocre_context_save_image(context, image_names, 1, &error) == -1);                          \
+		ASSERT_FAILS(expected_code, expected_text,                                                             \
+			     ocre_context_load_image(context, 0, NULL, NULL, &error) == -1);                           \
+		ASSERT_FAILS(expected_code, expected_text,                                                             \
+			     ocre_context_download_image(context, "u", "a", 2, NULL, &error) == -1);                   \
 		ASSERT_FAILS(expected_code, expected_text, ocre_container_start(container, &error) == -1);             \
 		ASSERT_FAILS(expected_code, expected_text,                                                             \
 			     ocre_container_start_and_wait(container, NULL, -1, &error) == -1);                        \
@@ -167,25 +185,25 @@ static void test_failures(void)
 	/* Nobody answers */
 
 	next_answer = NULL;
-	ASSERT_ALL_FAIL(FAILED, "There is no daemon", false, false);
+	ASSERT_ALL_FAIL(FAILED, "There is no daemon", false);
 
 	/* All the codes */
 
 	next_answer = "ocre 1 error not_found\nmessage=The reason\n\n";
-	ASSERT_ALL_FAIL(NOT_FOUND, "The reason", false, false);
+	ASSERT_ALL_FAIL(NOT_FOUND, "The reason", false);
 	next_answer = "ocre 1 error exists\nmessage=The reason\n\n";
-	ASSERT_ALL_FAIL(EXISTS, "The reason", false, true);
+	ASSERT_ALL_FAIL(EXISTS, "The reason", false);
 	next_answer = "ocre 1 error in_use\nmessage=The reason\n\n";
-	ASSERT_ALL_FAIL(IN_USE, "The reason", true, false);
+	ASSERT_ALL_FAIL(IN_USE, "The reason", true);
 	next_answer = "ocre 1 error not_running\nmessage=The reason\n\n";
-	ASSERT_ALL_FAIL(NOT_RUNNING, "The reason", false, false);
+	ASSERT_ALL_FAIL(NOT_RUNNING, "The reason", false);
 	next_answer = "ocre 1 error failed\nmessage=The reason\n\n";
-	ASSERT_ALL_FAIL(FAILED, "The reason", false, false);
+	ASSERT_ALL_FAIL(FAILED, "The reason", false);
 
 	/* The library does not have this one */
 
 	next_answer = "ocre 1 error busy\nmessage=Too many\n\n";
-	ASSERT_ALL_FAIL(FAILED, "Too many", false, false);
+	ASSERT_ALL_FAIL(FAILED, "Too many", false);
 }
 
 static void test_text_of_another_daemon(void)
@@ -212,7 +230,12 @@ static void test_success(void)
 	ASSERT_SUCCEEDS(!ocre_context_get_volumes(context, ignore_volume, NULL, &error));
 	ASSERT_SUCCEEDS(!ocre_context_remove_image(context, "a", &error));
 	ASSERT_SUCCEEDS(!ocre_context_remove_volume(context, "a", &error));
-	ASSERT_SUCCEEDS(!ocre_context_pull_image(context, "u", "a", 2, &error));
+	ASSERT_SUCCEEDS(!ocre_context_prune_images(context, false, false, ignore_image, NULL, &error));
+	ASSERT_SUCCEEDS(!ocre_context_tag_image(context, "a", "b", &error));
+	ASSERT_SUCCEEDS(!ocre_context_inspect_image(context, "a", ignore_field, NULL, &error));
+	ASSERT_SUCCEEDS(!ocre_context_save_image(context, image_names, 1, &error));
+	ASSERT_SUCCEEDS(!ocre_context_load_image(context, 0, NULL, NULL, &error));
+	ASSERT_SUCCEEDS(!ocre_context_download_image(context, "u", "a", 2, NULL, &error));
 	ASSERT_SUCCEEDS(!ocre_container_start(container, &error));
 	ASSERT_SUCCEEDS(!ocre_container_start_and_wait(container, NULL, -1, &error));
 	ASSERT_SUCCEEDS(!ocre_container_pause(container, &error));
@@ -224,6 +247,63 @@ static void test_success(void)
 	ASSERT_SUCCEEDS(!ocre_container_attach(container, 0, 1, 2, NULL, &error));
 	ASSERT_SUCCEEDS(!ocre_context_remove_container(context, container, &error));
 	container = NULL;
+}
+
+static char answered[1024];
+
+static void add_answer(const char *format, const char *first, const char *second)
+{
+	const size_t len = strlen(answered);
+
+	snprintf(answered + len, sizeof(answered) - len, format, first ? first : "-", second ? second : "-");
+}
+
+static void add_image(void *arg, const struct ocre_image *image)
+{
+	add_answer("%s %s ", image->name, image->digest);
+	add_answer("%s %s", image->platform, image->created);
+	snprintf(answered + strlen(answered), sizeof(answered) - strlen(answered), " %ju\n", (uintmax_t)image->size);
+}
+
+static void add_field(void *arg, const char *field, const char *value)
+{
+	add_answer("%s: %s\n", field, value);
+}
+
+static void add_text(void *arg, const char *text)
+{
+	add_answer("%s\n%s", text, "");
+}
+
+/* What the daemon answers arrives, and what a newer one adds does no harm */
+static void test_answers(void)
+{
+	const struct ocre_image_options options = {.loaded = add_text};
+	const struct ocre_container_args arguments = {.warning = add_text};
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 ok\nname=a:1\ndigest=sha256:1\nplatform=wasip1/wasm\nsize=3\ncreated=2026\nnew=x\n"
+		      "name=\ndigest=sha256:2\nsize=0\nname=old.wasm\nsize=5\n\n";
+	ASSERT_SUCCEEDS(!ocre_context_get_images(context, NULL, add_image, NULL, &error));
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1 wasip1/wasm 2026 3\n- sha256:2 - - 0\nold.wasm - - - 5\n", answered);
+	answered[0] = '\0';
+	ASSERT_SUCCEEDS(!ocre_context_prune_images(context, true, false, add_image, NULL, &error));
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1 wasip1/wasm 2026 3\n- sha256:2 - - 0\nold.wasm - - - 5\n", answered);
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 ok\nname=a:1\nname=b:2\nwarning=x\nname=a\x1b[31m\n\n";
+	ASSERT_SUCCEEDS(!ocre_context_load_image(context, 0, NULL, &options, &error));
+	TEST_ASSERT_EQUAL_STRING("a:1\nb:2\n", answered);
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 ok\nname=a:1\nenv=A=1\\n2\na_name_that_is_longer_than_all_that_we_know=x\n\n";
+	ASSERT_SUCCEEDS(!ocre_context_inspect_image(context, "a", add_field, NULL, &error));
+	TEST_ASSERT_EQUAL_STRING("name: a:1\nenv: A=1\n2\na_name_that_is_longer_than_all_: x\n", answered);
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 ok\nwarning=one\nid=c\nwarning=t\x1b[31mwo\n\n";
+	ASSERT_SUCCEEDS(ocre_context_create_container(context, "a", "c", true, &arguments, &error) == container);
+	TEST_ASSERT_EQUAL_STRING("one\nt?[31mwo\n", answered);
 }
 
 static void test_cancelled(void)
@@ -252,6 +332,30 @@ static void test_invalid_answers(void)
 		     ocre_context_get_volumes(context, ignore_volume, NULL, &error));
 }
 
+static void test_invalid_images(void)
+{
+	static const char *const invalid[] = {
+		"name=a\x1b\ndigest=x\nsize=1",
+		"name=\nsize=1",
+		"name=a\ndigest=x",
+		"name=a\ndigest=x\nsize=1x",
+		"name=a\ndigest=x\nsize=-1",
+		"name=a\ndigest=x\nsize=",
+		"name=a\ndigest=a b\nsize=1",
+		"name=a\nplatform=\x7f\nsize=1",
+		"name=a\ncreated=a b\nsize=1",
+	};
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		char answer[128];
+
+		snprintf(answer, sizeof(answer), "ocre 1 ok\n%s\n\n", invalid[i]);
+		next_answer = answer;
+		ASSERT_FAILS(FAILED, "Invalid answer: invalid image",
+			     ocre_context_get_images(context, NULL, ignore_image, NULL, &error));
+	}
+}
+
 static void test_wrong_arguments(void)
 {
 	static const char none[] = "There is no container";
@@ -265,8 +369,17 @@ static void test_wrong_arguments(void)
 	ASSERT_FAILS(NOT_FOUND, "The container does not exist",
 		     ocre_context_remove_container(context, (struct ocre_container *)&connection, &error));
 	ASSERT_FAILS(FAILED, "There is no context or no name", ocre_context_remove_image(context, NULL, &error));
-	ASSERT_FAILS(FAILED, "There is no context, no URL or no name",
-		     ocre_context_pull_image(context, "u", NULL, 2, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no URL",
+		     ocre_context_download_image(context, NULL, "a", 2, NULL, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no file",
+		     ocre_context_load_image(context, -1, NULL, NULL, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no name or file",
+		     ocre_context_save_image(context, &image_names[2], 1, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no name", ocre_context_tag_image(context, "a", NULL, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no name or function",
+		     ocre_context_inspect_image(context, "a", NULL, NULL, &error));
+	ASSERT_FAILS(FAILED, "There is no context or no function",
+		     ocre_context_prune_images(context, true, true, NULL, NULL, &error));
 	ASSERT_FAILS(FAILED, "There is no context or no function",
 		     ocre_context_get_images(context, NULL, NULL, NULL, &error));
 	ASSERT_FAILS(FAILED, "There is no context or no function",
@@ -311,6 +424,8 @@ int main(void)
 	RUN_TEST(test_success);
 	RUN_TEST(test_cancelled);
 	RUN_TEST(test_invalid_answers);
+	RUN_TEST(test_answers);
+	RUN_TEST(test_invalid_images);
 	RUN_TEST(test_wrong_arguments);
 	RUN_TEST(test_without_memory);
 	return UNITY_END();

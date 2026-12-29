@@ -34,7 +34,9 @@
 #include "../../ocre/container.h"
 #include "../../ocre/container_image.h"
 #include "../../ocre/image.h"
-#include "../../ocre/image_pull.h"
+#include "../../ocre/image_download.h"
+#include "../../ocre/oci/load.h"
+#include "../../ocre/oci/store.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/restart.h"
 #include "../../ocre/util/detach_keys.h"
@@ -63,6 +65,8 @@
 struct local {
 	char *workdir;
 	char *containers_dir;
+	char *images_dir;
+	char *layers_dir;
 	int lock;
 };
 
@@ -100,8 +104,16 @@ struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_erro
 	}
 
 	local->containers_dir = ocre_store_path(local->workdir, "containers");
-	if (!local->containers_dir) {
+	local->images_dir = ocre_store_path(local->workdir, "images");
+	local->layers_dir = ocre_store_path(local->workdir, "images/layers");
+	if (!local->containers_dir || !local->images_dir || !local->layers_dir) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		goto error;
+	}
+
+	/* This one is also the lock for who changes the images */
+
+	if (ocre_util_create_directory(local->layers_dir, error)) {
 		goto error;
 	}
 
@@ -142,6 +154,8 @@ void ocre_local_close(struct local *local)
 {
 	ocre_local_unlock(local);
 	free(local->containers_dir);
+	free(local->images_dir);
+	free(local->layers_dir);
 	free(local->workdir);
 	free(local);
 }
@@ -195,15 +209,14 @@ static char *create_directory(const struct local *local, const char *id, char ra
 	return NULL;
 }
 
-/* An image or a volume must not be removed while a container that uses it is created, because it is not in the list of
- * containers yet. So shared is for who creates one, except if the others must not have the same devices. The lock is
- * released when the file descriptor is closed.
+/* The lock is released when the file descriptor is closed, or when the process ends. If somebody else has it and the
+ * operation has LOCK_NB, this returns -1 without an error.
  */
-static int lock_containers(const struct local *local, bool shared, struct ocre_error *error)
+static int lock_directory(const char *path, int operation, struct ocre_error *error)
 {
-	int fd = open(local->containers_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	int fd = path ? open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
 
-	while (fd >= 0 && flock(fd, shared ? LOCK_SH : LOCK_EX)) {
+	while (fd >= 0 && flock(fd, operation)) {
 		const int saved_errno = errno;
 
 		if (saved_errno != EINTR) {
@@ -213,14 +226,23 @@ static int lock_containers(const struct local *local, bool shared, struct ocre_e
 		}
 	}
 
-	if (fd < 0) {
-		const int saved_errno = errno;
+	if (fd < 0 && !(operation & LOCK_NB && errno == EWOULDBLOCK)) {
+		const int saved_errno = path ? errno : ENOMEM;
 
-		fprintf(stderr, "Failed to lock the containers: %s\n", strerror(saved_errno));
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to lock the containers: %s", strerror(saved_errno));
+		fprintf(stderr, "Failed to lock '%s': %s\n", path ? path : "", strerror(saved_errno));
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to lock the working directory: %s",
+			       strerror(saved_errno));
 	}
 
 	return fd;
+}
+
+/* An image or a volume must not be removed while a container that uses it is created, because it is not in the list of
+ * containers yet. So shared is for who creates one, except if the others must not have the same devices.
+ */
+static int lock_containers(const struct local *local, bool shared, struct ocre_error *error)
+{
+	return lock_directory(local->containers_dir, shared ? LOCK_SH : LOCK_EX, error);
 }
 
 static int save(const char *dir, const struct ocre_container_config *config, struct ocre_error *error)
@@ -522,8 +544,12 @@ static char **get_ids(const struct local *local, struct ocre_error *error)
 	return ids;
 }
 
-/* Returns 1 if a container uses the image or the volume, and negative on failure */
-static int is_used(const struct local *local, bool image, const char *name, struct ocre_error *error)
+/* Go through the settings of the containers. Returns what the function returned, and -1 on error. If it is not 0, this
+ * is the end, and id is a copy of the ID.
+ */
+static int find_user(const struct local *local,
+		     bool (*uses)(const struct ocre_container_config *config, const char *what), const char *what,
+		     char **id, struct ocre_error *error)
 {
 	int ret = 0;
 
@@ -532,23 +558,23 @@ static int is_used(const struct local *local, bool image, const char *name, stru
 		return -1;
 	}
 
-	for (char **id = ids; !ret && *id; id++) {
+	for (size_t i = 0; !ret && ids[i]; i++) {
 		struct store_entry entry;
 		struct ocre_container_config config;
 
-		if (ocre_store_open(local->containers_dir, *id, &entry)) {
+		if (ocre_store_open(local->containers_dir, ids[i], &entry)) {
 			/* It was removed in the meantime */
 
 			continue;
 		}
 
 		if (ocre_store_read_config(&entry, &config)) {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read the settings of container '%s'", *id);
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read the settings of container '%s'",
+				       ids[i]);
 			ret = -1;
-		} else if (image ? !strcmp(config.image, name) : ocre_volume_is_in_mounts(config.mounts, name)) {
-			ocre_error_set(error, OCRE_ERROR_IN_USE, "%s '%s' is used by container '%s'",
-				       image ? "Image" : "Volume", name, *id);
-			ret = 1;
+		} else if (uses(&config, what)) {
+			*id = strdup(ids[i]);
+			ret = *id ? 1 : -1;
 		}
 
 		ocre_container_config_clear(&config);
@@ -560,19 +586,146 @@ static int is_used(const struct local *local, bool image, const char *name, stru
 	return ret;
 }
 
-/* Remove an image or a volume, but only if no container uses it */
-static int remove_unused(const struct local *local, bool image, const char *name, struct ocre_error *error)
+static bool uses_volume(const struct ocre_container_config *config, const char *name)
 {
+	return ocre_volume_is_in_mounts(config->mounts, name);
+}
+
+static bool uses_image(const struct ocre_container_config *config, const char *digest)
+{
+	return config->image_digest && !strcmp(config->image_digest, digest);
+}
+
+static int find_image_user(void *arg, const char *digest, char **id, struct ocre_error *error)
+{
+	return find_user(arg, uses_image, digest, id, error);
+}
+
+/* Remove a volume, but only if no container uses it */
+static int remove_volume(const struct local *local, const char *name, struct ocre_error *error)
+{
+	char *id = NULL;
+
 	int lock = lock_containers(local, false, error);
 	if (lock < 0) {
 		return -1;
 	}
 
-	int rc = is_used(local, image, name, error);
-	if (!rc) {
-		rc = image ? ocre_image_remove(local->workdir, name, error)
-			   : ocre_volume_remove(local->workdir, name, error);
+	int rc = find_user(local, uses_volume, name, &id, error);
+	if (rc > 0) {
+		ocre_error_set(error, OCRE_ERROR_IN_USE, "Volume '%s' is used by container '%s'", name, id);
+	} else if (!rc) {
+		rc = ocre_volume_remove(local->workdir, name, error);
 	}
+
+	free(id);
+	close(lock);
+
+	return rc;
+}
+
+/* Only one process at a time can change the images */
+static int lock_images(const struct local *local, struct ocre_error *error)
+{
+	return lock_directory(local->layers_dir, LOCK_EX, error);
+}
+
+/* Remove what is left from the processes that did not end by themselves while they loaded an image. All the others have
+ * the working directory locked. This keeps the lock for one that loads, and then returns it. The lock of the program
+ * for the working directory is a file in it, and not the directory.
+ */
+static int clean_images(const struct local *local, bool keep, struct ocre_error *error)
+{
+	int lock = lock_directory(local->workdir, LOCK_EX | LOCK_NB, NULL);
+
+	if (lock >= 0) {
+		int images = lock_images(local, error);
+
+		if (images >= 0) {
+			/* If this fails, everything can still be used */
+
+			(void)ocre_oci_store_clean(local->images_dir, true);
+			close(images);
+		}
+
+		close(lock);
+	}
+
+	return keep ? lock_directory(local->workdir, LOCK_SH, error) : 0;
+}
+
+/* The locks to remove images. No container can be created until then. Returns 1 if somebody saves images. */
+static int lock_to_remove(const struct local *local, int locks[3], struct ocre_error *error)
+{
+	locks[0] = lock_images(local, error);
+	locks[1] = locks[0] < 0 ? -1 : lock_directory(local->images_dir, LOCK_EX | LOCK_NB, error);
+
+	if (locks[0] >= 0 && locks[1] < 0 && errno == EWOULDBLOCK) {
+		ocre_error_set(error, OCRE_ERROR_IN_USE, OCRE_IMAGES_ARE_SAVED);
+		return 1;
+	}
+
+	locks[2] = locks[1] < 0 ? -1 : lock_containers(local, false, error);
+
+	return locks[2] < 0 ? -1 : 0;
+}
+
+static void unlock_all(const int locks[3])
+{
+	for (int i = 0; i < 3; i++) {
+		if (locks[i] >= 0) {
+			close(locks[i]);
+		}
+	}
+}
+
+static int remove_image(struct local *local, const char *name, struct ocre_error *error)
+{
+	int locks[3] = {-1, -1, -1};
+	const struct ocre_image_users users = {.find = find_image_user, .arg = local};
+	int rc = lock_to_remove(local, locks, error);
+
+	if (!rc) {
+		rc = ocre_image_remove(local->workdir, name, &users, error);
+	}
+
+	unlock_all(locks);
+
+	return rc;
+}
+
+static int prune_images(struct local *local, const struct ocre_ipc_message *request, struct ocre_ipc_message *answer,
+			struct ocre_error *error)
+{
+	int locks[3] = {-1, -1, -1};
+	const bool dry_run = ocre_ipc_get(request, "dry_run");
+	const struct ocre_image_users users = {.find = find_image_user, .arg = local};
+
+	if (!dry_run) {
+		clean_images(local, false, error);
+	}
+
+	int rc = lock_to_remove(local, locks, error);
+
+	if (!rc) {
+		rc = ocre_image_prune(local->workdir, ocre_ipc_get(request, "all"), dry_run, &users,
+				      ocre_answer_add_image, answer, error);
+	}
+
+	unlock_all(locks);
+
+	return rc;
+}
+
+static int tag_image(const struct local *local, const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	int lock = lock_images(local, error);
+	if (lock < 0) {
+		return -1;
+	}
+
+	const int rc =
+		ocre_image_tag(local->workdir, ocre_ipc_get(request, "name"), ocre_ipc_get(request, "new_name"), error);
 
 	close(lock);
 
@@ -612,34 +765,28 @@ static void *cancel_download(void *arg)
 	return NULL;
 }
 
-static int pull(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
-		struct ocre_error *error)
+static int start_cancelling(const int *fds, int client, struct ocre_error *error)
 {
 	pthread_t thread;
+	static int files[2];
 
-	if (client >= 0) {
-		static int files[2];
+	/* This process is only for this request, so the thread ends together with it. Also give up if the daemon ends.
+	 */
 
-		/* This process is only for this request, so the thread ends together with it. Also give up if the
-		 * daemon ends.
-		 */
+	prctl(PR_SET_PDEATHSIG, SIGTERM);
 
-		prctl(PR_SET_PDEATHSIG, SIGTERM);
+	files[0] = client;
+	files[1] = fds[STDERR_FILENO];
 
-		files[0] = client;
-		files[1] = fds[STDERR_FILENO];
-
-		if (pthread_create(&thread, NULL, cancel_download, files)) {
-			fprintf(stderr, "Failed to create a thread\n");
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a thread");
-			return -1;
-		}
-
-		pthread_detach(thread);
+	if (pthread_create(&thread, NULL, cancel_download, files)) {
+		fprintf(stderr, "Failed to create a thread\n");
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a thread");
+		return -1;
 	}
 
-	return ocre_image_pull(local->workdir, ocre_ipc_get(request, "url"), ocre_ipc_get(request, "name"),
-			       fds[STDERR_FILENO], error);
+	pthread_detach(thread);
+
+	return 0;
 }
 
 /* This process is only for this request */
@@ -669,6 +816,92 @@ static void stop_watching(int client, pthread_t thread)
 		pthread_cancel(thread);
 		pthread_join(thread, NULL);
 	}
+}
+
+/* Read the file, which can come from the user or from a server. If the user leaves, this process ends. */
+static int read_images(struct ocre_oci_load **load, const struct ocre_ipc_message *request, const int *fds, int client,
+		       struct ocre_error *error)
+{
+	pthread_t thread = 0;
+	const char *url = ocre_ipc_get(request, "url");
+
+	if (url) {
+		return (client >= 0 && start_cancelling(fds, client, error)) ||
+				       ocre_image_download(load, url, fds[STDERR_FILENO], error)
+			       ? -1
+			       : 0;
+	}
+
+	if (start_watching(client, &thread, error)) {
+		return -1;
+	}
+
+	const int rc = ocre_image_load_read(*load, fds[STDIN_FILENO], error);
+
+	stop_watching(client, thread);
+
+	return rc;
+}
+
+static int load_images(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
+		       struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	int ret = -1;
+	const struct ocre_image_options options = {
+		.platform = ocre_ipc_get(request, "platform"),
+		.loaded = ocre_answer_add_name,
+		.loaded_arg = answer,
+	};
+
+	int lock = clean_images(local, true, error);
+	if (lock < 0) {
+		return -1;
+	}
+
+	struct ocre_oci_load *load = ocre_image_load(local->workdir, ocre_ipc_get(request, "name"), &options, error);
+
+	if (load && !read_images(&load, request, fds, client, error)) {
+		int images = lock_images(local, error);
+
+		if (images >= 0) {
+			ret = ocre_oci_load_finish(load, error);
+			close(images);
+		}
+	}
+
+	ocre_oci_load_destroy(load);
+	close(lock);
+
+	return ret;
+}
+
+/* Whoever reads the file can be very slow, or stop. So the others only cannot remove the images until then. */
+static int save_images(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
+		       struct ocre_error *error)
+{
+	int ret = -1;
+	pthread_t thread = 0;
+	const char **names = ocre_answer_get_list(request, "name");
+
+	if (!names) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	int lock = lock_directory(local->images_dir, LOCK_SH, error);
+
+	if (lock >= 0 && !start_watching(client, &thread, error)) {
+		ret = ocre_image_save(local->workdir, names, fds[STDOUT_FILENO], error);
+		stop_watching(client, thread);
+	}
+
+	if (lock >= 0) {
+		close(lock);
+	}
+
+	free(names);
+
+	return ret;
 }
 
 static int print_logs(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
@@ -1301,8 +1534,19 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 			rc = create(local, request, answer, &error);
 			break;
 		case OCRE_IPC_REMOVE_VOLUME:
+			rc = remove_volume(local, name, &error);
+			break;
 		case OCRE_IPC_REMOVE_IMAGE:
-			rc = remove_unused(local, request->request == OCRE_IPC_REMOVE_IMAGE, name, &error);
+			rc = remove_image(local, name, &error);
+			break;
+		case OCRE_IPC_PRUNE_IMAGES:
+			rc = prune_images(local, request, answer, &error);
+			break;
+		case OCRE_IPC_TAG_IMAGE:
+			rc = tag_image(local, request, &error);
+			break;
+		case OCRE_IPC_INSPECT_IMAGE:
+			rc = ocre_image_inspect(local->workdir, name, ocre_answer_add_image_field, answer, &error);
 			break;
 		case OCRE_IPC_IMAGES:
 			rc = ocre_image_list(local->workdir, name, ocre_answer_add_image, answer, &error);
@@ -1310,8 +1554,11 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 		case OCRE_IPC_VOLUMES:
 			rc = ocre_volume_list(local->workdir, ocre_answer_add_volume, answer, &error);
 			break;
-		case OCRE_IPC_PULL:
-			rc = pull(local, request, fds, client, &error);
+		case OCRE_IPC_LOAD:
+			rc = load_images(local, request, fds, client, answer, &error);
+			break;
+		case OCRE_IPC_SAVE:
+			rc = save_images(local, request, fds, client, &error);
 			break;
 		case OCRE_IPC_ATTACH:
 			rc = attach(local, request, fds, client, wait_mask, answer, &error);

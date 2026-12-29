@@ -5,9 +5,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* ocre_platform_download_file() for NuttX. The server is in the same device. */
+/* ocre_platform_download() for NuttX. The server is in the same device. */
 
 #include <fcntl.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,13 +47,55 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(DIRECTORY));
 }
 
+/* Who gets the data: a file, which is removed after a failure */
+struct sink {
+	const char *path;
+	size_t left; /* How much can be written before it fails */
+	struct ocre_error *error;
+};
+
+static int write_file(void *arg, const void *piece, size_t size)
+{
+	struct sink *sink = arg;
+
+	if (!piece) {
+		unlink(sink->path);
+		return 0;
+	}
+
+	if (size > sink->left) {
+		ocre_error_set(sink->error, OCRE_ERROR_FAILED, "No space left on device");
+		return -1;
+	}
+
+	sink->left -= size;
+
+	const int fd = open(sink->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	const bool written = fd >= 0 && write(fd, piece, size) == (ssize_t)size;
+
+	close(fd);
+
+	return written ? 0 : -1;
+}
+
+static int download_file(const char *url, const char *path, size_t max, int messages, struct ocre_error *error)
+{
+	struct sink sink = {.path = path, .left = max, .error = error};
+
+	unlink(path);
+
+	return ocre_platform_download(url, write_file, &sink, messages, error);
+}
+
+static size_t max_size = SIZE_MAX;
+
 static int download_url(const char *url)
 {
 	ocre_error_clear(&error);
 
 	/* There is no progress to show, so it does not need a file for it */
 
-	return ocre_platform_download_file(url, FILE_PATH, -1, &error);
+	return download_file(url, FILE_PATH, max_size, -1, &error);
 }
 
 static int download(const char *path)
@@ -82,14 +126,6 @@ static void assert_downloaded(void)
 	TEST_ASSERT_EQUAL_INT(0, memcmp(data, content, sizeof(data)));
 }
 
-static void create_file(const char *path)
-{
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(3, write(fd, "old", 3));
-	TEST_ASSERT_EQUAL_INT(0, close(fd));
-}
-
 void test_download(void)
 {
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), error.text);
@@ -105,16 +141,6 @@ void test_download_redirect(void)
 		TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(paths[i]), error.text);
 		assert_downloaded();
 	}
-}
-
-/* The image already exists, and the system crashed during the last download */
-void test_download_replaces_files(void)
-{
-	create_file(FILE_PATH);
-	create_file(DIRECTORY "/.download");
-
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download("/file"), error.text);
-	assert_downloaded();
 }
 
 static void assert_failed(int rc, const char *url, const char *text)
@@ -154,21 +180,13 @@ void test_download_invalid_urls(void)
 	}
 }
 
-/* An image that is already there is the same after a download that fails */
-void test_download_error_keeps_file(void)
+/* Whoever gets the data tells the reason, and it is the only one */
+void test_download_no_space(void)
 {
-	char content[8] = "";
-
-	create_file(FILE_PATH);
-	TEST_ASSERT_NOT_EQUAL_INT(0, download("/incomplete"));
-
-	int fd = open(FILE_PATH, O_RDONLY);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(3, read(fd, content, sizeof(content) - 1));
-	TEST_ASSERT_EQUAL_INT(0, close(fd));
-	TEST_ASSERT_EQUAL_STRING("old", content);
-
-	TEST_ASSERT_EQUAL_INT(0, unlink(FILE_PATH));
+	max_size = 5000;
+	assert_failed(download("/file"), "/file", "No space left on device");
+	max_size = SIZE_MAX;
+	TEST_ASSERT_EQUAL_INT(-1, access(FILE_PATH, F_OK));
 }
 
 int main(void)
@@ -184,9 +202,8 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_download);
 	RUN_TEST(test_download_redirect);
-	RUN_TEST(test_download_replaces_files);
 	RUN_TEST(test_download_errors);
 	RUN_TEST(test_download_invalid_urls);
-	RUN_TEST(test_download_error_keeps_file);
+	RUN_TEST(test_download_no_space);
 	return UNITY_END();
 }

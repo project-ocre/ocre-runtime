@@ -19,11 +19,13 @@
 enum {
 	OPTION_RM = 256,
 	OPTION_RESTART,
+	OPTION_NO_NEED,
 };
 
 static const struct option long_options[] = {
 	{"rm", no_argument, NULL, OPTION_RM},
 	{"restart", required_argument, NULL, OPTION_RESTART},
+	{"no-need", required_argument, NULL, OPTION_NO_NEED},
 	{NULL, 0, NULL, 0},
 };
 
@@ -56,9 +58,16 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 			   "  --restart POLICY         Starts the container again when it exits: no (default),\n");
 	ocre_shell_message(session, "                           on-failure[:MAX_RETRIES], always or unless-stopped.\n");
 	ocre_shell_message(session, "                           Needs '-d', and cannot be used with '--rm'\n");
-	ocre_shell_message(session, "\nOptions '-v', '-D', '-e' and '-k' can be supplied multiple times.\n");
+	ocre_shell_message(session, "  --no-need NAME           Ignores something that the image needs, or 'all'\n");
+	ocre_shell_message(session,
+			   "\nOptions '-v', '-D', '-e', '-k' and '--no-need' can be supplied multiple times.\n");
 
 	return -1;
+}
+
+static void print_warning(void *arg, const char *text)
+{
+	ocre_shell_message(arg, "Warning: %s\n", text);
 }
 
 int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session, int argc, char **argv)
@@ -84,7 +93,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	/* None of the lists can have more entries than there are arguments, and each one ends with NULL */
 
 	const size_t size = argc + 1;
-	const char **lists = calloc(4 * size, sizeof(char *));
+	const char **lists = calloc(5 * size, sizeof(char *));
 	if (!lists) {
 		ocre_shell_message(session, "Not enough memory for the options\n");
 		return ret;
@@ -94,11 +103,13 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	const char **environment = lists + size;
 	const char **mounts = lists + 2 * size;
 	const char **devices = lists + 3 * size;
+	const char **no_needs = lists + 4 * size;
 
 	size_t capabilities_count = 0;
 	size_t environment_count = 0;
 	size_t mounts_count = 0;
 	size_t devices_count = 0;
+	size_t no_needs_count = 0;
 
 	int opt;
 	while ((opt = getopt_long(argc, argv, "+:dD:e:ik:n:r:v:", long_options, NULL)) != -1) {
@@ -141,6 +152,10 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				}
 
 				restart = optarg;
+				continue;
+			}
+			case OPTION_NO_NEED: {
+				no_needs[no_needs_count++] = optarg;
 				continue;
 			}
 			case 'n': {
@@ -216,10 +231,6 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		goto cleanup;
 	}
 
-	if (!ocre_shell_check_name(session, "image ID", argv[optind])) {
-		goto cleanup;
-	}
-
 	const struct ocre_container_args arguments = {
 		.runtime = runtime,
 		.argv = (const char **)&argv[optind + 1],
@@ -230,6 +241,9 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		.restart = restart,
 		.auto_remove = auto_remove,
 		.interactive = interactive,
+		.no_needs = no_needs,
+		.warning = print_warning,
+		.warning_arg = (void *)session,
 	};
 
 	struct ocre_error error;

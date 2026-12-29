@@ -61,7 +61,6 @@
 #define LOCATION_MAX_LEN		   2048
 
 struct download {
-	int fd; /* -1 until we need it */
 	int redirections;
 
 	/* The last request */
@@ -71,7 +70,7 @@ struct download {
 	bool headers_complete;
 	bool has_length;
 	bool redirected;
-	bool complete; /* We got everything, and it is in the file */
+	bool complete; /* We got everything */
 	struct speed speed;
 
 	/* Its Location header, only for the redirections */
@@ -82,22 +81,6 @@ struct download {
 	char *location;
 	size_t location_len;
 };
-
-/* Returns zero, or the error */
-static int write_all(int fd, const uint8_t *data, size_t len)
-{
-	while (len) {
-		ssize_t written = write(fd, data, len);
-		if (written <= 0) {
-			return written ? errno : EIO;
-		}
-
-		data += written;
-		len -= written;
-	}
-
-	return 0;
-}
 
 /* The HTTP client waits with poll(), and its only time limit is for the complete request. A large image on a slow
  * connection needs more than any limit. So the HTTP client gets none, and this waits before it does, with a limit for
@@ -294,9 +277,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 		return -1;
 	}
 
-	const int error = rsp->body_frag_start ? write_all(download->fd, rsp->body_frag_start, rsp->body_frag_len) : 0;
-	if (error) {
-		fail(ERROR_WRITE_FILE, strerror(error));
+	if (rsp->body_frag_start && write_output(rsp->body_frag_start, rsp->body_frag_len)) {
 		return -1;
 	}
 
@@ -693,7 +674,7 @@ static char *resolve_location(const char *url, char *location)
 }
 
 /* Send one request. If this succeeds, the file is complete, or the server has redirected us. */
-static int send_request(struct download *download, const char *url, const char *filepath)
+static int send_request(struct download *download, const char *url)
 {
 	int rc = -1;
 	int sock = -1;
@@ -766,16 +747,6 @@ static int send_request(struct download *download, const char *url, const char *
 	/* The parser removes the brackets of an IPv6 address, and the Host header needs them */
 
 	sprintf(host, strchr(hostname, ':') ? "[%s]" : "%s", hostname);
-
-	/* Create file */
-
-	if (download->fd < 0) {
-		download->fd = open(filepath, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-		if (download->fd < 0) {
-			fail(ERROR_CREATE_FILE, filepath, strerror(errno));
-			goto finish;
-		}
-	}
 
 	/* Connection */
 
@@ -865,10 +836,10 @@ finish:
 	return rc;
 }
 
-static int download_file(const char *url, const char *filepath)
+static int download_file(const char *url)
 {
 	int rc;
-	struct download download = {.fd = -1};
+	struct download download = {0};
 
 	/* The URL of the next request */
 
@@ -884,7 +855,7 @@ static int download_file(const char *url, const char *filepath)
 	current[strcspn(current, "#")] = '\0';
 	add_missing_path(current);
 
-	while (!(rc = send_request(&download, current, filepath)) && download.redirected) {
+	while (!(rc = send_request(&download, current)) && download.redirected) {
 		rc = -1;
 
 		if (download.redirections++ == OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
@@ -914,23 +885,13 @@ static int download_file(const char *url, const char *filepath)
 	free(current);
 	free(download.location);
 
-	/* This writes what is still in the buffers, so it can fail too */
-
-	if (download.fd >= 0 && close(download.fd) && !rc) {
-		fail(ERROR_WRITE_FILE, strerror(errno));
-		rc = -1;
-	}
-
-	if (rc) {
-		unlink(filepath);
-	}
-
 	return rc;
 }
 
-int ocre_platform_download_file(const char *url, const char *filepath, int messages, struct ocre_error *error)
+int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
+			   struct ocre_error *error)
 {
 	(void)messages;
 
-	return download_one(url, filepath, error, download_file);
+	return download_one(url, write, arg, error, download_file);
 }

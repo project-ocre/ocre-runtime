@@ -19,6 +19,8 @@
 
 #include "execute.h"
 #include "fake_stream.h"
+#include "oci/info.h"
+#include "oci_fixture.h"
 #include "ocre_fixture.h"
 
 #define CTRL_X "\x18"
@@ -35,22 +37,26 @@ static int foreground_count;
 static bool foreground_kept;
 
 /* What the download does */
-static int pull_result;
-static char pulled[256];
+static bool download_fails;
+static char downloaded[256];
 
-int ocre_context_pull_image(struct ocre_context *ctx, const char *url, const char *name, int messages_fd,
-			    struct ocre_error *error)
+int ocre_context_download_image(struct ocre_context *ctx, const char *url, const char *name, int messages_fd,
+				const struct ocre_image_options *options, struct ocre_error *error)
 {
 	TEST_ASSERT_EQUAL_PTR(context, ctx);
-	snprintf(pulled, sizeof(pulled), "%s %s", url, name);
+	snprintf(downloaded, sizeof(downloaded), "%s %s %s", url, name ? name : "-",
+		 options->platform ? options->platform : "-");
 	dprintf(messages_fd, "100%%");
 
-	if (pull_result) {
-		ocre_error_set(error, pull_result > 0 ? OCRE_ERROR_EXISTS : OCRE_ERROR_FAILED, "Problem with '%s'",
-			       name);
+	if (download_fails) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Problem with '%s'", url);
+		return -1;
 	}
 
-	return pull_result;
+	options->loaded(options->loaded_arg, "a:1");
+	options->loaded(options->loaded_arg, "b:2");
+
+	return 0;
 }
 
 static void set_foreground(void *arg, struct ocre_container *container, bool keep)
@@ -153,7 +159,7 @@ void setUp(void)
 	foreground = NULL;
 	foreground_count = 0;
 	foreground_kept = false;
-	pull_result = 0;
+	download_fails = false;
 	fake_stream_reset();
 	open_pipe(keyboard);
 	open_pipe(screen);
@@ -227,7 +233,6 @@ static void test_create(void)
 /* All the settings arrive, also the ones that only change what happens later */
 static void test_create_settings(void)
 {
-	tmp_write("images/image.wasm", "x", 1);
 	ASSERT_ERROR("failed", "There is no runtime engine 'other'", "create\nimage=image.wasm\nid=a\nruntime=other");
 	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE, "create\nimage=image.wasm\nid=a\nrestart=always");
 	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE,
@@ -254,13 +259,18 @@ static void test_create_errors(void)
 		     "cannot start with '.' or '-'",
 		     "create\nimage=image.wasm\nid=WEB");
 
-	/* The runtime engine looks for the image, and its reason arrives */
+	ASSERT_ERROR("not_found",
+		     "There is no local image 'other:1.0'. To download one, give the full name, such as "
+		     "ghcr.io/user/other:1.0",
+		     "create\nimage=other:1.0\nid=other");
+
+	/* The reason of the runtime engine arrives */
 
 	fake.create_fails = true;
 	ASSERT_ERROR("failed", "The runtime engine 'wamr/wasip1' failed to create the container",
-		     "create\nimage=other.wasm\nid=other");
-	fake.create_error = "Image 'other.wasm' does not exist";
-	ASSERT_ERROR("not_found", "Image 'other.wasm' does not exist", "create\nimage=other.wasm\nid=other");
+		     "create\nimage=image.wasm\nid=other");
+	fake.create_error = "This is the reason";
+	ASSERT_ERROR("not_found", "This is the reason", "create\nimage=image.wasm\nid=other");
 	ASSERT_ANSWER("ok\nid=web\nimage=image.wasm\nstatus=created\ndetached=1", "containers");
 }
 
@@ -270,6 +280,7 @@ static void test_containers(void)
 
 	struct ocre_container *container = start_container("b");
 	struct fake_container *f = fake_last();
+	store_image(tmp_dir, "other.wasm", NULL);
 	ASSERT_ANSWER("ok\nid=a", "create\nimage=other.wasm\nid=a");
 
 	/* The oldest is first */
@@ -557,31 +568,117 @@ static void test_attach(void)
 	ASSERT_ERROR("not_running", "Container 'a' is not running", "attach\nid=a");
 }
 
+/* What the image needs and is not there, and what the user can do about it */
+static void test_create_needs(void)
+{
+	const struct ocre_oci_info info = {
+		.needs = (char *[]){"server=/dev/server=connection", NULL},
+		.volumes = (char *[]){"/data", NULL},
+	};
+
+	store_image(tmp_dir, "needs", &info);
+
+	static const char missing[] = "error failed\nmessage=The image needs more than what was given.\nmessage=";
+
+	TEST_ASSERT_EQUAL_STRING_LEN(missing, execute("create\nimage=needs\nid=a"), strlen(missing));
+
+	const char *answer = execute("create\nimage=needs\nid=a\nno_need=server");
+
+	TEST_ASSERT_EQUAL_STRING_LEN("ok\n", answer, 3);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(answer, "\nid=a"), answer);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(answer, "\nwarning="), answer);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(answer, "/data"), answer);
+}
+
 static void test_images(void)
 {
-	/* echo -n abc | sha256sum */
+	char image[256];
+	char expected[600];
+	const struct ocre_oci_info info = {.size = 3, .created = "2026-12-20"};
 
-	static const char *const image = "ok\nname=a.wasm\nsize=3\n"
-					 "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-
+	ASSERT_ANSWER("ok", "remove_image\nname=image.wasm");
 	ASSERT_ANSWER("ok", "images");
-	tmp_write("images/a.wasm", "abc", 3);
-	ASSERT_ANSWER(image, "images");
-	ASSERT_ANSWER(image, "images\nname=a.wasm");
-	ASSERT_ERROR("not_found", "Image 'b.wasm' does not exist", "images\nname=b.wasm");
+	snprintf(image, sizeof(image), "digest=%s\nplatform=wasip1/wasm\nsize=3\ncreated=2026-12-20",
+		 store_image(tmp_dir, "a:1", &info));
+	snprintf(expected, sizeof(expected), "ok\nname=a:1\n%s", image);
+	ASSERT_ANSWER(expected, "images");
+	ASSERT_ANSWER(expected, "images\nname=a:1");
+	ASSERT_ERROR("not_found", "Image 'b:1' does not exist", "images\nname=b:1");
 
-	ASSERT_ANSWER("ok\nid=web", "create\nimage=a.wasm\nid=web");
-	ASSERT_ERROR("in_use", "Image 'a.wasm' is used by container 'web'", "remove_image\nname=a.wasm");
+	/* Without its name, and the other one is new */
+
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=a:1\nid=web");
+	store_image(tmp_dir, "b:1", NULL);
+	ASSERT_ANSWER("ok", "tag_image\nname=b:1\nnew_name=a:1");
+	snprintf(expected, sizeof(expected), "name=\n%s", image);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(execute("images"), expected), expected);
+	ASSERT_ANSWER("ok", "prune_images");
 	ASSERT_ANSWER("ok", "remove\nid=web");
-	ASSERT_ANSWER("ok", "remove_image\nname=a.wasm");
-	ASSERT_ERROR("not_found", "Image 'a.wasm' does not exist", "remove_image\nname=a.wasm");
-	ASSERT_ERROR("not_found", "Image '../images' does not exist", "remove_image\nname=../images");
+	snprintf(expected, sizeof(expected), "ok\nname=\n%.*s\nsize=3", 78, image);
+	ASSERT_ANSWER(expected, "prune_images\ndry_run=1");
+	ASSERT_ANSWER(expected, "prune_images");
+	ASSERT_ANSWER("ok", "prune_images");
+	TEST_ASSERT_EQUAL_STRING_LEN("ok\nname=b:1\n", execute("prune_images\nall=1\ndry_run=1"), 12);
+
+	ASSERT_ERROR("not_found", "Image 'c:1' does not exist", "tag_image\nname=c:1\nnew_name=d:1");
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=b:1\nid=web");
+	ASSERT_ANSWER("ok", "remove_image\nname=a:1");
+	ASSERT_ERROR("in_use", "Image 'b:1' is used by container 'web'", "remove_image\nname=b:1");
+	ASSERT_ANSWER("ok", "remove\nid=web");
+	ASSERT_ANSWER("ok", "remove_image\nname=b:1");
+	ASSERT_ERROR("not_found", "Image 'b:1' does not exist", "remove_image\nname=b:1");
+}
+
+static void test_inspect_image(void)
+{
+	char expected[600];
+	const struct ocre_oci_info info = {.environment = (char *[]){"A=1\n2", NULL}};
+
+	snprintf(expected, sizeof(expected),
+		 "ok\nname=a:1\ndigest=%s\nplatform=wasip1/wasm\nruntime=wamr/wasip1\nsize=0\nprogram=/image.wasm\n"
+		 "program_size=1\nentrypoint=/image.wasm\nenv=A=1\\n2",
+		 store_image(tmp_dir, "a:1", &info));
+	ASSERT_ANSWER(expected, "inspect_image\nname=a:1");
+	ASSERT_ERROR("not_found", "Image 'b:1' does not exist", "inspect_image\nname=b:1");
+}
+
+/* The files are the ones of the client */
+static void test_load_and_save(void)
+{
+	FILE *file = tmpfile();
+	struct bytes tar = read_archive("ocre-image.tar.gz");
+
+	TEST_ASSERT_NOT_NULL(file);
+	fds[0] = fds[1] = fileno(file);
+	TEST_ASSERT_EQUAL_size_t(tar.size, fwrite(tar.data, 1, tar.size, file));
+	bytes_free(&tar);
+	rewind(file);
+	ASSERT_ANSWER("ok\nname=ghcr.io/user/hello:1.0", "load");
+	rewind(file);
+	ASSERT_ANSWER("ok\nname=a:1", "load\nname=a:1\nplatform=wasip1/wasm");
+	rewind(file);
+	ASSERT_ERROR("not_found", "Image 'missing:1' does not exist", "save\nname=a:1\nname=missing:1");
+	TEST_ASSERT_EQUAL_INT(0, ftruncate(fds[1], 0));
+	ASSERT_ANSWER("ok", "save\nname=a:1\nname=ghcr.io/user/hello:1.0");
+	fclose(file);
+}
+
+static void test_download(void)
+{
+	ASSERT_ANSWER("ok\nname=a:1\nname=b:2", "load\nname=c\nurl=http://host/file\nplatform=wasip1/arm");
+	TEST_ASSERT_EQUAL_STRING("http://host/file c wasip1/arm", downloaded);
+	expect(errors[0], "100%");
+	ASSERT_ANSWER("ok\nname=a:1\nname=b:2", "load\nurl=http://host/file");
+	TEST_ASSERT_EQUAL_STRING("http://host/file - -", downloaded);
+
+	download_fails = true;
+	ASSERT_ERROR("failed", "Problem with 'http://host/file'", "load\nurl=http://host/file");
 }
 
 static void test_volumes(void)
 {
 	ASSERT_ANSWER("ok", "volumes");
-	ASSERT_ANSWER("ok\nid=web", "create\nimage=a.wasm\nid=web\nmount=data:/data\ncapability=filesystem");
+	ASSERT_ANSWER("ok\nid=web", "create\nimage=image.wasm\nid=web\nmount=data:/data\ncapability=filesystem");
 	ASSERT_ANSWER("ok\nname=data", "volumes");
 	ASSERT_ERROR("in_use", "Volume 'data' is used by container 'web'", "remove_volume\nname=data");
 	ASSERT_ANSWER("ok", "remove\nid=web");
@@ -592,19 +689,6 @@ static void test_volumes(void)
 	tmp_write("images/data", "x", 1);
 	ASSERT_ERROR("not_found", "Volume 'data' does not exist", "remove_volume\nname=data");
 	ASSERT_ANSWER("ok", "volumes");
-}
-
-static void test_pull(void)
-{
-	ASSERT_ANSWER("ok", "pull\nname=a.wasm\nurl=http://host/file");
-	TEST_ASSERT_EQUAL_STRING("http://host/file a.wasm", pulled);
-	expect(errors[0], "100%");
-
-	pull_result = 1;
-	ASSERT_ERROR("exists", "Problem with 'a.wasm'", "pull\nname=a.wasm\nurl=http://host/file");
-
-	pull_result = -1;
-	ASSERT_ERROR("failed", "Problem with 'a.wasm'", "pull\nname=a.wasm\nurl=http://host/file");
 }
 
 /* An answer without one of its fields would be wrong */
@@ -649,7 +733,10 @@ int main(void)
 	RUN_TEST(test_attach);
 	RUN_TEST(test_images);
 	RUN_TEST(test_volumes);
-	RUN_TEST(test_pull);
+	RUN_TEST(test_create_needs);
+	RUN_TEST(test_inspect_image);
+	RUN_TEST(test_load_and_save);
+	RUN_TEST(test_download);
 	RUN_TEST(test_without_memory);
 	return UNITY_END();
 }

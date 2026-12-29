@@ -73,7 +73,7 @@ CSRCS += $(SRC)/platform/nuttx/blocking_op.c $(SRC)/platform/nuttx/thread.c
 CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/shared/platform/common/posix
 
 ifeq ($(CONFIG_NETUTILS_WEBCLIENT),y)
-CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_pull.c
+CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_download.c
 CSRCS += $(SRC)/platform/nuttx/download.c
 endif
 

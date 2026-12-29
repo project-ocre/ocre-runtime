@@ -242,9 +242,33 @@ struct ocre_container_args {
  * @headerfile ocre.h <ocre/ocre.h>
  */
 struct ocre_image {
-	const char *name;   /**< @brief Name of the image */
-	uint64_t size;	    /**< @brief Size in bytes */
-	const char *sha256; /**< @brief Digest, as 64 hexadecimal digits. Empty if it could not be calculated. */
+	const char *name;     /**< @brief Name of the image, with the tag. NULL if it has lost its name. */
+	const char *digest;   /**< @brief Digest, as "sha256:" and 64 hexadecimal digits. NULL for a file from before
+			       * version 0.9.0, which is not an image anymore. It can only be removed.
+			       */
+	const char *platform; /**< @brief The platform of its program, such as "wasip1/wasm". Can be NULL. */
+	uint64_t size;	      /**< @brief What its layers need in the storage, in bytes */
+	const char *created;  /**< @brief The date in the image, as in "2026-12-20T10:00:00Z". NULL if it has none. */
+};
+
+/**
+ * @brief How to load images
+ * @headerfile ocre.h <ocre/ocre.h>
+ *
+ * For everything here, zero is the default.
+ */
+struct ocre_image_options {
+	/** @brief The platform of the program to store, such as "wasip1/wasm"
+	 *
+	 * With NULL, it is the best one that this Ocre can run.
+	 */
+	const char *platform;
+
+	/** @brief Called with the name of each image that is stored */
+	void (*loaded)(void *arg, const char *name);
+
+	/** @brief Passed to loaded() */
+	void *loaded_arg;
 };
 
 /**
@@ -399,7 +423,25 @@ int ocre_context_stop_containers(struct ocre_context *context, int timeout_ms);
 int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error);
 
 /**
- * @brief Download an image to the local storage
+ * @brief Load the images of a file to the local storage
+ * @memberof ocre_context
+ *
+ * The file is a tar file with the image layout of OCI. It is only read forward, so it can be a pipe. Nothing is stored
+ * before the file is complete. If another image has the name, it loses it.
+ *
+ * @param context A pointer to the context that will have the images
+ * @param fd The file descriptor of the file
+ * @param name The name for the image, instead of the one in the file. Only for a file with one image. Can be NULL.
+ * @param options Can be NULL
+ * @param[out] error Why it failed, or NULL if you do not need it
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_load_image(struct ocre_context *context, int fd, const char *name,
+			    const struct ocre_image_options *options, struct ocre_error *error);
+
+/**
+ * @brief Download a file with images, and load them as ocre_context_load_image() does
  * @memberof ocre_context
  *
  * It is downloaded by whoever has the working directory. So with a daemon, this is the daemon and not the client.
@@ -407,41 +449,112 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name, s
  * The Ocre Library only has this together with the OcrePull library, which needs libcurl on Linux and
  * CONFIG_OCRE_DOWNLOAD on Zephyr. On NuttX, it is in the library with CONFIG_NETUTILS_WEBCLIENT.
  *
- * @param context A pointer to the context that will have the image
+ * @param context A pointer to the context that will have the images
  * @param url Where to download it from, with http or https. On NuttX and Zephyr, https needs
  * CONFIG_OCRE_DOWNLOAD_HTTPS.
- * @param name The name of the image
+ * @param name The name for the image, instead of the one in the file. Can be NULL.
  * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
- * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_EXISTS if it returns 1
+ * @param options Can be NULL
+ * @param[out] error Why it failed, or NULL if you do not need it
  *
- * @return 0 on success, 1 if there is already an image with this name, negative on failure
+ * @return 0 on success, negative on failure
  */
-int ocre_context_pull_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
-			    struct ocre_error *error);
+int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
+				const struct ocre_image_options *options, struct ocre_error *error);
 
 /**
- * @brief Remove an image
+ * @brief Save images to one file
+ * @memberof ocre_context
+ *
+ * It is a tar file with the image layout of OCI, for ocre_context_load_image() and for other programs. While it is
+ * written, no image can be removed.
+ *
+ * @param context A pointer to the context with the images
+ * @param names The names of the images, ending with NULL. An image that is given with its digest has no name in the
+ * file.
+ * @param fd The file descriptor to write to. It can be a pipe.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such image. In
+ * this case, nothing was written.
+ *
+ * @return 0 on success, negative on failure. Then the file is not complete, and should be removed.
+ */
+int ocre_context_save_image(struct ocre_context *context, const char *const *names, int fd, struct ocre_error *error);
+
+/**
+ * @brief Get what an image says about itself
+ * @memberof ocre_context
+ *
+ * @param context A pointer to the context with the image
+ * @param name The name of the image, or its digest
+ * @param callback Called for each value, with the name of its field. The fields are the ones of ocre image inspect. A
+ * field that is a list comes once for each value. Both texts are only valid until it returns.
+ * @param arg Passed to the callback
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such image
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_inspect_image(struct ocre_context *context, const char *name,
+			       void (*callback)(void *arg, const char *field, const char *value), void *arg,
+			       struct ocre_error *error);
+
+/**
+ * @brief Give another name to an image
+ * @memberof ocre_context
+ *
+ * If another image has this name, it loses it.
+ *
+ * @param context A pointer to the context with the image
+ * @param name The name of the image, or its digest
+ * @param new_name The name that it also gets
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such image
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_tag_image(struct ocre_context *context, const char *name, const char *new_name,
+			   struct ocre_error *error);
+
+/**
+ * @brief Remove a name of an image, and with the last one also the image
  * @memberof ocre_context
  *
  * The image of a container is not removed, even if the container is not running, because it could not be started again.
  * Remove the container first.
  *
  * @param context A pointer to the context with the image
- * @param name The name of the image
+ * @param name The name of the image. With its digest, the image is removed with all its names.
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1, and
  * OCRE_ERROR_NOT_FOUND if there is no such image
  *
- * @return 0 on success, 1 if a container uses the image, negative on failure
+ * @return 0 on success, 1 if a container uses the image, or if images are being saved, negative on failure
  */
 int ocre_context_remove_image(struct ocre_context *context, const char *name, struct ocre_error *error);
+
+/**
+ * @brief Remove the images that have no name anymore, and that no container uses
+ * @memberof ocre_context
+ *
+ * @param context A pointer to the context with the images
+ * @param all Also the ones that have a name
+ * @param dry_run Remove nothing, and only call the callback
+ * @param callback Called once for each image, after it was removed. It only has the digest, the size, and the first
+ * name if it had one. It is only valid until it returns.
+ * @param arg Passed to the callback
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1
+ *
+ * @return 0 on success, 1 if images are being saved, negative on failure. Some images can already be removed then.
+ */
+int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_run,
+			      void (*callback)(void *arg, const struct ocre_image *image), void *arg,
+			      struct ocre_error *error);
 
 /**
  * @brief List the images
  * @memberof ocre_context
  *
  * @param context A pointer to the context with the images
- * @param name Only this image. Can be NULL for all of them.
- * @param callback Called for each image, in no particular order. The image is only valid until it returns.
+ * @param name Only this image: its name or its digest. Can be NULL for all of them.
+ * @param callback Called for each name of an image, and once for an image without a name, in no particular order. It is
+ * only valid until it returns.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no image with this
  * name
