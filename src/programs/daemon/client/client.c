@@ -225,6 +225,18 @@ static ocre_container_status_t parse_status(const char *name)
 	return status;
 }
 
+/* The name of an image can have many characters, but nothing that changes something in a terminal */
+static bool is_printable(const char *text)
+{
+	const char *c = text;
+
+	while (c && *c > ' ' && *c < 0x7f) {
+		c++;
+	}
+
+	return c && c != text && !*c;
+}
+
 /* Read the next container of an answer, after this field. Returns its last field. If this is NULL, the ID is also NULL
  * after the last container, but not if there is an invalid one. Only then the error is set.
  */
@@ -245,7 +257,7 @@ static const char *read_container(const struct ocre_ipc_message *answer, const c
 
 	/* These are shown to the user, so do not trust them */
 
-	if (info->id && (!ocre_is_valid_name(info->id) || !ocre_is_valid_name(info->image))) {
+	if (info->id && (!ocre_is_valid_name(info->id) || !is_printable(info->image))) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: invalid container");
 		return NULL;
 	}

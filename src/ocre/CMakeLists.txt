@@ -3,19 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-add_library(OcreCore)
-
-target_sources(OcreCore
-    PRIVATE
-    container.c
-    container_config.c
-    container_directory.c
-    container_store.c
-    context.c
-    image.c
-    log_buffer.c
-    ocre.c
-    restart.c
+# Small functions for the library, for the images, and for the programs that build the library with other names
+add_library(OcreUtil
     sha256/sha256.c
     util/detach_keys.c
     util/directory.c
@@ -26,6 +15,29 @@ target_sources(OcreCore
     util/sha256_file.c
     util/string_array.c
     util/unique_random_id.c
+)
+
+target_link_libraries(OcreUtil
+    PRIVATE
+    OcrePlatform
+    PUBLIC
+    OcreCommon
+)
+
+add_library(OcreCore)
+
+target_sources(OcreCore
+    PRIVATE
+    container.c
+    container_config.c
+    container_directory.c
+    container_image.c
+    container_store.c
+    context.c
+    image.c
+    log_buffer.c
+    ocre.c
+    restart.c
     volume.c
 )
 
@@ -34,6 +46,8 @@ target_link_libraries(OcreCore
     uthash
     OcrePlatform
     OcreRuntimeWamr
+    OcreOci
+    OcreUtil
     PUBLIC
     OcreRuntime
     OcreCommon

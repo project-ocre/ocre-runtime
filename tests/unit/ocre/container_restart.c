@@ -401,6 +401,10 @@ static void test_destroy_while_waiting(void)
 {
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	const struct ocre_container_args args = {.restart = "always"};
+
+	TEST_ASSERT_NOT_NULL(other);
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
+
 	struct ocre_container *container = ocre_context_create_container(other, "image.wasm", "c", true, &args, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));

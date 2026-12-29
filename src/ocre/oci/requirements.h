@@ -28,6 +28,7 @@ struct ocre_oci_given {
 	const char *const *capabilities;
 	const char *const *environment; /**< With the variables of the image */
 	const char *const *no_needs;	/**< The names of the needs that are switched off, or "all" */
+	const char *const *volumes;	/**< The ones of the image */
 	size_t program_size;		/**< Bytes of the program, which needs memory too */
 };
 

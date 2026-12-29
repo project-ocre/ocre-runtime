@@ -13,6 +13,7 @@
 
 struct ocre_context;
 struct ocre_container;
+struct ocre_container_additions;
 struct ocre_container_config;
 struct ocre_error;
 
@@ -76,17 +77,20 @@ int ocre_context_close(struct ocre_context *context);
  * @param context The context
  * @param container_id The ID, which is also the name of the directory. It must not be NULL.
  * @param config The settings. They are only needed until this returns.
- * @param saved False for a container that is new, and was not saved yet
  * @param stdin_fd File descriptor for the standard input. The default one if it is 0 or negative, as for the next two.
  * @param stdout_fd File descriptor for the standard output
  * @param stderr_fd File descriptor for the standard error
+ * @param[out] additions For a container that is new, and was not saved yet: what its image has added. It should be
+ * cleared with ocre_container_additions_clear(), even on failure. NULL for one that was saved.
  * @param error Why it failed. Can be NULL.
  *
  * @return The container, which belongs to the context, or NULL on failure
  */
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
-						   const struct ocre_container_config *config, bool saved, int stdin_fd,
-						   int stdout_fd, int stderr_fd, struct ocre_error *error);
+						   const struct ocre_container_config *config, int stdin_fd,
+						   int stdout_fd, int stderr_fd,
+						   struct ocre_container_additions *additions,
+						   struct ocre_error *error);
 
 /**
  * @brief Remove a container with automatic removal, after it has ended

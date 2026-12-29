@@ -42,7 +42,7 @@ struct ocre_context;
 struct ocre_container_args {
 	/** @brief name of the runtime engine
 	 *
-	 * With NULL, it is the built-in one, "wamr/wasip1". Ocre does not look at the image.
+	 * With NULL, it is the one that the image asks for, or else the built-in one, "wamr/wasip1".
 	 */
 	const char *runtime;
 
@@ -156,6 +156,33 @@ struct ocre_container_args {
 	 * @endcode
 	 */
 	const char **devices;
+
+	/** @brief Names of the needs of the image that are switched off
+	 *
+	 * An image can say what it needs, for example a virtual file. If something is missing, the container is not
+	 * created. For the needs in this NULL-terminated array, Ocre does not check it, and mounts nothing by itself.
+	 * With "all", these are all of them. A name that the image does not have is an error.
+	 *
+	 * Example:
+	 * @code
+	 * const char *no_needs[] = {
+	 *     "led",
+	 *     NULL
+	 * };
+	 * @endcode
+	 */
+	const char **no_needs;
+
+	/** @brief Called for each warning about the image, before ocre_context_create_container() returns
+	 *
+	 * For example, if the image can use something else that was not given. It is only called if the container was
+	 * created, and it must not use the context. The text is one line, without "Warning:" at the beginning, and
+	 * only valid during the call. With NULL, nobody gets the warnings.
+	 */
+	void (*warning)(void *arg, const char *text);
+
+	/** @brief The first argument of warning() */
+	void *warning_arg;
 
 	/** @brief When to start the container again after it exits
 	 *

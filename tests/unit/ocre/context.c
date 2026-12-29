@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "container.h"
 #include "container_config.h"
 #include "context.h"
 #include "fail_alloc.h"
@@ -155,7 +156,7 @@ static void test_create_defaults(void)
 
 	const struct fake_container *f = fake_last();
 	TEST_ASSERT_EQUAL_STRING("my-id", f->id);
-	TEST_ASSERT_EQUAL_STRING(tmp_path("images/image.wasm"), f->image_path);
+	TEST_ASSERT_EQUAL_STRING(stored_program("image.wasm"), f->image_path);
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("", f->devices);
@@ -248,6 +249,8 @@ static void test_create_with_everything(void)
 		.stderr_fd = 12,
 	};
 
+	store_image(tmp_dir, "a_b-c.0", NULL);
+
 	struct ocre_container *container = ocre_context_create_container(context, "a_b-c.0", "id", true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_TRUE(ocre_container_is_detached(container));
@@ -261,7 +264,7 @@ static void test_create_with_everything(void)
 
 	const struct fake_container *f = fake_last();
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", f->runtime->runtime_name);
-	TEST_ASSERT_EQUAL_STRING(tmp_path("images/a_b-c.0"), f->image_path);
+	TEST_ASSERT_EQUAL_STRING(stored_program("a_b-c.0"), f->image_path);
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem my:capability", f->capabilities);
@@ -287,16 +290,17 @@ static void test_create_with_everything(void)
 
 static void test_create_uses_the_runtime_by_name(void)
 {
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(
-		context, "image", "a", true, &(const struct ocre_container_args){.runtime = "fake/minimal"}, NULL));
+	TEST_ASSERT_NOT_NULL(
+		ocre_context_create_container(context, "image.wasm", "a", true,
+					      &(const struct ocre_container_args){.runtime = "fake/minimal"}, NULL));
 	TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, fake_last()->runtime);
 
 	TEST_ASSERT_NOT_NULL(create_container("b"));
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", fake_last()->runtime->runtime_name);
 
 	TEST_ASSERT_NULL(ocre_context_create_container(
-		context, "image", "c", true, &(const struct ocre_container_args){.runtime = "fake/none"}, NULL));
-	TEST_ASSERT_NULL(ocre_context_create_container(context, "image", "c", true,
+		context, "image.wasm", "c", true, &(const struct ocre_container_args){.runtime = "fake/none"}, NULL));
+	TEST_ASSERT_NULL(ocre_context_create_container(context, "image.wasm", "c", true,
 						       &(const struct ocre_container_args){.runtime = ""}, NULL));
 	assert_count(2);
 }
@@ -352,6 +356,8 @@ static void test_create_rejects_unreadable_mounts(void)
 	/* Root can read everything */
 
 	TEST_ASSERT_NOT_NULL(create_with_args("root", &args));
+
+	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("images/names"), 0644));
 
 	pid_t pid = fork();
 	if (!pid) {
@@ -453,6 +459,23 @@ static void test_paths_of_devices(void)
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 }
 
+/* The settings are complete, except for the digest of the image */
+static struct ocre_container *load_config(struct ocre_context *in, const char *id,
+					  const struct ocre_container_config *config, bool saved)
+{
+	struct ocre_container_additions additions = {0};
+	struct ocre_container_config complete = *config;
+
+	complete.image_digest = (char *)store_image(ocre_context_get_working_directory(in), "image.wasm", NULL);
+
+	struct ocre_container *container =
+		ocre_context_load_container(in, id, &complete, -1, -1, -1, saved ? NULL : &additions, NULL);
+
+	ocre_container_additions_clear(&additions);
+
+	return container;
+}
+
 /* It is only checked for a new container. The runtime engine finds out the rest. */
 static void test_source_of_devices(void)
 {
@@ -492,11 +515,10 @@ static void test_source_of_devices(void)
 
 		snprintf(directory, sizeof(directory), "containers/%s", id);
 		tmp_mkdir(directory);
-		TEST_ASSERT_EQUAL(cases[i].valid,
-				  ocre_context_load_container(context, id, &config, false, -1, -1, -1, NULL) != NULL);
+		TEST_ASSERT_EQUAL(cases[i].valid, load_config(context, id, &config, false) != NULL);
 
 		if (!cases[i].valid) {
-			TEST_ASSERT_NOT_NULL(ocre_context_load_container(context, id, &config, true, -1, -1, -1, NULL));
+			TEST_ASSERT_NOT_NULL(load_config(context, id, &config, true));
 		}
 	}
 }
@@ -553,7 +575,8 @@ static void test_devices_in_relative_directory(void)
 
 	struct ocre_context *other = ocre_create_context("relative", NULL);
 	TEST_ASSERT_NOT_NULL(other);
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image", "a", true, &args, NULL));
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image.wasm", "a", true, &args, NULL));
 	snprintf(expected, sizeof(expected), "/=bind,src=%s /data=bind,src=%s",
 		 tmp_path("relative/containers/a/rootfs"), tmp_path("relative/volumes/data"));
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
@@ -713,7 +736,8 @@ static void test_volume_in_directory_with_colon(void)
 
 	struct ocre_context *other = ocre_create_context(tmp_path("a:b"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image", "a", true, &args, NULL));
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(other, "image.wasm", "a", true, &args, NULL));
 	snprintf(expected, sizeof(expected), "/a=bind,src=%s", tmp_path("a:b/volumes/vol"));
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 	TEST_ASSERT_TRUE(tmp_exists("a:b/volumes/vol"));
@@ -1114,6 +1138,7 @@ static void test_remove_from_another_context_fails(void)
 	tmp_mkdir("other");
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 	struct ocre_container *container = create_container("c");
 
@@ -1127,6 +1152,7 @@ static void test_destroy_with_container_that_stays_paused(void)
 	tmp_mkdir("other");
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 	struct ocre_container *container = ocre_context_create_container(other, "image.wasm", "c", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
@@ -1253,12 +1279,13 @@ static struct ocre_container *load(struct ocre_context *other, const char *id, c
 		.capabilities = (char *[]){"filesystem", NULL},
 	};
 
-	return ocre_context_load_container(other, id, &config, true, -1, -1, -1, NULL);
+	return load_config(other, id, &config, true);
 }
 
 static void test_load_and_close(void)
 {
 	tmp_mkdir("other");
+	tmp_mkdir("other/images");
 	tmp_mkdir("other/containers");
 	tmp_mkdir("other/containers/a");
 	tmp_write("other/containers/a/file", "abc", 3);
@@ -1295,12 +1322,12 @@ static void test_load_repeated_mounts(void)
 		.mounts = (char *[]){"/tmp:/a", "/dev:/b", "/usr:/a/", NULL},
 	};
 
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, false, -1, -1, -1, NULL));
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1, NULL));
+	TEST_ASSERT_NULL(load_config(context, "a", &config, false));
+	TEST_ASSERT_NULL(load_config(context, "a", &config, true));
 
 	config.mounts = (char *[]){"/tmp:/a", NULL};
 	config.devices = (char *[]){"/a=null", NULL};
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1, NULL));
+	TEST_ASSERT_NULL(load_config(context, "a", &config, true));
 }
 
 /* The process of a container gets all its settings, but the supervisor does some of them */
@@ -1316,7 +1343,7 @@ static void test_load_settings_of_the_supervisor(void)
 		.restart = "always",
 	};
 
-	struct ocre_container *container = ocre_context_load_container(context, "a", &config, false, -1, -1, -1, NULL);
+	struct ocre_container *container = load_config(context, "a", &config, false);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* It does not start again by itself, and it is not removed */
@@ -1340,7 +1367,7 @@ static void test_load_failure_keeps_files(void)
 	TEST_ASSERT_NULL(load(context, "a", "../image.wasm"));
 
 	const struct ocre_container_config config = {.image = "image.wasm", .runtime = "unknown"};
-	TEST_ASSERT_NULL(ocre_context_load_container(context, "a", &config, true, -1, -1, -1, NULL));
+	TEST_ASSERT_NULL(load_config(context, "a", &config, true));
 
 	assert_count(0);
 	TEST_ASSERT_TRUE(tmp_exists("containers/a/file"));
@@ -1355,7 +1382,7 @@ static void test_remove_loaded_container(void)
 	/* Also without the capability, which is when a container that is created does not have a directory */
 
 	const struct ocre_container_config config = {.image = "image.wasm"};
-	struct ocre_container *container = ocre_context_load_container(context, "a", &config, true, -1, -1, -1, NULL);
+	struct ocre_container *container = load_config(context, "a", &config, true);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	assert_count(0);
@@ -1369,6 +1396,7 @@ static void *create_with_shared_heap(struct ocre_context *in)
 	const char *capabilities[] = {"ocre:shared_heap", NULL};
 	const struct ocre_container_args args = {.capabilities = capabilities};
 
+	store_image(ocre_context_get_working_directory(in), "image.wasm", NULL);
 	TEST_ASSERT_NOT_NULL(ocre_context_create_container(in, "image.wasm", NULL, true, &args, NULL));
 
 	return fake_last()->shared_heap;
@@ -1398,6 +1426,7 @@ static void test_shared_heap_of_each_context(void)
 	tmp_mkdir("other");
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
+	store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 	unsigned char *shared_heap = create_with_shared_heap(context);
 	unsigned char *other_shared_heap = create_with_shared_heap(other);
@@ -1414,6 +1443,7 @@ static void test_external_shared_heap(void)
 	unsigned char memory[1] = {0};
 
 	tmp_mkdir("other");
+	tmp_mkdir("other/images");
 	struct ocre_context *other = ocre_context_create(tmp_path("other"), memory, sizeof(memory), false, NULL);
 	TEST_ASSERT_NOT_NULL(other);
 	TEST_ASSERT_EQUAL_PTR(memory, create_with_shared_heap(other));

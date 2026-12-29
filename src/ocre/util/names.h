@@ -11,14 +11,13 @@
 struct ocre_error;
 
 /**
- * @brief Check the names of a new container and its image
+ * @brief Check the ID of a new container
  *
- * @param image The name of the image. NULL is not valid.
- * @param container_id The ID of the container. Can be NULL, for a random one.
- * @param error Why they are not valid. Can be NULL.
+ * @param container_id The ID. Can be NULL, for a random one.
+ * @param error Why it is not valid. Can be NULL.
  *
- * @return 0 if both are valid
+ * @return 0 if it is valid
  */
-int ocre_util_check_names(const char *image, const char *container_id, struct ocre_error *error);
+int ocre_util_check_container_id(const char *container_id, struct ocre_error *error);
 
 #endif /* NAMES_H */

@@ -15,6 +15,8 @@
 
 #include <ocre/error.h>
 
+struct ocre_vfs;
+
 /**
  * @brief What a runtime engine needs to create an instance
  * @headerfile vtable.h <ocre/runtime/vtable.h>
@@ -45,6 +47,12 @@ struct ocre_runtime_create_args {
 
 	/** @brief Name of the image, for messages. NULL if it has none. It is only valid until create() returns. */
 	const char *image;
+
+	/** @brief The name of the program, which the container gets as argv[0]
+	 *
+	 * NULL if it is not known. Then it is a good idea to use img_path. It is valid until the instance is destroyed.
+	 */
+	const char *program;
 
 	/** @brief Working directory of the context that the instance belongs to
 	 *
@@ -81,6 +89,17 @@ struct ocre_runtime_create_args {
 	 * them, it must fail instead of ignoring it. The array is only valid until create() returns.
 	 */
 	const char **devices;
+
+	/** @brief Compare the virtual files with what the image needs
+	 *
+	 * Only for a runtime engine that uses the drivers of Ocre, which no other one can do now. It has to call this
+	 * after they were mounted. If it returns negative, the reason is already in the error, and create() must fail.
+	 * NULL if there is nothing to compare. It is only valid until create() returns.
+	 */
+	int (*check_files)(void *arg, struct ocre_vfs *vfs);
+
+	/** @brief For check_files() */
+	void *check_files_arg;
 
 	/** @brief Memory that the containers with the ocre:shared_heap capability in the same context have in common
 	 *

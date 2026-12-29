@@ -35,9 +35,12 @@
 
 #include "ocre.h"
 #include "container.h"
+#include "container_image.h"
 #include "container_store.h"
 #include "context.h"
 #include "log_buffer.h"
+#include "oci/needs.h"
+#include "oci/requirements.h"
 #include "restart.h"
 #include "util/detach_keys.h"
 #include "util/directory.h"
@@ -45,9 +48,13 @@
 #include "util/string_array.h"
 #include "volume.h"
 
+#if CONFIG_OCRE_VFS
+#include "../vfs/vfs_container.h"
+#endif
+
 LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 
-/* The runtime engine of a container that does not name one. Ocre does not look at the image for this. */
+/* The runtime engine if neither the user nor the image names one */
 #define DEFAULT_RUNTIME		"wamr/wasip1"
 
 #define LOG_FOLLOW_INTERVAL_US	100000
@@ -1125,25 +1132,141 @@ static char **create_volumes(const char *workdir, char *const *mounts, struct oc
 	return created;
 }
 
-struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
-					     const char *directory, void *shared_heap, size_t shared_heap_size,
-					     const char *container_id, const struct ocre_container_config *config,
-					     const int stdio[3], bool saved, bool usable, struct ocre_error *error)
+void ocre_container_additions_clear(struct ocre_container_additions *additions)
+{
+	ocre_util_string_array_free(additions->devices);
+	ocre_util_string_array_free(additions->warnings);
+	memset(additions, 0, sizeof(*additions));
+}
+
+/* Compare the settings of a new container with what the image needs, and add to the list what nobody has to allow */
+static int check_needs(const struct ocre_container_image *image, const struct ocre_container_config *config,
+		       char ***devices, struct ocre_oci_requirements *requirements, struct ocre_error *error)
+{
+	const struct ocre_oci_given given = {
+		.image = config->image,
+		.devices = (const char *const *)*devices,
+		.capabilities = (const char *const *)config->capabilities,
+		.environment = (const char *const *)image->environment,
+		.no_needs = (const char *const *)config->no_needs,
+		.volumes = (const char *const *)image->info.volumes,
+		.program_size = image->info.program_size,
+	};
+
+	if (ocre_oci_requirements_check((const char *const *)image->info.needs, &given, requirements, error)) {
+		return -1;
+	}
+
+	const size_t count = ocre_util_string_array_size((const char **)requirements->devices);
+
+	if (!count) {
+		return 0;
+	}
+
+	const size_t old_count = ocre_util_string_array_size((const char **)*devices);
+	char **larger = realloc(*devices, (old_count + count) * sizeof(char *));
+
+	if (!larger) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	*devices = larger;
+	memset(larger + old_count, 0, count * sizeof(char *));
+
+	for (char *const *device = requirements->devices; *device; device++) {
+		if (add_device(larger, *device, false, error)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+#if CONFIG_OCRE_VFS
+/* For check_files() */
+struct file_check {
+	struct ocre_oci_requirements *requirements;
+	struct ocre_error *error;
+};
+
+/* The runtime engine calls this when the drivers know what they serve */
+static int check_files(void *arg, struct ocre_vfs *vfs)
+{
+	bool failed = false;
+	const struct file_check *check = arg;
+
+	for (size_t i = 0; i < check->requirements->count; i++) {
+		struct ocre_error problem = {0};
+		const struct ocre_oci_need *need = &check->requirements->needs[i];
+		const struct ocre_vfs_need file = {
+			.name = need->name,
+			.path = need->subject,
+			.protocol = need->protocol,
+			.words = (const char *const *)need->words,
+		};
+
+		if (need->kind != OCRE_OCI_NEED_MOUNT || !need->known) {
+			continue;
+		}
+
+		const int rc = ocre_vfs_check(vfs, &file, &problem);
+
+		if (rc < 0 && !failed) {
+			ocre_error_set(check->error, OCRE_ERROR_FAILED, "%s", problem.text);
+			failed = true;
+		} else if (rc < 0) {
+			ocre_error_add_line(check->error, "%s", problem.text);
+		} else if (rc == OCRE_VFS_UNKNOWN &&
+			   ocre_util_string_array_append(&check->requirements->warnings, problem.text)) {
+			ocre_error_set(check->error, OCRE_ERROR_FAILED, "Not enough memory");
+			failed = true;
+		}
+
+		ocre_error_clear(&problem);
+	}
+
+	return failed ? -1 : 0;
+}
+
+static bool has_files(const struct ocre_oci_requirements *requirements)
+{
+	for (size_t i = 0; i < requirements->count; i++) {
+		if (requirements->needs[i].kind == OCRE_OCI_NEED_MOUNT) {
+			return true;
+		}
+	}
+
+	return false;
+}
+#endif
+
+struct ocre_container *ocre_container_create(const char *rootfs, const char *context_workdir, const char *directory,
+					     void *shared_heap, size_t shared_heap_size, const char *container_id,
+					     const struct ocre_container_config *config, const int stdio[3], bool saved,
+					     bool usable, struct ocre_container_additions *additions,
+					     struct ocre_error *error)
 {
 	static const struct ocre_container_config none = {0};
 	static const int no_stdio[3] = {0};
 	int rc;
 	char **devices = NULL;
 	char **new_volumes = NULL;
+	struct ocre_container_image image = {0};
+	struct ocre_oci_requirements requirements = {0};
 
 	const bool detached = config->detached;
+	const char *image_name = config->image;
+
+	if (additions) {
+		*additions = (struct ocre_container_additions){0};
+	}
 
 	if (!usable) {
 		config = &none;
 		stdio = no_stdio;
 	}
 
-	const char *runtime = config->runtime ? config->runtime : DEFAULT_RUNTIME;
 	int stdin_fd = stdio[0];
 	int stdout_fd = stdio[1];
 	int stderr_fd = stdio[2];
@@ -1194,16 +1317,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	ocre_restart_parse(config->restart, &container->restart);
 
-	/* Strip the image name from the path, just to make it look nicer */
-
-	const char *image = strrchr(img_path, '/');
-	if (image) {
-		image++;
-	} else {
-		image = img_path;
-	}
-
-	container->image = strdup(image);
+	container->image = strdup(image_name);
 	if (!container->image) {
 		LOG_ERR("Failed to allocate memory for image: errno=%d", errno);
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
@@ -1217,16 +1331,20 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		goto error_free;
 	}
 
-	/* Duplicate the arguments */
-
-	container->argv = ocre_util_string_array_deep_dup((const char **)config->argv);
-	container->envp = ocre_util_string_array_deep_dup((const char **)config->envp);
-
-	if ((!container->argv && config->argv) || (!container->envp && config->envp)) {
-		LOG_ERR("Failed to allocate memory for the arguments");
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	if (usable && ocre_container_image_open(context_workdir, config, &image, error)) {
 		goto error_free;
 	}
+
+	/* The container keeps these two */
+
+	container->argv = image.arguments;
+	container->envp = image.environment;
+	image.arguments = NULL;
+	image.environment = NULL;
+
+	const char *runtime = config->runtime	   ? config->runtime
+			      : image.info.runtime ? image.info.runtime
+						   : DEFAULT_RUNTIME;
 
 	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
 	if (usable && !container->runtime) {
@@ -1286,7 +1404,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	devices = make_devices(rootfs, context_workdir, config->mounts, config->devices, saved, error);
-	if (!devices) {
+	if (!devices || (additions && check_needs(&image, config, &devices, &requirements, error))) {
 		goto error_sem;
 	}
 
@@ -1294,19 +1412,29 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	new_volumes = create_volumes(context_workdir, config->mounts, error);
 	if (!new_volumes) {
-		ocre_util_string_array_free(devices);
 		goto error_sem;
 	}
 
+#if CONFIG_OCRE_VFS
+	struct file_check file_check = {.requirements = &requirements, .error = error};
+#endif
+
 	const struct ocre_runtime_create_args args = {
 		.container_id = container_id,
-		.img_path = img_path,
+		.img_path = image.path,
+		.img_offset = image.info.program_offset,
+		.img_size = image.info.program_size,
+		.program = container->argv[0],
 		.image = container->image,
 		.context_workdir = context_workdir,
 		.capabilities = (const char **)config->capabilities,
-		.argv = (const char **)container->argv,
+		.argv = (const char **)container->argv + 1,
 		.envp = (const char **)container->envp,
 		.devices = (const char **)devices,
+#if CONFIG_OCRE_VFS
+		.check_files = has_files(&requirements) ? check_files : NULL,
+		.check_files_arg = &file_check,
+#endif
 		.shared_heap = shared_heap,
 		.shared_heap_size = shared_heap_size,
 		.stdout_fd = stdout_fd,
@@ -1315,8 +1443,6 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	};
 
 	container->runtime_context = container->runtime->create(&args);
-
-	ocre_util_string_array_free(devices);
 
 	if (!container->runtime_context) {
 		/* Only if the runtime engine did not tell why */
@@ -1329,6 +1455,13 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	ocre_util_string_array_free(new_volumes);
 
+	if (additions) {
+		additions->devices = requirements.devices;
+		additions->warnings = requirements.warnings;
+		requirements.devices = NULL;
+		requirements.warnings = NULL;
+	}
+
 	/* Where it is saved, to remember there if it has to start after a reset. This is only written if the user
 	 * starts or stops it. After an error, it is not known, and the next start or stop writes it again.
 	 */
@@ -1338,7 +1471,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 
 	container->status = OCRE_CONTAINER_STATUS_CREATED;
 
-	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id, runtime, img_path);
+	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id, runtime, image.path);
+
+	ocre_util_string_array_free(devices);
+	ocre_oci_requirements_clear(&requirements);
+	ocre_container_image_clear(&image);
 
 	return container;
 
@@ -1365,6 +1502,10 @@ error_free:
 	close_log(container);
 	ocre_util_string_array_free(container->argv);
 	ocre_util_string_array_free(container->envp);
+
+	ocre_util_string_array_free(devices);
+	ocre_oci_requirements_clear(&requirements);
+	ocre_container_image_clear(&image);
 
 	free(container->image);
 	free(container->id);

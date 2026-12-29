@@ -30,6 +30,16 @@ size_t ocre_util_string_array_size(const char **const array);
 char **ocre_util_string_array_deep_dup(const char **const src);
 
 /**
+ * @brief Add a copy of a string at the end of an array
+ *
+ * @param array The array, which can move. If it is NULL, this makes a new one.
+ * @param text The string
+ *
+ * @return 0 on success, -1 if there is no memory. Then the array is still valid, without the string.
+ */
+int ocre_util_string_array_append(char ***array, const char *text);
+
+/**
  * @brief Free an array with all its strings
  *
  * @param array The array. NULL does nothing.

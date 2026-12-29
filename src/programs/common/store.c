@@ -19,6 +19,7 @@
 #include <ocre/common.h>
 
 #include "../../ocre/container_directory.h"
+#include "../../ocre/container_image.h"
 #include "../../ocre/ocre.h"
 
 #include "store.h"
@@ -123,7 +124,7 @@ int ocre_store_read_config(const struct store_entry *entry, struct ocre_containe
 		ret = ocre_container_config_decode(data, st.st_size, config);
 	}
 
-	if (!ret && !ocre_is_valid_name(config->image)) {
+	if (!ret && ocre_container_image_check(config)) {
 		errno = EINVAL;
 		ret = -1;
 	}

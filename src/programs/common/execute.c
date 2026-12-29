@@ -19,6 +19,11 @@
 
 /* The next functions tell in the error if they have failed. It is empty before. */
 
+static void add_warning(void *answer, const char *text)
+{
+	ocre_ipc_add(answer, "warning", text);
+}
+
 static void create(struct ocre_context *context, const struct ocre_ipc_message *request,
 		   struct ocre_ipc_message *answer, struct ocre_error *error)
 {
@@ -38,6 +43,9 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 			.capabilities = (const char **)config.capabilities,
 			.mounts = (const char **)config.mounts,
 			.devices = (const char **)config.devices,
+			.no_needs = (const char **)config.no_needs,
+			.warning = add_warning,
+			.warning_arg = answer,
 			.restart = config.restart,
 			.auto_remove = config.auto_remove,
 			.interactive = config.interactive,
@@ -59,6 +67,8 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 	/* Somebody else can already see it in the list, and remove it */
 
 	if (ocre_context_hold_container(context, container)) {
+		/* The answer with the error does not have the warnings */
+
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The container was removed before it could be used");
 	} else {
 		ocre_ipc_add(answer, "id", ocre_container_get_id(container));

@@ -33,10 +33,15 @@
 #include "process.h"
 #include "shared_heap.h"
 
+/* What the image adds to a new container, on the way to who creates it */
+#define DEVICE	'd'
+#define WARNING 'w'
+
 /* There is a single container in the process */
 static struct ocre_context *context;
 
-static struct ocre_container *load(const struct process_params *params, struct ocre_error *error)
+static struct ocre_container *load(const struct process_params *params, struct ocre_container_additions *additions,
+				   struct ocre_error *error)
 {
 	void *shared_heap = NULL;
 
@@ -72,8 +77,8 @@ static struct ocre_container *load(const struct process_params *params, struct o
 
 	config.detached = true;
 
-	return ocre_context_load_container(context, params->id, &config, !params->is_new, params->stdio[0],
-					   params->stdio[1], params->stdio[2], error);
+	return ocre_context_load_container(context, params->id, &config, params->stdio[0], params->stdio[1],
+					   params->stdio[2], params->is_new ? additions : NULL, error);
 }
 
 /* The container stays in its directory */
@@ -153,28 +158,51 @@ static void *wait_for_signal(void *arg)
 	return NULL;
 }
 
+static int write_all(int fd, const char *data, size_t left)
+{
+	while (left) {
+		const ssize_t len = write(fd, data, left);
+
+		if (len < 0 && errno != EINTR) {
+			perror("write");
+			return -1;
+		}
+
+		data += len > 0 ? len : 0;
+		left -= len > 0 ? len : 0;
+	}
+
+	return 0;
+}
+
+/* Each one is a letter and a text, with a zero byte at the end */
+static int send_texts(int messages, char type, char *const *texts)
+{
+	for (; texts && *texts; texts++) {
+		if (write_all(messages, &type, 1) || write_all(messages, *texts, strlen(*texts) + 1)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* Tell who checks a new container what its image adds. This is the last thing in the pipe. */
+static int send_additions(int messages, const struct ocre_container_additions *additions)
+{
+	const struct process_message message = {.type = PROCESS_ADDED};
+
+	return write_all(messages, (const char *)&message, sizeof(message)) ||
+	       send_texts(messages, DEVICE, additions->devices) || send_texts(messages, WARNING, additions->warnings);
+}
+
 /* Tell the supervisor, or who checks a new container, why it does not work. This is the last thing in the pipe. */
 static void send_error(int messages, const struct ocre_error *error)
 {
 	const struct process_message message = {.type = PROCESS_FAILED, .code = error->code};
-	const char *text = error->text;
-	size_t left = strlen(text);
 
-	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
-		perror("write");
-		return;
-	}
-
-	while (left) {
-		const ssize_t len = write(messages, text, left);
-
-		if (len < 0 && errno != EINTR) {
-			perror("write");
-			return;
-		}
-
-		text += len > 0 ? len : 0;
-		left -= len > 0 ? len : 0;
+	if (!write_all(messages, (const char *)&message, sizeof(message))) {
+		write_all(messages, error->text, strlen(error->text));
 	}
 }
 
@@ -203,7 +231,7 @@ static int run(const struct process_params *params, int messages)
 		redirect_messages(params);
 	}
 
-	struct ocre_container *container = load(params, &error);
+	struct ocre_container *container = load(params, NULL, &error);
 
 	/* Only the errors are interesting in the log. This is before the start, because a container can fail at once.
 	 * If it is not detached, the messages are for who has started it, until it has ended.
@@ -347,8 +375,24 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 	return pid;
 }
 
-/* Get the error from the process that checks a container. There is nothing until the end if everything is fine. */
-static void receive_error(int fd, struct ocre_error *error)
+/* Get what the image adds. Returns 0 on success. */
+static int read_additions(const struct process_text *text, struct ocre_container_additions *additions)
+{
+	for (size_t i = 0; i < text->len; i += strlen(text->text + i) + 1) {
+		char ***array = text->text[i] == DEVICE ? &additions->devices : &additions->warnings;
+
+		if (ocre_util_string_array_append(array, text->text + i + 1)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* Get the answer of the process that checks a container. If something is missing, the process has crashed, and its exit
+ * status tells this.
+ */
+static void receive_answer(int fd, struct ocre_container_additions *additions, struct ocre_error *error)
 {
 	ssize_t len;
 	struct process_message message;
@@ -366,12 +410,17 @@ static void receive_error(int fd, struct ocre_error *error)
 		len = ocre_process_read_text(fd, &text);
 	} while (len > 0 || (len < 0 && errno == EINTR));
 
-	ocre_process_set_error(error, message.code, &text);
+	if (message.type != PROCESS_ADDED) {
+		ocre_process_set_error(error, message.code, &text);
+	} else if (read_additions(&text, additions)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
+
 	free(text.text);
 }
 
 int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config,
-		       struct ocre_error *error)
+		       struct ocre_container_additions *additions, struct ocre_error *error)
 {
 	int status = 0;
 	int ends[2];
@@ -392,14 +441,18 @@ int ocre_process_check(const char *workdir, const char *id, const struct ocre_co
 	pid_t pid = flush_and_fork();
 	if (!pid) {
 		struct ocre_error problem = {0};
-		const bool valid = load(&params, &problem);
+		struct ocre_container_additions added = {0};
+		bool valid = load(&params, &added, &problem);
 
 		close(ends[0]);
 
 		if (!valid) {
 			send_error(ends[1], &problem);
+		} else if (send_additions(ends[1], &added)) {
+			valid = false;
 		}
 
+		ocre_container_additions_clear(&added);
 		ocre_error_clear(&problem);
 		close_context();
 		ocre_process_end(valid ? 0 : 1);
@@ -415,7 +468,7 @@ int ocre_process_check(const char *workdir, const char *id, const struct ocre_co
 		return -1;
 	}
 
-	receive_error(ends[0], error);
+	receive_answer(ends[0], additions, error);
 	close(ends[0]);
 
 	while (waitpid(pid, &status, 0) < 0) {
@@ -435,5 +488,5 @@ int ocre_process_check(const char *workdir, const char *id, const struct ocre_co
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The image '%s' cannot be used", config->image);
 	}
 
-	return WIFSIGNALED(status) || WEXITSTATUS(status) ? -1 : 0;
+	return WIFSIGNALED(status) || WEXITSTATUS(status) || error->code ? -1 : 0;
 }
