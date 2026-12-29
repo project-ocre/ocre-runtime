@@ -36,7 +36,7 @@
 struct bind_mount {
 	char *src; /* Without symbolic links, if the system has them */
 	bool read_only;
-	bool is_directory;
+	enum ocre_vfs_type type;
 };
 
 struct bind_file {
@@ -208,7 +208,7 @@ static int bind_mount(const struct ocre_vfs_options *options, void **mnt, struct
 	}
 
 	mount->read_only = read_only;
-	mount->is_directory = st.type == OCRE_VFS_DIRECTORY;
+	mount->type = st.type;
 	mount->src = resolved;
 
 	*mnt = mount;
@@ -230,7 +230,7 @@ static const char *bind_directory(void *mnt, bool *read_only)
 
 	*read_only = mount->read_only;
 
-	return mount->is_directory ? mount->src : NULL;
+	return mount->type == OCRE_VFS_DIRECTORY ? mount->src : NULL;
 }
 
 static int bind_open(void *mnt, const char *path, struct ocre_vfs_file *file)
@@ -429,6 +429,23 @@ static int bind_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st)
 	return 0;
 }
 
+static const char *const bind_protocols[] = {"file", "directory", "device", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *bind_protocol(void *mnt)
+{
+	const struct bind_mount *mount = mnt;
+
+	switch (mount->type) {
+		case OCRE_VFS_DIRECTORY:
+			return mount->read_only ? "directory,ro" : "directory";
+		case OCRE_VFS_REGULAR_FILE:
+			return mount->read_only ? "file,ro" : "file";
+		default:
+			return mount->read_only ? "device,ro" : "device";
+	}
+}
+
 static const char *const bind_options[] = {"src", "ro", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_bind_driver = {
@@ -446,4 +463,6 @@ const struct ocre_vfs_driver ocre_vfs_bind_driver = {
 	.sync = bind_sync,
 	.stat = bind_stat,
 	.file_stat = bind_file_stat,
+	.protocols = bind_protocols,
+	.protocol = bind_protocol,
 };

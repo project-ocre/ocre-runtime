@@ -118,6 +118,15 @@ int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *n
  */
 const char *ocre_vfs_context_workdir(const struct ocre_vfs_options *options);
 
+/** What a driver is like */
+enum {
+	/**
+	 * A container cannot do any harm with its files, and cannot find out anything with them. If an image needs one
+	 * of its protocols, Ocre mounts it without asking the user.
+	 */
+	OCRE_VFS_REACHES_NOTHING = 1 << 0,
+};
+
 /** A driver: its name, its options and its functions */
 struct ocre_vfs_driver {
 	/** Name of the driver, as in "PATH=NAME" */
@@ -215,6 +224,22 @@ struct ocre_vfs_driver {
 	 */
 	int (*conflict)(const struct ocre_vfs_options *options, const struct ocre_vfs_options *other,
 			struct ocre_error *error);
+
+	/**
+	 * Names of the protocols that it can serve, ending with NULL. A protocol says what a container can do with the
+	 * files, such as "connection". An image needs a protocol, and not a driver. The name of your own protocol has a
+	 * dot, such as "com.example.camera". If this is NULL, the only one is the name of the driver.
+	 */
+	const char *const *protocols;
+
+	/**
+	 * Get the protocol of a mount, with its words, such as "connection,ro". Called after mount(). The text must be
+	 * valid until unmount(). If NULL, it is always the first one of the list, without words.
+	 */
+	const char *(*protocol)(void *mnt);
+
+	/** OCRE_VFS_REACHES_NOTHING, or 0 */
+	unsigned int flags;
 };
 
 /**

@@ -277,6 +277,43 @@ static void test_end_of_memory(void)
 	ocre_vfs_destroy(last);
 }
 
+/* The program knows the width of the registers, so it has to be the same */
+static void test_protocol(void)
+{
+	static const struct {
+		const char *options, *word;
+	} cases[] = {
+		{"size=4,width=1", "width=1"},
+		{"size=4,width=2", "width=2"},
+		{"size=4,width=4", "width=4"},
+		{"size=4", "width=4"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		for (int read_only = 0; read_only < 2; read_only++) {
+			char options[32];
+
+			snprintf(options, sizeof(options), "%s%s", cases[i].options, read_only ? ",ro" : "");
+			TEST_ASSERT_TRUE_MESSAGE(mount_registers(0, options), options);
+
+			for (size_t j = 0; j < 3; j++) {
+				const bool same = !strcmp(cases[i].word, cases[j].word);
+
+				TEST_ASSERT_EQUAL_INT_MESSAGE(same && !read_only,
+							      mounted_fits("registers", cases[j].word), options);
+			}
+
+			/* Without a word, it is 4 */
+
+			const bool four = !strcmp(cases[i].word, "width=4");
+
+			TEST_ASSERT_EQUAL_INT_MESSAGE(four && !read_only, mounted_fits("registers", NULL), options);
+			TEST_ASSERT_EQUAL_INT_MESSAGE(four, mounted_fits("registers", "ro"), options);
+			mounted_destroy();
+		}
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -285,6 +322,7 @@ int main(void)
 	RUN_TEST(test_files);
 	RUN_TEST(test_one_owner);
 	RUN_TEST(test_end_of_memory);
+	RUN_TEST(test_protocol);
 
 	return UNITY_END();
 }

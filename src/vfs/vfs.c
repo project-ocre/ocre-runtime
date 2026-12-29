@@ -934,6 +934,185 @@ static int stat_locked(const struct ocre_vfs_mount *mount, const char *path, str
 	return *path ? -ENOTDIR : 0;
 }
 
+/* Protocols. A text such as "connection,ro" is the name of one, and its words. */
+
+static bool serves(const struct ocre_vfs_driver *driver, const char *protocol)
+{
+	if (!driver->protocols) {
+		return !strcmp(driver->name, protocol);
+	}
+
+	for (const char *const *item = driver->protocols; *item; item++) {
+		if (!strcmp(*item, protocol)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+const struct ocre_vfs_driver *ocre_vfs_driver_for(const char *protocol, unsigned int index)
+{
+	for (const struct ocre_vfs_driver *const *driver = builtin_drivers; *driver; driver++) {
+		if (serves(*driver, protocol) && !index--) {
+			return *driver;
+		}
+	}
+
+	for (struct registered_driver *item = registered_drivers; item; item = item->next) {
+		if (serves(item->driver, protocol) && !index--) {
+			return item->driver;
+		}
+	}
+
+	return NULL;
+}
+
+static bool has_name(const char *served, const char *protocol)
+{
+	const size_t len = strlen(protocol);
+
+	return !strncmp(served, protocol, len) && (!served[len] || served[len] == ',');
+}
+
+static bool has_word(const char *served, const char *word)
+{
+	const char *next = strchr(served, ',');
+
+	while (next) {
+		if (has_name(next + 1, word)) {
+			return true;
+		}
+
+		next = strchr(next + 1, ',');
+	}
+
+	return false;
+}
+
+static bool needs_word(const struct ocre_vfs_need *need, const char *word)
+{
+	for (const char *const *item = need->words; *item; item++) {
+		if (!strcmp(*item, word)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* Tells if a protocol with its words is enough for the program */
+static bool fits(const char *served, const struct ocre_vfs_need *need)
+{
+	/* The program only reads or only writes, and more than this does not disturb it. "lost" changes what it reads.
+	 */
+
+	static const char *const limits[] = {"ro", "wo", "lost"};
+	bool has_width = false;
+
+	if (!has_name(served, need->protocol)) {
+		return false;
+	}
+
+	for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
+		if (has_word(served, limits[i]) && !needs_word(need, limits[i])) {
+			return false;
+		}
+	}
+
+	for (const char *const *word = need->words; *word; word++) {
+		has_width = has_width || !strncmp(*word, "width=", strlen("width="));
+
+		if (strcmp(*word, "ro") && strcmp(*word, "wo") && !has_word(served, *word)) {
+			return false;
+		}
+	}
+
+	return has_width || strcmp(need->protocol, "registers") || has_word(served, "width=4");
+}
+
+/* Protocols that are a directory. All the others of Ocre are one file. */
+static bool is_directory_protocol(const char *protocol)
+{
+	static const char *const names[] = {"directory", "network", "pin", "topics"};
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (!strcmp(names[i], protocol)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* The protocol of a need with its words, as an image writes it. If it is too long, the end is missing. */
+static void write_need(const struct ocre_vfs_need *need, char *text, size_t size)
+{
+	size_t len = snprintf(text, size, "%s", need->protocol);
+
+	for (const char *const *word = need->words; *word && len < size; word++) {
+		len += snprintf(text + len, size - len, ",%s", *word);
+	}
+}
+
+int ocre_vfs_check(struct ocre_vfs *vfs, const struct ocre_vfs_need *need, struct ocre_error *error)
+{
+	const struct ocre_vfs_mount *mount = NULL;
+
+	for (size_t i = 0; i < vfs->mounts_count; i++) {
+		if (!strcmp(vfs->mounts[i].path, need->path)) {
+			mount = &vfs->mounts[i];
+		}
+	}
+
+	if (!mount) {
+		return OCRE_VFS_MISSING;
+	}
+
+	const struct ocre_vfs_driver *driver = mount->driver;
+	const char *served = driver->protocol	 ? driver->protocol(mount->data)
+			     : driver->protocols ? driver->protocols[0]
+						 : driver->name;
+
+	if (fits(served, need)) {
+		return OCRE_VFS_FITS;
+	}
+
+	/* What is behind these two can be everything, but a file is never a directory */
+
+	const bool own = strchr(need->protocol, '.');
+	const bool same_kind = own || is_directory_protocol(need->protocol) == (mount->host_path != NULL);
+
+	if (!strcmp(driver->name, "null") && same_kind) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' discards everything, because its driver is 'null'",
+			       need->path);
+		return OCRE_VFS_UNKNOWN;
+	}
+
+	if (!strcmp(driver->name, "bind") && same_kind && !serves(driver, need->protocol)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Ocre cannot check that '%s' works like a %s, because its driver is 'bind'", need->path,
+			       need->protocol);
+		return OCRE_VFS_UNKNOWN;
+	}
+
+	char text[128];
+
+	write_need(need, text, sizeof(text));
+
+	if (has_name(served, need->protocol)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The image needs '%s' in '%s', and these options of the driver '%s' give '%s' ('%s')",
+			       text, need->path, driver->name, served, need->name);
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The image needs '%s' in '%s', and the driver '%s' gives '%s' ('%s')", text, need->path,
+			       driver->name, served, need->name);
+	}
+
+	return -EPROTOTYPE;
+}
+
 int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path,
 		       struct ocre_vfs_stat *st)
 {

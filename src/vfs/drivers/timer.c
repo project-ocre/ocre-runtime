@@ -287,6 +287,7 @@ static const char *const timer_options[] = {"every", "after", "once", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_timer_driver = {
 	.name = "timer",
+	.flags = OCRE_VFS_REACHES_NOTHING,
 	.options = timer_options,
 	.mount = timer_mount,
 	.unmount = free,
@@ -473,6 +474,7 @@ static int timerfd_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *s
 
 const struct ocre_vfs_driver ocre_vfs_timerfd_driver = {
 	.name = "timerfd",
+	.flags = OCRE_VFS_REACHES_NOTHING,
 	.open = timer_open,
 	.close = timer_close,
 	.read = timerfd_read,

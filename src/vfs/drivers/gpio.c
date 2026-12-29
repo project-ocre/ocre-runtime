@@ -432,6 +432,16 @@ static int gpio_readdir(void *mnt, const char *path, unsigned int index, char *n
 	return snprintf(name, size, "%s", names[index]) < (int)size ? 0 : -ENAMETOOLONG;
 }
 
+static const char *const gpio_protocols[] = {"pin", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *gpio_protocol(void *mnt)
+{
+	const struct gpio_mount *mount = mnt;
+
+	return mount->output ? "pin,out" : mount->edge ? "pin,in,edge" : "pin,in";
+}
+
 static const char *const gpio_options[] = {"name", "port", "pin", "out", "low", "pull", "edge", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_gpio_driver = {
@@ -446,6 +456,8 @@ const struct ocre_vfs_driver ocre_vfs_gpio_driver = {
 	.poll = gpio_poll,
 	.stat = gpio_stat,
 	.readdir = gpio_readdir,
+	.protocols = gpio_protocols,
+	.protocol = gpio_protocol,
 #ifdef CONFIG_OCRE_VFS_CONFLICT
 	.conflict = gpio_conflict,
 #endif

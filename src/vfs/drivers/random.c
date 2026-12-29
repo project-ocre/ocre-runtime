@@ -130,6 +130,7 @@ static const char *const random_options[] = {"nowait", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_random_driver = {
 	.name = "random",
+	.flags = OCRE_VFS_REACHES_NOTHING,
 	.options = random_options,
 	.mount = random_mount,
 	.unmount = free,

@@ -21,6 +21,7 @@ static ssize_t null_write(struct ocre_vfs_file *file, const void *buffer, size_t
 
 const struct ocre_vfs_driver ocre_vfs_null_driver = {
 	.name = "null",
+	.flags = OCRE_VFS_REACHES_NOTHING,
 	.read = null_read,
 	.write = null_write,
 };

@@ -50,6 +50,9 @@ struct ocre_vfs_file *mounted_file(int flags, bool nonblock);
 /** @brief Get information about "/f/PATH", or about "/f" if it is "" */
 int mounted_stat(const char *path, struct ocre_vfs_stat *st);
 
+/** @brief Tell if "/f" is what a program needs that has the protocol PROTOCOL, with one word. The word can be NULL. */
+bool mounted_fits(const char *protocol, const char *word);
+
 /** @brief Read text without waiting. Fails if it is not the expected one. */
 void mounted_expect(struct ocre_vfs_file *file, const char *text);
 
