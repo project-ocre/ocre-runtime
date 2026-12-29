@@ -26,11 +26,11 @@ jobs:
       matrix:
         include:
           - board: sim
-            suites: lib ocre context container client_context client_container input_output vfs programs download
+            suites: lib ocre context container client_context client_container client_input_output input_output vfs programs download
           - board: sim
             suites: cli cli-remote
           - board: mps2-an521 # QEMU
-            suites: lib ocre context container client_context client_container input_output vfs programs download
+            suites: lib ocre context container client_context client_container client_input_output input_output vfs programs download
           - board: qemu-armv7a # QEMU
             suites: cli cli-remote
     steps:

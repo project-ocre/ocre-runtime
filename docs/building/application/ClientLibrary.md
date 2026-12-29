@@ -50,12 +50,12 @@ The client library needs `CONFIG_SYSTEM_OCRE_DAEMON`. It is only in the firmware
 | `ocre_container_set_input()` | Only on NuttX | It does not exist. The input of a container is the one of the client that starts it |
 | `ocre_container_logs()`, `ocre_container_attach()` | Only on NuttX and Zephyr | Yes |
 | The [reason of a failure](OcreLibrary.md#why-something-failed) | From the library itself | From `ocred`. If it is not running, or refuses the connection, this is the reason |
-| [`cancel_fd`](OcreLibrary.md#cancel-a-call-that-waits) | It can take half a second until the call returns | The call returns at once |
+| [`cancel_fd`](OcreLibrary.md#cancel-a-call-that-waits) | It can take half a second until the call returns | The call returns at once. If this is right after the start, `ocred` can still be about to start the container, so its status can be `CREATED` for a moment |
 | `ocre_context_pull_image()` | [More is necessary](OcreLibrary.md#more-functions) | Yes. `ocred` downloads the image |
 
 Two more details:
 
-- `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to `ocred` in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers. On NuttX, a detached container with them does not start.
+- `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to `ocred` in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers. They are only for the run that you start: what the container writes to them is not in its log, and if it starts again because of its restart policy, it does not have them anymore.
 - `ocre_container_attach()` returns -1 if the thread gets `SIGTERM`, `SIGHUP` or `SIGINT`. The handlers that the program has for other signals run after it returns.
 
 ### A program that waits for its container

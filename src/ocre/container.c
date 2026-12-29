@@ -116,6 +116,7 @@ struct ocre_container {
 	int input;	   /* Our end for this. -1 while the container does not run, and after Ctrl-D. */
 	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
 	int own_input; /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
+	int files[3];  /* Only for one run. Check ocre_container_set_files(). -1 for the ones that it does not have. */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -180,6 +181,17 @@ static void close_input_locked(struct ocre_container *container)
 	}
 }
 
+/* They belong to the container, and only to one run */
+static void close_files_locked(struct ocre_container *container)
+{
+	for (int i = 0; i < 3; i++) {
+		if (container->files[i] >= 0) {
+			close(container->files[i]);
+			container->files[i] = -1;
+		}
+	}
+}
+
 /* After EAGAIN, wait until there is space for more output, or until the container has to end. The runtime engine cannot
  * interrupt our functions, so it waits for them. Returns false if there is no space.
  */
@@ -206,14 +218,20 @@ static bool log_output(void *arg, const void *data, size_t len)
 	const struct ocre_container *container = stream->container;
 	const char *bytes = data;
 
-	if (container->log) {
+	/* It does not change while the container runs. What goes there is not in the log. */
+
+	const int file = container->files[stream->number];
+
+	if (container->log && file < 0) {
 		ocre_log_buffer_write(container->log, stream->number, data, len);
 	}
 
 	/* Somebody waits for the container, so they also want to see its output */
 
-	while (!container->detached && len) {
-		const int fd = __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
+	while ((file >= 0 || !container->detached) && len) {
+		const int fd = file >= 0
+				       ? file
+				       : __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
 		if (fd < 0) {
 			break;
 		}
@@ -322,6 +340,10 @@ static void close_input(struct ocre_container *container)
 		close(container->own_input);
 		container->own_input = -1;
 	}
+
+	/* If it did not start after it got them */
+
+	close_files_locked(container);
 }
 
 static void close_log(struct ocre_container *container)
@@ -524,7 +546,7 @@ static void set_running_locked(struct ocre_container *container)
 	container->start_time = ocre_now_ms();
 	container->starting = true;
 
-	if (container->interactive) {
+	if (container->interactive && container->files[STDIN_FILENO] < 0) {
 		open_input_locked(container);
 	}
 }
@@ -568,6 +590,7 @@ static void container_exited(struct ocre_container *container, int result)
 	/* This was only for one run. Who waited for it can be late, and then this would already be for the next one. */
 
 	set_foreground_locked(container, -1, -1);
+	close_files_locked(container);
 
 	LOG_INF("Container '%s' exited. Result is = %d", container->id, result);
 
@@ -605,7 +628,10 @@ static bool next_step_locked(struct ocre_container *container)
 
 static int run_container(struct ocre_container *container)
 {
-	if (container->stdin_fd < 0) {
+	const int file = container->files[STDIN_FILENO];
+	const int stdin_fd = file >= 0 ? file : container->stdin_fd;
+
+	if (stdin_fd < 0) {
 		/* Somebody could wait until the runtime engine is ready */
 
 		sem_post(&container->sem_start);
@@ -613,8 +639,7 @@ static int run_container(struct ocre_container *container)
 		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
 	}
 
-	return container->runtime->thread_execute(container->runtime_context, container->stdin_fd,
-						  &container->sem_start);
+	return container->runtime->thread_execute(container->runtime_context, stdin_fd, &container->sem_start);
 }
 
 /* The same thread does all the runs of a container, until the user has to start it again. So a restart does not need
@@ -1135,6 +1160,10 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 		container->foreground[i] = i + 1;
 	}
 
+	for (int i = 0; i < 3; i++) {
+		container->files[i] = -1;
+	}
+
 	container->input = -1;
 	container->stdin_fd = -1;
 	container->empty_input = -1;
@@ -1571,6 +1600,7 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 	const int started_at_boot = container->starts_at_boot;
 
 	if (set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, false), error)) {
+		close_files_locked(container);
 		goto finish;
 	}
 
@@ -1594,6 +1624,7 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 		container->status = status;
 		set_foreground_locked(container, -1, -1);
 		close_input_locked(container);
+		close_files_locked(container);
 
 		if (started_at_boot <= 0) {
 			set_start_at_boot_locked(container, false, NULL);
@@ -2310,4 +2341,49 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 	unlock(container);
 
 	return ret;
+}
+
+int ocre_container_set_files(struct ocre_container *container, const int stdio[3], struct ocre_error *error)
+{
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
+	int ret = -1;
+
+	lock(container);
+
+	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_ERROR ||
+	    is_running_or_paused(container)) {
+		set_status_error(error, container, OCRE_ERROR_IN_USE, "is already running");
+		goto finish;
+	}
+
+	close_files_locked(container);
+
+	for (int i = 0; i < 3; i++) {
+		if (stdio[i] < 0) {
+			continue;
+		}
+
+		container->files[i] = fcntl(stdio[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		if (container->files[i] < 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to use the files of the client: %s",
+				       strerror(errno));
+			close_files_locked(container);
+			goto finish;
+		}
+	}
+
+	ret = 0;
+
+finish:
+	unlock(container);
+
+	return ret;
+#else
+	(void)container;
+	(void)stdio;
+
+	ocre_error_set(error, OCRE_ERROR_FAILED, "On this system, a container cannot use the files of the client");
+
+	return -1;
+#endif
 }

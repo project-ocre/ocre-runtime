@@ -59,7 +59,7 @@ Start with the quickest one that covers your change:
 | `docs/using/vfs`, and the other pages about virtual files | System and end-to-end on Linux, for the [examples](SystemTests.md#examples-of-the-documentation) and the options of the drivers, and the [manual pages](../RenderDocs.md#manual-pages) |
 | `src/ipc`, `src/programs/daemon/client` | Unit, system of the daemon and daemonless, end-to-end on NuttX and Zephyr |
 | `src/programs/daemon/ocred` | Unit, system of the daemon and daemonless |
-| `src/programs/monolithic`, `src/programs/common/execute.c` | Unit, system (`client_context` and `client_container` on NuttX, `shell` on Zephyr), end-to-end on NuttX and Zephyr |
+| `src/programs/monolithic`, `src/programs/common/execute.c` | Unit, system (`client_context`, `client_container` and `client_input_output` on NuttX, `shell` on Zephyr), end-to-end on NuttX and Zephyr |
 | The rest of `src/programs/common` | Unit, system of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
 | `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages, and the OCI image |

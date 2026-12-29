@@ -24,9 +24,9 @@ shift
 # In QEMU, the board for the command line is another one, because it needs a network
 if [ $# -eq 0 ]; then
     case "$BOARD" in
-        mps2-an521) set -- lib ocre context container client_context client_container input_output vfs programs download ;;
+        mps2-an521) set -- lib ocre context container client_context client_container client_input_output input_output vfs programs download ;;
         qemu-armv7a) set -- cli cli-remote ;;
-        *) set -- lib ocre context container client_context client_container input_output vfs programs download cli cli-remote ;;
+        *) set -- lib ocre context container client_context client_container client_input_output input_output vfs programs download cli cli-remote ;;
     esac
 fi
 

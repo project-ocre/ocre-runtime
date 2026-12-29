@@ -99,4 +99,20 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
  */
 void ocre_container_hold(struct ocre_container *container);
 
+/**
+ * @brief Give a container its own files for the next run
+ *
+ * This is for a client that has chosen the standard input, output or error of a container that already exists, as in
+ * struct ocre_container_args. They have priority over what the container uses otherwise. What it writes to them is not
+ * in the log. If the container starts again because of its restart policy, it does not have them anymore.
+ *
+ * @param container The container. It must not be running.
+ * @param stdio The file descriptors for the standard input, output and error. Negative for the ones that do not change.
+ * The container has its own copies, so the caller can close them, and still has to do this.
+ * @param error Why it failed. Can be NULL. On Zephyr this always fails, because it cannot copy a file descriptor.
+ *
+ * @return 0 on success, -1 on failure
+ */
+int ocre_container_set_files(struct ocre_container *container, const int stdio[3], struct ocre_error *error);
+
 #endif /* CONTAINER_H */

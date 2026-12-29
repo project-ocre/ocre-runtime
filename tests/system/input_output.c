@@ -6,6 +6,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <fcntl.h>
@@ -13,6 +14,10 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifdef OCRE_TEST_CLIENT
+#include <termios.h>
+#endif
 
 #include <unity.h>
 #include <ocre/ocre.h>
@@ -608,7 +613,18 @@ void test_ocre_container_logs_explicit_output(void)
 
 	/* The output goes somewhere else */
 
+#ifdef OCRE_TEST_CLIENT
+	/* There is a log, because this was only for one run. The test for the restart policy has the next ones. */
+
+	char output[16];
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
+	get_logs(container, false, 1, output, sizeof(output));
+	TEST_ASSERT_EQUAL_STRING("", output);
+#else
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_logs(container, false, -1, STDOUT_FILENO, STDERR_FILENO, NULL));
+#endif
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
@@ -647,6 +663,16 @@ void test_ocre_container_foreground(void)
 	close_pair(pair);
 }
 
+/* With the client library, the server can still be about to start it */
+static void wait_until_running(struct ocre_container *container)
+{
+	for (int i = 0; i < 100 && ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_CREATED; i++) {
+		usleep(100000);
+	}
+
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+}
+
 /* Somebody does not want to wait for the container anymore, and it goes on */
 void test_ocre_container_cancel(void)
 {
@@ -665,12 +691,17 @@ void test_ocre_container_cancel(void)
 
 	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
 	TEST_ASSERT_EQUAL_INT(1, ocre_container_start_and_wait(container, &status, cancel[1], NULL));
+	wait_until_running(container);
 	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
 	TEST_ASSERT_EQUAL_INT(1, ocre_container_wait(container, &status, cancel[1], NULL));
 	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
 	TEST_ASSERT_EQUAL_INT(1, ocre_container_logs(container, true, cancel[1], STDOUT_FILENO, STDERR_FILENO, NULL));
 	TEST_ASSERT_EQUAL_INT(-1, status);
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+
+	/* The library has read what cancelled it, and the client has not */
+
+	read_for(cancel[1], output, sizeof(output), 0);
 
 	/* It still does its work, until the end */
 
@@ -704,6 +735,32 @@ static void *attach(void *arg)
 	return NULL;
 }
 
+/* The first one is the end of the user. The library also looks for the keys in other files. With the client, there are
+ * only keys in a terminal.
+ */
+static void open_terminal(int ends[2])
+{
+#ifdef OCRE_TEST_CLIENT
+	struct termios settings;
+
+	ends[0] = posix_openpt(O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ends[0]);
+	TEST_ASSERT_EQUAL_INT(0, grantpt(ends[0]));
+	TEST_ASSERT_EQUAL_INT(0, unlockpt(ends[0]));
+	ends[1] = open(ptsname(ends[0]), O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ends[1]);
+
+	/* The ends of the lines are the ones of the container */
+
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(ends[1], &settings));
+	settings.c_oflag &= ~OPOST;
+	TEST_ASSERT_EQUAL_INT(0, tcsetattr(ends[1], TCSANOW, &settings));
+#else
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[1], F_SETFL, O_NONBLOCK));
+#endif
+}
+
 void test_ocre_container_attach(void)
 {
 	/* What the user types, and what the container writes */
@@ -714,8 +771,7 @@ void test_ocre_container_attach(void)
 	int terminal[2];
 	pthread_t user;
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, terminal));
-	TEST_ASSERT_EQUAL_INT(0, fcntl(terminal[1], F_SETFL, O_NONBLOCK));
+	open_terminal(terminal);
 
 	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
