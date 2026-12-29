@@ -1389,7 +1389,26 @@ static int test_udp(bool is_told)
 	CHECK(write(client, "x", 1) == 1);
 	CHECK(!is_told || FAILS(read(client, buffer, sizeof(buffer)), ECONNREFUSED));
 	CHECK(FAILS(open("/net/udp/224.0.0.1:9", O_RDWR), EACCES));
-	CHECK(open("/net/udp-listen/0", O_RDWR) >= 0);
+
+	/* Without an address, it can be for IPv4 and IPv6. A client with IPv4 still has its usual address. */
+
+	server = open("/net/udp-listen/0", O_RDWR);
+	CHECK(server >= 0);
+	CHECK(get_line(server, "local", own, sizeof(own)));
+	snprintf(path, sizeof(path), "/net/udp/127.0.0.1%s", strrchr(own, ':'));
+	client = open(path, O_RDWR);
+	CHECK(client >= 0);
+	CHECK(write(client, "hello", 5) == 5);
+
+	const ssize_t received = read(server, buffer, sizeof(buffer));
+
+	CHECK(received > 16 && !memcmp(buffer, "127.0.0.1:", 10) && !memcmp(buffer + received - 6, "\nhello", 6));
+	CHECK(write(server, buffer, received) == received);
+	CHECK(read(client, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "hello", 5));
+
+	/* The same multicast address as above, for IPv6. Not all the systems have this. */
+
+	CHECK(FAILS(write(server, "[::ffff:e000:1]:9\nhello", 23), EACCES) || !is_told);
 
 	return 0;
 }
