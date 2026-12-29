@@ -231,6 +231,7 @@ ocre load http://192.168.1.10:8000/hello.tar
 
 | Way | NuttX | Zephyr |
 |---|---|---|
+| `ocre -H tcp://... -K ocre.key load hello.tar`, on your computer, with the [remote control](RemoteControl.md) | Yes | Yes |
 | `ocre load http://.../hello.tar`, from a web server on your computer | Yes | Yes |
 | Copy the file with [`scp`](RemoteShell.md#nuttx), and then `ocre load /data/hello.tar`. This needs the space twice, until you remove the file | Yes | No |
 | `ocre load /SD:/hello.tar`, from an SD card or another disk that is mounted | Yes | Yes |
@@ -245,6 +246,8 @@ ocre save -o hello.tar ghcr.io/user/hello:1.0
 ```
 
 Without `-o`, it writes to the standard output, but not to a terminal.
+
+With the [remote control](RemoteControl.md#images), the file is on your computer, and the image comes from the device.
 
 - The digest stays the same.
 - If the image had several platforms, only the one that is here is in the file. The list in the file still has the others, so some tools refuse it. For these, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end.
