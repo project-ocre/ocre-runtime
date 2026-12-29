@@ -149,6 +149,16 @@ nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 b
 
 The LED is on a pin of the Wi-Fi chip, and not of the microcontroller. It does not need a network, but the chip needs its firmware. If `wlan0` was not up before, `ocre run` waits for this the first time, about half a second. After that, the chip keeps running, also after `ifdown wlan0`. While the shell looks for networks with `wapi scan`, the LED can only change at the end.
 
+### Other pins
+
+A container can also use the pins of the headers that nothing else on the board needs: 2 to 22, 26 to 28, 30 to 44, and 46. They have no [name](../../../using/vfs/drivers/gpio.md#names), so use the number. For example, with another LED on the pin 4:
+
+```
+nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink.wasm
+```
+
+On the first versions of the microcontroller, `pull=down` does not work: after the pin was high once, it does not become low again. This is an [error of the chip](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf), RP2350-E9. Use `pull=up`, and connect a button to the ground with `low`. Or connect a resistor of 8.2 kΩ or less between the pin and the ground.
+
 ## Test
 
 To check that everything works on your board, run the [end-to-end tests](../../../contributing/tests/EndToEndTests.md#on-a-real-board).

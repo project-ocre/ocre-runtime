@@ -3487,7 +3487,7 @@ class Devices(TestCase):
 
     @needs("gpio_port")
     def test_gpio(self):
-        led = f"/dev/led=gpio,port={target.gpio_port},pin=0"
+        led = f"/dev/led=gpio,port={target.gpio_port},pin={target.gpio_pin}"
         self.assertEqual("1\n0\n", self.ok(f"ocre run --rm -D {led},out cli.wasm write /dev/led/value 1 read /dev/led/value "
                                            "write /dev/led/value toggle read /dev/led/value"))
         self.refuses(f"ocre create -D {led},edge=sharp cli.wasm",
@@ -3507,15 +3507,11 @@ class Devices(TestCase):
 
     @needs("has_gpio_inputs")
     def test_gpio_input(self):
-        button = f"/dev/button=gpio,port={target.gpio_port},pin=0"
+        button = f"/dev/button=gpio,port={target.gpio_port},pin={target.gpio_pin}"
         # Nobody presses it
-        self.assertEqual("0\n", self.ok(
-            f"ocre run --rm -D {button},pull=down cli.wasm read /dev/button/value"))
-        if target.has_pulled_level:
-            for options, level in (("pull=up", 1), ("low,pull=up", 0), ("low,pull=down", 1),
-                                   ("low,pull=up,edge=rising", 0), ("pull=up,edge=both", 1), ("pull=down", 0)):
-                self.assertEqual(f"{level}\n", self.ok(
-                    f"ocre run --rm -D {button},{options} cli.wasm read /dev/button/value"), options)
+        for options, level in target.pulled_levels.items():
+            self.assertEqual(f"{level}\n", self.ok(
+                f"ocre run --rm -D {button},{options} cli.wasm read /dev/button/value"), options)
         for options in ("low,pull=up,edge=rising", "edge=falling", "edge=both"):
             self.ok(f"ocre create -n c -D {button},{options} cli.wasm")
             self.ok("ocre rm c")
@@ -3548,9 +3544,10 @@ class Devices(TestCase):
         self.ok(f"ocre create -n b -D /dev/x={led} cli.wasm")
 
     @needs("gpio_port")
+    @needs("gpio_name")
     def test_gpio_name_and_port(self):
         # Both are the same pin
-        pins = (f"port={target.gpio_port},pin=0", f"name={target.gpio_name}")
+        pins = (f"port={target.gpio_port},pin={target.gpio_pin}", f"name={target.gpio_name}")
         for one, other in (pins, reversed(pins)):
             self.ok(f"ocre create -n a -D /dev/x=gpio,{one},out cli.wasm")
             self.fails(f"ocre create -D /dev/x=gpio,{other},out cli.wasm",
@@ -3678,7 +3675,7 @@ class Documentation(TestCase):
         command = command.replace("port=gpiochip0,pin=17", "port=gpio0,pin=0")
         if target.gpio_port:
             command = command.replace(
-                "port=gpio0", f"port={target.gpio_port}")
+                "port=gpio0,pin=0", f"port={target.gpio_port},pin={target.gpio_pin}")
         elif target.led:
             command = command.replace(
                 "port=gpio0,pin=0", f"name={target.led}")

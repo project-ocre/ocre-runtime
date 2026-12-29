@@ -10,6 +10,8 @@
  * command works on both systems. 1 means that the LED is on, or that the button is pressed.
  *
  * In the simulator and in QEMU, there is no LED and no button. There, sw0 is connected to led0.
+ *
+ * On the boards, the pins of the headers that nothing else uses are /dev/gpioN, where N is the number of the pin.
  */
 
 #include <errno.h>
@@ -257,6 +259,58 @@ static struct gpio_dev_s led = {
 	.gp_ops = &led_operations,
 };
 
+/* The other pins of the board */
+
+#if defined(CONFIG_RP23XX_IOEXPANDER)
+
+struct ioexpander_dev_s *rp23xx_ioexpander_initialize(void);
+
+#define initialize_pins rp23xx_ioexpander_initialize
+
+/* Without the console (0 and 1), the Wi-Fi chip (23, 24, 25 and 29), the button (45) and the PSRAM (47) */
+
+static const uint8_t free_pins[] = {2,	3,  4,	5,  6,	7,  8,	9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+				    22, 26, 27, 28, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 46};
+
+#elif defined(CONFIG_ESP32S3_IOEXPANDER)
+
+struct ioexpander_dev_s *esp32s3_ioexpander_initialize(void);
+
+#define initialize_pins esp32s3_ioexpander_initialize
+
+#ifdef CONFIG_ESP32S3_DEVKITC_1_V10
+#define NOT_THE_LED 38
+#else
+#define NOT_THE_LED 48
+#endif
+
+/* Without the button (0), USB (19 and 20), the flash and the PSRAM (26 to 37), and the console (43 and 44) */
+
+static const uint8_t free_pins[] = {1,	2,  3,	4,  5,	6,  7,	8,  9,	10, 11, 12, 13,		14,
+				    15, 16, 17, 18, 21, 39, 40, 41, 42, 45, 46, 47, NOT_THE_LED};
+
+#endif
+
+#ifdef initialize_pins
+static int register_free_pins(void)
+{
+	struct ioexpander_dev_s *pins = initialize_pins();
+	int rc = pins ? 0 : -ENOMEM;
+
+	for (size_t i = 0; i < sizeof(free_pins) && !rc; i++) {
+		char path[16];
+
+		/* NuttX has some examples with these names, which are other pins */
+
+		snprintf(path, sizeof(path), "/dev/gpio%d", free_pins[i]);
+		unregister_driver(path);
+		rc = gpio_lower_half(pins, free_pins[i], GPIO_INPUT_PIN, free_pins[i]);
+	}
+
+	return rc;
+}
+#endif
+
 static void show_error(const char *name, int rc)
 {
 	if (rc < 0) {
@@ -274,4 +328,8 @@ void ocre_firmware_register_pins(void)
 	button.dev.gp_ops = &button_operations;
 	rc = start_button();
 	show_error("sw0", rc < 0 ? rc : gpio_pin_register_byname(&button.dev, "sw0"));
+
+#ifdef initialize_pins
+	show_error("gpio", register_free_pins());
+#endif
 }

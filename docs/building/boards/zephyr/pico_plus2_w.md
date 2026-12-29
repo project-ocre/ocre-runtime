@@ -193,6 +193,8 @@ ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=50
 
 This needs Wi-Fi in the firmware, but no connection to a network. It is only an output.
 
+The other pins are in the port `gpio0`, for example `port=gpio0,pin=4`. On the first versions of the microcontroller, [`pull=down` does not work](../nuttx/pico_plus2_w.md#other-pins).
+
 ## Test
 
 To check that everything works on your board, run the [end-to-end tests](../../../contributing/tests/EndToEndTests.md#on-a-real-board).

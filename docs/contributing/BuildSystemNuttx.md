@@ -60,6 +60,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-rp2-wifi-down.patch` | On the Pico Plus 2 W, `ifdown wlan0` stops the whole device, or the network does not work after the next `ifup wlan0` |
 | `nuttx-dirfd-type.patch` ([eae229c9](https://github.com/apache/nuttx/commit/eae229c9), [b3d2669e](https://github.com/apache/nuttx/commit/b3d2669e)) | `openat()` and the similar functions accept a file that is not a directory, and use a wrong path |
 | `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. This also adds the resistors to the pins of the simulator |
+| `nuttx-rp23xx-ioexpander.patch` | On the Pico Plus 2 W, a container cannot choose if a pin is an input or an output |
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
