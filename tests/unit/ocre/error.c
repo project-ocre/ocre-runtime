@@ -63,6 +63,24 @@ static void test_set_and_clear(void)
 	ocre_error_clear(&e);
 }
 
+/* For a list */
+static void test_add_line(void)
+{
+	struct ocre_error e = {0};
+
+	ocre_error_add_line(&e, "without a reason");
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NONE, e.code);
+	TEST_ASSERT_NULL(e.text);
+
+	ocre_error_set(&e, OCRE_ERROR_EXISTS, "first\nline");
+	ocre_error_add_line(&e, "%s %d", "second", 2);
+	ocre_error_add_line(&e, "third\r\nline");
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_EXISTS, e.code);
+	TEST_ASSERT_EQUAL_STRING("first?line\nsecond 2\nthird??line", e.text);
+	ocre_error_clear(&e);
+	ocre_error_add_line(NULL, "nobody");
+}
+
 static void test_null(void)
 {
 	ocre_error_set(NULL, OCRE_ERROR_FAILED, "Nobody wants %s", "it");
@@ -460,6 +478,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_set_and_clear);
 	RUN_TEST(test_null);
+	RUN_TEST(test_add_line);
 	RUN_TEST(test_first_reason);
 	RUN_TEST(test_invalid_code);
 	RUN_TEST(test_long_text);

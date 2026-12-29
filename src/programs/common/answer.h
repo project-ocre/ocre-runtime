@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <ocre/ocre.h>
 #include <ocre/ipc/protocol.h>
@@ -100,7 +101,21 @@ static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const 
 	if (error->code) {
 		ocre_ipc_clear(answer);
 		answer->error = reasons[error->code];
-		ocre_ipc_add(answer, "message", error->text);
+
+		/* One for each line */
+
+		char *text = strdup(error->text);
+		char *rest = text;
+
+		while (rest) {
+			ocre_ipc_add(answer, "message", strsep(&rest, "\n"));
+		}
+
+		if (!text) {
+			ocre_ipc_add(answer, "message", "Not enough memory");
+		}
+
+		free(text);
 	}
 }
 
@@ -113,7 +128,7 @@ static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, 
 {
 	enum ocre_error_code code = OCRE_ERROR_FAILED;
 	const char *field = NULL;
-	size_t len = 0;
+	bool any = false;
 
 	switch (answer->error) {
 		case OCRE_IPC_OK:
@@ -136,20 +151,20 @@ static inline void ocre_answer_get_error(const struct ocre_ipc_message *answer, 
 			break;
 	}
 
-	/* There can be several messages. What separates them is shorter than their names. */
-
-	char *text = malloc(answer->size + 1);
-
-	while (text && (field = ocre_ipc_next(answer, field))) {
+	while ((field = ocre_ipc_next(answer, field))) {
 		const char *message = ocre_ipc_value(field, "message");
 
-		if (message) {
-			len += sprintf(text + len, "%s%s", len ? "; " : "", message);
+		if (message && !any) {
+			ocre_error_set(error, code, "%s", message);
+			any = true;
+		} else if (message) {
+			ocre_error_add_line(error, "%s", message);
 		}
 	}
 
-	ocre_error_set(error, code, "%s", len ? text : "The reason is not known");
-	free(text);
+	if (!any) {
+		ocre_error_set(error, code, "The reason is not known");
+	}
 }
 
 /**

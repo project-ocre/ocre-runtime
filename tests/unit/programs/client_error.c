@@ -193,7 +193,7 @@ static void test_text_of_another_daemon(void)
 	/* The protocol allows several messages, and none. They go to the terminal, so they are not trusted. */
 
 	next_answer = "ocre 1 error failed\nmessage=one\nother=x\nmessage=two\n\n";
-	ASSERT_FAILS(FAILED, "one; two", ocre_container_kill(container, &error));
+	ASSERT_FAILS(FAILED, "one\ntwo", ocre_container_kill(container, &error));
 	next_answer = "ocre 1 error not_running\n\n";
 	ASSERT_FAILS(NOT_RUNNING, "The reason is not known", ocre_container_kill(container, &error));
 	next_answer = "ocre 1 error failed\nmessage=a\x1b[31m\\nb\n\n";

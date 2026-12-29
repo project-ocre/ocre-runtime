@@ -46,9 +46,9 @@ struct ocre_error {
 
 	/** @brief The reason for the user
 	 *
-	 * NULL if there is no error, and never NULL if there is one. It is one line, without control characters and
-	 * without the end of the line. The text can change in another version of Ocre, so a program only looks at the
-	 * code.
+	 * NULL if there is no error, and never NULL if there is one. It is one line, or a list of lines with a line
+	 * feed between them, without one at the end. There are no other control characters. The text can change in
+	 * another version of Ocre, so a program only looks at the code.
 	 */
 	char *text;
 };
@@ -75,6 +75,17 @@ struct ocre_error {
  */
 void ocre_error_set(struct ocre_error *error, enum ocre_error_code code, const char *format, ...)
 	__attribute__((format(printf, 3, 4)));
+
+/**
+ * @brief Add a line to the reason of a failure
+ * @memberof ocre_error
+ *
+ * After ocre_error_set(), for a list, such as all the things that are missing. Control characters are replaced by '?'.
+ *
+ * @param error The structure. Nothing happens if it is NULL, or if it has no error.
+ * @param format The line, as for printf(), without a line feed
+ */
+void ocre_error_add_line(struct ocre_error *error, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 /**
  * @brief Free the text of an error

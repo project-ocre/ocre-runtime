@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -81,6 +82,22 @@ static inline ssize_t ocre_process_read_text(int fd, struct process_text *text)
 	larger[text->len] = '\0';
 
 	return len;
+}
+
+/** @brief Set the error to a text that was received, which can have several lines */
+static inline void ocre_process_set_error(struct ocre_error *error, enum ocre_error_code code,
+					  const struct process_text *text)
+{
+	const char *line = text->len ? text->text : "Not enough memory";
+	size_t len = strcspn(line, "\n");
+
+	ocre_error_set(error, code, "%.*s", (int)len, line);
+
+	while (line[len]) {
+		line += len + 1;
+		len = strcspn(line, "\n");
+		ocre_error_add_line(error, "%.*s", (int)len, line);
+	}
 }
 
 /**

@@ -371,7 +371,7 @@ static void finish(void)
 static void get_failure(struct ocre_error *error)
 {
 	if (failed) {
-		ocre_error_set(error, failure_code, "%s", failure_text.len ? failure_text.text : "Not enough memory");
+		ocre_process_set_error(error, failure_code, &failure_text);
 	} else if (WIFSIGNALED(wait_status)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The process of container '%s' was ended by signal %d",
 			       container_id, WTERMSIG(wait_status));
