@@ -5090,7 +5090,8 @@ class Pipes(TestCase):
                 if not back and not again:
                     self.assertFalse(first.finish_command()[1])
                 # After the second Ctrl-C, the container can still read the first terminal
-                self.assertEqual("137\n", self.ok("ocre wait c", terminal=second))
+                self.assertEqual("137\n", self.ok(
+                    "ocre wait c", terminal=second))
                 self.assertEqual("ready\n", self.ok("ocre logs c"))
 
 
