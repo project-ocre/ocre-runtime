@@ -22,7 +22,7 @@
 #define SERVER_SIZE	     65
 
 /** The URL cannot be understood */
-#define ERROR_INVALID_URL    "The URL is not valid. A valid one is, for example, http://example.com/image.wasm"
+#define ERROR_INVALID_URL    "The URL is not valid. A valid one is, for example, http://example.com/image.tar"
 /** The URL has something else than http and https */
 #define ERROR_SCHEMA	     "Only http and https are supported"
 /** The same as ERROR_SCHEMA, without CONFIG_OCRE_DOWNLOAD_HTTPS */

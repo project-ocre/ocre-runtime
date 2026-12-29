@@ -52,8 +52,12 @@ static int proxy_socket;
 #define NEEDS_PROCESSES()
 #endif
 
+/* What fits where the data goes. With 0, it is an error if there is any. */
+static size_t space = SIZE_MAX;
+
 void setUp(void)
 {
+	space = SIZE_MAX;
 	tmp_dir_create();
 	tmp_mkdir("images");
 
@@ -126,7 +130,7 @@ static int download_url(const char *url)
 	struct ocre_error error = {0};
 
 	capture_start();
-	int result = download_file(url, tmp_path("images/a"), SIZE_MAX, STDERR_FILENO, &error);
+	int result = download_file(url, tmp_path("images/a"), space, STDERR_FILENO, &error);
 
 	if (error.code) {
 		fprintf(stderr, "Failed to download '%s': %s\n", url, error.text);
@@ -226,11 +230,13 @@ static void test_download_errors(void)
 	static const struct {
 		const char *path;
 		const char *reason;
+		size_t space;
 	} cases[] = {
-		{"/missing", "The server answered with the status 404"},
-		{"/incomplete", "The answer of the server is not complete, or not valid"},
-		{"/redirect-local", "Only http and https are supported"},
-		{"/redirect-nowhere", "The server answered with the status 302"},
+		/* The text of these answers is not the file */
+		{"/missing", "The server answered with the status 404", 0},
+		{"/redirect-nowhere", "The server answered with the status 302", 0},
+		{"/redirect-local", "Only http and https are supported", 0},
+		{"/incomplete", "The answer of the server is not complete, or not valid", SIZE_MAX},
 	};
 	int fds = count_open_fds();
 
@@ -239,6 +245,7 @@ static void test_download_errors(void)
 
 		snprintf(expected, sizeof(expected), "Failed to download 'http://127.0.0.1:%d%s': %s\n", port,
 			 cases[i].path, cases[i].reason);
+		space = cases[i].space;
 		TEST_ASSERT_NOT_EQUAL_MESSAGE(0, download(cases[i].path), cases[i].path);
 		TEST_ASSERT_EQUAL_STRING(expected, captured_stderr);
 		assert_nothing_left();

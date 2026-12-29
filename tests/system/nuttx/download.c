@@ -166,8 +166,7 @@ void test_download_errors(void)
 
 void test_download_invalid_urls(void)
 {
-	static const char invalid[] =
-		"The URL is not valid. A valid one is, for example, http://example.com/image.wasm";
+	static const char invalid[] = "The URL is not valid. A valid one is, for example, http://example.com/image.tar";
 	static const char *const urls[][2] = {
 		{"", invalid},
 		{"file:///etc/passwd", NO_HTTPS},
