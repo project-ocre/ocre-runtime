@@ -4927,8 +4927,10 @@ class Attach(TestCase):
     @needs("has_test_options")
     def test_container_does_not_read(self):
         # It has an input, but more arrives than what fits before it. The user can still leave.
-        self.ok("ocre run -d -i -n c cli.wasm wait")
+        self.ok("ocre run -d -i -n c cli.wasm line wait")
         first.start_command("yes | ocre attach c")
+        # Before it is attached, Ctrl-C only ends the client, without a message. With a board, this can take seconds.
+        first.expect("y\n")
         first.wait(1)
         first.type(CTRL_C)
         self.assertIn("Failed to attach to container: Interrupted by a signal\n",
