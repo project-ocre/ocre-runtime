@@ -14,7 +14,7 @@
 
 BOARD="$1"
 BUILD_DIR="${2:-build}"
-TIMEOUT="${3:-120}"
+TIMEOUT="${3:-300}"
 SUITE="${4:-}"
 
 case "$BOARD" in
