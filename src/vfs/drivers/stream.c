@@ -285,6 +285,20 @@ static int stream_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 	return *path ? -ENOTDIR : 0;
 }
 
+static const char *const stream_protocols[] = {"connection", "server", "packets", "packet-server", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *stream_protocol(void *mnt)
+{
+	const struct stream_mount *mount = mnt;
+
+	if (mount->role == OCRE_VFS_STREAM_SERVER) {
+		return mount->packet ? "packet-server" : "server,half-close";
+	}
+
+	return mount->packet ? "packets" : "connection,half-close";
+}
+
 static const char *const stream_options[] = {"name", "bus", "server", "packet", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_stream_driver = {
@@ -300,7 +314,27 @@ const struct ocre_vfs_driver ocre_vfs_stream_driver = {
 	.accept = stream_accept,
 	.shutdown = stream_shutdown,
 	.stat = stream_stat,
+	.protocols = stream_protocols,
+	.protocol = stream_protocol,
 };
+
+static const char *const pipe_protocols[] = {"connection", "packets", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *pipe_protocol(void *mnt)
+{
+	const struct stream_mount *mount = mnt;
+
+	if (mount->read_only) {
+		return mount->packet ? "packets,ro" : "connection,ro";
+	}
+
+	if (mount->write_only) {
+		return mount->packet ? "packets,wo" : "connection,wo";
+	}
+
+	return mount->packet ? "packets" : "connection,half-close";
+}
 
 static const char *const pipe_options[] = {"name", "bus", "packet", "ro", "wo", NULL};
 
@@ -316,4 +350,6 @@ const struct ocre_vfs_driver ocre_vfs_pipe_driver = {
 	.poll = stream_poll,
 	.shutdown = stream_shutdown,
 	.stat = stream_stat,
+	.protocols = pipe_protocols,
+	.protocol = pipe_protocol,
 };

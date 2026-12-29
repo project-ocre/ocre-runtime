@@ -69,6 +69,47 @@ struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context
  */
 int ocre_vfs_conflict(const char *const *devices, const char *const *others, struct ocre_error *error);
 
+/** A virtual file that the program of a container needs */
+struct ocre_vfs_need {
+	const char *name;	  /**< Only for the messages */
+	const char *path;	  /**< Absolute, without "." and ".." */
+	const char *protocol;	  /**< What the program does with it, such as "connection" */
+	const char *const *words; /**< The words of the protocol, such as "ro", ending with NULL */
+};
+
+/** The result of ocre_vfs_check() if nothing is wrong */
+enum ocre_vfs_fit {
+	OCRE_VFS_FITS = 0, /**< The driver serves what is needed */
+	OCRE_VFS_UNKNOWN,  /**< Possibly. The text for the user is in error, and it is only a warning */
+	OCRE_VFS_MISSING,  /**< Nothing is mounted there. There is no text */
+};
+
+/**
+ * @brief Compare what a program needs with what is mounted
+ *
+ * The driver has to serve the protocol with all the words of the need. If the program only reads or only writes, a file
+ * for both directions fits too.
+ *
+ * @param vfs The virtual files of the container
+ * @param need What the program needs
+ * @param error What is wrong, or what cannot be known. It must be empty, and can be NULL.
+ *
+ * @return OCRE_VFS_FITS, OCRE_VFS_UNKNOWN or OCRE_VFS_MISSING, or -EPROTOTYPE if the driver serves something else
+ */
+int ocre_vfs_check(struct ocre_vfs *vfs, const struct ocre_vfs_need *need, struct ocre_error *error);
+
+/**
+ * @brief Find the drivers that can serve a protocol
+ *
+ * To help a user who has not mounted anything, and to find a driver with OCRE_VFS_REACHES_NOTHING.
+ *
+ * @param protocol Its name, without words
+ * @param index 0 for the first one
+ *
+ * @return The driver, or NULL after the last one
+ */
+const struct ocre_vfs_driver *ocre_vfs_driver_for(const char *protocol, unsigned int index);
+
 /** Unmount all the devices, and free everything */
 void ocre_vfs_destroy(struct ocre_vfs *vfs);
 

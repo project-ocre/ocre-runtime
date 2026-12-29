@@ -98,6 +98,14 @@ int mounted_stat(const char *path, struct ocre_vfs_stat *st)
 	return ocre_vfs_path_stat(mounted_vfs, find(), path, st);
 }
 
+bool mounted_fits(const char *protocol, const char *word)
+{
+	const char *const words[] = {word, NULL};
+	const struct ocre_vfs_need need = {.name = "test", .path = MOUNTED_PATH, .protocol = protocol, .words = words};
+
+	return ocre_vfs_check(mounted_vfs, &need, NULL) == OCRE_VFS_FITS;
+}
+
 void mounted_expect(struct ocre_vfs_file *file, const char *text)
 {
 	char buffer[64] = "";

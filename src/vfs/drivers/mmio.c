@@ -290,6 +290,24 @@ static int mmio_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 	return 0;
 }
 
+static const char *const mmio_protocols[] = {"registers", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *mmio_protocol(void *mnt)
+{
+	const struct mmio_mount *mount = mnt;
+
+	if (mount->width == 1) {
+		return mount->read_only ? "registers,width=1,ro" : "registers,width=1";
+	}
+
+	if (mount->width == 2) {
+		return mount->read_only ? "registers,width=2,ro" : "registers,width=2";
+	}
+
+	return mount->read_only ? "registers,width=4,ro" : "registers,width=4";
+}
+
 static const char *const mmio_options[] = {"addr", "size", "width", "ro", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_mmio_driver = {
@@ -301,6 +319,8 @@ const struct ocre_vfs_driver ocre_vfs_mmio_driver = {
 	.read = mmio_read,
 	.write = mmio_write,
 	.stat = mmio_stat,
+	.protocols = mmio_protocols,
+	.protocol = mmio_protocol,
 #ifdef CONFIG_OCRE_VFS_CONFLICT
 	.conflict = mmio_conflict,
 #endif

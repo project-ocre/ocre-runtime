@@ -101,6 +101,11 @@ enum {
 	ALLOW_CONNECT = 1 << 0,
 	ALLOW_LISTEN = 1 << 1,
 	ALLOW_UDP = 1 << 2,
+#ifdef CONFIG_OCRE_VFS_NET_UDP
+	ALLOW_ALL = ALLOW_CONNECT | ALLOW_LISTEN | ALLOW_UDP,
+#else
+	ALLOW_ALL = ALLOW_CONNECT | ALLOW_LISTEN,
+#endif
 };
 
 struct net_mount {
@@ -682,7 +687,7 @@ static int net_mount(const struct ocre_vfs_options *options, void **mnt, struct 
 	if (!rc) {
 		struct net_mount *mount = *mnt;
 
-		mount->allowed = allowed ? allowed : ALLOW_CONNECT | ALLOW_LISTEN | ALLOW_UDP;
+		mount->allowed = allowed ? allowed : ALLOW_ALL;
 	}
 
 	return rc;
@@ -1796,6 +1801,49 @@ static int net_readdir(void *mnt, const char *path, unsigned int index, char *na
 	return (size_t)len < size ? 0 : -ENAMETOOLONG;
 }
 
+/* One direction of a connection can end before the other one, but not on every system */
+
+#ifdef CONFIG_OCRE_VFS_NET_NO_HALF_CLOSE
+#define HALF_CLOSE ""
+#else
+#define HALF_CLOSE ",half-close"
+#endif
+
+static const char *const client_protocols[] = {"connection", NULL};
+
+static const char *client_protocol(void *mnt)
+{
+	return "connection" HALF_CLOSE;
+}
+
+static const char *const server_protocols[] = {"server", NULL};
+
+static const char *server_protocol(void *mnt)
+{
+	return "server" HALF_CLOSE;
+}
+
+static const char *const net_protocols[] = {"network", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *net_protocol(void *mnt)
+{
+	static const char *const names[] = {
+		[ALLOW_CONNECT] = "network,connect",
+		[ALLOW_LISTEN] = "network,listen",
+		[ALLOW_CONNECT | ALLOW_LISTEN] = "network,connect,listen",
+#ifdef CONFIG_OCRE_VFS_NET_UDP
+		[ALLOW_UDP] = "network,udp",
+		[ALLOW_CONNECT | ALLOW_UDP] = "network,connect,udp",
+		[ALLOW_LISTEN | ALLOW_UDP] = "network,listen,udp",
+		[ALLOW_CONNECT | ALLOW_LISTEN | ALLOW_UDP] = "network,connect,listen,udp",
+#endif
+	};
+	const struct net_mount *mount = mnt;
+
+	return names[mount->allowed];
+}
+
 static const char *const client_options[] = {"dst", "port", "interface", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_tcp_client_driver = {
@@ -1803,6 +1851,8 @@ const struct ocre_vfs_driver ocre_vfs_tcp_client_driver = {
 	.options = client_options,
 	.mount = client_mount,
 	.unmount = net_unmount,
+	.protocols = client_protocols,
+	.protocol = client_protocol,
 	.open = net_open,
 	.close = net_close,
 	.read = net_read,
@@ -1819,6 +1869,8 @@ const struct ocre_vfs_driver ocre_vfs_tcp_server_driver = {
 	.options = server_options,
 	.mount = server_mount,
 	.unmount = net_unmount,
+	.protocols = server_protocols,
+	.protocol = server_protocol,
 	.open = net_open,
 	.close = net_close,
 	.read = net_read,
@@ -1836,6 +1888,8 @@ const struct ocre_vfs_driver ocre_vfs_net_driver = {
 	.options = net_options,
 	.mount = net_mount,
 	.unmount = net_unmount,
+	.protocols = net_protocols,
+	.protocol = net_protocol,
 	.open = net_open,
 	.close = net_close,
 	.read = net_read,

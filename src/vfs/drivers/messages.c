@@ -339,6 +339,32 @@ static int messages_readdir(void *mnt, const char *path, unsigned int index, cha
 	return snprintf(name, size, "%s", mount->names[index]) < (int)size ? 0 : -ENAMETOOLONG;
 }
 
+static const char *const messages_protocols[] = {"topic", "topics", NULL};
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+static const char *messages_protocol(void *mnt)
+{
+	const struct messages_mount *mount = mnt;
+
+	if (mount->write_only) {
+		return mount->topic ? "topic,wo" : "topics,wo";
+	}
+
+	if (mount->read_only) {
+		if (mount->tell_lost) {
+			return mount->topic ? "topic,ro,lost" : "topics,ro,lost";
+		}
+
+		return mount->topic ? "topic,ro" : "topics,ro";
+	}
+
+	if (mount->tell_lost) {
+		return mount->topic ? "topic,lost" : "topics,lost";
+	}
+
+	return mount->topic ? "topic" : "topics";
+}
+
 static const char *const messages_options[] = {"topic", "bus", "ro", "wo", "lost", NULL};
 
 const struct ocre_vfs_driver ocre_vfs_messages_driver = {
@@ -353,4 +379,6 @@ const struct ocre_vfs_driver ocre_vfs_messages_driver = {
 	.poll = messages_poll,
 	.stat = messages_stat,
 	.readdir = messages_readdir,
+	.protocols = messages_protocols,
+	.protocol = messages_protocol,
 };

@@ -463,6 +463,29 @@ static void test_refused(void)
 	ocre_vfs_close(file);
 }
 
+static void test_protocol(void)
+{
+	static const struct {
+		const char *device;
+		bool in, out, edge;
+	} cases[] = {
+		{PIN, true, false, false},
+		{PIN ",out", false, true, false},
+		{PIN ",edge=both", true, false, true},
+		{PIN ",edge=rising", true, false, true},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		TEST_ASSERT_TRUE(mounted_create(cases[i].device));
+		TEST_ASSERT_TRUE(mounted_fits("pin", NULL));
+		TEST_ASSERT_EQUAL_INT(cases[i].in, mounted_fits("pin", "in"));
+		TEST_ASSERT_EQUAL_INT(cases[i].out, mounted_fits("pin", "out"));
+		TEST_ASSERT_EQUAL_INT(cases[i].edge, mounted_fits("pin", "edge"));
+		TEST_ASSERT_FALSE(mounted_fits("file", NULL));
+		mounted_destroy();
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -475,6 +498,7 @@ int main(void)
 	RUN_TEST(test_edge);
 	RUN_TEST(test_one_owner);
 	RUN_TEST(test_refused);
+	RUN_TEST(test_protocol);
 
 	return UNITY_END();
 }

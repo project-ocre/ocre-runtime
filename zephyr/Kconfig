@@ -416,6 +416,12 @@ config OCRE_VFS_NET_UDP
 
 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
+# A container then knows before it starts that shutdown() with SHUT_WR does not work
+
+config OCRE_VFS_NET_NO_HALF_CLOSE
+    bool
+    default y
+
 config OCRE_VFS_NET_SOCKETS
     int "Maximum number of sockets for each virtual file for the network"
     default 5
