@@ -106,7 +106,16 @@ case "$COMMAND" in
         ;;
     report)
         mkdir -p "$OUTPUT"
-        merge "$@" -- --html-details "$OUTPUT/index.html" --markdown "$OUTPUT/summary.md" --txt-summary
+        merge "$@" -- --html-details "$OUTPUT/index.html" --json-summary "$TEMPORARY/summary.json" --txt-summary
+
+        # This is a comment in each pull request, so only one line is visible, and a click opens the table
+        jq -r 'def percent($total; $value): if $total == 0 then "-" else "\($value)%" end;
+            def numbers: [percent(.line_total; .line_percent), percent(.function_total; .function_percent),
+                percent(.branch_total; .branch_percent)];
+            (numbers | "<details>\n<summary><b>Coverage:</b> lines \(.[0]), functions \(.[1]), branches \(.[2])</summary>\n"),
+            "| File | Lines | Functions | Branches |\n|---|--:|--:|--:|",
+            (.files[] | "| `\(.filename)` | \(numbers | join(" | ")) |"),
+            "\n</details>"' "$TEMPORARY/summary.json" > "$OUTPUT/summary.md"
         ;;
     check)
         merge "$@" -- --json "$TEMPORARY/all.json"
