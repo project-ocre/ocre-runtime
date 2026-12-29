@@ -45,6 +45,14 @@
 static int listener;
 static int port;
 
+/* Whoever runs the tests can have some too */
+static void clear_proxies(void)
+{
+	unsetenv("http_proxy");
+	unsetenv("https_proxy");
+	unsetenv("no_proxy");
+}
+
 void setUp(void)
 {
 	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -65,14 +73,13 @@ void setUp(void)
 	fake_waits = 0;
 	fake_silent_after = 0;
 	fake_delay = 0;
+	clear_proxies();
 }
 
 void tearDown(void)
 {
 	fail_alloc_stop();
-	unsetenv("http_proxy");
-	unsetenv("https_proxy");
-	unsetenv("no_proxy");
+	clear_proxies();
 	close(listener);
 	tmp_dir_remove();
 }
@@ -1082,6 +1089,16 @@ static void test_https_proxy_fails(void)
 		TEST_ASSERT_EQUAL_INT(0, fake_tls.tunnels);
 		TEST_ASSERT_EQUAL_STRING("", fake_request);
 	}
+
+	/* It sends a byte from time to time, so no wait is too long. But it must not keep the thread forever. */
+
+	struct fake_proxy slow = {.answer = "HTTP/1.1 200 OK\r\n\r\n"};
+
+	fake_waits = 0;
+	fake_delay = 30;
+	assert_failed(download_with_proxy(&slow), "The server is too slow, or does not answer");
+	TEST_ASSERT_LESS_THAN_INT((int)strlen(slow.answer), fake_waits);
+	fake_delay = 0;
 
 	/* The certificate is as important as without a proxy */
 

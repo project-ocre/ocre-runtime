@@ -716,6 +716,8 @@ static void test_download_proxy_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, listen(proxy_socket, 1));
 	TEST_ASSERT_EQUAL_INT(0, getsockname(proxy_socket, (struct sockaddr *)&address, &len));
 	snprintf(url, sizeof(url), "http://user:password@127.0.0.1:%d", ntohs(address.sin_port));
+	unsetenv("no_proxy");
+	unsetenv("NO_PROXY");
 	setenv("http_proxy", url, 1);
 	setenv("https_proxy", url, 1);
 
