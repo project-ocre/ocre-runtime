@@ -183,7 +183,7 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | [`stream`](drivers/stream.md#differences-between-the-systems) | Yes | Yes, 1 KB can wait, 15 clients | The same | The same, or a server with more clients |
 | [`tcp_client`](drivers/tcp_client.md#differences-between-the-systems) | Yes | Yes, 5 sockets | Yes, 5 sockets, no `shutdown()` | A program that ends its request with `shutdown()` |
 | [`tcp_server`](drivers/tcp_server.md#differences-between-the-systems) | Yes | Yes, 4 clients, only IPv4 | Yes, 4 clients, no `shutdown()` | A server with more clients |
-| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, as the two before. UDP is not enabled by default | The same | The same, or a program that uses UDP |
+| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, with the limits of `tcp_client` and `tcp_server` on NuttX. UDP is not enabled by default | Yes, with the limits of `tcp_client` and `tcp_server` on Zephyr. UDP is not enabled by default | The same, or a program that uses UDP |
 | [`timer`](drivers/timer.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`timerfd`](drivers/timerfd.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`messages`](drivers/messages.md#differences-between-the-systems) | Yes | Yes | Yes | Nothing |

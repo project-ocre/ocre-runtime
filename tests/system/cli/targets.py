@@ -268,10 +268,16 @@ class Target:
         raise NotImplementedError
 
     def choose_port(self):
-        """Returns a port for a server in a container"""
-        with socket.socket() as s:
-            s.bind(("", 0))
-            return s.getsockname()[1]
+        """Returns a port for a server in a container, with TCP or UDP"""
+        while True:
+            with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+                tcp.bind(("", 0))
+                port = tcp.getsockname()[1]
+                try:
+                    udp.bind(("", port))
+                except OSError:
+                    continue
+                return port
 
     def group(self, terminal, *commands):
         """Several commands, to be used like one of them, for example in a pipe"""
