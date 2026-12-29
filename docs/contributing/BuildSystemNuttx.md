@@ -68,6 +68,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-crypto-des.patch` | The crypto of NuttX, which the SSH server needs, always has DES. This adds `CONFIG_CRYPTO_SW_DES`, to leave it out: its license wants an acknowledgement in the advertising of your product |
 | `nuttx-task-heap.patch` | With `CONFIG_MM_TASK_HEAP`, NuttX can crash when `ocre` ends |
 | `nuttx-local-hangup.patch` | After Ctrl-C in `ocre run`, the container can continue to run, and to read the terminal |
+| `nuttx-pty-nonblock.patch` | A container with a [pseudo terminal](../using/vfs/drivers/bind.md) can wait for ever, although the driver opens it with `O_NONBLOCK` |
 | `nuttx-local-recv-end.patch` | The [remote control](../using/RemoteControl.md#nuttx-and-zephyr) uses all the CPU time after each command, until the client closes its connection |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](../using/modes/monolithic.md#files-and-pipes) of the shell do not work |
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
