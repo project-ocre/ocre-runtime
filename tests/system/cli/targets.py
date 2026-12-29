@@ -191,8 +191,9 @@ class Target:
     #: It has random numbers that are good enough for keys
     has_secure_random = True
 
-    #: A GPIO port where pin 0 can be used as an output
+    #: A GPIO port where pin 0 can be used as an output, and the name of this pin
     gpio_port = None
+    gpio_name = "led0"
 
     #: The name that the board gives to a LED
     led = None
@@ -202,6 +203,9 @@ class Target:
 
     #: That pin can also be an input, with a resistor and interrupts
     has_gpio_inputs = False
+
+    #: Its resistor sets the level of that pin
+    has_pulled_level = False
 
     #: The test can change the level of the button, which has this name: change_pin(). It is also pin 1 of the port.
     can_change_pins = False
@@ -1093,7 +1097,11 @@ class Nuttx(Target):
         self.has_localhost = self.knows_clients = not self.is_qemu
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
-            self.pins = {**self.pins, "name=gpio1": ("", ",out")}
+            self.gpio_port = "gpio0"
+            self.gpio_name = "gpio0"
+            self.has_gpio_inputs = self.has_pulled_level = True
+            self.pins = {**self.pins, "name=gpio1": ("", ",out"),
+                         "port=gpio0,pin=0": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
         # The second terminal is a session of its SSH server. Its key and the user are new each time, and stay after a
         # restart.
         self.ssh_port = super().choose_port()

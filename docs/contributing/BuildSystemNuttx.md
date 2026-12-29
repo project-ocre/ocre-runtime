@@ -47,7 +47,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 
 | Patch | Without it |
 |-------|------------|
-| `nuttx-gpio-pintype.patch` ([24216](https://github.com/apache/nuttx/pull/24216)) | A container that wants a [pin](../using/vfs/drivers/gpio.md#names-on-nuttx) in a way that the board does not allow can crash NuttX |
+| `nuttx-gpio-pintype.patch` ([24216](https://github.com/apache/nuttx/pull/24216)) | A container that wants a [pin](../using/vfs/drivers/gpio.md#names-and-ports-on-nuttx) in a way that the board does not allow can crash NuttX |
 | `nuttx-bcmf-gpio.patch` | On the Pico Plus 2 W, the [LED](../building/boards/nuttx/pico_plus2_w.md#led-and-button) only works while `wlan0` is up |
 | `nuttx-esp32s3-icache.patch` | NuttX can crash at the start on the ESP32-S3. This depends on the configuration |
 | `nuttx-esp-rmt-errors.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
@@ -59,6 +59,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-udp-unread.patch` ([24335](https://github.com/apache/nuttx/pull/24335)) | If a program does not read its UDP socket, the packets for it take all the network buffers. Then nothing else can use the network |
 | `nuttx-rp2-wifi-down.patch` | On the Pico Plus 2 W, `ifdown wlan0` stops the whole device, or the network does not work after the next `ifup wlan0` |
 | `nuttx-dirfd-type.patch` ([eae229c9](https://github.com/apache/nuttx/commit/eae229c9), [b3d2669e](https://github.com/apache/nuttx/commit/b3d2669e)) | `openat()` and the similar functions accept a file that is not a directory, and use a wrong path |
+| `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. This also adds the resistors to the pins of the simulator |
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |

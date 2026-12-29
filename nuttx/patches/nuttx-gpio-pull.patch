@@ -1,0 +1,223 @@
+drivers/ioexpander: Set the resistor of a pin with an interrupt.
+
+GPIOC_SETPINTYPE has a type for an input with each resistor, but not for the
+ones with an interrupt. gpio_lower_half.c always gave them a pull-down. So a
+button that connects the pin to the ground never changes the level.
+
+Add GPIOC_SETPULL, which sets the resistor of an input, and the optional
+method go_setpull. The driver for the I/O expanders has it.
+
+The dummy I/O expander refused the inputs with a resistor, and
+gpio_lower_half.c ignores this. So the pin did not become an input. Accept
+them. Nothing is connected to these pins, so the resistor sets the level.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/drivers/ioexpander/gpio.c b/drivers/ioexpander/gpio.c
+--- a/drivers/ioexpander/gpio.c
++++ b/drivers/ioexpander/gpio.c
+@@ -923,6 +923,35 @@
+           }
+         break;
+ 
++      /* Command:     GPIOC_SETPULL
++       * Description: Set the resistor of an input.
++       * Argument:    The enum gpio_pull_e resistor.
++       */
++
++      case GPIOC_SETPULL:
++        {
++          if (arg >= GPIO_NPULLS || dev->gp_pintype == GPIO_OUTPUT_PIN ||
++              dev->gp_pintype == GPIO_OUTPUT_PIN_OPENDRAIN)
++            {
++              ret = -EINVAL;
++            }
++          else if (dev->gp_ops->go_setpull == NULL)
++            {
++              ret = -ENOSYS;
++            }
++          else if (atomic_read(&dev->register_count) > 0)
++            {
++              /* As for GPIOC_SETPINTYPE */
++
++              ret = -EBUSY;
++            }
++          else
++            {
++              ret = dev->gp_ops->go_setpull(dev, (enum gpio_pull_e)arg);
++            }
++        }
++        break;
++
+       /* Command:     GPIOC_SETPINTYPE
+        * Description: Set the GPIO pin type.
+        * Argument:    The enum gpio_pintype_e type.
+diff --git a/drivers/ioexpander/gpio_lower_half.c b/drivers/ioexpander/gpio_lower_half.c
+--- a/drivers/ioexpander/gpio_lower_half.c
++++ b/drivers/ioexpander/gpio_lower_half.c
+@@ -84,6 +84,7 @@
+                             unsigned long duration);
+ static int gplh_setmask(FAR struct gpio_dev_s *gpio,
+                         bool mask);
++static int gplh_setpull(FAR struct gpio_dev_s *gpio, enum gpio_pull_e pull);
+ 
+ /****************************************************************************
+  * Private Data
+@@ -106,6 +107,8 @@
+   gplh_setdebounce,
+   gplh_setmask,
+   gplh_toggle,
++  NULL,        /* describe */
++  gplh_setpull,
+ };
+ 
+ /* Identifies the type of the GPIO pin */
+@@ -462,6 +465,49 @@
+ }
+ 
+ /****************************************************************************
++ * Name: gplh_setpull
++ *
++ * Description:
++ *   Set the resistor of an input, also of one with an interrupt.
++ *
++ ****************************************************************************/
++
++static int gplh_setpull(FAR struct gpio_dev_s *gpio, enum gpio_pull_e pull)
++{
++  FAR struct gplh_dev_s *priv = (FAR struct gplh_dev_s *)gpio;
++  int direction;
++  int pintype;
++  int ret;
++
++  switch (pull)
++    {
++      case GPIO_PULL_UP:
++        direction = IOEXPANDER_DIRECTION_IN_PULLUP;
++        pintype   = GPIO_INPUT_PIN_PULLUP;
++        break;
++
++      case GPIO_PULL_DOWN:
++        direction = IOEXPANDER_DIRECTION_IN_PULLDOWN;
++        pintype   = GPIO_INPUT_PIN_PULLDOWN;
++        break;
++
++      default:
++        direction = IOEXPANDER_DIRECTION_IN;
++        pintype   = GPIO_INPUT_PIN;
++        break;
++    }
++
++  ret = IOEXP_SETDIRECTION(priv->ioe, priv->pin, direction);
++
++  if (ret >= 0 && gpio->gp_pintype < GPIO_INTERRUPT_PIN)
++    {
++      gpio->gp_pintype = pintype;
++    }
++
++  return ret;
++}
++
++/****************************************************************************
+  * Name: gpio_lower_half_internal
+  *
+  * Description:
+diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
+--- a/drivers/ioexpander/ioe_dummy.c
++++ b/drivers/ioexpander/ioe_dummy.c
+@@ -194,6 +194,8 @@
+   FAR struct ioe_dummy_dev_s *priv = (FAR struct ioe_dummy_dev_s *)dev;
+ 
+   if (direction != IOEXPANDER_DIRECTION_IN &&
++      direction != IOEXPANDER_DIRECTION_IN_PULLUP &&
++      direction != IOEXPANDER_DIRECTION_IN_PULLDOWN &&
+       direction != IOEXPANDER_DIRECTION_OUT)
+     {
+       return -EINVAL;
+@@ -202,15 +204,26 @@
+   DEBUGASSERT(priv != NULL && pin < CONFIG_IOEXPANDER_NPINS);
+ 
+   gpioinfo("pin=%u direction=%s\n",
+-           pin, (direction == IOEXPANDER_DIRECTION_IN) ? "IN" : "OUT");
++           pin, (direction != IOEXPANDER_DIRECTION_OUT) ? "IN" : "OUT");
+ 
+   /* Set the pin direction */
+ 
+-  if (direction == IOEXPANDER_DIRECTION_IN)
++  if (direction != IOEXPANDER_DIRECTION_OUT)
+     {
+       /* Configure pin as input. */
+ 
+       priv->inpins |= ((ioe_pinset_t)1 << pin);
++
++      /* Nothing else is connected to it, so the resistor sets the level */
++
++      if (direction == IOEXPANDER_DIRECTION_IN_PULLUP)
++        {
++          priv->inval |= ((ioe_pinset_t)1 << pin);
++        }
++      else if (direction == IOEXPANDER_DIRECTION_IN_PULLDOWN)
++        {
++          priv->inval &= ~((ioe_pinset_t)1 << pin);
++        }
+     }
+   else /* if (direction == IOEXPANDER_DIRECTION_OUT) */
+     {
+diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
+--- a/include/nuttx/ioexpander/gpio.h
++++ b/include/nuttx/ioexpander/gpio.h
+@@ -88,6 +88,12 @@
+  * Description: Toggle the value of an output GPIO and return the new level.
+  * Argument:    A pointer to a bool value to receive the result:
+  *              false=low value; true=high value.
++ *
++ * Command:     GPIOC_SETPULL
++ * Description: Set the resistor of an input, also of one with an interrupt.
++ *              Do this after GPIOC_SETPINTYPE, which can change it, and
++ *              before GPIOC_REGISTER.
++ * Argument:    The enum gpio_pull_e resistor.
+  */
+ 
+ #define GPIOC_WRITE       _GPIOC(1)
+@@ -99,6 +105,7 @@
+ #define GPIOC_SETDEBOUNCE _GPIOC(7)
+ #define GPIOC_IRQ_SETMASK _GPIOC(8)
+ #define GPIOC_TOGGLE      _GPIOCR(9, bool)
++#define GPIOC_SETPULL     _GPIOC(10)
+ 
+ /****************************************************************************
+  * Public Types
+@@ -132,6 +139,16 @@
+   GPIO_NPINTYPES
+ };
+ 
++/* The resistor of an input.  The types with an interrupt do not say it. */
++
++enum gpio_pull_e
++{
++  GPIO_PULL_NONE = 0,
++  GPIO_PULL_UP,
++  GPIO_PULL_DOWN,
++  GPIO_NPULLS
++};
++
+ /* Interrupt callback */
+ 
+ struct gpio_dev_s;
+@@ -154,6 +171,8 @@
+  *   - go_toggle.  Optional for GPIO_OUTPUT_PIN pin type.  When provided,
+  *     performs an atomic toggle and returns the new level.  When NULL,
+  *     GPIOC_TOGGLE falls back to go_read + go_write.
++ *   - go_setpull.  Optional.  When NULL, GPIOC_SETPULL fails with ENOSYS.
++ *     For an input without an interrupt, it also changes gp_pintype.
+  */
+ 
+ struct gpio_dev_s;
+@@ -189,6 +208,7 @@
+ 
+   CODE int (*go_describe)(FAR struct gpio_dev_s *dev, FAR char *extra,
+                           size_t len);
++  CODE int (*go_setpull)(FAR struct gpio_dev_s *dev, enum gpio_pull_e pull);
+ };
+ 
+ /* Signal information */
