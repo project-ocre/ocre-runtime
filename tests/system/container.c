@@ -23,9 +23,7 @@
 #include "apps/sleep_wasm.h"
 #include "apps/threads_wasm.h"
 
-#ifndef __ZEPHYR__
 #include "apps/sockets_wasm.h"
-#endif
 
 struct ocre_context *context;
 struct ocre_container *hello_world;
@@ -367,8 +365,6 @@ void test_ocre_container_filesystem_twice(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
-/* This is about SIGPIPE, which Zephyr does not have. The suite also has no network there. */
-#ifndef __ZEPHYR__
 void test_ocre_container_closed_connection(void)
 {
 	/* It writes to sockets that are not connected. A signal must not end this process, or the daemon. */
@@ -386,7 +382,6 @@ void test_ocre_container_closed_connection(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
-#endif
 
 /* A path in the working directory of the context. Mounts need an absolute one. */
 static void working_path(char *out, size_t size, const char *path)
@@ -569,10 +564,6 @@ void test_ocre_container_nested_calls(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
-/* It needs the name "localhost". This suite has no network on Zephyr, and Zephyr only knows the names of a DNS server.
- * The purpose is the stack that the C library of Linux needs for this.
- */
-#ifndef __ZEPHYR__
 void test_ocre_container_resolve_name(void)
 {
 	/* This is what needs the largest stack in the host. The exit code is zero if there is at least one address:
@@ -615,7 +606,6 @@ void test_ocre_container_resolve_name(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
-#endif
 
 void test_ocre_container_trap(void)
 {
@@ -1037,10 +1027,8 @@ int main(void)
 #endif
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_nested_calls);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_resolve_name);
 	RUN_TEST(test_ocre_container_closed_connection);
-#endif
 	RUN_TEST(test_ocre_container_trap);
 	RUN_TEST(test_ocre_container_start_and_wait);
 	RUN_TEST(test_open_files_at_the_same_time);
