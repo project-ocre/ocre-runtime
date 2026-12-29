@@ -27,6 +27,7 @@
 #include "container.h"
 #include "container_config.h"
 #include "container_directory.h"
+#include "container_image.h"
 #include "container_store.h"
 #include "context.h"
 #include "image.h"
@@ -371,19 +372,34 @@ static int make_unique_random_id_locked(const struct ocre_context *context, char
 	return -1;
 }
 
+/* Returns 0 on success, and -1 if there is no memory */
+static int add_all(char ***array, char *const *texts)
+{
+	for (; texts && *texts; texts++) {
+		if (ocre_util_string_array_append(array, *texts)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 /* If the container was not just created, its directory already exists. Otherwise it is created, but only if the
  * container has files or if it is kept. The file descriptors of stdio are the default ones if they are 0 or negative.
  */
 static struct ocre_container *add_container(struct ocre_context *context, const char *container_id,
 					    const struct ocre_container_config *config, const int stdio[3],
-					    enum origin origin, struct ocre_error *error)
+					    enum origin origin, struct ocre_container_additions *additions,
+					    struct ocre_error *error)
 {
 	const char *computed_container_id = NULL;
 	struct ocre_container *container = NULL;
 	struct container_node *node = NULL;
 	char *container_workdir = NULL;
 	char *container_rootfs = NULL;
-	char *image_path = NULL;
+	char *image_digest = NULL;
+	char **all_devices = NULL;
+	struct ocre_container_config own = *config;
 	void *shared_heap = NULL;
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	int rc;
@@ -391,7 +407,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 	const bool load = origin != CREATED;
 	const bool kept = keeps_containers(context) && !config->auto_remove;
 
-	if (ocre_util_check_names(config->image, container_id, error)) {
+	if (ocre_util_check_container_id(container_id, error)) {
 		return NULL;
 	}
 
@@ -452,13 +468,15 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		}
 	}
 
-	/* Build the full path to the image */
+	/* From now on, the container has this image, also if somebody else gives its name to another one */
 
-	image_path = ocre_util_path("%s/" OCRE_IMAGES_DIR "/%s", context->working_directory, config->image);
-	if (!image_path) {
-		LOG_ERR("Failed to allocate memory for image path");
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		goto error;
+	if (origin == CREATED) {
+		image_digest = ocre_container_image_find(context->working_directory, config->image, error);
+		if (!image_digest) {
+			goto error;
+		}
+
+		own.image_digest = image_digest;
 	}
 
 	/* Build the path to the working dir and create it */
@@ -526,17 +544,28 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Create the container */
 
-	container = ocre_container_create(image_path, container_rootfs, context->working_directory,
-					  kept ? container_workdir : NULL, shared_heap,
-					  shared_heap ? context->shared_heap_size : 0, computed_container_id, config,
-					  stdio, origin == LOADED, origin != UNUSABLE, error);
+	container =
+		ocre_container_create(container_rootfs, context->working_directory, kept ? container_workdir : NULL,
+				      shared_heap, shared_heap ? context->shared_heap_size : 0, computed_container_id,
+				      &own, stdio, origin == LOADED, origin != UNUSABLE, additions, error);
 	if (!container) {
 		goto error;
 	}
 
+	/* What the image has added is saved, as if the user had given it */
+
+	if (additions && add_all(&all_devices, config->devices) + add_all(&all_devices, additions->devices)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		ocre_container_destroy(container, NULL);
+		container = NULL;
+		goto error;
+	}
+
+	own.devices = additions ? all_devices : config->devices;
+
 	/* From now on, the container is there again after a reset */
 
-	if (kept && !load && ocre_container_store_write_config(container_workdir, config)) {
+	if (kept && !load && ocre_container_store_write_config(container_workdir, &own)) {
 		const int saved_errno = errno;
 
 		LOG_ERR("Failed to save container in '%s': errno=%d", container_workdir, saved_errno);
@@ -579,7 +608,8 @@ error:
 	/* Fall-through on error */
 
 success:
-	free(image_path);
+	free(image_digest);
+	ocre_util_string_array_free(all_devices);
 	free(container_rootfs);
 
 	unlock_context(context);
@@ -621,10 +651,21 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		.capabilities = (char **)arguments->capabilities,
 		.mounts = (char **)arguments->mounts,
 		.devices = (char **)arguments->devices,
+		.no_needs = (char **)arguments->no_needs,
 	};
 	const int stdio[3] = {arguments->stdin_fd, arguments->stdout_fd, arguments->stderr_fd};
 
-	return add_container(context, container_id, &config, stdio, CREATED, error);
+	struct ocre_container_additions additions = {0};
+	struct ocre_container *container =
+		add_container(context, container_id, &config, stdio, CREATED, &additions, error);
+
+	for (char **text = additions.warnings; container && arguments->warning && text && *text; text++) {
+		arguments->warning(arguments->warning_arg, *text);
+	}
+
+	ocre_container_additions_clear(&additions);
+
+	return container;
 }
 
 /* Load the containers that were saved before the last reset */
@@ -652,7 +693,7 @@ static void load_containers(struct ocre_context *context)
 		if (!dir || ocre_container_store_read_config(dir, &config)) {
 			ocre_error_set(&error, OCRE_ERROR_FAILED, "Failed to read its settings: %s", strerror(errno));
 		} else {
-			container = add_container(context, ids[i], &config, stdio, LOADED, &error);
+			container = add_container(context, ids[i], &config, stdio, LOADED, NULL, &error);
 		}
 
 		free(dir);
@@ -663,13 +704,14 @@ static void load_containers(struct ocre_context *context)
 			 */
 
 			const struct ocre_container_config unusable = {
-				.image = config.image && ocre_is_valid_name(config.image) ? config.image : "unknown",
+				.image = ocre_container_image_check(&config) < 0 ? "unknown" : config.image,
+				.image_digest = config.image_digest,
 				.detached = config.detached,
 				.mounts = config.mounts,
 			};
 
 			LOG_ERR("Container '%s' cannot be used. It can only be removed. %s", ids[i], error.text);
-			add_container(context, ids[i], &unusable, stdio, UNUSABLE, NULL);
+			add_container(context, ids[i], &unusable, stdio, UNUSABLE, NULL, NULL);
 		}
 
 		ocre_error_clear(&error);
@@ -681,8 +723,9 @@ static void load_containers(struct ocre_context *context)
 }
 
 struct ocre_container *ocre_context_load_container(struct ocre_context *context, const char *container_id,
-						   const struct ocre_container_config *config, bool saved, int stdin_fd,
-						   int stdout_fd, int stderr_fd, struct ocre_error *error)
+						   const struct ocre_container_config *config, int stdin_fd,
+						   int stdout_fd, int stderr_fd,
+						   struct ocre_container_additions *additions, struct ocre_error *error)
 {
 	const int stdio[3] = {stdin_fd, stdout_fd, stderr_fd};
 
@@ -699,7 +742,7 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 	own.interactive = false;
 	own.restart = NULL;
 
-	return add_container(context, container_id, &own, stdio, saved ? LOADED : PREPARED, error);
+	return add_container(context, container_id, &own, stdio, additions ? PREPARED : LOADED, additions, error);
 }
 
 /* Get the containers that have to start, and hold them. Returns 0 on success. With an error, there can still be some of

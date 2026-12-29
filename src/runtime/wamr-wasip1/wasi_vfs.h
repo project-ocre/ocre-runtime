@@ -12,6 +12,7 @@
 
 #include <ocre/error.h>
 #include <ocre/platform/config.h>
+#include <ocre/runtime/vtable.h>
 
 #include <wasm_export.h>
 
@@ -49,17 +50,17 @@ void ocre_wasi_vfs_deinit(void);
  * @brief Create the virtual files of a container
  *
  * @param module The module of the container
- * @param devices What to mount, as in struct ocre_runtime_create_args
- * @param context_workdir The working directory of the context
+ * @param devices What to mount. This is not always the list in args
+ * @param args What was given to the runtime engine
  * @param[in,out] dir_map_list The directories of the devices are stored here. It must be empty, and ends with NULL. It
  * has to be given to the runtime engine after this, without changes. The caller has to free it, also on error.
  * @param[in,out] dir_map_list_len How many there are, without the NULL
- * @param error The reason of a failure. Can be NULL.
  *
- * @return The virtual files. NULL on failure.
+ * @return The virtual files. NULL on failure, with the reason in the error of args.
  */
-struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
-				      char ***dir_map_list, size_t *dir_map_list_len, struct ocre_error *error);
+struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices,
+				      const struct ocre_runtime_create_args *args, char ***dir_map_list,
+				      size_t *dir_map_list_len);
 
 /**
  * @brief Free the virtual files of a container

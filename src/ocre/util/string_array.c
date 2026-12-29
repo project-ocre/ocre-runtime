@@ -26,6 +26,27 @@ size_t ocre_util_string_array_size(const char **array)
 	return size;
 }
 
+int ocre_util_string_array_append(char ***array, const char *text)
+{
+	/* The size includes the NULL at the end */
+
+	const size_t size = ocre_util_string_array_size((const char **)*array);
+	const size_t count = size ? size - 1 : 0;
+	char *copy = strdup(text);
+	char **larger = copy ? realloc(*array, (count + 2) * sizeof(char *)) : NULL;
+
+	if (!larger) {
+		free(copy);
+		return -1;
+	}
+
+	larger[count] = copy;
+	larger[count + 1] = NULL;
+	*array = larger;
+
+	return 0;
+}
+
 void ocre_util_string_array_free(char **array)
 {
 	if (!array) {

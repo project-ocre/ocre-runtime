@@ -2696,9 +2696,11 @@ static bool add_directory(struct wasi_vfs *wasi, const char *path, const char *h
 	return true;
 }
 
-struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices, const char *context_workdir,
-				      char ***dir_map_list, size_t *dir_map_list_len, struct ocre_error *error)
+struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *devices,
+				      const struct ocre_runtime_create_args *args, char ***dir_map_list,
+				      size_t *dir_map_list_len)
 {
+	struct ocre_error *error = args->error;
 	struct wasi_vfs *wasi = calloc(1, sizeof(*wasi));
 
 	if (!wasi) {
@@ -2716,8 +2718,8 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 
 	wasi->event = -1;
 
-	wasi->vfs = ocre_vfs_create(devices, context_workdir, has_to_give_up, error);
-	if (!wasi->vfs) {
+	wasi->vfs = ocre_vfs_create(devices, args->context_workdir, has_to_give_up, error);
+	if (!wasi->vfs || (args->check_files && args->check_files(args->check_files_arg, wasi->vfs))) {
 		goto error;
 	}
 

@@ -352,6 +352,7 @@ static size_t fill_screen(void)
 static size_t follow_until_blocked(struct worker *worker, struct ocre_context *in, bool auto_remove,
 				   struct ocre_container **container)
 {
+	store_image(ocre_context_get_working_directory(in), "image.wasm", NULL);
 	*container = ocre_context_create_container(
 		in, "image.wasm", "c", true, &(const struct ocre_container_args){.auto_remove = auto_remove}, NULL);
 	TEST_ASSERT_NOT_NULL(*container);

@@ -28,6 +28,10 @@
 
 #include "wasi_vfs.h"
 
+#if CONFIG_OCRE_VFS
+#include "../../vfs/vfs_container.h"
+#endif
+
 LOG_MODULE_REGISTER(wamr_runtime, CONFIG_OCRE_LOG_LEVEL);
 
 #ifdef CONFIG_OCRE_SHARED_HEAP
@@ -498,13 +502,37 @@ error:
 	return NULL;
 }
 
+/* The image could need something else than a directory. The virtual files are only there for the comparison. */
+static int check_directories(const char **devices, const struct ocre_runtime_create_args *args)
+{
+	int rc = 0;
+
+#if CONFIG_OCRE_VFS
+	if (args->check_files) {
+		struct ocre_vfs *vfs =
+			ocre_vfs_create((const char *const *)devices, args->context_workdir, NULL, args->error);
+
+		rc = vfs ? args->check_files(args->check_files_arg, vfs) : -1;
+
+		if (vfs) {
+			ocre_vfs_destroy(vfs);
+		}
+	}
+#else
+	(void)devices;
+	(void)args;
+#endif
+
+	return rc;
+}
+
 /* Prepare the files of the container. If there are only directories that can be written, WAMR serves them alone, which
  * is faster and does not need the virtual files.
  */
-static int add_devices(struct wamr_context *context, const char **devices, const char *context_workdir,
-		       struct ocre_error *error)
+static int add_devices(struct wamr_context *context, const char **devices, const struct ocre_runtime_create_args *args)
 {
 	size_t count = 0;
+	struct ocre_error *error = args->error;
 
 	while (devices && devices[count]) {
 		count++;
@@ -531,7 +559,7 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 	}
 
 	if (context->dir_map_list_len == count) {
-		return 0;
+		return check_directories(devices, args);
 	}
 
 #if CONFIG_OCRE_VFS
@@ -540,13 +568,11 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 		context->dir_map_list[context->dir_map_list_len] = NULL;
 	}
 
-	context->vfs = ocre_wasi_vfs_create(context->module, devices, context_workdir, &context->dir_map_list,
-					    &context->dir_map_list_len, error);
+	context->vfs = ocre_wasi_vfs_create(context->module, devices, args, &context->dir_map_list,
+					    &context->dir_map_list_len);
 
 	return context->vfs ? 0 : -1;
 #else
-	(void)context_workdir;
-
 	ocre_error_set(error, OCRE_ERROR_FAILED,
 		       "'%s' needs the virtual files, which are not enabled. Without them, a container can only have "
 		       "directories that it can write",
@@ -676,7 +702,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 
 	memset(context->argv, 0, sizeof(char *) * (argc + 2));
 
-	context->argv[0] = strdup(args->img_path);
+	context->argv[0] = strdup(args->program ? args->program : args->img_path);
 	if (!context->argv[0]) {
 		LOG_ERR("Failed to allocate memory for argv");
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
@@ -757,7 +783,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 #endif
 	}
 
-	if (add_devices(context, devices, args->context_workdir, error)) {
+	if (add_devices(context, devices, args)) {
 		goto error;
 	}
 

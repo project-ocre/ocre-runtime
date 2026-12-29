@@ -23,10 +23,18 @@ struct ocre_error;
  * The functions here do not empty the structure for the error. Check ocre_error_set().
  */
 
+/** What a new container has, because its image needs it */
+struct ocre_container_additions {
+	char **devices;	 /**< To be saved with the ones of the user, ending with NULL. NULL if there are none. */
+	char **warnings; /**< For the user, ending with NULL. NULL if there are none. */
+};
+
+/** @brief Free the memory, and set everything to zero */
+void ocre_container_additions_clear(struct ocre_container_additions *additions);
+
 /**
  * @brief Create a container, which is not in the list of a context yet
  *
- * @param img_path Path of the image
  * @param rootfs The root directory of the container, or NULL
  * @param context_workdir The directory of its context. The volumes of the mounts are created there.
  * @param directory Where the container is saved. It is also remembered there if the container has to start after a
@@ -35,20 +43,24 @@ struct ocre_error;
  * @param shared_heap_size Its size in bytes
  * @param container_id The ID. Unlike in ocre_context_create_container(), it must not be NULL.
  * @param config The settings, as chosen when the container was created. They are only needed until this returns. The
- * image and auto_remove are for the context, which has also checked the restart policy.
+ * auto_remove is for the context, which has also checked the restart policy.
  * @param stdio The file descriptors for the standard input, output and error. Each one is the default if it is 0 or
  * negative.
  * @param saved True for a container that existed before. Then the sources of its mounts do not have to exist yet.
  * @param usable If it is false, this is only the place of a container that was saved, but that does not work here. Its
- * status is OCRE_CONTAINER_STATUS_ERROR, and it can only be removed. The settings are ignored, except for detached.
+ * status is OCRE_CONTAINER_STATUS_ERROR, and it can only be removed. The settings are ignored, except for detached and
+ * the name of the image.
+ * @param[out] additions What the image has added. It should be cleared with ocre_container_additions_clear(), even on
+ * failure. NULL if the container is not new.
  * @param error Why it failed. Can be NULL.
  *
  * @return The container, or NULL on failure. It has to be released with ocre_container_destroy().
  */
-struct ocre_container *ocre_container_create(const char *img_path, const char *rootfs, const char *context_workdir,
-					     const char *directory, void *shared_heap, size_t shared_heap_size,
-					     const char *container_id, const struct ocre_container_config *config,
-					     const int stdio[3], bool saved, bool usable, struct ocre_error *error);
+struct ocre_container *ocre_container_create(const char *rootfs, const char *context_workdir, const char *directory,
+					     void *shared_heap, size_t shared_heap_size, const char *container_id,
+					     const struct ocre_container_config *config, const int stdio[3], bool saved,
+					     bool usable, struct ocre_container_additions *additions,
+					     struct ocre_error *error);
 
 /**
  * @brief Destroy a container that is not running or paused

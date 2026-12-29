@@ -84,7 +84,7 @@ target_compile_definitions(test_keep_containers PRIVATE
 # The logs and attach in the firmware. This container.c replaces the one of the library.
 ocre_add_unit_test(container_log
     SOURCES container_log.c fake_stream.c ../../../src/ocre/container.c
-    LIBRARIES OcreTestLibrary OcrePlatform uthash
+    LIBRARIES OcreTestLibrary OcrePlatform uthash OcreVfs
     WRAP write pthread_create pthread_cond_wait
 )
 
@@ -101,7 +101,7 @@ target_compile_definitions(test_container_log PRIVATE
 # The input of a container that is not detached, as on Zephyr
 ocre_add_unit_test(container_input
     SOURCES container_input.c fake_stream.c ../../../src/ocre/container.c
-    LIBRARIES OcreTestLibrary OcrePlatform uthash
+    LIBRARIES OcreTestLibrary OcrePlatform uthash OcreVfs
 )
 
 target_include_directories(test_container_input PRIVATE

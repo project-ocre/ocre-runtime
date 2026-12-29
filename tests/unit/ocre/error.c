@@ -229,10 +229,11 @@ static void test_create(void)
 		"Invalid characters in container ID 'A'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and cannot "
 		"start with '.' or '-'",
 		!create("image.wasm", "A", NULL));
-	ASSERT_FAILS(FAILED,
-		     "Invalid characters in image ID '../a'. Valid are [a-z0-9_-.] (lowercase alphanumeric) and cannot "
-		     "start with '.' or '-'",
-		     !create("../a", NULL, NULL));
+	ASSERT_FAILS(NOT_FOUND,
+		     "There is no local image 'other:1.0'. To download one, give the full name, such as "
+		     "ghcr.io/user/other:1.0",
+		     !create("other:1.0", NULL, NULL));
+	ASSERT_FAILS(FAILED, "There is no name of an image", !create(NULL, NULL, NULL));
 	ASSERT_FAILS(FAILED, "There is no context",
 		     !ocre_context_create_container(NULL, "image.wasm", NULL, true, NULL, &error));
 }

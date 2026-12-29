@@ -52,8 +52,6 @@ struct check {
 	struct ocre_oci_requirements *requirements;
 	bool *missing; /* One for each need */
 	bool failed;   /* Something that is required is missing */
-	size_t warnings;
-	size_t devices;
 };
 
 /* It is not on the stack, which is small on some devices. NULL if it is empty. */
@@ -137,15 +135,12 @@ static const char *compare_path(const char *device, const char *path, bool *abov
 	return !*path || *above ? device : NULL;
 }
 
-/* If the path is inside of a directory of the host, the file can be there. Nobody can know this now. */
-static bool has_mount(const struct check *check, const struct ocre_oci_need *need)
+/* If a directory of the host is above the path, the file can be there. Nobody can know this now. */
+static bool has_path(const struct check *check, const char *path, bool of_host)
 {
-	const bool of_host = !strcmp(need->protocol, "file") || !strcmp(need->protocol, "directory") ||
-			     !strcmp(need->protocol, "device");
-
 	for (const char *const *device = check->given->devices; device && *device; device++) {
 		bool above = false;
-		const char *driver = compare_path(*device, need->subject, &above);
+		const char *driver = compare_path(*device, path, &above);
 
 		if (driver && (!above || (of_host && !strncmp(driver, "=bind,", strlen("=bind,"))))) {
 			return true;
@@ -153,6 +148,13 @@ static bool has_mount(const struct check *check, const struct ocre_oci_need *nee
 	}
 
 	return false;
+}
+
+static bool has_mount(const struct check *check, const struct ocre_oci_need *need)
+{
+	return has_path(check, need->subject,
+			!strcmp(need->protocol, "file") || !strcmp(need->protocol, "directory") ||
+				!strcmp(need->protocol, "device"));
 }
 
 static bool has_variable(const struct check *check, const char *name)
@@ -242,29 +244,9 @@ static void add_kind(struct line *line, const struct ocre_oci_need *need)
 	}
 }
 
-static int add_text(char ***list, size_t *count, const char *text)
+static int add_line(char ***list, struct line *line)
 {
-	char **larger = realloc(*list, (*count + 2) * sizeof(char *));
-
-	if (!larger) {
-		return -1;
-	}
-
-	*list = larger;
-	larger[*count] = strdup(text);
-
-	if (!larger[*count]) {
-		return -1;
-	}
-
-	larger[++*count] = NULL;
-
-	return 0;
-}
-
-static int add_line(char ***list, size_t *count, struct line *line)
-{
-	const int rc = line->failed ? -1 : add_text(list, count, get_text(line));
+	const int rc = line->failed ? -1 : ocre_util_string_array_append(list, get_text(line));
 
 	free(line->text);
 
@@ -284,8 +266,45 @@ static int add_warning(struct check *check, const struct ocre_oci_need *need)
 		add_kind(&line, need);
 	}
 
-	return add_line(&check->requirements->warnings, &check->warnings, &line);
+	return add_line(&check->requirements->warnings, &line);
 }
+
+/* A program that has a volume wants to write there */
+static int add_volume_warnings(struct check *check)
+{
+	for (const char *const *volume = check->given->volumes; volume && *volume; volume++) {
+		struct line line = {0};
+
+		if (has_path(check, *volume, true)) {
+			continue;
+		}
+
+		add(&line, "The container cannot write in '%s'. Use '-v NAME:%s', or '-k filesystem'", *volume,
+		    *volume);
+
+		if (add_line(&check->requirements->warnings, &line)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+#ifdef CONFIG_OCRE_VFS
+/* For example, there could be no good random numbers. Then this is the same as if there was no driver. */
+static bool can_mount(const char *device)
+{
+	struct ocre_vfs *vfs = ocre_vfs_create((const char *const[]){device, NULL}, NULL, NULL, NULL);
+
+	if (!vfs) {
+		return false;
+	}
+
+	ocre_vfs_destroy(vfs);
+
+	return true;
+}
+#endif
 
 /* A file that gives nothing from outside. Nobody has to allow it. Returns 1 if there is none, and negative on failure.
  */
@@ -305,7 +324,12 @@ static int add_automatic(struct check *check, const struct ocre_oci_need *need)
 			add_escaped(&device, need->subject, "=,\\");
 			add(&device, "=%s", driver->name);
 
-			return add_line(&check->requirements->devices, &check->devices, &device);
+			if (!device.failed && !can_mount(device.text)) {
+				free(device.text);
+				continue;
+			}
+
+			return add_line(&check->requirements->devices, &device);
 		}
 	}
 #else
@@ -564,6 +588,10 @@ int ocre_oci_requirements_check(const char *const *texts, const struct ocre_oci_
 		if (check.missing[i] && add_warning(&check, &needs[i])) {
 			goto no_memory;
 		}
+	}
+
+	if (!check.failed && add_volume_warnings(&check)) {
+		goto no_memory;
 	}
 
 	if (check.failed) {

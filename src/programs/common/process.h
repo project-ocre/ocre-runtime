@@ -18,6 +18,7 @@
 #include <ocre/error.h>
 #include <ocre/ipc/protocol.h>
 
+#include "../../ocre/container.h"
 #include "../../ocre/container_config.h"
 
 /**
@@ -50,6 +51,8 @@ struct process_message {
 		PROCESS_STARTED, /**< The container runs */
 		PROCESS_EXITED,	 /**< The container has ended, and the process ends too */
 		PROCESS_FAILED, /**< It did not start. The text of the error is everything until the end of the pipe. */
+		PROCESS_ADDED,	/**< The container is fine. What its image adds is everything until the end of the pipe.
+				 */
 	} type;
 	int exit_status;	   /**< Only for PROCESS_EXITED */
 	enum ocre_error_code code; /**< Only for PROCESS_FAILED */
@@ -137,11 +140,13 @@ pid_t ocre_process_start(const struct process_params *params, int *messages);
  *
  * This also creates its root filesystem.
  *
- * @param error Why it cannot. Check ocre_error_set().
+ * @param[out] additions What its image adds. It must be empty before, and should be cleared with
+ * ocre_container_additions_clear(), even on failure.
+ * @param error Why it cannot. It must be empty before.
  *
  * @return 0 if it can
  */
 int ocre_process_check(const char *workdir, const char *id, const struct ocre_container_config *config,
-		       struct ocre_error *error);
+		       struct ocre_container_additions *additions, struct ocre_error *error);
 
 #endif /* OCRE_PROCESS_H */

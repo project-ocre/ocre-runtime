@@ -382,13 +382,15 @@ static void test_contexts_are_independent(void)
 	struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 	TEST_ASSERT_NOT_NULL(other);
 	TEST_ASSERT_NOT_EQUAL(context, other);
+	store_image(tmp_path("other"), "image.wasm", NULL);
 
 	struct ocre_container *first = start_container("same");
 	struct fake_container *f_first = fake_last();
 
 	struct ocre_container *second = ocre_context_create_container(other, "image.wasm", "same", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(second);
-	TEST_ASSERT_EQUAL_STRING(tmp_path("other/images/image.wasm"), fake_last()->image_path);
+	TEST_ASSERT_EQUAL_STRING_LEN(tmp_path("other/images/layers/"), fake_last()->image_path,
+				     strlen(tmp_path("other/images/layers/")));
 
 	TEST_ASSERT_EQUAL_PTR(first, ocre_context_get_container_by_id(context, "same", NULL));
 	TEST_ASSERT_EQUAL_PTR(second, ocre_context_get_container_by_id(other, "same", NULL));
@@ -428,7 +430,7 @@ static void test_destroy_context_removes_files(void)
 	const char *capabilities[] = {"filesystem", NULL};
 	const struct ocre_container_args args = {.capabilities = capabilities};
 
-	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image", "c", true, &args, NULL));
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args, NULL));
 	TEST_ASSERT_TRUE(tmp_exists("containers/c"));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
@@ -451,6 +453,8 @@ static int context_worker(void *arg)
 		if (!other || strcmp(ocre_context_get_working_directory(other), directory)) {
 			return -1;
 		}
+
+		store_image(directory, "image", NULL);
 
 		struct ocre_container *container = ocre_context_create_container(other, "image", "c", true, NULL, NULL);
 		if (!container || ocre_container_start(container, NULL) || ocre_destroy_context(other)) {

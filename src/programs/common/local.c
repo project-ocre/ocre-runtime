@@ -31,6 +31,8 @@
 
 #include "../../ocre/container_directory.h"
 #include "../../ocre/container_store.h"
+#include "../../ocre/container.h"
+#include "../../ocre/container_image.h"
 #include "../../ocre/image.h"
 #include "../../ocre/image_pull.h"
 #include "../../ocre/ocre.h"
@@ -296,16 +298,31 @@ static int check_devices(const struct local *local, const struct ocre_container_
 	return rc;
 }
 
-static int create_container(const struct local *local, const char *chosen_id,
-			    const struct ocre_container_config *config, struct ocre_ipc_message *answer,
-			    struct ocre_error *error)
+/* What the image adds becomes a setting of the container, as if the user had given it */
+static int add_devices(struct ocre_container_config *config, const struct ocre_container_additions *additions,
+		       struct ocre_error *error)
+{
+	for (char *const *device = additions->devices; device && *device; device++) {
+		if (ocre_util_string_array_append(&config->devices, *device)) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* This also completes the settings */
+static int create_container(const struct local *local, const char *chosen_id, struct ocre_container_config *config,
+			    struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	int ret = -1;
+	struct ocre_container_additions additions = {0};
 	char random_id[OCRE_RANDOM_ID_SIZE];
 	const char *id = chosen_id ? chosen_id : random_id;
 	struct restart restart;
 
-	if (ocre_util_check_names(config->image, chosen_id, error)) {
+	if (ocre_util_check_container_id(chosen_id, error)) {
 		return -1;
 	}
 
@@ -332,6 +349,16 @@ static int create_container(const struct local *local, const char *chosen_id,
 		return -1;
 	}
 
+	/* From now on, the container has this image, also if somebody else gives its name to another one. The lock
+	 * keeps it here. What a client says about this does not count.
+	 */
+
+	free(config->image_digest);
+	config->image_digest = ocre_container_image_find(local->workdir, config->image, error);
+	if (!config->image_digest) {
+		goto finish;
+	}
+
 	/* Before the check, which already mounts the devices, and so changes the level of an output */
 
 	if (has_exclusive && check_devices(local, config, error)) {
@@ -343,8 +370,14 @@ static int create_container(const struct local *local, const char *chosen_id,
 		goto finish;
 	}
 
-	if (!ocre_process_check(local->workdir, id, config, error) && !save(dir, config, error)) {
+	if (!ocre_process_check(local->workdir, id, config, &additions, error) &&
+	    !add_devices(config, &additions, error) && !save(dir, config, error)) {
 		ocre_ipc_add(answer, "id", id);
+
+		for (char **text = additions.warnings; text && *text; text++) {
+			ocre_ipc_add(answer, "warning", *text);
+		}
+
 		ret = 0;
 	} else if (ocre_container_directory_remove(dir)) {
 		fprintf(stderr, "Failed to remove '%s'\n", dir);
@@ -353,6 +386,7 @@ static int create_container(const struct local *local, const char *chosen_id,
 	free(dir);
 
 finish:
+	ocre_container_additions_clear(&additions);
 	close(lock);
 
 	return ret;

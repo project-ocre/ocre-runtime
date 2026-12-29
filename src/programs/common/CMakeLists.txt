@@ -66,9 +66,11 @@ target_include_directories(OcreContainerProcess
 
 target_link_libraries(OcreContainerProcess
     PRIVATE
+    OcreOci
     OcreOutput
     OcrePlatformDownload
     OcreRuntimeWamr
+    OcreUtil
     OcreVfs
     PUBLIC
     OcreCommon

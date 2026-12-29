@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# The reader of OCI images. Nothing uses it yet, so it is a library of its own.
+# The reader of OCI images, and their storage
 
 add_library(OcreOci)
 
@@ -33,8 +33,8 @@ target_link_libraries(OcreOci
     PUBLIC
     # Its options, and the interface for the hash
     OcrePlatform
-    # The hash itself, and the errors
-    OcreCore
+    # Paths, files and lists, and the errors
+    OcreUtil
     # Which driver serves a protocol
     OcreVfs
 )

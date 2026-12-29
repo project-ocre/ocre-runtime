@@ -16,7 +16,8 @@
  * NULL-terminated and can be NULL.
  */
 struct ocre_container_config {
-	char *image;
+	char *image;	    /* As the user wrote it */
+	char *image_digest; /* "sha256:" and 64 hexadecimal digits */
 	char *runtime;
 	bool detached;
 	bool auto_remove;
@@ -27,6 +28,7 @@ struct ocre_container_config {
 	char **capabilities;
 	char **mounts;
 	char **devices;
+	char **no_needs;
 };
 
 /**

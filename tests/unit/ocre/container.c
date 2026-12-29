@@ -497,6 +497,7 @@ static void test_auto_remove_detached_while_destroying(void)
 	for (int i = 0; i < 200; i++) {
 		struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 		TEST_ASSERT_NOT_NULL(other);
+		store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(other), NULL));
 
@@ -516,6 +517,7 @@ static void test_auto_remove_start_without_context(void)
 		const struct ocre_container_args args = {.auto_remove = true};
 		struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 		TEST_ASSERT_NOT_NULL(other);
+		store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 		struct ocre_container *container =
 			ocre_context_create_container(other, "image.wasm", "c", detached, &args, NULL);
@@ -541,6 +543,7 @@ static void test_auto_remove_while_destroying(void)
 		struct worker start;
 		struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 		TEST_ASSERT_NOT_NULL(other);
+		store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
 
 		struct ocre_container *container =
 			ocre_context_create_container(other, "image.wasm", "c", false, &args, NULL);

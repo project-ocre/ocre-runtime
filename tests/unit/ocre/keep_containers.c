@@ -132,6 +132,7 @@ static void test_settings(void)
 		.devices = LIST("/dev/null=null"),
 	};
 
+	store_image(tmp_dir, "other.wasm", NULL);
 	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "other.wasm", "c", false, &args, NULL));
 	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", NULL, true, NULL, NULL));
 	tmp_write("containers/c/rootfs/file", "", 0);
@@ -164,7 +165,7 @@ static void test_settings(void)
 		const struct fake_container *f = get_fake("c");
 
 		TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, f->runtime);
-		TEST_ASSERT_EQUAL_STRING(tmp_path("images/other.wasm"), f->image_path);
+		TEST_ASSERT_EQUAL_STRING(stored_program("other.wasm"), f->image_path);
 		TEST_ASSERT_EQUAL_STRING_ARRAY(args.argv, f->argv, 3);
 		TEST_ASSERT_NULL(f->argv[3]);
 		TEST_ASSERT_EQUAL_STRING("A=B", f->envp[0]);
@@ -566,6 +567,10 @@ static void test_unusable(void)
 		{"image=a.wasm\0mount=x", 20, "a.wasm"},
 		{"image=a.wasm\0mount=/tmp:/a:new-option", 36, "a.wasm"},
 		{"image=../a", 10, "unknown"},
+		{"image=a.wasm\0image_digest=sha256:1", 34, "a.wasm"},
+		{"image=a.wasm\0image_digest="
+		 "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		 97, "a.wasm"},
 		{"arg=a", 5, "unknown"},
 		{"", 0, "unknown"},
 	};
