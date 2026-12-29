@@ -32,6 +32,16 @@ struct ocre_oci_reference {
  */
 int ocre_oci_reference_parse(const char *text, struct ocre_oci_reference *reference, struct ocre_error *error);
 
+/**
+ * @brief Get the complete name of an image: with its tag, as it is stored
+ *
+ * @param text The name. It cannot have a digest.
+ * @param error Why it is not valid. Can be NULL.
+ *
+ * @return The name, to be freed by the caller, or NULL on failure
+ */
+char *ocre_oci_reference_get_name(const char *text, struct ocre_error *error);
+
 /** @brief Free the memory of a name */
 void ocre_oci_reference_free(struct ocre_oci_reference *reference);
 
