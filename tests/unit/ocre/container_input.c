@@ -183,17 +183,72 @@ static void test_shell(void)
 	}
 }
 
+/* The clients of a server give their input when they start the container */
+struct client {
+	struct ocre_container *container;
+	int input;
+	struct ocre_error error;
+};
+
+static int run_client(void *arg)
+{
+	struct client *client = arg;
+	const int foreground[] = {screen[1], screen[1]};
+	const struct ocre_container_files files = {.foreground = foreground, .input = &client->input};
+
+	return ocre_container_start_with_files(client->container, &files, NULL, -1, &client->error);
+}
+
+static void start_client(struct worker *worker, struct client *client, int n)
+{
+	worker_start(worker, run_client, client);
+	fake_wait_executing(fake_last(), n);
+	TEST_ASSERT_EQUAL_INT(0, fcntl(fake_last()->fds[0], F_SETFL, O_NONBLOCK));
+}
+
+/* Only the client that has started the container is its input, and only for this run */
+static void test_two_clients(void)
+{
+	int other[2];
+	struct worker worker;
+	struct ocre_container *container = create();
+	struct client first = {.container = container, .input = keyboard[0]};
+	struct client second = {.container = container};
+
+	TEST_ASSERT_EQUAL_INT(0, pipe2(other, O_NONBLOCK));
+	second.input = other[0];
+	start_client(&worker, &first, 1);
+	TEST_ASSERT_NOT_EQUAL_INT(0, run_client(&second));
+	TEST_ASSERT_EQUAL_STRING("Container 'c' is already running", second.error.text);
+	ocre_error_clear(&second.error);
+	TEST_ASSERT_EQUAL_INT(6, write(other[1], "other\r", 6));
+	type("first\r");
+	expect(fake_last()->fds[0], "first\n");
+	expect_nothing(fake_last()->fds[0]);
+	finish(&worker);
+
+	/* Now it has none, also if nobody says so */
+
+	start(&worker, container, 2);
+	expect_end(fake_last());
+	finish(&worker);
+	close(other[0]);
+	close(other[1]);
+}
+
 /* Who has waited for a run can still read a line when the next run is already there, which is of somebody else */
 static void test_line_after_the_end(void)
 {
 	int other[2];
 	struct worker old, new;
 	struct ocre_container *container = create();
+	struct client first = {.container = container, .input = keyboard[0]};
+	struct client second = {.container = container};
 
 	TEST_ASSERT_EQUAL_INT(0, pipe2(other, O_NONBLOCK));
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	second.input = other[0];
 	hold_reader = true;
-	start(&old, container, 1);
+	start_client(&old, &first, 1);
 
 	while (!reader_is_held) {
 		usleep(1000);
@@ -206,9 +261,11 @@ static void test_line_after_the_end(void)
 		usleep(1000);
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, other[0]));
-	start(&new, container, 2);
+	start_client(&new, &second, 2);
 	hold_reader = false;
+
+	/* The first one gives back its input now, and must not take away the one of the second one */
+
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&old));
 	TEST_ASSERT_EQUAL_INT(4, write(other[1], "new\r", 4));
 	expect(fake_last()->fds[0], "new\n");
@@ -300,6 +357,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_shell);
+	RUN_TEST(test_two_clients);
 	RUN_TEST(test_line_after_the_end);
 	RUN_TEST(test_connection);
 	RUN_TEST(test_cancelled);

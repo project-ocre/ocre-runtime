@@ -984,6 +984,59 @@ static void test_start_with_files(void)
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
+static int run_with_input(void *args)
+{
+	const int *input = ((void **)args)[1];
+	const struct ocre_container_files files = {.input = input};
+
+	/* The first client only knows that the container has ended when the second one has started it again */
+
+	late = input == &keyboard[0];
+
+	return ocre_container_start_with_files(((void **)args)[0], &files, NULL, -1, NULL);
+}
+
+/* A client gives back its input when it knows that the container has ended. It must not take the one of the next run.
+ */
+static void test_input_of_the_next_run(void)
+{
+	int next[2];
+	struct worker workers[2];
+	struct ocre_container *container = ocre_context_create_container(
+		context, "image.wasm", "c", false,
+		&(const struct ocre_container_args){.stdout_fd = screen[1], .stderr_fd = errors[1]}, NULL);
+	struct fake_container *f = fake_last();
+
+	open_pipe(next);
+
+	void *first[] = {container, &keyboard[0]};
+	void *second[] = {container, &next[0]};
+
+	worker_start(&workers[0], run_with_input, first);
+	fake_wait_executing(f, 1);
+	fake_exit(f, 0);
+
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
+		usleep(1000);
+	}
+
+	worker_start(&workers[1], run_with_input, second);
+	fake_wait_executing(f, 2);
+	sem_post(&wake_up);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[0]));
+	TEST_ASSERT_EQUAL_INT(5, write(next[1], "next\n", 5));
+	expect_input(f, "next\n");
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[1]));
+
+	/* Nobody holds it anymore */
+
+	TEST_ASSERT_EQUAL_INT(0, close(next[0]));
+	TEST_ASSERT_EQUAL_INT(-1, write(next[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(EPIPE, errno);
+	close(next[1]);
+}
+
 /* Only who attaches to a detached container can give it an input */
 static void test_input_of_detached_containers(void)
 {
@@ -1466,6 +1519,7 @@ int main(void)
 	RUN_TEST(test_foreground_is_slow);
 	RUN_TEST(test_kill_with_blocked_foreground);
 	RUN_TEST(test_set_input);
+	RUN_TEST(test_input_of_the_next_run);
 	RUN_TEST(test_input_of_detached_containers);
 	RUN_TEST(test_set_input_of_others);
 	RUN_TEST(test_start_with_files);

@@ -110,6 +110,12 @@ struct ocre_container_files {
 
 	/** As the arguments of ocre_container_set_foreground(), or NULL */
 	const int *foreground;
+
+	/**
+	 * As the argument of ocre_container_set_input(), or NULL. After this run, the container has no input. If this
+	 * is not possible, the container keeps the one that it has.
+	 */
+	const int *input;
 };
 
 /**
