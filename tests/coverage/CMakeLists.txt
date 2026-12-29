@@ -38,9 +38,11 @@ function(add_coverage_tests name directory target)
         list(APPEND others COMMAND $(MAKE) -C ${name} ${other})
     endforeach()
 
+    # The threads of a container that computes are very slow here, because they all change the same counters. So only
+    # run a part of the random calls. The other jobs run all of them.
     add_custom_target(${name}
         COMMAND $(MAKE) -C ${name}
-        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_COVERAGE=1 $(MAKE) -C ${name} ${target}
+        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_COVERAGE=1 OCRE_TEST_RANDOM_RUNS=2 $(MAKE) -C ${name} ${target}
         ${others}
         DEPENDS ${name}-configure
         VERBATIM
