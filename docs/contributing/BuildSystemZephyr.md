@@ -67,15 +67,20 @@ And then you can proceed to building one of the sample applications below.
 
 ### Changes in Zephyr
 
-`west.yml` does not use the release 4.5.1 of Zephyr directly, but the branch [`ocre-v4.5.1`](https://github.com/project-ocre/zephyr/tree/ocre-v4.5.1) of our copy. It is this release with a correction for the network, and two pull requests for the [Pico Plus 2 W](../building/boards/zephyr/pico_plus2_w.md):
+`west.yml` does not use the release 4.5.1 of Zephyr directly, but the branch [`ocre-v4.5.1`](https://github.com/project-ocre/zephyr/tree/ocre-v4.5.1) of our copy. It is this release with some corrections for the network, and two pull requests for the [Pico Plus 2 W](../building/boards/zephyr/pico_plus2_w.md):
 
 | Pull request | For | State |
 |--------------|-----|-------|
 | [130558](https://github.com/zephyrproject-rtos/zephyr/pull/130558) | The external RAM | In Zephyr after 4.5.1 |
 | [130575](https://github.com/zephyrproject-rtos/zephyr/pull/130575) | The board | Not in Zephyr yet |
+| [127967](https://github.com/zephyrproject-rtos/zephyr/pull/127967) | IPv6. Without it, the packets for a host that does not answer take all the buffers for sending | In Zephyr after 4.5.1 |
 | Not proposed yet | The end of a TCP connection, if the other side has not acknowledged all the data. Without it, a container can wait for the end until the connection times out, and then gets an error | Not in Zephyr yet |
+| Not proposed yet | `poll()` and the end of a connection. Without it, a program can wait forever if the connection ends just before `poll()` begins to wait | Not in Zephyr yet |
+| Not proposed yet | UDP sockets that a program does not read. Without it, the packets for them take all the network buffers, and then nothing else can use the network. This adds the option `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE` | Not in Zephyr yet |
+| Not proposed yet, but reported in [130828](https://github.com/zephyrproject-rtos/zephyr/issues/130828) | The network of QEMU with `mps2/an521`. Without it, the largest packets never arrive, and for example a login with SSH hangs. This happens with many receive buffers, such as the 64 of our firmware | Not in Zephyr yet |
+| Not proposed yet | Sending without waiting. Without it, a send with `O_NONBLOCK` waits up to one second if there is no free network buffer | Not in Zephyr yet |
 
-If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you need the correction if your containers use TCP, and the pull requests for the Pico Plus 2 W. Without them, Zephyr says that it does not find the board. Use the same branch, or a version of Zephyr that has all of them.
+If you use Ocre in [your own workspace](../building/application/CustomZephyrApplication.md), you need the corrections if your containers use the network, and the pull requests for the Pico Plus 2 W. Without them, Zephyr says that it does not find the board. Use the same branch, or a version of Zephyr that has all of them.
 
 When there is a release with all of them, `west.yml` goes back to it.
 

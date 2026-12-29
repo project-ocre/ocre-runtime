@@ -6,11 +6,10 @@
 manifest:
   projects:
     - name: zephyr
-      # The branch ocre-v4.5.1: this release, with the pull requests 130558 and 130575 for the Pico Plus 2 W, and a
-      # correction for the end of a TCP connection. Go back to github.com/zephyrproject-rtos with the first release that
-      # has all of them. Check
-      # docs/contributing/BuildSystemZephyr.md.
-      revision: 81da1977759742ae2a6656c5d2715afa97048ab8
+      # The branch ocre-v4.5.1: this release, with the pull requests 130558 and 130575 for the Pico Plus 2 W, and
+      # corrections for the network. Go back to github.com/zephyrproject-rtos with the first release that has all of them.
+      # Check docs/contributing/BuildSystemZephyr.md.
+      revision: 623df384742ae5f30ae3e4409e24d0bad29d5f98
       url: https://github.com/project-ocre/zephyr
       west-commands: scripts/west-commands.yml
       import:
