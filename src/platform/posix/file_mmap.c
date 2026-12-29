@@ -7,6 +7,7 @@
 
 #include <string.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -20,7 +21,23 @@
 
 LOG_MODULE_REGISTER(file_mmap, CONFIG_OCRE_LOG_LEVEL);
 
-void *ocre_platform_load_file(const char *path, size_t *size)
+/* How much there is to load. Returns 0 if the file does not have it. */
+static size_t get_size(uint64_t file_size, uint64_t offset, size_t size)
+{
+	if (offset >= file_size || size > file_size - offset || (!size && file_size - offset > SIZE_MAX)) {
+		return 0;
+	}
+
+	return size ? size : (size_t)(file_size - offset);
+}
+
+/* A mapping can only begin at a page. Returns how much is in front of the program. */
+static size_t get_front(uint64_t offset)
+{
+	return (size_t)(offset % (uint64_t)sysconf(_SC_PAGESIZE));
+}
+
+void *ocre_platform_load_file(const char *path, uint64_t offset, size_t *size)
 {
 	int save_errno;
 	void *buffer = NULL;
@@ -67,15 +84,20 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 		goto error_close;
 	}
 
-	size_t file_size = finfo.st_size;
-	if (!file_size) {
-		LOG_WRN("File is empty");
+	const size_t length = get_size((uint64_t)finfo.st_size, offset, *size);
+
+	if (!length) {
+		LOG_ERR("File '%s' does not have %zu bytes at this place", path, *size);
+		save_errno = EINVAL;
+		goto error_close;
 	}
 
-	buffer = mmap(NULL, file_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	const size_t front = get_front(offset);
+
+	buffer = mmap(NULL, front + length, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, (off_t)(offset - front));
 	if (!buffer || buffer == MAP_FAILED) {
 		save_errno = errno;
-		LOG_ERR("Failed to mmap file %zu errno=%d", file_size, errno);
+		LOG_ERR("Failed to mmap file %zu errno=%d", length, errno);
 		goto error_close;
 	}
 
@@ -83,11 +105,11 @@ void *ocre_platform_load_file(const char *path, size_t *size)
 		LOG_ERR("Failed to close file errno=%d", errno);
 	}
 
-	*size = file_size;
+	*size = length;
 
-	LOG_INF("File '%s' (size=%zu) mmapped successfully", path, file_size);
+	LOG_INF("File '%s' (size=%zu) mmapped successfully", path, length);
 
-	return buffer;
+	return (char *)buffer + front;
 
 error_close:
 	fclose(fp);
@@ -104,7 +126,9 @@ int ocre_platform_unload_file(void *buffer, size_t size)
 		return 0;
 	}
 
-	if (munmap(buffer, size)) {
+	const size_t front = get_front((uintptr_t)buffer);
+
+	if (munmap((char *)buffer - front, front + size)) {
 		int save_errno = errno;
 		LOG_ERR("Failed to munmap file errno=%d", save_errno);
 		errno = save_errno;

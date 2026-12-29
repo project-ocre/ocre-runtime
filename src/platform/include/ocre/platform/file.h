@@ -9,17 +9,21 @@
 #define OCRE_PLATFORM_FILE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /**
- * @brief Load an image into the memory
+ * @brief Load a program into the memory
  *
- * The memory can be changed, and this does not change the file. Only a regular file that is not empty can be loaded.
+ * It can be a part of a larger file. The memory can be changed, and this does not change the file. Only a regular file
+ * can be loaded.
  *
  * @param path Path of the file
- * @param size Where to store the size of the file
- * @return The content of the file, or NULL on error, with errno
+ * @param offset Where the program begins in the file
+ * @param[in,out] size How many bytes to load. With 0, everything after the offset, and then its size is stored here.
+ * @return The content, or NULL on error, with errno. It is EINVAL if there is nothing to load, or if the file is
+ * smaller than that.
  */
-void *ocre_platform_load_file(const char *path, size_t *size);
+void *ocre_platform_load_file(const char *path, uint64_t offset, size_t *size);
 
 /**
  * @brief Release what ocre_platform_load_file() returned

@@ -1301,6 +1301,7 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	const struct ocre_runtime_create_args args = {
 		.container_id = container_id,
 		.img_path = img_path,
+		.image = container->image,
 		.context_workdir = context_workdir,
 		.capabilities = (const char **)config->capabilities,
 		.argv = (const char **)container->argv,
