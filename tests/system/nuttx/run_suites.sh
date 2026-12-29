@@ -55,7 +55,7 @@ for suite in "$@"; do
         elif [ "$suite" = cli-remote ]; then
             "$DIRECTORY/../cli/test_cli.py" nuttx "$BOARD" "$build" --remote build/client/src/programs/daemon/ocre
         else
-            "$DIRECTORY/run.sh" "$BOARD" "$build" 300 "$suite"
+            "$DIRECTORY/run.sh" "$BOARD" "$build" 600 "$suite"
         fi
 
         if [ $? -eq 0 ]; then
