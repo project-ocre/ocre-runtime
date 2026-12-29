@@ -12,6 +12,7 @@
 
 #include <ocre/error.h>
 
+#include "../util/directory.h"
 #include "digest.h"
 #include "reference.h"
 #include "text.h"
@@ -232,4 +233,30 @@ void ocre_oci_reference_free(struct ocre_oci_reference *reference)
 {
 	free(reference->block);
 	*reference = (struct ocre_oci_reference){0};
+}
+
+char *ocre_oci_reference_get_name(const char *text, struct ocre_error *error)
+{
+	struct ocre_oci_reference reference;
+
+	if (ocre_oci_reference_parse(text, &reference, error)) {
+		return NULL;
+	}
+
+	char *name = NULL;
+
+	if (reference.digest) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "An image cannot get a name with a digest, such as '%.256s'",
+			       text);
+	} else {
+		name = ocre_util_path("%s%s%s:%s", reference.host ? reference.host : "", reference.host ? "/" : "",
+				      reference.path, reference.tag);
+		if (!name) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "There is not enough memory");
+		}
+	}
+
+	ocre_oci_reference_free(&reference);
+
+	return name;
 }

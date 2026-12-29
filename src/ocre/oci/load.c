@@ -214,33 +214,6 @@ static int too_large(void *context, struct ocre_error *error)
 	return invalid(error, "it is too large");
 }
 
-/* The complete name: with its tag, and without a digest */
-static char *make_name(const char *text, struct ocre_error *error)
-{
-	struct ocre_oci_reference reference;
-
-	if (ocre_oci_reference_parse(text, &reference, error)) {
-		return NULL;
-	}
-
-	char *name = NULL;
-
-	if (reference.digest) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "An image cannot get a name with a digest, such as '%.256s'",
-			       text);
-	} else {
-		name = ocre_util_path("%s%s%s:%s", reference.host ? reference.host : "", reference.host ? "/" : "",
-				      reference.path, reference.tag);
-		if (!name) {
-			no_memory(error);
-		}
-	}
-
-	ocre_oci_reference_free(&reference);
-
-	return name;
-}
-
 static int create_temporary_dir(struct ocre_oci_load *load, struct ocre_error *error)
 {
 	char id[OCRE_RANDOM_ID_SIZE];
@@ -296,7 +269,7 @@ struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *o
 	load->options = *options;
 	load->fd = -1;
 
-	if (options->name && !(load->name = make_name(options->name, error))) {
+	if (options->name && !(load->name = ocre_oci_reference_get_name(options->name, error))) {
 		ocre_oci_load_destroy(load);
 		return NULL;
 	}
@@ -834,7 +807,7 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 
 	ocre_oci_store_get_dir(entry->descriptor.digest, id);
 
-	char *name = load->name ? strdup(load->name) : make_name(entry->name, error);
+	char *name = load->name ? strdup(load->name) : ocre_oci_reference_get_name(entry->name, error);
 	char *dir = ocre_util_path("%s/%s", load->options.images_dir, id);
 	char *info = ocre_util_path("%s/%s/info", load->options.images_dir, id);
 
