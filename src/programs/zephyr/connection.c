@@ -27,6 +27,13 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 	return &server;
 }
 
+bool ocre_connection_is_local(const struct connection *connection)
+{
+	(void)connection;
+
+	return true;
+}
+
 void ocre_connection_close(struct connection *connection)
 {
 	(void)connection;

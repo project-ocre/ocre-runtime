@@ -78,6 +78,63 @@ void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd
 	terminal->input = terminal->raw || !isatty(fd) ? fd : -1;
 }
 
+/* The ones that somebody sends to end the program */
+static const int ending_signals[] = {SIGTERM, SIGHUP, SIGINT};
+
+#define ENDING_SIGNALS_COUNT (sizeof(ending_signals) / sizeof(ending_signals[0]))
+
+static struct ocre_platform_signals *held;
+
+static void hold_signal(int signal)
+{
+	held->arrived = signal;
+}
+
+bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
+{
+	sigset_t blocked;
+	struct sigaction old;
+	const struct sigaction action = {.sa_handler = hold_signal};
+
+	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
+		if (sigaction(ending_signals[i], NULL, &old) || old.sa_handler != SIG_DFL) {
+			return false;
+		}
+	}
+
+	sigemptyset(&blocked);
+
+	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
+		sigaddset(&blocked, ending_signals[i]);
+	}
+
+	signals->arrived = 0;
+	held = signals;
+	pthread_sigmask(SIG_BLOCK, &blocked, &signals->old_mask);
+	signals->wait_mask = signals->old_mask;
+
+	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
+		sigaction(ending_signals[i], &action, NULL);
+	}
+
+	return true;
+}
+
+void ocre_platform_signals_release(const struct ocre_platform_signals *signals)
+{
+	const struct sigaction action = {.sa_handler = SIG_DFL};
+
+	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
+		sigaction(ending_signals[i], &action, NULL);
+	}
+
+	if (signals->arrived) {
+		raise(signals->arrived);
+	}
+
+	pthread_sigmask(SIG_SETMASK, &signals->old_mask, NULL);
+}
+
 void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
 {
 	if (terminal->raw) {

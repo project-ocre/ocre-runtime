@@ -618,7 +618,7 @@ static void test_exchange_disconnected(void)
 
 		struct ocre_error error = {0};
 
-		int result = ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer, &error);
+		int result = ocre_ipc_exchange(pair[0], &request, NULL, -1, NULL, &answer, &error);
 
 		if (i == 1) {
 			pthread_join(thread, NULL);
@@ -645,7 +645,7 @@ static void test_exchange_answer_without_reading(void)
 	TEST_ASSERT_EQUAL_INT(strlen(text), write(pair[1], text, strlen(text)));
 	close(pair[1]);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, -1, &answer, &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, -1, NULL, &answer, &error));
 	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_BUSY, answer.error);
 	ocre_ipc_clear(&answer);
 	close(pair[0]);
@@ -663,7 +663,7 @@ static void test_exchange_client_gone(void)
 
 	struct ocre_error error = {0};
 
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, sockets[0], &answer, &error));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_exchange(pair[0], &request, NULL, sockets[0], NULL, &answer, &error));
 	ASSERT_ERROR("The client does not wait anymore", &error);
 	ocre_ipc_clear(&answer);
 	close(pair[0]);

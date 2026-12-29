@@ -38,6 +38,11 @@ struct connection *ocre_connection_open(const char *workdir, struct ocre_error *
 	return &connection;
 }
 
+bool ocre_connection_is_local(const struct connection *connection)
+{
+	return true;
+}
+
 void ocre_connection_close(struct connection *c)
 {
 	TEST_ASSERT_EQUAL_PTR(&connection, c);
