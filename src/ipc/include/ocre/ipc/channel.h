@@ -84,6 +84,11 @@ struct ocre_ipc_channel {
 	/** The owner can set this to read from the files later. ocre_ipc_channel_drain() reads them anyway. */
 	bool collecting;
 
+	/** The owner can take the files after the connection is not used anymore. It then closes them, and sets them
+	 * to a negative value.
+	 */
+	struct ocre_ipc_stream streams[OCRE_IPC_STDIO_COUNT];
+
 	/* The rest is internal */
 
 	size_t message_size;
@@ -99,7 +104,6 @@ struct ocre_ipc_channel {
 
 	bool is_client;
 	bool draining;
-	struct ocre_ipc_stream streams[OCRE_IPC_STDIO_COUNT];
 
 	/* The current block */
 	char line[32];
