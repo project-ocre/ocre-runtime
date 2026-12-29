@@ -215,7 +215,8 @@ class Target:
 
     #: The driver mmio, and registers that a test can use: 0x24 bytes from this address. It never reads or writes them.
     has_mmio = False
-    registers = 0x50302000  # The LEDs, the buttons and the counters of the board mps2
+    #: On the board mps2, they are the LEDs, the buttons and the counters.
+    registers = 0x50302000
 
     #: Where the commands go, if this is a TCP address, as the option -H of "ocre"
     remote_address = None
@@ -907,9 +908,9 @@ class Firmware(Zephyr):
         self.pins = {f"port={self.gpio_port},pin=0": (",out",) if qemu else ("", ",out", ",edge=both"),
                      "name=led0": (",out",)}
         # The firmware for the users does not have the driver
-        self.has_mmio = qemu and not published
+        self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
         self.examples = ("firmware",)
-        if self.has_mmio:
+        if qemu and self.has_mmio:
             self.examples += ("qemu",)
         if self.has_udp:
             self.examples += ("udp",)
@@ -952,8 +953,6 @@ class Firmware(Zephyr):
 class Board(Zephyr):
     system = "zephyr-board"
     examples = ("firmware",)
-    # Not every board has a network, so the test cannot enable it for all of them
-    has_udp = False
     # Not gpio_port, because pin 0 can be the serial port
     led = "led0"
     pins = {"name=led0": (",out",),
@@ -971,6 +970,11 @@ class Board(Zephyr):
         self.serial = serial
         self.has_https = certificates is not None
         self.has_test_options = not published
+        self.has_mmio = not published
+        # Check build.sh
+        self.has_udp = not published and address is not None
+        if self.has_udp:
+            self.examples += ("udp",)
         self.has_public_server = published and address is not None
         self.certificates = certificates
         self.address = address
@@ -1077,6 +1081,7 @@ class Nuttx(Target):
         self.has_https = not published
         self.has_public_server = published
         self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
+        self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
         if self.has_udp:
             self.examples += ("udp",)
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
@@ -1426,6 +1431,7 @@ class NuttxBoard(Nuttx):
     def __init__(self, serial, address, server, certificates, connect, published):
         self.has_https = certificates is not None
         self.has_test_options = not published
+        self.has_mmio = not published
         self.has_udp = not published
         if self.has_udp:
             self.examples += ("udp",)
