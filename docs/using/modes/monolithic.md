@@ -114,7 +114,7 @@ Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these 
 
 ### Ctrl-C and Ctrl-D
 
-They do the same [as on Linux](daemon.md#ctrl-c), in the serial console and with SSH, also if the command is a part of a pipeline. There are two differences: the exit status after Ctrl-C is 1, and `ocred` finishes a download, although you get the shell back at once. Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
+They do the same [as on Linux](daemon.md#ctrl-c), in the serial console and with SSH, also if the command is a part of a pipeline. There is one difference: `ocred` finishes a download, although you get the shell back at once. Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
 
 ### Your own programs
 

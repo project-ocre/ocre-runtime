@@ -1,0 +1,64 @@
+nshlib: Show the signal that ended a program in the exit status.
+
+The exit status of a program that a signal ended was 1. In other shells, it is
+128 and the number of the signal, for example 130 after Ctrl-C.
+
+This needs nuttx-wait-signal.patch, and comes after apps-shell-ctrl-c.patch.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/nshlib/nsh.h b/nshlib/nsh.h
+--- a/nshlib/nsh.h
++++ b/nshlib/nsh.h
+@@ -873,6 +873,14 @@
+ #  define nsh_foreground(param, pid) (pid)
+ #endif
+ 
++/* The exit status of a program: as in other shells, 128 and the number of the
++ * signal if a signal ended it.
++ */
++
++#define nsh_exitstatus(status) \
++  (WIFEXITED(status) ? WEXITSTATUS(status) : \
++   WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1)
++
+ /* Working directory support */
+ 
+ FAR const char *nsh_getcwd(FAR struct nsh_vtbl_s *vtbl);
+diff --git a/nshlib/nsh_builtin.c b/nshlib/nsh_builtin.c
+--- a/nshlib/nsh_builtin.c
++++ b/nshlib/nsh_builtin.c
+@@ -175,7 +175,7 @@
+             {
+               /* Return the exit status of the application */
+ 
+-              ret = WIFEXITED(rc) ? WEXITSTATUS(rc) : 1;
++              ret = nsh_exitstatus(rc);
+             }
+ 
+           if (vtbl->isctty && tc == 0)
+diff --git a/nshlib/nsh_fileapps.c b/nshlib/nsh_fileapps.c
+--- a/nshlib/nsh_fileapps.c
++++ b/nshlib/nsh_fileapps.c
+@@ -367,7 +367,7 @@
+               /* Keep the exit status of the application */
+ 
+               ret = OK;
+-              rc  = WIFEXITED(rc) ? WEXITSTATUS(rc) : 1;
++              rc  = nsh_exitstatus(rc);
+             }
+ 
+           if (vtbl->isctty && tc == 0)
+diff --git a/nshlib/nsh_wait.c b/nshlib/nsh_wait.c
+--- a/nshlib/nsh_wait.c
++++ b/nshlib/nsh_wait.c
+@@ -133,6 +133,7 @@
+               else
+                 {
+                   ret = waitpid(tid, &status, 0);
++                  status = nsh_exitstatus(status);
+                 }
+ 
+               if (ret < 0)

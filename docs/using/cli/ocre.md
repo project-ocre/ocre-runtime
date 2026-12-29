@@ -553,14 +553,14 @@ A new version can add fields at the end of a line, and other words for the statu
 
 ## Exit status
 
-What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, or in `retval` in the shell of Zephyr<!-- end -->. The numbers are the ones of other container engines.<!-- only: website --> They are the same everywhere, except for Ctrl-C on NuttX, and [if `ocre` cannot work](#if-ocre-cannot-work).<!-- end -->
+What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, or in `retval` in the shell of Zephyr<!-- end -->. The numbers are the ones of other container engines.<!-- only: website --> They are the same everywhere, except [if `ocre` cannot work](#if-ocre-cannot-work).<!-- end -->
 
 | Value | Meaning |
 |-------|---------|
 | 0 | The command succeeded. |
 | 1 | The command failed. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
-| 130 | The user ended the command with Ctrl-C.<!-- only: nuttx --> On NuttX, this is 1.<!-- end --> |
+| 130 | The user ended the command with Ctrl-C. |
 
 `run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#container-wait) prints:
 

@@ -1052,8 +1052,6 @@ class Nuttx(Target):
     has_engine_messages_in_log = False
     has_terminal_end = False
     has_users = False
-    # NuttX does not tell the shell that it was a signal
-    interrupted_status = 1
     has_proxy = False
     has_date = False
     has_clean_end = True
@@ -1254,7 +1252,6 @@ class RemoteDevice:
     reader = Daemon.reader
     variable = Daemon.variable
     verbose_message = Daemon.verbose_message
-    interrupted_status = Target.interrupted_status
     leave_command = Target.leave_command
     has_socket_option = True
     has_redirection = True
