@@ -53,14 +53,24 @@ execute_process(
 file(GLOB_RECURSE OCRE_DOCS_PAGES ${CMAKE_CURRENT_LIST_DIR}/../../../docs/*.md)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OCRE_DOCS_PAGES})
 
-list(APPEND OCRE_PRELOADED_IMAGES
-    ${OCRE_LIBC_APPS_DIR}/posix_timers.wasm
-    ${OCRE_LIBC_APPS_DIR}/vfs.wasm
-    ${OCRE_LIBC_APPS_DIR}/vfs_race.wasm
-    ${OCRE_LIBC_APPS_DIR}/vfs_random.wasm
-    ${OCRE_LIBC_APPS_DIR}/vfs_random_threads.wasm
-    ${OCRE_LIBC_APPS_DIR}/vfs_threads.wasm
-    ${OCRE_DOCS_EXAMPLES_DIR}/button.wasm
-    ${OCRE_DOCS_EXAMPLES_DIR}/room.wasm
-    ${OCRE_DOCS_EXAMPLES_DIR}/verbose.wasm
+# An image of each one, with the same name
+
+foreach(program
+    ${OCRE_LIBC_APPS_DIR}/posix_timers
+    ${OCRE_LIBC_APPS_DIR}/vfs
+    ${OCRE_LIBC_APPS_DIR}/vfs_race
+    ${OCRE_LIBC_APPS_DIR}/vfs_random
+    ${OCRE_LIBC_APPS_DIR}/vfs_random_threads
+    ${OCRE_LIBC_APPS_DIR}/vfs_threads
+    ${OCRE_DOCS_EXAMPLES_DIR}/button
+    ${OCRE_DOCS_EXAMPLES_DIR}/room
+    ${OCRE_DOCS_EXAMPLES_DIR}/verbose
 )
+    get_filename_component(name ${program} NAME)
+    execute_process(
+        COMMAND ${OCRE_DOCS_PYTHON} ${CMAKE_CURRENT_LIST_DIR}/../../../ocre-sdk/tools/ocre-image build
+            -t ${name} -o ${program}.tar ${program}.wasm
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    list(APPEND OCRE_PRELOADED_IMAGES ${program}.tar)
+endforeach()

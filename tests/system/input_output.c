@@ -99,7 +99,7 @@ void test_ocre_container_output_stdout(void)
 	args.stdout_fd = stdout_pair[1];
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
@@ -142,7 +142,7 @@ void test_ocre_container_large_output(void)
 	args.stdout_fd = stdout_pair[1];
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
@@ -188,7 +188,7 @@ void test_ocre_container_input_stdin_output_stdout(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
 	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", NULL, true,
+		context, "cat", NULL, true,
 		&(const struct ocre_container_args){.stdin_fd = stdin_pair[1], .stdout_fd = stdout_pair[1]}, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -230,7 +230,7 @@ void test_ocre_container_input_stdin_output_stderr(void)
 	args.stdin_fd = stdin_pair[1];
 	args.stderr_fd = stderr_pair[1];
 
-	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "cat", NULL, true, &args, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
@@ -261,7 +261,7 @@ void test_ocre_container_kill_reading(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
 	struct ocre_container *container = ocre_context_create_container(
-		context, "cat.wasm", NULL, true,
+		context, "cat", NULL, true,
 		&(const struct ocre_container_args){.stdin_fd = stdin_pair[1], .stdout_fd = stdout_pair[1]}, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -311,7 +311,7 @@ void test_ocre_container_kill_writing(void)
 	args.stdout_fd = stdout_pair[1];
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
@@ -343,13 +343,12 @@ void test_ocre_container_environment(void)
 	int stdout_pair[2];
 	int status = -1;
 
-	write_image(context, "environ.wasm", environ_wasm, sizeof(environ_wasm));
+	write_image(context, "environ", environ_wasm, sizeof(environ_wasm));
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
 	args.stdout_fd = stdout_pair[1];
 
-	struct ocre_container *container =
-		ocre_context_create_container(context, "environ.wasm", NULL, true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "environ", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
@@ -364,7 +363,7 @@ void test_ocre_container_environment(void)
 	TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-	remove_image(context, "environ.wasm");
+	remove_image(context, "environ");
 	close_pair(stdout_pair);
 }
 
@@ -372,31 +371,28 @@ void test_ocre_container_invalid_image(void)
 {
 	static const uint8_t truncated[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0e};
 	static const uint8_t text[] = "This is not WebAssembly";
-	static const struct {
-		const uint8_t *data;
-		size_t size;
-	} images[] = {{text, sizeof(text)}, {truncated, sizeof(truncated)}};
 
-	for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); i++) {
-		write_image(context, "invalid.wasm", images[i].data, images[i].size);
+	/* The start of the file already tells that it is something else, so it is not an image */
 
-		struct ocre_container *container =
-			ocre_context_create_container(context, "invalid.wasm", "id", true, NULL, NULL);
-		if (container) {
-			TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(container, NULL));
-			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-		}
+	TEST_ASSERT_EQUAL_INT(-1, load_program(context, "invalid", text, sizeof(text), NULL));
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	/* Only the runtime engine finds out that the rest is missing */
+
+	write_image(context, "invalid", truncated, sizeof(truncated));
+
+	struct ocre_container *invalid = ocre_context_create_container(context, "invalid", "id", true, NULL, NULL);
+	if (invalid) {
+		TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_start(invalid, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, invalid, NULL));
 	}
 
-	remove_image(context, "invalid.wasm");
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+	remove_image(context, "invalid");
 
 	/* The next one is not affected */
 
 	int status = -1;
-	struct ocre_container *container =
-		ocre_context_create_container(context, "return0.wasm", "id", true, NULL, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "return0", "id", true, NULL, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
@@ -423,7 +419,7 @@ void test_ocre_container_detached_input(void)
 #endif
 
 	const struct ocre_container_args args = {.stdout_fd = stdout_pair[1]};
-	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "cat", NULL, true, &args, NULL);
 	const int rc = ocre_container_start(container, NULL);
 
 	/* It ends by itself, because its input is at the end */
@@ -473,7 +469,7 @@ void test_ocre_container_restart_policy(void)
 	int stdout_pair[2];
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, stdout_pair));
 
-	write_image(context, "cli.wasm", cli_wasm, sizeof(cli_wasm));
+	write_image(context, "cli", cli_wasm, sizeof(cli_wasm));
 
 	/* Each run writes a line and fails */
 
@@ -482,8 +478,7 @@ void test_ocre_container_restart_policy(void)
 		.restart = "on-failure:2",
 		.stdout_fd = stdout_pair[1],
 	};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "cli.wasm", "restart", true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "cli", "restart", true, &args, NULL);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -510,7 +505,7 @@ void test_ocre_container_restart_policy(void)
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
-	remove_image(context, "cli.wasm");
+	remove_image(context, "cli");
 	close_pair(stdout_pair);
 }
 
@@ -546,7 +541,7 @@ void test_ocre_container_logs(void)
 	const struct ocre_container_args args = {.argv = (const char *[]){ARG_TEST_STRING, NULL}};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* It was not started yet */
@@ -589,7 +584,7 @@ void test_ocre_container_logs_full(void)
 	const struct ocre_container_args args = {.argv = (const char *[]){"first", arg, arg, "last", NULL}};
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, true, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
@@ -607,8 +602,7 @@ void test_ocre_container_logs_full(void)
 void test_ocre_container_logs_explicit_output(void)
 {
 	const struct ocre_container_args args = {.stdout_fd = STDOUT_FILENO, .stderr_fd = STDERR_FILENO};
-	struct ocre_container *container =
-		ocre_context_create_container(context, "return0.wasm", NULL, true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "return0", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	/* The output goes somewhere else */
@@ -639,7 +633,7 @@ void test_ocre_container_foreground(void)
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
 
 	struct ocre_container *container =
-		ocre_context_create_container(context, "print_args.wasm", NULL, false, &args, NULL);
+		ocre_context_create_container(context, "print_args", NULL, false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, pair[1], pair[1]));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
@@ -686,7 +680,7 @@ void test_ocre_container_cancel(void)
 	TEST_ASSERT_EQUAL_INT(0, fcntl(cancel[1], F_SETFL, O_NONBLOCK));
 
 	const struct ocre_container_args args = {.stdin_fd = input[1]};
-	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, false, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "cat", NULL, false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	TEST_ASSERT_EQUAL_INT(1, write(cancel[0], "x", 1));
@@ -773,7 +767,7 @@ void test_ocre_container_attach(void)
 
 	open_terminal(terminal);
 
-	struct ocre_container *container = ocre_context_create_container(context, "cat.wasm", NULL, true, &args, NULL);
+	struct ocre_container *container = ocre_context_create_container(context, "cat", NULL, true, &args, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 

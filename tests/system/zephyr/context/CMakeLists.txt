@@ -10,11 +10,11 @@ list(APPEND ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_LIST_DIR}/../../../..)
 list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
-    "return0.wasm"
-    "return1.wasm"
-    "sleep5_return0.wasm"
-    "hello-world.wasm"
-    "filesystem.wasm"
+    "return0"
+    "return1"
+    "sleep5_return0"
+    "hello-world"
+    "filesystem"
 )
 
 include(../qemu.cmake)

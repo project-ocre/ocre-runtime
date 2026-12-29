@@ -163,7 +163,7 @@ void test_attach_input(void)
 {
 	static struct terminal terminal;
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 
 	/* The user sees what they type, and what the container writes */
 
@@ -200,7 +200,7 @@ void test_attach_without_controlling_terminal(void)
 {
 	static struct terminal terminal;
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	terminal_start(&terminal, "setsid -w " OCRE_CLI " attach id; echo status=$?");
 	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "hello\r");
@@ -217,7 +217,7 @@ void test_attach_several(void)
 {
 	static struct terminal first, second;
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	terminal_start(&first, OCRE_CLI " attach id");
 	terminal_start(&second, OCRE_CLI " attach --detach-keys ctrl-p,ctrl-q id");
 	terminal_expect_attached(&first);
@@ -256,7 +256,7 @@ void test_attach_several(void)
 
 void test_attach_streams(void)
 {
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm -e", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat -e", "id\n");
 
 	/* It copies the input to stderr. What is in stdout is only what a user would see while typing. */
 
@@ -269,7 +269,7 @@ void test_attach_in_background(void)
 {
 	static struct terminal terminal;
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	terminal_start(&terminal, "bash -c 'set -m; " OCRE_CLI
 				  " attach id & sleep 1; stty -a; read line; echo \"got <$line>\"; kill %1; wait %1'");
 	terminal_expect(&terminal, "Attached");
@@ -288,7 +288,7 @@ void test_attach_terminated(void)
 {
 	static struct terminal terminal;
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	terminal_start(&terminal, "sh -c 'echo pid=$$; exec " OCRE_CLI " attach id'; echo status=$?; stty -a");
 	terminal_expect(&terminal, "pid=");
 
@@ -340,7 +340,7 @@ static void terminate_attached(const char *command)
 void test_attach_terminated_with_a_full_terminal(void)
 {
 	attach_run("((while sleep 0.02 && seq 2000; do :; done) | " OCRE_CLI
-		   " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1",
+		   " run -n id cat > /dev/null 2>&1 &) ; sleep 1",
 		   "");
 	terminate_attached("exec " OCRE_CLI " attach id 2> /dev/null");
 }
@@ -371,7 +371,7 @@ void test_attach_with_other_signals(void)
 	const struct itimerval often = {.it_interval = {.tv_usec = 20000}, .it_value = {.tv_usec = 20000}};
 	const struct itimerval never = {0};
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	attach_run("(sleep 1; " OCRE_CLI " kill id) > /dev/null 2>&1 &", "");
 
 	struct ocre_container *container = ocre_context_get_container_by_id(context, "id", NULL);
@@ -397,7 +397,7 @@ void test_attach_without_input(void)
 
 	/* Only the output, because the input comes from somewhere else */
 
-	attach_run("((sleep 2; echo one; sleep 1) | " OCRE_CLI " run -n id cat.wasm > /dev/null 2>&1 &) ; sleep 1", "");
+	attach_run("((sleep 2; echo one; sleep 1) | " OCRE_CLI " run -n id cat > /dev/null 2>&1 &) ; sleep 1", "");
 	terminal_start(&terminal, OCRE_CLI " attach id");
 	terminal_expect_attached(&terminal);
 	terminal_type(&terminal, "two\r");
@@ -416,8 +416,7 @@ void test_attach_slow_reader(void)
 	 * container does not wait for it.
 	 */
 
-	attach_run("(sleep 1; seq 200000) | timeout 20 " OCRE_CLI
-		   " run -n id cat.wasm > large.txt & sleep 0.5; " OCRE_CLI
+	attach_run("(sleep 1; seq 200000) | timeout 20 " OCRE_CLI " run -n id cat > large.txt & sleep 0.5; " OCRE_CLI
 		   " attach id < /dev/null | (sleep 15; cat > /dev/null) & timeout 12 " OCRE_CLI
 		   " wait id; seq 200000 | cmp - large.txt && echo same; rm large.txt",
 		   "0\nsame\n");
@@ -427,7 +426,7 @@ void test_attach_many_times(void)
 {
 	/* Each one ends without saying goodbye. More than the number of clients at the same time. */
 
-	attach_run(OCRE_CLI " run -d -i -n id cat.wasm", "id\n");
+	attach_run(OCRE_CLI " run -d -i -n id cat", "id\n");
 	attach_run("for i in $(seq 20); do timeout -s KILL 0.1 " OCRE_CLI
 		   " attach id < /dev/null 2>&1 | grep Failed; done",
 		   "");
@@ -436,7 +435,7 @@ void test_attach_many_times(void)
 
 void test_attach_fails(void)
 {
-	attach_run(OCRE_CLI " create -n id return0.wasm", "id\n");
+	attach_run(OCRE_CLI " create -n id return0", "id\n");
 	attach_run(OCRE_CLI " attach id 2>&1 || echo failed",
 		   "Failed to attach to container: Container 'id' is not running\nfailed\n");
 	attach_run(OCRE_CLI " attach unknown 2>/dev/null || echo failed", "failed\n");
