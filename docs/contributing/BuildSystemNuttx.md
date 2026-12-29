@@ -75,6 +75,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-local-recv-end.patch` | The [remote control](../using/RemoteControl.md#nuttx-and-zephyr) uses all the CPU time after each command, until the client closes its connection |
 | `apps-redirection.patch` ([4489](https://github.com/apache/nuttx-apps/pull/4489)) | Some [redirections and pipes](../using/modes/monolithic.md#files-and-pipes) of the shell do not work |
 | `apps-dropbear-restart.patch` | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
+| `nuttx-sim-udp-reuse.patch` | In the simulator, two programs can have the same port for UDP |
 | `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](../using/vfs/drivers/tcp_server.md) for the network |
 | `nuttx-usrsock-cancel.patch` | In the simulator, NuttX stops if a program ends while it waits for the network |
 | `nuttx-usrsock-connect.patch` | In the simulator, a container believes that it is connected while the server has not answered yet |

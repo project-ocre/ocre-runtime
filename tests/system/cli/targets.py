@@ -124,8 +124,11 @@ class Target:
     #: Its random numbers come from a device of QEMU, which can be missing: start_without_random()
     has_random_device = False
 
-    #: It can find the address of "localhost"
+    #: "localhost" is the computer of the test
     has_localhost = True
+
+    #: It can find the address of "localhost"
+    knows_localhost = True
 
     #: It has enough memory for the URL of a redirection with any length
     has_long_urls = True
@@ -169,9 +172,6 @@ class Target:
 
     #: The driver net has the files for UDP
     has_udp = True
-
-    #: Only one program can have a port for UDP
-    has_exclusive_udp_ports = True
 
     #: The test sees the same address of a client as the container
     knows_clients = True
@@ -876,7 +876,8 @@ class Firmware(Zephyr):
             config = f.read()
         self.config = config
         qemu = "CONFIG_NET_QEMU_USER=y\n" in config
-        self.has_localhost = not qemu
+        # QEMU has no loopback interface, and without one, Zephyr does not know the name
+        self.has_localhost = self.knows_localhost = not qemu
         # Check build.sh
         self.certificates = os.path.join(
             build_dir, "..", "build.certificates")
@@ -962,6 +963,7 @@ class Board(Zephyr):
     start_delay = 5
 
     has_localhost = False
+    knows_localhost = False
     # The test can run in a container, for example in the Devcontainer. The board only sees the address of the computer.
     knows_clients = False
 
@@ -1083,8 +1085,7 @@ class Nuttx(Target):
         self.has_random_device = self.is_qemu
         self.has_secure_random = self.is_qemu
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
-        self.has_exclusive_udp_ports = self.is_qemu
-        self.knows_clients = not self.is_qemu
+        self.has_localhost = self.knows_clients = not self.is_qemu
         if not self.is_qemu:
             # The simulator of NuttX has some pins of its own
             self.pins = {**self.pins, "name=gpio1": ("", ",out")}
