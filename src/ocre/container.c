@@ -29,6 +29,7 @@
 #include <ocre/platform/log.h>
 #include <ocre/platform/path.h>
 #include <ocre/platform/stream.h>
+#include <ocre/platform/terminal.h>
 #include <ocre/platform/threads.h>
 #include <ocre/runtime/vtable.h>
 
@@ -50,7 +51,12 @@ LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 #define DEFAULT_RUNTIME		"wamr/wasip1"
 
 #define LOG_FOLLOW_INTERVAL_US	100000
-#define ATTACH_INTERVAL_US	20000
+
+/* How often to look for something typed or written. This has to be longer than CONFIG_TIMESLICE_SIZE of Zephyr: each
+ * time that a thread with a higher priority runs, a busy container gets a new time slice. So if this happens before its
+ * end, the other containers would never run.
+ */
+#define ATTACH_INTERVAL_US	50000
 
 /* How often to look if a wait is cancelled. It begins with the first one, and becomes slower. */
 #define CANCEL_INTERVAL_MS	50
@@ -111,12 +117,14 @@ struct ocre_container {
 	struct logged_stream logged[2];
 	bool ending;	   /* Somebody is telling it to end, so its output does not wait for a reader */
 	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
-	int stdin_fd;	   /* What it reads. If it is interactive, this is a new one for each run. */
+	int stdin_fd;	   /* What it reads, if run_input is -1 */
 	bool interactive;  /* It reads what is typed by who is attached */
+	int run_input;	   /* What it reads if somebody types this. There is a new one for each run. */
 	int input;	   /* Our end for this. -1 while the container does not run, and after Ctrl-D. */
 	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
-	int own_input; /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
-	int files[3];  /* Only for one run. Check ocre_container_set_files(). -1 for the ones that it does not have. */
+	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
+	int typed_input; /* The same where it cannot read this itself, so who waits for it does this. -1 if not. */
+	int files[3]; /* Only for one run. Check ocre_container_set_files(). -1 for the ones that it does not have. */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -149,7 +157,7 @@ static int open_empty_input(struct ocre_container *container)
 	return container->empty_input;
 }
 
-/* Create the input for who attaches to the container. If it fails, the container cannot run. */
+/* Create the input for who types it. If it fails, the container cannot run. */
 static void open_input_locked(struct ocre_container *container)
 {
 	int pair[2];
@@ -164,7 +172,7 @@ static void open_input_locked(struct ocre_container *container)
 	fcntl(pair[0], F_SETFL, O_NONBLOCK);
 
 	container->input = pair[0];
-	container->stdin_fd = pair[1];
+	container->run_input = pair[1];
 }
 
 /* What the container did not read is lost, as in a terminal of Linux. The next run gets a new input. */
@@ -175,9 +183,9 @@ static void close_input_locked(struct ocre_container *container)
 		container->input = -1;
 	}
 
-	if (container->interactive && container->stdin_fd >= 0) {
-		close(container->stdin_fd);
-		container->stdin_fd = -1;
+	if (container->run_input >= 0) {
+		close(container->run_input);
+		container->run_input = -1;
 	}
 }
 
@@ -210,6 +218,13 @@ static bool wait_for_reader(int fd, const bool *ending)
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 
 #define CAN_ATTACH true
+
+#ifndef CONFIG_OCRE_CONTAINER_INPUT
+/* A container that is not detached cannot read the terminal itself. So who waits for it reads the terminal, and gives
+ * it to the container in the same way as for who is attached.
+ */
+#define CAN_TYPE_INPUT
+#endif
 
 /* Called from the threads of the container. Returns false if who waits for the container does not read its output. */
 static bool log_output(void *arg, const void *data, size_t len)
@@ -546,7 +561,7 @@ static void set_running_locked(struct ocre_container *container)
 	container->start_time = ocre_now_ms();
 	container->starting = true;
 
-	if (container->interactive && container->files[STDIN_FILENO] < 0) {
+	if ((container->interactive || container->typed_input >= 0) && container->files[STDIN_FILENO] < 0) {
 		open_input_locked(container);
 	}
 }
@@ -629,7 +644,8 @@ static bool next_step_locked(struct ocre_container *container)
 static int run_container(struct ocre_container *container)
 {
 	const int file = container->files[STDIN_FILENO];
-	const int stdin_fd = file >= 0 ? file : container->stdin_fd;
+	const bool typed = container->interactive || container->typed_input >= 0;
+	const int stdin_fd = file >= 0 ? file : typed ? container->run_input : container->stdin_fd;
 
 	if (stdin_fd < 0) {
 		/* Somebody could wait until the runtime engine is ready */
@@ -1165,9 +1181,11 @@ struct ocre_container *ocre_container_create(const char *img_path, const char *r
 	}
 
 	container->input = -1;
+	container->run_input = -1;
 	container->stdin_fd = -1;
 	container->empty_input = -1;
 	container->own_input = -1;
+	container->typed_input = -1;
 	container->references = 1;
 	container->detached = detached;
 
@@ -1451,6 +1469,18 @@ static int create_thread(struct ocre_container *container)
 #endif
 }
 
+/* Who types something for a container */
+struct attached {
+	struct ocre_container *container;
+	int stdin_fd;
+	int stdout_fd;
+	bool raw; /* The input is not a terminal, so there are no keys and no lines */
+	struct ocre_detach_keys keys;
+	struct ocre_line line;
+	size_t sent; /* How much of a complete line the container has already got */
+	bool complete;
+};
+
 /* Only for something that does not block. Otherwise, it only means that there was nothing to read. */
 static bool is_gone(ssize_t len)
 {
@@ -1471,15 +1501,20 @@ static bool is_cancelled(int cancel_fd)
 	return len >= 0 || is_gone(len);
 }
 
+#ifdef CAN_TYPE_INPUT
+static bool send_typed(struct attached *attached);
+#endif
+
 /* Wait for the end of the container, or for the next time to look if this is cancelled. Returns 1 if it is cancelled.
+ * If the container reads what somebody types, attached is about them, until there is no more. Otherwise it is NULL.
  *
  * Nothing can wait for a condition and for a file descriptor at the same time. On Zephyr, not even poll() can wait for
  * a key of the shell.
  */
 static int wait_or_cancel_locked(struct ocre_container *container, const struct waiter *waiter, int cancel_fd,
-				 int64_t *interval_ms)
+				 struct attached **attached, int64_t *interval_ms)
 {
-	if (cancel_fd < 0) {
+	if (cancel_fd < 0 && !*attached) {
 		const int rc = pthread_cond_wait(&container->cond_stop, &container->mutex);
 
 		if (rc) {
@@ -1493,13 +1528,21 @@ static int wait_or_cancel_locked(struct ocre_container *container, const struct 
 
 	unlock(container);
 	const bool cancelled = is_cancelled(cancel_fd);
+#ifdef CAN_TYPE_INPUT
+	*attached = *attached && !cancelled && send_typed(*attached) ? *attached : NULL;
+#endif
 	lock(container);
 
 	if (waiter->exited || cancelled) {
 		return waiter->exited ? 0 : 1;
 	}
 
-	const int rc = wait_until_locked(container, ocre_now_ms() + *interval_ms);
+	const int rc =
+		wait_until_locked(container, ocre_now_ms() + (*attached ? ATTACH_INTERVAL_US / 1000 : *interval_ms));
+
+	if (rc == ETIMEDOUT && *attached) {
+		return 0;
+	}
 
 	if (rc == ETIMEDOUT) {
 		*interval_ms = 2 * *interval_ms < LAST_CANCEL_INTERVAL_MS ? 2 * *interval_ms : LAST_CANCEL_INTERVAL_MS;
@@ -1525,7 +1568,8 @@ static void set_status_error(struct ocre_error *error, const struct ocre_contain
 }
 
 /* The container can be removed while this waits, so the caller has to hold it. Returns 1 if it was cancelled. */
-static int wait_locked(struct ocre_container *container, int *status, int cancel_fd, struct ocre_error *error)
+static int wait_locked(struct ocre_container *container, int *status, int cancel_fd, struct attached *attached,
+		       struct ocre_error *error)
 {
 	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN || container->status == OCRE_CONTAINER_STATUS_CREATED ||
 	    container->status == OCRE_CONTAINER_STATUS_ERROR) {
@@ -1549,7 +1593,7 @@ static int wait_locked(struct ocre_container *container, int *status, int cancel
 	LOG_INF("Waiting for container '%s'", container->id);
 
 	while (!waiter.exited) {
-		const int rc = wait_or_cancel_locked(container, &waiter, cancel_fd, &interval_ms);
+		const int rc = wait_or_cancel_locked(container, &waiter, cancel_fd, &attached, &interval_ms);
 		if (rc) {
 			LL_DELETE(container->waiting, &waiter);
 
@@ -1649,13 +1693,27 @@ static int start_container(struct ocre_container *container, bool *not_started, 
 		if (!container->detached) {
 			/* This will block until the container thread exits */
 
-			ret = wait_locked(container, exit_status, cancel_fd, error);
+			struct attached attached = {
+				.container = container,
+				.stdin_fd = container->typed_input,
+				.stdout_fd = container->foreground[0],
+			};
+
+			ret = wait_locked(container, exit_status, cancel_fd, container->input >= 0 ? &attached : NULL,
+					  error);
 			if (ret > 0) {
 				/* It goes on, but the files belong to the caller. So now it is as for a detached one.
 				 */
 
 				for (int i = 0; i < 2; i++) {
 					__atomic_store_n(&container->foreground[i], -1, __ATOMIC_RELAXED);
+				}
+
+				/* Nobody types anything more for it, so it finds the end */
+
+				if (container->input >= 0) {
+					close(container->input);
+					container->input = -1;
 				}
 			}
 		} else if (exit_status) {
@@ -1934,7 +1992,7 @@ int ocre_container_wait(struct ocre_container *container, int *status, int cance
 
 	container->references++;
 
-	int ret = wait_locked(container, status, cancel_fd, error);
+	int ret = wait_locked(container, status, cancel_fd, NULL, error);
 
 	release_locked(container);
 
@@ -2120,18 +2178,6 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 	return ret < 0 && ret != READER_IS_GONE ? -1 : 0;
 }
 
-/* Who is attached to a container */
-struct attached {
-	struct ocre_container *container;
-	int stdin_fd;
-	int stdout_fd;
-	bool raw; /* The input is not a terminal, so there are no keys and no lines */
-	struct ocre_detach_keys keys;
-	struct ocre_line line;
-	size_t sent; /* How much of a complete line the container has already got */
-	bool complete;
-};
-
 /* Send the line to the container. If it does not read, we try again later. */
 static void send_line(struct attached *attached)
 {
@@ -2179,11 +2225,33 @@ static bool read_raw(struct attached *attached)
 		return is_gone(len);
 	}
 
+	if (!attached->container->interactive) {
+		return false;
+	}
+
 	line->len = len;
 	attached->complete = true;
 	send_line(attached);
 
 	return false;
+}
+
+/* What is typed while a line waits for the container is lost, and so is everything after the end of its input */
+static void type_key(struct attached *attached, char key)
+{
+	char echo[OCRE_LINE_ECHO_MAX];
+	size_t echo_len;
+
+	if (attached->complete) {
+		return;
+	}
+
+	attached->complete = ocre_util_line_type(&attached->line, key, echo, &echo_len);
+	write_all(attached->stdout_fd, echo, echo_len, NULL);
+
+	if (attached->complete) {
+		send_line(attached);
+	}
 }
 
 /* Returns true if the user wants to leave, or is gone */
@@ -2201,30 +2269,75 @@ static bool read_keys(struct attached *attached)
 	bool left = ocre_util_detach_keys_match(&attached->keys, keys, typed, input, &len);
 
 	for (size_t i = 0; i < len; i++) {
-		char echo[OCRE_LINE_ECHO_MAX];
-		size_t echo_len;
-
 		if (input[i] == CTRL_C) {
 			ocre_container_kill(attached->container, NULL);
 			break;
 		}
 
-		/* What is typed while a line waits for the container is lost, except for the keys above */
-
-		if (!attached->container->interactive || attached->complete) {
-			continue;
-		}
-
-		attached->complete = ocre_util_line_type(&attached->line, input[i], echo, &echo_len);
-		write_all(attached->stdout_fd, echo, echo_len, NULL);
-
-		if (attached->complete) {
-			send_line(attached);
+		if (attached->container->interactive) {
+			type_key(attached, input[i]);
 		}
 	}
 
 	return left;
 }
+
+#ifdef CAN_TYPE_INPUT
+/* For a container that is not detached. Returns false if there is no more. */
+static bool send_typed(struct attached *attached)
+{
+	bool more = true;
+	const bool terminal = ocre_platform_is_terminal(attached->stdin_fd);
+
+	/* If somebody always has more, the wait for the container still has to look for other things */
+
+	for (int i = 0; i < 16; i++) {
+		char data[16];
+		struct ocre_line *line = &attached->line;
+
+		if (attached->complete) {
+			send_line(attached);
+		}
+
+		if (attached->complete && !terminal) {
+			/* Nothing can be lost, so do not read more than what the container takes */
+
+			return true;
+		}
+
+		if (!more) {
+			return false;
+		}
+
+		const ssize_t len = ocre_platform_read_available(attached->stdin_fd, terminal ? data : line->text,
+								 terminal ? sizeof(data) : sizeof(line->text));
+
+		if (len < 0 && !is_gone(len)) {
+			return true;
+		}
+
+		if (len <= 0 || !terminal) {
+			/* Without a text, this is the end */
+
+			line->len = len > 0 ? len : 0;
+			attached->sent = 0;
+			attached->complete = true;
+			more = len > 0;
+			continue;
+		}
+
+		/* After Ctrl-D, the container does not get them, but the caller still looks for Ctrl-C there */
+
+		for (ssize_t j = 0; j < len; j++) {
+			if (data[j] != CTRL_C) {
+				type_key(attached, data[j]);
+			}
+		}
+	}
+
+	return true;
+}
+#endif
 
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys, struct ocre_error *error)
@@ -2330,6 +2443,11 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 
 	if (container->status == OCRE_CONTAINER_STATUS_UNKNOWN) {
 		LOG_DBG("Container '%s' was removed", container->id);
+#ifdef CAN_TYPE_INPUT
+	} else if (!container->detached && container->stdin_fd == STDIN_FILENO) {
+		container->typed_input = stdin_fd;
+		ret = 0;
+#endif
 	} else if (container->own_input < 0) {
 		LOG_ERR("The input of container '%s' cannot be changed", container->id);
 #ifdef CONFIG_OCRE_CONTAINER_INPUT

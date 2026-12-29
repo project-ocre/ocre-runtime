@@ -47,7 +47,7 @@ The client library needs `CONFIG_SYSTEM_OCRE_DAEMON`. It is only in the firmware
 | `ocre_create_context()` | Opens the working directory that you give | Ignores it. `ocred` has its own one |
 | `ocre_destroy_context()` | Ends the containers | Does nothing with the containers. They are kept until they are removed |
 | `ocre_context_start_at_boot()`, `ocre_context_stop_containers()` | They are there | They do not exist. `ocred` starts and stops the containers itself |
-| `ocre_container_set_input()` | Only on NuttX | It does not exist. The input of a container is the one of the client that starts it |
+| `ocre_container_set_input()` | Only on NuttX and Zephyr | Only for the next start, and only for a container that is not detached. Without it, the input is the one of your program |
 | `ocre_container_logs()`, `ocre_container_attach()` | Only on NuttX and Zephyr | Yes |
 | The [reason of a failure](OcreLibrary.md#why-something-failed) | From the library itself | From `ocred`. If it is not running, or refuses the connection, this is the reason |
 | [`cancel_fd`](OcreLibrary.md#cancel-a-call-that-waits) | It can take half a second until the call returns | The call returns at once. If this is right after the start, `ocred` can still be about to start the container, so its status can be `CREATED` for a moment |

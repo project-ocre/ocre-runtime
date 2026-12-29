@@ -98,6 +98,21 @@ target_compile_definitions(test_container_log PRIVATE
     CONFIG_OCRE_CONTAINER_INPUT
 )
 
+# The input of a container that is not detached, as on Zephyr
+ocre_add_unit_test(container_input
+    SOURCES container_input.c fake_stream.c ../../../src/ocre/container.c
+    LIBRARIES OcreTestLibrary OcrePlatform uthash
+)
+
+target_include_directories(test_container_input PRIVATE
+    ../../../src/ocre
+)
+
+target_compile_definitions(test_container_input PRIVATE
+    CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+    CONFIG_OCRE_CONTAINER_LOG_SIZE=512
+)
+
 ocre_add_unit_test(storage
     SOURCES storage.c
     LIBRARIES OcreTestLibrary
