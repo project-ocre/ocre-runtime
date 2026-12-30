@@ -42,6 +42,10 @@ class Registry:
         self.referrers = {}
         #: An old registry does not know them. Then the list has the digest of the image as its tag.
         self.has_referrers = True
+        #: With this, it still answers the question for them, with an empty list
+        self.answers_referrers = False
+        #: How many of them are in one answer, which then has the address of the next one. None for all of them.
+        self.page_size = None
         #: The user and the password. None if everything is public.
         self.login = None
         #: What was asked for, in this order: a name with a tag, or a digest, or "token"
@@ -59,6 +63,8 @@ class Registry:
         #: Files with another content than the one of their digest
         self.damaged = set()
         self.token = "token-of-the-test"
+        #: The server that gives the tokens, or None for this one
+        self.realm = None
         self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         self.host = f"{host}:{self.server.server_address[1]}"
         self.scheme = "https" if context else "http"
@@ -114,14 +120,15 @@ class Registry:
             self.give_token(request)
         elif not self.is_allowed(request):
             self.send(request, 401, b"{}", {
-                "WWW-Authenticate": f'Bearer realm="{self.scheme}://{self.host}/token",service="test"'})
+                "WWW-Authenticate": f'Bearer realm="{self.realm or f"{self.scheme}://{self.host}"}/token",service="test"'})
         elif path == "/v2/":
             self.send(request, 200, b"{}")
         elif self.status:
             self.send(request, self.status, b"{}", self.headers)
-        elif (match := REFERRERS.match(path)) and self.has_referrers:
+        elif (match := REFERRERS.match(path)) and (self.has_referrers or self.answers_referrers):
             self.requests.append("referrers")
-            self.send_referrers(request, match[2])
+            self.send_referrers(
+                request, match[2] if self.has_referrers else None)
         elif (match := TAG.match(path)) and match[2].startswith("sha256-") and not self.has_referrers:
             self.requests.append("tag of referrers")
             self.send_referrers(request, match[2].replace("-", ":"))
@@ -129,9 +136,18 @@ class Registry:
             self.send_file(request, path)
 
     def send_referrers(self, request, digest):
+        entries = self.referrers.get(digest, [])
+        headers = {}
+        if self.page_size:
+            # The number of the first one is in the address
+            path, _, start = request.path.partition("?from=")
+            end = int(start or 0) + self.page_size
+            if end < len(entries):
+                headers["Link"] = f'<{path}?from={end}>; rel="next"'
+            entries = entries[int(start or 0):end]
         index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
-                 "manifests": self.referrers.get(digest, [])}
-        self.send(request, 200, json.dumps(index).encode())
+                 "manifests": entries}
+        self.send(request, 200, json.dumps(index).encode(), headers)
 
     def send_file(self, request, path):
         match = DIGEST.match(path)

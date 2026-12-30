@@ -1461,6 +1461,20 @@ class Registries(TestCase):
         self.assertEqual(2, len(self.registry.storage.requests))
         self.assertEqual([], self.registry.storage.authorizations)
 
+    def test_storage_wants_password(self):
+        # The storage could belong to somebody else, who says where the password should go
+        thief = self.serve()
+        self.registry.storage = self.serve()
+        self.registry.storage.login = ("user", "secret")
+        self.registry.storage.realm = f"http://{thief.host}"
+        self.registry.login = ("user", "secret")
+        self.use_http()
+        self.addCleanup(first.run, f"ocre logout {self.registry.host}")
+        self.log_in("secret")
+        self.assertRefused("The server answered with the status 401")
+        self.assertEqual([], thief.requests)
+        self.assertEqual([], self.registry.storage.authorizations)
+
     def test_lost_connection(self):
         self.registry.lost_after = 3000
         self.registry.lost_count = 2
@@ -1509,6 +1523,10 @@ class Registries(TestCase):
         self.assertFalse(success)
         self.assertRegex(output, f"^Failed to pull '{self.name}': Line 2 of '.*/registries' is not valid: "
                          f"'{self.registry.host}'\n$")
+        # A mirror is a name, and not a URL
+        self.write_settings("registry.invalid=mirror=http://mirror.invalid")
+        self.fails(f"ocre pull {self.name}", "/registries' is not valid: "
+                   "'registry.invalid=mirror=http://mirror.invalid'\n")
         self.assertEqual(before, self.images())
 
     def test_warning(self):
@@ -1536,6 +1554,20 @@ class Registries(TestCase):
         self.ok(f"ocre pull {name}", timeout=60)
         self.assertEqual("hub/user/cli:2.0", self.registry.requests[0])
         self.assertEqual("user/cli:2.0", other.requests[0])
+
+    def test_damaged_mirror(self):
+        mirror = self.serve()
+        mirror.add("user/cli:1.0", images["registry.tar"])
+        blob = next(digest for digest,
+                    data in mirror.blobs.items() if len(data) > 5000)
+        mirror.damaged.add(blob)
+        self.write_settings(f"{mirror.host}=plain-http",
+                            f"{self.registry.host}=mirror={mirror.host},plain-http")
+        self.assertDownloaded(self.digest, f"ocre pull {self.name}")
+        self.assertIn(blob, mirror.requests)
+        self.assertEqual([blob], self.registry.requests)
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
 
 
 class Signatures(TestCase):
@@ -1606,6 +1638,58 @@ class Signatures(TestCase):
                     f"ocre run --rm {self.name} out hello"))
                 self.ok(f"ocre image rm {self.name}")
 
+    def test_old_signature(self):
+        # The registry answers the question for the signatures now, but it could not when the image was signed
+        self.trust(self.ours)
+        self.registry.has_referrers = False
+        self.registry.answers_referrers = True
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], self.ours))
+        self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+        self.assertSigned()
+
+    def test_many_referrers(self):
+        # Other things can belong to an image too, and the signature is on the last page
+        self.trust(self.ours)
+        digest = self.registry.add("user/cli:1.0", images["registry.tar"])
+        self.registry.referrers[digest].extend(
+            {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": f"sha256:{i:064x}", "size": 2,
+             "artifactType": "text/x-list-of-parts"} for i in range(70))
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], self.ours))
+        for page_size in (None, 30):
+            with self.subTest(page_size=page_size):
+                self.registry.page_size = page_size
+                self.registry.requests.clear()
+                self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+                self.assertEqual(
+                    3 if page_size else 1, self.registry.requests.count("referrers"))
+                self.assertSigned()
+                self.ok(f"ocre image rm {self.name}")
+
+    def test_two_keys(self):
+        # The image was signed with both, so the second key can take the place of the first one
+        self.registry.add("user/cli:1.0", sign_image(
+            images["registry.tar"], self.other, self.ours))
+        self.trust(self.ours)
+        self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+        self.assertSigned()
+        self.stop_trusting()
+        self.trust(self.other, "trust/other.pem")
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
+        self.assertSigned("trust/other.pem")
+
+    def test_name_of_key(self):
+        # cosign writes a cosign.pub. It must not be ignored, or every image would be accepted.
+        self.trust(self.ours, "trust/cosign.pub")
+        self.refuses("ocre run --rm cli out new",
+                     f"Failed to create container: {self.UNSIGNED}")
+        target.write_configuration("trust/README", "This is not a key")
+        self.addCleanup(self.stop_trusting, "trust/README")
+        self.fails("ocre run --rm cli out new",
+                   "trust/README' is not a public key of the type ECDSA P-256")
+
     def test_signature_of_other_image(self):
         # The signature is valid, but somebody has moved it to another image
         self.trust(self.ours)
@@ -1654,11 +1738,14 @@ class Signatures(TestCase):
         # Another key takes the place of the first one, and the image was signed with both
         self.stop_trusting()
         self.trust(self.other, "trust/other.pem")
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
+        self.assertSigned("trust/other.pem")
+        # Nobody has signed it with this one
+        self.stop_trusting("trust/other.pem")
+        self.trust(self.create_key("third"), "trust/third.pem")
         self.refuses(f"ocre run --rm {self.name} out hello",
                      f"Failed to create container: {self.OTHER_KEY}")
-        self.ok(
-            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
-        self.assertSigned("trust/other.pem")
 
     @needs("has_network")
     def test_save(self):
