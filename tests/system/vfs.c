@@ -1021,15 +1021,31 @@ void test_end_waiting_for_pipe(void)
 static int server_stop[2];
 static pthread_t server;
 
-static int listen_locally(int backlog, int *port)
+/* The port is 0 if the system has to choose it. Returns negative if somebody has this port. */
+
+static int bind_locally(int port)
 {
-	struct sockaddr_in address = {.sin_family = AF_INET};
-	socklen_t len = sizeof(address);
+	struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port)};
 	int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
 	inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(0, bind(fd, (struct sockaddr *)&address, sizeof(address)));
+
+	if (bind(fd, (struct sockaddr *)&address, sizeof(address))) {
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
+static int listen_locally(int backlog, int *port)
+{
+	struct sockaddr_in address;
+	socklen_t len = sizeof(address);
+	int fd = bind_locally(0);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 
 	if (backlog >= 0) {
 		TEST_ASSERT_EQUAL_INT(0, listen(fd, backlog));
@@ -1132,13 +1148,23 @@ void test_tcp_client(void)
 	close(closed);
 }
 
-/* A port where nobody listens */
+/* A port where nobody listens. Until the container uses it, the system must not give it to another program. So it is
+ * not one of those that the system chooses, which begin at 32768 on Linux.
+ */
 
 static int find_port(void)
 {
+	int fd;
 	int port;
 
 	close(listen_locally(-1, &port));
+	port = 20000 + port % 10000;
+
+	while ((fd = bind_locally(port)) < 0) {
+		TEST_ASSERT_LESS_THAN_INT(32768, ++port);
+	}
+
+	close(fd);
 
 	return port;
 }
