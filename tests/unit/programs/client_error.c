@@ -295,6 +295,13 @@ static void test_answers(void)
 	ASSERT_SUCCEEDS(!ocre_context_load_image(context, 0, NULL, &options, &error));
 	TEST_ASSERT_EQUAL_STRING("a:1\nb:2\n", answered);
 
+	/* The first one was stored before the failure */
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 error failed\nname=a:1\nmessage=It is damaged\n\n";
+	ASSERT_FAILS(FAILED, "It is damaged", ocre_context_load_image(context, 0, NULL, &options, &error) == -1);
+	TEST_ASSERT_EQUAL_STRING("a:1\n", answered);
+
 	answered[0] = '\0';
 	next_answer = "ocre 1 ok\nname=a:1\nenv=A=1\\n2\na_name_that_is_longer_than_all_that_we_know=x\n\n";
 	ASSERT_SUCCEEDS(!ocre_context_inspect_image(context, "a", add_field, NULL, &error));

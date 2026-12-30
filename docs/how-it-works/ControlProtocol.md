@@ -157,7 +157,9 @@ If the image needs more than what is given, the answer is `error failed`, with a
 
 `load` reads the first file, which is a tar file with the [layout of OCI](../containers/ImageFormat.md#words). It only reads forward, so this can be a pipe. With `url`, the daemon downloads the file itself, and does not read the first one. With `name`, the image gets this name, and not the one in the file. The answer has a `name` for each image that was stored.
 
-If the client closes the connection while the daemon reads the file, nothing is stored. After that, the daemon stores the images, also if nobody waits for the answer. So a client that has lost the connection does not know the result, and has to ask with `images`.
+The daemon stores the images one after the other. If one fails, the ones before it stay, and the answer has their `name` together with the `message`.
+
+If the client closes the connection while the daemon reads the file, the daemon stops. Usually, nothing is stored then. But the file can already be complete, and `ocred` on NuttX always finishes a download. So a client that has lost the connection does not know the result, and has to ask with `images`.
 
 `save` writes such a file to the second one, for the images in `name`. If it fails in the middle, the file is not complete, and the client should remove it.
 

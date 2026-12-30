@@ -38,6 +38,7 @@ static bool foreground_kept;
 
 /* What the download does */
 static bool download_fails;
+static bool second_image_fails;
 static char downloaded[256];
 
 int ocre_context_download_image(struct ocre_context *ctx, const char *url, const char *name, int messages_fd,
@@ -54,6 +55,12 @@ int ocre_context_download_image(struct ocre_context *ctx, const char *url, const
 	}
 
 	options->loaded(options->loaded_arg, "a:1");
+
+	if (second_image_fails) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Problem with the second one");
+		return -1;
+	}
+
 	options->loaded(options->loaded_arg, "b:2");
 
 	return 0;
@@ -160,6 +167,7 @@ void setUp(void)
 	foreground_count = 0;
 	foreground_kept = false;
 	download_fails = false;
+	second_image_fails = false;
 	fake_stream_reset();
 	open_pipe(keyboard);
 	open_pipe(screen);
@@ -670,6 +678,10 @@ static void test_download(void)
 	expect(errors[0], "100%");
 	ASSERT_ANSWER("ok\nname=a:1\nname=b:2", "load\nurl=http://host/file");
 	TEST_ASSERT_EQUAL_STRING("http://host/file - -", downloaded);
+
+	/* The first one is stored */
+	second_image_fails = true;
+	ASSERT_ANSWER("error failed\nname=a:1\nmessage=Problem with the second one", "load\nurl=http://host/file");
 
 	download_fails = true;
 	ASSERT_ERROR("failed", "Problem with 'http://host/file'", "load\nurl=http://host/file");

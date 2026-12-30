@@ -324,6 +324,19 @@ def make_image(name, program, files=(), arguments=(), tag="latest", more=None, a
     return layout.to_bytes()
 
 
+def join_images(*files):
+    """One file with the images of all these files"""
+    layout = ocre_image.Layout()
+    for data in files:
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(data)
+            file.flush()
+            other = ocre_image.Layout.read(file.name)
+        layout.blobs.update(other.blobs)
+        layout.images += other.images
+    return layout.to_bytes()
+
+
 def digest_of_image(data):
     """The digest of the only image in a file, and the size of its layer"""
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -1022,6 +1035,22 @@ class Images(TestCase):
         self.ok("ocre start c")
         self.assertEqual("0\n", self.ok("ocre wait c"))
         self.assertEqual("a b\n", self.ok("ocre logs c"))
+
+    @needs("has_network")
+    def test_second_fails(self):
+        """The images before it are stored, and the user knows which ones"""
+        broken = make_image("broken", read_app("cli"), more={
+                            "Entrypoint": ["/missing.wasm"]})
+        images["both.tar"] = join_images(images["data.tar"], broken)
+        self.addCleanup(images.pop, "both.tar")
+        output, success = first.run(
+            f"ocre load {server.url('both.tar')}", timeout=60)
+        self.assertFalse(success)
+        self.assertIn("Loaded data:latest\n", output)
+        self.assertIn("Failed to load image: ", output)
+        self.assertImage("data", images["data.tar"])
+        self.assertNotIn("broken:latest", self.images())
+        self.ok("ocre image rm data")
 
     @needs("has_network")
     def test_save(self):
