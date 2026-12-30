@@ -57,6 +57,23 @@ They do not test the start of a real computer. A `docker kill` also does not los
 
 systemd needs the capability `SYS_ADMIN`, and to write to its own control groups. So do not run other programs in these containers that you do not trust.
 
+## Other tools for OCI images
+
+`tests/packages/test_compatibility.py` exchanges [images](../../using/Images.md) with the real tools: Podman with crun, Docker, containerd, skopeo, oras, wkg and cosign, and with two registries. It needs Docker with the [containerd image store](https://docs.docker.com/engine/storage/containerd/), and the packages for Fedora:
+
+```sh
+packages/build.sh rpm
+tests/packages/test_compatibility.py
+```
+
+To only run some of the tests, add for example `Images` or `Signatures.test_cosign`.
+
+- `Images`: Ocre pulls and loads what the others have built, copied or saved. The digest stays the same. It uses the logins that Podman and Docker have saved.
+- `Signatures`: Ocre accepts what cosign has signed, also after a copy with oras, and refuses the image without the signature. cosign accepts an image after `ocre save`.
+- `SavedImages`: the others read what `ocre save` writes, and Podman runs it.
+
+The container with the tools comes from `ocre-sdk/tools/oci_tools.py`, with fixed versions. The Ocre SDK has the same tests for [`ocre-image`](../../using/cli/ocre-image.md).
+
 ## OCI image
 
 `tests/packages/test_image.py` tests the [OCI image](../../using/OciImage.md). Build it first, with any name:
