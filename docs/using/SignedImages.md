@@ -59,26 +59,29 @@ The first three commands are only needed once: `cosign` has its own format for a
 
 ### In GitHub Actions
 
-Nobody can type a password there, so the secret has the key without one. Create it once:
+Nobody can type a password there, so the secret has the key without one. Everybody who can change a workflow that gets the secret can use the key. So put it in an [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) that only your protected branches and tags can use. Create this environment first, in the settings of the repository, for example with the name `release`. Then add the secret, once:
 
 ```sh
 openssl pkey -in release.key -out plain.key
-gh secret set IMAGE_KEY < plain.key
+gh secret set IMAGE_KEY --env release < plain.key
 rm plain.key
 ```
 
-Then write it to a file that only this job can read:
+In the workflow, the job has to name the environment. Write the key to a file that only this job can read:
 
 ```yaml
-- run: |
-    umask 077
-    printf '%s\n' "$KEY" > "$RUNNER_TEMP/release.key"
-    ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key "$RUNNER_TEMP/release.key" hello.wasm
-  env:
-    KEY: ${{ secrets.IMAGE_KEY }}
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/release.key"
+          ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key "$RUNNER_TEMP/release.key" hello.wasm
+        env:
+          KEY: ${{ secrets.IMAGE_KEY }}
 ```
-
-Everybody who can change the workflow can use this key. So put the secret in an environment of GitHub that only your protected branches and tags can use.
 
 ### Check a signature
 
@@ -124,7 +127,7 @@ Then:
 
 - **An image without a valid signature is refused,** by `ocre pull`, `ocre load`, `ocre create` and `ocre run`. This is also so for images that were already here: pull or load them again to get their signature.
 - **If there is no key, or if one is not valid or cannot be read, every image is refused.** The daemon and the firmware write a warning into their log when they start, such as `All images are refused. Only signed images are accepted, but there is no key in '/etc/ocre/trust'`.
-- **A container that already exists still starts.** Its image is only checked when it is created. If this was before you turned on the option, nobody has checked it, so look at `ocre ps -a` and remove the ones that you do not trust.
+- **A container that already exists still starts.** Its image is only checked when it is created. If this was before you turned on the option, nobody has checked it, so look at `ocre ps` and remove the ones that you do not trust.
 
 The messages:
 
@@ -140,6 +143,7 @@ The messages:
 1. Sign the new versions of the images with both keys.
 2. Add the new public key to the devices.
 3. When all the devices have the new key and these images, remove the old one from them.
+4. If you have signed an image again without a new version, run `ocre pull NAME` on each device that already has it. Do this after step 3: while a signature that is here is still valid, the new one is not downloaded. A device without a registry needs a new file, with `ocre load`.
 
 Ocre keeps up to 8 signatures of an image, so it is still accepted without the old key. A signature that is added later is only downloaded if none of the ones that are here is valid. If a [mirror](Images.md#certificates-mirrors-and-http) has none that is valid, Ocre also asks the registry itself.
 

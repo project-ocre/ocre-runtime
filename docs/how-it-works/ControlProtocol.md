@@ -157,7 +157,7 @@ The options are in the [reference of the commands](../using/cli/ocre.md#ocre-con
 
 If the image needs more than what is given, the answer is `error failed`, with a `message` for each line of the [list](../using/Images.md#what-an-image-needs). `warning` in the answer is a text for the user, without the word `Warning:` at the beginning.
 
-The option `--pull` of `ocre create` and `ocre run` is not a part of the protocol. The client does it: with `missing`, it asks with `images` if the image is here, and sends `pull` if not. With `always`, it always sends `pull` first.
+The option `--pull` of `ocre create` and `ocre run` is not a part of the protocol. The client does it: with `missing`, it asks with `images` if the image is here, and sends `pull` if not. With `always`, it always sends `pull` first. A name without a registry, such as `hello:1.0`, is only for an image that is already here, so the client never sends `pull` for it.
 
 ### load and save
 

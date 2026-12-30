@@ -121,7 +121,8 @@ src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/s
 After you flash it and connect to the network:
 
 ```
-nsh> ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
+nsh> ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+nsh> ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 ## Memory
