@@ -16,16 +16,31 @@
 /* On Linux, the shared heap of the programs stays in the memory until the next boot. Returns 0 if there was one. */
 static inline int remove_shared_heap(const char *workdir)
 {
-	char name[64];
+	char path[4096];
+	char name[96];
+	char id[33] = "";
 	struct stat st;
+	int ret = -1;
 
-	if (stat(workdir, &st)) {
+	/* The name has what is in this file, and which directory it is */
+
+	snprintf(path, sizeof(path), "%s/shared-heap", workdir);
+
+	FILE *file = fopen(path, "r");
+
+	if (!file) {
 		return -1;
 	}
 
-	snprintf(name, sizeof(name), "/ocre-shared-heap-%jx-%jx", (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
+	if (fread(id, 1, sizeof(id) - 1, file) == sizeof(id) - 1 && !stat(workdir, &st)) {
+		snprintf(name, sizeof(name), "/ocre-shared-heap-%s-%jx-%jx", id, (uintmax_t)st.st_dev,
+			 (uintmax_t)st.st_ino);
+		ret = shm_unlink(name);
+	}
 
-	return shm_unlink(name);
+	fclose(file);
+
+	return ret;
 }
 
 #endif /* OCRE_TEST_SHARED_HEAP_H */

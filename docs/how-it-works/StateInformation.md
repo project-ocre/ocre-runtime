@@ -31,6 +31,7 @@ There can also be these files:
 
 - `auth.json`: what [`ocre login`](../using/cli/ocre.md#ocre-login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
 - `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is `/etc/ocre/registries`
+- `shared-heap`, on Linux, once a container used [`ocre:shared_heap`](../containers/WritingContainers.md#capabilities): a random number, which tells the containers of this directory which memory is theirs. The memory itself is not here. It stays until the system restarts
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
 

@@ -215,7 +215,7 @@ With `ocre:shared_heap`, the last part of the 32-bit address space of the contai
 
 There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize. Atomic operations work, but do not use `memory.atomic.wait`: with the daemon and daemonless programs on Linux, another container cannot wake it up.
 
-The content is not cleared when a container exits. On Linux, with the daemon and daemonless programs, it stays until the system restarts. On NuttX and Zephyr, and in your own application, it stays until the program that runs the containers ends.
+The content is not cleared when a container exits. On Linux, with the daemon and daemonless programs, it stays until the system restarts. For daemonless, systemd can also remove it when the user logs out: set `RemoveIPC=no` in `/etc/systemd/logind.conf` if containers that keep running share it with containers that start later. On NuttX and Zephyr, and in your own application, it stays until the program that runs the containers ends.
 
 ## Memory
 
@@ -282,6 +282,8 @@ So it is the same on Linux, NuttX and Zephyr: the operating system does not need
 - The handler runs at the end of a call to the system, such as `read()`, `write()` or `sleep()`. A program that only calculates never gets the signal. `ocre stop` then kills it after 10 seconds, or after the time of its option `-t`.
 - If the program is waiting in `read()`, `poll()` or `accept()`, the call fails with `EINTR`. `sleep()` returns after at most one second.
 - Only the main thread gets the signal. If it waits for another thread, for example in `pthread_join()`, it does not get it until this ends.
+- If the handler makes an error, such as an access outside of the memory, the exit status is 134.
+- If the handler calls `abort()`, or `assert()` fails in it, the exit status is 143. The C library ends the program in the same way as without a handler, so Ocre cannot tell the two apart.
 - Without a handler, or without these options, the container ends immediately. With the options, the C library also writes `Program received termination signal: Terminated`.
 
 On Linux, the container also gets `SIGTERM` when the system shuts down, or when the daemon is stopped. Check [Signals of the operating system](../using/modes/daemonless.md#signals-of-the-operating-system). On NuttX, it gets it when [`ocred` is stopped](../using/modes/monolithic.md#ocred).

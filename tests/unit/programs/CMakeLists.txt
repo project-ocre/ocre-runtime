@@ -78,6 +78,13 @@ target_compile_definitions(test_execute PRIVATE
     CONFIG_OCRE_CONTAINER_INPUT
 )
 
+ocre_add_unit_test(shared_heap
+    SOURCES
+        shared_heap.c
+        ../../../src/programs/common/shared_heap.c
+    LIBRARIES OcreTestLibrary
+)
+
 # The test is the client and the server
 ocre_add_unit_test(bridge
     SOURCES

@@ -482,9 +482,12 @@ class Linux(Target):
             return
         with contextlib.suppress(FileNotFoundError):
             # The memory of the containers with the capability ocre:shared_heap. Nobody removes it before a restart.
-            work = os.stat(self.workdir)
+            path = os.path.join(self.workdir, "shared-heap")
+            directory = os.stat(self.workdir)
+            with open(path, encoding="utf-8") as f:
+                number = f.read()
             os.unlink(
-                f"/dev/shm/ocre-shared-heap-{work.st_dev:x}-{work.st_ino:x}")
+                f"/dev/shm/ocre-shared-heap-{number}-{directory.st_dev:x}-{directory.st_ino:x}")
         shutil.rmtree(self.directory)
         self.directory = None
 
