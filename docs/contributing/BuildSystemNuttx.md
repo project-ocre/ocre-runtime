@@ -101,7 +101,7 @@ There is nothing else to link: in NuttX, all the applications are in one library
 **The sources.** The application itself has no source code of Ocre. It looks for it in its subdirectory `ocre`:
 
 - If this has a `.git`, the sources are used as they are. This is the case for our script, and for a clone of this repository.
-- Otherwise, `make` downloads the commit or tag of `CONFIG_SYSTEM_OCRE_VERSION`, and the runtime engine in the commit of `CONFIG_SYSTEM_OCRE_WAMR_VERSION`.
+- Otherwise, `make` downloads the commit or tag of `CONFIG_SYSTEM_OCRE_VERSION`, which is the tag of the release in the sources of a release, and `main` in the others, and the runtime engine in the commit of `CONFIG_SYSTEM_OCRE_WAMR_VERSION`.
 
 **The runtime engine.** The archives of GitHub do not have the submodules, so the version of the runtime engine is written twice: as the submodule `wasm-micro-runtime`, and as the default of `CONFIG_SYSTEM_OCRE_WAMR_VERSION`. Both must be the same. If you change the submodule, also change the default in `nuttx/ocre/Kconfig`. The build script compares them, and stops if they are different.
 
@@ -142,13 +142,13 @@ make -C build/nuttx menuconfig
 The build script makes the configuration again when one of its files changes, and what was changed in the menu is lost. To keep an option, write it to a file, and give the file to the script with `-c`. If an option is there more than once, the last one is used. This is the order:
 
 1. The configuration of the board in NuttX, which the line `# NuttX configuration: NAME` of the board chooses, or `nsh`
-2. `prj.conf` and `ssh.conf`, for all the boards
+2. `prj.conf`, `webclient.conf` and `ssh.conf`, for all the boards
 3. `https.conf`, if the file of the board enables the downloads with https
 4. The file of the board, in the directory `boards`
 5. The files of `-c`
 6. The certificates of `-t`, or the [default](../building/samples/firmware.md#https-with-nuttx) for the simulator and QEMU, and what the script of the board adds
 
-If a file of `-c` disables https or SSH, the script also removes the options of `https.conf` or `ssh.conf`.
+If a file of `-c` disables the downloads, https or SSH, the script also removes the options of `webclient.conf`, `https.conf` or `ssh.conf`.
 
 ### build-time variables
 

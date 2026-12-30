@@ -69,6 +69,9 @@ class Test(unittest.TestCase):
         self.source = self.root / "source"
         self.write(self.source / "src/common/version.h",
                    f'#define OCRE_VERSION_STRING "{VERSION}"\n')
+        self.kconfig = self.source / "nuttx/ocre/Kconfig"
+        self.write(self.kconfig, 'config SYSTEM_OCRE_VERSION\n\tstring "x"\n'
+                   f'\tdefault "v{VERSION}"\n')
         shutil.copytree(ROOT / "scripts", self.source / "scripts",
                         ignore=shutil.ignore_patterns("sbom", "__pycache__"))
         self.environment = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -138,6 +141,15 @@ class CheckReleaseTest(Test):
                            f'#define OCRE_VERSION_STRING "{version}"\n')
                 self.run_script("check_release.sh",
                                 message="is not MAJOR.MINOR.PATCH")
+
+    def test_nuttx(self):
+        for old in (f"v{VERSION}", "SYSTEM_OCRE_VERSION"):
+            with self.subTest(old):
+                text = self.kconfig.read_text()
+                self.kconfig.write_text(text.replace(old, "main"))
+                self.run_script("check_release.sh",
+                                message="SYSTEM_OCRE_VERSION in nuttx/ocre/Kconfig is not")
+                self.kconfig.write_text(text)
 
     def test_changelog(self):
         for old, new, message in (

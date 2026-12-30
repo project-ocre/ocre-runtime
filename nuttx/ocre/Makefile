@@ -223,35 +223,42 @@ CFLAGS += ${INCDIR_PREFIX}generated
 CFLAGS += $(foreach dir,runtime/wamr-wasip1 platform/nuttx platform platform/posix vfs uthash,${INCDIR_PREFIX}$(SRC)/$(dir)/include)
 
 # Download the sources, unless there is a Git repository in the ocre directory.
-# Then its submodule is used.
+# Then its submodule is used.  Everything gets its name when it is complete, so
+# the next build does not use a part of it.
 
 ocre-$(OCRE_VERSION).tar.gz:
 	$(Q) echo "Downloading $@"
-	$(Q) curl -f -L $(GITHUB)/ocre-runtime/archive/$(OCRE_VERSION).tar.gz -o $@
+	$(Q) curl -f -L $(GITHUB)/ocre-runtime/archive/$(OCRE_VERSION).tar.gz -o $@.new
+	$(Q) mv $@.new $@
 
 wamr-$(WAMR_VERSION).tar.gz:
 	$(Q) echo "Downloading $@"
-	$(Q) curl -f -L $(GITHUB)/wasm-micro-runtime/archive/$(WAMR_VERSION).tar.gz -o $@
+	$(Q) curl -f -L $(GITHUB)/wasm-micro-runtime/archive/$(WAMR_VERSION).tar.gz -o $@.new
+	$(Q) mv $@.new $@
 
 ifeq ($(wildcard ocre/.git),)
 ocre: ocre-$(OCRE_VERSION).tar.gz wamr-$(WAMR_VERSION).tar.gz
-	$(Q) rm -rf ocre
-	$(Q) mkdir -p ocre/wasm-micro-runtime
-	$(Q) tar xzf $(word 1,$^) -C ocre --strip-components=1
-	$(Q) tar xzf $(word 2,$^) -C ocre/wasm-micro-runtime --strip-components=1
-	$(Q) touch $@
+	$(Q) rm -rf ocre ocre.new
+	$(Q) mkdir -p ocre.new/wasm-micro-runtime
+	$(Q) tar xzf $(word 1,$^) -C ocre.new --strip-components=1
+	$(Q) tar xzf $(word 2,$^) -C ocre.new/wasm-micro-runtime --strip-components=1
+	$(Q) touch ocre.new
+	$(Q) mv ocre.new $@
 endif
 
 wamr: ocre
 	$(Q) ln -sfn ocre/wasm-micro-runtime wamr
 
-# For ocre_build_configuration
+# For ocre_build_configuration.  Always do this, but only touch the results if
+# there is a new commit.
 
-generated/commit_id.h: ocre
+generated/commit_id.h: ocre FORCE
 	$(Q) mkdir -p generated
-	$(Q) echo '#define GIT_COMMIT_ID "$(or $(shell git --git-dir=ocre/.git rev-parse HEAD 2>/dev/null),$(OCRE_VERSION))"' > $@
-	$(Q) echo '#define OCRE_BUILD_HOST_INFO "NuttX"' > generated/build_info.h
-	$(Q) echo '#define OCRE_BUILD_DATE "$(shell date -u +'%Y-%m-%d %H:%M:%S UTC')"' >> generated/build_info.h
+	$(Q) echo '#define GIT_COMMIT_ID "$(or $(shell git --git-dir=ocre/.git rev-parse HEAD 2>/dev/null),$(OCRE_VERSION))"' > $@.new
+	$(Q) if cmp -s $@.new $@; then rm $@.new; else \
+		echo '#define OCRE_BUILD_HOST_INFO "NuttX"' > generated/build_info.h; \
+		echo '#define OCRE_BUILD_DATE "$(shell date -u +'%Y-%m-%d %H:%M:%S UTC')"' >> generated/build_info.h; \
+		mv $@.new $@; fi
 
 context:: ocre wamr generated/commit_id.h
 
@@ -260,6 +267,9 @@ distclean::
 	$(call DELFILE, wamr)
 	$(call DELFILE, ocre-$(OCRE_VERSION).tar.gz)
 	$(call DELFILE, wamr-$(WAMR_VERSION).tar.gz)
+	$(call DELFILE, ocre-$(OCRE_VERSION).tar.gz.new)
+	$(call DELFILE, wamr-$(WAMR_VERSION).tar.gz.new)
+	$(call DELDIR, ocre.new)
 ifeq ($(wildcard ocre/.git),)
 	$(call DELDIR, ocre)
 endif
@@ -271,6 +281,7 @@ include $(APPDIR)/Application.mk
 
 $(COBJS) $(MAINCOBJ): $(shell find -L ocre/src -name '*.h' 2>/dev/null)
 $(filter $(SRC)/ocre/oci/keys.c%,$(COBJS)): generated/trusted_keys.inc
+$(filter $(SRC)/common/common.c%,$(COBJS)): generated/commit_id.h
 
 ifeq ($(CONFIG_OCRE_DOWNLOAD_HTTPS),y)
 $(filter $(SRC)/platform/nuttx/download.c%,$(COBJS)): generated/ca_certificates.inc

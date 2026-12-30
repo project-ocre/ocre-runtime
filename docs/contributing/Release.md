@@ -34,6 +34,8 @@ Open a pull request with these changes:
    ## [0.9.0] - 2027-01-15
    ```
 
+3. In `nuttx/ocre/Kconfig`, the default of `SYSTEM_OCRE_VERSION`, which is `"main"`: the tag of the release, such as `"v0.9.0"`. So a NuttX that downloads the sources gets the same version as its application.
+
 Check it before you push. This also shows the text of the release:
 
 ```sh
@@ -95,7 +97,7 @@ Then the workflow builds the OCI image again from the tag, tests it, and writes 
 
 After the release is published, never change the tag or the files. If there is an error, make a new release.
 
-Then open a pull request that sets the next version in `src/common/version.h`, such as 0.9.1. If it is not in the changelog yet, the packages of `main` get a version that is older than this release will be, such as `0.9.1~git202701161200.1a2b3c4`. Without this step, they would have the version of the release that is already there, and `apt` could keep the old program.
+Then open a pull request that sets the next version in `src/common/version.h`, such as 0.9.1, and the default of `SYSTEM_OCRE_VERSION` in `nuttx/ocre/Kconfig` to `"main"` again. If it is not in the changelog yet, the packages of `main` get a version that is older than this release will be, such as `0.9.1~git202701161200.1a2b3c4`. Without this step, they would have the version of the release that is already there, and `apt` could keep the old program.
 
 ### If the OCI image fails
 

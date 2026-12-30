@@ -10,6 +10,10 @@
 
 #include <ocre/ocre.h>
 
+#ifdef CONFIG_ARCH_POSIX
+#include "nsi_main.h"
+#endif
+
 static void print_exit_status(const char *name, int status)
 {
 	if (OCRE_WIFSIGNALED(status)) {
@@ -66,44 +70,58 @@ static int run(struct ocre_context *ocre, const char *image, const struct ocre_c
 	return 0;
 }
 
-int main(int argc, char *argv[])
+static int run_all(struct ocre_context *ocre)
 {
+	struct ocre_error error;
 	const struct ocre_container_args filesystem = {.capabilities = (const char *[]){"filesystem", NULL}};
 
 	/* The same volume for both of them */
 
 	const struct ocre_container_args shared = {.mounts = (const char *[]){"demo:/shared", NULL}};
 
-	if (ocre_initialize(NULL)) {
-		fprintf(stderr, "Failed to initialize the runtime engines\n");
-		return 1;
-	}
-
-	struct ocre_error error;
-	struct ocre_context *ocre = ocre_create_context(NULL, &error);
-	if (!ocre) {
-		fail("create ocre context", &error);
-		return 1;
-	}
-
 	/* The last one would sleep for longer */
 
 	if (run(ocre, "hello-world", NULL, 0) || run(ocre, "filesystem", &filesystem, 0) ||
 	    run(ocre, "shared-filesystem-writer", &shared, 0) || run(ocre, "shared-filesystem-reader", &shared, 0) ||
 	    run(ocre, "sleep5_return0", NULL, 2)) {
-		return 1;
+		return -1;
 	}
 
-	if (ocre_context_remove_volume(ocre, "demo", &error)) {
-		fail("remove volume", &error);
-		return 1;
+	return ocre_context_remove_volume(ocre, "demo", &error) ? fail("remove volume", &error) : 0;
+}
+
+/* The simulator of Zephyr does not end by itself */
+static int end(int status)
+{
+#ifdef CONFIG_ARCH_POSIX
+	nsi_exit(status);
+#endif
+
+	return status;
+}
+
+int main(int argc, char *argv[])
+{
+	if (ocre_initialize(NULL)) {
+		fprintf(stderr, "Failed to initialize the runtime engines\n");
+		return end(1);
 	}
 
-	ocre_destroy_context(ocre);
+	struct ocre_error error;
+	struct ocre_context *ocre = ocre_create_context(NULL, &error);
+	const int rc = ocre ? run_all(ocre) : fail("create ocre context", &error);
+
+	/* Also after a failure. On NuttX, a program that ends does not free its memory. */
+
+	if (ocre) {
+		ocre_destroy_context(ocre);
+	}
 
 	ocre_deinitialize();
 
-	fprintf(stdout, "Demo completed successfully\n");
+	if (!rc) {
+		fprintf(stdout, "Demo completed successfully\n");
+	}
 
-	return 0;
+	return end(rc ? 1 : 0);
 }

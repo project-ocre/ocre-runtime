@@ -142,7 +142,7 @@ done
 CONFIG="$BUILD_DIR/extra.conf"
 IMAGES="$BUILD_DIR/images.c"
 
-cat "$HERE/prj.conf" "$HERE/ssh.conf" > "$CONFIG"
+cat "$HERE/prj.conf" "$HERE/webclient.conf" "$HERE/ssh.conf" > "$CONFIG"
 if [ -f "$HERE/boards/$BOARD.conf" ]; then
     ! grep -q "^CONFIG_OCRE_DOWNLOAD_HTTPS=y" "$HERE/boards/$BOARD.conf" || cat "$HERE/https.conf" >> "$CONFIG"
     cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
@@ -152,6 +152,7 @@ COUNT=0
 NAMES=
 CERTIFICATES=
 echo '#include "preload.h"' > "$IMAGES"
+: > "$BUILD_DIR/added.kconfig"
 
 OPTIND=1
 while getopts "i:c:t:a:" OPTION; do
@@ -168,8 +169,11 @@ while getopts "i:c:t:a:" OPTION; do
             esac
             if [ ! -f "$FILE" ]; then
                 FILE="$BUILD_DIR/images/$OPTARG.tar"
-                [ -d "$BUILD_DIR/images" ] || cmake -S "$ROOT/ocre-sdk" -B "$BUILD_DIR/images" \
-                    -DWAMR_ROOT="$ROOT/wasm-micro-runtime" > "$BUILD_DIR/images.log"
+                if [ ! -f "$BUILD_DIR/images/configured" ]; then
+                    cmake -S "$ROOT/ocre-sdk" -B "$BUILD_DIR/images" -DWAMR_ROOT="$ROOT/wasm-micro-runtime" \
+                        > "$BUILD_DIR/images.log"
+                    touch "$BUILD_DIR/images/configured"
+                fi
                 cmake --build "$BUILD_DIR/images" --target "$OPTARG" -- -j "$JOBS" >> "$BUILD_DIR/images.log"
                 "$IMAGE_TOOL" build -t "$OPTARG" -o "$FILE" "$BUILD_DIR/images/dist/$OPTARG.wasm"
             fi
@@ -196,6 +200,7 @@ while getopts "i:c:t:a:" OPTION; do
                 TARGET="$BUILD_DIR/apps/${ENTRY#"$OPTARG"/}"
                 if [ -d "$ENTRY" ]; then
                     link_tree "$(cd "$ENTRY" && pwd)" "$TARGET"
+                    find -L "$ENTRY" -name Kconfig -exec cat {} + >> "$BUILD_DIR/added.kconfig"
                 elif [ -f "$ENTRY" ] && { [ ! -e "$TARGET" ] || [ -L "$TARGET" ]; }; then
                     mkdir -p "$(dirname "$TARGET")"
                     ln -sf "$(cd "$(dirname "$ENTRY")" && pwd)/$(basename "$ENTRY")" "$TARGET"
@@ -240,7 +245,7 @@ fi
 
 [ -z "$CERTIFICATES" ] || echo "CONFIG_OCRE_HTTPS_CA_FILES=\"${CERTIFICATES# }\"" >> "$CONFIG"
 
-# If somebody has disabled https or SSH with -c, the options that it needs are not there
+# If somebody has disabled the downloads, https or SSH with -c, the options that it needs are not there
 
 remove_unless() {
     if ! is_enabled "$1"; then
@@ -249,6 +254,7 @@ remove_unless() {
     fi
 }
 
+remove_unless CONFIG_NETUTILS_WEBCLIENT webclient.conf
 remove_unless CONFIG_OCRE_DOWNLOAD_HTTPS https.conf
 remove_unless CONFIG_NETUTILS_DROPBEAR ssh.conf
 
@@ -258,12 +264,10 @@ add_options
 # everything again.
 
 cd "$BUILD_DIR"
-# The ones of the tests are links. NuttX writes others next to them, which are not there before the first configuration.
 {
-    cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig
+    cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig added.kconfig
     # The version of NuttX and the patches. They can have new options too.
     cat nuttx.patched apps.patched
-    find apps/testing -mindepth 2 -maxdepth 2 -name Kconfig -type l -exec cat {} +
 } > configured.new
 
 if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
@@ -274,8 +278,9 @@ if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
     awk '/^CONFIG_|^# CONFIG_.* is not set/ { match($0, /CONFIG_[A-Za-z0-9_]*/)
         value[substr($0, RSTART, RLENGTH)] = $0 } END { for (name in value) print value[name] }' extra.conf > expected.conf
 
-    # A board has several configurations in NuttX. A line of its file tells which one is the base.
-    BASE="$(sed -n 's/^# NuttX configuration: //p' extra.conf)"
+    # A board has several configurations in NuttX. A line of its file tells which one is the base. The last one counts,
+    # as for the options.
+    BASE="$(sed -n 's/^# NuttX configuration: //p' extra.conf | tail -n 1)"
     (cd nuttx && ./tools/configure.sh -l "$BOARD:${BASE:-nsh}" && cat ../expected.conf >> .config &&
         make olddefconfig) >> configure.log 2>&1 || { cat configure.log; exit 1; }
 
