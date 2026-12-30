@@ -613,7 +613,10 @@ static int add_server(struct ocre_registry *registry, const char *host, const ch
 		return -1;
 	}
 
-	const bool http = options->plain_http || server->settings.plain_http || is_local(host);
+	/* A certificate for this computer only makes sense with https */
+
+	const bool http = options->plain_http || server->settings.plain_http ||
+			  (is_local(host) && !server->settings.certificates);
 
 	server->host = strdup(host);
 	server->path = path ? strdup(path) : NULL;

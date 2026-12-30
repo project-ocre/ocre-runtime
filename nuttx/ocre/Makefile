@@ -250,3 +250,9 @@ ifeq ($(wildcard ocre/.git),)
 endif
 
 include $(APPDIR)/Application.mk
+
+# "make" only does the context the first time, but the API can change
+
+ifeq ($(CONFIG_SYSTEM_OCRE_DAEMON),y)
+$(COBJS) $(MAINCOBJ): generated/client_names.h
+endif

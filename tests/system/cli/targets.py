@@ -254,6 +254,10 @@ class Target:
     def before_test(self):
         """Called before each case"""
 
+    def write_configuration(self, name, *lines):
+        """Write a file where the one with the settings of the registries is. Returns its path for the target."""
+        raise NotImplementedError
+
     def use_proxy(self):
         """Called before a test needs the proxy, if this was not possible at the start"""
 
@@ -374,6 +378,14 @@ class Linux(Target):
 
     def stop(self):
         shutil.rmtree(self.directory)
+
+    def write_configuration(self, name, *lines):
+        # A build that is not for a package uses the directory where the program was started
+        path = os.path.join(self.directory, "src/ocre/etc/ocre", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(f"{line}\n" for line in lines))
+        return path
 
     def write_command(self):
         """Create "ocre", so that the commands are the same everywhere. Returns its directory."""
@@ -600,7 +612,7 @@ class Daemon(Linux):
         self.process = subprocess.Popen(
             [self.ocred, "-w", self.workdir, *self.other_addresses, "-H", path,
                 "-P", os.path.join(self.directory, "pid")],
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
+            cwd=self.directory, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
         self.wait_for_daemon(self.process, path)
 
     def wait_for_daemon(self, process, path):
@@ -823,6 +835,13 @@ class OciImage(Daemon):
     def choose_port(self):
         return self.port
 
+    def write_configuration(self, name, *lines):
+        path = f"/etc/ocre/{name}"
+        subprocess.run([self.engine, "exec", "-i", "-u", "0", self.name, "sh", "-c",
+                        f"mkdir -p /etc/ocre && cat > {path}"],
+                       input="".join(f"{line}\n" for line in lines), text=True, check=True)
+        return path
+
     def make_directory(self, terminal, name):
         return super().make_directory(terminal, os.path.join("ocre/data", name))
 
@@ -866,6 +885,15 @@ class Zephyr(Target):
         for name, value in (("http_proxy", self.proxy), ("https_proxy", self.proxy), ("no_proxy", self.server)):
             output, success = self.console.run(f"posix env set {name}={value}")
             assert success, output
+
+    def write_configuration(self, name, *lines):
+        path = f"/lfs/ocre/{name}"
+        data = "".join(f"{line}\n" for line in lines).encode()
+        self.console.run(f"fs rm {path}")
+        for i in range(0, len(data), 16):
+            output, success = self.console.run(f"fs write {path} {data[i:i + 16].hex(' ')}")
+            assert success, output
+        return path
 
     def log_in(self):
         return ZephyrSshTerminal(self.address, self.ssh_port, self.known_hosts, "test", self.password)
@@ -1239,6 +1267,14 @@ class Nuttx(Target):
             output, success = self.console.run(f"set {name} {value}")
             assert success, output
         self.start_daemon()
+
+    def write_configuration(self, name, *lines):
+        path = f"/data/ocre/{name}"
+        self.console.run(f"rm {path}")
+        for line in lines:
+            output, success = self.console.run(f'echo "{line}" >> {path}')
+            assert success, output
+        return path
 
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]
