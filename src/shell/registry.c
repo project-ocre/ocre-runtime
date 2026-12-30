@@ -36,11 +36,6 @@ static void print_digest(void *arg, const char *name, const char *digest)
 	ocre_shell_print(arg, "%s\n", digest);
 }
 
-static void print_warning(void *arg, const char *text)
-{
-	ocre_shell_message(arg, "Warning: %s\n", text);
-}
-
 static int pull(const struct ocre_shell_session *session, const char *name, const struct ocre_image_options *options)
 {
 	struct ocre_error error;
@@ -72,7 +67,7 @@ static void ignore_image(void *arg, const struct ocre_image *image)
 int ocre_shell_pull_for_container(const struct ocre_shell_session *session, const char *policy, const char *name)
 {
 	struct ocre_error error;
-	const struct ocre_image_options options = {.warning = print_warning, .arg = (void *)session};
+	const struct ocre_image_options options = {.warning = ocre_shell_print_warning, .arg = (void *)session};
 
 	if (!is_full_name(name) || !strcmp(policy, "never")) {
 		return 0;
@@ -112,7 +107,8 @@ int ocre_shell_cmd_image_pull(const struct ocre_shell_session *session, int argc
 		{NULL, 0, NULL, 0},
 	};
 	int opt;
-	struct ocre_image_options options = {.loaded = print_digest, .warning = print_warning, .arg = (void *)session};
+	struct ocre_image_options options = {
+		.loaded = print_digest, .warning = ocre_shell_print_warning, .arg = (void *)session};
 
 	while ((opt = getopt_long(argc, argv, "+:", long_options, NULL)) != -1) {
 		if (opt == 'h') {
@@ -232,7 +228,8 @@ static int log_in(const struct ocre_shell_session *session, const char *registry
 			      : 0;
 	}
 
-	/* Do not leave it in the memory for whoever gets this block next. Without "volatile", the compiler removes this. */
+	/* Do not leave it in the memory for whoever gets this block next. Without "volatile", the compiler removes
+	 * this. */
 
 	for (volatile char *c = password; password && c < password + MAX_PASSWORD_SIZE; c++) {
 		*c = '\0';

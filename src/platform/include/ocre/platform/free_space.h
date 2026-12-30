@@ -20,4 +20,18 @@
  */
 int ocre_platform_get_free_space(const char *path, uint64_t *size);
 
+/**
+ * @brief Reserve the space for a file, so that nothing else can take it while the file is written
+ *
+ * The size of the file does not change. This does nothing if the system or the file system cannot do it. It must not
+ * write zeros instead: a file system for flash, such as littlefs, never writes in the same place again, so the real
+ * content would need the space a second time.
+ *
+ * @param fd An empty file, open for writing
+ * @param size How much will be written
+ *
+ * @return 0 if the file can be written now, or -1 with errno if there is not enough space
+ */
+int ocre_platform_reserve_space(int fd, uint64_t size);
+
 #endif /* OCRE_PLATFORM_FREE_SPACE_H */

@@ -149,6 +149,10 @@ void ocre_shell_print(const struct ocre_shell_session *session, const char *form
 void ocre_shell_message(const struct ocre_shell_session *session, const char *format, ...)
 	__attribute__((format(printf, 2, 3)));
 
+/** Write a warning for the user. This is for the functions of the library that give warnings. session is a struct
+ * ocre_shell_session. */
+void ocre_shell_print_warning(void *session, const char *text);
+
 /**
  * @brief Tell the user which option is wrong
  *

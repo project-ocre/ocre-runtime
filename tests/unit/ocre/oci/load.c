@@ -44,6 +44,14 @@ static bool write_failed;
 /* 0 is not known */
 static uint64_t free_space;
 
+/* How much was reserved, and what is the largest part that can be */
+static uint64_t reserved;
+static uint64_t max_reserved;
+
+/* How large a program can be */
+static size_t free_memory;
+static char warning[128];
+
 ssize_t __real_write(int fd, const void *data, size_t len);
 ssize_t __wrap_write(int fd, const void *data, size_t len);
 
@@ -115,6 +123,38 @@ int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size)
 	return free_space ? 0 : -1;
 }
 
+void *__real_ocre_platform_malloc(size_t size);
+void *__wrap_ocre_platform_malloc(size_t size);
+
+void *__wrap_ocre_platform_malloc(size_t size)
+{
+	return size <= free_memory ? __real_ocre_platform_malloc(size) : NULL;
+}
+
+int __wrap_ocre_platform_reserve_space(int fd, uint64_t size);
+
+int __wrap_ocre_platform_reserve_space(int fd, uint64_t size)
+{
+	TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_END));
+
+	if (size > max_reserved) {
+		errno = ENOSPC;
+		return -1;
+	}
+
+	reserved += size;
+
+	return 0;
+}
+
+static void set_warning(void *context, const char *text)
+{
+	TEST_ASSERT_EQUAL_PTR(dir, context);
+	TEST_ASSERT_EQUAL_STRING("", loaded);
+	TEST_ASSERT_EQUAL_STRING("", warning);
+	snprintf(warning, sizeof(warning), "%s", text);
+}
+
 static void add_loaded(void *context, const char *name, const char *digest)
 {
 	TEST_ASSERT_EQUAL_INT(0, strncmp(digest, "sha256:", 7));
@@ -131,6 +171,10 @@ void setUp(void)
 	free_space = 0;
 	synced_files = 0;
 	layers_are_synced = false;
+	reserved = 0;
+	max_reserved = UINT64_MAX;
+	free_memory = 0;
+	warning[0] = '\0';
 	loaded[0] = '\0';
 	options = (struct ocre_oci_load_options){
 		.images_dir = dir,
@@ -1262,6 +1306,52 @@ static void test_two_at_once(void)
 	check_stored(NAME, false, "\0asm\1\0\0\0");
 }
 
+static void test_reserve(void)
+{
+	tar = read_archive("docker.tar.gz");
+	TEST_ASSERT_EQUAL_INT(0, load(tar.size));
+
+	const uint64_t needed = reserved;
+
+	/* The largest part does not fit anymore */
+
+	TEST_ASSERT_GREATER_THAN_UINT64(512, needed);
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	max_reserved = 512;
+	loaded[0] = '\0';
+	ASSERT_FAILS("The image cannot be stored: No space left on device", load(tar.size));
+	TEST_ASSERT_EQUAL_STRING("", loaded);
+}
+
+static void test_no_memory_for_program(void)
+{
+	/* The program has 8 bytes, and one more is needed */
+
+	static const char text[] = "The program has 1 KB, and no free block of memory is large enough";
+
+	tar = read_archive("docker.tar.gz");
+	options.warning = set_warning;
+
+	/* The second time, the image is already here */
+
+	for (int i = 0; i < 2; i++) {
+		free_memory = 8;
+		TEST_ASSERT_EQUAL_INT(0, load(tar.size));
+		TEST_ASSERT_EQUAL_STRING(text, warning);
+		TEST_ASSERT_EQUAL_STRING(NAME " ", loaded);
+		warning[0] = '\0';
+		loaded[0] = '\0';
+		free_memory = 9;
+		TEST_ASSERT_EQUAL_INT(0, load(tar.size));
+		TEST_ASSERT_EQUAL_STRING("", warning);
+		TEST_ASSERT_EQUAL_STRING(NAME " ", loaded);
+		loaded[0] = '\0';
+	}
+
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
 static void test_no_memory(void)
 {
 	bool failed = true;
@@ -1406,6 +1496,8 @@ int main(void)
 	RUN_TEST(test_repair);
 	RUN_TEST(test_removed_meanwhile);
 	RUN_TEST(test_private);
+	RUN_TEST(test_reserve);
+	RUN_TEST(test_no_memory_for_program);
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_clean);
 	RUN_TEST(test_clean_damaged);

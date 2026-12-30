@@ -16,6 +16,7 @@
 #include <ocre/error.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/free_space.h>
+#include <ocre/platform/memory.h>
 #include <ocre/platform/sha256.h>
 
 #include "../util/directory.h"
@@ -146,7 +147,11 @@ static int fetch_part(const struct ocre_oci_load *load, const struct ocre_oci_de
 		return not_stored(error);
 	}
 
-	ret = load->options.fetch(load->options.fetch_context, descriptor, fd, error);
+	if (ocre_platform_reserve_space(fd, descriptor->size)) {
+		ret = not_stored(error);
+	} else {
+		ret = load->options.fetch(load->options.fetch_context, descriptor, fd, error);
+	}
 
 	if (close(fd) && !ret) {
 		ret = not_stored(error);
@@ -477,7 +482,9 @@ static int add_entry(void *context, const struct ocre_oci_file *file, struct ocr
 	load->fd = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	free(target);
 
-	return load->fd < 0 ? not_stored(error) : 0;
+	/* ocre_oci_load_destroy() closes the file */
+
+	return load->fd < 0 || ocre_platform_reserve_space(load->fd, file->size) ? not_stored(error) : 0;
 }
 
 static int write_all(int fd, const void *data, size_t size)
@@ -1499,6 +1506,35 @@ static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_inde
 	return ret;
 }
 
+/* The memory of a small device can be in many pieces, so only an allocation tells if the program fits. It is loaded
+ * later, and there can be more memory then. So this is not an error.
+ */
+static void check_memory(const struct ocre_oci_load *load, const char *id)
+{
+	struct ocre_oci_info info;
+
+	if (!load->options.warning) {
+		return;
+	}
+
+	if (!ocre_oci_store_read_info(load->options.images_dir, id, &info) && info.program) {
+		void *program = info.program_size < SIZE_MAX ? ocre_platform_malloc(info.program_size + 1) : NULL;
+
+		if (!program) {
+			char text[96];
+
+			snprintf(text, sizeof(text),
+				 "The program has %llu KB, and no free block of memory is large enough",
+				 (unsigned long long)(info.program_size + 1023) / 1024);
+			load->options.warning(load->options.context, text);
+		}
+
+		ocre_platform_free(program);
+	}
+
+	ocre_oci_info_clear(&info);
+}
+
 static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index *index,
 		      const struct ocre_oci_index_entry *entry, struct ocre_error *error)
 {
@@ -1557,6 +1593,10 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index *i
 		if (is_new) {
 			(void)ocre_oci_store_remove(load->options.images_dir, entry->descriptor.digest, NULL);
 		}
+	}
+
+	if (!ret) {
+		check_memory(load, id);
 	}
 
 	if (!ret && load->options.loaded) {

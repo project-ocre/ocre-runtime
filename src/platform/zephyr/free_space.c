@@ -21,3 +21,13 @@ int ocre_platform_get_free_space(const char *path, uint64_t *size)
 
 	return 0;
 }
+
+int ocre_platform_reserve_space(int fd, uint64_t size)
+{
+	/* The file systems for flash cannot do this */
+
+	(void)fd;
+	(void)size;
+
+	return 0;
+}

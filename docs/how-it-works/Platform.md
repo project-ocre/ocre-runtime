@@ -52,6 +52,7 @@ Check the files in `src/platform/*/memory.c` for reference implementations.
 
 - `ocre_platform_sha256_*()`: the SHA-256 hash of data that arrives in parts, to compare it with the digests. For now, all the systems use the same small implementation in `src/ocre/sha256`. These functions exist so that a system can use its own library or hardware instead
 - `int ocre_platform_get_free_space(const char *path, uint64_t *size)`: how much can still be written to this file system. Ocre refuses an image that does not fit before it stores the large parts. If the system does not know it, the function returns a negative value, and the image is stored until the space ends
+- `int ocre_platform_reserve_space(int fd, uint64_t size)`: takes the space for a file before it is written, so nothing else can take it. It fails with `ENOSPC` if there is not enough. If the system or the file system cannot do this, it does nothing and returns 0, and only the free space is compared. It must not be implemented with zeros that are written, or with `ftruncate(2)`: littlefs never writes in the same place again, so the image would need the space twice
 
 ## Random numbers
 
@@ -134,6 +135,7 @@ Ocre has three platforms. This table has what each one does for the parts above:
 | Code | `src/platform/posix` | `src/platform/nuttx`, and most of `src/platform/posix` | `src/platform/zephyr` |
 | POSIX API | With `-pthread`, which the build selects | A part of the system | `CONFIG_POSIX_API`, which `CONFIG_OCRE` enables |
 | Container loading | `mmap(2)`, in `file_mmap.c` | `open(2)`, `malloc(3)` and `read(2)`, in `file_alloc_read.c` | The same as on NuttX |
+| Space for an image | `fallocate(2)`, if the file system can do it | `fallocate(2)`, which does not reserve anything yet | Not reserved. There is no function for this |
 | User memory | `malloc(3)`, `realloc(3)` and `free(3)` | `malloc(3)`, `realloc(3)` and `free(3)` | `aligned_alloc(3)`, `realloc(3)` and `free(3)`, or the [shared multi heap](#zephyr) |
 | Random numbers | `getrandom(2)` | `getrandom(2)`. Check [below](#nuttx) | `sys_rand_get()` |
 | Random numbers for keys | `getrandom(2)` with `GRND_NONBLOCK` | `getrandom(2)`, if the [options](../building/application/NuttxConfiguration.md#random-numbers) have a good source | `sys_csrand_get()`, if there is [hardware](../building/application/ZephyrConfiguration.md#random-numbers) for it |
