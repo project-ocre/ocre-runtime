@@ -11,8 +11,8 @@ is for them.
 
 import re
 
-# The two modes on Linux, the other systems, and what is only useful where all of them are together
-NAMES = {"daemon", "daemonless", "nuttx", "zephyr", "website"}
+# The two modes on Linux, the Ocre SDK, the other systems, and what is only useful where all of them are together
+NAMES = {"daemon", "daemonless", "sdk", "nuttx", "zephyr", "website"}
 
 MARKER = re.compile(r"<!-- (?:only: ([^>]*?)|(end)) -->")
 END = "<!-- end -->"

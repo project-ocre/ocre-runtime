@@ -6,6 +6,7 @@
 # Configuration of Sphinx. Use it with the CMakeLists.txt of this directory, for the website, or with build_man.sh, for
 # the manual pages.
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -34,32 +35,61 @@ extensions = ["breathe", "myst_parser", "sphinxcontrib.mermaid"]
 # README.md is included by index.rst
 exclude_patterns = ["README.md"]
 
+# Pages of the Ocre SDK. It is in the submodule ocre-sdk, so each page describes the version that is there. The file in
+# this directory only tells the readers on GitHub where the page is.
+SDK_PAGES = {"using/cli/ocre-image": "docs/ocre-image.md"}
+
+
+def read_page(page):
+    """The text of a page, with links to the other pages here"""
+    if page not in SDK_PAGES:
+        return (DOCS / f"{page}.md").read_text(encoding="utf-8")
+
+    path = DOCS.parent / "ocre-sdk" / SDK_PAGES[page]
+    if not path.exists():
+        raise FileNotFoundError(
+            f"There is no {path}. Get it with: git submodule update --init ocre-sdk")
+
+    # There, a link to one of our pages is an address, because the SDK can be read without Ocre
+    def to_page(link):
+        there = os.path.relpath(DOCS / link[1], (DOCS / page).parent)
+        return "](" + Path(there).as_posix()
+
+    return re.sub(rf"\]\({re.escape(GITHUB)}/docs/([^)#]*\.md)", to_page, path.read_text(encoding="utf-8"))
+
+
 # The manual pages of the packages for Linux, with "-t man", and "-t daemon" or "-t daemonless". They are the page of each
 # program, and the pages of the virtual files, with the drivers that work on Linux. What is only for other readers is
-# not there: check guards.py. manual_names has the name of each manual page, such as "ocre-vfs-timer(7)".
+# not there: check guards.py. With "-t sdk", it is only the page of ocre-image, which is in no package. manual_names has
+# the name of each manual page, such as "ocre-vfs-timer(7)".
 manual_names = {}
 
 if tags.has("man"):  # noqa: F821, Sphinx defines it
-    mode = "daemon" if tags.has("daemon") else "daemonless"  # noqa: F821
+    mode = next(name for name in ("daemon", "daemonless", "sdk")
+                   if tags.has(name))  # noqa: F821
     how = "with the Ocre daemon" if mode == "daemon" else "without a daemon"
-    man_pages = [("using/cli/ocre", "ocre",
-                  f"run WebAssembly containers, {how}", "", 1)]
-    if mode == "daemon":
-        man_pages.append(
-            ("using/cli/ocred", "ocred", "the Ocre daemon", "", 8))
-    man_pages += [
-        ("using/vfs/README", "ocre-vfs",
-         "virtual files for the containers of Ocre", "", 7),
-        ("using/vfs/Mounting", "ocre-vfs-mounting",
-         "how to give virtual files to a container of Ocre", "", 7),
-    ]
+    if mode == "sdk":
+        man_pages = [("using/cli/ocre-image", "ocre-image",
+                      "build OCI images for Ocre, and push them", "", 1)]
+    else:
+        man_pages = [("using/cli/ocre", "ocre",
+                      f"run WebAssembly containers, {how}", "", 1)]
+        if mode == "daemon":
+            man_pages.append(
+                ("using/cli/ocred", "ocred", "the Ocre daemon", "", 8))
+        man_pages += [
+            ("using/vfs/README", "ocre-vfs",
+             "virtual files for the containers of Ocre", "", 7),
+            ("using/vfs/Mounting", "ocre-vfs-mounting",
+             "how to give virtual files to a container of Ocre", "", 7),
+        ]
 
-    # The table with the differences between the systems says which drivers work on Linux
-    for driver, linux in re.findall(r"^\| \[`(\w+)`\]\(drivers/\w+\.md#[\w-]+\) *\| *(\w+) *\|",
-                                    (DOCS / "using/vfs/README.md").read_text(encoding="utf-8"), re.MULTILINE):
-        if linux == "Yes":
-            man_pages.append((f"using/vfs/drivers/{driver}", f"ocre-vfs-{driver}",
-                              f"the driver {driver} for the virtual files of Ocre", "", 7))
+        # The table with the differences between the systems says which drivers work on Linux
+        for driver, linux in re.findall(r"^\| \[`(\w+)`\]\(drivers/\w+\.md#[\w-]+\) *\| *(\w+) *\|",
+                                        (DOCS / "using/vfs/README.md").read_text(encoding="utf-8"), re.MULTILINE):
+            if linux == "Yes":
+                man_pages.append((f"using/vfs/drivers/{driver}", f"ocre-vfs-{driver}",
+                                  f"the driver {driver} for the virtual files of Ocre", "", 7))
 
     manual_names = {
         page: f"{name}({section})" for page, name, _, _, section in man_pages}
@@ -67,8 +97,7 @@ if tags.has("man"):  # noqa: F821, Sphinx defines it
     def manual_text(page):
         """What is in the manual page of a page"""
         try:
-            text = (DOCS / f"{page}.md").read_text(encoding="utf-8")
-            text = select(text, mode)
+            text = select(read_page(page), mode)
         except ValueError as error:
             raise ValueError(f"{page}.md, {error}") from None
 
@@ -83,7 +112,7 @@ if tags.has("man"):  # noqa: F821, Sphinx defines it
         plain = re.sub(r"(?ms)^```.*?^```", "", text)
         plain = re.sub(r"\]\([^)]*\)", "]", plain)
         for line in plain.splitlines():
-            if re.search(r"NuttX|Zephyr|[Mm]onolithic|MCUmgr|Kconfig|CONFIG_", line):
+            if re.search(r"NuttX|Zephyr|[Mm]onolithic|MCUmgr|Kconfig|\bCONFIG_", line):
                 raise ValueError(
                     f"{page}.md: this does not exist on Linux: {line}")
         return text
@@ -186,6 +215,12 @@ def add_internal(app, docname, source):
         source[0] += (f"\n{path}\n{'~' * len(path)}\n\n.. c:namespace:: {namespace}\n\n"
                       f".. doxygenfile:: {Path(path).name}\n   :project: {project}\n")
         known |= names
+
+
+def add_sdk_page(app, docname, source):
+    """Take the pages of the Ocre SDK from there"""
+    if docname in SDK_PAGES:
+        source[0] = read_page(docname)
 
 
 def navigation():
@@ -416,6 +451,7 @@ class ManualTranslator(ManualPageTranslator):
 def setup(app):
     # Before the navigation, because this adds an entry to the last list of index.rst
     app.connect("source-read", add_internal, priority=400)
+    app.connect("source-read", add_sdk_page)
     app.connect("source-read", add_navigation)
     # The theme uses the priority 500, and must see the result
     app.connect("html-page-context", nest_navigation, priority=400)
