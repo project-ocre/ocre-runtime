@@ -510,6 +510,8 @@ class Daemon(PackageTest, unittest.TestCase):
     def check_service(self):
         self.assertEqual("enabled", self.property("UnitFileState"))
         self.assertEqual("active", self.property("ActiveState"))
+        # It never gives up
+        self.assertEqual("0", self.property("StartLimitIntervalUSec"))
 
         # A user of the system, who cannot log in
         _, _, uid, _, _, home, shell = self.run_command(
@@ -732,6 +734,8 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.assertStarted(no="EXITED")
 
     def change_mode(self):
+        # The service also stops the ones that it has not started
+        self.as_alice("ocre run -d --rm -n by-hand cli wait")
         self.install("ocre-server", "ocre-client")
         self.assertEqual(set(), self.processes() - {"ocre"})
         self.run_command(

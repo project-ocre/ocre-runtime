@@ -1,0 +1,5 @@
+# dnf removes ocre-daemonless only after this package is installed. Its service then uses "ocre shutdown", which is not in
+# the command of this package. So stop it now, or the containers that a user has started by hand would stay.
+if [ $1 -eq 1 ] && [ -d /run/systemd/system ]; then
+    systemctl stop 'ocre@*.service' || :
+fi
