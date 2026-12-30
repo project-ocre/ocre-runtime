@@ -949,14 +949,14 @@ class Images(TestCase):
         # The copy is only made once
         self.assertEqual("mine\n", self.ok(f"ocre run --rm {options} website read /data/a.txt"))
         # Its own copy, which stays with the container
+        # The shell of Zephyr does not take more arguments than this
         self.ok("ocre create -n c -k filesystem website read /data/a.txt read /srv/app/data/b.txt "
-                "write /data/a.txt own write /srv/app/data/b.txt own write /a.txt own read /web/index.txt")
-        self.ok("ocre start c")
-        self.assertEqual("0\n", self.ok("ocre wait c"))
-        self.assertEqual("from the image\ndeep\nindex\n", self.ok("ocre logs c"))
-        self.ok("ocre start c")
-        self.assertEqual("0\n", self.ok("ocre wait c"))
-        self.assertEqual("own\nown\nindex\n", self.ok("ocre logs c"))
+                "write /data/a.txt own write /srv/app/data/b.txt own read /web/index.txt")
+        for data in ("from the image\ndeep\n", "own\nown\n"):
+            self.ok("ocre start c")
+            self.assertEqual("0\n", self.ok("ocre wait c"))
+            self.assertEqual(f"{data}index\n", self.ok("ocre logs c"))
+        self.assertEqual("own\n", self.ok("ocre run --rm -k filesystem website write /a.txt own read /a.txt"))
 
     @needs("has_network")
     def test_inspect(self):

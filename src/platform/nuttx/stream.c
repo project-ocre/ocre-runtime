@@ -31,7 +31,7 @@ static ssize_t stream_read(struct file *filep, char *buffer, size_t size)
 
 	ssize_t len = stream->read(stream->arg, buffer, size);
 
-	return len ? len : -EAGAIN;
+	return len == OCRE_PLATFORM_STREAM_END ? 0 : len ? len : -EAGAIN;
 }
 
 static ssize_t stream_write(struct file *filep, const char *buffer, size_t size)
@@ -42,7 +42,7 @@ static ssize_t stream_write(struct file *filep, const char *buffer, size_t size)
 		return -EBADF;
 	}
 
-	return stream->write(stream->arg, buffer, size) ? (ssize_t)size : -EPIPE;
+	return stream->write(stream->arg, buffer, size) ? (ssize_t)size : -errno;
 }
 
 /* The copies of the file descriptor have the same file, so this is only called for the last one */

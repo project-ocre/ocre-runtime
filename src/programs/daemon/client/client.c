@@ -586,8 +586,12 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 		return OCRE_IPC_ERROR_FAILED;
 	}
 
+	/* A file of Zephyr is open, but it does not have the flags */
+
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		files[i] = fds[i] == null_fd || fcntl(fds[i], F_GETFL) < 0 ? null_fd : fds[i];
+		const bool closed = fcntl(fds[i], F_GETFL) < 0 && errno == EBADF;
+
+		files[i] = closed ? null_fd : fds[i];
 	}
 
 	const enum ocre_ipc_error rc = call(context, request, files, wait, answer, error);
