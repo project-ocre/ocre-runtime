@@ -155,21 +155,3 @@ void ocre_util_sha256_read(const struct sha256_buff *buff, uint8_t *hash)
 		hash[i * 4 + 3] = buff->h[i] & 255;
 	}
 }
-
-static void bin_to_hex(const void *data, uint32_t len, char *out)
-{
-	static const char *const lut = "0123456789abcdef";
-	uint32_t i;
-	for (i = 0; i < len; ++i) {
-		uint8_t c = ((const uint8_t *)data)[i];
-		out[i * 2] = lut[c >> 4];
-		out[i * 2 + 1] = lut[c & 15];
-	}
-}
-
-void ocre_util_sha256_read_hex(const struct sha256_buff *buff, char *hex)
-{
-	uint8_t hash[32];
-	ocre_util_sha256_read(buff, hash);
-	bin_to_hex(hash, 32, hex);
-}

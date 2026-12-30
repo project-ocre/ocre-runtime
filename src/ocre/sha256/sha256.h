@@ -49,7 +49,4 @@ void ocre_util_sha256_finalize(struct sha256_buff *buff);
 /* Read digest into 32-byte binary array */
 void ocre_util_sha256_read(const struct sha256_buff *buff, uint8_t *hash);
 
-/* Read digest into 64-char string as hex (without null-byte) */
-void ocre_util_sha256_read_hex(const struct sha256_buff *buff, char *hex);
-
 #endif
