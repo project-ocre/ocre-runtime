@@ -22,7 +22,6 @@
 #include "../util/file.h"
 #include "../util/rm_rf.h"
 #include "../util/string_array.h"
-#include "../util/unique_random_id.h"
 #include "document.h"
 #include "info.h"
 #include "layer.h"
@@ -38,13 +37,17 @@
 #define O_CLOEXEC 0
 #endif
 
-#define BLOBS		 "blobs/sha256/"
-#define HEX_SIZE	 (2 * OCRE_OCI_DIGEST_SIZE)
-#define LABEL_PREFIX	 "org.project-ocre."
-#define NEED_PREFIX	 LABEL_PREFIX "need."
-#define READ_SIZE	 4096
-#define DEFAULT_SYSTEM	 "wasip1/"
-#define DEFAULT_PLATFORM DEFAULT_SYSTEM "wasm"
+#define BLOBS		   "blobs/sha256/"
+#define HEX_SIZE	   (2 * OCRE_OCI_DIGEST_SIZE)
+#define LABEL_PREFIX	   "org.project-ocre."
+#define NEED_PREFIX	   LABEL_PREFIX "need."
+#define READ_SIZE	   4096
+
+/* How many files can be read at the same time */
+#define MAX_TEMPORARY_DIRS 1000
+
+#define DEFAULT_SYSTEM	   "wasip1/"
+#define DEFAULT_PLATFORM   DEFAULT_SYSTEM "wasm"
 
 struct ocre_oci_load {
 	struct ocre_oci_load_options options; /* Its texts are the next ones */
@@ -410,15 +413,11 @@ static int too_large(void *context, struct ocre_error *error)
 
 static int create_temporary_dir(struct ocre_oci_load *load, struct ocre_error *error)
 {
-	char id[OCRE_RANDOM_ID_SIZE];
+	/* Several can be read at the same time. A random name would not work on a device without random numbers. */
 
-	for (int i = 0; i < OCRE_RANDOM_ID_TRIES; i++) {
-		if (ocre_util_generate_random_id(id)) {
-			break;
-		}
-
+	for (int i = 0; i < MAX_TEMPORARY_DIRS; i++) {
 		free(load->temporary_dir);
-		load->temporary_dir = ocre_util_path("%s/.load-%s", load->options.images_dir, id);
+		load->temporary_dir = ocre_util_path("%s/.load-%d", load->options.images_dir, i);
 		if (!load->temporary_dir) {
 			return no_memory(error);
 		}
@@ -1051,6 +1050,7 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 {
 	struct image image = {0};
 	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+	bool is_new = false;
 	int ret = -1;
 
 	if (!load->name && !is_name(entry->name)) {
@@ -1071,6 +1071,7 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 	} else if (is_stored(load, entry)) {
 		ret = check_stored(load, id, error);
 	} else {
+		is_new = true;
 		ret = find_manifest(load, entry, &image, error) || store_image(load, &image, dir, error) ? -1 : 0;
 
 		if (ret) {
@@ -1083,6 +1084,12 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 
 	if (!ret && ocre_oci_names_set(load->options.images_dir, name, entry->descriptor.digest)) {
 		ret = not_stored(error);
+
+		/* Nobody would find it without its name, and it needs space */
+
+		if (is_new) {
+			(void)ocre_oci_store_remove(load->options.images_dir, entry->descriptor.digest, NULL);
+		}
 	}
 
 	if (!ret && load->options.loaded) {

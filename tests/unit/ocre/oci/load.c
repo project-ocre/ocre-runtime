@@ -37,8 +37,9 @@ static struct ocre_oci_load_options options;
 static struct ocre_oci_info info;
 static char loaded[256]; /* The names, each with a space after it */
 
-/* 0 is never. Otherwise, the n-th call fails. */
+/* 0 is never. Otherwise, the n-th call fails, and all the ones after it, because the disk is full. */
 static int fail_write;
+static bool write_failed;
 
 /* 0 is not known */
 static uint64_t free_space;
@@ -48,10 +49,13 @@ ssize_t __wrap_write(int fd, const void *data, size_t len);
 
 ssize_t __wrap_write(int fd, const void *data, size_t len)
 {
-	if (fail_write && !--fail_write) {
+	if (fail_write == 1) {
+		write_failed = true;
 		errno = ENOSPC;
 		return -1;
 	}
+
+	fail_write -= fail_write ? 1 : 0;
 
 	return __real_write(fd, data, len);
 }
@@ -754,10 +758,11 @@ static void test_no_space(void)
 
 	for (;; n++) {
 		fail_write = n;
+		write_failed = false;
 
 		const int rc = load(4096);
 
-		if (fail_write) {
+		if (!write_failed) {
 			TEST_ASSERT_EQUAL_INT(0, rc);
 			break;
 		}
@@ -766,19 +771,45 @@ static void test_no_space(void)
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error_text, "No space left on device"), error_text);
 		check_stored("old:latest", false, "\0asm\1\0\0\0");
 
-		/* Only the last write is the one of the name. Then the image is there, but has none. */
+		/* Nothing is left, also if the last write failed, which is the one of the name */
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
-
-		if (count_files(dir) != files) {
-			uint8_t digest[OCRE_OCI_DIGEST_SIZE];
-
-			TEST_ASSERT_EQUAL_INT(1, ocre_oci_names_find(dir, NAME, digest));
-		}
+		TEST_ASSERT_EQUAL_INT(files, count_files(dir));
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(8, n);
 	check_stored("old:latest", false, "\0asm\1\0\0\0");
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+static void test_two_at_once(void)
+{
+	struct ocre_oci_load *loads[2];
+
+	tar = read_archive("docker.tar.gz");
+
+	for (int i = 0; i < 2; i++) {
+		loads[i] = ocre_oci_load_create(&options, NULL);
+		TEST_ASSERT_NOT_NULL(loads[i]);
+	}
+
+	/* The pieces arrive in turn */
+
+	for (size_t done = 0; done < tar.size; done += 100) {
+		const size_t size = tar.size - done < 100 ? tar.size - done : 100;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_write(loads[0], tar.data + done, size, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_write(loads[1], tar.data + done, size, NULL));
+	}
+
+	/* The first one that ends does not take anything from the other one */
+
+	for (int i = 0; i < 2; i++) {
+		loaded[0] = '\0';
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_finish(loads[i], NULL));
+		TEST_ASSERT_EQUAL_STRING(NAME " ", loaded);
+		ocre_oci_load_destroy(loads[i]);
+	}
+
 	check_stored(NAME, false, "\0asm\1\0\0\0");
 }
 
@@ -915,6 +946,7 @@ int main(void)
 	RUN_TEST(test_missing_layer);
 	RUN_TEST(test_damaged);
 	RUN_TEST(test_no_space);
+	RUN_TEST(test_two_at_once);
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_clean);
 	RUN_TEST(test_clean_damaged);
