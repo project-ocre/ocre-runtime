@@ -12,7 +12,6 @@ add_library(OcreUtil
     util/line.c
     util/names.c
     util/rm_rf.c
-    util/sha256_file.c
     util/string_array.c
     util/unique_random_id.c
 )

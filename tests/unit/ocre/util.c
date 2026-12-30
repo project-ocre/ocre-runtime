@@ -22,7 +22,6 @@
 #include "container_directory.h"
 #include "util/directory.h"
 #include "util/rm_rf.h"
-#include "util/sha256_file.h"
 #include "util/string_array.h"
 
 #include "fail_alloc.h"
@@ -420,49 +419,6 @@ static void test_rm_rf_without_memory(void)
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
-/* The digest of a file */
-
-static void test_sha256_file(void)
-{
-	static char data[3000];
-	char hash[OCRE_SHA256_SIZE] = "";
-
-	tmp_write("small", "abc", 3);
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_sha256_file(tmp_path("small"), hash));
-	TEST_ASSERT_EQUAL_STRING("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash);
-
-	/* It is read in several parts */
-
-	memset(data, 'a', sizeof(data));
-	tmp_write("large", data, sizeof(data));
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_sha256_file(tmp_path("large"), hash));
-	TEST_ASSERT_EQUAL_STRING("556ac82f23f64d2f41b3fb3b9a171791364021aa95c0af6df9e2b5e1d88c8038", hash);
-}
-
-static void test_sha256_file_errors(void)
-{
-	char hash[OCRE_SHA256_SIZE] = "";
-
-	tmp_write("empty", "", 0);
-	tmp_write("file", "abc", 3);
-	tmp_mkdir("directory");
-
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(NULL, hash));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("file"), NULL));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("missing"), hash));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("empty"), hash));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_util_sha256_file(tmp_path("directory"), hash));
-
-	fail_alloc_start(1);
-	const int rc = ocre_util_sha256_file(tmp_path("file"), hash);
-	TEST_ASSERT_TRUE(fail_alloc_stop());
-	TEST_ASSERT_LESS_THAN_INT(0, rc);
-
-	/* Nothing was written */
-
-	TEST_ASSERT_EQUAL_STRING("", hash);
-}
-
 /* The directory of a container */
 
 static void test_remove_container_directory(void)
@@ -526,8 +482,6 @@ int main(void)
 	RUN_TEST(test_rm_rf_errors);
 	RUN_TEST(test_rm_rf_does_not_follow_links);
 	RUN_TEST(test_rm_rf_without_memory);
-	RUN_TEST(test_sha256_file);
-	RUN_TEST(test_sha256_file_errors);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);
 	RUN_TEST(test_remove_container_directory_errors);
