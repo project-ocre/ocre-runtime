@@ -33,11 +33,10 @@
 #include "../common/download.h"
 #include "../common/proxy.h"
 
-/* The complete request has to fit, with the longest URL that the web client accepts */
+/* For a request with the longest URL that the web client accepts. The headers of the caller come to it. */
 #define BUFFER_SIZE (CONFIG_WEBCLIENT_MAXFILENAME + CONFIG_WEBCLIENT_MAXHOSTNAME + 1024)
 
 struct download {
-	char buffer[BUFFER_SIZE];
 	struct speed speed;
 	int redirections;
 	char server[SERVER_SIZE]; /* The current one */
@@ -47,6 +46,8 @@ struct download {
 	bool has_length;	    /* Its answer tells it, so the web client finds out if something is missing */
 	bool lost;		    /* The connection ended, and it was maybe not the server */
 	const unsigned int *status; /* Of the answer that arrives now */
+	const char *url;	    /* The current one */
+	bool told;		    /* We only wanted to know to where the server redirects */
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	bool prepared;
 	mbedtls_entropy_context entropy;
@@ -54,6 +55,8 @@ struct download {
 	mbedtls_x509_crt authorities;
 	mbedtls_ssl_config config;
 #endif
+	size_t buffer_size;
+	char buffer[];
 };
 
 static int write_data(char **buffer, int offset, int end, int *size, void *arg)
@@ -68,7 +71,7 @@ static int write_data(char **buffer, int offset, int end, int *size, void *arg)
 
 	/* Any other answer has a text that explains it, and not the file */
 
-	if (*download->status == 200 && write_output(*buffer + offset, end - offset)) {
+	if (has_file((int)*download->status) && write_output(*buffer + offset, end - offset)) {
 		return -ECANCELED;
 	}
 
@@ -107,6 +110,55 @@ static int check_proxy(struct download *download, const char *url)
 	return download->next ? -ECANCELED : -ENOMEM;
 }
 
+static int tell_header(const char *line)
+{
+	const char *colon = strchr(line, ':');
+
+	if (!wanted->header || !colon) {
+		return 0;
+	}
+
+	char *copy = strdup(line);
+	if (!copy) {
+		return -ENOMEM;
+	}
+
+	char *value = copy + (colon - line);
+
+	*value++ = '\0';
+	value += strspn(value, " \t");
+	value[strcspn(value, "\r\n")] = '\0';
+	wanted->header(wanted->arg, copy, value);
+	free(copy);
+
+	return 0;
+}
+
+/* Do not follow the redirection, but tell to where it goes. Then nobody needs the rest of the answer. */
+static int keep_location(struct download *download, const char *line, bool truncated)
+{
+	if (truncated) {
+		return -E2BIG;
+	}
+
+	char *url = malloc(strlen(download->url) + 2);
+	char *location = strdup(line);
+	int rc = -ENOMEM;
+
+	if (url && location) {
+		strcpy(url, download->url);
+		add_missing_path(url);
+		location[strcspn(location, "\r\n")] = '\0';
+		rc = tell_location(url, location) ? -ENOMEM : -ECANCELED;
+		download->told = rc == -ECANCELED;
+	}
+
+	free(url);
+	free(location);
+
+	return rc;
+}
+
 /* The web client calls this for each line of the header, and follows the redirections itself */
 
 static int check_header(const char *line, bool truncated, void *arg)
@@ -128,7 +180,11 @@ static int check_header(const char *line, bool truncated, void *arg)
 	}
 
 	if (strncasecmp(line, location, strlen(location))) {
-		return 0;
+		return truncated ? 0 : tell_header(line);
+	}
+
+	if (wanted->keep_redirection) {
+		return *download->status / 100 == 3 ? keep_location(download, line + strlen(location), truncated) : 0;
 	}
 
 	if (++download->redirections > OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
@@ -179,7 +235,9 @@ static int to_errno(int error)
 
 static int prepare_tls(struct download *download)
 {
-	if (sizeof(ca_certificates) == 1) {
+	const char *special = wanted->certificates;
+
+	if (sizeof(ca_certificates) == 1 && !special) {
 		fail("This firmware has no trusted certificates for https");
 		return -1;
 	}
@@ -187,7 +245,18 @@ static int prepare_tls(struct download *download)
 	int rc = psa_crypto_init() == PSA_SUCCESS ? 0 : -1;
 
 	rc = rc ? rc : mbedtls_ctr_drbg_seed(&download->random, mbedtls_entropy_func, &download->entropy, NULL, 0);
-	rc = rc ? rc : mbedtls_x509_crt_parse(&download->authorities, ca_certificates, sizeof(ca_certificates));
+	rc = rc || sizeof(ca_certificates) == 1
+		     ? rc
+		     : mbedtls_x509_crt_parse(&download->authorities, ca_certificates, sizeof(ca_certificates));
+
+	/* If one of them is not valid, the others can still be the right ones */
+
+	if (!rc && special) {
+		rc = mbedtls_x509_crt_parse(&download->authorities, (const unsigned char *)special,
+					    strlen(special) + 1);
+		rc = rc > 0 ? 0 : rc;
+	}
+
 	rc = rc ? rc
 		: mbedtls_ssl_config_defaults(&download->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
 					      MBEDTLS_SSL_PRESET_DEFAULT);
@@ -443,6 +512,29 @@ static void explain_error(const struct download *download, int error, int status
 	}
 }
 
+static unsigned int count_headers(void)
+{
+	unsigned int count = 0;
+
+	while (wanted->headers && wanted->headers[count]) {
+		count++;
+	}
+
+	return count;
+}
+
+/* The complete request has to fit into the buffer */
+static size_t get_buffer_size(void)
+{
+	size_t size = BUFFER_SIZE;
+
+	for (unsigned int i = 0; i < count_headers(); i++) {
+		size += strlen(wanted->headers[i]) + strlen("\r\n");
+	}
+
+	return size;
+}
+
 /* Returns negative if it fails, and also if it has to go on with the next URL */
 static int send_request(struct download *download, const char *url)
 {
@@ -451,6 +543,7 @@ static int send_request(struct download *download, const char *url)
 	download->has_length = false;
 	download->lost = false;
 	download->speed = (struct speed){0};
+	download->url = url;
 	get_server(download->server, url);
 
 	/* The web client does not know what comes before the name */
@@ -484,8 +577,10 @@ static int send_request(struct download *download, const char *url)
 	context.protocol_version = WEBCLIENT_PROTOCOL_VERSION_HTTP_1_1;
 	context.method = "GET";
 	context.url = url;
+	context.headers = wanted->headers;
+	context.nheaders = count_headers();
 	context.buffer = download->buffer;
-	context.buflen = sizeof(download->buffer);
+	context.buflen = download->buffer_size;
 	context.sink_callback = write_data;
 	context.sink_callback_arg = download;
 	download->status = &context.http_status;
@@ -499,17 +594,23 @@ static int send_request(struct download *download, const char *url)
 
 	int rc = webclient_perform(&context);
 
-	if (download->next) {
+	if (wanted->status) {
+		*wanted->status = (int)context.http_status;
+	}
+
+	if (download->told) {
+		rc = 0;
+	} else if (download->next) {
 		rc = -1;
 	} else if (rc < 0) {
 		explain_error(download, -rc, context.http_status);
 	} else if (context.http_status == PROXY_STATUS_LOGIN && download->proxy.url && http) {
 		fail(ERROR_PROXY_LOGIN);
 		rc = -1;
-	} else if (context.http_status != 200) {
+	} else if (context.http_status != 200 && !wanted->status) {
 		fail(ERROR_STATUS, context.http_status);
 		rc = -1;
-	} else if (download->lost && !download->has_length) {
+	} else if (has_file((int)context.http_status) && download->lost && !download->has_length) {
 		fail(ERROR_UNKNOWN_LENGTH);
 		rc = -1;
 	}
@@ -521,11 +622,14 @@ static int send_request(struct download *download, const char *url)
 
 static int download_file(const char *url)
 {
-	struct download *download = calloc(1, sizeof(*download));
+	const size_t buffer_size = get_buffer_size();
+	struct download *download = calloc(1, sizeof(*download) + buffer_size);
 	if (!download) {
 		fail(ERROR_NO_MEMORY);
 		return -1;
 	}
+
+	download->buffer_size = buffer_size;
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	init_tls(download);
@@ -550,10 +654,10 @@ static int download_file(const char *url)
 	return rc;
 }
 
-int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
+int ocre_platform_download(struct ocre_platform_downloads *downloads, const struct ocre_platform_request *request,
 			   struct ocre_error *error)
 {
-	(void)messages;
+	(void)downloads;
 
-	return download_one(url, write, arg, error, download_file);
+	return download_one(request, error, download_file);
 }

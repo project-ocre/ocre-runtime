@@ -102,11 +102,6 @@ static int write_file(void *arg, const void *piece, size_t size)
 {
 	struct sink *sink = arg;
 
-	if (!piece) {
-		unlink(sink->path);
-		return 0;
-	}
-
 	if (size > sink->left) {
 		ocre_error_set(sink->error, OCRE_ERROR_FAILED, "No space left on device");
 		return -1;
@@ -128,7 +123,22 @@ static int download_file(const char *url, const char *path, size_t max, int mess
 
 	unlink(path);
 
-	return ocre_platform_download(url, write_file, &sink, messages, error);
+	const struct ocre_platform_request request = {
+		.url = url,
+		.write = write_file,
+		.arg = &sink,
+		.messages = messages,
+	};
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(error);
+	const int ret = downloads ? ocre_platform_download(downloads, &request, error) : -1;
+
+	if (downloads && ret) {
+		unlink(path);
+	}
+
+	ocre_platform_downloads_close(downloads);
+
+	return ret;
 }
 
 static int download_to(const char *url, const char *path)
@@ -207,31 +217,17 @@ static void test_one_part(void)
 	assert_content("abc");
 }
 
-/* Only the data is in the file, and not what is around it */
-/* For the second one, there is also a last call, so that whoever gets the data can clean up */
-static int calls_of_second;
-
-static int write_second(void *arg, const void *piece, size_t size)
-{
-	(void)arg;
-	(void)size;
-	TEST_ASSERT_NULL(piece);
-	calls_of_second++;
-
-	return 0;
-}
-
+/* There can only be one at a time. The first one is not disturbed. */
 static int write_first(void *arg, const void *piece, size_t size)
 {
 	struct ocre_error error = {0};
 
+	(void)piece;
 	(void)size;
-
-	if (piece) {
-		TEST_ASSERT_EQUAL_INT(-1, ocre_platform_download(arg, write_second, NULL, -1, &error));
-		TEST_ASSERT_EQUAL_STRING("Another download is still running", error.text);
-		ocre_error_clear(&error);
-	}
+	TEST_ASSERT_NULL(ocre_platform_downloads_open(&error));
+	TEST_ASSERT_EQUAL_STRING("Another download is still running", error.text);
+	ocre_error_clear(&error);
+	(*(int *)arg)++;
 
 	return 0;
 }
@@ -240,14 +236,21 @@ static void test_two_at_once(void)
 {
 	struct ocre_error error = {0};
 	char url[64];
+	int calls = 0;
+	const struct ocre_platform_request request = {.url = url, .write = write_first, .arg = &calls, .messages = -1};
 
 	fake_answer.parts = (const char *const[]){"abc", NULL};
 	snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
-	calls_of_second = 0;
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_platform_download(url, write_first, url, -1, &error), error.text);
-	TEST_ASSERT_EQUAL_INT(1, calls_of_second);
+
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(&error);
+
+	TEST_ASSERT_NOT_NULL(downloads);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_platform_download(downloads, &request, &error), error.text);
+	ocre_platform_downloads_close(downloads);
+	TEST_ASSERT_GREATER_THAN_INT(0, calls);
 }
 
+/* Only the data is in the file, and not what is around it */
 static void test_several_parts(void)
 {
 	fake_answer.parts = (const char *const[]){"", "abc", "", "defg", "h", NULL};
@@ -831,6 +834,176 @@ static void test_proxy_fails(void)
 	TEST_ASSERT_NULL(strstr(captured_stderr, "secret"));
 }
 
+/* What a program gets that wants to know more than the file */
+struct answer {
+	int status;
+	size_t size;
+	char headers[4096];
+};
+
+static int count_data(void *arg, const void *piece, size_t size)
+{
+	struct answer *answer = arg;
+
+	(void)piece;
+	answer->size += size;
+
+	return 0;
+}
+
+static void add_header(void *arg, const char *name, const char *value)
+{
+	struct answer *answer = arg;
+	const size_t len = strlen(answer->headers);
+
+	snprintf(answer->headers + len, sizeof(answer->headers) - len, "%s=%s;", name, value);
+}
+
+static int ask(const struct ocre_platform_request *request)
+{
+	struct ocre_error error = {0};
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(&error);
+
+	TEST_ASSERT_NOT_NULL(downloads);
+
+	const int ret = ocre_platform_download(downloads, request, &error);
+
+	TEST_ASSERT_EQUAL_INT(!ret, !error.code);
+	ocre_error_clear(&error);
+	ocre_platform_downloads_close(downloads);
+
+	return ret;
+}
+
+static struct answer ask_for(const char *header)
+{
+	char url[64];
+	struct answer answer = {.status = -1};
+	const char *const headers[] = {"X-Test: 1", header, NULL};
+	const struct ocre_platform_request request = {
+		.url = url,
+		.headers = headers,
+		.keep_redirection = true,
+		.status = &answer.status,
+		.write = count_data,
+		.header = add_header,
+		.arg = &answer,
+	};
+
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/a/b", port);
+	TEST_ASSERT_EQUAL_INT(0, ask(&request));
+
+	return answer;
+}
+
+/* The status and the headers are the answer, and the text that comes with an error is not the file */
+static void test_status(void)
+{
+	for (size_t part = 0; part < 12; part++) {
+		fake_answer = (struct fake_answer){.status = 401,
+						   .headers = "Date:x\nWWW-Authenticate:Bearer realm=\"x\"\nX:y\n",
+						   .headers_part = part,
+						   .parts = (const char *const[]){"denied", NULL}};
+
+		const struct answer answer = ask_for(NULL);
+
+		TEST_ASSERT_EQUAL_INT(401, answer.status);
+		TEST_ASSERT_EQUAL_size_t(0, answer.size);
+		TEST_ASSERT_EQUAL_STRING("Date=x;WWW-Authenticate=Bearer realm=\"x\";X=y;", answer.headers);
+		TEST_ASSERT_EQUAL_STRING("X-Test: 1", fake_header);
+	}
+
+	fake_answer = (struct fake_answer){.status = 200, .parts = (const char *const[]){"abc", NULL}};
+
+	const struct answer answer = ask_for("Authorization: Bearer abc");
+
+	TEST_ASSERT_EQUAL_INT(200, answer.status);
+	TEST_ASSERT_EQUAL_size_t(3, answer.size);
+	TEST_ASSERT_EQUAL_STRING("X-Test: 1\nAuthorization: Bearer abc", fake_header);
+}
+
+static void test_part_of_a_file(void)
+{
+	fake_answer = (struct fake_answer){.status = 206, .parts = (const char *const[]){"c", NULL}};
+
+	const struct answer answer = ask_for("Range: bytes=2-");
+
+	TEST_ASSERT_EQUAL_INT(206, answer.status);
+	TEST_ASSERT_EQUAL_size_t(1, answer.size);
+
+	/* If nobody asked for a part, the file is not complete */
+
+	assert_failed(download(), "': The server answered with the status 206\n");
+}
+
+/* The names and the values come from the server, so they can have any length */
+static void test_long_headers(void)
+{
+	static char headers[3 * 2048];
+
+	strcpy(headers, "A-Name-That-Is-Longer-Than-All-Others:x\nLong:");
+	memset(headers + strlen(headers), 'v', 2049);
+	strcat(headers, "\nLast:");
+	memset(headers + strlen(headers), 'l', 2048);
+	strcat(headers, "\n");
+
+	for (size_t part = 7; part < 9; part++) {
+		fake_answer = (struct fake_answer){.status = 404,
+						   .headers = headers,
+						   .headers_part = part,
+						   .parts = (const char *const[]){"", NULL}};
+
+		const struct answer answer = ask_for(NULL);
+
+		TEST_ASSERT_EQUAL_INT(404, answer.status);
+		TEST_ASSERT_EQUAL_size_t(strlen("Last=;") + 2048, strlen(answer.headers));
+	}
+}
+
+static void test_kept_redirection(void)
+{
+	char expected[64];
+
+	snprintf(expected, sizeof(expected), "Location=http://127.0.0.1:%d/a/c;", port);
+	redirect_to("c");
+
+	const struct answer answer = ask_for("Authorization: Bearer abc");
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(answer.headers, expected), answer.headers);
+	TEST_ASSERT_EQUAL_size_t(0, answer.size);
+}
+
+static void test_status_without_memory(void)
+{
+	char url[64];
+	bool failed = true;
+	struct answer answer;
+	const char *const headers[] = {"X-Test: 1", NULL};
+	const struct ocre_platform_request request = {
+		.url = url,
+		.headers = headers,
+		.status = &answer.status,
+		.write = count_data,
+		.header = add_header,
+		.arg = &answer,
+	};
+
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", port);
+
+	for (int i = 1; failed; i++) {
+		answer = (struct answer){.status = -1};
+		fake_answer = (struct fake_answer){
+			.status = 401, .headers = "A:b\nC:d\n", .parts = (const char *const[]){"", NULL}};
+		fail_alloc_start(i);
+
+		const int ret = ask(&request);
+
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, ret);
+		TEST_ASSERT_TRUE(failed || !strcmp("A=b;C=d;", answer.headers));
+	}
+}
+
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 static int download_https(void)
 {
@@ -890,6 +1063,33 @@ static void test_https_certificates_of_the_application(void)
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 	assert_failed(download_https(), "no trusted certificates");
 	TEST_ASSERT_EQUAL_STRING("", fake_request);
+}
+
+/* A registry can have its own authority, only for its downloads */
+static void test_https_special_certificates(void)
+{
+	static const char special[] = "special";
+	struct answer answer = {.status = -1};
+	const struct ocre_platform_request request = {
+		.url = "https://localhost/a",
+		.certificates = special,
+		.status = &answer.status,
+		.write = count_data,
+		.arg = &answer,
+	};
+
+	/* Together with the ones of the build, and also if there are none */
+
+	for (int tags = 2; tags; tags--) {
+		fake_answer.parts = (const char *const[]){"abc", NULL};
+		fake_tls = (struct fake_tls){.certificates = tags == 2 ? "all" : "other",
+					     .tag = CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + (tags == 2 ? 0 : 5)};
+		fake_tls.error = ECONNABORTED;
+		TEST_ASSERT_LESS_THAN_INT(0, ask(&request));
+		TEST_ASSERT_EQUAL_INT(tags, fake_tls.tags);
+		TEST_ASSERT_EQUAL_PTR(special, fake_tls.last_special);
+		TEST_ASSERT_NULL(fake_tls.special);
+	}
 }
 
 static void test_https_certificate_not_accepted(void)
@@ -1167,6 +1367,11 @@ static void test_https_proxy_fails(void)
 int main(void)
 {
 	UNITY_BEGIN();
+	RUN_TEST(test_status);
+	RUN_TEST(test_part_of_a_file);
+	RUN_TEST(test_long_headers);
+	RUN_TEST(test_kept_redirection);
+	RUN_TEST(test_status_without_memory);
 	RUN_TEST(test_one_part);
 	RUN_TEST(test_two_at_once);
 	RUN_TEST(test_several_parts);
@@ -1195,6 +1400,7 @@ int main(void)
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	RUN_TEST(test_https);
 	RUN_TEST(test_https_certificates_of_the_application);
+	RUN_TEST(test_https_special_certificates);
 	RUN_TEST(test_https_certificate_not_accepted);
 	RUN_TEST(test_https_connection_lost);
 	RUN_TEST(test_https_unknown_length);

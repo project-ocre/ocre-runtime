@@ -60,6 +60,9 @@
 /* The ones of GitHub releases have about 950 characters. Other storage services also have a signature there. */
 #define LOCATION_MAX_LEN		   2048
 
+/* No header that is important for us has a longer name */
+#define HEADER_NAME_MAX_LEN		   31
+
 struct download {
 	int redirections;
 
@@ -70,16 +73,20 @@ struct download {
 	bool headers_complete;
 	bool has_length;
 	bool redirected;
+	bool answered; /* There is no file, but the status is enough */
 	bool complete; /* We got everything */
 	struct speed speed;
 
-	/* Its Location header, only for the redirections */
-	size_t name_len; /* How much of the name of the current header is the same */
+	/* The current header. A name or a value can arrive in several parts. */
+	size_t name_len;
+	char name[HEADER_NAME_MAX_LEN + 1];
 	bool in_value;
-	bool in_location;
+	char *value; /* NULL if nobody needs it */
+	size_t value_len;
+
+	/* The Location header, only for the redirections */
 	bool too_long;
 	char *location;
-	size_t location_len;
 };
 
 /* The HTTP client waits with poll(), and its only time limit is for the complete request. A large image on a slow
@@ -143,26 +150,49 @@ static struct download *get_download(struct http_parser *parser)
 	return CONTAINER_OF(parser, struct http_request, internal.parser)->internal.user_data;
 }
 
-/* A name or a value can arrive in several parts */
+/* The value is complete */
+static void finish_header(struct download *download, int status)
+{
+	if (!download->in_value) {
+		return;
+	}
+
+	if (download->value && !strcasecmp(download->name, "Location") && is_redirection(status)) {
+		/* If there are more than one, use the first, as on Linux */
+
+		if (!download->location) {
+			download->location = download->value;
+			download->value = NULL;
+		}
+	} else if (download->value && wanted->header) {
+		wanted->header(wanted->arg, download->name, download->value);
+	}
+
+	free(download->value);
+	download->value = NULL;
+	download->value_len = 0;
+	download->in_value = false;
+	download->name_len = 0;
+	download->name[0] = '\0';
+}
+
 static int header_field_cb(struct http_parser *parser, const char *at, size_t len)
 {
-	static const char name[] = "Location";
 	struct download *download = get_download(parser);
 
-	if (download->in_value) {
-		download->in_value = false;
-		download->name_len = 0;
-	}
+	finish_header(download, parser->status_code);
 
-	if (download->name_len + len <= strlen(name) && !strncasecmp(at, name + download->name_len, len)) {
-		download->name_len += len;
+	/* One that is too long stays empty */
+
+	if (download->name_len + len <= HEADER_NAME_MAX_LEN) {
+		memcpy(download->name + download->name_len, at, len);
+		download->name[download->name_len + len] = '\0';
 	} else {
-		/* Longer than the name, so nothing that comes later can match */
-
-		download->name_len = sizeof(name);
+		download->name[0] = '\0';
+		len = HEADER_NAME_MAX_LEN + 1;
 	}
 
-	download->in_location = download->name_len == strlen(name);
+	download->name_len += len;
 
 	return 0;
 }
@@ -170,36 +200,34 @@ static int header_field_cb(struct http_parser *parser, const char *at, size_t le
 static int header_value_cb(struct http_parser *parser, const char *at, size_t len)
 {
 	struct download *download = get_download(parser);
+	const bool is_location = !strcasecmp(download->name, "Location") && is_redirection(parser->status_code);
 
-	if (!download->in_value) {
-		download->in_value = true;
+	download->in_value = true;
 
-		/* If there are more than one, use the first, as on Linux */
-
-		if (download->location || !is_redirection(parser->status_code)) {
-			download->in_location = false;
-		}
-	}
-
-	if (!download->in_location || download->too_long || reason[0]) {
+	if (reason[0] || !download->name[0] || (is_location ? download->location != NULL : !wanted->header)) {
 		return 0;
 	}
 
-	if (download->location_len + len > LOCATION_MAX_LEN) {
-		download->too_long = true;
+	if (download->value_len + len > LOCATION_MAX_LEN) {
+		/* The next parts of it do not fit either */
+
+		download->too_long = download->too_long || is_location;
+		download->value_len = LOCATION_MAX_LEN;
+		free(download->value);
+		download->value = NULL;
 		return 0;
 	}
 
-	char *location = realloc(download->location, download->location_len + len + 1);
-	if (!location) {
+	char *value = realloc(download->value, download->value_len + len + 1);
+	if (!value) {
 		fail(ERROR_NO_MEMORY);
 		return 0;
 	}
 
-	memcpy(location + download->location_len, at, len);
-	download->location = location;
-	download->location_len += len;
-	location[download->location_len] = '\0';
+	memcpy(value + download->value_len, at, len);
+	download->value = value;
+	download->value_len += len;
+	value[download->value_len] = '\0';
 
 	return 0;
 }
@@ -208,6 +236,7 @@ static int headers_complete_cb(struct http_parser *parser)
 {
 	struct download *download = get_download(parser);
 
+	finish_header(download, parser->status_code);
 	download->headers_complete = true;
 	download->has_length = parser->flags & (F_CONTENTLENGTH | F_CHUNKED);
 
@@ -251,12 +280,21 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 	 * where, it is an error like the others.
 	 */
 
-	if (download->location_len || download->too_long) {
+	if ((download->location && *download->location) || download->too_long) {
 		download->redirected = true;
 		return -1;
 	}
 
-	if (rsp->http_status_code != HTTP_200_OK) {
+	if (wanted->status && !(download->from_proxy && rsp->http_status_code == PROXY_STATUS_LOGIN)) {
+		*wanted->status = rsp->http_status_code;
+		download->answered = rsp->http_status_code && !has_file(rsp->http_status_code);
+
+		if (download->answered) {
+			return -1;
+		}
+	}
+
+	if (!has_file(rsp->http_status_code)) {
 		/* There is none if the server has closed the connection before */
 
 		if (download->from_proxy && rsp->http_status_code == HTTP_407_PROXY_AUTHENTICATION_REQUIRED) {
@@ -326,6 +364,9 @@ static const unsigned char ca_certificates[] = {
 #include "ca_certificates.inc"
 };
 
+/* For the certificates that are only for one download */
+#define SPECIAL_SEC_TAG (CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1)
+
 /* After the handshake, Zephyr only tells that it failed. So remember why. This does not accept anything: the flags stay
  * as they are.
  */
@@ -344,7 +385,11 @@ static int verify_cb(void *arg, mbedtls_x509_crt *certificate, int depth, uint32
 /* The certificate of the server and its name are always verified. There must be no option to disable this. */
 static int configure_tls(int sock, const char *hostname, uint32_t *problems)
 {
-	const sec_tag_t tags[] = {CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG};
+	/* The special ones of this download are the first, because the others do not have to exist then */
+
+	const sec_tag_t tags[] = {SPECIAL_SEC_TAG, CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG};
+	const sec_tag_t *const usual = &tags[1];
+	const char *special = wanted->certificates;
 	const int verify = TLS_PEER_VERIFY_REQUIRED;
 	const struct zsock_tls_cert_verify_cb callback = {.cb = verify_cb, .ctx = problems};
 	const struct timeval timeout = {.tv_sec = TIMEOUT_MS / MSEC_PER_SEC};
@@ -352,10 +397,21 @@ static int configure_tls(int sock, const char *hostname, uint32_t *problems)
 	/* If the application or the last download has already added them, this fails, and it is fine */
 
 	if (sizeof(ca_certificates) > 1) {
-		tls_credential_add(tags[0], TLS_CREDENTIAL_CA_CERTIFICATE, ca_certificates, sizeof(ca_certificates));
+		tls_credential_add(*usual, TLS_CREDENTIAL_CA_CERTIFICATE, ca_certificates, sizeof(ca_certificates));
 	}
 
-	if (setsockopt(sock, SOL_TLS, TLS_SEC_TAG_LIST, tags, sizeof(tags))) {
+	if (special) {
+		tls_credential_add(tags[0], TLS_CREDENTIAL_CA_CERTIFICATE, special, strlen(special) + 1);
+	}
+
+	int rc = setsockopt(sock, SOL_TLS, TLS_SEC_TAG_LIST, special ? tags : usual,
+			    special ? sizeof(tags) : sizeof(*usual));
+
+	if (rc && special) {
+		rc = setsockopt(sock, SOL_TLS, TLS_SEC_TAG_LIST, tags, sizeof(tags[0]));
+	}
+
+	if (rc) {
 		if (errno == ENOENT) {
 			fail("This firmware has no trusted certificates for https");
 		} else {
@@ -603,74 +659,35 @@ static bool has_schema(const char *url, const struct http_parser_url *parsed, co
 	       !strncasecmp(url + parsed->field_data[UF_SCHEMA].off, schema, strlen(schema));
 }
 
-/* A URL without a path is for the first page of the server. There must be room for one more character. */
-static void add_missing_path(char *url)
-{
-	char *path = strstr(url, "://");
-
-	if (path) {
-		path += strlen("://");
-		path += strcspn(path, "/?");
-
-		if (*path != '/') {
-			memmove(path + 1, path, strlen(path) + 1);
-			*path = '/';
-		}
-	}
-}
-
-/* Make a complete URL from a Location header, which can leave out the parts that do not change. The current URL has at
- * least a path. Returns NULL if there is not enough memory.
+/* The ones of the caller, and the one for the proxy, which has the end of its line already. They are all in one block,
+ * after the pointers. Returns NULL if there is not enough memory.
  */
-static char *resolve_location(const char *url, char *location)
+static const char **make_headers(const char *for_proxy)
 {
-	const char *host = strstr(url, "://") + strlen("://");
-	const size_t root = host - url + strcspn(host, "/");
-	size_t keep;
+	size_t count = 0;
+	size_t size = strlen(for_proxy) + 1;
 
-	/* This is only for the browser */
-
-	location[strcspn(location, "#")] = '\0';
-
-	if (location[strcspn(location, ":/?")] == ':') {
-		keep = 0;
-	} else if (!strncmp(location, "//", strlen("//"))) {
-		keep = host - url - strlen("//");
-	} else if (*location == '/') {
-		keep = root;
-	} else {
-		keep = strcspn(url, "?#");
-
-		if (*location != '?') {
-			/* From the directory of the current file */
-
-			while (url[keep - 1] != '/') {
-				keep--;
-			}
-
-			while (*location == '.') {
-				if (!strncmp(location, "./", strlen("./"))) {
-					location += strlen("./");
-				} else if (!strncmp(location, "../", strlen("../"))) {
-					location += strlen("../");
-
-					while (keep > root + 1 && url[--keep - 1] != '/') {
-					}
-				} else {
-					break;
-				}
-			}
-		}
+	for (; wanted->headers && wanted->headers[count]; count++) {
+		size += strlen(wanted->headers[count]) + sizeof("\r\n");
 	}
 
-	char *result = malloc(keep + strlen(location) + 2);
-	if (result) {
-		memcpy(result, url, keep);
-		strcpy(result + keep, location);
-		add_missing_path(result);
+	const char **headers = malloc((count + 2) * sizeof(*headers) + size);
+	if (!headers) {
+		return NULL;
 	}
 
-	return result;
+	char *text = (char *)&headers[count + 2];
+
+	for (size_t i = 0; i < count; i++) {
+		headers[i] = text;
+		text += sprintf(text, "%s\r\n", wanted->headers[i]) + 1;
+	}
+
+	strcpy(text, for_proxy);
+	headers[count] = *text ? text : NULL;
+	headers[count + 1] = NULL;
+
+	return headers;
 }
 
 /* Send one request. If this succeeds, the file is complete, or the server has redirected us. */
@@ -681,6 +698,7 @@ static int send_request(struct download *download, const char *url)
 	char *hostname = NULL;
 	char *host = NULL;
 	char *response = NULL;
+	const char **headers = NULL;
 	struct proxy proxy = {0};
 
 	/* Parse URL */
@@ -766,8 +784,14 @@ static int send_request(struct download *download, const char *url)
 		.on_header_value = header_value_cb,
 		.on_headers_complete = headers_complete_cb,
 	};
-	const char *headers[] = {proxy.headers, NULL};
 	const bool for_proxy = proxy.url && !https;
+
+	headers = make_headers(for_proxy ? proxy.headers : "");
+	if (!headers) {
+		fail(ERROR_NO_MEMORY);
+		goto finish;
+	}
+
 	struct http_request req;
 
 	memset(&req, 0, sizeof(req));
@@ -777,7 +801,7 @@ static int send_request(struct download *download, const char *url)
 	/* A proxy has to know the server too. With https, it does not see the request. */
 
 	req.url = for_proxy ? url : url + parsed_url.field_data[UF_PATH].off;
-	req.header_fields = for_proxy && *proxy.headers ? headers : NULL;
+	req.header_fields = headers;
 	req.host = host;
 
 	/* The server needs it in the Host header, to know which of its sites this is for */
@@ -798,13 +822,16 @@ static int send_request(struct download *download, const char *url)
 	download->from_proxy = for_proxy;
 	download->headers_complete = false;
 	download->redirected = false;
+	download->answered = false;
 	download->name_len = 0;
+	download->name[0] = '\0';
+	download->value_len = 0;
 	download->in_value = false;
 	download->speed = (struct speed){0};
 
 	const int st = http_client_req(sock, &req, SYS_FOREVER_MS, download);
 
-	if (!download->redirected && (st < 0 || !download->complete)) {
+	if (!download->redirected && !download->answered && (st < 0 || !download->complete)) {
 		fail(ERROR_ANSWER);
 	}
 
@@ -828,6 +855,7 @@ finish:
 	}
 
 	free_proxy(&proxy);
+	free(headers);
 	free(host);
 	free(hostname);
 
@@ -858,6 +886,11 @@ static int download_file(const char *url)
 	while (!(rc = send_request(&download, current)) && download.redirected) {
 		rc = -1;
 
+		if (wanted->keep_redirection && !download.too_long) {
+			rc = tell_location(current, download.location);
+			break;
+		}
+
 		if (download.redirections++ == OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS) {
 			fail(ERROR_REDIRECTIONS, OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
 			break;
@@ -879,19 +912,25 @@ static int download_file(const char *url)
 
 		free(download.location);
 		download.location = NULL;
-		download.location_len = 0;
 	}
 
+#ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
+	/* The memory belongs to the caller. If there are none, this does nothing. */
+
+	(void)tls_credential_delete(SPECIAL_SEC_TAG, TLS_CREDENTIAL_CA_CERTIFICATE);
+#endif
+
 	free(current);
+	free(download.value);
 	free(download.location);
 
 	return rc;
 }
 
-int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
+int ocre_platform_download(struct ocre_platform_downloads *downloads, const struct ocre_platform_request *request,
 			   struct ocre_error *error)
 {
-	(void)messages;
+	(void)downloads;
 
-	return download_one(url, write, arg, error, download_file);
+	return download_one(request, error, download_file);
 }

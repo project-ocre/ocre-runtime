@@ -94,57 +94,174 @@ static bool too_slow(struct speed *speed, size_t received)
 	return slow;
 }
 
-/** Who gets the data. There is only one download at a time. */
-static ocre_platform_download_write output;
-static void *output_arg; /**< The first argument of output */
+/** What is being downloaded. There is only one download at a time. */
+static const struct ocre_platform_request *wanted;
+
+/** There is nothing to remember, but the interface needs an object */
+struct ocre_platform_downloads {
+	pthread_mutex_t mutex;
+};
+
+/** The object. Who has its mutex can download. */
+static struct ocre_platform_downloads only_one = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+
+/** @brief Check ocre/platform/download.h. It fails while another download is open. */
+struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *error)
+{
+	if (pthread_mutex_trylock(&only_one.mutex)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
+		return NULL;
+	}
+
+	return &only_one;
+}
+
+/** @brief Check ocre/platform/download.h */
+void ocre_platform_downloads_close(struct ocre_platform_downloads *downloads)
+{
+	if (downloads) {
+		pthread_mutex_unlock(&downloads->mutex);
+	}
+}
 
 /**
- * @brief Download with the function of the system. Only one at a time.
+ * @brief Download with the function of the system
  *
- * @param url The URL
- * @param write Who gets the data, with its argument. The function of the system calls write_output() for it.
+ * @param request What to download. It is in "wanted" while the function runs.
  * @param error Why it failed. This is what fail() has set, or write(). Check ocre_error_set().
  * @param download The function of the system. If it fails, it calls fail().
  *
- * @return 0 on success, negative on failure, also if another download is running
+ * @return 0 on success, negative on failure
  */
-static int download_one(const char *url, ocre_platform_download_write write, void *arg, struct ocre_error *error,
+static int download_one(const struct ocre_platform_request *request, struct ocre_error *error,
 			int (*download)(const char *url))
 {
-	static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+	reason[0] = '\0';
+	wanted = request;
 
-	if (pthread_mutex_trylock(&mutex)) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
-		(void)write(arg, NULL, 0);
-		return -1;
+	if (wanted->status) {
+		*wanted->status = 0;
 	}
 
-	reason[0] = '\0';
-	output = write;
-	output_arg = arg;
-
-	const int rc = download(url);
+	const int rc = download(wanted->url);
 
 	if (rc) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
-		(void)write(arg, NULL, 0);
 	}
 
-	pthread_mutex_unlock(&mutex);
-
 	return rc ? -1 : 0;
+}
+
+/** @brief Tell if this answer has the file, or a part of it. Any other one has a text that explains it. */
+static bool has_file(int status)
+{
+	return status == 200 || (wanted->status && status == 206);
 }
 
 /** @brief Give data to who wants it. Returns 0 to go on. Otherwise, it has already told why, but not in fail(). */
 static int write_output(const void *data, size_t size)
 {
-	const int rc = output(output_arg, data, size);
+	const int rc = wanted->write(wanted->arg, data, size);
 
 	if (rc) {
 		fail(ERROR_WRITE);
 	}
 
 	return rc;
+}
+
+/** A URL without a path is for the first page of the server. There must be room for one more character. */
+static void add_missing_path(char *url)
+{
+	char *path = strstr(url, "://");
+
+	if (path) {
+		path += strlen("://");
+		path += strcspn(path, "/?");
+
+		if (*path != '/') {
+			memmove(path + 1, path, strlen(path) + 1);
+			*path = '/';
+		}
+	}
+}
+
+/**
+ * @brief Make a complete URL from a Location header, which can leave out the parts that do not change
+ *
+ * @param url The current URL. It has at least a path.
+ * @param location The header. This removes what is only for a browser.
+ *
+ * @return The URL, to be freed, or NULL if there is not enough memory
+ */
+static char *resolve_location(const char *url, char *location)
+{
+	const char *host = strstr(url, "://") + strlen("://");
+	const size_t root = host - url + strcspn(host, "/");
+	size_t keep;
+
+	/* This is only for the browser */
+
+	location[strcspn(location, "#")] = '\0';
+
+	if (location[strcspn(location, ":/?")] == ':') {
+		keep = 0;
+	} else if (!strncmp(location, "//", strlen("//"))) {
+		keep = host - url - strlen("//");
+	} else if (*location == '/') {
+		keep = root;
+	} else {
+		keep = strcspn(url, "?#");
+
+		if (*location != '?') {
+			/* From the directory of the current file */
+
+			while (url[keep - 1] != '/') {
+				keep--;
+			}
+
+			while (*location == '.') {
+				if (!strncmp(location, "./", strlen("./"))) {
+					location += strlen("./");
+				} else if (!strncmp(location, "../", strlen("../"))) {
+					location += strlen("../");
+
+					while (keep > root + 1 && url[--keep - 1] != '/') {
+					}
+				} else {
+					break;
+				}
+			}
+		}
+	}
+
+	char *result = malloc(keep + strlen(location) + 2);
+	if (result) {
+		memcpy(result, url, keep);
+		strcpy(result + keep, location);
+		add_missing_path(result);
+	}
+
+	return result;
+}
+
+/** @brief Tell to where the server redirects. Returns 0 on success. Otherwise this calls fail(), and returns -1. */
+static int tell_location(const char *url, char *location)
+{
+	char *complete = resolve_location(url, location);
+
+	if (!complete) {
+		fail(ERROR_NO_MEMORY);
+		return -1;
+	}
+
+	if (wanted->header) {
+		wanted->header(wanted->arg, "Location", complete);
+	}
+
+	free(complete);
+
+	return 0;
 }
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS

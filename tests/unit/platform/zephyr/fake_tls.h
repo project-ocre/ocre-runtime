@@ -39,6 +39,12 @@ struct fake_tls {
 	const void *certificates;
 	size_t certificates_len;
 	int tag;
+
+	/* The ones with the next tag, which are only for one download */
+
+	const char *special;
+	const char *last_special; /**< The ones of the last download that had some. They stay here. */
+	int tags;		  /**< How many tags the last socket has */
 };
 
 extern struct fake_tls fake_tls;

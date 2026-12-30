@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <mbedtls/x509_crt.h>
 #include <zephyr/net/socket.h>
@@ -61,6 +62,25 @@ int tls_credential_add(sec_tag_t tag, enum tls_credential_type type, const void 
 {
 	(void)type;
 
+	if (tag == CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1) {
+		/* As in Zephyr, the end of the text belongs to it */
+
+		if (credlen != strlen(cred) + 1) {
+			abort();
+		}
+
+		/* The next address of the same server */
+
+		if (fake_tls.special) {
+			return -EEXIST;
+		}
+
+		fake_tls.special = cred;
+		fake_tls.last_special = cred;
+
+		return 0;
+	}
+
 	if (fake_tls.certificates) {
 		return -EEXIST;
 	}
@@ -68,6 +88,36 @@ int tls_credential_add(sec_tag_t tag, enum tls_credential_type type, const void 
 	fake_tls.tag = tag;
 	fake_tls.certificates = cred;
 	fake_tls.certificates_len = credlen;
+
+	return 0;
+}
+
+int tls_credential_delete(sec_tag_t tag, enum tls_credential_type type)
+{
+	(void)type;
+
+	if (tag != CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1 || !fake_tls.special) {
+		return -ENOENT;
+	}
+
+	fake_tls.special = NULL;
+
+	return 0;
+}
+
+/* As in Zephyr, there must be something for each tag */
+static int set_tags(const sec_tag_t *tags, size_t count)
+{
+	for (size_t i = 0; i < count; i++) {
+		if (tags[i] == CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1 ? !fake_tls.special
+								     : !fake_tls.certificates ||
+									       fake_tls.tag != tags[i]) {
+			errno = ENOENT;
+			return -1;
+		}
+	}
+
+	fake_tls.tags = (int)count;
 
 	return 0;
 }
@@ -112,11 +162,7 @@ int fake_setsockopt(int s, int level, int option, const void *value, socklen_t l
 
 	switch (option) {
 		case TLS_SEC_TAG_LIST:
-			if (!fake_tls.certificates || fake_tls.tag != *(const sec_tag_t *)value) {
-				errno = ENOENT;
-				return -1;
-			}
-			return 0;
+			return set_tags(value, len / sizeof(sec_tag_t));
 		case TLS_PEER_VERIFY:
 			fake_tls.verify = *(const int *)value;
 			return 0;
