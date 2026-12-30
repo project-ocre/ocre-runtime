@@ -2495,7 +2495,8 @@ class Containers(TestCase):
         commands = ["ocre run -d --rm cli", "ocre run --rm cli"]
         second.start_command(target.group(
             second, *commands * 20, "echo done"))
-        deadline = time.monotonic() + 120
+        # A board that writes its flash all the time needs more than two minutes
+        deadline = time.monotonic() + 300
         while "done\n" not in second.screen:
             self.assertLess(time.monotonic(), deadline, second.screen)
             lines = self.ok("ocre ps").splitlines()
