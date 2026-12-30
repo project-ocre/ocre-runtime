@@ -81,6 +81,7 @@ class CaCertificates(unittest.TestCase):
             "a line is missing": lines[:4] + lines[5:],
             "wrong characters": lines[:3] + ["!!" + lines[3][2:]] + lines[4:],
             "the end is missing": lines[:5] + lines[-1:],
+            "the file was cut off": lines[:5],
         }
         for name, damaged in cases.items():
             with self.subTest(name):

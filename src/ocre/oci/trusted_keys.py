@@ -39,11 +39,15 @@ def is_key(data):
 
 
 def read_keys(path):
-    blocks = BLOCK.findall(pathlib.Path(path).read_text(encoding="latin-1"))
+    content = pathlib.Path(path).read_text(encoding="latin-1")
+    blocks = BLOCK.findall(content)
     if any("PRIVATE" in kind for kind, _ in blocks):
         sys.exit(
             f"{path}: this is a private key. Keep it secret, and give the public one")
     keys = []
+    # A file that was cut off has the beginning of one more
+    if len(blocks) != content.count("-----BEGIN "):
+        blocks = []
     for kind, text in blocks:
         try:
             data = base64.b64decode("".join(text.split()), validate=True)
