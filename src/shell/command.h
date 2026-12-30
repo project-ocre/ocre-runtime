@@ -15,6 +15,8 @@
 #include <ocre/ocre.h>
 #include <ocre/shell/shell.h>
 
+struct option;
+
 /**
  * @file
  * @brief What the commands of the command line have in common
@@ -133,8 +135,10 @@ void ocre_shell_message(const struct ocre_shell_session *session, const char *fo
  *
  * @param opt What getopt() has returned: ':' if a value is missing, and '?' if there is no such option. The options of
  * the command have to begin with "+:" for this.
+ * @param long_options The ones of getopt_long(), or NULL
  */
-void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv);
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv,
+			       const struct option *long_options);
 
 /**
  * @brief Tell the user why a command has failed, and clear the error

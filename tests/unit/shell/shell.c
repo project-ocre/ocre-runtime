@@ -497,6 +497,8 @@ static void test_missing_value(void)
 		{"load --platform=wasip1/wasm -xy", "Invalid option '-x'\n"},
 		{"load --platform=wasip1/wasm -x", "Invalid option '-x'\n"},
 		{"load --platform=wasip1/wasm --xy -xy", "Invalid option '--xy'\n"},
+		{"image ls --digests=yes -dq", "Invalid option '--digests=yes'\n"},
+		{"load --platform=a -xy=", "Invalid option '-x'\n"},
 		{"attach --unknown c", "Invalid option '--unknown'\n"},
 		{"logs -x c", "Invalid option '-x'\n"},
 	};
