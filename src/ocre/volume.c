@@ -110,7 +110,10 @@ static int create_with_files(const char *path, const char *hidden, const struct 
 {
 	/* From a container with the same ID that could not finish */
 
-	(void)ocre_util_rm_rf(hidden);
+	if (ocre_util_rm_rf(hidden) && errno != ENOENT) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove '%s': %s", hidden, strerror(errno));
+		return -1;
+	}
 
 	if (ocre_util_create_directory(hidden, error)) {
 		return -1;

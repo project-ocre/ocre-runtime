@@ -60,14 +60,16 @@ struct process_message {
 
 /** The text of an error, as far as it was received */
 struct process_text {
-	char *text; /**< It ends with a zero byte. NULL if there is nothing yet. To be freed. */
-	size_t len; /**< Without the zero byte */
+	char *text;  /**< It ends with a zero byte. NULL if there is nothing yet. To be freed. */
+	size_t len;  /**< Without the zero byte */
+	bool failed; /**< There was no memory for all of it */
 };
 
 /**
  * @brief Add what there is in the pipe to the text
  *
- * @return As read(): 0 at the end, or negative if there is nothing now. Without memory for it, this is also the end.
+ * @return As read(): 0 at the end, or negative if there is nothing now. Without memory for it, this is also the end,
+ * and failed is set.
  */
 static inline ssize_t ocre_process_read_text(int fd, struct process_text *text)
 {
@@ -75,6 +77,7 @@ static inline ssize_t ocre_process_read_text(int fd, struct process_text *text)
 
 	char *larger = realloc(text->text, text->len + max + 1);
 	if (!larger) {
+		text->failed = true;
 		return 0;
 	}
 

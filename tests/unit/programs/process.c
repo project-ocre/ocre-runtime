@@ -22,6 +22,7 @@
 #include "../../../src/programs/common/shared_heap.h"
 
 #include "error_check.h"
+#include "fail_alloc.h"
 
 /* The pointers are only compared */
 static char fake_context;
@@ -88,6 +89,10 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 						   int stdout_fd, int stderr_fd,
 						   struct ocre_container_additions *new_additions, struct ocre_error *e)
 {
+	/* If there is no memory, this is only in the process that asks */
+
+	fail_alloc_stop();
+
 	for (int i = 0; devices[i]; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_util_string_array_append(&new_additions->devices, devices[i]));
 	}
@@ -218,6 +223,18 @@ static void test_additions(void)
 	ASSERT_SUCCEEDS(check(load_valid) == 0);
 	TEST_ASSERT_NULL(additions.devices);
 	TEST_ASSERT_EQUAL_STRING_ARRAY(warnings, additions.warnings, 3);
+
+	/* If not everything has arrived, the container must not be created without it */
+
+	devices[0] = "/dev/random=random";
+	fail_alloc_start(1);
+
+	const int rc = check(load_valid);
+
+	TEST_ASSERT_TRUE(fail_alloc_stop());
+	TEST_ASSERT_EQUAL_INT(-1, rc);
+	TEST_ASSERT_EQUAL_STRING("Not enough memory", error.text);
+	ocre_error_clear(&error);
 
 	/* Nothing is added to a container that does not work */
 

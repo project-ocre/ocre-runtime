@@ -208,6 +208,46 @@ static void test_one_part(void)
 }
 
 /* Only the data is in the file, and not what is around it */
+/* For the second one, there is also a last call, so that whoever gets the data can clean up */
+static int calls_of_second;
+
+static int write_second(void *arg, const void *piece, size_t size)
+{
+	(void)arg;
+	(void)size;
+	TEST_ASSERT_NULL(piece);
+	calls_of_second++;
+
+	return 0;
+}
+
+static int write_first(void *arg, const void *piece, size_t size)
+{
+	struct ocre_error error = {0};
+
+	(void)size;
+
+	if (piece) {
+		TEST_ASSERT_EQUAL_INT(-1, ocre_platform_download(arg, write_second, NULL, -1, &error));
+		TEST_ASSERT_EQUAL_STRING("Another download is still running", error.text);
+		ocre_error_clear(&error);
+	}
+
+	return 0;
+}
+
+static void test_two_at_once(void)
+{
+	struct ocre_error error = {0};
+	char url[64];
+
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
+	calls_of_second = 0;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_platform_download(url, write_first, url, -1, &error), error.text);
+	TEST_ASSERT_EQUAL_INT(1, calls_of_second);
+}
+
 static void test_several_parts(void)
 {
 	fake_answer.parts = (const char *const[]){"", "abc", "", "defg", "h", NULL};
@@ -1128,6 +1168,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_one_part);
+	RUN_TEST(test_two_at_once);
 	RUN_TEST(test_several_parts);
 	RUN_TEST(test_not_found);
 	RUN_TEST(test_other_status);

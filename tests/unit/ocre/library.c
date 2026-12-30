@@ -177,6 +177,26 @@ static void test_choose_runtime(void)
 	ocre_deinitialize();
 }
 
+/* One runtime engine has the platform, and another one the format */
+static void test_choose_runtime_for_a_pair(void)
+{
+	static const char *const first_platforms[] = {"wasip1/amd64", NULL};
+	static const char *const second_platforms[] = {"wasip1/arm64", NULL};
+	const struct ocre_runtime_vtable first = {
+		.runtime_name = "first", .platforms = first_platforms, .aot = "first-1"};
+	const struct ocre_runtime_vtable second = {
+		.runtime_name = "second", .platforms = second_platforms, .aot = "second-1"};
+	const struct ocre_runtime_vtable *const runtimes[] = {&first, &second, NULL};
+	struct ocre_error error = {0};
+
+	deinitialize();
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
+	TEST_ASSERT_NULL(ocre_choose_runtime("wasip1/amd64", "second-1", &error));
+	TEST_ASSERT_EQUAL_STRING("No runtime engine runs 'wasip1/amd64' together with 'second-1'", error.text);
+	ocre_error_clear(&error);
+	ocre_deinitialize();
+}
+
 static void test_initialize_again(void)
 {
 	deinitialize();
@@ -547,6 +567,7 @@ int main(void)
 	RUN_TEST(test_initialize_default_runtime);
 	RUN_TEST(test_initialize_additional_runtimes);
 	RUN_TEST(test_choose_runtime);
+	RUN_TEST(test_choose_runtime_for_a_pair);
 	RUN_TEST(test_initialize_again);
 	RUN_TEST(test_initialize_repeated_name_fails);
 	RUN_TEST(test_initialize_failure_in_a_runtime);

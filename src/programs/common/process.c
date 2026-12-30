@@ -412,7 +412,7 @@ static void receive_answer(int fd, struct ocre_container_additions *additions, s
 
 	if (message.type != PROCESS_ADDED) {
 		ocre_process_set_error(error, message.code, &text);
-	} else if (read_additions(&text, additions)) {
+	} else if (text.failed || read_additions(&text, additions)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 	}
 

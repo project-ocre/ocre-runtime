@@ -372,6 +372,38 @@ static void test_leftovers(void)
 	assert_file("volumes/v/settings", "settings");
 	TEST_ASSERT_TRUE(tmp_exists("volumes/.other"));
 
+	/* If it cannot be removed, its files must not get into the new volume. Here, root can remove everything, so the
+	 * memory is missing. */
+
+	char digits[65] = "";
+
+	memset(digits, 'a', sizeof(digits) - 1);
+
+	const struct ocre_oci_info info = {.layers = (char *[]){digits, NULL}, .others = 1};
+	struct ocre_error reason = {0};
+	struct ocre_image_files *files = ocre_container_files_open(tmp_path("images"), &info, &reason);
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(files, reason.text);
+
+	tmp_mkdir("volumes/.d");
+	tmp_write("volumes/.d/settings", "half", 4);
+
+	bool failed = true;
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+
+		const int rc = ocre_volume_create(tmp_dir, "w", files, "/missing", "d", &reason);
+
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 1, rc);
+		TEST_ASSERT_EQUAL_INT(!failed, tmp_exists("volumes/w"));
+		ocre_error_clear(&reason);
+	}
+
+	ocre_container_files_close(files);
+	TEST_ASSERT_FALSE(tmp_exists("volumes/w/settings"));
+
 	ocre_volume_clean(tmp_dir);
 	TEST_ASSERT_FALSE(tmp_exists("volumes/.other"));
 	TEST_ASSERT_TRUE(tmp_exists("volumes/old"));
