@@ -72,6 +72,7 @@ struct ocre_context {
 	size_t shared_heap_size;
 	bool owns_shared_heap; /* it has to be freed with the context */
 	bool keep_containers;  /* check keeps_containers() */
+	bool unknown_list;     /* there can be saved containers that are not in the list */
 	bool has_ended_thread;
 	pthread_t ended_thread; /* of a container that has removed itself */
 };
@@ -82,6 +83,7 @@ struct container_node {
 	char **mounts;		     /* to know which volumes are used */
 	char *image_digest;	     /* NULL if it was saved before version 0.9.0 */
 	bool kept;		     /* its directory stays when the context is destroyed */
+	bool unknown;		     /* its settings could not be read, so it can use anything */
 	struct container_node *next; /* needed for singly- or doubly-linked lists */
 };
 
@@ -249,6 +251,17 @@ error:
 
 	return NULL;
 };
+
+static struct container_node *find_node(const struct ocre_context *context, const struct ocre_container *container)
+{
+	struct container_node *node = context->containers;
+
+	while (node && node->container != container) {
+		node = node->next;
+	}
+
+	return node;
+}
 
 static struct ocre_container *get_container_by_id_locked(const struct ocre_context *context, const char *id)
 {
@@ -716,11 +729,13 @@ static void load_containers(struct ocre_context *context)
 
 	if (!containers_dir) {
 		LOG_ERR("Failed to allocate memory for the path of the containers");
+		context->unknown_list = true;
 		return;
 	}
 
 	if (ocre_container_store_list(containers_dir, &ids) < 0) {
 		LOG_ERR("Failed to list the containers in '%s': errno=%d", containers_dir, errno);
+		context->unknown_list = true;
 	}
 
 	for (int i = 0; ids && ids[i]; i++) {
@@ -728,8 +743,9 @@ static void load_containers(struct ocre_context *context)
 		struct ocre_container_config config = {0};
 		struct ocre_error error = {0};
 		char *dir = ocre_util_path("%s/%s", containers_dir, ids[i]);
+		const bool unknown = !dir || ocre_container_store_read_config(dir, &config);
 
-		if (!dir || ocre_container_store_read_config(dir, &config)) {
+		if (unknown) {
 			ocre_error_set(&error, OCRE_ERROR_FAILED, "Failed to read its settings: %s", strerror(errno));
 		} else {
 			container = add_container(context, ids[i], &config, stdio, LOADED, NULL, &error);
@@ -750,7 +766,15 @@ static void load_containers(struct ocre_context *context)
 			};
 
 			LOG_ERR("Container '%s' cannot be used. It can only be removed. %s", ids[i], error.text);
-			add_container(context, ids[i], &unusable, stdio, UNUSABLE, NULL, NULL);
+			container = add_container(context, ids[i], &unusable, stdio, UNUSABLE, NULL, NULL);
+
+			struct container_node *node = find_node(context, container);
+
+			if (node) {
+				node->unknown = unknown;
+			} else {
+				context->unknown_list = true;
+			}
 		}
 
 		ocre_error_clear(&error);
@@ -1032,6 +1056,32 @@ static int check_arguments(bool valid, const char *missing, struct ocre_error *e
 	return valid ? 0 : -1;
 }
 
+/* Before something is removed: it could belong to a container whose settings are not known. Returns -1 then. */
+static int check_all_known_locked(const struct ocre_context *context, struct ocre_error *error)
+{
+	const struct container_node *node = NULL;
+
+	LL_FOREACH(context->containers, node)
+	{
+		if (node->unknown) {
+			ocre_error_set(
+				error, OCRE_ERROR_FAILED,
+				"The settings of container '%s' cannot be read, so it could use this. Restart, or "
+				"remove the container",
+				ocre_container_get_id(node->container));
+			return -1;
+		}
+	}
+
+	if (context->unknown_list) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The saved containers could not be read, so one of them could use this. Restart first");
+		return -1;
+	}
+
+	return 0;
+}
+
 int ocre_context_remove_volume(struct ocre_context *context, const char *name, struct ocre_error *error)
 {
 	int ret = 0;
@@ -1053,6 +1103,10 @@ int ocre_context_remove_volume(struct ocre_context *context, const char *name, s
 			ret = 1;
 			break;
 		}
+	}
+
+	if (!ret) {
+		ret = check_all_known_locked(context, error);
 	}
 
 	if (!ret) {
@@ -1084,7 +1138,7 @@ static int find_image_user(void *arg, const char *digest, char **id, struct ocre
 		}
 	}
 
-	return 0;
+	return check_all_known_locked(context, error);
 }
 
 static void lock_images(struct ocre_context *context)

@@ -707,8 +707,16 @@ static void test_unusable(void)
 		TEST_ASSERT_EQUAL(i == 1, ocre_container_is_detached(get(context, "bad")));
 	}
 
+	/* Nobody knows what the last one uses */
+
+	tmp_mkdir("volumes/other");
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_remove_volume(context, "other", NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_remove_image(context, "image.wasm", NULL));
+
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "bad"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/bad"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_volume(context, "other", NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "image.wasm", NULL));
 }
 
 static void test_no_memory(void)
@@ -747,6 +755,28 @@ static void test_no_memory(void)
 
 		TEST_ASSERT_EQUAL(failed, rc != 0);
 		reopen();
+	}
+}
+
+/* If it is not known what a saved container uses, nothing can be removed */
+static void test_no_memory_for_the_settings(void)
+{
+	bool failed = true;
+	const struct ocre_container_args args = {.mounts = LIST("data:/data")};
+
+	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", true, &args, NULL));
+
+	for (int i = 1; failed; i++) {
+		if (context) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+		}
+
+		fail_alloc_start(i);
+		context = ocre_create_context(tmp_dir, NULL);
+		failed = fail_alloc_stop();
+
+		TEST_ASSERT_TRUE(!context || ocre_context_remove_volume(context, "data", NULL));
+		TEST_ASSERT_TRUE(tmp_exists("volumes/data"));
 	}
 }
 
@@ -808,6 +838,7 @@ int main(void)
 	RUN_TEST(test_failed_start);
 	RUN_TEST(test_unusable);
 	RUN_TEST(test_no_memory);
+	RUN_TEST(test_no_memory_for_the_settings);
 	RUN_TEST(test_no_memory_for_the_marker);
 	RUN_TEST(test_null_arguments);
 	return UNITY_END();
