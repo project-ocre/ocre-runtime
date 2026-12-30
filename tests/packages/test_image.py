@@ -30,12 +30,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "tests/system/cli"))
 
 from terminal import ProcessTerminal  # noqa: E402
-from test_cli import read_app  # noqa: E402
+from test_cli import make_image, read_app  # noqa: E402
 
 # All the containers, volumes and images of the test start with this
 PREFIX = "ocre-img-test"
-
-IMAGES = "/var/lib/ocre/images"
 
 # How long the daemon waits for the containers, and a bit more
 STOP_TIMEOUT = "20"
@@ -98,13 +96,16 @@ class ImageTest(unittest.TestCase):
     def ocre(self, *arguments):
         return self.execute("ocre", *arguments)
 
-    def copy_image(self, name="cli.wasm"):
-        docker("cp", f"{directory}/{name}", f"{self.name}:{IMAGES}/")
+    def load(self, file):
+        """Give a file to "ocre load", as the first example of the page"""
+        with open(f"{directory}/{file}", "rb") as stdin:
+            output = docker("exec", "-i", self.name, "ocre", "load", stdin=stdin).stdout
+        self.assertTrue(output.endswith(f"Loaded {file.removesuffix('.tar')}:latest\n"), output)
 
     def start_container(self, name, *options, commands=("wait",)):
         """Start a container of Ocre, and wait until it runs"""
         self.ocre("run", "-d", "-n", name, *options,
-                  "cli.wasm", "out", "ready", *commands)
+                  "cli", "out", "ready", *commands)
         self.wait_for_runs(name, 1)
 
     def wait_for_runs(self, name, count):
@@ -150,24 +151,23 @@ class ImageTest(unittest.TestCase):
 
     def test_first_steps(self):
         self.run_image()
-        self.copy_image()
+        self.load("cli.tar")
         self.assertEqual("hello\n", self.ocre(
-            "run", "--rm", "cli.wasm", "out", "hello"))
-        # The image that was copied can also be removed
-        self.ocre("image", "rm", "cli.wasm")
-        self.ocre("pull", f"{url}/cli.wasm")
+            "run", "--rm", "cli", "out", "hello"))
+        self.ocre("image", "rm", "cli")
+        self.ocre("load", f"{url}/cli.tar")
         self.start_container("c", commands=["exit", "7"])
         self.assertEqual("7\n", self.ocre("wait", "c"))
         result = docker("exec", self.name, "ocre", "run",
-                        "nothing.wasm", check=False)
+                        "nothing", check=False)
         self.assertNotEqual(0, result.returncode)
 
     def test_processes(self):
         self.run_image()
-        self.copy_image()
+        self.load("cli.tar")
         self.start_container("running")
         for _ in range(5):
-            self.ocre("run", "-d", "--rm", "cli.wasm")
+            self.ocre("run", "-d", "--rm", "cli")
         self.wait_for(lambda: list(self.statuses()) ==
                       ["running"], "There are still containers")
         # The daemon, and the two of the container. Nothing that has ended stays as a zombie.
@@ -176,7 +176,7 @@ class ImageTest(unittest.TestCase):
 
     def test_stop(self):
         self.run_image("-v", f"{self.name}:/var/lib/ocre")
-        self.copy_image()
+        self.load("cli.tar")
         self.start_container("clean", commands=[
                              "on-stop", "continue", "wait", "out", "goodbye", "exit", "3"])
         start = time.monotonic()
@@ -212,7 +212,7 @@ class ImageTest(unittest.TestCase):
     def test_restart(self):
         options = ("-v", f"{self.name}:/var/lib/ocre")
         self.run_image(*options)
-        self.copy_image()
+        self.load("cli.tar")
         for policy in ("no", "always", "unless-stopped"):
             self.start_container(policy, "--restart", policy, "-v", "data:/data",
                                  commands=["write", "/data/a.txt", policy, "wait"])
@@ -254,10 +254,10 @@ class ImageTest(unittest.TestCase):
 
     def test_network(self):
         self.run_image("-p", "127.0.0.1::8080")
-        self.copy_image("server.wasm")
+        self.load("server.tar")
         port = docker("port", self.name, "8080").stdout.strip()
         self.ocre("run", "-d", "-n", "web", "-k",
-                  "networking", "server.wasm")
+                  "networking", "server")
 
         def answers():
             try:
@@ -280,14 +280,14 @@ class ImageTest(unittest.TestCase):
                            check=True, capture_output=True)
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(certificate, key)
-            address = f"{start_server(tls)}/cli.wasm"
+            address = f"{start_server(tls)}/cli.tar"
 
             self.run_image()
             result = docker("exec", self.name, "ocre",
-                            "pull", address, check=False)
+                            "load", address, check=False)
             self.assertNotEqual(0, result.returncode)
             self.assertIn("certificate", result.stdout)
-            self.assertNotIn("cli.wasm\t", self.ocre("images"))
+            self.assertNotIn("cli:", self.ocre("images"))
             # The ones of the public authorities are there
             count = self.execute(
                 "grep", "-c", "BEGIN CERTIFICATE", "/etc/ssl/certs/ca-certificates.crt")
@@ -296,9 +296,9 @@ class ImageTest(unittest.TestCase):
             self.remove()
             self.run_image(
                 "-v", f"{certificate}:/etc/ssl/certs/ca-certificates.crt:ro,z")
-            self.ocre("pull", address)
+            self.ocre("load", address)
             self.assertEqual("hello\n", self.ocre(
-                "run", "--rm", "cli.wasm", "out", "hello"))
+                "run", "--rm", "cli", "out", "hello"))
 
     def test_other_user(self):
         # A directory of another user, as with a bind mount. This does not depend on the computer.
@@ -313,9 +313,9 @@ class ImageTest(unittest.TestCase):
                "chown", "-R", "1234:1234", "/var/lib/ocre")
         self.run_image("--user", "1234:1234", *volume, "--read-only", "--tmpfs", "/run/ocre", "--cap-drop", "ALL",
                        "--security-opt", "no-new-privileges")
-        self.ocre("pull", f"{url}/cli.wasm")
+        self.ocre("load", f"{url}/cli.tar")
         self.assertEqual("hello\n", self.ocre(
-            "run", "--rm", "-k", "filesystem", "cli.wasm", "write", "/a.txt", "hello", "read", "/a.txt"))
+            "run", "--rm", "-k", "filesystem", "cli", "write", "/a.txt", "hello", "read", "/a.txt"))
 
     def test_own_image(self):
         """An image with the images of Ocre that the user wants"""
@@ -324,21 +324,23 @@ class ImageTest(unittest.TestCase):
         self.addCleanup(self.remove)
         with tempfile.TemporaryDirectory() as context:
             pathlib.Path(context, "Dockerfile").write_text(
-                f"FROM {image}\nCOPY hello.wasm {IMAGES}/\n")
+                f"FROM {image}\nCOPY --chown=ocre:ocre images/ /var/lib/ocre/images/\n")
             pathlib.Path(context, "hello.wasm").write_bytes(read_app("cli"))
+            subprocess.run([sys.executable, ROOT / "ocre-sdk/tools/ocre-image", "build", "-t", "hello:1.0",
+                            "--output-storage", f"{context}/images", f"{context}/hello.wasm"], check=True)
             # It can be the one of another processor
             platform = docker("image", "inspect", "-f",
                               "{{.Os}}/{{.Architecture}}", image).stdout.strip()
             docker("build", "--platform", platform, "-t", self.name, context)
         self.run_image("-v", f"{self.name}:/var/lib/ocre", tag=self.name)
         self.assertEqual("hello\n", self.ocre(
-            "run", "--rm", "hello.wasm", "out", "hello"))
-        self.ocre("pull", f"{url}/cli.wasm")
+            "run", "--rm", "hello:1.0", "out", "hello"))
+        self.ocre("load", f"{url}/cli.tar")
 
     def test_attach(self):
         self.run_image()
-        self.copy_image()
-        self.ocre("run", "-d", "-i", "-n", "c", "cli.wasm", "cat")
+        self.load("cli.tar")
+        self.ocre("run", "-d", "-i", "-n", "c", "cli", "cat")
         terminal = ProcessTerminal(
             [ENGINE, "exec", "-it", self.name, "ocre", "attach", "c"])
         self.addCleanup(terminal.close)
@@ -364,10 +366,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as directory:
         for name in ("cli", "server"):
-            path = pathlib.Path(directory, f"{name}.wasm")
-            path.write_bytes(read_app(name))
-            # "docker cp" keeps the permissions
-            path.chmod(0o644)
+            pathlib.Path(directory, f"{name}.tar").write_bytes(make_image(name, read_app(name)))
         url = start_server()
         test = unittest.main(argv=[sys.argv[0], *others],
                              verbosity=2, exit=False)

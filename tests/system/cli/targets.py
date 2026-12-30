@@ -91,13 +91,13 @@ class Target:
     #: Ctrl-D in a terminal is also the end of the input for "ocre run"
     has_terminal_end = True
 
-    #: It can download images. Otherwise, cli.wasm is already there.
+    #: It can download images. Otherwise, cli is already there.
     has_network = True
 
     #: A command shows what the user types until Enter. The terminals of Linux could too, but the tests do not want it.
     has_echo = True
 
-    #: "ocre pull" can use a proxy. The test sets its URL before start().
+    #: "ocre load" can use a proxy. The test sets its URL before start().
     has_proxy = True
     proxy = None
 

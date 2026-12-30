@@ -70,7 +70,7 @@ How to flash it
 {instructions}
 
 Then open the serial console, with 115200 baud, and type "ocre". There are no images in the firmware,
-so get them with "ocre pull". The page of the board explains the connection, Wi-Fi and everything else:
+so load them with "ocre load". The page of the board explains the connection, Wi-Fi and everything else:
 
 {url}/docs/building/boards/{page}
 {ssh}
