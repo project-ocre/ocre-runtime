@@ -82,7 +82,7 @@ class Test(unittest.TestCase):
     def run_script(self, name, *arguments, message=None, fails=True):
         """The output of a script of this repository, which has to have the message"""
         result = subprocess.run([self.source / "scripts" / name, *arguments], env=self.environment, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                cwd=self.source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(bool(message) and fails,
                          result.returncode != 0, result.stdout)
         self.assertIn(message or "", result.stdout)
@@ -224,8 +224,9 @@ class PublishReleaseTest(Test):
             with self.subTest(reason):
                 self.answer("git/tags/aaa", {"object": {"sha": "ccc"},
                                              "verification": {"verified": False, "reason": reason}})
-                self.publish(f"cannot verify the signature of the tag '{
-                             self.TAG}': {reason}")
+                tag = self.TAG
+                self.publish(
+                    f"cannot verify the signature of the tag '{tag}': {reason}")
 
     def test_other_commit(self):
         self.releases(self.release(1, target_commitish="ddd"))
@@ -237,6 +238,29 @@ class PublishReleaseTest(Test):
         self.publish("There is no draft")
         self.releases(self.release(1), self.release(2))
         self.publish("There is more than one release or draft")
+
+
+@unittest.skipUnless(shutil.which("tar") and "GNU" in subprocess.run(
+    ["tar", "--version"], capture_output=True, text=True).stdout, "This needs GNU tar")
+class SourceArchiveTest(Test):
+    def test_same_archive(self):
+        """The commit decides what is in it, and not who creates it"""
+        (self.source / "scripts/source_archive.sh").chmod(0o755)
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "First")
+        archives = []
+        for umask in (0o022, 0o077, 0o002):
+            directory = self.root / f"umask-{umask}"
+            before = os.umask(umask)
+            try:
+                self.run_script("source_archive.sh", directory)
+            finally:
+                os.umask(before)
+            archives.append(
+                (directory / f"ocre-runtime-{VERSION}.tar.gz").read_bytes())
+        self.assertTrue(archives[0])
+        self.assertEqual(1, len(set(archives)))
 
 
 class FilesTest(Test):
@@ -283,9 +307,15 @@ class FilesTest(Test):
                 # What it refers to exists
                 pages = [text.split()[0]
                          for text in readme.split(f"/blob/v{VERSION}/")[1:]]
-                # Only the firmware for NuttX has an SSH server, with a link to its section
-                self.assertEqual(
-                    3 if firmware.system == "nuttx" else 2, len(pages))
+                # The board, and only with a network: the SSH server and the certificates
+                board = f"docs/building/boards/{firmware.page}"
+                if firmware.network:
+                    self.assertEqual([board, f"docs/using/RemoteShell.md#{firmware.system}",
+                                      "src/samples/firmware/certificates.conf"], pages)
+                else:
+                    self.assertEqual([f"{board}#build"], pages)
+                    self.assertIn("cannot run containers", readme)
+                    self.assertNotIn("ocre load", readme)
                 for page in pages:
                     path, _, section = page.partition("#")
                     self.assertTrue((ROOT / path).is_file(), page)

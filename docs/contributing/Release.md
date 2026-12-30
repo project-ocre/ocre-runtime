@@ -152,16 +152,16 @@ Each archive with a firmware has:
 
 | File | Content |
 |------|---------|
-| `README.txt` | For which board it is, how to flash it, and a link to the page of the board |
+| `README.txt` | For which board it is, how to flash it, how to connect with SSH, and a link to the page of the board. For a [board without a network](../building/samples/firmware.md#the-firmware-of-a-release), that it cannot run containers |
 | `zephyr.uf2`, `merged.hex`, `merged.bin`, `zephyr.bin`, `nuttx.uf2` or `nuttx.bin` | What to flash. It depends on the board |
 | `LICENSES.txt` | [All the licenses](Sbom.md#the-licenses-for-the-users-of-a-firmware) of what is in the firmware |
 | `sbom.spdx.json` | The [SBOM](Sbom.md) |
 
-`scripts/firmware_archives.py` creates them. It has the list of the boards, so add a new one there, and in `scripts/check_release_files.sh`.
+`scripts/firmware_archives.py` creates them. It has the list of the boards, and if they have a network. So add a new one there, and in `scripts/check_release_files.sh`.
 
 GitHub also adds two archives with the name "Source code". They do not have the submodules, so it is not possible to build Ocre from them.
 
-To create the archive on your computer, from a checkout that has the submodules and no changes. This needs GNU tar, so do it on Linux:
+The same commit always gives the same archive. To create it on your computer, from a checkout that has the submodules and no changes. This needs GNU tar, so do it on Linux:
 
 ```sh
 scripts/source_archive.sh /tmp/release
