@@ -79,7 +79,8 @@ struct ocre_container_args {
 	 *
 	 * It is passed as environment variables to the container's entry point.
 	 *
-	 * The values should be in the format "VAR=value".
+	 * The values should be in the format "VAR=value". With only "VAR", the container does not have this variable,
+	 * even if its image sets it.
 	 *
 	 * Example:
 	 * @code

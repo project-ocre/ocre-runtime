@@ -128,7 +128,7 @@ tr '\0' '\n' < config
 | `restart`     | Restart policy, as in the `--restart` option                | No              |
 | `entrypoint`  | The program, as in the option `--entrypoint`. Empty if the one of the image was removed | No |
 | `arg`         | Argument                                                    | Yes             |
-| `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
+| `env`         | Environment variable, as `NAME=VALUE`, or only `NAME` to remove the one of the image | Yes             |
 | `capability`  | [Capability](../containers/WritingContainers.md#capabilities)             | Yes             |
 | `mount`       | Mount, as `SOURCE:DESTINATION[:ro]`                         | Yes             |
 | `device`      | [Virtual file](../using/vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...`. Also the ones that Ocre has [mounted by itself](../containers/ImageFormat.md#automatic-mounts) | Yes   |

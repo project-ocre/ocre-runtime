@@ -41,7 +41,6 @@ The tables say `Podman` for both, except where Docker does something else.
 | `--entrypoint` with a list in JSON | Possible, to give arguments too | One word, as in Docker | Write the arguments after the name of the image |
 | A program without a `/` | Looked for in the directories of `PATH` | It is relative to `WORKDIR` | Write the complete path |
 | `ENV` | `-e` replaces it | The same | |
-| `-e NAME` without a value | Takes it from the host | An error. It must be `-e NAME=VALUE` | `-e NAME="$NAME"` |
 | Variables that the engine adds | `HOME`, `HOSTNAME`, `container` and others | None | |
 | `argv[0]` | The first word of `ENTRYPOINT` | The same | |
 | `WORKDIR` | The current directory of the program | Only used to find the program. If it is not `/`, there is a warning | Use absolute paths in the program |

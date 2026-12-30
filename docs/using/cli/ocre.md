@@ -173,7 +173,7 @@ Options:
   -D PATH=DRIVER[,OPTION[=VALUE]]...
                            Adds a virtual file, served by a driver, to the container
   -k CAPABILITY            Adds a capability to the container
-  -e VAR=VALUE             Sets an environment variable in the container
+  -e VAR[=VALUE]           Sets an environment variable in the container
   --rm                     Removes the container when it exits
   --restart POLICY         Starts the container again when it exits: no (default),
                            on-failure[:MAX_RETRIES], always or unless-stopped.
@@ -191,7 +191,7 @@ Options '-v', '-D', '-e', '-k', and '--no-need' can be supplied multiple times.
 | `-v` | If the source is an absolute path, it is a directory or a file of the host. Anything else is the name of a [volume](#volumes), which is created if it does not exist. The mount point is an absolute path in the container, and cannot be `/`. With `:ro`, the container can only read what is mounted. [Files](../../containers/WritingContainers.md#files) has all the rules |
 | `-D` | [Using virtual files](../vfs/README.md) describes the drivers, and [Mounting](../vfs/Mounting.md) how to write this option. Some drivers are [experimental](../vfs/README.md#stable-and-experimental) |
 | `-k` | `filesystem`, `networking` or `ocre:shared_heap`. [Capabilities](../../containers/WritingContainers.md#capabilities) explains them. The container is not created with `ocre:api`, which older versions had: [use virtual files](../../containers/FromOcreApi.md) instead.<!-- only: nuttx, zephyr --> It is also not created with `ocre:shared_heap`, if the build does not have it.<!-- end --> Any other one that does not exist is ignored without an error |
-| `-e` | The text must have a `=`. It replaces a variable of the image with the same name |
+| `-e` | It replaces a variable of the image with the same name. Without `=VALUE`, the container gets the value that the variable has for the command itself, also if the command controls another device. If it is not set there, the container does not have it, even if the image sets it |
 | `-r` | Without it, Ocre [chooses the runtime engine](../../containers/ImageFormat.md#the-runtime-engine) for the image. The built-in one is `wamr/wasip1`, which runs WebAssembly. There are only others if the program has a [custom runtime engine](../../building/application/CustomRuntime.md) |
 | `--entrypoint` | The path of the program in the image, such as `/other.wasm`. It replaces `ENTRYPOINT`, and then the default arguments of the image are not used either. Its own arguments come after the name of the image. [The program and its arguments](../../containers/ImageFormat.md#entrypoint-and-cmd) has examples |
 | `--rm` | The container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited |

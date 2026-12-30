@@ -103,20 +103,31 @@ no_memory:
 	return NULL;
 }
 
-/* Copy the variables. One with a name that is already there takes its place. */
+/* Copy the variables. One with a name that is already there takes its place. A name without a value removes it. */
 static bool set_variables(char **array, size_t *used, const char *const *list)
 {
 	for (size_t i = 0; list && list[i]; i++) {
 		const size_t len = strcspn(list[i], "=");
-		char *copy = strdup(list[i]);
 		size_t place = 0;
+
+		while (place < *used && (strcspn(array[place], "=") != len || memcmp(array[place], list[i], len))) {
+			place++;
+		}
+
+		if (!list[i][len]) {
+			if (place < *used) {
+				free(array[place]);
+				memmove(&array[place], &array[place + 1], (*used - place) * sizeof(*array));
+				(*used)--;
+			}
+
+			continue;
+		}
+
+		char *copy = strdup(list[i]);
 
 		if (!copy) {
 			return false;
-		}
-
-		while (place < *used && (strcspn(array[place], "=") != len || memcmp(array[place], copy, len))) {
-			place++;
 		}
 
 		if (place == *used) {
