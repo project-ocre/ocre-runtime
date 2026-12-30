@@ -22,6 +22,7 @@
 #include "container_store.h"
 
 #include "capture.h"
+#include "error_check.h"
 #include "ocre_fixture.h"
 
 #define LIST(...) ((const char *[]){__VA_ARGS__, NULL})
@@ -580,6 +581,66 @@ static void test_remove_during_kill(void)
 	sem_destroy(&wake_up);
 }
 
+/* Somebody stops it while it waits for its next start, and somebody else starts it. The start was the last one, so it
+ * also counts after a reset.
+ */
+static void test_stop_and_start_at_the_same_time(void)
+{
+	struct worker killer;
+	struct ocre_container *container = create_with_policy("c", "unless-stopped");
+
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&wake_up, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	exit_and_wait(container, fake_last());
+
+	worker_start(&killer, late_kill_worker, container);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&killer));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	sem_post(&wake_up);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&killer));
+
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_TRUE(tmp_exists("containers/c/restart"));
+	sem_destroy(&wake_up);
+}
+
+/* The device has just started, and the user is faster than the application */
+static void test_stop_before_the_start_at_boot(void)
+{
+	static const char *const policies[] = {"unless-stopped", "always"};
+
+	for (int i = 0; i < 2; i++) {
+		struct ocre_error error;
+		struct ocre_container *container = create_with_policy("c", policies[i]);
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		reopen();
+		container = get(context, "c");
+		ASSERT_STATUS(CREATED, container);
+		TEST_ASSERT_EQUAL_INT(0, i ? ocre_container_kill_and_wait(container, -1, NULL)
+					   : ocre_container_stop_and_wait(container, 1000, -1, NULL));
+		ASSERT_STATUS(STOPPED, container);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
+		ASSERT_STATUS(STOPPED, container);
+		ASSERT_FAILS(NOT_RUNNING, "Container 'c' is not running", ocre_container_stop(container, &error));
+
+		/* What the policy says about the next one does not change */
+
+		reopen();
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(context));
+		TEST_ASSERT_EQUAL_INT(i ? OCRE_CONTAINER_STATUS_RUNNING : OCRE_CONTAINER_STATUS_CREATED,
+				      ocre_container_get_status(get(context, "c")));
+
+		if (!i) {
+			/* It does not start by itself, so there is nothing to stop */
+
+			ASSERT_FAILS(NOT_RUNNING, "Container 'c' is not running",
+				     ocre_container_stop(get(context, "c"), &error));
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, "c"), NULL));
+		}
+	}
+}
+
 static void test_failed_writes(void)
 {
 	/* There is no space for a new container */
@@ -834,6 +895,8 @@ int main(void)
 	RUN_TEST(test_stop_containers);
 	RUN_TEST(test_end_without_errors);
 	RUN_TEST(test_remove_during_kill);
+	RUN_TEST(test_stop_and_start_at_the_same_time);
+	RUN_TEST(test_stop_before_the_start_at_boot);
 	RUN_TEST(test_failed_writes);
 	RUN_TEST(test_failed_start);
 	RUN_TEST(test_unusable);

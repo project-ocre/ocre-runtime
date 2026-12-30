@@ -9,6 +9,15 @@
 #define CONTAINER_DIRECTORY_H
 
 /**
+ * Give the directory of a container another name, so that nobody finds it anymore. This is fast.
+ *
+ * @param path The path to the directory of the container
+ * @return The new path, to be freed, or NULL if it is still in the same place. If nobody removes it, Ocre does it when
+ * it starts the next time.
+ */
+char *ocre_container_directory_move(const char *path);
+
+/**
  * Remove the directory of a container, with all its files.
  *
  * It is first renamed, so that the name is available immediately, and nobody finds a container without some of its

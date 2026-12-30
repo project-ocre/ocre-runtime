@@ -79,6 +79,13 @@ static void expect(int fd, const char *text)
 
 #define PRINT_LIMIT 1000
 
+static sem_t wake_up;
+
+/* A thread is interrupted between reading the number of the file and writing to it */
+
+static bool hold_write;
+static sem_t write_begins;
+
 static const struct fake_container *busy;
 static int printed;
 
@@ -95,6 +102,11 @@ ssize_t __wrap_write(int fd, const void *data, size_t size)
 		fake_stream_write(busy, 1, "more\n");
 	}
 
+	if (fd == screen[1] && __atomic_exchange_n(&hold_write, false, __ATOMIC_SEQ_CST)) {
+		sem_post(&write_begins);
+		sem_wait(&wake_up);
+	}
+
 	return __real_write(fd, data, size);
 }
 
@@ -107,8 +119,7 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 	return pthread_create_fails ? EAGAIN : __real_pthread_create(thread, attr, func, arg);
 }
 
-/* The thread that starts a container only gets the mutex back when this is posted */
-static sem_t wake_up;
+/* The thread that starts a container only gets the mutex back when wake_up is posted */
 static __thread bool late;
 
 int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
@@ -658,6 +669,68 @@ static void test_foreground_is_cancelled(void)
 	expect(screen[0], "again\n");
 	fake_exit(f, 0);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static int write_worker(void *container);
+
+/* The next file that is opened can have the same number. So nothing goes there after the start has returned. */
+static void test_foreground_is_cancelled_during_a_write(void)
+{
+	struct worker worker, writer;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL, NULL);
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&wake_up, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&write_begins, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+	worker_start(&worker, cancelled_start_worker, container);
+	fake_wait_executing(f, 1);
+	hold_write = true;
+	worker_start(&writer, write_worker, f);
+	sem_wait(&write_begins);
+
+	type("x");
+	usleep(100000);
+	TEST_ASSERT_FALSE(__atomic_load_n(&worker.finished, __ATOMIC_SEQ_CST));
+	sem_post(&wake_up);
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	expect(screen[0], "text\n");
+	TEST_ASSERT_EQUAL_INT(true, worker_join(&writer));
+
+	fake_exit(f, 0);
+	ASSERT_EXIT_CODE(0, container);
+	sem_destroy(&write_begins);
+	sem_destroy(&wake_up);
+}
+
+/* Nobody reads the output. When nobody waits for the container anymore, it also does not wait for a reader. */
+static void test_full_foreground_is_cancelled(void)
+{
+	struct worker worker, writer;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL, NULL);
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, screen[1], errors[1]));
+
+	const size_t size = fill_screen();
+
+	worker_start(&worker, cancelled_start_worker, container);
+	fake_wait_executing(f, 1);
+	worker_start(&writer, write_worker, f);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&writer));
+
+	type("x");
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	TEST_ASSERT_EQUAL_INT(true, worker_join(&writer));
+	read_screen(size);
+	expect_nothing(screen[0]);
+	TEST_ASSERT_EQUAL_INT(0, logs(container));
+	expect(screen[0], "text\n");
+
+	fake_exit(f, 0);
+	ASSERT_EXIT_CODE(0, container);
 }
 
 /* Only who starts the container chooses where it writes */
@@ -1368,9 +1441,10 @@ static void test_attach_container_does_not_read(void)
 	type("line\r");
 	expect(screen[0], "line\n");
 
-	/* What is typed in the meantime is lost, but the line arrives when the container reads again */
+	/* What is typed in the meantime is lost, but the line arrives when the container reads again, and so does the
+	 * end */
 
-	type("lost");
+	type("lost" CTRL_D "lost");
 	usleep(100000);
 	expect_nothing(screen[0]);
 
@@ -1381,6 +1455,8 @@ static void test_attach_container_does_not_read(void)
 	}
 
 	expect(f->fds[0], "line\n");
+	TEST_ASSERT_EQUAL_INT(0, fcntl(f->fds[0], F_SETFL, 0));
+	TEST_ASSERT_EQUAL_INT(0, read(f->fds[0], data, sizeof(data)));
 
 	finish_container(container, f);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
@@ -1588,6 +1664,8 @@ int main(void)
 	RUN_TEST(test_input_cannot_be_opened);
 	RUN_TEST(test_foreground);
 	RUN_TEST(test_foreground_is_cancelled);
+	RUN_TEST(test_foreground_is_cancelled_during_a_write);
+	RUN_TEST(test_full_foreground_is_cancelled);
 	RUN_TEST(test_foreground_of_a_running_container);
 	RUN_TEST(test_foreground_of_the_next_run);
 	RUN_TEST(test_foreground_after_a_failed_start);

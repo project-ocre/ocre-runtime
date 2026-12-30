@@ -80,14 +80,22 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 int ocre_container_destroy(struct ocre_container *container, struct ocre_error *error);
 
 /**
- * @brief Let a container remove itself
+ * @brief Tell a container to which context it belongs
  *
- * The container is removed from the context when it exits or if it fails to start. Its own thread does this, or
- * ocre_container_start() if it could not be started.
+ * With auto_remove, the container is removed from the context when it exits or if it fails to start. Its own thread
+ * does this, or ocre_container_start() if it could not be started.
  *
  * To be called before anybody else can use the container.
  */
-void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context);
+void ocre_container_set_context(struct ocre_container *container, struct ocre_context *context, bool auto_remove);
+
+/**
+ * @brief Free the stack of a container that has ended
+ *
+ * ocre_container_get_status() and the functions that wait for the container do this too. This one never waits: it does
+ * nothing if somebody else uses the container at the moment.
+ */
+void ocre_container_join_ended_thread(struct ocre_container *container);
 
 /**
  * @brief What ocre_container_stop() and ocre_container_kill() do
@@ -140,6 +148,9 @@ struct ocre_container_files {
 	/** Called when it is certain that this run belongs to the caller, before the container runs. Can be NULL. */
 	void (*reserved)(void *arg);
 	void *arg; /**< For reserved() */
+
+	/** After a restart of the device: only start it if the user has neither started nor stopped it since then */
+	bool at_boot;
 };
 
 /**

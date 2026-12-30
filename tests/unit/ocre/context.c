@@ -331,6 +331,7 @@ static void test_create_rejects_unreadable_mounts(void)
 	char mount[300];
 	char readable[300];
 	char expected[400];
+	char device[300];
 
 	/* Only the directory of the mount decides. The temporary directory is for its owner, and would also be a
 	 * reason.
@@ -348,6 +349,12 @@ static void test_create_rejects_unreadable_mounts(void)
 	const char *mounts[] = {"/dev:/dev", mount, NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
 	const struct ocre_container_args readable_args = {.mounts = (const char *[]){"/dev:/dev", readable, NULL}};
+
+	/* The same with a driver */
+
+	snprintf(device, sizeof(device), "/data=bind,ro,src=%s", tmp_path("private"));
+
+	const struct ocre_container_args device_args = {.devices = (const char *[]){device, NULL}};
 
 	if (geteuid() != 0) {
 		TEST_IGNORE_MESSAGE("Only root can use more than one user");
@@ -367,9 +374,19 @@ static void test_create_rejects_unreadable_mounts(void)
 
 		struct ocre_error error;
 		const bool created = ocre_context_create_container(context, "image.wasm", "id", true, &args, &error);
+		const bool same = !strcmp(error.text, expected);
+
+		ocre_error_clear(&error);
+
+		const bool device_created =
+			ocre_context_create_container(context, "image.wasm", "id", true, &device_args, &error);
+		const bool same_for_device = !strcmp(error.text, expected);
+
+		ocre_error_clear(&error);
+
 		const bool other = create_with_args("other", &readable_args);
 
-		_exit(!created && other && !strcmp(error.text, expected) ? 0 : 1);
+		_exit(!created && same && !device_created && same_for_device && other ? 0 : 1);
 	}
 
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
@@ -748,7 +765,7 @@ static void test_volume_in_directory_with_colon(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(other));
 }
 
-/* A container that is not created does not leave new volumes behind */
+/* A mistake in the settings does not leave new volumes behind. But later, another container could already use them. */
 static void test_volumes_of_failed_create(void)
 {
 	const char *old[] = {"old:/a", NULL};
@@ -757,20 +774,19 @@ static void test_volumes_of_failed_create(void)
 
 	TEST_ASSERT_NOT_NULL(create_with_args("a", &(const struct ocre_container_args){.mounts = old}));
 
-	/* The runtime engine refuses it, for example because there is no such image */
-
-	fake.create_fails = true;
-	TEST_ASSERT_NULL(create_with_args("b", &(const struct ocre_container_args){.mounts = mounts}));
-	fake.create_fails = false;
-
-	TEST_ASSERT_TRUE(tmp_exists("volumes/old"));
-	TEST_ASSERT_FALSE(tmp_exists("volumes/new"));
-
 	/* Two things are on the same path */
 
 	TEST_ASSERT_NULL(
 		create_with_args("b", &(const struct ocre_container_args){.mounts = mounts, .devices = devices}));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/old"));
 	TEST_ASSERT_FALSE(tmp_exists("volumes/new"));
+
+	/* The runtime engine refuses it, for example because the image has no valid program */
+
+	fake.create_fails = true;
+	TEST_ASSERT_NULL(create_with_args("b", &(const struct ocre_container_args){.mounts = mounts}));
+	fake.create_fails = false;
+	TEST_ASSERT_TRUE(tmp_exists("volumes/new"));
 
 	TEST_ASSERT_NOT_NULL(create_with_args("b", &(const struct ocre_container_args){.mounts = mounts}));
 	TEST_ASSERT_TRUE(tmp_exists("volumes/new"));
@@ -1199,6 +1215,86 @@ static void test_filesystem_lifetime(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers"));
 }
 
+/* The files of a container are removed, and this can take a long time */
+
+static sem_t removes;
+static sem_t removed;
+static bool holds_remove;
+
+int __real_ocre_util_rm_rf(const char *path);
+
+int __wrap_ocre_util_rm_rf(const char *path)
+{
+	if (__atomic_load_n(&holds_remove, __ATOMIC_SEQ_CST)) {
+		sem_post(&removes);
+		sem_wait(&removed);
+	}
+
+	return __real_ocre_util_rm_rf(path);
+}
+
+static int remove_worker(void *container)
+{
+	return ocre_context_remove_container(context, container, NULL);
+}
+
+static int destroy_worker(void *arg)
+{
+	return ocre_destroy_context(arg);
+}
+
+static void test_others_do_not_wait_for_the_files(void)
+{
+	static const char *const capabilities[] = {"filesystem", NULL};
+	const struct ocre_container_args args = {.capabilities = (const char **)capabilities};
+	const struct ocre_container_args auto_args = {.capabilities = (const char **)capabilities, .auto_remove = true};
+	struct worker worker, destroyer;
+
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&removes, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&removed, 0, 0));
+
+	for (int i = 0; i < 2; i++) {
+		struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "slow", false,
+										 i ? &auto_args : &args, NULL);
+
+		TEST_ASSERT_NOT_NULL(container);
+		fake.exit_at_once = true;
+		__atomic_store_n(&holds_remove, true, __ATOMIC_SEQ_CST);
+		worker_start(&worker, i ? start_worker : remove_worker, container);
+		sem_wait(&removes);
+
+		/* It is gone for everybody else, and its name is free */
+
+		__atomic_store_n(&holds_remove, false, __ATOMIC_SEQ_CST);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+		TEST_ASSERT_FALSE(tmp_exists("containers/slow"));
+		TEST_ASSERT_TRUE(tmp_exists("containers/.removed-0"));
+
+		struct ocre_container *other = create_with_args("slow", &args);
+
+		TEST_ASSERT_NOT_NULL(other);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
+
+		if (i) {
+			/* The thread of the container still needs the context */
+
+			worker_start(&destroyer, destroy_worker, context);
+			usleep(50000);
+			TEST_ASSERT_FALSE(__atomic_load_n(&destroyer.finished, __ATOMIC_SEQ_CST));
+		}
+
+		sem_post(&removed);
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+		TEST_ASSERT_FALSE(tmp_exists("containers/.removed-0"));
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&destroyer));
+	context = ocre_create_context(tmp_dir, NULL);
+	TEST_ASSERT_NOT_NULL(context);
+	sem_destroy(&removes);
+	sem_destroy(&removed);
+}
+
 static void test_remove_if_the_files_are_gone(void)
 {
 	struct ocre_container *container = create_with_filesystem("c");
@@ -1507,6 +1603,7 @@ int main(void)
 	RUN_TEST(test_remove_from_another_context_fails);
 	RUN_TEST(test_destroy_with_container_that_stays_paused);
 	RUN_TEST(test_filesystem_lifetime);
+	RUN_TEST(test_others_do_not_wait_for_the_files);
 	RUN_TEST(test_remove_if_the_files_are_gone);
 	RUN_TEST(test_concurrent_create_same_id);
 	RUN_TEST(test_concurrent_life_cycles);

@@ -24,8 +24,7 @@ LOG_MODULE_REGISTER(container_directory, CONFIG_OCRE_LOG_LEVEL);
 #define TRASH_NAME  "/.removed-"
 #define TRASH_COUNT 1000
 
-/* Move the directory out of the way. Returns the new path, to be freed, or NULL if it is still in the same place. */
-static char *move_to_trash(const char *path)
+char *ocre_container_directory_move(const char *path)
 {
 	const char *name = strrchr(path, '/');
 	if (!name) {
@@ -66,7 +65,7 @@ static char *move_to_trash(const char *path)
 
 int ocre_container_directory_remove(const char *path)
 {
-	char *trash = move_to_trash(path);
+	char *trash = ocre_container_directory_move(path);
 	if (!trash) {
 		return ocre_util_rm_rf(path);
 	}
