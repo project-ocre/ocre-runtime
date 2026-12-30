@@ -339,7 +339,14 @@ static void test_absolute(void)
 	}
 }
 
-/* Only an absolute time of the real clock moves together with the date */
+/* Only an absolute time of the real clock moves together with the date, if the containers of the system know the date
+ */
+
+#ifdef OCRE_PLATFORM_CONTAINER_WITHOUT_DATE
+#define KNOWS_DATE false
+#else
+#define KNOWS_DATE true
+#endif
 
 static void test_date(void)
 {
@@ -347,7 +354,7 @@ static void test_date(void)
 		uint32_t clock;
 		uint64_t flags;
 		bool moves;
-	} cases[] = {{REALTIME, ABSOLUTE, true}, {REALTIME, 0, false}, {MONOTONIC, ABSOLUTE, false}};
+	} cases[] = {{REALTIME, ABSOLUTE, KNOWS_DATE}, {REALTIME, 0, false}, {MONOTONIC, ABSOLUTE, false}};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		struct ocre_vfs_file *file = open_timer();
@@ -479,9 +486,15 @@ static void test_change_while_waiting(void)
 		TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
 	}
 
-	/* The date changes, and nobody tells the driver */
+	/* The date changes, and nobody tells the driver. Without a date in the containers, this one would have to wait.
+	 */
 
 	struct worker worker;
+
+	if (!KNOWS_DATE) {
+		ocre_vfs_close(file);
+		return;
+	}
 
 	TEST_ASSERT_EQUAL_INT(4, set_clock(file, REALTIME));
 	TEST_ASSERT_EQUAL_INT(40, set_with(file, ABSOLUTE, 3601 * S, 0, S, 0));

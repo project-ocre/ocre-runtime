@@ -417,14 +417,14 @@ static int bind_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st)
 		return rc;
 	}
 
-	/* Some filesystems of Zephyr only update the size when the file is closed */
+	/* Some filesystems of Zephyr only update the size when the file is closed. Other files have no end to go to,
+	 * such as the ones in /proc. The size from above is the best for these. */
 
-	off_t size = lseek(data->fd, 0, SEEK_END);
-	if (size < 0) {
-		return -errno;
+	const off_t size = lseek(data->fd, 0, SEEK_END);
+
+	if (size >= 0) {
+		st->size = size;
 	}
-
-	st->size = size;
 
 	return 0;
 }

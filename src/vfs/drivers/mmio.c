@@ -103,6 +103,15 @@ static int parse(const struct ocre_vfs_options *options, struct mmio_mount *moun
 	uint64_t width = 4;
 	const char *read_only = ocre_vfs_option(options, "ro");
 
+	/* Both limits are inside, so without this, the address 0 would be allowed */
+
+	if (!CONFIG_OCRE_VFS_MMIO_END) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "This firmware does not allow any address. Set CONFIG_OCRE_VFS_MMIO_START and "
+			       "CONFIG_OCRE_VFS_MMIO_END in its configuration");
+		return -EINVAL;
+	}
+
 	if (!ocre_vfs_option(options, "addr") || !ocre_vfs_option(options, "size") || (read_only && *read_only) ||
 	    ocre_vfs_option_number(options, "addr", CONFIG_OCRE_VFS_MMIO_START, CONFIG_OCRE_VFS_MMIO_END, &address,
 				   error) ||

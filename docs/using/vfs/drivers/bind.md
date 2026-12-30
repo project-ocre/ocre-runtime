@@ -85,6 +85,8 @@ A character device works too, such as a serial port.<!-- only: nuttx, zephyr -->
 | `stat()`, `fstat()` | A character device |
 | `ftruncate()` | Fails with `EINVAL` |
 
+On Linux, `close()` of a serial port waits until the output is sent. If the port has flow control (`crtscts`) and the other side does not take the data, this can last up to 30 seconds by default, also when the container is killed. With the Ocre Library, no other container can start or end during this time.
+
 `ioctl()` and the functions of `termios.h` do not reach the device. Configure it in the host, for example on Linux with `stty -F /dev/ttyUSB0 115200 raw -echo`.
 
 ## Symbolic links

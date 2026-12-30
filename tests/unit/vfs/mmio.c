@@ -265,6 +265,11 @@ static void test_end_of_memory(void)
 	static const char *const devices[] = {"/a=mmio,addr=0xfffffffffffffff8,size=8",
 					      "/b=mmio,addr=0xfffffffffffffffc,size=4", "/c=mmio,addr=0x1000,size=4"};
 
+	/* Without a range in the configuration, both are 0 */
+
+	mmio_start = mmio_end = 0;
+	TEST_ASSERT_FALSE(mounted_create("mmio,addr=0,size=1,width=1"));
+
 	mmio_start = 0x1000;
 	mmio_end = UINTPTR_MAX;
 

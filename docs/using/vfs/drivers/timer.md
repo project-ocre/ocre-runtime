@@ -69,7 +69,7 @@ Each line is one command. If a `write()` has several lines, the first one runs, 
 ## Limits
 
 - The timer can be late, for example if the system is busy, but it is never early. The next times do not move because of this.
-- The number in the line is at most 2147483647 on a processor with 32 bits.
+- The number in the line is at most 2147483647 on a processor with 32 bits. The next read gets the rest.
 
 ## For anyone who knows timerfd
 

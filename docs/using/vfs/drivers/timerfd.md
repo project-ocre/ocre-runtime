@@ -89,7 +89,7 @@ Write 40 bytes, in a single `write()`:
 
 - The last two are only used for an absolute time, and only the one of the clock that was chosen. They are needed because the clocks of a container are not always the ones of the system.<!-- only: zephyr --> For example, [on Zephyr](../../../containers/WritingContainers.md#differences-between-the-systems) they do not show the date.<!-- end -->
 - An absolute time can be in the past. Then the timer has already expired, also once for each interval since then.
-- An absolute time of `CLOCK_REALTIME` is a date. If somebody changes the date of the system, the timer still expires at the date that was given. It can take a second until it notices the change.
+- An absolute time of `CLOCK_REALTIME` is a date. If somebody changes the date of the system, the timer still expires at the date that was given. It can take a second until it notices the change.<!-- only: zephyr --> Not on Zephyr: there, this clock shows the time since the start, and a change of the date does not move the timer.<!-- end -->
 - The new times replace the ones before, also what has expired and was not read yet.
 
 ### Get the time that is left
