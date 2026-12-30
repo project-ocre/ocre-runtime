@@ -85,7 +85,8 @@ static inline void ocre_answer_add_exit_status(struct ocre_ipc_message *answer, 
 /**
  * @brief Tell a client why its request has failed, with the error of a function of the library
  *
- * This replaces what is already in the answer. Without an error, it does nothing.
+ * What is already in the answer stays, such as the images that were stored before the failure. Without an error, it
+ * does nothing.
  */
 static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const struct ocre_error *error)
 {
@@ -99,7 +100,12 @@ static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const 
 	};
 
 	if (error->code) {
-		ocre_ipc_clear(answer);
+		/* If something is missing in the answer, the reason is more important */
+
+		if (answer->failed) {
+			ocre_ipc_clear(answer);
+		}
+
 		answer->error = reasons[error->code];
 
 		/* One for each line */

@@ -139,11 +139,12 @@ int ocre_destroy_context(struct ocre_context *context)
 /* Helpers */
 
 /* Send a request with these files, or NULL. This clears the request. Something else can end the wait for the answer,
- * or NULL. Returns OCRE_IPC_OK only if it was served. Then the caller has to clear the answer. Otherwise, the error is
- * set, except if the wait was cancelled.
+ * or NULL. Returns OCRE_IPC_OK only if it was served. Otherwise, the error is set, except if the wait was cancelled.
+ * The caller always has to clear the answer, because it can also have something after a failure.
  */
-static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_ipc_message *request, const int *fds,
-				struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+static enum ocre_ipc_error exchange(const struct ocre_context *context, struct ocre_ipc_message *request,
+				    const int *fds, struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer,
+				    struct ocre_error *error)
 {
 	enum ocre_ipc_error ret = OCRE_IPC_ERROR_FAILED;
 
@@ -160,11 +161,20 @@ static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_
 		}
 	}
 
+	ocre_ipc_clear(request);
+
+	return ret;
+}
+
+/* The same, but after a failure the answer is empty, so the caller only has to clear it after a success */
+static enum ocre_ipc_error call(const struct ocre_context *context, struct ocre_ipc_message *request, const int *fds,
+				struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	const enum ocre_ipc_error ret = exchange(context, request, fds, wait, answer, error);
+
 	if (ret) {
 		ocre_ipc_clear(answer);
 	}
-
-	ocre_ipc_clear(request);
 
 	return ret;
 }
@@ -569,8 +579,8 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name, st
 	return remove_by_name(context, OCRE_IPC_REMOVE_IMAGE, name, error);
 }
 
-/* Send a request together with the files. This clears the request. It is not possible to send a closed file descriptor,
- * so it is replaced by one that does nothing. This is common if we are run by another daemon.
+/* Send a request together with the files, as exchange(). This clears the request. It is not possible to send a closed
+ * file descriptor, so it is replaced by one that does nothing. This is common if we are run by another daemon.
  */
 static enum ocre_ipc_error call_with_files(const struct ocre_context *context, struct ocre_ipc_message *request,
 					   const int fds[OCRE_IPC_STDIO_COUNT], struct ocre_ipc_wait *wait,
@@ -594,7 +604,7 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 		files[i] = closed ? null_fd : fds[i];
 	}
 
-	const enum ocre_ipc_error rc = call(context, request, files, wait, answer, error);
+	const enum ocre_ipc_error rc = exchange(context, request, files, wait, answer, error);
 
 	close(null_fd);
 
@@ -615,7 +625,9 @@ static int load_images(const struct ocre_context *context, const char *url, cons
 
 	const enum ocre_ipc_error rc = call_with_files(context, &request, fds, NULL, &answer, error);
 
-	while (!rc && options && options->loaded && (field = ocre_ipc_next(&answer, field))) {
+	/* Also after a failure, because the ones before it are stored */
+
+	while (options && options->loaded && (field = ocre_ipc_next(&answer, field))) {
 		const char *loaded = ocre_ipc_value(field, "name");
 
 		if (is_printable(loaded)) {
