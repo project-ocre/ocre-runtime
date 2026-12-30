@@ -6,8 +6,10 @@
 """Certificates that are only for one test. They are never in the repository, because everybody would have the keys."""
 
 import os
+import shutil
 import ssl
 import subprocess
+import tempfile
 
 # The kinds of keys that most servers use
 KEYS = {
@@ -65,13 +67,17 @@ def create_server(authority, key, names, start="20250101000000Z", end="209912312
     """Create a certificate for a server. Returns what a web server in Python needs to use it.
 
     The names are as in "DNS:localhost,IP:127.0.0.1"."""
-    with open(os.path.join(authority, "names.txt"), "w", encoding="utf-8") as f:
-        f.write(f"subjectAltName = {names}\n")
-    openssl(authority, "req", "-config", "openssl.cnf", *KEYS[key], "-nodes",
-            "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=Test server")
-    openssl(authority, "ca", "-batch", "-config", "openssl.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-notext",
-            "-in", "server.csr", "-out", "server.pem", "-extfile", "names.txt", "-startdate", start, "-enddate", end)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(os.path.join(
-        authority, "server.pem"), os.path.join(authority, "server.key"))
+    # Several tests can use the same authority at the same time
+    with tempfile.TemporaryDirectory(prefix="ocre-cli-server-") as directory:
+        shutil.copytree(authority, directory, dirs_exist_ok=True)
+        with open(os.path.join(directory, "names.txt"), "w", encoding="utf-8") as f:
+            f.write(f"subjectAltName = {names}\n")
+        openssl(directory, "req", "-config", "openssl.cnf", *KEYS[key], "-nodes",
+                "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=Test server")
+        openssl(directory, "ca", "-batch", "-config", "openssl.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-notext",
+                "-in", "server.csr", "-out", "server.pem", "-extfile", "names.txt", "-startdate", start,
+                "-enddate", end)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(os.path.join(
+            directory, "server.pem"), os.path.join(directory, "server.key"))
     return context

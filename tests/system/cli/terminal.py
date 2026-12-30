@@ -136,10 +136,33 @@ class Terminal:
         return self.finish_command(timeout)
 
 
+@contextlib.contextmanager
+def lock_coverage(build_dir):
+    """Each simulator adds what it has executed to the same files when it ends. In NuttX, nothing locks them."""
+    with open(os.path.join(build_dir, "coverage.lock"), "wb") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
+
+
+def qemu_command(build_dir, directory, address):
+    """What `west build -t run` executes, for one of several that run at the same time"""
+    commands = subprocess.run(["ninja", "-C", build_dir, "-t", "commands", "run_qemu"],
+                              check=True, stdout=subprocess.PIPE, text=True).stdout
+    command, = (line for line in commands.splitlines()
+                if "qemu-system-" in line)
+    for old, new in (("-pidfile ", f"-pidfile {directory}/"), ("hostfwd=tcp:127.0.0.1:", f"hostfwd=tcp:{address}:"),
+                     ("hostfwd=udp:127.0.0.1:", f"hostfwd=udp:{address}:")):
+        if old not in command and "udp" not in old:
+            raise AssertionError(f"{old!r} is not in the command: {command}")
+        command = command.replace(old, new)
+    return ["sh", "-c", command]
+
+
 class ProcessTerminal(Terminal):
     """A program in a pseudo-terminal"""
     # A program only writes the data of its coverage when it ends. Then this tells it to end.
     ask_to_end = None
+    build_dir = None
 
     def __init__(self, command, raw=False, **options):
         super().__init__()
@@ -174,7 +197,8 @@ class ProcessTerminal(Terminal):
         if self.process.returncode is not None:
             return
         if self.ask_to_end:
-            self.end()
+            with lock_coverage(self.build_dir):
+                self.end()
         try:
             os.killpg(self.process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -240,7 +264,9 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
     """The console of the simulator or of QEMU"""
     prompt = "ocre:~$ "
 
-    def __init__(self, build_dir, coverage=False):
+    def __init__(self, build_dir, coverage=False, directory=None, address=None):
+        """The directory and the address are only for one of several that run at the same time"""
+        self.build_dir = build_dir
         if coverage:
             self.ask_to_end = lambda: os.killpg(
                 self.process.pid, signal.SIGTERM)
@@ -248,7 +274,9 @@ class ConsoleTerminal(ZephyrShell, ProcessTerminal):
             build_dir, "zephyr", "zephyr.exe"))
         if os.path.exists(program):
             # The simulator. The flash is a file in the current directory.
-            super().__init__([program], raw=True, cwd=build_dir)
+            super().__init__([program], raw=True, cwd=directory or build_dir)
+        elif directory:
+            super().__init__(qemu_command(build_dir, directory, address), raw=True)
         else:
             super().__init__(["west", "build", "-d",
                               build_dir, "-t", "run"], raw=True)
@@ -366,6 +394,8 @@ class NuttxConsoleTerminal(NuttxShell, ProcessTerminal):
     """The console of the simulator or of QEMU"""
 
     def __init__(self, command, directory, coverage=False):
+        # The program is in build_dir/nuttx
+        self.build_dir = os.path.dirname(os.path.dirname(command[0]))
         if coverage:
             # After what is running now
             self.ask_to_end = lambda: self.write(b"\x03\r\npoweroff\r\n")
