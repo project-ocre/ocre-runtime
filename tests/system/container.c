@@ -318,6 +318,36 @@ void test_ocre_container_main_without_start(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
+/* The arguments also reach a main function without _start, and it can end the program with exit() */
+void test_ocre_container_main_exits(void)
+{
+	/* (module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32))) (memory (export "memory") 1)
+	 *   (func (export "main") (param i32 i32) (result i32)
+	 *     (call $exit (i32.sub (local.get 0) (i32.const 1))) (i32.const 9)))
+	 */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0b, 0x02, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x02,
+		0x7f, 0x7f, 0x01, 0x7f, 0x02, 0x24, 0x01, 0x16, 0x77, 0x61, 0x73, 0x69, 0x5f, 0x73, 0x6e, 0x61, 0x70,
+		0x73, 0x68, 0x6f, 0x74, 0x5f, 0x70, 0x72, 0x65, 0x76, 0x69, 0x65, 0x77, 0x31, 0x09, 0x70, 0x72, 0x6f,
+		0x63, 0x5f, 0x65, 0x78, 0x69, 0x74, 0x00, 0x00, 0x03, 0x02, 0x01, 0x01, 0x05, 0x03, 0x01, 0x00, 0x01,
+		0x07, 0x11, 0x02, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x04, 0x6d, 0x61, 0x69, 0x6e,
+		0x00, 0x01, 0x0a, 0x0d, 0x01, 0x0b, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x41, 0x09, 0x0b,
+	};
+	const struct ocre_container_args args = {.argv = (const char *[]){"one", "two", "three", NULL}};
+	struct ocre_container *container = create_from_bytes("main-exits", module, sizeof(module), &args);
+
+	for (int i = 0; i < 2; i++) {
+		int status = -1;
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+		TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(3, 0), status);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
 void test_ocre_container_main_without_result(void)
 {
 	/* (module (memory (export "memory") 1) (func (export "main"))) */
@@ -1066,6 +1096,30 @@ void test_ocre_container_shared_heap(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[1], NULL));
 }
 
+/* The memory of the program is so large that it reaches the addresses of the shared heap. The program must not run
+ * without it. On a small system, there is not enough memory in the first place.
+ */
+void test_ocre_container_shared_heap_not_attached(void)
+{
+	/* (module (memory (export "memory") 65535) (func (export "_start"))) */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00,
+		0x00, 0x03, 0x02, 0x01, 0x00, 0x05, 0x05, 0x01, 0x00, 0xff, 0xff, 0x03, 0x07,
+		0x13, 0x02, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x06, 0x5f,
+		0x73, 0x74, 0x61, 0x72, 0x74, 0x00, 0x00, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+	};
+	const struct ocre_container_args args = {.capabilities = (const char *[]){"ocre:shared_heap", NULL}};
+	struct ocre_container *container = create_from_bytes("large", module, sizeof(module), &args);
+	int status = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(127, 0), status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
 /* The threads that a container creates. Check apps/threads_wasm.h. */
 void test_ocre_container_threads(void)
 {
@@ -1127,6 +1181,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_stop_null);
 	RUN_TEST(test_ocre_container_stop_wamr);
 	RUN_TEST(test_ocre_container_main_without_start);
+	RUN_TEST(test_ocre_container_main_exits);
 	RUN_TEST(test_ocre_container_main_without_result);
 	RUN_TEST(test_ocre_container_filesystem_twice);
 	RUN_TEST(test_ocre_container_mount);
@@ -1146,6 +1201,7 @@ int main(void)
 	RUN_TEST(test_ocre_container_volume);
 	RUN_TEST(test_ocre_container_filesystem_isolated);
 	RUN_TEST(test_ocre_container_shared_heap);
+	RUN_TEST(test_ocre_container_shared_heap_not_attached);
 	RUN_TEST(test_ocre_container_threads);
 	RUN_TEST(test_ocre_container_threads_stop_and_kill);
 	return UNITY_END();

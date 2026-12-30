@@ -137,20 +137,12 @@ static wasm_module_inst_t create_instance(struct wamr_context *context)
 	return module_inst;
 }
 
-/* Returns false if there was an exception, also if the program has ended here. Then the main function does not run. */
-static bool execute_start_functions(wasm_module_inst_t module_inst, bool *exited)
+/* The runtime engine only knows for _start that this is not an error, and not for main and the start functions */
+static bool has_exited(wasm_module_inst_t module_inst)
 {
-	if (wasm_runtime_execute_start_functions(module_inst)) {
-		return true;
-	}
-
 	const char *exception = wasm_runtime_get_exception(module_inst);
 
-	/* The runtime engine only knows for the main function that this is not an error */
-
-	*exited = exception && strstr(exception, "wasi proc exit");
-
-	return false;
+	return exception && strstr(exception, "wasi proc exit");
 }
 
 /* For how long the output can have no space for the reason below */
@@ -175,6 +167,26 @@ static void report_failure(const struct wamr_context *context, const char *reaso
 	}
 }
 
+/* Release what is there. The starting waiter would block forever without this. */
+static int not_executed(struct wamr_context *context, wasm_module_inst_t module_inst, char **main_argv, sem_t *sem,
+			const char *reason)
+{
+	report_failure(context, reason);
+	free(main_argv);
+
+	if (module_inst) {
+		wasm_runtime_deinstantiate(module_inst);
+	}
+
+	ocre_wasi_vfs_detach(context->vfs);
+
+	if (sem_post(sem)) {
+		LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
+	}
+
+	return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
+}
+
 static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *sem)
 {
 	/* The instance copies these, and each one has its own input */
@@ -185,23 +197,29 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 
 	wasm_module_inst_t module_inst = create_instance(context);
 	if (!module_inst) {
-		report_failure(context, context->error_buf);
-		ocre_wasi_vfs_detach(context->vfs);
-
-		/* Release the starting waiter, otherwise it would block forever */
-
-		if (sem_post(sem)) {
-			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
-		}
-
-		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
+		return not_executed(context, NULL, NULL, sem, context->error_buf);
 	}
+
+	/* If the module does not have a _start function, WAMR gives these to main, and then writes the value that it
+	 * returns at this address, over the first pointer. So, it cannot be the argv of the context.
+	 */
+
+	char **main_argv = malloc((context->argc + 1) * sizeof(*main_argv));
+	if (!main_argv) {
+		return not_executed(context, module_inst, NULL, sem, "there is not enough memory");
+	}
+
+	memcpy(main_argv, context->argv, (context->argc + 1) * sizeof(*main_argv));
 
 #ifdef CONFIG_OCRE_SHARED_HEAP
 	if (context->shared_heap) {
+		/* The program would use its own memory instead, and nobody would see it */
+
 		if (!wasm_runtime_attach_shared_heap(module_inst, context->shared_heap)) {
-			LOG_ERR("Failed to attach shared heap");
+			return not_executed(context, module_inst, main_argv, sem,
+					    "its own memory is too large for the shared heap");
 		}
+
 		LOG_INF("Shared heap capability enabled");
 	}
 #endif
@@ -215,17 +233,7 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 	 */
 
 	if (!ocre_wasi_vfs_attach(context->vfs, module_inst) || !wasm_runtime_get_exec_env_singleton(module_inst)) {
-		report_failure(context, "there is not enough memory");
-		wasm_runtime_deinstantiate(module_inst);
-		ocre_wasi_vfs_detach(context->vfs);
-
-		/* Release the starting waiter, otherwise it would block forever */
-
-		if (sem_post(sem)) {
-			LOG_WRN("Failed to signal start semaphore: errno=%d", errno);
-		}
-
-		return OCRE_W_EXITCODE(OCRE_EXIT_CODE_NOT_EXECUTED, 0);
+		return not_executed(context, module_inst, main_argv, sem, "there is not enough memory");
 	}
 
 	/* From now on, the instance can be killed */
@@ -247,18 +255,20 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 		LOG_WRN("Failed to signal start semaphore: rc=%d", rc);
 	}
 
-	/* If the module does not have a _start function, WAMR writes the value returned by main at the address of argv,
-	 * over the first pointer. So, it cannot be the argv of the context.
+	/* Execute the main function, if nothing before it has ended the program */
+
+	const bool returned = wasm_runtime_execute_start_functions(module_inst) &&
+			      wasm_application_execute_main(module_inst, context->argc, main_argv);
+	const bool exited = !returned && has_exited(module_inst);
+	const bool failed = !returned && !exited;
+
+	/* The threads of the container that wait for a virtual file have to end too. WAMR only wakes up the ones that
+	 * wait for its own files. If main returns in a module without _start, the other threads continue.
 	 */
 
-	char *main_argv[] = {context->argv[0]};
-
-	bool exited = false;
-	const bool started = execute_start_functions(module_inst, &exited);
-
-	/* Execute main function */
-
-	bool failed = started ? !wasm_application_execute_main(module_inst, 1, main_argv) : !exited;
+	if (!returned || wasm_runtime_lookup_wasi_start_function(module_inst)) {
+		ocre_wasi_vfs_interrupt(context->vfs);
+	}
 
 	/* This also waits for the other threads of the container, which can still be using the resources below */
 
@@ -266,9 +276,11 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 
 	LOG_INF("Context %p ended", context);
 
-	if (!failed && !exited && main_returns_value(module_inst)) {
+	if (returned && main_returns_value(module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
 	}
+
+	free(main_argv);
 
 	/* Do not allow it to be killed while it is being destroyed. If it is being killed right now, wait. */
 
@@ -285,10 +297,6 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 		LOG_ERR("Main function returned error in context %p exception: %s", context,
 			exception ? exception : "None");
 	}
-
-	/* The threads of the container that wait for a virtual file have to end too. WAMR only wakes up the ones that
-	 * wait for its own files.
-	 */
 
 	ocre_wasi_vfs_interrupt(context->vfs);
 	wasm_runtime_deinstantiate(module_inst);
@@ -525,7 +533,7 @@ static const char *copy_part(const char *text, char delimiter, char **out)
 }
 
 /* If the device is a directory that can be written, get it in the form for WAMR, which is PATH::SOURCE. Returns NULL
- * for everything else, which needs the virtual files.
+ * for everything else, which needs the virtual files, and without memory. Then errno is ENOMEM.
  */
 static char *get_mapping(const char *device)
 {
@@ -534,6 +542,7 @@ static char *get_mapping(const char *device)
 	char *mapping = malloc(strlen(device) + 1);
 
 	if (!mapping) {
+		errno = ENOMEM;
 		return NULL;
 	}
 
@@ -565,6 +574,7 @@ static char *get_mapping(const char *device)
 
 error:
 	free(mapping);
+	errno = 0;
 
 	return NULL;
 }
@@ -618,6 +628,11 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 
 	for (size_t i = 0; i < count; i++) {
 		context->dir_map_list[i] = get_mapping(devices[i]);
+		if (!context->dir_map_list[i] && errno == ENOMEM) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			return -1;
+		}
+
 		if (!context->dir_map_list[i]) {
 			break;
 		}
