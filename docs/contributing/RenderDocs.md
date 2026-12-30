@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Render the documentation
 
-The Markdown files of `docs` are the only source of the documentation. There are three ways to read them:
+The Markdown files of `docs` are the source of the documentation. Only the page of [`ocre-image`](../using/cli/ocre-image.md) comes from the [Ocre SDK](https://github.com/project-ocre/ocre-sdk), where the program is. There are three ways to read them:
 
 | | What it has | How it is made |
 |---|---|---|
@@ -29,9 +29,10 @@ python3 -m venv ~/ocre-docs-venv
 pip install -r docs/requirements.txt
 ```
 
-Then build it, from the root of the repository:
+Then build it, from the root of the repository. The first command gets the Ocre SDK:
 
 ```sh
+git submodule update --init ocre-sdk
 cmake -S docs -B build/docs
 make -C build/docs docs
 ```
@@ -74,18 +75,20 @@ docs/build_man.sh build/man
 man build/man/client/ocre.1
 ```
 
-There is one directory for each package, because `ocre-client` and `ocre-daemonless` have different pages with the same name. [Text for some readers](#text-for-some-readers) explains how this is written.
+There is one directory for each package, because `ocre-client` and `ocre-daemonless` have different pages with the same name. The directory `sdk` has the page of `ocre-image`, which is not in the packages. [Text for some readers](#text-for-some-readers) explains how this is written.
 
 | Manual page | Made from |
 |-------------|-----------|
 | `ocre(1)` | `docs/using/cli/ocre.md` |
 | `ocred(8)` | `docs/using/cli/ocred.md` |
+| `ocre-image(1)` | `docs/ocre-image.md` of the Ocre SDK |
 | `ocre-vfs(7)` | `docs/using/vfs/README.md` |
 | `ocre-vfs-mounting(7)` | `docs/using/vfs/Mounting.md` |
 | `ocre-vfs-timer(7)`, and so on | The page of each driver that works on Linux, according to the tables of `docs/using/vfs/README.md` |
 
 `docs/conf.py` has the list, and the rules:
 
+- `SDK_PAGES` has the pages of the Ocre SDK. There, a link to a page of Ocre is its address in GitHub. The website changes it into a link to its own page. To change such a page, change it in the Ocre SDK, and then update the submodule.
 - The title of the page is not used. The name and the short description of a manual page are in `docs/conf.py`.
 - What is only for other readers is not there. If a page then still names NuttX, Zephyr or one of their options, the build fails.
 - In the pages of `docs/using/cli`, the sections have the usual names of a manual page: Synopsis, Description, Options, Environment, Files, See also.
