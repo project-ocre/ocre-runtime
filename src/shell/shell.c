@@ -231,6 +231,33 @@ static int run(const struct ocre_shell_session *session, int (*func)(const struc
 	return rc < 0 ? OCRE_SHELL_FAILED : rc;
 }
 
+/* The place of the command in the arguments. It is argc if there is none. A second "-v" is not valid, and it is here so
+ * that nobody executes what comes after it.
+ */
+static int find_command(int argc, char *const *argv)
+{
+	return argc > 1 && !strcmp(argv[1], "-v") ? 2 : 1;
+}
+
+const char *ocre_shell_get_command(int argc, char *const *argv)
+{
+	const int i = find_command(argc, argv);
+
+	return i < argc ? argv[i] : NULL;
+}
+
+int ocre_shell_get_failure(int argc, char *const *argv)
+{
+	int i = find_command(argc, argv);
+
+	/* The name of the group can also be before it */
+
+	i += i < argc && !strcmp(argv[i], "container");
+
+	return i < argc && (!strcmp(argv[i], "run") || !strcmp(argv[i], "start")) ? OCRE_SHELL_NOT_STARTED
+										  : OCRE_SHELL_FAILED;
+}
+
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[])
 {
 	struct ocre_container *held = NULL;

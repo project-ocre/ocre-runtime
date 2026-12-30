@@ -75,7 +75,7 @@ int main(int argc, char *argv[])
 	/* Initialize Ocre */
 
 	if (ocre_initialize(NULL)) {
-		return 1;
+		return ocre_shell_get_failure(argc, argv);
 	}
 
 	/* Create a context */
@@ -86,7 +86,7 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
 		ocre_error_clear(&error);
 		ocre_deinitialize();
-		return 1;
+		return ocre_shell_get_failure(argc, argv);
 	}
 
 	const struct ocre_shell_io io = {.in = STDIN_FILENO,
@@ -102,7 +102,9 @@ int main(int argc, char *argv[])
 
 	/* What is only in this program */
 
-	if (argc < 2 || !strcmp(argv[1], "help")) {
+	const char *command = ocre_shell_get_command(argc, argv);
+
+	if (!command || !strcmp(command, "help")) {
 		fprintf(stderr, "\nWith a daemon:\n");
 		fprintf(stderr, "  -H ADDRESS                Where the daemon listens: unix://PATH, a path, or\n");
 		fprintf(stderr, "                            tcp://HOST:PORT (default: %s).\n",
