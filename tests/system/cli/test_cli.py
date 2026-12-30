@@ -380,7 +380,8 @@ def setUpModule():
         more={"Volumes": {"/data": {}, "/srv/app/data": {}}})
     # Another program, which only writes one word in another way
     other = [("bin/other.wasm", read_app("cli").replace(b"error ", b"OTHER "), 0o755)]
-    images["two.tar"] = make_image("two", read_app("cli"), other, arguments=["mkdir", "99", "x"])
+    images["two.tar"] = make_image("two", read_app(
+        "cli"), other, arguments=["mkdir", "99", "x"])
     images["cmd.tar"] = make_image("cmd", read_app("cli"), other, more={
         "Entrypoint": [], "Cmd": ["/cmd.wasm", "mkdir", "99", "x"]})
     images["needs.tar"] = make_image("needs", read_app("cli"), arguments=["out", "a b"], more={
@@ -390,9 +391,11 @@ def setUpModule():
     images["riscv.tar"] = make_image(
         "riscv", b"\0aot\6\0\0\0" + bytes(100), architecture="riscv64")
     # Another program, so another digest
-    images["newer.tar"] = make_image("cli", read_app("cli"), [("version", b"2", 0o644)])
+    images["newer.tar"] = make_image("cli", read_app("cli"), [
+                                     ("version", b"2", 0o644)])
     # The same, but nothing of it is there before a test downloads it from a registry
-    images["registry.tar"] = make_image("cli", read_app("cli"), [("version", b"3", 0o644)])
+    images["registry.tar"] = make_image(
+        "cli", read_app("cli"), [("version", b"3", 0o644)])
     images[URL_FOR_PROXY] = images["cli.tar"]
     # For the containers that are a client
     images["text.txt"] = INVALID_IMAGES["text"]
@@ -1014,9 +1017,12 @@ class Images(TestCase):
                                   ("two out a", "a\n"),
                                   # The default arguments are not for the other program
                                   ("--entrypoint /bin/other.wasm two", ""),
-                                  ("--entrypoint bin/other.wasm two mkdir 99 x", "OTHER 08\n"),
-                                  ("--entrypoint /two.wasm two mkdir 99 x", "error 08\n"),
-                                  ('--entrypoint "" two /bin/other.wasm mkdir 99 x', "OTHER 08\n"),
+                                  ("--entrypoint bin/other.wasm two mkdir 99 x",
+                                   "OTHER 08\n"),
+                                  ("--entrypoint /two.wasm two mkdir 99 x",
+                                   "error 08\n"),
+                                  ('--entrypoint "" two /bin/other.wasm mkdir 99 x',
+                                   "OTHER 08\n"),
                                   # Without ENTRYPOINT, the arguments replace the program too
                                   ("cmd", "error 08\n"),
                                   ("cmd /bin/other.wasm mkdir 99 x", "OTHER 08\n"),
@@ -1024,11 +1030,13 @@ class Images(TestCase):
             with self.subTest(options):
                 self.assertEqual(expected, self.ok(f"ocre run --rm {options}"))
         for options, message in (("--entrypoint /no.wasm two", "The image has no file '/no.wasm'. It has: '/two.wasm'"),
-                                 ("cmd mkdir 99 x", "The image has no file '/mkdir'. It has: '/cmd.wasm'"),
+                                 ("cmd mkdir 99 x",
+                                  "The image has no file '/mkdir'. It has: '/cmd.wasm'"),
                                  ('--entrypoint "" two', "There is no program to run. Without an entrypoint, the first "
                                   "argument is the program")):
             with self.subTest(options):
-                self.fails(f"ocre create -n c {options}", f"Failed to create container: {message}")
+                self.fails(
+                    f"ocre create -n c {options}", f"Failed to create container: {message}")
         # It stays with the container
         self.ok("ocre create -n c --entrypoint /bin/other.wasm two mkdir 99 x")
         for _ in range(2):
@@ -1340,30 +1348,38 @@ class Registries(TestCase):
     def assertDownloaded(self, digest, command):
         output = self.ok(command, timeout=60)
         # Only Linux shows the progress
-        self.assertEqual(f"{digest}\n", re.sub(r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+        self.assertEqual(f"{digest}\n", re.sub(
+            r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
 
     def assertRefused(self, reason, name=None):
         name = name or self.name
-        self.refuses(f"ocre pull --plain-http {name}", f"Failed to pull '{name}': {reason}")
+        self.refuses(
+            f"ocre pull --plain-http {name}", f"Failed to pull '{name}': {reason}")
 
     def test_pull(self):
-        self.assertDownloaded(self.digest, f"ocre pull --plain-http {self.name}")
+        self.assertDownloaded(
+            self.digest, f"ocre pull --plain-http {self.name}")
         self.assertEqual(self.digest, self.images()[self.name][0])
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
         # The name has moved, so only what is new is downloaded. The container still has the old one.
         self.ok(f"ocre create -n c {self.name} out old")
         self.registry.requests.clear()
-        self.assertDownloaded(self.digest, f"ocre image pull --plain-http {self.name}")
+        self.assertDownloaded(
+            self.digest, f"ocre image pull --plain-http {self.name}")
         # Linux also asks for new signatures, because of "ocre save"
-        self.assertEqual(["user/cli:1.0"], [name for name in self.registry.requests if name != "referrers"])
+        self.assertEqual(
+            ["user/cli:1.0"], [name for name in self.registry.requests if name != "referrers"])
         newer = self.registry.add("user/cli:1.0", images["newer.tar"])
         self.assertDownloaded(newer, f"ocre pull --plain-http {self.name}")
         self.assertEqual(newer, self.images()[self.name][0])
         self.assertEqual("old\n", self.ok("ocre start c"))
         self.ok("ocre rm c")
         self.ok("ocre image prune")
-        self.assertNotIn(self.digest, [digest for digest, _ in self.images().values()])
-        self.assertDownloaded(newer, f"ocre image pull --plain-http --platform wasip1/wasm {self.name}")
+        self.assertNotIn(
+            self.digest, [digest for digest, _ in self.images().values()])
+        self.assertDownloaded(
+            newer, f"ocre image pull --plain-http --platform wasip1/wasm {self.name}")
 
     def test_digest(self):
         name = f"{self.registry.host}/user/cli@{self.digest}"
@@ -1374,14 +1390,18 @@ class Registries(TestCase):
 
     def test_run(self):
         self.use_http()
-        missing = f"Failed to create container: Image '{self.name}' does not exist"
-        self.refuses(f"ocre run --pull never --rm {self.name} out hello", missing)
+        missing = f"Failed to create container: Image '{
+            self.name}' does not exist"
+        self.refuses(
+            f"ocre run --pull never --rm {self.name} out hello", missing)
         self.assertEqual([], self.registry.requests)
         for command in ("ocre run --rm", "ocre run --rm --pull missing"):
             output = self.ok(f"{command} {self.name} out hello", timeout=60)
-            self.assertEqual("hello\n", re.sub(r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+            self.assertEqual("hello\n", re.sub(
+                r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
         self.assertEqual(1, self.registry.requests.count("user/cli:1.0"))
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm --pull always {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm --pull always {self.name} out hello"))
         self.ok(f"ocre create -n c --pull always {self.name}", timeout=60)
         self.ok("ocre rm c")
         self.assertEqual(3, self.registry.requests.count("user/cli:1.0"))
@@ -1389,7 +1409,8 @@ class Registries(TestCase):
         self.registry.status = 500
         self.refuses(f"ocre create --pull always {self.name}",
                      f"Failed to pull '{self.name}': The server answered with the status 500")
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
         # A name without a registry is never downloaded
         self.refuses("ocre run --rm --pull always user/missing:1.0",
                      "Failed to create container: There is no local image 'user/missing:1.0'. To download one, give "
@@ -1415,15 +1436,18 @@ class Registries(TestCase):
         self.assertEqual(("", True), self.log_in("secret"))
         self.registry.authorizations.clear()
         self.assertDownloaded(self.digest, f"ocre pull {self.name}")
-        self.assertEqual({f"Bearer {self.registry.token}"}, set(self.registry.authorizations))
+        self.assertEqual({f"Bearer {self.registry.token}"},
+                         set(self.registry.authorizations))
         self.registry.login = ("user", "changed")
         self.assertRefused(f"'{host}' does not accept this user and password")
         if target.has_redirection:
-            self.assertEqual("", self.ok(f"echo changed | ocre login -u user --password-stdin {host}"))
+            self.assertEqual("", self.ok(
+                f"echo changed | ocre login -u user --password-stdin {host}"))
             self.assertDownloaded(self.digest, f"ocre pull {self.name}")
         self.assertEqual("", self.ok(f"ocre logout {host}"))
         self.assertRefused(f"'{self.name}' does not exist, or it is private")
-        self.refuses(f"ocre logout {host}", f"Failed to log out: There is no login for '{host}'")
+        self.refuses(f"ocre logout {
+                     host}", f"Failed to log out: There is no login for '{host}'")
 
     def test_storage(self):
         # The large registries have the files in another place, which must not get the password or the token
@@ -1440,34 +1464,41 @@ class Registries(TestCase):
     def test_lost_connection(self):
         self.registry.lost_after = 3000
         self.registry.lost_count = 2
-        self.assertDownloaded(self.digest, f"ocre pull --plain-http {self.name}")
+        self.assertDownloaded(
+            self.digest, f"ocre pull --plain-http {self.name}")
         self.assertEqual(0, self.registry.lost_count)
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
         self.ok(f"ocre image rm {self.name}")
         # It does not try it forever
         self.registry.lost_after = 500
         self.registry.lost_count = 100
         before = self.images()
-        self.assertRefused("The answer of the server is not complete, or not valid")
+        self.assertRefused(
+            "The answer of the server is not complete, or not valid")
         self.assertEqual(94, self.registry.lost_count)
         self.assertEqual(before, self.images())
 
     def test_failures(self):
         before = self.images()
         missing = f"{self.registry.host}/user/cli:2.0"
-        self.assertRefused(f"'{missing}' does not exist, or it is private", missing)
+        self.assertRefused(
+            f"'{missing}' does not exist, or it is private", missing)
         self.assertRefused("There is no local image 'cli:2.0'. To download one, give the full name, such as "
                            "ghcr.io/user/hello:1.0", "cli:2.0")
         url = server.url("cli.tar")
         self.assertRefused(f"'{url}' is a URL, not the name of an image. To load a file from there: ocre load {url}",
                            url)
         self.registry.status = 429
-        self.assertRefused("The registry allows no more downloads now. Try again later")
+        self.assertRefused(
+            "The registry allows no more downloads now. Try again later")
         self.registry.headers = {"Retry-After": "60"}
-        self.assertRefused("The registry allows no more downloads now. Try again in 60 seconds")
+        self.assertRefused(
+            "The registry allows no more downloads now. Try again in 60 seconds")
         self.registry.status = None
         self.registry.headers = {}
-        blob = next(digest for digest, data in self.registry.blobs.items() if len(data) > 5000)
+        blob = next(digest for digest,
+                    data in self.registry.blobs.items() if len(data) > 5000)
         self.registry.damaged.add(blob)
         self.assertRefused("The data does not match its digest")
         self.registry.damaged.clear()
@@ -1477,7 +1508,7 @@ class Registries(TestCase):
         output, success = first.run(f"ocre pull {self.name}")
         self.assertFalse(success)
         self.assertRegex(output, f"^Failed to pull '{self.name}': Line 2 of '.*/registries' is not valid: "
-                                 f"'{self.registry.host}'\n$")
+                         f"'{self.registry.host}'\n$")
         self.assertEqual(before, self.images())
 
     def test_warning(self):
@@ -1507,7 +1538,6 @@ class Registries(TestCase):
         self.assertEqual("user/cli:2.0", other.requests[0])
 
 
-
 class Signatures(TestCase):
     """Only images that somebody with a known key has signed"""
 
@@ -1529,12 +1559,14 @@ class Signatures(TestCase):
         path = os.path.join(self.directory, f"{name}.key")
         certificates.openssl(self.directory, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
                              "-out", path)
-        certificates.openssl(self.directory, "pkey", "-in", path, "-pubout", "-out", f"{name}.pem")
+        certificates.openssl(self.directory, "pkey", "-in",
+                             path, "-pubout", "-out", f"{name}.pem")
         return path
 
     def trust(self, key, name="trust/key.pem"):
         """Until the end of the test, or until it is removed"""
-        text = pathlib.Path(key).with_suffix(".pem").read_text(encoding="utf-8")
+        text = pathlib.Path(key).with_suffix(
+            ".pem").read_text(encoding="utf-8")
         target.write_configuration(name, *text.splitlines())
         self.addCleanup(self.stop_trusting, name)
 
@@ -1543,12 +1575,14 @@ class Signatures(TestCase):
             target.remove_configuration(name)
 
     def assertRefused(self, reason):
-        self.refuses(f"ocre pull --plain-http {self.name}", f"Failed to pull '{self.name}': {reason}")
+        self.refuses(
+            f"ocre pull --plain-http {self.name}", f"Failed to pull '{self.name}': {reason}")
         self.assertNotIn(self.name, self.images())
 
     def assertSigned(self, name="trust/key.pem"):
         # The directory of the settings can be a relative path
-        self.assertRegex(self.ok(f"ocre image inspect -f signature {self.name}"), f"^(.*/)?{re.escape(name)}\n$")
+        self.assertRegex(self.ok(
+            f"ocre image inspect -f signature {self.name}"), f"^(.*/)?{re.escape(name)}\n$")
 
     def test_pull(self):
         self.trust(self.ours)
@@ -1556,21 +1590,27 @@ class Signatures(TestCase):
             with self.subTest(has_referrers=has_referrers):
                 self.registry.has_referrers = has_referrers
                 self.registry.referrers.clear()
-                digest = self.registry.add("user/cli:1.0", images["registry.tar"])
+                digest = self.registry.add(
+                    "user/cli:1.0", images["registry.tar"])
                 self.assertRefused(self.UNSIGNED)
-                self.registry.add("user/cli:1.0", sign_image(images["registry.tar"], self.other))
+                self.registry.add(
+                    "user/cli:1.0", sign_image(images["registry.tar"], self.other))
                 self.assertRefused(self.OTHER_KEY)
                 # Both are there now
-                self.registry.add("user/cli:1.0", sign_image(images["registry.tar"], self.ours))
-                self.assertIn(f"{digest}\n", self.ok(f"ocre pull --plain-http {self.name}", timeout=60))
+                self.registry.add(
+                    "user/cli:1.0", sign_image(images["registry.tar"], self.ours))
+                self.assertIn(f"{digest}\n", self.ok(
+                    f"ocre pull --plain-http {self.name}", timeout=60))
                 self.assertSigned()
-                self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+                self.assertEqual("hello\n", self.ok(
+                    f"ocre run --rm {self.name} out hello"))
                 self.ok(f"ocre image rm {self.name}")
 
     def test_signature_of_other_image(self):
         # The signature is valid, but somebody has moved it to another image
         self.trust(self.ours)
-        self.registry.add("user/other:1.0", sign_image(images["newer.tar"], self.ours))
+        self.registry.add("user/other:1.0",
+                          sign_image(images["newer.tar"], self.ours))
         digest = self.registry.add("user/cli:1.0", images["registry.tar"])
         signature, = self.registry.referrers[self.registry.tags["user/other:1.0"]]
         self.registry.referrers[digest].append(signature)
@@ -1580,48 +1620,59 @@ class Signatures(TestCase):
         self.ok("ocre create -n old cli out old")
         self.addCleanup(first.run, "ocre rm old")
         self.trust(self.ours)
-        self.refuses("ocre create -n c cli out new", f"Failed to create container: {self.UNSIGNED}")
-        self.refuses("ocre run --rm cli out new", f"Failed to create container: {self.UNSIGNED}")
+        self.refuses("ocre create -n c cli out new",
+                     f"Failed to create container: {self.UNSIGNED}")
+        self.refuses("ocre run --rm cli out new",
+                     f"Failed to create container: {self.UNSIGNED}")
         self.assertEqual("", self.ok("ocre image inspect -f signature cli"))
         # It was accepted when it was created
         self.assertEqual("old\n", self.ok("ocre start old"))
         # A file that is not a key could be a mistake of who wanted to add one
         target.write_configuration("trust/key.pem", "This is not a key")
-        self.fails("ocre create -n c cli out new", "trust/key.pem' is not a public key of the type ECDSA P-256")
+        self.fails("ocre create -n c cli out new",
+                   "trust/key.pem' is not a public key of the type ECDSA P-256")
         self.stop_trusting()
         self.assertEqual("new\n", self.ok("ocre run --rm cli out new"))
 
     @needs("has_network")
     def test_load(self):
-        images["signed.tar"] = sign_image(images["registry.tar"], self.other, self.ours)
+        images["signed.tar"] = sign_image(
+            images["registry.tar"], self.other, self.ours)
         images["unsigned.tar"] = images["registry.tar"]
         self.addCleanup(images.pop, "signed.tar")
         self.addCleanup(images.pop, "unsigned.tar")
         self.trust(self.ours)
         unsigned = server.url("unsigned.tar")
-        self.refuses(f"ocre load -t {self.name} {unsigned}", f"Failed to load image: {self.UNSIGNED}")
-        self.ok(f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
+        self.refuses(f"ocre load -t {self.name} {unsigned}",
+                     f"Failed to load image: {self.UNSIGNED}")
+        self.ok(
+            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
         # The signature is a part of the image now
         self.ok(f"ocre load -t {self.name} {unsigned}", timeout=60)
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
         # Another key takes the place of the first one, and the image was signed with both
         self.stop_trusting()
         self.trust(self.other, "trust/other.pem")
-        self.refuses(f"ocre run --rm {self.name} out hello", f"Failed to create container: {self.OTHER_KEY}")
-        self.ok(f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
+        self.refuses(f"ocre run --rm {self.name} out hello",
+                     f"Failed to create container: {self.OTHER_KEY}")
+        self.ok(
+            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
         self.assertSigned("trust/other.pem")
 
     @needs("has_network")
     def test_save(self):
         images["signed.tar"] = sign_image(images["registry.tar"], self.ours)
         self.addCleanup(images.pop, "signed.tar")
-        self.ok(f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
+        self.ok(
+            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
         file = self.path_to_save()
         self.ok(f"ocre save -o {file} {self.name}", timeout=60)
         self.ok(f"ocre image rm {self.name}")
         self.trust(self.ours)
         self.ok(f"ocre load {file}", timeout=60)
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm {self.name} out hello"))
 
 
 class Https(TestCase):
@@ -1670,8 +1721,10 @@ class Https(TestCase):
         # Nobody trusts this authority, except for one registry
         authority = self.enterContext(tempfile.TemporaryDirectory())
         certificates.create_authority(authority, "ec")
-        registry = Registry(target.server, certificates.create_server(authority, "ec", f"IP:{target.server}"))
-        lines = pathlib.Path(authority, "ca.pem").read_text(encoding="utf-8").splitlines()
+        registry = Registry(target.server, certificates.create_server(
+            authority, "ec", f"IP:{target.server}"))
+        lines = pathlib.Path(authority, "ca.pem").read_text(
+            encoding="utf-8").splitlines()
         self.addCleanup(target.write_configuration, "registries")
         path = target.write_configuration("other.pem", *lines)
         target.write_configuration("registries", f"{registry.host}=ca={path}")
@@ -1689,7 +1742,7 @@ class Https(TestCase):
         first.type("secret\r")
         self.assertEqual(("", True), first.finish_command())
         self.refuses(f"ocre pull {name}", f"Failed to pull '{name}': The server redirects from https to http, which "
-                                          "is not allowed")
+                     "is not allowed")
         registry.storage = None
         self.assertIn(f"{digest}\n", self.ok(f"ocre pull {name}", timeout=60))
         self.assertEqual("hello\n", self.ok(f"ocre run --rm {name} out hello"))

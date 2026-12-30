@@ -35,14 +35,19 @@ def run(*command, **options):
 
 
 def make_key(name):
-    run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", f"{name}.key")
-    run("openssl", "pkey", "-in", f"{name}.key", "-pubout", "-out", str(DATA / f"{name}.pem"))
+    run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
+        "ec_paramgen_curve:P-256", "-out", f"{name}.key")
+    run("openssl", "pkey", "-in", f"{name}.key",
+        "-pubout", "-out", str(DATA / f"{name}.pem"))
 
 
 def sign(statement, key="trusted", kind=TYPE, signed_kind=None):
-    data = statement if isinstance(statement, bytes) else json.dumps(statement).encode()
-    signed = f"DSSEv1 {len(signed_kind or kind)} {signed_kind or kind} {len(data)} ".encode() + data
-    signature = run("openssl", "dgst", "-sha256", "-sign", f"{key}.key", input=signed)
+    data = statement if isinstance(
+        statement, bytes) else json.dumps(statement).encode()
+    signed = f"DSSEv1 {len(signed_kind or kind)} {signed_kind or kind} {
+        len(data)} ".encode() + data
+    signature = run("openssl", "dgst", "-sha256",
+                    "-sign", f"{key}.key", input=signed)
     return {"dsseEnvelope": {"payload": base64.b64encode(data).decode(), "payloadType": kind,
                              "signatures": [{"sig": base64.b64encode(signature).decode()}]}}
 
@@ -82,17 +87,23 @@ def make_bundles(digest):
 def make_cosign(directory):
     """cosign can only sign an image in a registry"""
     environment = {**os.environ, "COSIGN_PASSWORD": "", "HOME": directory}
-    options = ["--allow-http-registry", "--yes", "--use-signing-config=false", "--tlog-upload=false"]
+    options = ["--allow-http-registry", "--yes",
+               "--use-signing-config=false", "--tlog-upload=false"]
     registry = subprocess.Popen(["crane", "registry", "serve", "--address", REGISTRY],
                                 env={**environment, "PORT": REGISTRY.partition(":")[2]})
     try:
         time.sleep(2)
         name = f"{REGISTRY}/user/hello"
-        digest = run(sys.executable, sys.argv[1], "push", "image.tar", f"{name}:1.0", text=True).strip().partition("@")[2]
-        run("cosign", "import-key-pair", "--key", "other.key", "--output-key-prefix", "cosign", env=environment)
-        run("cosign", "sign", "--key", "cosign.key", *options, f"{name}@{digest}", env=environment)
-        run("oras", "copy", "-r", "--from-plain-http", "--to-oci-layout", f"{name}:1.0", "layout:1.0", env=environment)
-        run("tar", "--sort=name", "-cf", "cosign.tar", "-C", "layout", "index.json", "oci-layout", "blobs")
+        digest = run(sys.executable, sys.argv[1], "push", "image.tar", f"{
+                     name}:1.0", text=True).strip().partition("@")[2]
+        run("cosign", "import-key-pair", "--key", "other.key",
+            "--output-key-prefix", "cosign", env=environment)
+        run("cosign", "sign", "--key", "cosign.key", *
+            options, f"{name}@{digest}", env=environment)
+        run("oras", "copy", "-r", "--from-plain-http", "--to-oci-layout",
+            f"{name}:1.0", "layout:1.0", env=environment)
+        run("tar", "--sort=name", "-cf", "cosign.tar", "-C",
+            "layout", "index.json", "oci-layout", "blobs")
     finally:
         registry.terminate()
         registry.wait()
@@ -104,7 +115,8 @@ def main():
         os.chdir(directory)
         make_key("trusted")
         make_key("other")
-        pathlib.Path("image.tar").write_bytes(gzip.decompress((DATA / "ocre-image.tar.gz").read_bytes()))
+        pathlib.Path("image.tar").write_bytes(
+            gzip.decompress((DATA / "ocre-image.tar.gz").read_bytes()))
         # In the same way as in make_images.sh
         pathlib.Path("hello.wasm").write_bytes(b"\0asm\1\0\0\0")
         digest = run(sys.executable, sys.argv[1], "build", "-t", "ghcr.io/user/hello:1.0", "-o", "signed.tar",
@@ -113,7 +125,8 @@ def main():
                      "80", text=True).strip().partition(":")[2]
         make_cosign(directory)
         for name in ("signed.tar", "cosign.tar"):
-            (DATA / f"{name}.gz").write_bytes(gzip.compress(pathlib.Path(name).read_bytes(), 9, mtime=0))
+            (DATA / f"{name}.gz").write_bytes(gzip.compress(
+                pathlib.Path(name).read_bytes(), 9, mtime=0))
         (DATA / "signatures.txt").write_text("".join(
             f"{name}\t{json.dumps(bundle)}\n" for name, bundle in make_bundles(digest).items()))
 

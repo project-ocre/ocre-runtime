@@ -194,7 +194,7 @@ static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ip
 /* Returns true if somebody else in the network could read what comes. The connection can also be a local one. */
 static bool is_public(const struct ocre_ipc_channel *channel)
 {
-	struct sockaddr_storage peer;
+	struct sockaddr_storage peer = {.ss_family = AF_UNSPEC};
 	socklen_t len = sizeof(peer);
 
 	if (channel->tls || getpeername(channel->socket, (struct sockaddr *)&peer, &len)) {

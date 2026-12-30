@@ -821,7 +821,8 @@ static void test_without_memory(void)
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
 		}
 
-		/* If only the end has no memory, the image is there, but its hidden directory stays until the next start */
+		/* If only the end has no memory, the image is there, but its hidden directory stays until the next
+		 * start */
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_path("images"), true));
 

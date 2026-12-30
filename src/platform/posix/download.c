@@ -38,7 +38,7 @@ static atomic_int interrupted;
  * back.
  */
 static pthread_mutex_t signals_mutex = PTHREAD_MUTEX_INITIALIZER;
-static int downloads;
+static int open_downloads;
 static struct sigaction old_int, old_term;
 
 /* The handle of libcurl stays the same, so that it can use the connections again */
@@ -492,7 +492,7 @@ static void take_signals(void)
 
 	pthread_mutex_lock(&signals_mutex);
 
-	if (!downloads++) {
+	if (!open_downloads++) {
 		interrupted = 0;
 
 		sigaction(SIGINT, &action, &old_int);
@@ -511,7 +511,7 @@ static void give_signals(void)
 
 	pthread_mutex_lock(&signals_mutex);
 
-	if (!--downloads) {
+	if (!--open_downloads) {
 		sigaction(SIGINT, &old_int, NULL);
 		sigaction(SIGTERM, &old_term, NULL);
 

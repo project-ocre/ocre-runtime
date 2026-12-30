@@ -28,7 +28,8 @@ def content(text):
 
 class TrustedKeys(unittest.TestCase):
     def setUp(self):
-        self.directory = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = pathlib.Path(
+            self.enterContext(tempfile.TemporaryDirectory()))
 
     def convert(self, *texts):
         """Returns what the program gets, or the error"""
@@ -42,7 +43,8 @@ class TrustedKeys(unittest.TestCase):
         if result.returncode:
             self.assertFalse(output.exists())
             return result.stderr
-        data = bytes(int(value, 16) for value in output.read_text(encoding="ascii").replace("\n", "").split(",")[:-1])
+        data = bytes(int(value, 16) for value in output.read_text(
+            encoding="ascii").replace("\n", "").split(",")[:-1])
         self.assertEqual(0, data[-1])
         return data[:-1].decode("ascii")
 
@@ -51,22 +53,27 @@ class TrustedKeys(unittest.TestCase):
         self.assertEqual(content(TRUSTED), content(self.convert(TRUSTED)))
         both = content(TRUSTED + OTHER)
         self.assertEqual(both, content(self.convert(TRUSTED, OTHER)))
-        self.assertEqual(both, content(self.convert("Ours:\r\n" + TRUSTED.replace("\n", "\r\n") + "\xe9\n" + OTHER)))
+        self.assertEqual(both, content(self.convert(
+            "Ours:\r\n" + TRUSTED.replace("\n", "\r\n") + "\xe9\n" + OTHER)))
 
     def test_wrong_files(self):
         lines = TRUSTED.splitlines()
         # Another point, which is not on the curve
-        changed = "\n".join([lines[0], lines[1], ("A" if lines[2][0] != "A" else "B") + lines[2][1:], lines[3]])
+        changed = "\n".join(
+            [lines[0], lines[1], ("A" if lines[2][0] != "A" else "B") + lines[2][1:], lines[3]])
         for text in ("", "text", TRUSTED[:60], TRUSTED.replace("PUBLIC", "RSA PUBLIC"), changed,
                      TRUSTED + changed, "\n".join([lines[0], lines[1], lines[3]]), TRUSTED.replace(lines[1][:4], "????")):
             with self.subTest(text):
-                self.assertIn("0.pem: this is not a public key of the type ECDSA P-256", self.convert(text))
-                self.assertIn("1.pem: this is not", self.convert(TRUSTED, text))
+                self.assertIn(
+                    "0.pem: this is not a public key of the type ECDSA P-256", self.convert(text))
+                self.assertIn("1.pem: this is not",
+                              self.convert(TRUSTED, text))
 
     def test_private_key(self):
         for kind in ("PRIVATE KEY", "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY"):
             private = f"-----BEGIN {kind}-----\nAAAA\n-----END {kind}-----\n"
-            self.assertIn("this is a private key", self.convert(TRUSTED + private))
+            self.assertIn("this is a private key",
+                          self.convert(TRUSTED + private))
 
 
 if __name__ == "__main__":
