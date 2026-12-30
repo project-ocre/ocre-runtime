@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -185,6 +186,7 @@ static int add_layers(struct save *save, const struct ocre_oci_manifest *manifes
 	for (size_t i = 0; i < manifest->layers_count; i++) {
 		const struct ocre_oci_descriptor *layer = &manifest->layers[i];
 		const bool is_gzip = layer->media == OCRE_OCI_MEDIA_TAR_GZIP;
+		char hex[HEX_SIZE + 1];
 		struct stat st;
 
 		if (!info->layers || !info->layers[i]) {
@@ -192,7 +194,10 @@ static int add_layers(struct save *save, const struct ocre_oci_manifest *manifes
 			return -1;
 		}
 
-		char *path = ocre_util_path("%s/layers/%s%s", save->images_dir, info->layers[i], is_gzip ? ".gz" : "");
+		to_hex(layer->digest, hex);
+
+		char *path = ocre_util_path("%s/layers/%s%s", save->images_dir, is_gzip ? hex : info->layers[i],
+					    is_gzip ? ".gz" : "");
 
 		if (path && is_gzip && stat(path, &st) && errno == ENOENT) {
 			ocre_error_set(save->error, OCRE_ERROR_FAILED,
@@ -310,6 +315,19 @@ static int find_image(struct save *save, const char *text)
 	return ret;
 }
 
+/* After EAGAIN, wait until there is space. If nobody reads anymore, the next write() finds out. */
+static bool wait_for_reader(int fd)
+{
+	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+	int rc;
+
+	do {
+		rc = poll(&pfd, 1, -1);
+	} while (rc < 0 && errno == EINTR);
+
+	return rc > 0;
+}
+
 static int write_all(const struct save *save, const void *data, size_t size)
 {
 	const char *bytes = data;
@@ -317,7 +335,7 @@ static int write_all(const struct save *save, const void *data, size_t size)
 	while (size) {
 		const ssize_t written = write(save->fd, bytes, size);
 
-		if (written < 0 && errno == EINTR) {
+		if (written < 0 && (errno == EINTR || (errno == EAGAIN && wait_for_reader(save->fd)))) {
 			continue;
 		}
 
@@ -378,12 +396,20 @@ static int write_text(const struct save *save, const char *name, const char *tex
 static int write_blob(const struct save *save, const struct blob *blob, char *buffer)
 {
 	char name[100];
+	char hex[HEX_SIZE + 1] = "";
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 	uint64_t left = blob->size;
 	int ret;
 
 	const int fd = open(blob->path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
 		return not_read(save);
+	}
+
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+	if (!hash) {
+		close(fd);
+		return no_memory(save);
 	}
 
 	snprintf(name, sizeof(name), "blobs/sha256/%s", blob->hex);
@@ -396,14 +422,36 @@ static int write_blob(const struct save *save, const struct blob *blob, char *bu
 			errno = count ? errno : EIO;
 			ret = not_read(save);
 		} else {
-			ret = write_all(save, buffer, (size_t)count);
+			ret = ocre_platform_sha256_update(hash, buffer, (size_t)count)
+				      ? no_memory(save)
+				      : write_all(save, buffer, (size_t)count);
 			left -= (uint64_t)count;
 		}
 	}
 
 	close(fd);
 
-	return ret ? ret : write_padding(save, blob->size);
+	if (!ret && ocre_platform_sha256_finish(hash, digest)) {
+		ret = no_memory(save);
+	}
+
+	ocre_platform_sha256_destroy(hash);
+
+	if (ret) {
+		return ret;
+	}
+
+	/* Nobody could load such a file, and the user has to know this now */
+
+	to_hex(digest, hex);
+
+	if (strcmp(hex, blob->hex)) {
+		ocre_error_set(save->error, OCRE_ERROR_FAILED, "The image is damaged: sha256:%s has another content",
+			       blob->hex);
+		return -1;
+	}
+
+	return write_padding(save, blob->size);
 }
 
 static int write_file(const struct save *save)

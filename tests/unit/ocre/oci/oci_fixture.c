@@ -291,3 +291,98 @@ struct bytes read_archive(const char *name)
 
 	return test.tar;
 }
+
+void add_part(struct bytes *tar, const void *data, size_t size, char *hex)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char name[100];
+
+	make_digest(data, size, digest);
+
+	for (int i = 0; i < OCRE_OCI_DIGEST_SIZE; i++) {
+		sprintf(hex + 2 * i, "%02x", digest[i]);
+	}
+
+	snprintf(name, sizeof(name), "blobs/sha256/%s", hex);
+	tar_header(tar, '0', name, size, "");
+	tar_content(tar, data, size);
+}
+
+struct bytes make_layer(const char *name)
+{
+	struct bytes layer = {0};
+
+	if (!strcmp(name, "hello.wasm")) {
+		tar_header(&layer, '0', name, 8, "");
+		tar_content(&layer, "\0asm\1\0\0\0", 8);
+	} else {
+		tar_add(&layer, '0', name, "");
+	}
+
+	tar_end(&layer);
+
+	return layer;
+}
+
+void add_image_documents(struct bytes *tar, struct bytes *entries, const char *name, const struct bytes *const *layers,
+			 const struct bytes *const *gzip, int count)
+{
+	struct bytes unused = {0};
+	char text[1024];
+	char diff_ids[400] = "";
+	char descriptors[1000] = "";
+	char hex[65];
+	char config[1024];
+
+	TEST_ASSERT_LESS_OR_EQUAL_INT(4, count);
+
+	for (int i = 0; i < count; i++) {
+		const struct bytes *part = gzip ? gzip[i] : layers[i];
+
+		add_part(&unused, layers[i]->data, layers[i]->size, hex);
+		sprintf(diff_ids + strlen(diff_ids), "%s\"sha256:%s\"", i ? "," : "", hex);
+		add_part(&unused, part->data, part->size, hex);
+		sprintf(descriptors + strlen(descriptors),
+			"%s{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar%s\",\"digest\":\"sha256:%s\","
+			"\"size\":%zu}",
+			i ? "," : "", gzip ? "+gzip" : "", hex, part->size);
+	}
+
+	bytes_free(&unused);
+	snprintf(config, sizeof(config),
+		 "{\"os\":\"wasip1\",\"architecture\":\"wasm\",\"config\":{\"Entrypoint\":[\"/hello.wasm\"]},"
+		 "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[%s]}}",
+		 diff_ids);
+	add_part(tar, config, strlen(config), hex);
+
+	struct bytes manifest = {0};
+
+	snprintf(text, sizeof(text),
+		 "{\"schemaVersion\":2,\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+		 "\"digest\":\"sha256:%s\",\"size\":%zu},\"layers\":[",
+		 hex, strlen(config));
+	bytes_add_text(&manifest, text);
+	bytes_add_text(&manifest, descriptors);
+	bytes_add_text(&manifest, "]}");
+	add_part(tar, manifest.data, manifest.size, hex);
+	snprintf(text, sizeof(text),
+		 "%s{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:%s\","
+		 "\"size\":%zu,\"annotations\":{\"io.containerd.image.name\":\"%s\"}}",
+		 entries->size ? "," : "", hex, manifest.size, name);
+	bytes_add_text(entries, text);
+	bytes_free(&manifest);
+}
+
+void end_images(struct bytes *tar, struct bytes *entries)
+{
+	struct bytes index = {0};
+
+	bytes_add_text(&index, "{\"schemaVersion\":2,\"manifests\":[");
+	bytes_add(&index, entries->data, entries->size);
+	bytes_add_text(&index, "]}");
+	tar_header(tar, '0', "index.json", index.size, "");
+	tar_content(tar, index.data, index.size);
+	tar_end(tar);
+	bytes_free(&index);
+	bytes_free(entries);
+}

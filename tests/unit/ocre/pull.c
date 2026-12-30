@@ -18,6 +18,7 @@
 #include "fail_alloc.h"
 #include "files.h"
 #include "http_server.h"
+#include "oci/store.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
 
@@ -160,6 +161,13 @@ static void test_download_without_memory(void)
 
 		if (failed && !rc) {
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "a", NULL));
+		}
+
+		/* If only the end has no memory, the image is there, but its hidden directory stays until the next
+		 * start */
+
+		if (!rc) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_path("images"), true));
 		}
 
 		assert_nothing_left();

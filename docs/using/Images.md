@@ -354,12 +354,14 @@ An image that Ocre cannot run is refused when it is loaded. These are the messag
 | `The image in the file has no name. Give it one with '-t NAME'` | Do this |
 | `The file is not valid: it is a WebAssembly file, and not an image. To make one: ocre-image build -t hello -o hello.tar FILE.wasm` | [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and load the file `hello.tar` |
 | `The image is not valid: ...` | It is damaged, or larger than the [limits](../containers/ImageFormat.md#limits) |
+| `Image 'sha256:...' is damaged. Load it again, or remove it` | An image that is here cannot be read. The others are not affected. Load the same file again, or [remove the image](#remove-an-image) with this digest |
+| `Somebody has removed the image in the meantime. Load it again` | The image was already here, so its parts were not stored again. But it was removed before the end of the file |
 
 If the program needs instructions that the runtime engine does not have, or functions that it does not know, the image can be loaded, but no container is created. The message then comes from the runtime engine.
 
 ## Security
 
 - An image is only as safe as its author. A container cannot leave its limits, but it can misuse what you give to it.
-- https protects the download. Ocre compares each file with its digest, so an error in the network or in the flash does not go unnoticed.
+- https protects the download. Ocre compares each file with its digest before it is stored, so an error in the network does not go unnoticed. It does not read the image again for each start. If the storage gets damaged later, remove the image and load it again.
 - The files of an image cannot damage your system: Ocre reads them from the layer. It only copies files into a [volume](#volumes-of-an-image) or the directory of a container, and nothing of them can be outside of it.
 - To be sure that you always get the same image, use its [digest](#names).

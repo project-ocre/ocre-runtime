@@ -33,6 +33,7 @@ struct ocre_oci_info {
 	uint64_t size;	 /**< Bytes of all the layers, as they are stored */
 	uint64_t others; /**< How many files, directories and links it has, without the program and what is above it */
 	char **layers;	 /**< 64 hexadecimal digits for each, from the lowest one */
+	char **compressed; /**< Files in the directory of the layers with them as they came, such as HEX.gz */
 	char **entrypoint;
 	char **command;
 	char **environment;

@@ -22,6 +22,7 @@
 #include <ocre/ocre.h>
 
 #include "oci/info.h"
+#include "oci/store.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
 
@@ -208,8 +209,32 @@ static void test_list_damaged(void)
 	path[strlen("images/sha256")] = '-';
 	tmp_write(path, "x", 1);
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_get_images(context, NULL, add_image, text, &error));
-	TEST_ASSERT_EQUAL_STRING_LEN("Failed to read the images: ", error.text, 27);
+	TEST_ASSERT_EQUAL_STRING_LEN("Image 'sha256:", error.text, 14);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "' is damaged. Load it again, or remove it"), error.text);
 	TEST_ASSERT_NOT_NULL(strstr(text, "image.wasm:latest "));
+	TEST_ASSERT_NOT_NULL(strstr(text, "damaged:latest sha256:"));
+	ocre_error_clear(&error);
+
+	/* It goes away with the others that nobody uses */
+
+	text[0] = '\0';
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_context_prune_images(context, true, false, add_image, text, &error),
+				      error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "damaged:latest "), text);
+	assert_not_listed("damaged:latest");
+}
+
+/* The power was lost while an image was loaded. Nobody else can remove what is left. */
+static void test_clean_at_start(void)
+{
+	tmp_mkdir("images/.load-0");
+	tmp_write("images/.load-0/part", "x", 1);
+	TEST_ASSERT_TRUE(has_temporary_dir());
+	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	context = ocre_create_context(tmp_dir, &error);
+	TEST_ASSERT_NOT_NULL_MESSAGE(context, error.text);
+	TEST_ASSERT_FALSE(has_temporary_dir());
+	assert_listed("image.wasm:latest ");
 }
 
 /* Before version 0.9.0, an image was a file with any name */
@@ -650,7 +675,8 @@ static void test_without_memory(void)
 			/* If the last try has failed in the middle, the name could already be gone */
 
 			TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
-			TEST_ASSERT_EQUAL_INT(0, ocre_context_load_image(context, fd, NULL, NULL, NULL));
+			TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_context_load_image(context, fd, NULL, NULL, &error),
+						      error.text);
 			TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
 			text[0] = '\0';
 			fail_alloc_start(n);
@@ -696,6 +722,10 @@ static void test_without_memory(void)
 
 			TEST_ASSERT_LESS_THAN_INT(1, rc);
 
+			/* Without memory, it also could not remove its files. This happens at the next start. */
+
+			TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_path("images"), true));
+
 			if (function == 4) {
 				TEST_ASSERT_EQUAL_INT(!rc, strstr(list(NULL), "b:latest ") != NULL);
 				(void)ocre_context_remove_image(context, "b", NULL);
@@ -716,6 +746,7 @@ int main(void)
 	RUN_TEST(test_list);
 	RUN_TEST(test_list_errors);
 	RUN_TEST(test_list_damaged);
+	RUN_TEST(test_clean_at_start);
 	RUN_TEST(test_old_files);
 	RUN_TEST(test_load);
 	RUN_TEST(test_load_platform);

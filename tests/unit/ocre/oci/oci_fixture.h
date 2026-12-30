@@ -55,6 +55,28 @@ struct bytes make_gzip(const struct bytes *content, uint8_t flags);
 
 void make_digest(const void *data, size_t size, uint8_t *digest);
 
+/** @brief Add a part of an image. hex gets the 64 digits of its digest, and a zero. */
+void add_part(struct bytes *tar, const void *data, size_t size, char *hex);
+
+/** @brief Make a layer with the program /hello.wasm, or with an empty file of another name */
+struct bytes make_layer(const char *name);
+
+/**
+ * @brief Add the documents of an image that starts /hello.wasm. The layers have to be added with add_part().
+ *
+ * @param tar The file
+ * @param entries What index.json will list. Give it to end_images()
+ * @param name The name of the image
+ * @param layers The tar files of its layers, up to 4
+ * @param gzip The same ones as they are in the file, or NULL if they are not compressed
+ * @param count How many layers
+ */
+void add_image_documents(struct bytes *tar, struct bytes *entries, const char *name, const struct bytes *const *layers,
+			 const struct bytes *const *gzip, int count);
+
+/** @brief Add index.json, and the end of the tar file. Frees the entries. */
+void end_images(struct bytes *tar, struct bytes *entries);
+
 /** How to read a layer */
 struct layer_test {
 	enum ocre_oci_media media;

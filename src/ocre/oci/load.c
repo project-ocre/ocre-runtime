@@ -49,6 +49,12 @@
 #define DEFAULT_SYSTEM	   "wasip1/"
 #define DEFAULT_PLATFORM   DEFAULT_SYSTEM "wasm"
 
+/* A layer of the file that is in the storage now, so its part is not in the temporary directory anymore */
+struct moved_layer {
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE]; /* As it came */
+	char hex[HEX_SIZE + 1];		      /* The name of its file */
+};
+
 struct ocre_oci_load {
 	struct ocre_oci_load_options options; /* Its texts are the next ones */
 	char *images_dir;
@@ -66,6 +72,8 @@ struct ocre_oci_load {
 	bool is_old_docker; /* It has manifest.json, as each file of Docker */
 	char *index;	    /* index.json */
 	size_t index_size;
+	struct moved_layer *moved;
+	size_t moved_count;
 };
 
 /* An image on its way from the file to its directory. A text of a document has a zero after it. */
@@ -165,18 +173,41 @@ static bool is_platform_right(const struct ocre_oci_load *load, const struct ocr
 	return !entry->platform || !ocre_oci_platform_check(entry->platform, load->options.platforms, NULL);
 }
 
-/* If the image is there already, only its name is needed */
+/* Returns the size, or 0 if the file is not there */
+static uint64_t get_stored_size(const struct ocre_oci_load *load, const char *name)
+{
+	struct stat st;
+
+	char *path = ocre_util_path("%s/layers/%s", load->options.images_dir, name);
+	const bool is_there = path && !stat(path, &st);
+
+	free(path);
+
+	return is_there ? (uint64_t)st.st_size : 0;
+}
+
+/* If the image is there already, only its name is needed. If a file of it is missing, it is stored again. */
 static bool is_stored(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
 {
 	char id[OCRE_OCI_IMAGE_DIR_SIZE];
-	struct stat st;
+	struct ocre_oci_info info;
+	uint64_t size = 0;
 
 	ocre_oci_store_get_dir(entry->descriptor.digest, id);
 
-	char *info = ocre_util_path("%s/%s/info", load->options.images_dir, id);
-	const bool stored = info && !stat(info, &st);
+	bool stored = !ocre_oci_store_read_info(load->options.images_dir, id, &info);
 
-	free(info);
+	for (char *const *layer = info.layers; stored && layer && *layer; layer++) {
+		size += get_stored_size(load, *layer);
+	}
+
+	stored = stored && size == info.size;
+
+	for (char *const *file = info.compressed; stored && file && *file; file++) {
+		stored = get_stored_size(load, *file) > 0;
+	}
+
+	ocre_oci_info_clear(&info);
 
 	return stored;
 }
@@ -370,6 +401,10 @@ static int write_all(int fd, const void *data, size_t size)
 	while (size) {
 		const ssize_t written = write(fd, bytes, size);
 
+		if (written < 0 && errno == EINTR) {
+			continue;
+		}
+
 		if (written <= 0) {
 			errno = written ? errno : ENOSPC;
 			return -1;
@@ -422,7 +457,9 @@ static int create_temporary_dir(struct ocre_oci_load *load, struct ocre_error *e
 			return no_memory(error);
 		}
 
-		if (!mkdir(load->temporary_dir, 0755)) {
+		/* The settings can have secrets in the environment variables */
+
+		if (!mkdir(load->temporary_dir, 0700)) {
 			return 0;
 		}
 
@@ -531,12 +568,13 @@ static int read_input(int fd, struct ocre_oci_layer *layer, struct ocre_error *e
 }
 
 /* Check a layer, add its files to the table, and unpack it to new_path if that is not NULL */
-static int check_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index, const char *path,
-		       const char *new_path, struct ocre_error *error)
+static int check_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index,
+		       const struct ocre_oci_descriptor *descriptor, const char *path, const char *new_path,
+		       struct ocre_error *error)
 {
 	int output = -1;
 	const struct ocre_oci_layer_options options = {
-		.descriptor = &image->manifest.layers[index],
+		.descriptor = descriptor,
 		.diff_id = image->config.diff_ids ? image->config.diff_ids[index] : NULL,
 		.max_size = load->options.max_size,
 		.index = index,
@@ -606,43 +644,156 @@ static int move_file(const char *path, const char *new_path, struct ocre_error *
 	return rename(path, new_path) ? not_stored(error) : 0;
 }
 
-static int store_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index,
-		       struct ocre_error *error)
+/* A layer that is there can be damaged. Then the one of the file replaces it. */
+static bool is_intact(const char *path, const uint8_t *digest)
+{
+	uint8_t found[OCRE_OCI_DIGEST_SIZE];
+	ssize_t count = -1;
+
+	const int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return false;
+	}
+
+	char *buffer = malloc(READ_SIZE);
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+
+	while (buffer && hash && (count = read(fd, buffer, READ_SIZE)) > 0) {
+		if (ocre_platform_sha256_update(hash, buffer, (size_t)count)) {
+			count = -1;
+			break;
+		}
+	}
+
+	const bool intact =
+		!count && !ocre_platform_sha256_finish(hash, found) && !memcmp(found, digest, sizeof(found));
+
+	ocre_platform_sha256_destroy(hash);
+	free(buffer);
+	close(fd);
+
+	return intact;
+}
+
+static bool was_moved(const struct ocre_oci_load *load, const uint8_t *digest, const char *hex)
+{
+	for (size_t i = 0; i < load->moved_count; i++) {
+		if (!memcmp(load->moved[i].digest, digest, OCRE_OCI_DIGEST_SIZE) && !strcmp(load->moved[i].hex, hex)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static int add_moved(struct ocre_oci_load *load, const uint8_t *digest, const char *hex, struct ocre_error *error)
+{
+	struct moved_layer *moved = realloc(load->moved, (load->moved_count + 1) * sizeof(*moved));
+
+	if (!moved) {
+		return no_memory(error);
+	}
+
+	load->moved = moved;
+	moved = &moved[load->moved_count++];
+	memcpy(moved->digest, digest, sizeof(moved->digest));
+	strcpy(moved->hex, hex);
+
+	return 0;
+}
+
+/* The part of the file goes into the storage */
+static int store_new_layer(struct ocre_oci_load *load, struct image *image, unsigned int index, const char *target,
+			   const char *compressed, struct ocre_error *error)
 {
 	const struct ocre_oci_descriptor *descriptor = &image->manifest.layers[index];
 	const bool is_gzip = descriptor->media == OCRE_OCI_MEDIA_TAR_GZIP;
-	const char *images_dir = load->options.images_dir;
+	const char *hex = image->info.layers[index];
 	char blob[HEX_SIZE + 1];
-	char hex[HEX_SIZE + 1];
-	struct stat st;
 	int ret = -1;
 
-	/* It is stored under the digest of what is in it, so it is there only once */
-
 	to_hex(descriptor->digest, blob);
-	to_hex(image->config.diff_ids ? image->config.diff_ids[index] : descriptor->digest, hex);
 
 	char *source = ocre_util_path("%s/%s", load->temporary_dir, blob);
 	char *unpacked = ocre_util_path("%s/.%s", load->temporary_dir, hex);
-	char *target = ocre_util_path("%s/layers/%s", images_dir, hex);
-	char *compressed = ocre_util_path("%s/layers/%s.gz", images_dir, hex);
 
-	image->info.layers[index] = strdup(hex);
-
-	if (!source || !unpacked || !target || !compressed || !image->info.layers[index]) {
+	if (!source || !unpacked) {
 		no_memory(error);
 	} else {
-		const bool exists = !stat(target, &st);
+		const bool exists =
+			is_intact(target, image->config.diff_ids ? image->config.diff_ids[index] : descriptor->digest);
 
-		ret = check_layer(load, image, index, source, is_gzip && !exists ? unpacked : NULL, error);
+		ret = check_layer(load, image, index, descriptor, source, is_gzip && !exists ? unpacked : NULL, error);
 
 		if (!ret && !exists) {
 			ret = move_file(is_gzip ? unpacked : source, target, error);
 		}
 
-		if (!ret && is_gzip && load->options.keep_compressed && stat(compressed, &st)) {
+		if (!ret && compressed && !is_intact(compressed, descriptor->digest)) {
 			ret = move_file(source, compressed, error);
 		}
+	}
+
+	free(source);
+	free(unpacked);
+
+	return ret ? ret : add_moved(load, descriptor->digest, hex, error);
+}
+
+/* Another image of the file has this layer too, or this one has it twice. Only its names are still needed. */
+static int read_moved_layer(const struct ocre_oci_load *load, struct image *image, unsigned int index,
+			    const char *target, struct ocre_error *error)
+{
+	struct ocre_oci_descriptor descriptor = image->manifest.layers[index];
+
+	if (descriptor.media == OCRE_OCI_MEDIA_TAR_GZIP && image->config.diff_ids) {
+		descriptor.media = OCRE_OCI_MEDIA_TAR;
+		descriptor.size = get_stored_size(load, image->info.layers[index]);
+		memcpy(descriptor.digest, image->config.diff_ids[index], sizeof(descriptor.digest));
+	}
+
+	return check_layer(load, image, index, &descriptor, target, NULL, error);
+}
+
+static int store_layer(struct ocre_oci_load *load, struct image *image, unsigned int index, struct ocre_error *error)
+{
+	const struct ocre_oci_descriptor *descriptor = &image->manifest.layers[index];
+	const bool is_gzip = descriptor->media == OCRE_OCI_MEDIA_TAR_GZIP;
+	const char *images_dir = load->options.images_dir;
+	char **names = image->info.compressed;
+	char blob[HEX_SIZE + 1];
+	char hex[HEX_SIZE + 1];
+	char *compressed = NULL;
+	struct stat st;
+	int ret = -1;
+
+	/* It is stored under the digest of what is in it, so it is there only once. The same content can be compressed
+	 * in several ways, so that file has its own digest.
+	 */
+
+	to_hex(descriptor->digest, blob);
+	to_hex(image->config.diff_ids ? image->config.diff_ids[index] : descriptor->digest, hex);
+
+	char *target = ocre_util_path("%s/layers/%s", images_dir, hex);
+	const bool keep = is_gzip && load->options.keep_compressed;
+
+	image->info.layers[index] = strdup(hex);
+
+	if (keep) {
+		while (*names) {
+			names++;
+		}
+
+		*names = ocre_util_path("%s.gz", blob);
+		compressed = ocre_util_path("%s/layers/%s.gz", images_dir, blob);
+	}
+
+	if (!target || !image->info.layers[index] || (keep && (!*names || !compressed))) {
+		no_memory(error);
+	} else {
+		ret = was_moved(load, descriptor->digest, hex)
+			      ? read_moved_layer(load, image, index, target, error)
+			      : store_new_layer(load, image, index, target, compressed, error);
 
 		if (!ret && stat(target, &st)) {
 			ret = not_stored(error);
@@ -653,8 +804,6 @@ static int store_layer(const struct ocre_oci_load *load, struct image *image, un
 		}
 	}
 
-	free(source);
-	free(unpacked);
 	free(target);
 	free(compressed);
 
@@ -846,13 +995,15 @@ static int make_info(struct image *image, struct ocre_error *error)
 	const char *platform = config->platform ? config->platform : DEFAULT_PLATFORM;
 
 	info->layers = calloc(image->manifest.layers_count + 1, sizeof(char *));
+	info->compressed = calloc(image->manifest.layers_count + 1, sizeof(char *));
 
-	if (!info->layers || copy_text(&info->platform, platform) || copy_text(&info->created, config->created) ||
-	    copy_text(&info->runtime, config->runtime) || copy_text(&info->aot, config->aot) ||
-	    copy_text(&info->workdir, config->workdir) || copy_text(&info->program, config->program) ||
-	    copy_list(&info->entrypoint, config->entrypoint) || copy_list(&info->command, config->command) ||
-	    copy_list(&info->environment, config->environment) || copy_list(&info->volumes, config->volumes) ||
-	    copy_list(&info->ports, config->ports) || copy_labels(info, config->labels)) {
+	if (!info->layers || !info->compressed || copy_text(&info->platform, platform) ||
+	    copy_text(&info->created, config->created) || copy_text(&info->runtime, config->runtime) ||
+	    copy_text(&info->aot, config->aot) || copy_text(&info->workdir, config->workdir) ||
+	    copy_text(&info->program, config->program) || copy_list(&info->entrypoint, config->entrypoint) ||
+	    copy_list(&info->command, config->command) || copy_list(&info->environment, config->environment) ||
+	    copy_list(&info->volumes, config->volumes) || copy_list(&info->ports, config->ports) ||
+	    copy_labels(info, config->labels)) {
 		return no_memory(error);
 	}
 
@@ -936,7 +1087,7 @@ static int check_platform(const struct ocre_oci_load *load, const struct image *
 		       : 0;
 }
 
-static int store_image(const struct ocre_oci_load *load, struct image *image, const char *dir, struct ocre_error *error)
+static int store_image(struct ocre_oci_load *load, struct image *image, const char *dir, struct ocre_error *error)
 {
 	if (read_config(load, image, error) || check_platform(load, image, error) || make_info(image, error)) {
 		return -1;
@@ -948,7 +1099,21 @@ static int store_image(const struct ocre_oci_load *load, struct image *image, co
 		}
 	}
 
-	return find_program(load, image, error) ? -1 : write_directory(dir, image, error);
+	if (find_program(load, image, error)) {
+		return -1;
+	}
+
+	/* The names of the layers have to be on the disk before the image is */
+
+	char *layers_dir = ocre_util_path("%s/layers", load->options.images_dir);
+	if (!layers_dir) {
+		return no_memory(error);
+	}
+
+	ocre_util_sync_directory(layers_dir);
+	free(layers_dir);
+
+	return write_directory(dir, image, error);
 }
 
 /* Only the config has the format of a compiled program. If something is not valid, this is found out later. */
@@ -1045,8 +1210,25 @@ static int check_stored(const struct ocre_oci_load *load, const char *dir, struc
 	return ret;
 }
 
-static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
-		      struct ocre_error *error)
+static bool has_info(const char *dir)
+{
+	struct stat st;
+
+	char *path = ocre_util_path("%s/info", dir);
+	const bool exists = path && !stat(path, &st);
+
+	free(path);
+
+	return exists;
+}
+
+/* It was here when the list of the file arrived, so its parts were not stored */
+static bool was_left_out(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
+{
+	return load->selects && !ocre_oci_wanted_find(&load->wanted, entry->descriptor.digest);
+}
+
+static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry, struct ocre_error *error)
 {
 	struct image image = {0};
 	char id[OCRE_OCI_IMAGE_DIR_SIZE];
@@ -1070,8 +1252,11 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 		}
 	} else if (is_stored(load, entry)) {
 		ret = check_stored(load, id, error);
+	} else if (was_left_out(load, entry)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Somebody has removed the image in the meantime. Load it again");
 	} else {
-		is_new = true;
+		is_new = !has_info(dir);
 		ret = find_manifest(load, entry, &image, error) || store_image(load, &image, dir, error) ? -1 : 0;
 
 		if (ret) {
@@ -1103,7 +1288,7 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 	return ret;
 }
 
-static int load_images(const struct ocre_oci_load *load, const struct ocre_oci_index *index, struct ocre_error *error)
+static int load_images(struct ocre_oci_load *load, const struct ocre_oci_index *index, struct ocre_error *error)
 {
 	size_t count = 0;
 
@@ -1176,14 +1361,18 @@ void ocre_oci_load_destroy(struct ocre_oci_load *load)
 		close(load->fd);
 	}
 
+	/* If there was no memory, the next step could need this */
+
+	ocre_oci_wanted_clear(&load->wanted);
+	ocre_oci_tar_destroy(load->tar);
+
 	if (load->temporary_dir) {
 		ocre_util_rm_rf(load->temporary_dir);
 	}
 
-	ocre_oci_wanted_clear(&load->wanted);
-	ocre_oci_tar_destroy(load->tar);
 	free(load->temporary_dir);
 	free(load->index);
+	free(load->moved);
 	free(load->images_dir);
 	ocre_util_string_array_free(load->platforms);
 	ocre_util_string_array_free(load->formats);

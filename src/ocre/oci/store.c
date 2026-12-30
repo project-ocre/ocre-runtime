@@ -92,7 +92,7 @@ static char **list_files(const char *path)
 		return NULL;
 	}
 
-	while (names && (entry = readdir(dir))) {
+	while (names && (errno = 0, entry = readdir(dir))) {
 		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
 			continue;
 		}
@@ -111,10 +111,16 @@ static char **list_files(const char *path)
 		}
 	}
 
+	/* A part of the names would seem to be all of them */
+
+	const int error = names ? errno : ENOMEM;
+
 	closedir(dir);
 
-	if (!names) {
-		errno = ENOMEM;
+	if (error) {
+		ocre_util_string_array_free(names);
+		errno = error;
+		return NULL;
 	}
 
 	return names;
@@ -167,7 +173,6 @@ static int add_layers(char ***used, char **layers)
 
 static int clean_layers(const char *images_dir, char **used)
 {
-	char hex[HEX_SIZE + 1];
 	int error = 0;
 
 	char *path = ocre_util_path("%s/" LAYERS_DIR, images_dir);
@@ -183,11 +188,7 @@ static int clean_layers(const char *images_dir, char **used)
 	}
 
 	for (size_t i = 0; names && names[i]; i++) {
-		/* Without the ".gz" */
-
-		snprintf(hex, sizeof(hex), "%s", names[i]);
-
-		if (!ocre_util_string_array_lookup((const char **)used, hex)) {
+		if (!ocre_util_string_array_lookup((const char **)used, names[i])) {
 			error = remove_file(path, names[i], error);
 		}
 	}
@@ -228,10 +229,14 @@ int ocre_oci_store_clean(const char *images_dir, bool hidden)
 			if (errno == ENOENT) {
 				error = remove_file(images_dir, names[i], error);
 			} else {
-				error = error ? error : errno;
+				/* It could need any layer, so they all stay until somebody removes it. If it is
+				 * damaged, the list of the images says so.
+				 */
+
+				error = error || errno == EINVAL ? error : errno;
 				is_complete = false;
 			}
-		} else if (add_layers(&used, info.layers)) {
+		} else if (add_layers(&used, info.layers) || add_layers(&used, info.compressed)) {
 			error = error ? error : ENOMEM;
 			is_complete = false;
 		}
@@ -263,17 +268,21 @@ static int list_image(struct listing *listing, const char *name, const uint8_t *
 {
 	char dir[OCRE_OCI_IMAGE_DIR_SIZE];
 	struct ocre_oci_info info;
+	struct ocre_oci_image image = {.name = name, .digest = digest, .info = &info};
 	int ret = 0;
 
 	ocre_oci_store_get_dir(digest, dir);
 
-	if (!ocre_oci_store_read_info(listing->images_dir, dir, &info)) {
-		const struct ocre_oci_image image = {.name = name, .digest = digest, .info = &info};
+	if (ocre_oci_store_read_info(listing->images_dir, dir, &info)) {
+		if (errno == ENOENT) {
+			return 0;
+		}
 
-		ret = listing->callback(listing->arg, &image);
-	} else if (errno != ENOENT && !listing->error) {
-		listing->error = errno;
+		image.info = NULL;
+		image.error = errno;
 	}
+
+	ret = listing->callback(listing->arg, &image);
 
 	ocre_oci_info_clear(&info);
 

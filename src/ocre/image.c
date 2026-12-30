@@ -70,11 +70,13 @@ struct listing {
 	const char *name;      /* Only this name. NULL for all */
 	void (*callback)(void *arg, const struct ocre_image *image);
 	void *arg;
+	struct ocre_error *error;
+	bool failed;
 };
 
 static int list_image(void *arg, const struct ocre_oci_image *stored)
 {
-	const struct listing *listing = arg;
+	struct listing *listing = arg;
 	char digest[OCRE_OCI_IMAGE_DIR_SIZE];
 
 	if ((listing->digest && memcmp(listing->digest, stored->digest, OCRE_OCI_DIGEST_SIZE)) ||
@@ -84,13 +86,25 @@ static int list_image(void *arg, const struct ocre_oci_image *stored)
 
 	get_digest(stored->digest, digest);
 
-	const struct ocre_image image = {
-		.name = stored->name,
-		.digest = digest,
-		.platform = stored->info->platform,
-		.size = stored->info->size,
-		.created = stored->info->created,
-	};
+	struct ocre_image image = {.name = stored->name, .digest = digest};
+
+	/* The user needs its digest to remove it */
+
+	if (stored->info) {
+		image.platform = stored->info->platform;
+		image.size = stored->info->size;
+		image.created = stored->info->created;
+	} else {
+		listing->failed = true;
+
+		if (stored->error == EINVAL) {
+			ocre_error_set(listing->error, OCRE_ERROR_FAILED,
+				       "Image '%s' is damaged. Load it again, or remove it", digest);
+		} else {
+			ocre_error_set(listing->error, OCRE_ERROR_FAILED, "Failed to read image '%s': %s", digest,
+				       strerror(stored->error));
+		}
+	}
 
 	listing->callback(listing->arg, &image);
 
@@ -109,7 +123,7 @@ static int list_old_files(const char *images_dir, void (*callback)(void *arg, co
 		return -1;
 	}
 
-	while (!ret && (entry = readdir(d))) {
+	while (!ret && (errno = 0, entry = readdir(d))) {
 		struct stat st;
 		char *path;
 
@@ -135,7 +149,7 @@ static int list_old_files(const char *images_dir, void (*callback)(void *arg, co
 	closedir(d);
 	errno = saved_errno;
 
-	return ret;
+	return ret || saved_errno ? -1 : 0;
 }
 
 int ocre_image_list(const char *workdir, const char *name, void (*callback)(void *arg, const struct ocre_image *image),
@@ -156,6 +170,7 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 			.name = complete_name,
 			.callback = callback,
 			.arg = arg,
+			.error = error,
 		};
 
 		/* What cannot be read does not hide the rest */
@@ -170,6 +185,8 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 			report_errno(error, "Failed to read the images");
 			ret = -1;
 		}
+
+		ret = listing.failed ? -1 : ret;
 	}
 
 	free(complete_name);
@@ -447,6 +464,11 @@ static int add_candidate(void *arg, const struct ocre_oci_image *image)
 {
 	struct candidates *candidates = arg;
 
+	if (!image->info && image->error == ENOMEM) {
+		candidates->failed = true;
+		return 1;
+	}
+
 	if (image->name && !candidates->all) {
 		return 0;
 	}
@@ -470,7 +492,7 @@ static int add_candidate(void *arg, const struct ocre_oci_image *image)
 
 	candidates->items = larger;
 	memcpy(item->digest, image->digest, OCRE_OCI_DIGEST_SIZE);
-	item->size = image->info->size;
+	item->size = image->info ? image->info->size : 0;
 	item->name = image->name ? strdup(image->name) : NULL;
 	candidates->count++;
 	candidates->failed = image->name && !item->name;

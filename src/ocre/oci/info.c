@@ -39,6 +39,7 @@ static const struct setting {
 	{"size", NUMBER, offsetof(struct ocre_oci_info, size)},
 	{"others", NUMBER, offsetof(struct ocre_oci_info, others)},
 	{"layer", LIST, offsetof(struct ocre_oci_info, layers)},
+	{"compressed", LIST, offsetof(struct ocre_oci_info, compressed)},
 	{"entrypoint", LIST, offsetof(struct ocre_oci_info, entrypoint)},
 	{"cmd", LIST, offsetof(struct ocre_oci_info, command)},
 	{"env", LIST, offsetof(struct ocre_oci_info, environment)},
@@ -114,8 +115,14 @@ static int get_text(char **text, const char *value)
 	}
 
 	*text = strdup(value);
+	if (!*text) {
+		/* Not each system does it, and otherwise the file would seem to be damaged */
 
-	return *text ? 0 : -1;
+		errno = ENOMEM;
+		return -1;
+	}
+
+	return 0;
 }
 
 static int get_number(uint64_t *number, const char *value)
@@ -143,6 +150,7 @@ static int get_item(char ***list, const char *value)
 
 	char **new_list = realloc(*list, (count + 2) * sizeof(char *));
 	if (!new_list) {
+		errno = ENOMEM;
 		return -1;
 	}
 
@@ -150,7 +158,12 @@ static int get_item(char ***list, const char *value)
 	new_list[count] = strdup(value);
 	new_list[count + 1] = NULL;
 
-	return new_list[count] ? 0 : -1;
+	if (!new_list[count]) {
+		errno = ENOMEM;
+		return -1;
+	}
+
+	return 0;
 }
 
 static int get(struct ocre_oci_info *info, const char *text)

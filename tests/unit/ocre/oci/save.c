@@ -7,8 +7,11 @@
 
 /* Images are saved in a file. ocre load reads it again, and the storage is the same. */
 
+#define _GNU_SOURCE /* The size of a pipe */
+
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +43,7 @@ static char file_path[64];
 /* 0 is never. Otherwise, the n-th call fails, or writes only a part. */
 static int fail_write;
 static bool short_writes;
+static bool was_full; /* A pipe that does not block had no space */
 
 ssize_t __real_write(int fd, const void *data, size_t len);
 ssize_t __wrap_write(int fd, const void *data, size_t len);
@@ -51,7 +55,13 @@ ssize_t __wrap_write(int fd, const void *data, size_t len)
 		return -1;
 	}
 
-	return __real_write(fd, data, short_writes && len > 100 ? 100 : len);
+	const ssize_t written = __real_write(fd, data, short_writes && len > 100 ? 100 : len);
+
+	if (written < 0 && errno == EAGAIN) {
+		__atomic_store_n(&was_full, true, __ATOMIC_RELEASE);
+	}
+
+	return written;
 }
 
 void setUp(void)
@@ -231,6 +241,63 @@ static void test_same_file(void)
 	bytes_free(&again);
 }
 
+struct reader {
+	int fd;
+	struct bytes bytes;
+};
+
+/* Only start when the pipe is full */
+static void *read_slowly(void *arg)
+{
+	struct reader *reader = arg;
+	char buffer[1000];
+	ssize_t count;
+
+	while (!__atomic_load_n(&was_full, __ATOMIC_ACQUIRE)) {
+		usleep(1000);
+	}
+
+	while ((count = read(reader->fd, buffer, sizeof(buffer))) > 0) {
+		bytes_add(&reader->bytes, buffer, (size_t)count);
+	}
+
+	return NULL;
+}
+
+/* The remote control gives such a pipe */
+
+static void test_pipe_that_does_not_block(void)
+{
+	struct ocre_error error = {0};
+	struct reader reader = {0};
+	pthread_t thread;
+	int ends[2];
+
+	load_archive("podman.tar.gz", NULL, true);
+	ASSERT_WORKS(save(only_name));
+
+	struct bytes saved = read_saved();
+
+	was_full = false;
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[1], F_SETFL, O_WRONLY | O_NONBLOCK));
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fcntl(ends[1], F_SETPIPE_SZ, 4096));
+	reader.fd = ends[0];
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, read_slowly, &reader));
+
+	const int rc = ocre_oci_save(first, only_name, ends[1], &error);
+
+	TEST_ASSERT_TRUE(__atomic_exchange_n(&was_full, true, __ATOMIC_ACQ_REL));
+	close(ends[1]);
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, NULL));
+	close(ends[0]);
+	ASSERT_WORKS(check_error(rc, &error));
+	TEST_ASSERT_EQUAL_size_t(saved.size, reader.bytes.size);
+	TEST_ASSERT_EQUAL_MEMORY(saved.data, reader.bytes.data, saved.size);
+	bytes_free(&saved);
+	bytes_free(&reader.bytes);
+}
+
 /* Several images, and two names of the same one. What they share is only once in the file. */
 
 static void test_several(void)
@@ -248,6 +315,54 @@ static void test_several(void)
 	assert_same_storage();
 	run("test $(tar tf %s | sort | uniq -d | wc -l) = 0%s", file_path, "");
 	bytes_free(&saved);
+}
+
+/* The same layer was compressed in two ways. Each image gets its own file back. */
+
+static void test_two_compressions(void)
+{
+	static const char *const names[] = {"a:1", "b:1", NULL};
+	struct bytes layer = make_layer("hello.wasm");
+	struct bytes gzip[] = {make_gzip(&layer, 0), make_gzip(&layer, 8)};
+	const struct bytes *const layers[] = {&layer};
+	char hex[65];
+
+	/* They can also have the same size */
+
+	for (int same_size = 0; same_size < 2; same_size++) {
+		if (same_size) {
+			bytes_free(&gzip[1]);
+			gzip[1] = make_gzip(&layer, 0);
+			gzip[1].data[4] = 9; /* The time */
+		}
+
+		for (int i = 0; i < 2; i++) {
+			struct bytes tar = {0};
+			struct bytes entries = {0};
+			const struct bytes *const one[] = {&gzip[i]};
+
+			add_part(&tar, gzip[i].data, gzip[i].size, hex);
+			add_image_documents(&tar, &entries, names[i], layers, one, 1);
+			end_images(&tar, &entries);
+			load_bytes(first, &tar, NULL, true);
+			bytes_free(&tar);
+		}
+
+		run("test $(ls %s/layers | wc -l) = 3%s", first, "");
+		ASSERT_WORKS(save(names));
+
+		struct bytes saved = read_saved();
+
+		load_bytes(second, &saved, NULL, true);
+		assert_same_storage();
+		bytes_free(&saved);
+		tearDown();
+		setUp();
+	}
+
+	bytes_free(&layer);
+	bytes_free(&gzip[0]);
+	bytes_free(&gzip[1]);
 }
 
 /* With its digest, the image gets no name */
@@ -320,6 +435,16 @@ static void test_damaged(void)
 	}
 }
 
+/* The size is right, so this is only found while the file is written */
+
+static void test_changed_byte(void)
+{
+	load_archive("ocre-image.tar.gz", NULL, true);
+	run("for f in %s/layers/*%s; do printf x | dd of=$f conv=notrunc 2> /dev/null; done", first, "");
+	ASSERT_FAILS("The image is damaged: sha256:", save(only_name));
+	ASSERT_FAILS(" has another content", save(only_name));
+}
+
 static void test_no_space(void)
 {
 	int n = 1;
@@ -373,11 +498,14 @@ int main(void)
 	RUN_TEST(test_programs);
 	RUN_TEST(test_format);
 	RUN_TEST(test_same_file);
+	RUN_TEST(test_pipe_that_does_not_block);
 	RUN_TEST(test_several);
+	RUN_TEST(test_two_compressions);
 	RUN_TEST(test_digest);
 	RUN_TEST(test_compressed);
 	RUN_TEST(test_not_found);
 	RUN_TEST(test_damaged);
+	RUN_TEST(test_changed_byte);
 	RUN_TEST(test_no_space);
 	RUN_TEST(test_no_memory);
 	return UNITY_END();

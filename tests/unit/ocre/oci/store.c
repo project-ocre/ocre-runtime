@@ -7,6 +7,7 @@
 
 /* The images are listed, found and removed. These ones only have their settings. */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,12 +109,35 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
 }
 
+/* 0 is never. Otherwise, the n-th call fails. */
+static int fail_readdir;
+
+struct dirent *__real_readdir(DIR *directory);
+struct dirent *__wrap_readdir(DIR *directory);
+
+struct dirent *__wrap_readdir(DIR *directory)
+{
+	if (fail_readdir && !--fail_readdir) {
+		errno = EIO;
+		return NULL;
+	}
+
+	return __real_readdir(directory);
+}
+
 static int add_listed(void *arg, const struct ocre_oci_image *image)
 {
 	char text[128];
 
 	TEST_ASSERT_EQUAL_PTR(dir, arg);
-	TEST_ASSERT_EQUAL_STRING("wasip1/wasm", image->info->platform);
+
+	if (image->info) {
+		TEST_ASSERT_EQUAL_STRING("wasip1/wasm", image->info->platform);
+	} else {
+		TEST_ASSERT_EQUAL_INT(EINVAL, image->error);
+		strcat(listed, "damaged:");
+	}
+
 	snprintf(text, sizeof(text), "%s=%02x%02x ", image->name ? image->name : "none", image->digest[0],
 		 image->digest[7]);
 	strcat(listed, text);
@@ -148,6 +172,8 @@ static void test_list(void)
 	}
 }
 
+static int remove_image(const char *hex, const char *name);
+
 /* One damaged image does not hide the others */
 
 static void test_list_damaged(void)
@@ -158,9 +184,41 @@ static void test_list_damaged(void)
 	set_name("a:1", HEX_A);
 	set_name("b:1", HEX_B);
 	make_file("sha256-" HEX_A, "info", "x", 1);
-	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_list(dir, add_listed, dir));
-	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
-	TEST_ASSERT_EQUAL_STRING("b:1=aab0 none=cc00 ", listed);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(dir, add_listed, dir));
+	TEST_ASSERT_EQUAL_STRING("damaged:a:1=aa00 b:1=aab0 none=cc00 ", listed);
+
+	/* The others can be removed, but the damaged one could need any layer. After it, everything goes away. */
+
+	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_B, NULL));
+	TEST_ASSERT_FALSE(is_there("sha256-" HEX_B));
+	TEST_ASSERT_TRUE(is_there("layers/" HEX_A));
+	TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
+	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, NULL));
+	TEST_ASSERT_FALSE(is_there("layers/" HEX_A));
+	TEST_ASSERT_FALSE(is_there("layers/" HEX_B));
+	TEST_ASSERT_TRUE(is_there("layers/" HEX_C));
+}
+
+/* If a directory can only be read in part, the other images must not lose their layers */
+
+static void test_directory_error(void)
+{
+	bool failed = true;
+
+	for (int n = 1; failed; n++) {
+		make_image(HEX_A);
+		make_image(HEX_B);
+		fail_readdir = n;
+
+		const int rc = ocre_oci_store_clean(dir, false);
+
+		failed = !fail_readdir;
+		fail_readdir = 0;
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
+		TEST_ASSERT_TRUE(is_there("layers/" HEX_A));
+		TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
+		TEST_ASSERT_TRUE(is_there("layers/" HEX_C));
+	}
 }
 
 /* What was found, or the message */
@@ -383,6 +441,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_list);
 	RUN_TEST(test_list_damaged);
+	RUN_TEST(test_directory_error);
 	RUN_TEST(test_find_name);
 	RUN_TEST(test_find_other_names);
 	RUN_TEST(test_find_digest);

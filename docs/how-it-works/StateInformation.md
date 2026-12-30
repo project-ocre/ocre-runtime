@@ -53,7 +53,7 @@ images/
 | `index`, `manifest`, `config` | The JSON files of the image, exactly as they came. `index` is only there if the image has one |
 | `info` | What Ocre needs from them, as a list of `name=value` in the format of the [settings of a container](#settings-of-a-container). It is written last. A directory without it is not an image |
 | `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
-| `layers/HEX.gz` | On Linux, the same layer as it came, if it was compressed. `ocre save` needs it |
+| `layers/HEX.gz` | On Linux, a layer as it came, if it was compressed. Here, `HEX` is the digest of the compressed file, because the same layer can be compressed in several ways. `ocre save` needs it |
 
 - The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#ocre-image-load), or [`ocre-image store`](../using/cli/ocre-image.md#ocre-image-store) for a new directory that no Ocre uses yet.
 - While an image is loaded, its files are in a directory whose name begins with a `.`. If the power is lost, it is removed at the next start.

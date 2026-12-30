@@ -8,10 +8,13 @@
 /* The file with the settings of an image */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <unity.h>
+
+#include "fail_alloc.h"
 
 #include "oci/info.h"
 
@@ -64,6 +67,7 @@ static void test_format(void)
 				       "others=3\0"
 				       "layer=" HEX_1 "\0"
 				       "layer=" HEX_2 "\0"
+				       "compressed=" HEX_1 ".gz\0"
 				       "entrypoint=/bin/hello.wasm\0"
 				       "entrypoint=-v\0"
 				       "cmd=\0"
@@ -90,6 +94,7 @@ static void test_format(void)
 	TEST_ASSERT_EQUAL_STRING(HEX_1, info.layers[0]);
 	TEST_ASSERT_EQUAL_STRING(HEX_2, info.layers[1]);
 	TEST_ASSERT_NULL(info.layers[2]);
+	TEST_ASSERT_EQUAL_STRING(HEX_1 ".gz", info.compressed[0]);
 	TEST_ASSERT_EQUAL_STRING("/bin/hello.wasm", info.entrypoint[0]);
 	TEST_ASSERT_EQUAL_STRING("-v", info.entrypoint[1]);
 	TEST_ASSERT_EQUAL_STRING("", info.command[0]);
@@ -153,6 +158,25 @@ static void test_numbers(void)
 	ASSERT_INVALID(MINIMUM "size=18446744073709551616\0");
 }
 
+/* This is not a damaged file, and an image would be removed for that */
+
+static void test_no_memory(void)
+{
+	bool failed = true;
+
+	for (int n = 1; failed; n++) {
+		errno = 0;
+		fail_alloc_start(n);
+
+		const int rc = DECODE(MINIMUM "layer=" HEX_1 "\0layer=" HEX_2 "\0");
+
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
+		TEST_ASSERT_EQUAL_INT(failed ? ENOMEM : 0, errno);
+		ocre_oci_info_clear(&info);
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -162,5 +186,6 @@ int main(void)
 	RUN_TEST(test_unknown_name);
 	RUN_TEST(test_damaged);
 	RUN_TEST(test_numbers);
+	RUN_TEST(test_no_memory);
 	return UNITY_END();
 }

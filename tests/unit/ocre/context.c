@@ -1459,6 +1459,9 @@ static void test_external_shared_heap(void)
 
 int main(void)
 {
+	/* A test needs files that another user can read */
+
+	umask(022);
 	UNITY_BEGIN();
 	RUN_TEST(test_create_defaults);
 	RUN_TEST(test_input_of_detached_containers);
