@@ -144,7 +144,7 @@ class ZephyrSbom(Sbom):
         # The images are only in these files, together with the firmware
         if any((self.build / "zephyr" / name).exists() for name in MERGED):
             files.update((path, None) for path in self.build.glob(
-                "modules/*/ocre-core/var/lib/ocre/images/*"))
+                "modules/*/ocre-core/var/lib/ocre/images/**/*") if path.is_file())
         # Some modules only have libraries for a part of the hardware, without the source code
         libraries = []
         for path in find_static_libraries(self.build / "zephyr/zephyr.map", self.build):

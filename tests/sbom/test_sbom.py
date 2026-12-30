@@ -625,12 +625,13 @@ reason = It is in the text of the license
         self.assertEqual(0, create().returncode)
         self.check()
 
-        # The file for the board also has the images
-        image = self.build / "modules/ocre/ocre-core/var/lib/ocre/images/hello.wasm"
-        image.parent.mkdir(parents=True)
-        image.write_text("image")
+        # The file for the board also has the images. They are in directories.
+        images = self.build / "modules/ocre/ocre-core/var/lib/ocre/images"
+        for name in ("names", "layers/1234", "sha256-1234/manifest"):
+            (images / name).parent.mkdir(parents=True, exist_ok=True)
+            (images / name).write_text(name)
         self.licenses.write_text(
-            LICENSES + "[file *.wasm]\nlicense = MIT\nreason = A test\n")
+            LICENSES + "[file */images/*]\nlicense = MIT\nreason = A test\n")
         for name in ("merged.hex", "merged.bin"):
             with self.subTest(name):
                 merged = self.build / "zephyr" / name
@@ -640,8 +641,9 @@ reason = It is in the text of the license
                 document = json.loads(self.output.read_text())
                 self.assertEqual(
                     name, document["packages"][0]["packageFileName"])
-                self.assertTrue([file for file in document["files"]
-                                 if file["fileName"].endswith("/hello.wasm")])
+                self.assertEqual({"names", "layers/1234", "sha256-1234/manifest"},
+                                 {file["fileName"].partition("/images/")[2] for file in document["files"]
+                                  if "/images/" in file["fileName"]})
                 merged.unlink()
 
         # If nobody knows it, it must not be missing in silence
