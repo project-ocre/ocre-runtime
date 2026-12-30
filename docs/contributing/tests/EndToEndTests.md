@@ -31,11 +31,15 @@ The packages for Linux and the OCI image have their own end-to-end tests. They i
 
 It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and pulls them from a registry in the test. This is the one of `ocre-image serve`, with faults that a test can switch on, such as a wrong digest, a missing permission, or a connection that ends too early. So the tests need no internet. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
-Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
+Only a few tests use other programs from this directory: `network.c` and `sockets.c` for the network, `shared_heap.c` for the shared memory, and the one in `threads_wasm.h` for busy containers with threads on NuttX.
 
 The differences between the targets are in `targets.py`. For example, on NuttX and Zephyr only 4096 bytes of the output of a container are kept, and on Zephyr the commands cannot use pipes or files as their input and output. If something else is different, a test fails.
 
-The test ends after 30 minutes, or after an hour on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this.
+The test ends after 30 minutes, or after an hour on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this. With 0, there is no limit. `make run-systests` and CI use less, so that the test always ends before their own limits.
+
+If the programs were built with a [sanitizer](README.md#sanitizers), the test fails if it finds an error in any process on Linux, also in the ones of the containers and of the daemon.
+
+If the start of the test fails, it still stops what it has started, and removes its files.
 
 ## On Linux
 

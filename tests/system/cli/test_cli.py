@@ -66,6 +66,13 @@ CTRL_X = "\x18"
 
 target = None
 
+# Who downloads images uses this
+server = None
+
+# The terminals. A board can have only one.
+first = None
+second = None
+
 
 def read_app(name):
     """Get a program from its C header"""
@@ -190,6 +197,7 @@ class ImageServer:
                     self.end_headers()
                     self.wfile.write(images["data.tar"][:50000])
                     self.wfile.flush()
+                    self.owner.slow_started.set()
                     stop.wait()
                     return
                 if name == "steady.tar":
@@ -275,6 +283,8 @@ class ImageServer:
                 pass
 
         Handler.owner = self
+        #: A client has got the first part of slow.tar
+        self.slow_started = threading.Event()
         #: The last login for the proxy, and the only one that it accepts
         self.login = self.expected_login = None
         self.stop_event = stop = threading.Event()
@@ -360,6 +370,17 @@ def digest_of_image(data):
 
 
 def setUpModule():
+    # If something here fails, Python does not call tearDownModule(), but it does what is in this list, from its end
+    for function in (stop_server, target.stop, close_terminals):
+        unittest.addModuleCleanup(function)
+    try:
+        set_up()
+    except BaseException:
+        target.failed = True
+        raise
+
+
+def set_up():
     global images, server, first, second
     programs = {
         **{name: read_app(name) for name in ("cli", "network", "shared_heap", "sockets", "threads")},
@@ -418,12 +439,15 @@ def load_program():
     assert success, output
 
 
-def tearDownModule():
+def stop_server():
+    if server:
+        server.stop()
+
+
+def close_terminals():
     for terminal in (first, second):
         if terminal:
             terminal.close()
-    target.stop()
-    server.stop()
 
 
 #: What needs() asks for
@@ -453,6 +477,8 @@ def needs(name):
 def serve(handler, kind=socketserver.ThreadingTCPServer, port=0):
     """Run a server of the module socketserver in this computer. Returns its port."""
     with kind(("0.0.0.0", port), handler) as this_server:
+        # Otherwise, the end waits for a client that never sends what the handler expects, and nobody sees why
+        this_server.daemon_threads = True
         threading.Thread(target=this_server.serve_forever,
                          daemon=True).start()
         try:
@@ -519,6 +545,13 @@ class TestCase(unittest.TestCase):
         try:
             if self.failed:
                 target.failed = True
+                if target.has_two_terminals and not second:
+                    # It has failed after a restart of a board, which also is not in the network until this is done
+                    try:
+                        self.open_second()
+                    except Exception as e:
+                        raise Ended(
+                            "The second terminal does not come back") from e
                 # Something can still be running in the terminals
                 for terminal in filter(None, (first, second)):
                     terminal.type(CTRL_X + "d")
@@ -552,6 +585,12 @@ class TestCase(unittest.TestCase):
         finally:
             # Only what the tests do counts as tested
             del Terminal.finished[count:]
+
+    def open_second(self):
+        # A board needs some time for this
+        global second
+        if not second and target.has_two_terminals:
+            second = target.open_terminal()
 
     @staticmethod
     def path_to_save():
@@ -607,6 +646,14 @@ class TestCase(unittest.TestCase):
                 return
             first.wait(0.1)
         self.fail("The program is not ready")
+
+    def wait_until_running(self, name="c"):
+        """Wait for a container that a command in another terminal creates and starts"""
+        for _ in range(100):
+            if self.containers().get(name, ("",))[0] == "RUNNING":
+                return
+            first.wait(0.1)
+        self.fail(f"'{name}' does not run")
 
     def assertStatus(self, expected, name, terminal=None):
         self.assertEqual((expected, "cli"),
@@ -872,9 +919,9 @@ class Images(TestCase):
                              re.sub(r"^( *\d+%)+\n", "", output))
             self.assertImage("data", images["data.tar"])
         digest, size = digest_of_image(images["data.tar"])
-        self.assertEqual("NAME         DIGEST        PLATFORM     SIZE    CREATED\n"
-                         f"data:latest  {
-                             digest[7:19]}  wasip1/wasm  {(size + 512) // 1024} KB  2026-12-20\n",
+        digest, size = digest[7:19], (size + 512) // 1024
+        line = f"data:latest  {digest}  wasip1/wasm  {size} KB  2026-12-20\n"
+        self.assertEqual("NAME         DIGEST        PLATFORM     SIZE    CREATED\n" + line,
                          self.ok("ocre image ls data"))
         self.ok("ocre image rm data")
         self.assertNotIn("data:latest", self.images())
@@ -956,13 +1003,13 @@ class Images(TestCase):
         self.ok("ocre run -d -n other cli wait")
         for name, program in INVALID_IMAGES.items():
             with self.subTest(name):
+                url = server.url(f"{name}.tar")
                 if not program.startswith(HEADER):
                     # The first bytes already tell that it is not a program
-                    self.fails(f"ocre load {server.url(
-                        name + '.tar')}", "Failed to load image: ")
+                    self.fails(f"ocre load {url}", "Failed to load image: ")
                     self.assertNotIn(f"{name}:latest", self.images())
                     continue
-                self.ok(f"ocre load {server.url(name + '.tar')}")
+                self.ok(f"ocre load {url}")
                 _, success = first.run(f"ocre run -n c {name}")
                 if "c" in self.containers():
                     # It was only found out when it started
@@ -1390,8 +1437,8 @@ class Registries(TestCase):
 
     def test_run(self):
         self.use_http()
-        missing = f"Failed to create container: Image '{
-            self.name}' does not exist"
+        name = self.name
+        missing = f"Failed to create container: Image '{name}' does not exist"
         self.refuses(
             f"ocre run --pull never --rm {self.name} out hello", missing)
         self.assertEqual([], self.registry.requests)
@@ -1446,8 +1493,8 @@ class Registries(TestCase):
             self.assertDownloaded(self.digest, f"ocre pull {self.name}")
         self.assertEqual("", self.ok(f"ocre logout {host}"))
         self.assertRefused(f"'{self.name}' does not exist, or it is private")
-        self.refuses(f"ocre logout {
-                     host}", f"Failed to log out: There is no login for '{host}'")
+        self.refuses(
+            f"ocre logout {host}", f"Failed to log out: There is no login for '{host}'")
 
     def test_storage(self):
         # The large registries have the files in another place, which must not get the password or the token
@@ -2548,8 +2595,8 @@ class Containers(TestCase):
     @needs("has_two_terminals")
     def test_automatic_removal_when_detached(self):
         self.ok("ocre run -d --rm -n c cli wait")
-        second.start_command("ocre wait c")
-        second.wait(0.5)
+        with target.new_client(second):
+            second.start_command("ocre wait c")
         self.ok("ocre kill c")
         # Who was already waiting gets the result, and nobody else
         self.assertEqual(("137\n", True), second.finish_command())
@@ -4827,6 +4874,8 @@ class Documentation(TestCase):
         self.assertEqual(example.output, output)
         # The ones that ran in the background
         for name in self.containers():
+            # The last one has its answer, but it can still be about to end
+            self.ok(f"ocre wait {name}")
             self.ok(f"ocre rm {name}")
         for name in names:
             self.ok(f"ocre image rm {name}")
@@ -5526,6 +5575,8 @@ class Restart(TestCase):
         # It has run, so this is how it ended, and not a failure to start
         second.start_command("ocre run -n c cli out again wait")
         second.expect("again\n")
+        # The program can write this just before its process tells that it has started
+        self.wait_until_running()
         target.send_signal(signal.SIGALRM, target.container_processes())
         self.assertEqual("", second.finish_command()[0])
         self.assertEqual(142, second.status)
@@ -5685,12 +5736,6 @@ class Crash(TestCase):
         first, second = target.crash(first, second)
         if open_second:
             self.open_second()
-
-    def open_second(self):
-        # A board needs some time for this
-        global second
-        if not second and target.has_two_terminals:
-            second = target.open_terminal()
 
     @needs("can_crash")
     def test_containers(self):
@@ -5907,8 +5952,13 @@ class Crash(TestCase):
     @needs("keeps_images")
     def test_pull(self):
         before = self.images()
+        server.slow_started.clear()
         first.start_command(f"ocre load {server.url('slow.tar')}")
+        self.assertTrue(server.slow_started.wait(20),
+                        "There is no download")
+        # What it has received until now can be in the storage
         first.wait(2)
+        self.assertNotIn(first.prompt, first.screen)
         self.crash()
         # There is no image that looks fine, but is not
         self.assertEqual(before, self.images())
@@ -5956,7 +6006,12 @@ class Pipes(TestCase):
     @needs("has_foreground_input")
     def test_kill_with_endless_output(self):
         second.start_command("yes | ocre run -n c cli cat > /dev/null")
-        second.wait(1)
+        for _ in range(100):
+            if first.run("ocre logs c | head -n 1")[0] == "y\n":
+                break
+            first.wait(0.1)
+        else:
+            self.fail("There is no output")
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
         second.finish_command()
@@ -6016,21 +6071,39 @@ class Pipes(TestCase):
     @needs("has_test_options")
     @needs("has_foreground_input")
     def test_kill_with_blocked_output(self):
-        # Nobody reads it, but the pipe is open
-        write = target.group(first, "yes | ocre run -n c cli cat")
-        kill = target.group(first, "sleep 1", "ocre kill c", "ocre wait c")
-        self.assertEqual("c\n137\n", first.run(f"{write} | {kill}")[0])
+        if not target.has_two_terminals:
+            # A board without a network. Nobody can see here when the pipe is full, so it has a second for this.
+            write = target.group(first, "yes | ocre run -n c cli cat")
+            kill = target.group(
+                first, "sleep 1", "ocre kill c", "ocre wait c")
+            self.assertEqual("c\n137\n", first.run(f"{write} | {kill}")[0])
+            return
+        # Nobody reads it, but the pipe is open until the other container ends
+        write = target.group(second, "yes | ocre run -n c cli cat")
+        hold = target.group(
+            second, "ocre run -d -n hold cli wait", "ocre wait hold")
+        second.start_command(f"{write} | {hold}")
+        for name in ("c", "hold"):
+            self.wait_until_running(name)
+        # Until the pipe is full
+        first.wait(1)
+        self.assertEqual("c\n", self.ok("ocre kill c"))
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        self.ok("ocre kill hold")
+        self.assertEqual("hold\n137\n", second.finish_command()[0])
 
     @needs("has_redirection")
     @needs("has_two_terminals")
     @needs("has_foreground_input")
     def test_follow_until_removed(self):
-        write = target.group(first, "sleep 1", "echo one",
-                             "sleep 1", "echo two")
         second.start_command(
-            f"{write} | ocre run --rm -n c cli cat > /dev/null")
-        second.wait(0.5)
-        self.assertEqual("one\ntwo\n", self.ok("ocre logs -f c"))
+            "ocre run --rm -n c cli out one line > /dev/null")
+        self.wait_until_running()
+        first.start_command("ocre logs -f c")
+        first.expect("one\n")
+        # The program ends after this line
+        second.type("two\r")
+        self.assertEqual(("two\n", True), first.finish_command())
         second.finish_command()
         self.assertEqual({}, self.containers())
 
@@ -6313,10 +6386,10 @@ class Attach(TestCase):
         self.ok("ocre run -d -n c cli "
                 "on-stop continue out ready wait repeat 50000")
         self.wait_until_ready()
-        second.start_command(
-            "ocre attach c | (while [ ! -e read ]; do sleep 0.1; done; cat) > slow.txt")
-        second.expect("Ctrl-C kills it.\n")
-        second.wait(0.3)
+        with target.new_client(second):
+            second.start_command(
+                "ocre attach c | (while [ ! -e read ]; do sleep 0.1; done; cat) > slow.txt")
+            second.expect("Ctrl-C kills it.\n")
         # It does not have to wait, so it ends by itself
         self.ok("ocre stop c")
         self.assertEqual("0\n", self.ok("ocre wait c"))

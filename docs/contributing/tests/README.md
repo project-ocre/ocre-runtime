@@ -37,7 +37,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | Leaks | `tests/leaks` | Memory leaks and errors, in the samples and system tests of the library | [Leak checks](LeakChecks.md) |
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
-| Release | `tests/release` | The scripts for a release, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
+| Release | `tests/release` | The scripts for a release and for the images of the Devcontainers, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Documentation | `tests/docs` | The script that takes the text for one of the readers | [Render the documentation](../RenderDocs.md#text-for-some-readers) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
@@ -150,7 +150,7 @@ Run these scripts from the root of the repository:
 | Script | Checks | Fixes the files |
 |--------|--------|-----------------|
 | `scripts/check_c_formatting.sh` | C files, with `clang-format` | With `-f` |
-| `scripts/check_py_formatting.sh` | Python files, with `autopep8` | With `-f` |
+| `scripts/check_py_formatting.sh` | Python files, with `autopep8`. Also some strings that only Python 3.12 or newer understands: the ones with a line break after `{` | With `-f`, but not the strings |
 | `scripts/yml_linter.sh` | YAML files, with `yamllint` | No |
 | `scripts/md_linter.sh` | Markdown files, with `mdl` | No |
 | `scripts/check_license_banner_c.sh` | License at the top of the C files | No |
