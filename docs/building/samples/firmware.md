@@ -67,7 +67,7 @@ The files are in the Devcontainers. The build fails if one of them is missing. F
 
 ## NuttX
 
-The firmware has the [`ocred` and `ocre`](../../using/modes/monolithic.md#on-nuttx) programs. At the start, it mounts the flash in `/data`, writes the images that you have chosen, starts `ocred`, and then the shell.
+The firmware has the [`ocred` and `ocre`](../../using/modes/monolithic.md#on-nuttx) programs. At the start, it mounts the flash in `/data`, starts `ocred`, [loads the images](#images-for-nuttx) that you have chosen, and then starts the shell.
 
 ### Build it for NuttX
 
@@ -90,7 +90,7 @@ The last argument is the board. The [supported ones](../Nuttx.md#boards) have a 
 
 All of them can be used several times. The build fails if NuttX does not accept one of the options.
 
-The [mini](mini.md#nuttx) and [demo](demo.md#nuttx) samples are built with this script too. Their firmware has no `ocred`, because their program uses the Ocre Library itself: with `# CONFIG_SYSTEM_OCRE_DAEMON is not set`, the firmware only mounts the flash, writes the images, and starts the shell.
+The [mini](mini.md#nuttx) and [demo](demo.md#nuttx) samples are built with this script too. Their firmware has no `ocred`, because their program uses the Ocre Library itself: with `# CONFIG_SYSTEM_OCRE_DAEMON is not set`, the firmware only mounts the flash, loads the images, and starts the shell.
 
 ### Flash it with NuttX
 
@@ -114,7 +114,7 @@ The option `-i` of the script puts an image in the firmware. It is the name of a
 src/samples/firmware/nuttx/build.sh -i webserver -i filesystem -i /absolute/path/to/image1.tar pimoroni-pico-plus-2-w
 ```
 
-When the firmware starts, it copies the images to the [state information](../../how-it-works/StateInformation.md) directory in the flash, if there is none with the same name. The ones from ocre-sdk have the name of the example, such as `webserver`. So to replace one that has changed, first remove the old one with `ocre image rm`, and restart the device.
+When the firmware starts, it loads the images, as `ocre load` does, into the [state information](../../how-it-works/StateInformation.md) directory in the flash, if there is none with the same name. The ones from ocre-sdk have the name of the example, such as `webserver`. So to replace one that has changed, first remove the old one with `ocre image rm`, and restart the device.
 
 For more information about build customization, please refer to the [NuttX build system](../../contributing/BuildSystemNuttx.md) documentation.
 
@@ -180,7 +180,7 @@ The first time, flash the file with both, as [merged.hex](../../contributing/Bui
 west flash --hex-file build/zephyr/merged.hex
 ```
 
-For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`.
+For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`. The Pico Plus 2 W needs [a debug probe](../boards/zephyr/pico_plus2_w.md#with-a-debug-probe) for this.
 
 After this, `west flash` is enough. Without preloaded images, flash only the firmware, and download the images with `ocre pull`.
 

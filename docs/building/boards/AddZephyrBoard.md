@@ -74,7 +74,7 @@ Some boards have this address in the property `reg` instead, which is not correc
 
 If the storage partition is in another flash chip than the firmware, it depends on the tool if `west flash` can write both.
 
-The chips of Espressif start from an image that `esptool` makes, and not from what is in `zephyr.hex`. For them, the file is `merged.bin`, and starts at the beginning of the flash. Check the [esp32s3_devkitc](zephyr/esp32s3_devkitc.md#flash) board.
+The chips of Espressif start from an image that `esptool` makes, and not from what is in `zephyr.hex`. For them, the file is `merged.bin`. It begins at the address where the chip looks for its first program, `CONFIG_BOOTLOADER_OFFSET_IN_FLASH`. This is 0 on the ESP32-S3 and `0x1000` on the ESP32. `west flash` knows it, but with `esptool write-flash`, you have to give the address. Check the [esp32s3_devkitc](zephyr/esp32s3_devkitc.md#flash) board.
 
 For more information, check [State information](../../how-it-works/StateInformation.md).
 

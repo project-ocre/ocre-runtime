@@ -83,7 +83,7 @@ $ build/firmware/nuttx
 nsh> ocre_demo
 ```
 
-The images are a part of the firmware. When it starts, it copies them to the flash, in `/data/ocre`, if they are not there yet. So there is nothing else to flash.
+The images are a part of the firmware. When it starts, it loads them into the flash, in `/data/ocre`, if they are not there yet. So there is nothing else to flash.
 
 The sample was run in the simulator and in QEMU. For the two real boards, it was only built.
 
@@ -103,7 +103,11 @@ west build -p always -b native_sim/native/64 src/samples/demo/zephyr/
 west build -t run
 ```
 
-Ctrl-C ends the simulator. For a [board](../Zephyr.md#boards), replace `native_sim/native/64` with its name, such as `pico_plus2/rp2350b/m33_0/w`.
+Ctrl-C ends the simulator. For a [board](../Zephyr.md#boards), replace `native_sim/native/64` with its name, such as `b_u585i_iot02a`. For the Pico Plus 2 W, also add the option that puts the images in the [file to flash](#flashing):
+
+```sh
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/demo/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y
+```
 
 #### Flashing
 
@@ -115,7 +119,7 @@ The first time, flash the file with both, as [merged.hex](../../contributing/Bui
 west flash --hex-file build/zephyr/merged.hex
 ```
 
-For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`.
+For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`. The Pico Plus 2 W needs [a debug probe](../boards/zephyr/pico_plus2_w.md#with-a-debug-probe) for this.
 
 After this, `west flash` is enough. The output of the demo is in the console of the board.
 

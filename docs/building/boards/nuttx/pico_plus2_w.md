@@ -166,7 +166,7 @@ To check that everything works on your board, run the [end-to-end tests](../../.
 
 ## Your own application
 
-The file `src/samples/firmware/nuttx/boards/pimoroni-pico-plus-2-w.conf` has what this board needs: the external RAM, the flash for the storage, the random numbers and the stacks. Add these options to the configuration of your [application](../../application/CustomNuttxApplication.md). The ones that start with `CONFIG_OCRE_FIRMWARE` are only for our sample, so mount the storage yourself.
+The file `src/samples/firmware/nuttx/boards/pimoroni-pico-plus-2-w.conf` has what this board needs: the external RAM, the flash for the storage, the random numbers and the stacks of the containers. Add these options to the configuration of your [application](../../application/CustomNuttxApplication.md). The ones that start with `CONFIG_OCRE_FIRMWARE` are only for our sample, so mount the storage yourself. The stacks of the shell are not in this file, but in `src/samples/firmware/nuttx/prj.conf`. [Set them too](../../application/NuttxConfiguration.md#stacks), to at least 8192.
 
 For Wi-Fi, NuttX also needs the firmware of the Wi-Fi chip, in the file of `CONFIG_CYW43439_FIRMWARE_BIN_PATH`. The script `pimoroni-pico-plus-2-w.sh` next to it shows how to make this file.
 
