@@ -172,12 +172,12 @@ The calls inside of an interpreted container do not use this stack, but the oper
 Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the applications and the system are one program. There, all the programs have the same variables, but each one has its own threads and file descriptors. This has consequences:
 
 - Only one program can use the Ocre Library at a time.
-- The containers are threads of the program that started them. When it exits, they end too, and their memory is not released. So call `ocre_deinitialize()` before.
+- The containers are threads of the program that started them. When it exits, they end too, and their memory is not released. So call `ocre_deinitialize()` before. If a program ends without it, for example because of Ctrl-C, the next one can still use Ocre, but this memory is lost until the device starts again.
 - There is no `fork()`, so the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs for Linux, which start a process for each container, do not work. NuttX has [its own `ocred`](../using/modes/monolithic.md#on-nuttx), where the containers are threads.
 
 **Runtime engine.** Ocre builds the version of its own submodule, with the options that the containers need. The package of the NuttX applications for the same runtime engine (`CONFIG_INTERPRETERS_WAMR`) has other options, and cannot be used at the same time.
 
-The runtime engine stops a container that is blocked with the signal `SIGUSR1`. It installs the handler only once after the boot, but NuttX removes it when the program exits. `blocking_op.c` installs it each time that Ocre is initialized. Without it, the next program could not stop its containers.
+The runtime engine stops a container that is blocked with the signal `SIGUSR1`. It installs the handler only once after the boot, but NuttX removes it when the program exits. `blocking_op.c` installs it each time that Ocre is initialized, also if the last program ended without `ocre_deinitialize()`. Without it, the next program could not stop its containers.
 
 **Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](../using/cli/ocre.md#ocre-container-create) keeps its stack, and uses the same one for the next run.
 

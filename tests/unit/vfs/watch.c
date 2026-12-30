@@ -14,11 +14,14 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 #include <unity.h>
+
+#include "../../../src/vfs/vfs_container.h"
 
 #include "fail_alloc.h"
 #include "files.h"
@@ -26,6 +29,11 @@
 #include "worker.h"
 
 #define FILES 8
+
+/* Only clang has this */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
 
 static int fail_poll;	      /* Atomic. The error of the next poll() of the thread of the driver */
 static bool fail_poll_always; /* Atomic. And of all the ones after it */
@@ -587,6 +595,45 @@ static void test_too_many_files(void)
 	}
 }
 
+/* A new process has a copy of the memory, but not the threads. It is the same in NuttX, where all the programs have the
+ * same variables: the thread of a program that was killed is gone, and the next program has the variables. */
+
+static void test_other_program(void)
+{
+#if __has_feature(thread_sanitizer)
+	TEST_IGNORE_MESSAGE("The thread sanitizer does not support new processes here");
+#endif
+
+	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
+	struct worker worker;
+	int status;
+
+	start_worker(&worker, read_one, file);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+
+	const pid_t pid = fork();
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, pid);
+
+	if (!pid) {
+		alarm(10);
+		ocre_vfs_forget();
+		test_thread = pthread_self();
+
+		struct ocre_vfs_file *other = mounted_file(OCRE_VFS_READ, false);
+		const bool fast = check_wakes_up(other) < 800 && pipes[1].timeout == OCRE_VFS_FOREVER;
+
+		ocre_vfs_close(other);
+		_exit(!fast);
+	}
+
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	send_byte(file);
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	ocre_vfs_close(file);
+	TEST_ASSERT_EQUAL_INT(0, status);
+}
+
 static int open_and_close(void *arg)
 {
 	struct ocre_vfs_file *file = arg;
@@ -663,6 +710,7 @@ int main(void)
 	RUN_TEST(test_thread_keeps_failing);
 	RUN_TEST(test_too_many_files);
 	RUN_TEST(test_stress);
+	RUN_TEST(test_other_program);
 
 	return UNITY_END();
 }

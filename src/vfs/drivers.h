@@ -37,6 +37,17 @@ extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;	/**< The registers of 
 
 struct ocre_vfs_image;
 
+/**
+ * @brief Forget a list of the containers if the program that had them is gone. Check ocre_vfs_forget().
+ *
+ * To be called with the lock of the list, before anything is added to it.
+ *
+ * @param program A static variable for this list, which starts with 0
+ *
+ * @return true if the list is from another program, and has to be empty now. Only once for each program.
+ */
+bool ocre_vfs_is_other_program(unsigned int *program);
+
 /** @brief Get the image of the container. To be called by mount() of the driver for it. NULL if there is none. */
 const struct ocre_vfs_image *ocre_vfs_get_image(const struct ocre_vfs_options *options);
 

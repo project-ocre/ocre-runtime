@@ -13,6 +13,7 @@
 
 #include <ocre/platform/config.h>
 
+#include "../drivers.h"
 #include "messages.h"
 
 /*
@@ -49,6 +50,7 @@ struct ocre_vfs_member {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ocre_vfs_member *members;
+static unsigned int program;
 
 static void put_message_locked(struct message *message)
 {
@@ -82,6 +84,11 @@ int ocre_vfs_messages_join(const char *directory, const char *topic, bool tell_l
 	}
 
 	pthread_mutex_lock(&lock);
+
+	if (ocre_vfs_is_other_program(&program)) {
+		members = NULL;
+	}
+
 	new_member->next_member = members;
 	members = new_member;
 	pthread_mutex_unlock(&lock);

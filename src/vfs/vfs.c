@@ -155,13 +155,40 @@ static const struct ocre_vfs_driver *get_driver(const char *name)
 	return NULL;
 }
 
+/* How many programs have ended without removing their containers */
+
+static unsigned int ended_programs;
+
+void ocre_vfs_forget(void)
+{
+	__atomic_add_fetch(&ended_programs, 1, __ATOMIC_SEQ_CST);
+}
+
+bool ocre_vfs_is_other_program(unsigned int *program)
+{
+	const unsigned int now = __atomic_load_n(&ended_programs, __ATOMIC_SEQ_CST);
+	const bool ret = *program != now;
+
+	*program = now;
+
+	return ret;
+}
+
 int ocre_vfs_register_driver(const struct ocre_vfs_driver *driver)
 {
 	if (!driver || !driver->name || !*driver->name) {
 		return -EINVAL;
 	}
 
-	if (get_driver(driver->name) || !strcmp(driver->name, OCRE_VFS_IMAGE_DRIVER)) {
+	/* On NuttX, it is still there when the user starts the same program again */
+
+	const struct ocre_vfs_driver *existing = get_driver(driver->name);
+
+	if (existing == driver) {
+		return 0;
+	}
+
+	if (existing || !strcmp(driver->name, OCRE_VFS_IMAGE_DRIVER)) {
 		return -EEXIST;
 	}
 

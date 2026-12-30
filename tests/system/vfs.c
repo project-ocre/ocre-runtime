@@ -652,7 +652,12 @@ void test_invalid_devices(void)
 	const struct ocre_container_args twice = {.devices = LIST("/dev/x=null", "/dev//x/=null")};
 	TEST_ASSERT_NULL(create("vfs", &twice));
 
-	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&test_vfs_driver));
+	/* The second time, it does nothing. But no other driver can have this name. */
+
+	static const struct ocre_vfs_driver same_name = {.name = "test"};
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&test_vfs_driver));
+	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&same_name));
 }
 
 void test_escaped_options(void)

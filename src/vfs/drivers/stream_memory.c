@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../drivers.h"
 #include "stream.h"
 
 /*
@@ -81,6 +82,16 @@ struct ocre_vfs_stream {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ocre_vfs_stream *streams;
+static unsigned int program;
+
+/* The first one that uses the list of another program makes it empty. Everything else needs a stream that is in it. */
+
+static void check_program_locked(void)
+{
+	if (ocre_vfs_is_other_program(&program)) {
+		streams = NULL;
+	}
+}
 
 static struct ocre_vfs_stream *find_server_locked(const char *directory, const char *name)
 {
@@ -280,6 +291,7 @@ int ocre_vfs_stream_open(const char *directory, const char *name, enum ocre_vfs_
 	}
 
 	pthread_mutex_lock(&lock);
+	check_program_locked();
 
 	switch (role) {
 		case OCRE_VFS_STREAM_SERVER:

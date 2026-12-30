@@ -1476,10 +1476,10 @@ class Nuttx(Target):
                 raise AssertionError("ocred does not start")
             self.console.wait(0.5)
 
-    def stop_daemon(self):
+    def stop_daemon(self, signal=15):
         """Returns when it has ended"""
-        self.console.start_command("pkill -15 ocred")
-        if not self.has_messages_in_file:
+        self.console.start_command(f"pkill -{signal} ocred")
+        if not self.has_messages_in_file and signal == 15:
             try:
                 self.console.expect("Ocre daemon stopping", 10)
             except AssertionError:
