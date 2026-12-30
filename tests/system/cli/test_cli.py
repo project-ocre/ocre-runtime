@@ -5567,7 +5567,7 @@ class Attach(TestCase):
         second.start_command("ocre attach c 2> errors.txt")
         # What is typed before it is attached can get lost
         for _ in range(100):
-            if "Ctrl-C kills it.\n" in self.ok("cat errors.txt"):
+            if "Ctrl-C kills it.\n" in first.run("cat errors.txt")[0]:
                 break
             first.wait(0.1)
         second.type("hello\r")
