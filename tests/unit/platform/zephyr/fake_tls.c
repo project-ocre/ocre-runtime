@@ -127,6 +127,7 @@ int fake_socket(int family, int type, int protocol)
 	fake_tls.protocol = protocol;
 	fake_tls.verify = -1;
 	fake_tls.has_timeout = false;
+	fake_tls.has_send_timeout = false;
 	fake_tls.hostname[0] = '\0';
 	callback = (struct zsock_tls_cert_verify_cb){0};
 	tunnel = -1;
@@ -150,6 +151,7 @@ int fake_setsockopt(int s, int level, int option, const void *value, socklen_t l
 {
 	if (level == SOL_SOCKET) {
 		fake_tls.has_timeout |= option == SO_RCVTIMEO;
+		fake_tls.has_send_timeout |= option == SO_SNDTIMEO;
 		fake_tls.discarded += option == SO_LINGER;
 
 		return setsockopt(s, level, option, value, len);

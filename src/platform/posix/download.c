@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -24,6 +25,10 @@
 #include <ocre/platform/download.h>
 
 #include "../common/download_errors.h"
+
+#if LIBCURL_VERSION_NUM < 0x080700
+#include "../common/no_proxy.h"
+#endif
 
 /* To connect, and to give up if nothing is received for this long */
 #define TIMEOUT_SECONDS ((long)OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS)
@@ -58,6 +63,16 @@ struct progress {
 	bool shown; /* If the line was started */
 };
 
+/* Nobody has to see it. A terminal that is full must not stop the download, and it must still be possible to end it. */
+static void write_progress(int fd, const char *text)
+{
+	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+
+	if (!interrupted && poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLOUT)) {
+		(void)!write(fd, text, strlen(text));
+	}
+}
+
 /* Called by libcurl at least once per second. Anything but zero cancels the download. */
 static int show_progress(void *arg, curl_off_t total, curl_off_t received, curl_off_t upload_total, curl_off_t uploaded)
 {
@@ -67,7 +82,10 @@ static int show_progress(void *arg, curl_off_t total, curl_off_t received, curl_
 	struct progress *progress = arg;
 
 	if (progress->fd >= 0 && total > 0) {
-		dprintf(progress->fd, "\r%3d%%", (int)(received * 100 / total));
+		char text[sizeof("\r100%")];
+
+		snprintf(text, sizeof(text), "\r%3d%%", (int)(received * 100 / total));
+		write_progress(progress->fd, text);
 		progress->shown = true;
 	}
 
@@ -223,6 +241,42 @@ static void explain_certificate(CURL *curl, const char *server, char *reason)
 	}
 }
 
+/* If the last request, which was for this URL, went to a proxy. The older versions of libcurl do not tell. */
+static bool used_proxy(CURL *curl, const char *url)
+{
+#if LIBCURL_VERSION_NUM >= 0x080700
+	long used = 0;
+
+	(void)url;
+
+	curl_easy_getinfo(curl, CURLINFO_USED_PROXY, &used);
+
+	return used;
+#else
+	/* libcurl does not use HTTP_PROXY */
+
+	static const char *const https_names[] = {"https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"};
+	static const char *const http_names[] = {"http_proxy", "all_proxy", "ALL_PROXY", ""};
+	const char *const *names = strncasecmp(url, "https:", strlen("https:")) ? http_names : https_names;
+	const char *host = "";
+	const char *exceptions = getenv("no_proxy");
+	const size_t host_len = strstr(url, "://") ? find_host(url, &host) : 0;
+	bool found = false;
+
+	(void)curl;
+
+	exceptions = exceptions ? exceptions : getenv("NO_PROXY");
+
+	for (size_t i = 0; i < sizeof(http_names) / sizeof(http_names[0]) && !found; i++) {
+		const char *value = getenv(names[i]);
+
+		found = value && *value;
+	}
+
+	return found && !(exceptions && host_len && is_excluded(exceptions, host, host_len));
+#endif
+}
+
 /* Replace the text of libcurl with the one of the other systems, if there is one */
 static void explain_error(CURL *curl, CURLcode rc, bool https, char *reason)
 {
@@ -252,7 +306,9 @@ static void explain_error(CURL *curl, CURLcode rc, bool https, char *reason)
 			snprintf(reason, REASON_SIZE, ERROR_ADDRESS, server);
 			break;
 		case CURLE_COULDNT_CONNECT:
-			if (error) {
+			/* With a proxy, the text of libcurl has its name. It is not the server that refuses. */
+
+			if (error && !(reason[0] && url && used_proxy(curl, url))) {
 				snprintf(reason, REASON_SIZE, ERROR_CONNECT, server, strerror((int)error));
 			}
 			break;
@@ -286,6 +342,16 @@ static void explain_error(CURL *curl, CURLcode rc, bool https, char *reason)
 	if (!reason[0]) {
 		snprintf(reason, REASON_SIZE, "%s", curl_easy_strerror(rc));
 	}
+}
+
+/* With https, a proxy cannot change the answer of the server */
+static bool is_from_proxy(CURL *curl)
+{
+	const char *url = NULL;
+
+	curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &url);
+
+	return url && !strncasecmp(url, "http:", strlen("http:")) && used_proxy(curl, url);
 }
 
 /* The proxy has answered with an error, so the server did not get the request */
@@ -438,7 +504,7 @@ static CURLcode perform(struct transfer *transfer, char *reason)
 		rc = curl_easy_perform(curl);
 
 		if (progress.shown) {
-			dprintf(request->messages, "\n");
+			write_progress(request->messages, "\n");
 		}
 	}
 
@@ -501,7 +567,7 @@ static int download(CURL *curl, const struct ocre_platform_request *request, cha
 		strcpy(reason, "Interrupted");
 	} else if (rc != CURLE_OK && proxy_status && proxy_status / 100 != 2) {
 		explain_proxy(curl, proxy_status, reason);
-	} else if (answered && status == PROXY_STATUS_LOGIN) {
+	} else if (answered && status == PROXY_STATUS_LOGIN && is_from_proxy(curl)) {
 		explain_proxy(curl, status, reason);
 		rc = CURLE_HTTP_RETURNED_ERROR;
 	} else if (answered && status != 200 && !request->status) {
@@ -553,28 +619,27 @@ static void unblock_sigpipe(const struct sigpipe *sigpipe)
 	pthread_sigmask(SIG_SETMASK, &sigpipe->old_mask, NULL);
 }
 
-/* A program can be told to ignore a signal, for example Ctrl-C by a shell that starts it in the background */
-static void take_signal(int signal, struct sigaction *old)
-{
-	const struct sigaction action = {.sa_handler = handle_signal};
-
-	sigaction(signal, NULL, old);
-
-	if (old->sa_handler != SIG_IGN) {
-		sigaction(signal, &action, NULL);
-	}
-}
-
 /* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
 static void take_signals(void)
 {
+	const struct sigaction action = {.sa_handler = handle_signal};
+
 	pthread_mutex_lock(&signals_mutex);
 
 	if (!open_downloads++) {
 		interrupted = 0;
 
-		take_signal(SIGINT, &old_int);
-		take_signal(SIGTERM, &old_term);
+		sigaction(SIGINT, &action, &old_int);
+
+		/* A shell that starts a program in the background can tell it to ignore Ctrl-C */
+
+		if (old_int.sa_handler == SIG_IGN) {
+			sigaction(SIGINT, &old_int, NULL);
+		}
+
+		/* Also if it is ignored. A process of the daemon does this, but it cancels its download with it. */
+
+		sigaction(SIGTERM, &action, &old_term);
 	}
 
 	pthread_mutex_unlock(&signals_mutex);

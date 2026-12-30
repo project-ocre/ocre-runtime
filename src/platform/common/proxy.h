@@ -24,6 +24,8 @@
 #include <strings.h>
 #include <sys/socket.h>
 
+#include "no_proxy.h"
+
 /** For the name of the variable. Its value can have a password. */
 #define ERROR_PROXY "The proxy in '%s' is not valid. A valid one is, for example, http://example.com:3128"
 
@@ -42,64 +44,6 @@ static void free_proxy(struct proxy *proxy)
 
 	free(proxy->url);
 	*proxy = (struct proxy){0};
-}
-
-/** Find the name of the server in a URL that has one. Returns its length. Brackets are not a part of it. */
-static size_t find_host(const char *url, const char **host)
-{
-	const char *start = strstr(url, "://") + strlen("://");
-	size_t len = strcspn(start, "/?#");
-
-	/* There can be a user and a password before it */
-
-	for (const char *at; (at = memchr(start, '@', len));) {
-		len -= at + 1 - start;
-		start = at + 1;
-	}
-
-	const bool brackets = *start == '[';
-
-	*host = start + (brackets ? 1 : 0);
-
-	return strcspn(*host, brackets ? "]/?#" : ":/?#");
-}
-
-/** Check if a server is in the list of "no_proxy", which has names, separated by commas */
-static bool is_excluded(const char *list, const char *host, size_t host_len)
-{
-	/* The end of an address is not a domain */
-
-	const bool address = memchr(host, ':', host_len) || strspn(host, "0123456789.") >= host_len;
-
-	while (*(list += strspn(list, ", "))) {
-		const char *name = list;
-		size_t len = strcspn(name, ", ");
-
-		list += len;
-
-		if (len == 1 && *name == '*') {
-			return true;
-		}
-
-		if (*name == '.' || *name == '[') {
-			name++;
-			len--;
-		}
-
-		if (len && name[len - 1] == ']') {
-			len--;
-		}
-
-		if (!len || len > host_len || strncasecmp(host + host_len - len, name, len)) {
-			continue;
-		}
-
-		if (len == host_len || (!address && host[host_len - len - 1] == '.')) {
-			return true;
-		}
-	}
-
-	return false;
 }
 
 /** The value of a hexadecimal digit, or -1 if it is something else */

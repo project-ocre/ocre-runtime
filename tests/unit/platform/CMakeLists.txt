@@ -37,6 +37,8 @@ ocre_add_unit_test(download
     WRAP
         fsync
         curl_easy_perform
+        curl_easy_setopt
+        curl_global_init
 )
 
 ocre_add_unit_test(download_zephyr

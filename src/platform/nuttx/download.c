@@ -629,6 +629,29 @@ static int send_request(struct download *download, const char *url)
 	return rc < 0 ? -1 : 0;
 }
 
+/* Send a request for a URL as the user or a server has written it */
+static int request_url(struct download *download, const char *url)
+{
+	char *complete = malloc(strlen(url) + 2);
+
+	if (!complete) {
+		fail(ERROR_NO_MEMORY);
+		return -1;
+	}
+
+	/* What is after a '#' is only for the browser */
+
+	strcpy(complete, url);
+	complete[strcspn(complete, "#")] = '\0';
+	add_missing_path(complete);
+
+	const int rc = send_request(download, complete);
+
+	free(complete);
+
+	return rc;
+}
+
 static int download_file(const char *url)
 {
 	const size_t buffer_size = get_buffer_size();
@@ -644,13 +667,13 @@ static int download_file(const char *url)
 	init_tls(download);
 #endif
 
-	int rc = send_request(download, url);
+	int rc = request_url(download, url);
 
 	while (download->next) {
 		char *next = download->next;
 
 		download->next = NULL;
-		rc = send_request(download, next);
+		rc = request_url(download, next);
 		free(next);
 	}
 
