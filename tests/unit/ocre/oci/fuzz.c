@@ -98,7 +98,7 @@ static void correct_checksum(uint8_t *header)
 static void read_layer_data(uint8_t *data, size_t size, enum ocre_oci_media media, struct ocre_error *error)
 {
 	struct ocre_oci_descriptor descriptor = {.media = media, .size = size};
-	const uint8_t diff_id[OCRE_OCI_DIGEST_SIZE] = {0};
+	uint8_t diff_id[OCRE_OCI_DIGEST_SIZE] = {0};
 	struct ocre_oci_files files = {0};
 	const size_t piece = size ? data[0] + 1 : 1;
 	unsigned int sum = 0;
@@ -117,6 +117,18 @@ static void read_layer_data(uint8_t *data, size_t size, enum ocre_oci_media medi
 			correct_checksum(data + i);
 		}
 	}
+
+	/* With the right digest, it gets to the checks at the end. For a compressed one, this is not the digest of what
+	 * is in it. */
+
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+
+	if (hash && !ocre_platform_sha256_update(hash, data, size)) {
+		ocre_platform_sha256_finish(hash, descriptor.digest);
+		memcpy(diff_id, descriptor.digest, sizeof(diff_id));
+	}
+
+	ocre_platform_sha256_destroy(hash);
 
 	struct ocre_oci_layer *layer = ocre_oci_layer_create(&options, error);
 	int rc = layer ? 0 : -1;

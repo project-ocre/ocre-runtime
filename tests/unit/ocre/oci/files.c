@@ -158,6 +158,32 @@ static void test_not_a_directory(void)
 	ASSERT_FAILS("it has the file '/d/x', but '/d' is not a directory", add_file(1, "d", 2));
 }
 
+/* If nothing is left in a directory, it is still there. The layers do not have to name it. */
+static void test_empty_directories(void)
+{
+	ASSERT_WORKS(add_file(0, "one/old", 1));
+	ASSERT_WORKS(add_file(0, "all/of/old", 2));
+	ASSERT_WORKS(add_file(1, "one/.wh.old", 0));
+	ASSERT_WORKS(add_file(1, "all/of/.wh..wh..opq", 0));
+	ASSERT_WORKS(check_error(ocre_oci_files_complete(&files, NULL), &(struct ocre_error){0}));
+	check_missing("one/old");
+	check_missing("all/of/old");
+
+	static const char *const directories[] = {"one", "all", "all/of"};
+
+	for (size_t i = 0; i < sizeof(directories) / sizeof(directories[0]); i++) {
+		const struct ocre_oci_file *directory = ocre_oci_files_find(&files, directories[i]);
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(directory, directories[i]);
+		TEST_ASSERT_EQUAL_INT(OCRE_OCI_DIRECTORY, directory->type);
+	}
+
+	/* Another layer can remove it too */
+
+	ASSERT_WORKS(add_file(2, ".wh.all", 0));
+	check_missing("all");
+}
+
 static void test_whiteouts(void)
 {
 	ASSERT_WORKS(add_file(0, "a", 1));
@@ -437,9 +463,13 @@ static void test_read(void)
 	TEST_ASSERT_EQUAL_UINT(1, ocre_oci_files_find(&files, "large")->layer);
 	bytes_free(&high);
 
-	/* Damaged ones: it ends in a header, or it is something else. The end of the content is not looked at. */
+	/* Damaged ones: it ends in the content of a file or in a header, or it is something else */
 
 	ocre_oci_files_free(&files);
+	tmp_write("low", tar.data, 512);
+	ASSERT_FAILS("The image is damaged: a layer is not complete", read_file("low", 0));
+	tmp_write("low", tar.data, 512 + 1535);
+	ASSERT_FAILS("The image is damaged: a layer is not complete", read_file("low", 0));
 	tmp_write("low", tar.data, 100);
 	ASSERT_FAILS("The image is damaged: the tar file is not complete", read_file("low", 0));
 	tmp_write("low", content, sizeof(content));
@@ -474,6 +504,7 @@ int main(void)
 	RUN_TEST(test_dots);
 	RUN_TEST(test_layers);
 	RUN_TEST(test_not_a_directory);
+	RUN_TEST(test_empty_directories);
 	RUN_TEST(test_whiteouts);
 	RUN_TEST(test_hard_links);
 	RUN_TEST(test_links);

@@ -331,6 +331,87 @@ static void test_other_platform(void)
 }
 
 /* The compiler of the program and the runtime engine have to be of the same version */
+static void add_compiled(struct bytes *entries, const char *format, const char *layer, size_t layer_size)
+{
+	char text[1024];
+	char hex[65];
+
+	snprintf(text, sizeof(text),
+		 "{\"os\":\"wasip1\",\"architecture\":\"arm\",\"variant\":\"v8m\",\"config\":{\"Entrypoint\":"
+		 "[\"/hello.wasm\"],\"Labels\":{\"org.project-ocre.aot\":\"%s\"}},"
+		 "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"sha256:%s\"]}}",
+		 format, layer);
+
+	const size_t size = strlen(text);
+
+	add_part(&tar, text, size, hex);
+	snprintf(text, sizeof(text),
+		 "{\"schemaVersion\":2,\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+		 "\"digest\":\"sha256:%s\",\"size\":%zu},\"layers\":[{\"mediaType\":"
+		 "\"application/vnd.oci.image.layer.v1.tar\",\"digest\":\"sha256:%s\",\"size\":%zu}]}",
+		 hex, size, layer, layer_size);
+
+	const size_t manifest_size = strlen(text);
+
+	add_part(&tar, text, manifest_size, hex);
+	snprintf(text, sizeof(text),
+		 "%s{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:%s\","
+		 "\"size\":%zu,\"platform\":{\"os\":\"wasip1\",\"architecture\":\"arm\",\"variant\":\"v8m\"}}",
+		 entries->size ? "," : "", hex, manifest_size);
+	bytes_add_text(entries, text);
+}
+
+/* One image can have a compiled program for each version of the runtime engine */
+static void test_several_formats(void)
+{
+	static const char *const formats[][2] = {{"wamr-5", NULL}, {"wamr-6", NULL}, {"wamr-7", NULL}};
+	static const char *const programs[] = {"\0aot\5\0\0\0", "\0aot\6\0\0\0"};
+
+	for (int i = 0; i < 3; i++) {
+		struct bytes entries = {0};
+		struct bytes index = {0};
+		struct bytes top = {0};
+		char text[300];
+		char hex[65];
+
+		for (int j = 0; j < 2; j++) {
+			struct bytes layer = {0};
+
+			tar_header(&layer, '0', "hello.wasm", 8, "");
+			tar_content(&layer, programs[j], 8);
+			tar_end(&layer);
+			add_part(&tar, layer.data, layer.size, hex);
+			add_compiled(&entries, formats[j][0], hex, layer.size);
+			bytes_free(&layer);
+		}
+
+		bytes_add_text(&index, "{\"schemaVersion\":2,\"manifests\":[");
+		bytes_add(&index, entries.data, entries.size);
+		bytes_add_text(&index, "]}");
+		add_part(&tar, index.data, index.size, hex);
+		snprintf(text, sizeof(text),
+			 "{\"mediaType\":\"application/vnd.oci.image.index.v1+json\",\"digest\":\"sha256:%s\","
+			 "\"size\":%zu,\"annotations\":{\"io.containerd.image.name\":\"a:1\"}}",
+			 hex, index.size);
+		bytes_add_text(&top, text);
+		end_images(&tar, &top);
+		options.platforms = arm_first;
+		options.formats = formats[i];
+
+		if (i < 2) {
+			ASSERT_WORKS(load(4096));
+			check_stored("a:1", true, programs[i]);
+		} else {
+			ASSERT_FAILS("The program is compiled for 'wamr-5', and this Ocre runs 'wamr-7'.", load(4096));
+		}
+
+		bytes_free(&entries);
+		bytes_free(&index);
+		tearDown();
+		setUp();
+	}
+}
+
 static void test_compiled_format(void)
 {
 	static const char *const right[] = {"other-1", "wamr-6", NULL};
@@ -731,6 +812,34 @@ static void test_only_needed_parts(void)
 
 /* An image that does not fit is refused before its layers */
 
+/* The layer and the config can come before the manifest that names them. They do not need their space twice. */
+static void test_early_parts(void)
+{
+	struct bytes layer = make_layer("hello.wasm");
+	struct bytes documents = {0};
+	struct bytes entries = {0};
+	struct bytes index = {0};
+	const struct bytes *const layers[] = {&layer};
+	char hex[65];
+
+	add_part(&documents, layer.data, layer.size, hex);
+	add_image_documents(&documents, &entries, "a:1", layers, NULL, 1);
+	bytes_add_text(&index, "{\"schemaVersion\":2,\"manifests\":[");
+	bytes_add(&index, entries.data, entries.size);
+	bytes_add_text(&index, "]}");
+	tar_header(&tar, '0', "index.json", index.size, "");
+	tar_content(&tar, index.data, index.size);
+	bytes_add(&tar, documents.data, documents.size);
+	tar_end(&tar);
+	free_space = 1;
+	ASSERT_WORKS(load(512));
+	check_stored("a:1", false, "\0asm\1\0\0\0");
+	bytes_free(&layer);
+	bytes_free(&documents);
+	bytes_free(&entries);
+	bytes_free(&index);
+}
+
 static void test_free_space(void)
 {
 	struct ocre_error error = {0};
@@ -1104,9 +1213,11 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_programs);
 	RUN_TEST(test_other_platform);
+	RUN_TEST(test_several_formats);
 	RUN_TEST(test_compiled_format);
 	RUN_TEST(test_no_platform);
 	RUN_TEST(test_only_needed_parts);
+	RUN_TEST(test_early_parts);
 	RUN_TEST(test_free_space);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);

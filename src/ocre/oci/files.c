@@ -142,7 +142,33 @@ static int put(struct ocre_oci_files *files, struct ocre_oci_file *file, struct 
 	return 0;
 }
 
-/* The name begins with ".wh.". Returns negative if this is not valid. */
+/* Adds the missing directories of a path, beginning with the deepest one. The path is cut for this. If a directory is
+ * there, somebody else cares about the ones above it. */
+
+static int add_parents(struct ocre_oci_files *files, char *path, unsigned int layer, struct ocre_error *error)
+{
+	char *slash;
+
+	while ((slash = strrchr(path, '/'))) {
+		*slash = '\0';
+
+		if (lookup(files, path, strlen(path))) {
+			return 0;
+		}
+
+		const struct ocre_oci_file directory = {.path = path, .type = OCRE_OCI_DIRECTORY, .layer = layer};
+
+		if (ocre_oci_files_add(files, &directory, error)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+/* The name begins with ".wh.". Returns negative if this is not valid. The directory stays, also if nothing is left in
+ * it.
+ */
 
 static int remove_file(struct ocre_oci_files *files, char *path, char *name, unsigned int layer,
 		       struct ocre_error *error)
@@ -150,9 +176,14 @@ static int remove_file(struct ocre_oci_files *files, char *path, char *name, uns
 	if (!strcmp(name, WHITEOUT_OPAQUE)) {
 		/* The directory without the '/', or the root directory */
 
-		name[name == path ? 0 : -1] = '\0';
+		char *end = name == path ? name : name - 1;
+		const char old = *end;
+
+		*end = '\0';
 		remove_below(files, path, layer, false);
-		return 0;
+		*end = old;
+
+		return add_parents(files, path, layer, error);
 	}
 
 	const char *removed = name + WHITEOUT_SIZE;
@@ -171,7 +202,7 @@ static int remove_file(struct ocre_oci_files *files, char *path, char *name, uns
 	memmove(name, removed, strlen(removed) + 1);
 	remove_below(files, path, layer, true);
 
-	return 0;
+	return add_parents(files, path, layer, error);
 }
 
 /* A hard link is a second name for a file that is already there */
@@ -391,30 +422,6 @@ const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *fil
 	}
 
 	return file;
-}
-
-/* Adds the missing directories of a path, beginning with the deepest one. The path is cut for this. If a directory is
- * there, somebody else cares about the ones above it. */
-
-static int add_parents(struct ocre_oci_files *files, char *path, unsigned int layer, struct ocre_error *error)
-{
-	char *slash;
-
-	while ((slash = strrchr(path, '/'))) {
-		*slash = '\0';
-
-		if (lookup(files, path, strlen(path))) {
-			return 0;
-		}
-
-		const struct ocre_oci_file directory = {.path = path, .type = OCRE_OCI_DIRECTORY, .layer = layer};
-
-		if (ocre_oci_files_add(files, &directory, error)) {
-			return -1;
-		}
-	}
-
-	return 0;
 }
 
 int ocre_oci_files_complete(struct ocre_oci_files *files, struct ocre_error *error)

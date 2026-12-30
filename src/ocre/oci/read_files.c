@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <ocre/error.h>
@@ -55,6 +56,12 @@ static int read_headers(int fd, struct ocre_oci_tar *tar, struct ocre_error *err
 {
 	char block[READ_SIZE];
 	ssize_t count;
+	struct stat st;
+
+	if (fstat(fd, &st)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read the files of the image: %s", strerror(errno));
+		return -1;
+	}
 
 	while ((count = read(fd, block, sizeof(block))) > 0) {
 		if (ocre_oci_tar_write(tar, block, (size_t)count, error)) {
@@ -63,9 +70,22 @@ static int read_headers(int fd, struct ocre_oci_tar *tar, struct ocre_error *err
 
 		const uint64_t rest = ocre_oci_tar_skip(tar);
 
-		if (rest && lseek(fd, (off_t)rest, SEEK_CUR) < 0) {
+		if (!rest) {
+			continue;
+		}
+
+		const off_t position = lseek(fd, (off_t)rest, SEEK_CUR);
+
+		if (position < 0) {
 			count = -1;
 			break;
+		}
+
+		/* It is possible to go behind the end, and then there would be nothing wrong until somebody reads it */
+
+		if (position > st.st_size) {
+			report_invalid(NULL, "a layer is not complete", error);
+			return -1;
 		}
 	}
 
