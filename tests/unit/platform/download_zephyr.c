@@ -300,12 +300,15 @@ static void test_connection_lost(void)
 	static const char message[] = "/dir/file.wasm': The answer of the server is not complete, or not valid\n";
 
 	fake_answer.parts = NULL;
-	assert_failed(download(), message);
 
-	fake_answer.result = -ECONNRESET;
-	assert_failed(download(), message);
-	fake_answer.parts = (const char *const[]){"abc", "def", NULL};
-	assert_failed(download(), message);
+	for (int i = 0; i < 3; i++) {
+		const int result = download();
+
+		assert_failed(result, message);
+		TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_DOWNLOAD_LOST, result);
+		fake_answer.result = -ECONNRESET;
+		fake_answer.parts = i ? (const char *const[]){"abc", "def", NULL} : NULL;
+	}
 }
 
 static void test_no_space(void)
@@ -329,7 +332,11 @@ static void test_no_space(void)
 static void test_no_server(void)
 {
 	close(listener);
-	assert_failed(download(), "/dir/file.wasm': Failed to connect to '127.0.0.1': Connection refused\n");
+
+	const int result = download();
+
+	assert_failed(result, "/dir/file.wasm': Failed to connect to '127.0.0.1': Connection refused\n");
+	TEST_ASSERT_EQUAL_INT(-1, result);
 	listener = -1;
 }
 
@@ -349,7 +356,11 @@ static void test_no_limit_for_the_whole_download(void)
 	for (int i = 1; i <= 3; i++) {
 		fake_waits = 0;
 		fake_silent_after = i;
-		assert_failed(download(), "The server is too slow, or does not answer");
+
+		const int result = download();
+
+		assert_failed(result, "The server is too slow, or does not answer");
+		TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_DOWNLOAD_TOO_SLOW, result);
 		TEST_ASSERT_EQUAL_INT(i, fake_waits);
 	}
 }

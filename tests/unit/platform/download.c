@@ -22,6 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <curl/curl.h>
 #include <unity.h>
 
 #include <ocre/error.h>
@@ -55,9 +56,20 @@ static int proxy_socket;
 /* What fits where the data goes. With 0, it is an error if there is any. */
 static size_t space = SIZE_MAX;
 
+/* What libcurl returns instead of its own result. Nobody has the time to wait for a server that is too slow. */
+static CURLcode fake_result = CURLE_OK;
+
+CURLcode __real_curl_easy_perform(CURL *curl);
+
+CURLcode __wrap_curl_easy_perform(CURL *curl)
+{
+	return fake_result == CURLE_OK ? __real_curl_easy_perform(curl) : fake_result;
+}
+
 void setUp(void)
 {
 	space = SIZE_MAX;
+	fake_result = CURLE_OK;
 	tmp_dir_create();
 	tmp_mkdir("images");
 
@@ -262,6 +274,31 @@ static void test_download_errors(void)
 	}
 
 	assert_open_fds(fds);
+}
+
+/* Whoever has asked for the file only tries it again after some of them */
+static void test_download_results(void)
+{
+	static const struct {
+		CURLcode code;
+		int result;
+		const char *reason;
+	} cases[] = {
+		{CURLE_OPERATION_TIMEDOUT, OCRE_PLATFORM_DOWNLOAD_TOO_SLOW, "too slow, or does not answer"},
+		{CURLE_GOT_NOTHING, OCRE_PLATFORM_DOWNLOAD_LOST, "not complete, or not valid"},
+		{CURLE_RECV_ERROR, OCRE_PLATFORM_DOWNLOAD_LOST, "not complete, or not valid"},
+		{CURLE_COULDNT_RESOLVE_HOST, -1, "Failed to find the address of '127.0.0.1'"},
+		{CURLE_OUT_OF_MEMORY, -1, "Not enough memory"},
+	};
+
+	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_DOWNLOAD_LOST, download("/incomplete"));
+	TEST_ASSERT_EQUAL_INT(-1, download("/missing"));
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fake_result = cases[i].code;
+		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].result, download("/file"), cases[i].reason);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, cases[i].reason), captured_stderr);
+	}
 }
 
 static void test_download_invalid_urls(void)
@@ -885,6 +922,7 @@ int main(void)
 	RUN_TEST(test_download_redirect);
 	RUN_TEST(test_download_special_characters);
 	RUN_TEST(test_download_errors);
+	RUN_TEST(test_download_results);
 	RUN_TEST(test_download_invalid_urls);
 	RUN_TEST(test_download_no_server);
 	RUN_TEST(test_download_no_space);

@@ -22,6 +22,12 @@ struct ocre_error;
 /** What ocre_platform_download() returns if a signal has canceled it. There is no reason to try it again. */
 #define OCRE_PLATFORM_DOWNLOAD_CANCELED		-2
 
+/** The same if the connection was lost, or the answer was not complete. The next try can work. */
+#define OCRE_PLATFORM_DOWNLOAD_LOST		-3
+
+/** The same after OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS */
+#define OCRE_PLATFORM_DOWNLOAD_TOO_SLOW		-4
+
 /** One or more downloads, one after the other */
 struct ocre_platform_downloads;
 
@@ -92,7 +98,8 @@ struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *
  * @param request What to download
  * @param error Why it failed, without the URL. Check ocre_error_set()
  *
- * @return 0 on success, negative on failure. OCRE_PLATFORM_DOWNLOAD_CANCELED if it was canceled
+ * @return 0 on success, negative on failure. Some failures have their own number: OCRE_PLATFORM_DOWNLOAD_CANCELED,
+ * OCRE_PLATFORM_DOWNLOAD_LOST and OCRE_PLATFORM_DOWNLOAD_TOO_SLOW
  */
 int ocre_platform_download(struct ocre_platform_downloads *downloads, const struct ocre_platform_request *request,
 			   struct ocre_error *error);

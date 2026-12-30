@@ -36,6 +36,7 @@ ocre_add_unit_test(download
         OcreCommon
     WRAP
         fsync
+        curl_easy_perform
 )
 
 ocre_add_unit_test(download_zephyr
