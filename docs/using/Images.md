@@ -48,7 +48,7 @@ ghcr.io/user/hello@sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1
 
 | Part | Here | Rules |
 |---|---|---|
-| Registry | `ghcr.io` | The name or the address of the server. It can have a port, as in `192.168.1.10:5000`. An IPv6 address has brackets: `[fe80::1]:5000` |
+| Registry | `ghcr.io` | The name or the address of the server. It can have a port, as in `192.168.1.10:5000`. An IPv6 address has brackets: `[fd00::1]:5000` |
 | Name | `user/hello` | Lowercase letters and digits, and `/`. Between them also `.`, `_`, `__` and any number of `-` |
 | Tag | `1.0` | Up to 128 letters, digits, `.`, `_` and `-`. It cannot begin with `.` or `-`. Without a tag and without a digest, it is `latest` |
 | Digest | `sha256:4f1d...` | Exactly this image. Then a tag has no meaning, and is ignored |
@@ -110,18 +110,18 @@ With `--pull`, you choose what `ocre run` and `ocre create` do:
 A local name is never downloaded, also not with `always`.
 
 - A container that exists never downloads anything, also not when it starts again. Check [what happens](#a-new-version-of-an-image) if you download a new version of its image.
-- If the connection is lost, Ocre connects again and continues where it was, up to 5 times. If this does not help, the download fails, and the next one starts at the beginning.
+- If the connection is lost, Ocre connects again and continues where it was, up to 5 times for each part of the image. If this does not help, or if the server is [too slow](cli/ocre.md#ocre-image-pull), the download fails, and the next one starts at the beginning.
 - If the download fails, the image that was here before stays.
 
 ### A registry without https
 
-Ocre always uses https. It only uses http for `localhost`, for addresses that begin with `127.`, and with this option:
+Ocre always uses https. It only uses http for this computer, which is `localhost`, `[::1]` and every address `127.x.x.x`, and with this option:
 
 ```sh
 ocre pull --plain-http 192.168.1.10:5000/hello:1.0
 ```
 
-Everybody in the network can then change the image. `ocre run` does not have this option, so pull the image first.
+Everybody in the network can then change the image. If you are logged in to this registry, they can also read the password, because Ocre sends it without encryption. `ocre run` does not have this option, so pull the image first.
 
 To always use http for a registry, write it in the [file `registries`](#certificates-mirrors-and-http).
 
@@ -145,7 +145,7 @@ ocre login ghcr.io -u USER --password-stdin < password.txt
 
 `ocre logout ghcr.io` removes it.
 
-On Linux, Ocre also uses what `podman login` and `docker login` have saved: first its own file, then `$XDG_RUNTIME_DIR/containers/auth.json`, and then `~/.docker/config.json`. It cannot use a password that is in a program for passwords (`credHelpers` and `credsStore`), or a login for only a part of a registry, such as `ghcr.io/user`. The daemon runs as another user, so it only knows what was saved with `ocre login`.
+On Linux, Ocre also uses what `podman login` and `docker login` have saved: first its own file, then `$XDG_RUNTIME_DIR/containers/auth.json`, and then `~/.docker/config.json`. If one of these files is damaged, there is a warning with its name, and Ocre uses the other ones. It cannot use a password that is in a program for passwords (`credHelpers` and `credsStore`), or a login for only a part of a registry, such as `ghcr.io/user`. The daemon runs as another user, so it only knows what was saved with `ocre login`.
 
 ### Certificates, mirrors and http
 
@@ -160,7 +160,7 @@ docker.io=mirror=registry.example.com/hub
 | Option | What it does |
 |---|---|
 | `ca=FILE` | Also trust the certificates in this file, in the PEM format, but only for this registry. Ocre then uses https for it, also for `localhost` |
-| `mirror=NAME` | First ask this registry for the image. If it does not have it, or does not answer, ask the real one. With the example, `docker.io/user/hello` is looked for in `registry.example.com/hub/user/hello`. The image keeps its own name |
+| `mirror=NAME` | First ask this registry for the image. If it does not have a part of it, does not answer, or sends wrong data, ask the real one for this part. The value is the name of the registry, and maybe a path, without `https://`. With the example, `docker.io/user/hello` is looked for in `registry.example.com/hub/user/hello`. The image keeps its own name |
 | `plain-http` | Use http, as with the option `--plain-http`. This is the only way for `ocre run` |
 
 Several options are separated by a comma, and `,`, `=` and `\` in a value have a `\` before them, as in the option [`-D`](vfs/Mounting.md#the-option). A line that begins with `#` is a comment.
@@ -454,7 +454,7 @@ A signature shows that an image comes from the owner of a key, and that nobody h
 
 | System | Where the keys are |
 |---|---|
-| Linux | Files with the ending `.pem` in `/etc/ocre/trust` |
+| Linux | The files in `/etc/ocre/trust` |
 | NuttX and Zephyr | The same in `trust` of the working directory, such as `/data/ocre/trust`. Or in the firmware, with an option of the build for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images) |
 
 For example, to only run what your company and a supplier have signed:
@@ -469,8 +469,9 @@ The samples of the Ocre project are not signed yet.
 - **As soon as there is one key, an image without a valid signature is refused,** by `ocre pull`, `ocre load`, `ocre create` and `ocre run`. This is also so for images that were already here: pull or load them again to get their signature. There is no option to skip this.
 - It does not matter which key it was. All of them can sign every image.
 - To stop trusting a key, remove its file. Then no new container is created from its images. A container that exists still starts, because it was accepted when it was created.
-- A file can have several keys. A name that begins with `.` is ignored.
-- A file that is not a valid key is an error, and everything is refused until it is corrected: `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-256`. For the daemon, the user `ocre` must be able to read all of them.
+- To replace a key, sign the images with both keys before the devices pull them. Ocre keeps up to 8 signatures of an image, so the image is still accepted when you remove the old key. A signature that is added later is only downloaded if none of the ones that are here is valid.
+- A file can have several keys, and any name, such as `cosign.pub`.
+- Every file in this directory has to be a valid key, except if its name begins with `.`. If one is not, such as a `README`, everything is refused until it is corrected or removed: `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-256`. For the daemon, the user `ocre` must be able to read all of them.
 - `ocre image inspect` shows the file of the key that has signed the image, or `firmware` for a key in the firmware.
 - `ocre save` and `ocre load` keep the signature. `docker save` and `podman save` lose it. NuttX and Zephyr only ask a registry for the signature if they have a key, so without one it is also missing in the file of `ocre save`.
 

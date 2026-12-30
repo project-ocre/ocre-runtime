@@ -121,7 +121,7 @@ These come before the command.<!-- only: daemon --> `-v` must be the last one.<!
 
 - `ocre -H ADDRESS`:<!-- only: website --> Only the daemon.<!-- end --> Where the daemon listens: `unix://PATH`, only the path, or `tcp://HOST:PORT`. The default is `/run/ocre/ocre.sock`. [Remote control](../RemoteControl.md) explains the last one. <!-- only: daemon -->
 - `ocre -K KEY_FILE`:<!-- only: website --> Only the daemon.<!-- end --> The file with your [key](../RemoteControl.md#with-a-key) for a `tcp://` address. <!-- only: daemon -->
-- `ocre --allow-tcp-without-key`:<!-- only: website --> Only the daemon.<!-- end --> Everybody in the network between you and the daemon can read and change what you send and get. Without this option, `ocre` only uses `tcp://` for `127.0.0.1` and `[::1]`. <!-- only: daemon -->
+- `ocre --allow-tcp-without-key`:<!-- only: website --> Only the daemon.<!-- end --> Everybody in the network between you and the daemon can read and change what you send and get. Without this option, `ocre` only uses `tcp://` for `localhost`, `[::1]` and every address `127.x.x.x`. <!-- only: daemon -->
 - `ocre -w WORKDIR`:<!-- only: website --> Only daemonless.<!-- end --> The working directory, with the images, the containers and the volumes. Without it, the environment variable `OCRE_WORKDIR` is used, and then the [default](#files). <!-- only: daemonless -->
 - `ocre -v`: Writes more to the standard error.<!-- only: daemon --> With the daemon, these are the requests to it, and its responses. The messages of the runtime engine are in the log of the daemon.<!-- end --><!-- only: daemonless --> Without a daemon, these are the messages of Ocre and of the runtime engine, until the container starts.<!-- end --><!-- only: nuttx, zephyr --> On NuttX and Zephyr, it shows nothing more: the messages are where `ocred` was started, or in the log of Zephyr.<!-- end -->
 
@@ -462,10 +462,10 @@ The name must be a [full name](../Images.md#full-names-and-local-names), such as
 
 With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
-- The registry can send a warning to the user, for example that an image is old. The command prints it.
+- The registry can send a warning to the user, for example that an image is old. The command prints it: each text once, and at most 8.
 - A redirection to another server is followed, at most 10 times. If the first server has https, it never goes to http.
-- The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds.
-- If the connection is lost, the command connects again and continues where it was, up to 5 times. After this, the download fails. Nothing is left of it, and the next one starts at the beginning.
+- The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds. It is not tried again after this.
+- If the connection is lost, the command connects again and continues where it was, up to 5 times for each part of the image. After this, the download fails. Nothing is left of it, and the next one starts at the beginning.
 - What is special about a registry, such as a mirror or a certificate, is in the file [`registries`](../Images.md#certificates-mirrors-and-http).
 - If there are trusted keys, the image must have a [signature](../Images.md#only-run-signed-images).
 
@@ -501,6 +501,7 @@ If the reason is the image and not the network, check [this list](../Images.md#i
 | `'ghcr.io' does not accept this user and password` | Use `ocre login` again. A token can have expired, or have no permission to read this image |
 | `Line 2 of '...' is not valid: '...'` | Correct the file [`registries`](../Images.md#certificates-mirrors-and-http) |
 | `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
+| `The registry has another size for a part of the image than its manifest` | The image in the registry is damaged. Push it again, or tell the author |
 | `The registry has no image for this name anymore` | The tag was removed while Ocre downloaded it. Try it again |
 | `The data does not match its digest` | An error in the network, or somebody has changed the data. Try it again |
 | `The URL is not valid`, or `Only http and https are supported` | Write the complete URL, such as `http://example.com/hello.tar` |
