@@ -325,6 +325,7 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 	}
 
 	if (name && !count && !fake.list_fails) {
+		*error = (struct ocre_error){0};
 		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, FAKE_OCRE_REASON);
 		return -1;
 	}
