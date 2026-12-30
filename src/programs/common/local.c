@@ -72,6 +72,7 @@ struct local {
 	char *images_dir;
 	char *layers_dir;
 	int lock;
+	bool shutting_down; /* What cannot be stopped was already told */
 };
 
 struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_error *error)
@@ -1721,8 +1722,22 @@ static bool shut_down(const struct local *local, const char *id, bool force)
 
 	int s = running ? connect_supervisor(&entry) : -1;
 	if (s >= 0) {
-		if (!getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len)) {
+		const bool known = !getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len) && peer.pid > 0;
+
+		if (known) {
 			kill(peer.pid, force ? SIGKILL : SIGTERM);
+		} else {
+			/* The kernel gives 0 for a process that this one cannot see, for example if the daemon is in a
+			 * container of Docker and the supervisor is not. A signal to 0 would be for ourselves.
+			 */
+
+			if (!local->shutting_down) {
+				fprintf(stderr,
+					"Container '%s' keeps running, because its supervisor is not visible here\n",
+					id);
+			}
+
+			running = false;
 		}
 
 		close(s);
@@ -1744,6 +1759,7 @@ int ocre_local_shut_down(struct local *local, bool force)
 		}
 	}
 
+	local->shutting_down = true;
 	ocre_util_string_array_free(ids);
 
 	return running;
