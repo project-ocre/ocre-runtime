@@ -60,7 +60,7 @@ If the container is paused, the clients still connect, and wait until it continu
 
 The file that `accept()` returns works as [the one of a client](tcp_client.md#functions): `read()`, `write()`, `poll()` and `shutdown()` do the same, and fail with the same errors. A small `write()` is sent at once here too.
 
-If a client disappears without closing the connection, for example because it lost its power, `read()` and `write()` fail with `ETIMEDOUT` after about two minutes. Ocre enables TCP keepalive for this: if nothing arrives for one minute, the system asks the other side. So these clients do not use up the connections of the server.
+If a client disappears without closing the connection, for example because it lost its power, `read()` and `write()` fail with `ETIMEDOUT` after about two minutes. Ocre enables TCP keepalive for this: if nothing arrives for one minute, the system asks the other side. So these clients do not use up the connections of the server. If something that the container wrote did not arrive, it takes longer: the system decides how long it tries, on Linux about 15 minutes.
 
 ## Errors
 

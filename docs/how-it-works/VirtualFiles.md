@@ -216,7 +216,7 @@ On NuttX and Zephyr, and with the Ocre Library on Linux, `mount()` is enough for
 With the programs of Linux, each container that runs has its own process. There, the kernel prevents that two of them have the same thing:
 
 - **`gpio`:** a line that somebody has requested cannot be requested again (`EBUSY`).
-- **`mmio`:** the kernel does not check this. So each process locks the bytes of `/dev/mem` or of the UIO device that have the addresses of its registers (`F_OFD_SETLK`). This is only for Ocre, and does not stop other programs.
+- **`mmio`:** the kernel does not check this. So each process locks the bytes of `/dev/mem` or of the UIO device that have the addresses of its registers (`F_OFD_SETLK`). This is only for Ocre, and does not stop other programs. The lock belongs to the file in `/dev`, and not to the device. So it does not work between the computer and an OCI container, which has its own file for the same device.
 
 If a process crashes, the kernel gives everything back.
 

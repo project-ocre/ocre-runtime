@@ -486,7 +486,7 @@ For UDP and names:
 
 | Function | Error | Reason |
 |----------|-------|--------|
-| `open()` of `dns/NAME` | `ENOENT` | The name does not exist, or it has no address. This is an answer of the DNS server |
+| `open()` of `dns/NAME` | `ENOENT` | The name does not exist, or it has no address. This is an answer of the DNS server<!-- only: nuttx, zephyr -->, but [not on all the systems](#differences-between-the-systems)<!-- end --> |
 | `open()` of `dns/NAME` | `EHOSTUNREACH` | There is no answer. Later, it can work |
 | `open()` of `udp/HOST:PORT` | `EHOSTUNREACH` | The name does not exist, or it cannot be looked up |
 | `open()` of `udp-listen/PORT` | `EADDRINUSE` | Another container or program has this port |
@@ -548,6 +548,7 @@ The connections and the servers have the differences of [`tcp_client`](tcp_clien
 | Names that are looked up at the same time | 4 | 2 by default | The same |
 | Names of servers, and `dns` | Yes | With [options](tcp_client.md#options-of-the-systems) | With [options](tcp_client.md#options-of-the-systems) |
 | Addresses in a file of `dns` | Up to 16 | 1 by default | 2 for IPv4 and 2 for IPv6 by default |
+| `open()` of `dns/NAME`, and the name does not exist | `ENOENT` | `ENOENT`, but also for any other problem, except if the server does not answer in time | `EHOSTUNREACH`, as if there was no answer. So do not try it again without an end |
 | `udp-listen/PORT` | IPv4 and IPv6 | Only IPv4, also if NuttX has IPv6 | IPv4 and IPv6 |
 | Largest datagram | 65507 bytes | What fits in one packet of the network, usually 1472 bytes | The same |
 | Error if a datagram is too large | `EMSGSIZE` | The same | `ENOMEM` |
@@ -579,10 +580,10 @@ Without `CONFIG_OCRE_VFS_NET_UDP`, there are no `udp` and `udp-listen`, and the 
 
 ### UDP on NuttX and Zephyr
 
-UDP is not enabled by default there, and our firmware does not have it, because of two problems in these systems that are being corrected:
+UDP is not enabled by default there, and our firmware does not have it, because of two problems in these systems:
 
-- **If a container does not read its UDP file, the datagrams that arrive can use up all the network buffers of the device.** Then nothing else has a network, until the container ends or reads them.
-- **On NuttX, sending to an address in the local network that does not answer can take up to 3 seconds,** also with `O_NONBLOCK`. During this time, the other virtual files of the container wait too, and `ocre kill` has to wait.
+- **If a container does not read its UDP files, the datagrams that arrive use the network buffers of the device.** If all of them are used, nothing else has a network, until the container ends or reads them. In the original NuttX and Zephyr, one file is enough for this. With [our corrections for NuttX](../../../contributing/BuildSystemNuttx.md#changes-in-nuttx), one file can only take a half of the buffers. It is the same with [our version of Zephyr](../../../contributing/BuildSystemZephyr.md#changes-in-zephyr) and its option `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE`, which our firmware has. But with many of these files, only a few buffers are left for everything else.
+- **On NuttX, sending to a device in the local network that does not answer can take up to 3 seconds,** also with `O_NONBLOCK`, as [for TCP](tcp_client.md#a-device-that-does-not-answer-on-nuttx).
 
 If you enable it, only use containers and networks that you trust. The functions for sockets of the runtime engine have the same problems.
 

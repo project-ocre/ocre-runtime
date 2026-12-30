@@ -36,13 +36,13 @@ Each time that the file is opened, it is a new connection.
 | Function | What it does |
 |----------|--------------|
 | `open()` | Waits until the connection is established. Open it for reading and writing (`O_RDWR`) to use both directions |
-| `open()` with `O_NONBLOCK` | Does not wait. See [without waiting](#without-waiting) |
+| `open()` with `O_NONBLOCK` | Does not wait for the connection. See [without waiting](#without-waiting) |
 | `read()`, `recv()` | Waits for data, and returns what there is. Returns 0 at the end, when the server has closed the connection and everything was read |
 | `write()`, `send()` | Sends the data at once, also if it is only a little (`TCP_NODELAY`). If the buffers of the system are full, it waits until there is room. It can write only a part, so [write in a loop](stream.md#write-everything) |
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
 | `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffers of the system |
 | `shutdown()` | Ends only one direction, or both. With `SHUT_WR`, the server reads the rest and then the end, and can still answer.<!-- only: zephyr --> On Zephyr, this is [not possible](#differences-between-the-systems)<!-- end --> |
-| `close()` | Ends the connection. It never waits. The system still sends what was written |
+| `close()` | Ends the connection. It never waits. The system still sends what was written, but only if you have [read everything](#limits) before |
 | `stat()`, `fstat()` | A socket, with the size 0 |
 | `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |
 | `ftruncate()` | Fails with `EINVAL` |
@@ -95,6 +95,7 @@ On a connection that worked before:
 
 ## Limits
 
+- **Before `close()`, read everything that the server has sent.** Otherwise, the system can reset the connection, and the server loses the end of what you wrote. If you do not know if something more comes, use `shutdown()` with `SHUT_WR`, and read until the end.<!-- only: zephyr --> On Zephyr, this is [not possible](#differences-between-the-systems), so the protocol has to tell when the answer is complete.<!-- end -->
 - `read()` waits for as long as the server is there. If the server disappears without closing the connection, for example because it lost its power, `read()` fails with `ETIMEDOUT` after about two minutes: Ocre enables TCP keepalive, as for a [server](tcp_server.md#a-connection). If something that the container wrote did not arrive, the system decides how long it tries: on Linux, about 15 minutes. To notice it earlier, use `poll()` with a time limit.
 - It is only for connections to a server. To accept connections, use the driver [`tcp_server`](tcp_server.md).
 - Each option `-D` can only have a part of the connections of the system. If there are more, `open()` fails with `EMFILE`. The number depends on the [system](#differences-between-the-systems).
@@ -109,7 +110,7 @@ On a connection that worked before:
 | Connections for each option `-D` | 256 | 5 by default | The same |
 | Data that can wait, for each direction | Much, often some megabytes | Usually only some KB | The same |
 | `shutdown()` | Yes | Yes | Only with `SHUT_RD`. The others fail with `ENOTSUP` |
-| `write()` with `O_NONBLOCK` | Never waits | Never waits | Can wait up to 100 ms |
+| `write()` with `O_NONBLOCK` | Never waits | Can wait up to 3 seconds if a [device does not answer](#a-device-that-does-not-answer-on-nuttx) | Can wait up to 100 ms |
 | Notices a server that has [disappeared](#limits) | Yes | Yes, but this was not tested in the simulator | Yes, with an [option](#options-of-the-systems) |
 
 **A program that ends its request with `shutdown()` does not work on Zephyr.** Use a protocol that says how long the request is, as HTTP does. <!-- only: nuttx, zephyr -->
@@ -117,6 +118,12 @@ On a connection that worked before:
 The capability `networking` is not needed for the driver, on any system. <!-- only: nuttx, zephyr -->
 
 <!-- only: nuttx, zephyr -->
+
+### A device that does not answer on NuttX
+
+If the server is a device in the local network that does not answer, for example because it is switched off, `open()` and `write()` can wait up to 3 seconds on our boards with NuttX, **also with `O_NONBLOCK`**. The reason is that NuttX first asks for the hardware address of the device, and waits for the answer. For a server in another network, this device is the router. During this time, the other virtual files of the container wait too, and so does `ocre kill`.
+
+`CONFIG_ARP_SEND_MAXTRIES` and `CONFIG_ARP_SEND_DELAYMSEC` are how often NuttX asks, and how long it waits each time. Our firmware has 15 times 200 ms, because a device with Wi-Fi that saves power can need so long. With the defaults of NuttX, it is 0.1 seconds, but then the first connection to such a device can fail.
 
 ### Options of the systems
 

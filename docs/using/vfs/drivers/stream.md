@@ -103,13 +103,14 @@ A client that was still waiting for `accept()` when the server ended also gets `
 
 | Function  | Error          | Reason |
 |-----------|----------------|--------|
-| `open()`  | `ECONNREFUSED` | A client: nobody listens |
+| `open()`  | `ECONNREFUSED` | A client: nobody listens. With `O_NONBLOCK`, also `read()` and `write()`, if the server ended while [too many clients](#a-connection) were waiting, and this one was not connected yet |
 | `open()`  | `EADDRINUSE`   | A server: there is already one with this name |
 | `open()`  | `EPROTOTYPE`   | A client: only one of the two sides has the option `packet` |
 | `open()`  | `ENOMEM`       | There is no memory for the connection |
 | `accept()` | `EINVAL`      | The file is not a server |
 | `accept()` | `EMFILE`      | Too many files are open. The client still waits |
 | `read()`, `write()`, `shutdown()` | `ENOTCONN` | The file is a server. Use the file that `accept()` returns |
+| `shutdown()` | `ENOTCONN` | A client that was opened with `O_NONBLOCK`, and is not connected yet |
 | `read()`  | `ECONNRESET`   | The other side ended, and [did not read everything](#if-the-other-side-does-not-read-everything) |
 | `write()` | `EPIPE`        | The other side ended, or does not want to read more. There is no signal |
 | `write()` | `EMSGSIZE`     | The packet has more than 1024 bytes |

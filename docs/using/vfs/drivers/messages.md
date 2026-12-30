@@ -132,7 +132,7 @@ A buffer that is large enough for every message has this size:
 
 An image that has to work everywhere should not rely on larger values than the default ones. <!-- only: nuttx, zephyr -->
 
-On NuttX and Zephyr, a topic needs at most about 17 KB, if 16 messages of the maximum size wait, and `.all` needs the same again. A container can open many topics. To limit this, reduce the two options or `CONFIG_OCRE_VFS_MAX_FILES`, or give it only `topic`. <!-- only: nuttx, zephyr -->
+On NuttX and Zephyr, a topic needs at most about 17 KB, if 16 messages of the maximum size wait, and `.all` needs the same again. If the buffer of a `read()` was too small, the message also stays there for the next one. This can be one message more for each open file. A container can open many topics. To limit this, reduce the two options or `CONFIG_OCRE_VFS_MAX_FILES`, or give it only `topic`. <!-- only: nuttx, zephyr -->
 
 ## Examples
 
