@@ -375,6 +375,7 @@ static int add_automatic(struct check *check, const struct ocre_oci_need *need)
 {
 #ifdef CONFIG_OCRE_VFS
 	const struct ocre_vfs_driver *driver;
+	char *const *other;
 
 	if (need->kind != OCRE_OCI_NEED_MOUNT || need->words[0]) {
 		return 1;
@@ -386,6 +387,15 @@ static int add_automatic(struct check *check, const struct ocre_oci_need *need)
 
 			add_escaped(&device, need->subject, "=,\\");
 			add(&device, "=%s", driver->name);
+
+			/* Two needs can be the same file */
+
+			for (other = check->requirements->devices; !device.failed && other && *other; other++) {
+				if (!strcmp(*other, device.text)) {
+					free(device.text);
+					return 0;
+				}
+			}
 
 			if (!device.failed && !can_mount(device.text)) {
 				free(device.text);
@@ -514,6 +524,27 @@ static bool add_option(struct line *line, const struct ocre_oci_need *need)
 	return false;
 }
 
+/* The user copies this to a shell. Most values need no quotes there. */
+static void add_value(struct line *line, const char *text)
+{
+	if (!text[strcspn(text, " \t\n\\\"'`$&|;<>()*?[]#~!{}")]) {
+		add(line, "%s", text);
+		return;
+	}
+
+	add(line, "'");
+
+	for (; *text; text++) {
+		if (*text == '\'') {
+			add(line, "'\\''");
+		} else {
+			add(line, "%c", *text);
+		}
+	}
+
+	add(line, "'");
+}
+
 static void add_example(const struct check *check, const struct ocre_oci_need *needs, size_t count,
 			struct ocre_error *error)
 {
@@ -523,10 +554,21 @@ static void add_example(const struct check *check, const struct ocre_oci_need *n
 	add(&command, "  ocre run ");
 
 	for (size_t i = 0; i < count; i++) {
-		if (check->missing[i] && !needs[i].optional && add_option(&command, &needs[i])) {
+		struct line option = {0};
+
+		if (check->missing[i] && !needs[i].optional && add_option(&option, &needs[i])) {
+			/* It is a letter, and what comes after it */
+
+			const char *text = option.failed ? "-D " : option.text;
+
+			add(&command, "%.3s", text);
+			add_value(&command, text + 3);
 			add(&command, " ");
+			command.failed |= option.failed;
 			any = true;
 		}
+
+		free(option.text);
 	}
 
 	if (any && !command.failed) {
