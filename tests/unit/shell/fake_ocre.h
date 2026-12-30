@@ -47,7 +47,7 @@ struct fake_ocre {
 	bool list_fails;
 	int cancelled; /**< How many times the user does not want to wait anymore, if it is possible to tell this */
 	bool gone_after_kill; /**< The killed container is removed before kill() returns */
-	bool ignores_stop;    /**< The containers only end if they are killed */
+	int stop_timeout_ms;  /**< What the last "stop" has told the library */
 	int kill_delay_ms;    /**< How long a container still runs after it was killed */
 	int kill_time_ms;     /**< When the killed container ends */
 	struct ocre_container *killed;

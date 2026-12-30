@@ -178,6 +178,9 @@ static void test_context(void)
 		ASSERT_FAILS(expected_code, expected_text, ocre_container_unpause(container, &error) == -1);           \
 		ASSERT_FAILS(expected_code, expected_text, ocre_container_stop(container, &error) == -1);              \
 		ASSERT_FAILS(expected_code, expected_text, ocre_container_kill(container, &error) == -1);              \
+		ASSERT_FAILS(expected_code, expected_text,                                                             \
+			     ocre_container_stop_and_wait(container, 1, -1, &error) == -1);                            \
+		ASSERT_FAILS(expected_code, expected_text, ocre_container_kill_and_wait(container, -1, &error) == -1); \
 		ASSERT_FAILS(expected_code, expected_text, ocre_container_wait(container, NULL, -1, &error) == -1);    \
 		ASSERT_FAILS(expected_code, expected_text,                                                             \
 			     ocre_container_logs(container, false, -1, 1, 2, &error) == -1);                           \
@@ -247,6 +250,8 @@ static void test_success(void)
 	ASSERT_SUCCEEDS(!ocre_container_unpause(container, &error));
 	ASSERT_SUCCEEDS(!ocre_container_stop(container, &error));
 	ASSERT_SUCCEEDS(!ocre_container_kill(container, &error));
+	ASSERT_SUCCEEDS(!ocre_container_stop_and_wait(container, 1, -1, &error));
+	ASSERT_SUCCEEDS(!ocre_container_kill_and_wait(container, -1, &error));
 	ASSERT_SUCCEEDS(!ocre_container_wait(container, NULL, -1, &error));
 	ASSERT_SUCCEEDS(!ocre_container_logs(container, false, -1, 1, 2, &error));
 	ASSERT_SUCCEEDS(!ocre_container_attach(container, 0, 1, 2, NULL, &error));

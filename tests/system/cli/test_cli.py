@@ -2317,6 +2317,24 @@ class Containers(TestCase):
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
+    @needs("can_change_files")
+    def test_failed_start_with_restart_policy(self):
+        # The user knows that it has failed, so it must not start later by itself
+        layers = os.path.join(target.workdir, "images", "layers")
+        moved = os.path.join(target.workdir, "layers")
+        self.ok("ocre run -d -n c --restart always cli wait")
+        self.ok("ocre kill c")
+        os.rename(layers, moved)
+        try:
+            self.refuses("ocre start c",
+                         "Failed to start container: Image 'cli' does not exist")
+        finally:
+            os.rename(moved, layers)
+        first.wait(3)
+        self.assertStatus("STOPPED", "c")
+        self.ok("ocre start c")
+        self.assertStatus("RUNNING", "c")
+
     @needs("can_signal_processes")
     def test_process_names(self):
         self.ok("ocre run -d -n web -e SECRET=1 cli wait")
@@ -3624,6 +3642,19 @@ class Remote(TestCase):
 
 
 class Stop(TestCase):
+    @needs("has_two_terminals")
+    def test_only_the_current_run(self):
+        self.ok("ocre run -d -n c cli on-stop ignore out ready wait")
+        self.wait_until_ready()
+        second.start_command("ocre stop -t 4 c")
+        first.wait(1)
+        # Somebody else is faster, and starts it again before "ocre stop" could look
+        self.ok("ocre kill c")
+        self.ok("ocre start c")
+        self.assertEqual(("c\n", True), second.finish_command())
+        first.wait(4)
+        self.assertStatus("RUNNING", "c")
+
     def test_handler(self):
         # It can finish its work, and choose the exit code
         for command in ("wait", "tick", "cat"):

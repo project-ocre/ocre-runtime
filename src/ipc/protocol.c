@@ -35,8 +35,10 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 			    true,
 			    true},
 	[OCRE_IPC_WAIT] = {"wait", {"id"}, 1, false, true},
-	[OCRE_IPC_STOP] = {"stop", {"id"}, 1, false, false},
-	[OCRE_IPC_KILL] = {"kill", {"id"}, 1, false, false},
+	/* These can wait too, but they are never refused because of this: if too many others wait, this is how a user
+	 * ends the containers that they wait for. */
+	[OCRE_IPC_STOP] = {"stop", {"id", "wait"}, 1, false, false},
+	[OCRE_IPC_KILL] = {"kill", {"id", "wait"}, 1, false, false},
 	[OCRE_IPC_PAUSE] = {"pause", {"id"}, 1, false, false},
 	[OCRE_IPC_UNPAUSE] = {"unpause", {"id"}, 1, false, false},
 	[OCRE_IPC_REMOVE] = {"remove", {"id"}, 1, false, false},

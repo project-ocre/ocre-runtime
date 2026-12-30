@@ -418,15 +418,30 @@ bool ocre_container_is_detached(struct ocre_container *container)
 	return container->detached;
 }
 
-int ocre_container_stop(struct ocre_container *container, struct ocre_error *error)
+/* The shell only passes on what the user wants */
+static int end_and_wait(const char *name, struct ocre_container *container, int cancel_fd, struct ocre_error *error)
 {
-	int rc = change("stop", container, error);
-
-	if (!rc && !fake.ignores_stop) {
-		container->status = OCRE_CONTAINER_STATUS_STOPPED;
+	if (fake.cancelled && cancel_fd >= 0) {
+		fake.cancelled--;
+		change(name, container, NULL);
+		fail(error, 0);
+		return 1;
 	}
 
-	return rc;
+	return change(name, container, error);
+}
+
+int ocre_container_stop_and_wait(struct ocre_container *container, int timeout_ms, int cancel_fd,
+				 struct ocre_error *error)
+{
+	fake.stop_timeout_ms = timeout_ms;
+
+	return end_and_wait("stop", container, cancel_fd, error);
+}
+
+int ocre_container_kill_and_wait(struct ocre_container *container, int cancel_fd, struct ocre_error *error)
+{
+	return end_and_wait("kill", container, cancel_fd, error);
 }
 
 int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,

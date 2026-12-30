@@ -1226,6 +1226,45 @@ int ocre_container_kill(struct ocre_container *container, struct ocre_error *err
 	return control(container, OCRE_IPC_KILL, error);
 }
 
+static int end_and_wait(const struct ocre_container *container, enum ocre_ipc_request type, int timeout_ms,
+			int cancel_fd, struct ocre_error *error)
+{
+	char text[16];
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = type};
+	struct ocre_ipc_wait wait = {.cancel_fd = cancel_fd};
+
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
+		return -1;
+	}
+
+	snprintf(text, sizeof(text), "%d", timeout_ms > 0 ? timeout_ms : 0);
+	ocre_ipc_add(&request, "id", container->id);
+	ocre_ipc_add(&request, "wait", text);
+
+	const enum ocre_ipc_error rc = call(container->context, &request, NULL, &wait, &answer, error);
+
+	ocre_ipc_clear(&answer);
+
+	return wait.cancelled ? 1 : rc ? -1 : 0;
+}
+
+int ocre_container_stop_and_wait(struct ocre_container *container, int timeout_ms, int cancel_fd,
+				 struct ocre_error *error)
+{
+	return end_and_wait(container, OCRE_IPC_STOP, timeout_ms, cancel_fd, error);
+}
+
+int ocre_container_kill_and_wait(struct ocre_container *container, int cancel_fd, struct ocre_error *error)
+{
+	return end_and_wait(container, OCRE_IPC_KILL, OCRE_KILL_TIMEOUT_MS, cancel_fd, error);
+}
+
 int ocre_container_logs(struct ocre_container *container, bool follow, int cancel_fd, int stdout_fd, int stderr_fd,
 			struct ocre_error *error)
 {

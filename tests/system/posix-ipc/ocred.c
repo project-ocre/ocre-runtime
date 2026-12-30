@@ -228,6 +228,12 @@ void test_error_reasons(void)
 	assert_error(raw_request("ocre 1 wait\nid=new\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
 	assert_error(raw_request("ocre 1 kill\nid=new\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
 
+	/* It is killed at once, and the number does not tell for how long the answer can take */
+
+	start_sleep("killed");
+	assert_error(raw_request("ocre 1 kill\nid=killed\nwait=0\n\n"), OCRE_IPC_OK);
+	assert_error(raw_request("ocre 1 remove\nid=killed\n\n"), OCRE_IPC_OK);
+
 	start_sleep("busy");
 	assert_error(raw_request("ocre 1 unpause\nid=busy\n\n"), OCRE_IPC_ERROR_NOT_RUNNING);
 	assert_refused("ocre 1 remove\nid=busy\n\n", OCRE_IPC_ERROR_IN_USE, "Container 'busy' is running");

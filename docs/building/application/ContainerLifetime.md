@@ -121,7 +121,7 @@ There are two ways to stop a container, and they do not mean the same:
 
 | Function | What it means | After the restart, with `unless-stopped` |
 |----------|---------------|-------------------------------------------|
-| `ocre_container_stop()` and `ocre_container_kill()` | The user does not want this container to run anymore | It does not start |
+| `ocre_container_stop()` and `ocre_container_kill()`, also with `_and_wait` | The user does not want this container to run anymore | It does not start |
 | `ocre_context_stop_containers()` | All the containers have to end now, because the device or the application ends | It starts again, if it was running |
 
 A container with `always` starts again in both cases. So before a restart, use the second one:

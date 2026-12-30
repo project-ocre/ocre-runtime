@@ -103,8 +103,8 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `create`           | [below](#create)             |       | `id`, and `warning` for each warning    |                                        |
 | `start`            | `id`, `direct_stdin`, `direct_stdout`, `direct_stderr`, `keep`, `streams`, `terminal_stdout`, `terminal_stderr` | yes | [below](#start)                 | A container that is not detached is killed, except with `keep` |
 | `wait`             | `id`                         |       | `exit_code` or `signal`, when the container ends | Nothing                       |
-| `stop`             | `id`                         |       | At once. The container ends when it wants |                                      |
-| `kill`             | `id`                         |       | At once. The container ends a moment later |                                     |
+| `stop`             | `id`, `wait`                 |       | At once, or with `wait`, when the container has ended | With `wait`, the container is not killed anymore |
+| `kill`             | `id`, `wait`                 |       | At once, or with `wait`, when the container has ended | Nothing                  |
 | `pause`, `unpause` | `id`                         |       | When it is done                         |                                        |
 | `remove`           | `id`                         |       | When it is done                         |                                        |
 | `attach`           | `id`, `terminal`, `keys`, `streams` | yes | [below](#attach)                        | The container keeps running            |
@@ -129,6 +129,8 @@ In a list, the first field of the answer in the table begins the next entry.
 `status` is `created`, `running`, `paused`, `exited`, `stopped` or `error`. A container that ended by itself is `exited`, and one that ended after `stop` or `kill` is `stopped`. Accept other words too.
 
 A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6 for an error in the container, 9 if it was killed, and 15 if it was stopped. It can also be another signal of the system that ended its process.
+
+`wait` is a number of milliseconds. After this time, `stop` kills the container. For `kill`, the number has no meaning. If a container has not ended 10 seconds after it was killed, the answer is `error failed`. This is only about the current run: if somebody else starts the container again as soon as it has ended, the new run is not killed. If the connection is lost before the answer, the client does not know if the container has ended.
 
 `follow`, `plain_http`, `all` and `dry_run` can only be `1`. The daemon never writes a `password` to its log, and refuses `login` if the connection is not local and not encrypted. `logs`, `pull` and `save` do not read the first file. `pull`, and `load` with a `url`, write the progress to the third one, if it is a terminal.
 
