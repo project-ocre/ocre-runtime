@@ -259,6 +259,32 @@ static int want_layers(struct ocre_oci_load *load, const char *text, size_t size
 	return ret;
 }
 
+/* A layer or a config can come before the manifest that names it. Then it does not need more space. The documents that
+ * name others are not looked at, because then nobody would read them. */
+static void find_early_parts(struct ocre_oci_load *load)
+{
+	for (size_t i = 0; i < load->wanted.count; i++) {
+		struct ocre_oci_wanted_part *part = &load->wanted.parts[i];
+		const enum ocre_oci_media media = part->descriptor.media;
+		char hex[HEX_SIZE + 1];
+		struct stat st;
+
+		if (part->has_arrived || media == OCRE_OCI_MEDIA_INDEX || media == OCRE_OCI_MEDIA_MANIFEST) {
+			continue;
+		}
+
+		to_hex(part->descriptor.digest, hex);
+
+		char *path = ocre_util_path("%s/%s", load->temporary_dir, hex);
+
+		if (path && !stat(path, &st)) {
+			ocre_oci_wanted_set_arrived(&load->wanted, part);
+		}
+
+		free(path);
+	}
+}
+
 static int check_space(const struct ocre_oci_load *load, struct ocre_error *error)
 {
 	const uint64_t size = ocre_oci_wanted_get_size(&load->wanted);
@@ -299,7 +325,13 @@ static int select_parts(struct ocre_oci_load *load, struct ocre_error *error)
 					   : want_layers(load, text, (size_t)descriptor.size));
 	free(text);
 
-	return load->selects ? check_space(load, error) : 0;
+	if (!load->selects) {
+		return 0;
+	}
+
+	find_early_parts(load);
+
+	return check_space(load, error);
 }
 
 /* A part can only be left out if everything that could name it is known */
@@ -1127,16 +1159,21 @@ static bool has_right_format(const struct ocre_oci_load *load, const struct ocre
 	return right;
 }
 
-/* If the compiled program is for another version of the runtime engine, there can be a portable one */
+/* There can be several compiled programs for one platform, for other versions of the runtime engine, and a portable one
+ */
 static const struct ocre_oci_index_entry *select_entry(const struct ocre_oci_load *load,
 						       const struct ocre_oci_index *index, struct ocre_error *error)
 {
 	for (const char *const *platform = load->options.platforms; *platform; platform++) {
-		const char *const one[] = {*platform, NULL};
-		const struct ocre_oci_index_entry *entry = ocre_oci_index_select(index, one, NULL);
+		const bool is_compiled = ocre_oci_is_compiled(*platform);
 
-		if (entry && (!ocre_oci_is_compiled(*platform) || has_right_format(load, entry))) {
-			return entry;
+		for (size_t i = 0; i < index->count; i++) {
+			const struct ocre_oci_index_entry *entry = &index->entries[i];
+
+			if (entry->is_image && entry->platform && !strcmp(entry->platform, *platform) &&
+			    (!is_compiled || has_right_format(load, entry))) {
+				return entry;
+			}
 		}
 	}
 

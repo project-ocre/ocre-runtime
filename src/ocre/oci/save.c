@@ -216,14 +216,43 @@ static int add_layers(struct save *save, const struct ocre_oci_manifest *manifes
 	return 0;
 }
 
-/* Add the manifest, and what it lists */
-static int add_manifest(struct save *save, const char *dir, const char *text, size_t size,
-			const struct ocre_oci_info *info)
+/* The manifest is the image itself, or the index lists it. Otherwise, the file would name something that is not there.
+ */
+static int check_manifest(const struct save *save, const uint8_t *digest, const uint8_t *image, const char *text,
+			  size_t size)
+{
+	struct ocre_oci_index index;
+	bool is_right = false;
+
+	if (!text) {
+		is_right = !memcmp(digest, image, OCRE_OCI_DIGEST_SIZE);
+	} else if (ocre_oci_index_parse(text, size, &index, save->error)) {
+		return -1;
+	} else {
+		for (size_t i = 0; i < index.count && !is_right; i++) {
+			is_right = !memcmp(digest, index.entries[i].descriptor.digest, OCRE_OCI_DIGEST_SIZE);
+		}
+
+		ocre_oci_index_free(&index);
+	}
+
+	if (!is_right) {
+		ocre_error_set(save->error, OCRE_ERROR_FAILED,
+			       "The image is damaged: its manifest has another content");
+	}
+
+	return is_right ? 0 : -1;
+}
+
+/* Add the manifest, and what it lists. Without an index, this is NULL. */
+static int add_manifest(struct save *save, const char *dir, const uint8_t *image, const char *index, size_t index_size,
+			const char *text, size_t size, const struct ocre_oci_info *info)
 {
 	struct ocre_oci_manifest manifest;
 	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 
-	if (get_digest(save, text, size, digest) || ocre_oci_manifest_parse(text, size, &manifest, save->error)) {
+	if (get_digest(save, text, size, digest) || check_manifest(save, digest, image, index, index_size) ||
+	    ocre_oci_manifest_parse(text, size, &manifest, save->error)) {
 		return -1;
 	}
 
@@ -287,7 +316,7 @@ static int add_image(struct save *save, const uint8_t *digest, const char *name)
 				      (index &&
 				       add_blob(save, digest, ocre_util_path("%s/%s/index", save->images_dir, dir),
 						index_size)) ||
-				      add_manifest(save, dir, manifest, manifest_size, &info)
+				      add_manifest(save, dir, digest, index, index_size, manifest, manifest_size, &info)
 			      ? -1
 			      : 0;
 		free(type);

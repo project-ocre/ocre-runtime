@@ -415,6 +415,21 @@ static void test_not_found(void)
 
 /* Nothing is written if a file of the image has changed */
 
+/* It is still a manifest, but not the one of this image. So the file would have nothing with the right digest. */
+static void test_changed_manifest(void)
+{
+	static const char *const archives[] = {"ocre-image.tar.gz", "ocre-image-platforms.tar.gz"};
+
+	for (size_t i = 0; i < sizeof(archives) / sizeof(archives[0]); i++) {
+		load_archive(archives[i], NULL, true);
+		ASSERT_WORKS(save(only_name));
+		run("for f in %s/sha256-*/manifest%s; do echo >> $f; done", first, "");
+		ASSERT_FAILS("The image is damaged: its manifest has another content", save(only_name));
+		tearDown();
+		setUp();
+	}
+}
+
 static void test_damaged(void)
 {
 	static const char *const files[] = {"layers/*", "sha256-*/manifest", "sha256-*/config", "sha256-*/info"};
@@ -504,6 +519,7 @@ int main(void)
 	RUN_TEST(test_digest);
 	RUN_TEST(test_compressed);
 	RUN_TEST(test_not_found);
+	RUN_TEST(test_changed_manifest);
 	RUN_TEST(test_damaged);
 	RUN_TEST(test_changed_byte);
 	RUN_TEST(test_no_space);
