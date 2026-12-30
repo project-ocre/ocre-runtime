@@ -359,6 +359,8 @@ struct ocre_container *ocre_context_get_container_by_id(struct ocre_context *con
  * If the container was removed before this call, a new one could have the same address. If you need a certain
  * container, compare the ID after this.
  *
+ * Release all the containers before you call ocre_destroy_context().
+ *
  * @param context A pointer to the context of the container
  * @param container A pointer to the container. It can already be invalid.
  *
