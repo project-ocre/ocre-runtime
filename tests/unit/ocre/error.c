@@ -143,6 +143,12 @@ static void test_control_characters(void)
 	ocre_error_set(&e, OCRE_ERROR_FAILED, "a\nb\x1b[31m\x7f\t\xc3\xa9");
 	TEST_ASSERT_EQUAL_STRING("a?b?[31m??\xc3\xa9", e.text);
 	ocre_error_clear(&e);
+
+	/* U+0080, U+009B, U+009F, U+00A0, and a character that has the same byte at the end as the second one */
+
+	ocre_error_set(&e, OCRE_ERROR_FAILED, "\xc2\x80|\xc2\x9b|\xc2\x9f|\xc2\xa0|\xc3\x9b|\xc2");
+	TEST_ASSERT_EQUAL_STRING("??|??|??|\xc2\xa0|\xc3\x9b|\xc2", e.text);
+	ocre_error_clear(&e);
 }
 
 static void test_without_memory(void)

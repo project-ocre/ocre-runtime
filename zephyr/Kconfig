@@ -623,7 +623,7 @@ config OCRE_MAX_COMMANDS
     default 4
     range 2 32
     help
-        Including the ones that wait for a container, in all the shells. Each one uses 8 file descriptors, and a thread
+        Including the ones that wait for a container, in all the shells. Each one uses 9 file descriptors, and a thread
         with CONFIG_DYNAMIC_THREAD_STACK_SIZE bytes of stack from the system heap. The thread stays for the next command.
 
 # The server waits for all the commands together. The thread for the network waits for its clients in the same way, and

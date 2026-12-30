@@ -36,6 +36,12 @@ static char *make_text(const char *format, va_list args)
 		for (char *c = text; *c; c++) {
 			if ((unsigned char)*c < ' ' || *c == 0x7f) {
 				*c = '?';
+			} else if ((unsigned char)*c == 0xc2 && (unsigned char)c[1] >= 0x80 &&
+				   (unsigned char)c[1] < 0xa0) {
+				/* From U+0080 to U+009F, there are more of them. One is the same as ESC and '['. */
+
+				*c++ = '?';
+				*c = '?';
 			}
 		}
 	}

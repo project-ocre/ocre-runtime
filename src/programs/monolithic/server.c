@@ -212,7 +212,7 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 	} while (n > 0 && len < size && !ocre_ipc_find_end(data, len));
 
 	const bool too_many = n < 0 && errno == EPROTO;
-	const bool no_files = n < 0 && errno == EMFILE;
+	const int no_files = n < 0 && (errno == EMFILE || errno == ENOMEM) ? errno : 0;
 
 	if (n > 0) {
 		ocre_ipc_decode(data, len, false, request);
@@ -223,7 +223,7 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 	if (!data) {
 		ocre_ipc_add(request, "message", "Not enough memory");
 	} else if (no_files) {
-		ocre_ipc_add(request, "message", strerror(EMFILE));
+		ocre_ipc_add(request, "message", strerror(no_files));
 	}
 
 	if (!request->error && ocre_ipc_get(request, "streams")) {

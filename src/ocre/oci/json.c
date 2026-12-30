@@ -19,9 +19,48 @@
 
 #include "../../core_json/core_json.c"
 
+/* coreJSON accepts a list or an object just after another value, without a comma, as in {"a":"b"{},"c":1}. Then it does
+ * not find what comes after it. So check that something is before each value. Everything else in the document is valid.
+ */
+static bool has_all_commas(const char *text, size_t size)
+{
+	bool expects_value = true;
+
+	for (size_t i = 0; i < size; i++) {
+		if (strchr(" \t\r\n", text[i])) {
+			continue;
+		}
+
+		if (strchr(",:}]", text[i])) {
+			expects_value = text[i] == ',' || text[i] == ':';
+			continue;
+		}
+
+		if (!expects_value) {
+			return false;
+		}
+
+		if (text[i] == '"') {
+			for (i++; text[i] != '"'; i++) {
+				i += text[i] == '\\';
+			}
+		} else if (text[i] != '{' && text[i] != '[') {
+			/* A number, true, false or null */
+
+			while (i + 1 < size && !strchr(" \t\r\n,:}]{[\"", text[i + 1])) {
+				i++;
+			}
+		}
+
+		expects_value = text[i] == '{' || text[i] == '[';
+	}
+
+	return true;
+}
+
 int ocre_oci_json_parse(const char *text, size_t size, struct ocre_oci_json *object)
 {
-	if (!size || JSON_Validate(text, size) != JSONSuccess) {
+	if (!size || JSON_Validate(text, size) != JSONSuccess || !has_all_commas(text, size)) {
 		return -1;
 	}
 

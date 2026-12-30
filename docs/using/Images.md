@@ -233,7 +233,7 @@ ocre load http://192.168.1.10:8000/hello.tar
 - **The name is in the file.** If it has none, or if you want another one, use `-t NAME`.
 - If there is already an image with this name, the new one takes the name. Check [what happens with the old one](#a-new-version-of-an-image).
 - If the file has several images, all of them are loaded. Then `-t` is not possible.
-- If the image has several platforms, only the one that this Ocre runs is stored. `--platform` chooses another one.
+- If the image has several platforms, only the one that this Ocre runs is stored. `--platform` chooses another one. If several of them fit, for example a program for `wasip1/wasm` and one that is compiled for this processor, there has to be space for all of these until the end. Then only one stays.
 - A file of `ocre save` and `ocre-image` begins with the list of its content. So Ocre only stores what it needs, and knows immediately if [the space](#the-space) is not enough. The files of Docker have this list at the end. From the standard input or a URL, Ocre has to store everything first, and then removes what it does not need.
 
 ### To a device
