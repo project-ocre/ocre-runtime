@@ -326,6 +326,8 @@ packages/build.sh rpm
 
 The packages are in `build/packages`, each one with its [SBOM](../contributing/Sbom.md), which lists what is in it. They are for the processor of your computer. For another one, add for example `linux/arm64`.
 
+If the source code is not the one of a release, their version has the time and the commit, such as `0.9.0~git202612301200.1a2b3c4`. It is older than `0.9.0`, so the release replaces them.
+
 The script first makes the manual pages from the documentation, in `build/man`. [Render the documentation](../contributing/RenderDocs.md#manual-pages) explains how.
 
 The build is in the oldest distribution that is supported, so the packages also work in the newer ones. To test them, check [Package tests](../contributing/tests/PackageTests.md).

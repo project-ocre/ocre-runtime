@@ -6,6 +6,24 @@
 
 set -e
 
+# If the daemon has failed, there can still be containers, and nobody could control them anymore. The first signal is
+# the one of "ocre stop".
+end_containers() {
+    group=$(systemctl show --property=ControlGroup --value ocred.service) || return 0
+    [ -n "$group" ] || return 0
+
+    for signal in TERM KILL; do
+        i=0
+        while grep -qs . "/sys/fs/cgroup$group/cgroup.procs" "/sys/fs/cgroup/systemd$group/cgroup.procs"; do
+            [ $i -gt 0 ] || systemctl kill --signal=$signal ocred.service || return 0
+            i=$((i + 1))
+            [ $i -le 60 ] || break
+            sleep 0.2
+        done
+    done
+}
+
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop ocred.service > /dev/null || true
+    end_containers
 fi

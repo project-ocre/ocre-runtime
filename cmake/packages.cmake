@@ -9,7 +9,15 @@ set(CPACK_PACKAGE_NAME ocre)
 set(CPACK_PACKAGE_VENDOR "Project Ocre")
 set(CPACK_PACKAGE_CONTACT "Project Ocre <Ocre-TSC@lists.lfedge.org>")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/project-ocre/ocre-runtime")
+
+# A package that is not from a release has a lower version than the next one, so the release replaces it
+set(OCRE_PACKAGE_VERSION "" CACHE STRING "The version of the packages. If it is empty, it is the one of Ocre")
 set(CPACK_PACKAGE_VERSION ${OCRE_VERSION})
+
+if(OCRE_PACKAGE_VERSION)
+    set(CPACK_PACKAGE_VERSION ${OCRE_PACKAGE_VERSION})
+endif()
+
 set(CPACK_PACKAGING_INSTALL_PREFIX ${CMAKE_INSTALL_PREFIX})
 set(CPACK_STRIP_FILES TRUE)
 
@@ -30,7 +38,7 @@ set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_RELEASE 1)
 set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
 # CPack has only one for all the packages. ocre-client only needs a part of it.
-set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-1-Clause AND BSD-2-Clause AND ISC AND MIT")
+set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-1-Clause AND BSD-2-Clause AND CC0-1.0 AND MIT")
 
 # These belong to other packages
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION

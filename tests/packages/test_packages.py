@@ -360,6 +360,13 @@ class PackageTest(Machine):
         version = (ROOT / "src/common/version.h").read_text().split('"')[1]
         self.assertIn(f"Ocre version: {version}\n",
                       self.run_command("ocre version"))
+        # Only the packages of a release have the same version as it. The others are older than it for apt and dnf.
+        names = self.run_command(
+            "dpkg-query -W -f '${Version}\\n' 'ocre-*'" if args.kind == "deb" else "rpm -qa --qf '%{VERSION}\\n' 'ocre-*'")
+        released = f"## [{version}]" in (ROOT / "CHANGELOG.md").read_text()
+        for name in filter(None, names.splitlines()):
+            self.assertRegex(name, f"^{re.escape(version)}(-1)?$" if released
+                             else rf"^{re.escape(version)}~git\d{{12}}\.[0-9a-f]+(-1)?$")
         for package in self.packages:
             self.check_files(package)
         self.assertEqual("", self.run_command(
@@ -643,9 +650,18 @@ class Daemon(PackageTest, unittest.TestCase):
         self.assertEqual(set(), self.processes())
 
     def check_removal(self):
+        # Also if the daemon has failed, and only its containers are left
+        self.run_command("mkdir -p /run/systemd/system/ocred.service.d && printf '[Service]\\nRestart=no\\n' > "
+                         "/run/systemd/system/ocred.service.d/test.conf && systemctl daemon-reload")
+        self.run_command(f"kill -KILL {self.property('MainPID')}")
+        self.wait_for(lambda: self.property("ActiveState")
+                      == "failed", "The daemon has not failed")
+        self.assertEqual({"ocre"}, self.processes())
         self.remove(*self.packages)
         self.purge()
         self.assertEqual(set(), self.processes())
+        self.assertEqual("", self.run_command(
+            "rm -r /run/systemd/system/ocred.service.d; systemctl daemon-reload"))
         # The files still belong to somebody
         self.assertEqual("700 ocre:ocre", self.stat("/var/lib/ocre"))
         self.assertEqual("", self.run_command(

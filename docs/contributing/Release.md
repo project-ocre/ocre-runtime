@@ -95,6 +95,8 @@ Then the workflow builds the OCI image again from the tag, tests it, and writes 
 
 After the release is published, never change the tag or the files. If there is an error, make a new release.
 
+Then open a pull request that sets the next version in `src/common/version.h`, such as 0.9.1. If it is not in the changelog yet, the packages of `main` get a version that is older than this release will be, such as `0.9.1~git202701161200.1a2b3c4`. Without this step, they would have the version of the release that is already there, and `apt` could keep the old program.
+
 ### If the OCI image fails
 
 The release is already public then, and everything else in it is complete. Only the image is missing. It comes last because it is built from the tag, and the same tests have already passed before the draft.
