@@ -931,6 +931,14 @@ static int pull_image(const struct local *local, const struct ocre_ipc_message *
 		.arg = answer,
 	};
 
+	if (ocre_ipc_get(request, "if_registry")) {
+		const int possible = ocre_image_pull_is_possible(local->workdir, ocre_ipc_get(request, "name"), error);
+
+		if (possible <= 0) {
+			return possible;
+		}
+	}
+
 	int lock = clean_images(local, true, error);
 	if (lock < 0) {
 		return -1;

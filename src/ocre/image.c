@@ -31,6 +31,7 @@
 #include "oci/signature.h"
 #include "oci/store.h"
 #include "ocre.h"
+#include "registry/settings.h"
 #include "util/config_directory.h"
 #include "util/directory.h"
 #include "util/string_array.h"
@@ -50,6 +51,60 @@ static char *get_images_dir(const char *workdir, struct ocre_error *error)
 	}
 
 	return path;
+}
+
+int ocre_image_find(const char *workdir, const char *images_dir, const char *name, uint8_t *digest, char **found,
+		    struct ocre_error *error)
+{
+	char *full_name = NULL;
+	struct ocre_error problem = {0};
+
+	/* Without looking at the settings: a mistake there does not matter for an image that the user has loaded */
+
+	if (strchr(name, '@')) {
+		/* Only the digest counts */
+
+		return ocre_oci_store_find(images_dir, name, digest, found, error);
+	}
+
+	int ret = ocre_oci_store_find_exact(images_dir, name, digest, found, error);
+
+	if (ret) {
+		return ret > 0 ? 0 : -1;
+	}
+
+	const int completed =
+		ocre_registry_complete_name(ocre_util_get_config_directory(workdir), name, &full_name, error);
+
+	if (completed <= 0) {
+		return completed ? -1 : ocre_oci_store_find(images_dir, name, digest, found, error);
+	}
+
+	/* The one that "ocre pull" gets. Only after it, the names that Docker and Podman use in their files. */
+
+	ret = ocre_oci_store_find(images_dir, full_name, digest, found, &problem);
+
+	if (ret && problem.code == OCRE_ERROR_NOT_FOUND) {
+		struct ocre_error other = {0};
+
+		ret = ocre_oci_store_find(images_dir, name, digest, found, &other);
+
+		if (ret && other.code != OCRE_ERROR_NOT_FOUND) {
+			ocre_error_clear(&problem);
+			problem = other;
+		} else {
+			ocre_error_clear(&other);
+		}
+	}
+
+	if (ret) {
+		ocre_error_set(error, problem.code, "%s", problem.text);
+	}
+
+	ocre_error_clear(&problem);
+	free(full_name);
+
+	return ret;
 }
 
 static void get_digest(const uint8_t *digest, char *text)
@@ -167,7 +222,7 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 		return -1;
 	}
 
-	if (!name || !ocre_oci_store_find(images_dir, name, digest, &complete_name, error)) {
+	if (!name || !ocre_image_find(workdir, images_dir, name, digest, &complete_name, error)) {
 		struct listing listing = {
 			.digest = name ? digest : NULL,
 			.name = complete_name,
@@ -317,7 +372,7 @@ int ocre_image_inspect(const char *workdir, const char *name,
 		return -1;
 	}
 
-	if (ocre_oci_store_find(images_dir, name, digest, NULL, error)) {
+	if (ocre_image_find(workdir, images_dir, name, digest, NULL, error)) {
 		goto finish;
 	}
 
@@ -383,7 +438,7 @@ int ocre_image_tag(const char *workdir, const char *name, const char *new_name, 
 	char *images_dir = get_images_dir(workdir, error);
 	char *complete_name = images_dir ? ocre_oci_reference_get_name(new_name, error) : NULL;
 
-	if (complete_name && !ocre_oci_store_find(images_dir, name, digest, NULL, error)) {
+	if (complete_name && !ocre_image_find(workdir, images_dir, name, digest, NULL, error)) {
 		ret = ocre_oci_names_set(images_dir, complete_name, digest);
 
 		if (ret) {
@@ -460,7 +515,7 @@ int ocre_image_remove(const char *workdir, const char *name, const struct ocre_i
 		return -1;
 	}
 
-	if (ocre_oci_store_find(images_dir, name, digest, &complete_name, &problem)) {
+	if (ocre_image_find(workdir, images_dir, name, digest, &complete_name, &problem)) {
 		ret = problem.code == OCRE_ERROR_NOT_FOUND ? remove_old_file(images_dir, name, error) : 1;
 
 		if (ret > 0) {
@@ -697,9 +752,40 @@ int ocre_image_save(const char *workdir, const char *const *names, int fd, struc
 		return -1;
 	}
 
-	const int rc = ocre_oci_save(images_dir, names, fd, error);
+	size_t count = 0;
+	int ret = -1;
 
+	while (names[count]) {
+		count++;
+	}
+
+	/* The file has the names that the images really have */
+
+	char **found = calloc(count + 1, sizeof(char *));
+
+	for (size_t i = 0; found && i < count; i++) {
+		uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+
+		if (ocre_image_find(workdir, images_dir, names[i], digest, &found[i], error) ||
+		    (!found[i] && !(found[i] = strdup(names[i])))) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			goto finish;
+		}
+	}
+
+	if (found) {
+		ret = ocre_oci_save(images_dir, (const char *const *)found, fd, error);
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
+
+finish:
+	for (size_t i = 0; found && i < count; i++) {
+		free(found[i]);
+	}
+
+	free(found);
 	free(images_dir);
 
-	return rc;
+	return ret;
 }

@@ -16,8 +16,12 @@
 #include "image_pull.h"
 #include "oci/load.h"
 #include "oci/reference.h"
+#include "oci/store.h"
+#include "ocre.h"
 #include "registry/client.h"
+#include "registry/settings.h"
 #include "util/config_directory.h"
+#include "util/directory.h"
 
 struct ocre_image_pull {
 	struct ocre_oci_reference reference;
@@ -25,7 +29,8 @@ struct ocre_image_pull {
 	struct ocre_registry *registry;
 	struct ocre_oci_load *load;
 	struct ocre_oci_descriptor image;
-	char *text; /* The document of the image. The registry had to send it to tell the digest. */
+	char *full_name; /* If the user gave one without a registry */
+	char *text;	 /* The document of the image. The registry had to send it to tell the digest. */
 };
 
 static int fetch(void *arg, const struct ocre_oci_descriptor *part, int fd, struct ocre_error *error)
@@ -84,6 +89,47 @@ static int parse_name(const char *name, struct ocre_oci_reference *reference, st
 	return 0;
 }
 
+/* As ocre_oci_reference_parse(), but also for a name that is not valid */
+static bool has_registry(const char *name)
+{
+	const size_t len = strcspn(name, "/");
+
+	return name[len] && strcspn(name, ".:") < len;
+}
+
+int ocre_image_pull_is_possible(const char *workdir, const char *name, struct ocre_error *error)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	char *full_name = NULL;
+
+	if (has_registry(name)) {
+		return 1;
+	}
+
+	/* An image that the user has loaded or named here is the one that the container gets */
+
+	char *images_dir = ocre_util_path("%s/" OCRE_IMAGES_DIR, workdir);
+
+	if (!images_dir) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	const int is_here = ocre_oci_store_find_exact(images_dir, name, digest, NULL, error);
+
+	free(images_dir);
+
+	if (is_here) {
+		return is_here < 0 ? -1 : 0;
+	}
+
+	const int ret = ocre_registry_complete_name(ocre_util_get_config_directory(workdir), name, &full_name, error);
+
+	free(full_name);
+
+	return ret;
+}
+
 struct ocre_image_pull *ocre_image_pull_start(const char *workdir, const char *name, int messages_fd,
 					      const struct ocre_image_options *options, struct ocre_error *error)
 {
@@ -105,7 +151,15 @@ struct ocre_image_pull *ocre_image_pull_start(const char *workdir, const char *n
 
 	const struct ocre_image_source source = {.fetch = fetch, .find_signatures = find_signatures, .arg = pull};
 
+	if (ocre_registry_complete_name(pull->options.config_dir, name, &pull->full_name, error) < 0) {
+		free(pull);
+		return NULL;
+	}
+
+	name = pull->full_name ? pull->full_name : name;
+
 	if (parse_name(name, &pull->reference, error)) {
+		free(pull->full_name);
 		free(pull);
 		return NULL;
 	}
@@ -148,6 +202,7 @@ void ocre_image_pull_end(struct ocre_image_pull *pull)
 	/* It does not use the reference and the options anymore when it is closed */
 
 	ocre_oci_reference_free(&pull->reference);
+	free(pull->full_name);
 	free(pull);
 	ocre_registry_close(registry);
 }

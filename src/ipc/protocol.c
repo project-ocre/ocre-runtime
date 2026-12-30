@@ -46,8 +46,11 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1", "streams=inside"}, 1, true, true},
 	[OCRE_IPC_IMAGES] = {"images", {"name"}, 0, false, false},
 	[OCRE_IPC_INSPECT_IMAGE] = {"inspect_image", {"name"}, 1, false, false},
-	[OCRE_IPC_PULL] =
-		{"pull", {"name", "platform", "plain_http=1", "streams=inside", "terminal_stderr=1"}, 1, true, true},
+	[OCRE_IPC_PULL] = {"pull",
+			   {"name", "platform", "plain_http=1", "if_registry=1", "streams=inside", "terminal_stderr=1"},
+			   1,
+			   true,
+			   true},
 	[OCRE_IPC_LOAD] = {"load", {"name", "url", "platform", "streams=inside", "terminal_stderr=1"}, 0, true, true},
 	[OCRE_IPC_SAVE] = {"save", {"name*", "streams=inside"}, 1, true, true},
 	[OCRE_IPC_TAG_IMAGE] = {"tag_image", {"name", "new_name"}, 2, false, false},

@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 struct ocre_error;
 struct ocre_image;
@@ -36,6 +37,15 @@ struct ocre_image_users {
 	int (*find)(void *arg, const char *digest, char **id, struct ocre_error *error);
 	void *arg;
 };
+
+/**
+ * @brief Find an image by its name, also with the default registry of the user, or by its digest
+ *
+ * As ocre_oci_store_find(). The first choice is an image with exactly this name, and then the one of the default
+ * registry, as for ocre_image_pull_is_possible().
+ */
+int ocre_image_find(const char *workdir, const char *images_dir, const char *name, uint8_t *digest, char **found,
+		    struct ocre_error *error);
 
 /**
  * @brief Call a function for each image, or only for the ones with this name or digest

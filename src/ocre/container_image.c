@@ -18,6 +18,7 @@
 #include "container_config.h"
 #include "container_files.h"
 #include "container_image.h"
+#include "image.h"
 #include "oci/digest.h"
 #include "oci/files.h"
 #include "oci/keys.h"
@@ -27,6 +28,7 @@
 #include "oci/signature.h"
 #include "oci/store.h"
 #include "ocre.h"
+#include "registry/settings.h"
 #include "util/config_directory.h"
 #include "util/directory.h"
 #include "util/string_array.h"
@@ -105,10 +107,16 @@ char *ocre_container_image_find(const char *context_workdir, const char *text, s
 	}
 
 	struct ocre_error problem = {0};
-	const int rc = ocre_oci_store_find(images_dir, text, bytes, NULL, &problem);
+	const int rc = ocre_image_find(context_workdir, images_dir, text, bytes, NULL, &problem);
 
 	if (rc) {
-		if (problem.code == OCRE_ERROR_NOT_FOUND && is_local_name(text)) {
+		char *full_name = NULL;
+
+		/* With a default registry, the text already has the name that is missing */
+
+		if (problem.code == OCRE_ERROR_NOT_FOUND && is_local_name(text) &&
+		    ocre_registry_complete_name(ocre_util_get_config_directory(context_workdir), text, &full_name,
+						NULL) <= 0) {
 			const char *last = strrchr(text, '/');
 
 			ocre_error_set(error, OCRE_ERROR_NOT_FOUND,
@@ -120,6 +128,7 @@ char *ocre_container_image_find(const char *context_workdir, const char *text, s
 		}
 
 		ocre_error_clear(&problem);
+		free(full_name);
 		free(images_dir);
 
 		return NULL;

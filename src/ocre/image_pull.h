@@ -21,12 +21,19 @@ struct ocre_oci_load;
 struct ocre_image_pull;
 
 /**
+ * @brief Check if there is something to download for ocre_image_options::if_registry
+ *
+ * @return 1 if yes, 0 if the name only belongs to an image of this device, negative on failure
+ */
+int ocre_image_pull_is_possible(const char *workdir, const char *name, struct ocre_error *error);
+
+/**
  * @brief Download an image
  *
  * After this, only ocre_oci_load_finish() with ocre_image_pull_get_load() is missing.
  *
  * @param workdir The working directory
- * @param name The full name of the image
+ * @param name The name of the image. Without a registry, it is completed with the default one of the user.
  * @param messages_fd For the progress, if it is a terminal. Only on Linux
  * @param options Can be NULL
  * @param error Why it failed. Can be NULL.

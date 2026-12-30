@@ -225,7 +225,13 @@ int ocre_context_pull_image(struct ocre_context *context, const char *name, int 
 			    const struct ocre_image_options *options, struct ocre_error *error)
 {
 	check_context(context);
-	record("pull(%s fd=%d %s", name, messages_fd, options->plain_http ? "http " : "");
+
+	if (options->if_registry && !fake.has_registry) {
+		return 0;
+	}
+
+	record("pull(%s fd=%d %s%s", name, messages_fd, options->plain_http ? "http " : "",
+	       options->if_registry ? "if_registry " : "");
 
 	for (int i = 0; fake.warnings[i]; i++) {
 		options->warning(options->arg, fake.warnings[i]);

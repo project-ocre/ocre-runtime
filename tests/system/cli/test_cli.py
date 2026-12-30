@@ -1121,6 +1121,11 @@ class Images(TestCase):
         # The copy is only made once
         self.assertEqual("mine\n", self.ok(
             f"ocre run --rm {options} website read /data/a.txt"))
+        # Also if the program has removed everything, because it does not want these files anymore
+        self.ok("ocre run -d -n empty -v new:/data website delete /data/a.txt")
+        self.assertEqual("0\n", self.ok("ocre wait empty"))
+        self.ok("ocre start empty")
+        self.assertEqual("104\n", self.ok("ocre wait empty"))
         # Its own copy, which stays with the container
         # The shell of Zephyr does not take more arguments than this
         self.ok("ocre create -n c -k filesystem website read /data/a.txt read /srv/app/data/b.txt "
@@ -1514,6 +1519,57 @@ class Registries(TestCase):
         self.refuses("ocre run --rm --pull always user/missing:1.0",
                      "Failed to create container: There is no local image 'user/missing:1.0'. To download one, give "
                      "the full name, such as ghcr.io/user/missing:1.0")
+
+    def test_default_registry(self):
+        host = self.registry.host
+        # Nobody has chosen one
+        self.refuses("ocre run --rm cli:1.0 out hello",
+                     "Failed to create container: There is no local image 'cli:1.0'. To download one, give the full "
+                     "name, such as ghcr.io/user/cli:1.0")
+        self.assertEqual([], self.registry.requests)
+        self.write_settings(f"{host}=plain-http,default=user")
+        # This is also a local image with this name, so there is no need for a download
+        docker = "docker.io/library/cli:1.0"
+        self.ok(f"ocre image tag cli {docker}")
+        self.assertEqual("hello\n", self.ok("ocre run --rm cli:1.0 out hello"))
+        self.assertEqual([], self.registry.requests)
+        # But the registry that the user has chosen comes first
+        output = self.ok(
+            "ocre run --rm --pull always cli:1.0 out hello", timeout=60)
+        self.assertEqual("hello\n", re.sub(
+            r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+        self.assertEqual(self.digest, self.images()[self.name][0])
+        self.assertIn(f"digest: {self.digest}\n",
+                      self.ok("ocre image inspect cli:1.0"))
+        # Without it, this is still a name for that one
+        self.ok(f"ocre image rm {self.name}")
+        self.ok("ocre run --rm --pull never cli:1.0 out hello")
+        self.ok(f"ocre image rm {docker}")
+        self.assertDownloaded(self.digest, "ocre pull cli:1.0")
+        self.assertNotIn("cli:1.0", self.images())
+        # It is here now, so nobody asks the registry
+        self.registry.requests.clear()
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm cli:1.0 out hello"))
+        self.assertEqual([], self.registry.requests)
+        self.assertDownloaded(self.digest, "ocre pull cli:1.0")
+        self.refuses("ocre run --rm missing:1.0",
+                     f"Failed to pull 'missing:1.0': '{host}/user/missing:1.0' does not exist, or it is private")
+        self.refuses("ocre run --rm --pull never missing:1.0",
+                     f"Failed to create container: Image '{host}/user/missing:1.0' does not exist")
+        # The name that the user gives to another image comes first, also with "always"
+        self.ok("ocre image tag cli cli:1.0")
+        self.registry.requests.clear()
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm --pull always cli:1.0 out hello"))
+        self.assertEqual([], self.registry.requests)
+        self.ok("ocre image rm cli:1.0")
+        self.write_settings(f"{host}=default", "ghcr.io=default")
+        self.refuses("ocre pull cli:1.0",
+                     f"Failed to pull 'cli:1.0': Both '{host}' and 'ghcr.io' are the default registry")
+        # This does not matter for an image that is already here with this name
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm --pull always cli out hello"))
 
     def log_in(self, password):
         """Type the password. Returns what the command tells, and if it was accepted."""
@@ -3248,10 +3304,15 @@ class NuttxDaemon(TestCase):
                 ("remove_image%name=cli",
                  "in_use\nmessage=Image 'cli' is used by container 'c'"),
                 ("unpause%id=c", "not_running\nmessage=Container 'c' is not paused"),
+                ("stop%id=c%wait=1x",
+                 "failed\nmessage='1x' is not a number of milliseconds"),
+                ("kill%id=c%wait=x", "failed\nmessage='x' is not a number of milliseconds"),
                 ("create%image=cli%device=/a=missing", "failed\nmessage=There is no driver 'missing'")):
             with self.subTest(text):
                 self.assertEqual(
                     f"ocre 1 error {expected}\n\n", self.request(text))
+        # None of them has changed anything
+        self.assertStatus("RUNNING", "c")
         self.assertEqual("ocre 1 ok\n\n", self.request("kill%id=c"))
         self.assertEqual("ocre 1 ok\nsignal=9\n\n", self.request("wait%id=c"))
         self.assertEqual("ocre 1 error not_running\nmessage=Container 'c' is not running\n\n",
@@ -3814,6 +3875,22 @@ class Stop(TestCase):
                 self.assertEqual("4\n", self.ok("ocre wait c"))
                 output = self.ok("ocre logs c")
                 self.assertTrue(output.endswith("stopping\ngoodbye\n"), output)
+
+    @needs("has_two_terminals")
+    def test_paused_while_it_stops(self):
+        # To finish its work, it needs a message
+        self.ok("ocre run -d -n c -D /go=messages,topic=go cli open /go "
+                "on-stop continue out ready wait next /go 1 exit 3")
+        self.wait_until_ready()
+        second.start_command("ocre stop -t 60 c")
+        self.wait_for_log("c", "ready\nstopping\n")
+        self.ok("ocre pause c")
+        self.ok("ocre run --rm -D /go=messages,topic=go cli write /go now")
+        # Whoever wants it to end does not have to know that it is paused. It does not get the signal again.
+        self.ok("ocre stop -t 20 c")
+        self.assertEqual("3\n", self.ok("ocre wait c"))
+        self.assertEqual("ready\nstopping\nnow\n", self.ok("ocre logs c"))
+        self.assertTrue(second.finish_command()[1])
 
     def test_restart_policy(self):
         self.ok("ocre run -d -n c --restart always cli out again wait")
@@ -6519,7 +6596,9 @@ class Attach(TestCase):
         # The same as if the user leaves. The container keeps running.
         self.ok("ocre run -d -n c cli tick")
         # It only notices this at the next line. Until then, it has the terminal, and NSH does not wait for that.
-        self.assertRegex(self.ok("ocre attach c 2> /dev/null | head -n 1; sleep 1"), r"^tick \d+\n$")
+        self.assertRegex(
+            self.ok("ocre attach c 2> attach.txt | head -n 1; sleep 1"), r"^tick \d+\n$")
+        self.assertNotIn("Failed", self.ok("cat attach.txt; rm attach.txt"))
         self.assertStatus("RUNNING", "c")
 
     @needs("has_redirection")

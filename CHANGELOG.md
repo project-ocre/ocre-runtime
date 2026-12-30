@@ -25,6 +25,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **An image can have [other files](docs/containers/ImageFormat.md#files-of-an-image)** than its program, and default files for a volume.
 - **[Signed images](docs/using/SignedImages.md#only-run-signed-images):** with `--only-signed-images`, or an option of the build for NuttX and Zephyr, Ocre refuses everything that no trusted key has signed. The format is the one of `cosign`.
 - **`ocre login` and `ocre logout`** for private images, and a [file](docs/using/Images.md#certificates-mirrors-and-http) for the mirrors and certificates of registries.
+- **[A default registry](docs/using/Images.md#a-default-registry)** for the names without one, so `ocre pull hello` can work as with Docker. Nothing is chosen until the user does it.
 - **`ocre image prune`** removes the images that nobody uses.
 - The [instructions of Lime1](docs/containers/BuildingImages.md#lime1).
 - **[Ocre in Docker and Podman](docs/using/OciImage.md):** an OCI image with the daemon.
@@ -43,6 +44,8 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it, until Ctrl-D.
 - **`--rm`**, to remove a container when it exits, also in the background.
 - **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`. A new or empty one gets the files that the image has at this path, except with `:ro`, where the container reads them from the image.
+- **`-e NAME`** gives the container the value that the variable has for the `ocre` command.
+- **Clear names of the processes on Linux:** `ps` shows for each one what it does, and for which container.
 - **`-v` with a single file**, and with `:ro`, so that the container cannot change it.
 - **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, a server on any port, or UDP, as a file. Other files have the addresses of a name, and the address of each client. The driver [`net`](docs/using/vfs/drivers/net.md) explains it, and its options `connect`, `listen` and `udp` allow only a part. On NuttX and Zephyr, UDP is [not enabled by default](docs/using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr). The functions for sockets still work.
 - **[AOT images](docs/containers/WritingContainers.md#aot-images)**, which are compiled to native code.

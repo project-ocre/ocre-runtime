@@ -51,14 +51,6 @@ static int pull(const struct ocre_shell_session *session, const char *name, cons
 	return -1;
 }
 
-/* A name with a registry, as in ocre_oci_reference_parse() */
-static bool is_full_name(const char *name)
-{
-	const size_t len = strcspn(name, "/");
-
-	return name[len] && strcspn(name, ".:") < len;
-}
-
 static void ignore_image(void *arg, const struct ocre_image *image)
 {
 	(void)arg;
@@ -68,9 +60,10 @@ static void ignore_image(void *arg, const struct ocre_image *image)
 int ocre_shell_pull_for_container(const struct ocre_shell_session *session, const char *policy, const char *name)
 {
 	struct ocre_error error;
-	const struct ocre_image_options options = {.warning = ocre_shell_print_warning, .arg = (void *)session};
+	const struct ocre_image_options options = {
+		.if_registry = true, .warning = ocre_shell_print_warning, .arg = (void *)session};
 
-	if (!is_full_name(name) || !strcmp(policy, "never")) {
+	if (!strcmp(policy, "never")) {
 		return 0;
 	}
 

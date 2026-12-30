@@ -37,7 +37,7 @@ Both names are the same image, and it is stored only once. `hello` is a [local n
 
 **The short name does not follow the long one.** It stays at this version. If you pull or load a newer version with the long name, only the long name gets it. To move the short name too, type the command with `tag` again. Until then, both versions are here and need space.
 
-The short name is only on this device, and Ocre never downloads it. So in a script for several devices, use the long name.
+The short name is only on this device, and Ocre never downloads it, unless there is a [default registry](#a-default-registry) with an image of this name. So in a script for several devices, use the long name.
 
 ## Names
 
@@ -69,7 +69,7 @@ A name is a *full name* if its first part, before the first `/`, has a `.` or a 
 | `user/hello:1.0` | A local name |
 | `localhost/hello:1.0` | A local name. Podman gives such names to the images that it builds |
 
-**Ocre never guesses a registry.** Docker completes `hello` to `docker.io/library/hello`, and Ocre does not. A local name is only for an image that you have [loaded](#load-an-image-from-a-file) or [named yourself](#give-a-long-name-a-short-one), so it is never downloaded:
+**Ocre never guesses a registry.** Docker completes `hello` to `docker.io/library/hello`, and Ocre does not, unless you choose a [default registry](#a-default-registry). Without it, a local name is only for an image that you have [loaded](#load-an-image-from-a-file) or [named yourself](#give-a-long-name-a-short-one), so it is never downloaded:
 
 ```text
 Failed to create container: There is no local image 'hello:1.0'. To download one, give the full name, such as ghcr.io/user/hello:1.0
@@ -77,7 +77,31 @@ Failed to create container: There is no local image 'hello:1.0'. To download one
 
 For an image of Docker Hub, write the full name, such as `docker.io/user/hello:1.0`. Images without a user are in `library`: `docker.io/hello` is refused: `There is no 'docker.io/hello'. Its name is 'docker.io/library/hello'`.
 
-If there is no image with the local name `hello:1.0`, Ocre also looks for the names that Docker and Podman use in their files: `docker.io/library/hello:1.0` and `localhost/hello:1.0`. If both are there, it does not choose: `'hello:1.0' can be 'docker.io/library/hello:1.0' or 'localhost/hello:1.0'. Write the complete name`.
+If there is no image with the local name `hello:1.0`, and none with the name of your [default registry](#a-default-registry), Ocre also looks for the names that Docker and Podman use in their files: `docker.io/library/hello:1.0` and `localhost/hello:1.0`. If both are there, it does not choose: `'hello:1.0' can be 'docker.io/library/hello:1.0' or 'localhost/hello:1.0'. Write the complete name`.
+
+### A default registry
+
+You can choose one registry for the names without one. Add `default` to its line in the [file `registries`](#certificates-mirrors-and-http):
+
+```text
+docker.io=default
+```
+
+Then `ocre pull hello` downloads `docker.io/library/hello`, and `ocre run user/hello` runs `docker.io/user/hello`, as with Docker. The image has the full name, and every command also finds it with the short one.
+
+If all your images have the same start, add it as the value. With this line, `ocre run hello-world:0.9` runs `ghcr.io/project-ocre/samples/hello-world:0.9`:
+
+```text
+ghcr.io=default=project-ocre/samples
+```
+
+| Rule | Reason |
+|---|---|
+| Only one line can have it | It must be clear where an image comes from. With two, all the downloads fail, and the message has both names |
+| An image that you have loaded or named `hello` yourself comes first | `ocre run hello` then uses it, also with `--pull always`. `ocre pull hello` still downloads the other one, but only with its full name |
+| `localhost/hello` is never completed | Podman gives such names to what it builds |
+
+There is no default registry if you do not choose one. Whoever can write to it decides what a short name runs, so use one that you trust.
 
 ### Use a digest
 
@@ -107,7 +131,7 @@ With `--pull`, you choose what `ocre run` and `ocre create` do:
 | `--pull always` | Asks the registry each time, as `ocre pull`. If the registry does not answer, the container is not created |
 | `--pull never` | Never downloads |
 
-A local name is never downloaded, also not with `always`.
+A local name is never downloaded, also not with `always`, unless there is a [default registry](#a-default-registry).
 
 - A container that exists never downloads anything, also not when it starts again. Check [what happens](#a-new-version-of-an-image) if you download a new version of its image.
 - If the connection is lost, Ocre connects again and continues where it was, up to 5 times for each part of the image. If this does not help, or if the server is [too slow](cli/ocre.md#ocre-image-pull), the download fails, and the next one starts at the beginning.
@@ -162,6 +186,7 @@ docker.io=mirror=registry.example.com/hub
 | `ca=FILE` | Also trust the certificates in this file, in the PEM format, but only for this registry. Ocre then uses https for it, also for `localhost` |
 | `mirror=NAME` | First ask this registry for the image. If it does not have a part of it, does not answer, or sends wrong data, ask the real one for this part. The value is the name of the registry, and maybe a path, without `https://`. With the example, `docker.io/user/hello` is looked for in `registry.example.com/hub/user/hello`. The image keeps its own name |
 | `plain-http` | Use http, as with the option `--plain-http`. This is the only way for `ocre run` |
+| `default` or `default=PATH` | Use this registry for the [names without one](#a-default-registry). Only one line can have it |
 
 Several options are separated by a comma, and `,`, `=` and `\` in a value have a `\` before them, as in the option [`-D`](vfs/Mounting.md#the-option). A line that begins with `#` is a comment.
 

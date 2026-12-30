@@ -40,6 +40,7 @@ struct fake_ocre {
 	const char *fields[8];	   /**< What an image says: a name, and its value, and so on */
 	const char *loaded[3];	   /**< The names of the images in a file */
 	const char *warnings[3];   /**< About the image of a new container */
+	bool has_registry;	   /* There can be something to download before a container is created */
 	const char *saved_content; /**< What is written to a file with images */
 
 	int result; /**< Returned by the functions that change something. Zero is success. */
