@@ -105,7 +105,7 @@ endif
 # The public keys that sign the images, in the same way
 
 TRUST_FILES = $(subst ",,$(CONFIG_OCRE_TRUST_FILES))
-CFLAGS += ${DEFINE_PREFIX}OCRE_HAS_FIRMWARE_KEYS ${INCDIR_PREFIX}$(CURDIR)/generated
+CFLAGS += ${DEFINE_PREFIX}OCRE_HAS_FIRMWARE_KEYS
 
 generated/trusted_keys.inc: ocre FORCE
 	$(Q) mkdir -p generated
@@ -264,6 +264,16 @@ ifeq ($(wildcard ocre/.git),)
 endif
 
 include $(APPDIR)/Application.mk
+
+# NuttX does not know what the sources in other directories include, because their names in Make.dep are without the
+# directory. So say it here. Otherwise, the firmware keeps old keys and certificates if only the content of a file is new.
+
+$(COBJS) $(MAINCOBJ): $(shell find -L ocre/src -name '*.h' 2>/dev/null)
+$(filter $(SRC)/ocre/oci/keys.c%,$(COBJS)): generated/trusted_keys.inc
+
+ifeq ($(CONFIG_OCRE_DOWNLOAD_HTTPS),y)
+$(filter $(SRC)/platform/nuttx/download.c%,$(COBJS)): generated/ca_certificates.inc
+endif
 
 # "make" only does the context the first time, but the API can change
 
