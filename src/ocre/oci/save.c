@@ -143,14 +143,15 @@ static char *get_media_type(const char *text, size_t size, const char *default_t
 	return type;
 }
 
-/* Docker only looks at the first annotation, and the others at the second one. The characters of a name need no escape
- * in JSON.
+/* Docker only looks at the first annotation, and the others at the second one, which is only the tag. The characters of
+ * a name need no escape in JSON.
  */
 static int add_index_entry(struct save *save, const char *type, const char *hex, size_t size, const char *name)
 {
+	const char *tag = name ? strrchr(name, ':') : NULL;
 	char *annotations = name ? ocre_util_path(",\"annotations\":{\"io.containerd.image.name\":\"%s\","
 						  "\"org.opencontainers.image.ref.name\":\"%s\"}",
-						  name, name)
+						  name, tag ? tag + 1 : name)
 				 : strdup("");
 	char *index = annotations && type
 			      ? ocre_util_path("%s%s{\"mediaType\":\"%s\",\"digest\":\"sha256:%s\",\"size\":%zu%s}",
