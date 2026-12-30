@@ -6478,6 +6478,57 @@ class Attach(TestCase):
         self.assertLeft(first)
         self.assertEqual("hello\n\x18x\n", self.ok("ocre logs c"))
 
+    # The terminal of the container is only on Linux
+    @needs("has_linux_devices")
+    @needs("has_two_terminals")
+    def test_input_from_a_file(self):
+        # What means something in a terminal arrives as it is, and so does a line that is too long for one
+        special = bytes(range(256))
+        data = b"one\n" + special + b"\r\n\x03\n\x04\n" + \
+            b"0123456789" * 1000 + b"\nno end"
+        source = os.path.join(target.directory, "input.bin")
+        log = os.path.join(target.directory, "log.bin")
+        pathlib.Path(source).write_bytes(data)
+        self.ok("ocre run -d -i -n c cli cat")
+        second.start_command(f"ocre attach c < {source} > /dev/null")
+        for _ in range(100):
+            self.ok(f"ocre logs c > {log}")
+            if len(pathlib.Path(log).read_bytes()) >= len(data):
+                break
+            first.wait(0.1)
+        self.assertEqual(data, pathlib.Path(log).read_bytes())
+        self.ok("ocre kill c")
+        second.finish_command()
+
+    @needs("has_linux_devices")
+    @needs("has_two_terminals")
+    def test_input_that_nobody_reads(self):
+        lines = b"x" * 63 + b"\n"
+        source = os.path.join(target.directory, "input.bin")
+        pathlib.Path(source).write_bytes(lines * 5000)
+        self.ok("ocre run -d -i -n c cli tick")
+        # The output is still there
+        second.start_command(f"ocre attach c < {source}")
+        for _ in range(5):
+            second.expect("tick ")
+        # And the keys work, also after somebody has pasted a long text
+        self.ok("ocre pause c")
+        self.attach(first)
+        first.paste((lines * 3000).decode().replace("\n", "\r"))
+        first.type(CTRL_X + "d")
+        output, success = first.finish_command()
+        self.assertIn("Container 'c' is still running\n", output)
+        self.assertTrue(success)
+        self.ok("ocre unpause c")
+        for _ in range(5):
+            second.expect("tick ")
+        self.attach(first)
+        first.paste((lines * 3000).decode().replace("\n", "\r"))
+        first.type(CTRL_C)
+        first.finish_command()
+        self.assertEqual("137\n", self.ok("ocre wait c"))
+        second.finish_command()
+
     def test_end_of_the_input(self):
         self.ok("ocre run -d -i -n c cli cat out end")
         self.attach(first)

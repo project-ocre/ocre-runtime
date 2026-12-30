@@ -368,7 +368,7 @@ ocre run -d -i -n my_cat cat
 ocre attach my_cat
 ```
 
-The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, it is sent without looking for any special keys.
+The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, the container gets all of it as it is, without any special keys. On Linux, the output then also has what was sent, because the input of the container is a terminal. If the container does not read, the keys to leave and Ctrl-C still work, but only the first 64 KB or more that you type are kept for it on Linux.
 
 <!-- only: nuttx, zephyr -->
 
@@ -376,6 +376,8 @@ There are some differences on NuttX and Zephyr:
 
 - Whoever types a line sees it immediately, and the others only see what the container answers.
 - A line can have at most 127 characters.
+- If the input is not a terminal, the output only has what the container writes, and not what was sent.
+- If the container does not read, much less is kept for it than on Linux: a few hundred characters on Zephyr. What you type after them is lost.
 - After Ctrl-D, the container cannot read anything more until it starts again, also if somebody else is attached. On Linux, it can read again after it.
 - On Zephyr, the output and the errors are both written to the shell.
 - It is not possible with MCUmgr on Zephyr, because there is no keyboard.
