@@ -17,8 +17,8 @@
  * @file
  * @brief The public keys of the people whose images are accepted
  *
- * Each one is a file with the ending ".pem" in the directory "trust" of the configuration. A firmware can have more of
- * them in itself.
+ * They are in the directory "trust" of the configuration. Each file there has to be a key in the PEM format, except if
+ * its name begins with a '.'. A firmware can have more of them in itself.
  */
 
 struct ocre_error;

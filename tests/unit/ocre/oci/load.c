@@ -7,6 +7,8 @@
 
 /* Files with images are stored, as the programs in data/make_images.sh have written them */
 
+#define _GNU_SOURCE
+
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -652,6 +654,167 @@ static void test_signature(void)
 		tearDown();
 		setUp();
 	}
+}
+
+/* Get a file of the archive. The caller must not free it. */
+static const char *find_in_archive(const char *name, size_t *size)
+{
+	for (size_t i = 0; i + 512 <= tar.size && tar.data[i];) {
+		const char *header = (const char *)tar.data + i;
+
+		*size = strtoul(header + 124, NULL, 8);
+
+		if (!strcmp(header, name)) {
+			return header + 512;
+		}
+
+		i += 512 + (*size + 511) / 512 * 512;
+	}
+
+	TEST_FAIL_MESSAGE(name);
+
+	return NULL;
+}
+
+/* Returns a bundle of signatures.txt, to be freed */
+static char *read_bundle(const char *name)
+{
+	struct bytes lines = read_data("signatures.txt");
+
+	bytes_add(&lines, "", 1);
+
+	char *line = strstr((char *)lines.data, name);
+
+	TEST_ASSERT_NOT_NULL(line);
+	line = strchr(line, '\t') + 1;
+
+	char *bundle = strndup(line, strcspn(line, "\n"));
+
+	bytes_free(&lines);
+
+	return bundle;
+}
+
+/* Make the file of an image with the first signature this number of times, each one with more spaces, and then the last
+ * one.
+ */
+static void sign_often(const char *first, int count, const char *last)
+{
+	size_t size;
+	struct bytes archive = {0};
+	struct bytes entries = {0};
+
+	tar = read_archive("ocre-image.tar.gz");
+
+	const char *index = find_in_archive("index.json", &size);
+	const char *start = memchr(index, '[', size);
+	const char *end = memrchr(index, ']', size);
+
+	bytes_add(&entries, start + 1, (size_t)(end - start - 1));
+
+	/* Everything except this file, and the empty blocks at the end */
+
+	const char *next = index + (size + 511) / 512 * 512;
+	size_t end_size = 0;
+
+	bytes_add(&archive, tar.data, (size_t)(index - 512 - (const char *)tar.data));
+
+	while (next[end_size]) {
+		end_size += 512 + (strtoul(next + end_size + 124, NULL, 8) + 511) / 512 * 512;
+	}
+
+	bytes_add(&archive, next, end_size);
+
+	for (int i = 0; i <= count; i++) {
+		char hex[65];
+		char text[1024];
+		char *bundle = read_bundle(i < count ? first : last);
+		const int len = snprintf(NULL, 0, "%s%*s", bundle, i, "");
+		char *with_spaces = malloc((size_t)len + 1);
+
+		sprintf(with_spaces, "%s%*s", bundle, i, "");
+		add_part(&archive, with_spaces, (size_t)len, hex);
+		free(with_spaces);
+		free(bundle);
+		snprintf(text, sizeof(text),
+			 "{\"subject\":{\"digest\":\"sha256:"
+			 "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d\"},\"layers\":[{"
+			 "\"mediaType\":"
+			 "\"application/vnd.dev.sigstore.bundle.v0.3+json\",\"digest\":\"sha256:%s\",\"size\":%d}]}",
+			 hex, len);
+
+		const size_t manifest_size = strlen(text);
+
+		add_part(&archive, text, manifest_size, hex);
+		snprintf(text, sizeof(text),
+			 ",{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:%s\","
+			 "\"size\":%zu,\"artifactType\":\"application/vnd.dev.sigstore.bundle.v0.3+json\"}",
+			 hex, manifest_size);
+		bytes_add_text(&entries, text);
+	}
+
+	end_images(&archive, &entries);
+	bytes_free(&tar);
+	tar = archive;
+}
+
+static int count_signatures(void)
+{
+	int count = 0;
+	struct bytes text =
+		read_stored("sha256-383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d", "signature");
+
+	for (size_t i = 0; i < text.size; i++) {
+		count += !text.data[i];
+	}
+
+	bytes_free(&text);
+
+	return count;
+}
+
+/* When a key is replaced, the images are signed with both, so they have to stay valid without the first one */
+static void test_several_signatures(void)
+{
+	/* The valid one is the last of 11, and there is only room for 8 */
+
+	static const int counts[] = {1, 7, 8, 10};
+
+	for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+		sign_often("other key", counts[i], "right");
+		use_key("trusted.pem");
+		ASSERT_WORKS(load(tar.size));
+		TEST_ASSERT_EQUAL_INT(counts[i] < 7 ? counts[i] + 1 : 8, count_signatures());
+
+		/* The other key takes the place of this one. The next file has no signature, so it uses the stored
+		 * ones. */
+
+		bytes_free(&tar);
+		tar = read_archive("ocre-image.tar.gz");
+		ASSERT_WORKS(load(tar.size));
+		use_key("other.pem");
+		ASSERT_WORKS(load(tar.size));
+		tearDown();
+		setUp();
+	}
+
+	/* The valid ones are more important than the others */
+
+	sign_often("right", 9, "other key");
+	use_key("trusted.pem");
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_EQUAL_INT(8, count_signatures());
+	tearDown();
+	setUp();
+
+	/* Without a key, nobody knows which one will be the right one, so they are the first ones */
+
+	sign_often("other key", 10, "right");
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_EQUAL_INT(8, count_signatures());
+	use_key("trusted.pem");
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_EQUAL_INT(8, count_signatures());
 }
 
 /* The signature can come later, with or without a key */
@@ -1477,6 +1640,7 @@ int main(void)
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);
 	RUN_TEST(test_signature);
+	RUN_TEST(test_several_signatures);
 	RUN_TEST(test_later_signature);
 	RUN_TEST(test_wrong_key);
 	RUN_TEST(test_share);
