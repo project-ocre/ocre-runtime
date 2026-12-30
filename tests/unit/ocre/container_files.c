@@ -262,14 +262,18 @@ static void test_own_volumes(void)
 	store_files((struct ocre_oci_info){
 		.volumes = LIST("/data", "/data/sub", "/var/lib/app", "/nothing/at/all", "/used/by/user")});
 	assert_created("/=bind,src=@/containers/c/rootfs /used=bind,src=@/volumes/v "
-		       "/var/lib/app=bind,src=@/containers/c/rootfs/var/lib/app " IMAGE_PROGRAM " " IMAGE_WEB
+		       "/var/lib/app=bind,src=@/containers/c/volumes/var/lib/app " IMAGE_PROGRAM " " IMAGE_WEB
 		       " " IMAGE_CURRENT " " IMAGE_VAR,
 		       LIST("v:/used"), NULL, LIST("filesystem"));
 	TEST_ASSERT_EQUAL_STRING("", warnings);
 	assert_file("containers/c/rootfs/data/settings", "settings");
 	assert_file("containers/c/rootfs/data/sub/deep", "deep");
-	assert_file("containers/c/rootfs/var/lib/app/x", "x");
-	TEST_ASSERT_FALSE(tmp_exists("containers/c/rootfs/var/other"));
+	assert_file("containers/c/volumes/var/lib/app/x", "x");
+	TEST_ASSERT_FALSE(tmp_exists("containers/c/volumes/var/other"));
+
+	/* The program must not reach what is mounted again at the next start: it could put a link there */
+
+	TEST_ASSERT_FALSE(tmp_exists("containers/c/rootfs/var"));
 	TEST_ASSERT_TRUE(tmp_exists("containers/c/rootfs/nothing/at/all"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c/rootfs/used"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c/rootfs/web"));
@@ -548,7 +552,7 @@ static void test_no_memory(void)
 		} else {
 			TEST_ASSERT_NOT_NULL_MESSAGE(container, error.text);
 			assert_file("volumes/v/sub/deep", "deep");
-			assert_file("containers/c/rootfs/var/lib/app/x", "x");
+			assert_file("containers/c/volumes/var/lib/app/x", "x");
 		}
 	}
 }

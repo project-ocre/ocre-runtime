@@ -1271,24 +1271,28 @@ static bool is_own_volume(const struct ocre_container_image *image, char *const 
 	return strcmp(path, "/") && !is_inner_volume(image->info.volumes, path) && !is_covered(devices, path, true);
 }
 
-/* Create a directory in the root directory of the container, with everything above it */
-static int create_in_rootfs(const char *rootfs, const char *path, char **target, struct ocre_error *error)
+/* Where the container's own copy of a volume is. If it has to be mounted, this is not in the root directory: the
+ * program could put a link to any directory of the host there, and the next start would mount that one.
+ */
+static char *get_own_volume(const char *rootfs, const char *path, bool is_mounted)
 {
-	*target = ocre_util_path("%s%s", rootfs, path);
+	const int parent = (int)(strrchr(rootfs, '/') - rootfs);
 
-	if (!*target) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		return -1;
-	}
+	return is_mounted ? ocre_util_path("%.*s/volumes%s", parent, rootfs, path)
+			  : ocre_util_path("%s%s", rootfs, path);
+}
 
-	for (char *slash = *target + strlen(rootfs) + 1; slash; slash++) {
+/* Create the directory of an own volume, with everything above it. What is above the root directory exists. */
+static int create_own_volume(const char *rootfs, char *target, struct ocre_error *error)
+{
+	for (char *slash = target + (strrchr(rootfs, '/') - rootfs) + 1; slash; slash++) {
 		slash = strchr(slash, '/');
 
 		if (slash) {
 			*slash = '\0';
 		}
 
-		const int rc = ocre_util_create_directory(*target, error);
+		const int rc = ocre_util_create_directory(target, error);
 
 		if (!slash) {
 			return rc;
@@ -1330,26 +1334,20 @@ static int add_own_volumes(const char *rootfs, const struct ocre_container_image
 			   bool is_new, char ***devices, struct ocre_error *error)
 {
 	for (char *const *volume = image->info.volumes; volume && *volume; volume++) {
-		int rc = 0;
-		char *target = NULL;
-
 		if (!is_own_volume(image, given, *volume)) {
 			continue;
 		}
 
-		if (is_new) {
-			rc = create_in_rootfs(rootfs, *volume, &target, error) ||
+		const int below = is_below_image(image, *volume);
+		char *target = below < 0 ? NULL : get_own_volume(rootfs, *volume, below);
+		int rc = target ? 0 : -1;
+
+		if (target && is_new) {
+			rc = create_own_volume(rootfs, target, error) ||
 			     ocre_container_files_copy(image->files, *volume, target, error);
-		} else {
-			target = ocre_util_path("%s%s", rootfs, *volume);
-			rc = !target;
 		}
 
-		const int below = rc ? 0 : is_below_image(image, *volume);
-
-		if (below < 0) {
-			rc = -1;
-		} else if (below) {
+		if (!rc && below) {
 			char *larger[2] = {NULL, NULL};
 
 			rc = add_bind(larger, *volume, strlen(*volume), target, false, !is_new, error) ||
