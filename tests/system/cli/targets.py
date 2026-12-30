@@ -851,7 +851,8 @@ class OciImage(Daemon):
         return path
 
     def remove_configuration(self, name):
-        subprocess.run([self.engine, "exec", "-u", "0", self.name, "rm", f"/etc/ocre/{name}"], check=True)
+        subprocess.run([self.engine, "exec", "-u", "0", self.name,
+                       "rm", f"/etc/ocre/{name}"], check=True)
 
     def make_directory(self, terminal, name):
         return super().make_directory(terminal, os.path.join("ocre/data", name))
@@ -905,7 +906,8 @@ class Zephyr(Target):
             self.console.run(f"fs mkdir {os.path.dirname(path)}")
         self.console.run(f"fs rm {path}")
         for i in range(0, len(data), 16):
-            output, success = self.console.run(f"fs write {path} {data[i:i + 16].hex(' ')}")
+            output, success = self.console.run(
+                f"fs write {path} {data[i:i + 16].hex(' ')}")
             assert success, output
         return path
 

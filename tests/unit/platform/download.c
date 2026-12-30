@@ -653,11 +653,8 @@ static void test_download_https_special_certificates(void)
 		const char *file;
 		int expected;
 	} cases[] = {
-		{pem, "missing.pem", 0},
-		{NULL, "missing.pem", -1},
-		{other, "missing.pem", -1},
-		{other, "server.pem", 0},
-		{pem, "other.pem", 0},
+		{pem, "missing.pem", 0},  {NULL, "missing.pem", -1}, {other, "missing.pem", -1},
+		{other, "server.pem", 0}, {pem, "other.pem", 0},
 	};
 	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(&error);
 

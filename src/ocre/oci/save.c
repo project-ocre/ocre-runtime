@@ -414,7 +414,8 @@ static int add_image(struct save *save, const uint8_t *digest, const char *name)
 				      (index &&
 				       add_blob(save, digest, ocre_util_path("%s/%s/index", save->images_dir, dir),
 						index_size)) ||
-				      add_manifest(save, dir, digest, index, index_size, manifest, manifest_size, &info) ||
+				      add_manifest(save, dir, digest, index, index_size, manifest, manifest_size,
+						   &info) ||
 				      add_signatures(save, dir, type, hex, size)
 			      ? -1
 			      : 0;

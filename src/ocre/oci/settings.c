@@ -68,7 +68,7 @@ char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, c
 		rest = entrypoint ? NULL : (const char *const *)info->command;
 	}
 
-	if (info->program && !count(first) && (!count(rest) || !*rest[0])) {
+	if (info->program && !count(first) && (!rest || !rest[0] || !*rest[0])) {
 		ocre_error_set(error, OCRE_ERROR_FAILED,
 			       "There is no program to run. Without an entrypoint, the first argument is the program");
 		return NULL;

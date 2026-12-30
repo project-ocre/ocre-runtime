@@ -109,9 +109,9 @@ int tls_credential_delete(sec_tag_t tag, enum tls_credential_type type)
 static int set_tags(const sec_tag_t *tags, size_t count)
 {
 	for (size_t i = 0; i < count; i++) {
-		if (tags[i] == CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1 ? !fake_tls.special
-								     : !fake_tls.certificates ||
-									       fake_tls.tag != tags[i]) {
+		if (tags[i] == CONFIG_OCRE_DOWNLOAD_HTTPS_SEC_TAG + 1
+			    ? !fake_tls.special
+			    : !fake_tls.certificates || fake_tls.tag != tags[i]) {
 			errno = ENOENT;
 			return -1;
 		}

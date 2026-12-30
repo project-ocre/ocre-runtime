@@ -57,7 +57,8 @@ struct ocre_platform_request {
 	 */
 	int (*write)(void *arg, const void *data, size_t size);
 
-	/** Called for each header of the answer. Can be NULL. The ones that are too long for NuttX are left out there. */
+	/** Called for each header of the answer. Can be NULL. The ones that are too long for NuttX are left out there.
+	 */
 	void (*header)(void *arg, const char *name, const char *value);
 
 	void *arg;    /**< For write() and header() */

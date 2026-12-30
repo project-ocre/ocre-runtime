@@ -63,7 +63,8 @@ class Registry:
         self.host = f"{host}:{self.server.server_address[1]}"
         self.scheme = "https" if context else "http"
         if context:
-            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+            self.server.socket = context.wrap_socket(
+                self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def add(self, name, data):
@@ -71,8 +72,11 @@ class Registry:
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             for member in archive:
                 if member.name.startswith("blobs/sha256/"):
-                    self.blobs["sha256:" + member.name.rpartition("/")[2]] = archive.extractfile(member).read()
-            manifest, *others = json.load(archive.extractfile("index.json"))["manifests"]
+                    self.blobs["sha256:" + member.name.rpartition(
+                        "/")[2]] = archive.extractfile(member).read()
+            manifest, * \
+                others = json.load(archive.extractfile("index.json"))[
+                    "manifests"]
         self.tags[name] = manifest["digest"]
         self.referrers.setdefault(manifest["digest"], []).extend(others)
         return manifest["digest"]
@@ -86,7 +90,8 @@ class Registry:
     def give_token(self, request):
         """The token is only for who has the password"""
         user, password = self.login or ("", "")
-        expected = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+        expected = "Basic " + \
+            base64.b64encode(f"{user}:{password}".encode()).decode()
         self.requests.append("token")
         if self.login and request.headers["Authorization"] != expected:
             self.send(request, 401, b"{}")
@@ -98,7 +103,8 @@ class Registry:
         request.send_response(status)
         for name, value in (headers or {}).items():
             request.send_header(name, value)
-        request.send_header("Content-Length", str(len(data) if length is None else length))
+        request.send_header("Content-Length", str(len(data)
+                            if length is None else length))
         request.end_headers()
         request.wfile.write(data)
 
@@ -139,7 +145,8 @@ class Registry:
         if data is None:
             self.send(request, 404, b"{}")
         elif self.storage and "/blobs/" in path:
-            self.send(request, 307, b"", {"Location": f"{self.storage.scheme}://{self.storage.host}{path}"})
+            self.send(request, 307, b"", {"Location": f"{
+                      self.storage.scheme}://{self.storage.host}{path}"})
         else:
             self.send_content(request, data, digest)
 
@@ -150,7 +157,8 @@ class Registry:
             start = int(part[1])
         if digest in self.damaged:
             data = data[:-1] + bytes([data[-1] ^ 1])
-        assert digest in self.damaged or hashlib.sha256(data).hexdigest() == digest.partition(":")[2]
+        assert digest in self.damaged or hashlib.sha256(
+            data).hexdigest() == digest.partition(":")[2]
         data = data[start:]
         length = len(data)
         if self.lost_count and length > self.lost_after:

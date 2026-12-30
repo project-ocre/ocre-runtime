@@ -20,9 +20,11 @@ import pathlib
 import re
 import sys
 
-BLOCK = re.compile("-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \\1-----", re.DOTALL)
+BLOCK = re.compile(
+    "-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \\1-----", re.DOTALL)
 # The type of the key, and that both numbers are there
-HEADER = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004")
+HEADER = bytes.fromhex(
+    "3059301306072a8648ce3d020106082a8648ce3d03010703420004")
 SIZE = len(HEADER) + 64
 PRIME = 2**256 - 2**224 + 2**192 + 2**96 - 1
 B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
@@ -31,14 +33,16 @@ B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
 def is_key(data):
     if len(data) != SIZE or not data.startswith(HEADER):
         return False
-    x, y = (int.from_bytes(data[start:start + 32], "big") for start in (len(HEADER), len(HEADER) + 32))
+    x, y = (int.from_bytes(data[start:start + 32], "big")
+            for start in (len(HEADER), len(HEADER) + 32))
     return x < PRIME and y < PRIME and (y * y - x * x * x + 3 * x - B) % PRIME == 0
 
 
 def read_keys(path):
     blocks = BLOCK.findall(pathlib.Path(path).read_text(encoding="latin-1"))
     if any("PRIVATE" in kind for kind, _ in blocks):
-        sys.exit(f"{path}: this is a private key. Keep it secret, and give the public one")
+        sys.exit(
+            f"{path}: this is a private key. Keep it secret, and give the public one")
     keys = []
     for kind, text in blocks:
         try:
@@ -50,7 +54,8 @@ def read_keys(path):
             break
         keys.append(data)
     if not keys:
-        sys.exit(f"{path}: this is not a public key of the type ECDSA P-256 in the PEM format")
+        sys.exit(
+            f"{path}: this is not a public key of the type ECDSA P-256 in the PEM format")
     return keys
 
 

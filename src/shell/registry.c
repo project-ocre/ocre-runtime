@@ -29,6 +29,7 @@
 
 /* Pull */
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static void print_digest(void *arg, const char *name, const char *digest)
 {
 	(void)name;

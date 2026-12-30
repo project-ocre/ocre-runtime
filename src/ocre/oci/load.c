@@ -54,7 +54,7 @@
 #define DEFAULT_PLATFORM   DEFAULT_SYSTEM "wasm"
 
 /* How many signatures are read to find a valid one. Somebody can sign the same image again and again. */
-#define MAX_SEARCHED	 64
+#define MAX_SEARCHED	   64
 
 /* A layer of the file that is in the storage now, so its part is not in the temporary directory anymore */
 struct moved_layer {

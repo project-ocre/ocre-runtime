@@ -305,7 +305,6 @@ static enum ocre_oci_signature_result check_bundle(const char *bundle, const uin
 						   const struct ocre_oci_keys *keys, const char **name)
 {
 	size_t size;
-	uint8_t hash[OCRE_OCI_DIGEST_SIZE];
 	enum ocre_oci_signature_result result = OCRE_OCI_NOT_SIGNED;
 	struct ocre_oci_json document;
 	struct ocre_oci_json envelope;
@@ -328,6 +327,8 @@ static enum ocre_oci_signature_result check_bundle(const char *bundle, const uin
 	if (!ocre_oci_json_parse((const char *)payload, size, &statement) &&
 	    get_is(&statement, "_type", STATEMENT_TYPE) && get_is(&statement, "predicateType", SIGNED_TYPE) &&
 	    is_about(&statement, digest)) {
+		uint8_t hash[OCRE_OCI_DIGEST_SIZE];
+
 		result = hash_payload(payload, size, hash) ? find_key(&envelope, hash, keys, name)
 							   : OCRE_OCI_NOT_CHECKED;
 	}

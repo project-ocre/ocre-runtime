@@ -724,7 +724,8 @@ static void test_download(void)
 
 	/* The first one is stored */
 	second_image_fails = true;
-	ASSERT_ANSWER("error failed\nname=a:1\ndigest=sha256:aa\nmessage=Problem with the second one", "load\nurl=http://host/file");
+	ASSERT_ANSWER("error failed\nname=a:1\ndigest=sha256:aa\nmessage=Problem with the second one",
+		      "load\nurl=http://host/file");
 
 	download_fails = true;
 	ASSERT_ERROR("failed", "Problem with 'http://host/file'", "load\nurl=http://host/file");

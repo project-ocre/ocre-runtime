@@ -928,15 +928,14 @@ int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t 
 static int get_part_from(struct ocre_registry *registry, struct server *server, const char *url, const char *accept,
 			 uint64_t size, struct sink *sink, int messages, struct ocre_error *error)
 {
-	int ret;
-
 	for (int retry = 0;; retry++) {
 		struct ocre_error problem = {0};
 		const struct demand demand = {
 			.accept = accept, .offset = sink->size, .messages = messages, .is_part = true};
 
 		sink->failed = false;
-		ret = get_file(registry, server, url, &demand, sink, &problem);
+
+		int ret = get_file(registry, server, url, &demand, sink, &problem);
 
 		if (!ret && sink->size < size) {
 			ocre_error_set(&problem, OCRE_ERROR_FAILED,
@@ -966,7 +965,6 @@ int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci
 {
 	int ret = -1;
 	char hex[HEX_SIZE + 1];
-	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 	const bool is_document = part->media == OCRE_OCI_MEDIA_MANIFEST || part->media == OCRE_OCI_MEDIA_INDEX;
 	const bool is_layer = part->media == OCRE_OCI_MEDIA_TAR || part->media == OCRE_OCI_MEDIA_TAR_GZIP ||
 			      part->media == OCRE_OCI_MEDIA_WASM;
@@ -1003,6 +1001,8 @@ int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci
 	}
 
 	if (!ret) {
+		uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+
 		ret = ocre_platform_sha256_finish(sink.hash, digest) ? no_memory(error)
 		      : memcmp(digest, part->digest, sizeof(digest)) ? wrong_data(error)
 								     : 0;
