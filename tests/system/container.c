@@ -437,6 +437,81 @@ void test_ocre_container_mount(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
+/* The program already runs before its main function, so it must be possible to kill it there. Nobody else may wait for
+ * it: with NuttX and Zephyr, nothing would work anymore.
+ */
+void test_ocre_container_endless_start_function(void)
+{
+	/* (module (memory (export "memory") 1) (start $first) (func $first (loop (br 0))) (func (export "_start"))) */
+
+	static const uint8_t module[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x03,
+		0x02, 0x00, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 'm',  'e',  'm',  'o',
+		'r',  'y',  0x02, 0x00, 0x06, '_',  's',  't',	'a',  'r',  't',  0x00, 0x01, 0x08, 0x01, 0x00,
+		0x0a, 0x0c, 0x02, 0x07, 0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b, 0x02, 0x00, 0x0b,
+	};
+
+	struct ocre_container *container = create_from_bytes("start-loop", module, sizeof(module), NULL);
+	int status;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL), status);
+
+	/* There is no handler for this signal */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_TERM), status);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
+/* It can also end there. Then the main function does not run anymore. */
+void test_ocre_container_start_function_ends(void)
+{
+	/* (module (memory (export "memory") 1) (start $first) (func $first (unreachable)) (func (export "_start"))) */
+
+	static const uint8_t error[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03,
+		0x03, 0x02, 0x00, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 'm',  'e',
+		'm',  'o',  'r',  'y',	0x02, 0x00, 0x06, '_',	's',  't',  'a',  'r',	't',  0x00, 0x01,
+		0x08, 0x01, 0x00, 0x0a, 0x08, 0x02, 0x03, 0x00, 0x00, 0x0b, 0x02, 0x00, 0x0b,
+	};
+
+	/* (module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32))) (memory (export "memory") 1)
+	 *   (start $first) (func $first (call $exit (i32.const 5))) (func (export "_start") (unreachable)))
+	 */
+
+	static const uint8_t exits[] = {
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x60, 0x01, 0x7f, 0x00,
+		0x60, 0x00, 0x00, 0x02, 0x24, 0x01, 0x16, 'w',	'a',  's',  'i',  '_',	's',  'n',  'a',
+		'p',  's',  'h',  'o',	't',  '_',  'p',  'r',	'e',  'v',  'i',  'e',	'w',  '1',  0x09,
+		'p',  'r',  'o',  'c',	'_',  'e',  'x',  'i',	't',  0x00, 0x00, 0x03, 0x03, 0x02, 0x01,
+		0x01, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x13, 0x02, 0x06, 'm',  'e',	'm',  'o',  'r',
+		'y',  0x02, 0x00, 0x06, '_',  's',  't',  'a',	'r',  't',  0x00, 0x02, 0x08, 0x01, 0x01,
+		0x0a, 0x0c, 0x02, 0x06, 0x00, 0x41, 0x05, 0x10, 0x00, 0x0b, 0x03, 0x00, 0x00, 0x0b,
+	};
+	int status;
+	struct ocre_container *container = create_from_bytes("start-error", error, sizeof(error), NULL);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT), status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+	container = create_from_bytes("start-exit", exits, sizeof(exits), NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_W_EXITCODE(5, 0), status);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
 void test_ocre_container_kill_right_after_start(void)
 {
 	/* (module (memory (export "memory") 1) (func (export "_start") (loop br 0))) */
@@ -1012,6 +1087,8 @@ int main(void)
 	RUN_TEST(test_ocre_container_main_without_result);
 	RUN_TEST(test_ocre_container_filesystem_twice);
 	RUN_TEST(test_ocre_container_mount);
+	RUN_TEST(test_ocre_container_endless_start_function);
+	RUN_TEST(test_ocre_container_start_function_ends);
 	RUN_TEST(test_ocre_container_kill_right_after_start);
 	RUN_TEST(test_ocre_container_recursion);
 	RUN_TEST(test_ocre_container_nested_calls);

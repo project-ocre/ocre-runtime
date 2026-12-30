@@ -29,14 +29,16 @@ const char *__tsan_default_suppressions(void)
 	return "race:^fd_object_release$\n";
 }
 
-wasm_module_inst_t __real_wasm_runtime_instantiate(const wasm_module_t module, uint32_t stack_size, uint32_t heap_size,
-						   char *error, uint32_t error_size);
+wasm_module_inst_t __real_wasm_runtime_instantiate_ex2(const wasm_module_t module,
+						       const struct InstantiationArgs2 *args, char *error,
+						       uint32_t error_size);
 
 /* There are no other threads in the container before this returns */
-wasm_module_inst_t __wrap_wasm_runtime_instantiate(const wasm_module_t module, uint32_t stack_size, uint32_t heap_size,
-						   char *error, uint32_t error_size)
+wasm_module_inst_t __wrap_wasm_runtime_instantiate_ex2(const wasm_module_t module,
+						       const struct InstantiationArgs2 *args, char *error,
+						       uint32_t error_size)
 {
-	wasm_module_inst_t instance = __real_wasm_runtime_instantiate(module, stack_size, heap_size, error, error_size);
+	wasm_module_inst_t instance = __real_wasm_runtime_instantiate_ex2(module, args, error, error_size);
 	wasm_memory_inst_t memory = instance ? wasm_runtime_get_default_memory(instance) : NULL;
 
 	/* Only containers with threads have shared memory. It never moves. */

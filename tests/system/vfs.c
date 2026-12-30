@@ -1933,7 +1933,7 @@ void test_no_memory_to_start(void)
 	remove_image(context, "start");
 	remove_directory(directory);
 
-	/* Without a start function, the virtual files are prepared after the instance exists, which is another path */
+	/* The same without a start function, and without memory for anything */
 
 	const struct ocre_container_args later = {.argv = LIST("null"), .devices = LIST("/dev/null=null")};
 	int status = 0;

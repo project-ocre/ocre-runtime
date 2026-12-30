@@ -109,6 +109,49 @@ static void instance_unlock(struct wamr_context *context)
 	}
 }
 
+/* The program of the image can already run before its main function: the start section of the module, and _initialize.
+ * If this never returns, somebody has to be able to kill it. So the runtime engine does not do it here, but only when
+ * Ocre knows the instance. Check execute_start_functions().
+ */
+static wasm_module_inst_t create_instance(struct wamr_context *context)
+{
+	struct InstantiationArgs2 *args;
+
+	if (!wasm_runtime_instantiation_args_create(&args)) {
+		snprintf(context->error_buf, sizeof(context->error_buf), "not enough memory");
+		return NULL;
+	}
+
+	/* Its threads get a stack of the same size. The other size is the one of the internal heap. */
+
+	wasm_runtime_instantiation_args_set_default_stack_size(args, CONFIG_OCRE_INTERPRETER_STACK_SIZE);
+	wasm_runtime_instantiation_args_set_host_managed_heap_size(args, 8192);
+	wasm_runtime_instantiation_args_set_defer_start_functions(args, true);
+
+	wasm_module_inst_t module_inst =
+		wasm_runtime_instantiate_ex2(context->module, args, context->error_buf, sizeof(context->error_buf));
+
+	wasm_runtime_instantiation_args_destroy(args);
+
+	return module_inst;
+}
+
+/* Returns false if there was an exception, also if the program has ended here. Then the main function does not run. */
+static bool execute_start_functions(wasm_module_inst_t module_inst, bool *exited)
+{
+	if (wasm_runtime_execute_start_functions(module_inst)) {
+		return true;
+	}
+
+	const char *exception = wasm_runtime_get_exception(module_inst);
+
+	/* The runtime engine only knows for the main function that this is not an error */
+
+	*exited = exception && strstr(exception, "wasi proc exit");
+
+	return false;
+}
+
 static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *sem)
 {
 	/* The instance copies these, and each one has its own input */
@@ -117,10 +160,7 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 				      context->dir_map_list_len, (const char **)context->envp, context->envn,
 				      context->argv, context->argc, stdin_fd, context->stdout_fd, context->stderr_fd);
 
-	/* Its threads get a stack of the same size. The other size is the one of the internal heap. */
-
-	wasm_module_inst_t module_inst = wasm_runtime_instantiate(context->module, CONFIG_OCRE_INTERPRETER_STACK_SIZE,
-								  8192, context->error_buf, sizeof(context->error_buf));
+	wasm_module_inst_t module_inst = create_instance(context);
 	if (!module_inst) {
 		LOG_ERR("Failed to instantiate module: %s, for context %p", context->error_buf, context);
 
@@ -192,9 +232,12 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 
 	char *main_argv[] = {context->argv[0]};
 
+	bool exited = false;
+	const bool started = execute_start_functions(module_inst, &exited);
+
 	/* Execute main function */
 
-	bool failed = !wasm_application_execute_main(module_inst, 1, main_argv);
+	bool failed = started ? !wasm_application_execute_main(module_inst, 1, main_argv) : !exited;
 
 	/* This also waits for the other threads of the container, which can still be using the resources below */
 
@@ -202,7 +245,7 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 
 	LOG_INF("Context %p ended", context);
 
-	if (!failed && main_returns_value(module_inst)) {
+	if (!failed && !exited && main_returns_value(module_inst)) {
 		memcpy(&exit_code, main_argv, sizeof(exit_code));
 	}
 

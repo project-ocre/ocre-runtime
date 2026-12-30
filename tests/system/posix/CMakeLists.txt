@@ -106,7 +106,7 @@ if(SANITIZER STREQUAL "thread")
         ../../../wasm-micro-runtime/core/iwasm/include
     )
 
-    target_link_options(test_vfs PRIVATE -Wl,--wrap=wasm_runtime_instantiate)
+    target_link_options(test_vfs PRIVATE -Wl,--wrap=wasm_runtime_instantiate_ex2)
 
     # They are much slower with this sanitizer
     target_compile_definitions(test_vfs PRIVATE OCRE_TEST_FEW_RANDOM_RUNS)

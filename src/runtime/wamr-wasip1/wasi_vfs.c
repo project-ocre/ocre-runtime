@@ -177,8 +177,8 @@ static void lock_all(void)
 	}
 }
 
-/* A module can have functions that run while it is being instantiated, or before a thread starts. There the context is
- * not set yet, but they must not get around the virtual files.
+/* A module can have functions that run before a thread starts, when the context of its instance is not set yet. No
+ * instance must get around the virtual files.
  */
 static struct wasi_vfs *find_and_attach(wasm_module_inst_t module_inst)
 {
