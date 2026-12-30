@@ -269,8 +269,12 @@ class Target:
         return self.has_test_options
 
     @contextlib.contextmanager
-    def only_signed_images(self):
-        """Only accept signed images. Gives the command to use, instead of "ocre"."""
+    def only_signed_images(self, before):
+        """Only accept signed images. Gives the command to use, instead of "ocre". "before" is a command that is executed
+        when all of them are still accepted, such as "create ..."."""
+        output, success = self.console.run(f"ocre {before}", timeout=60)
+        assert success, output
+
         # This is a command that only the firmware of the test has
         def choose(argument):
             output, success = self.console.run(f"only_signed {argument}")
@@ -468,16 +472,21 @@ class Linux(Target):
         return os.path.getsize(os.path.join(self.directory, name))
 
     @contextlib.contextmanager
-    def other_context(self, *options):
-        """Another working directory with the same images. Gives the command to use it, instead of "ocre"."""
+    def other_context(self, *options, before=None):
+        """Another working directory with the same images. Gives the command to use it, instead of "ocre". "before" is a
+        command that is executed there without the options."""
         with tempfile.TemporaryDirectory(prefix="ocre-cli-other-") as directory:
             shutil.copytree(os.path.join(self.workdir, "images"),
                             os.path.join(directory, "work/images"))
+            if before:
+                with self.run_as([], directory) as command:
+                    subprocess.run(f"{command} {before}", shell=True, cwd=self.directory, stdin=subprocess.DEVNULL,
+                                   check=True)
             with self.run_as([], directory, *options) as command:
                 yield command
 
-    def only_signed_images(self):
-        return self.other_context("--only-signed-images")
+    def only_signed_images(self, before):
+        return self.other_context("--only-signed-images", before=before)
 
     def processes(self):
         """All the ones of Ocre, with their parents"""

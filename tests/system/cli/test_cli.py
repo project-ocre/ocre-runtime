@@ -1705,8 +1705,8 @@ class OnlySignedImages(SignatureCase):
 
     def setUp(self):
         super().setUp()
-        self.ok("ocre create -n old cli out old")
-        self.ocre = self.enterContext(target.only_signed_images())
+        self.ocre = self.enterContext(
+            target.only_signed_images("create -n old cli out old"))
         self.addCleanup(first.run, f"{self.ocre} image rm {self.name}")
 
     def pull(self):
@@ -1840,7 +1840,7 @@ class OnlySignedImages(SignatureCase):
         self.assertEqual("", self.ok(
             f"{self.ocre} image inspect -f signature cli"))
         # It was accepted when it was created
-        self.assertEqual("old\n", self.ok("ocre start old"))
+        self.assertEqual("old\n", self.ok(f"{self.ocre} start old"))
 
     def test_load(self):
         signed, unsigned = self.serve(signed=sign_image(

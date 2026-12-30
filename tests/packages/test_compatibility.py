@@ -30,16 +30,14 @@ def setUpModule():
     global box, ours
     box = oci_tools.Tools(options.downloads, name="ocre-compatibility",
                           options=("-v", f"{options.packages}:/packages:ro"))
+    # Also if something fails here
+    if not options.keep:
+        unittest.addModuleCleanup(box.remove)
     box.install("/packages/ocre-daemonless-[0-9]*.$(uname -m).rpm")
     docker("cp", options.sdk_tools / "ocre-image",
            f"{box.name}:/usr/local/bin/ocre-image")
     # One image with a signature, as a file and in the registry
     ours = build(f"{REGISTRY}/test/ours:1", "ours.tar", "--sign-key key.pem")
-
-
-def tearDownModule():
-    if box and not options.keep:
-        box.remove()
 
 
 def build(name, file, more="", arguments=None):
