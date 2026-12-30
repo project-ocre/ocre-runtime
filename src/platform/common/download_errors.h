@@ -12,7 +12,7 @@
  * @file
  * @brief Why a download has failed
  *
- * The user sees "Failed to download 'URL': " and one of these, and they are the same on all the systems. What only one
+ * The user sees "Failed to load image: " and one of these, and they are the same on all the systems. What only one
  * system can find out has its text there.
  */
 
