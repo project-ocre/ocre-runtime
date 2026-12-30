@@ -34,6 +34,16 @@ IMAGES = {
     "rpm": ["fedora:44", "fedora:45"],
 }
 
+# The main server of Fedora, and not the list of the mirrors. Check packages/build_in_container.sh, which does the same.
+FEDORA = "https://dl.fedoraproject.org/pub/fedora/linux"
+MAIN_SERVER = {
+    "deb": "",
+    "rpm": "--repo=fedora --repo=updates --setopt=fedora.metalink= --setopt=updates.metalink= "
+           f"--setopt='fedora.baseurl={FEDORA}/releases/$releasever/"
+           "Everything/$basearch/os/' "
+           f"--setopt='updates.baseurl={FEDORA}/updates/$releasever/"
+           "Everything/$basearch/'",
+}
 # These images do not have systemd
 INSTALL_SYSTEMD = {
     # The images also have a policy to never start a service, and some never install manual pages. A normal system does
@@ -42,7 +52,7 @@ INSTALL_SYSTEMD = {
            "rm -f /usr/sbin/policy-rc.d /etc/dpkg/dpkg.cfg.d/excludes && "
            # In Ubuntu 26.04, it is not in the base system anymore
            "{ command -v newgrp || apt-get install -y --no-install-recommends util-linux-extra; }",
-    "rpm": "sed -i /nodocs/d /etc/dnf/dnf.conf && dnf install -y systemd procps-ng man-db sudo util-linux",
+    "rpm": "sed -i /nodocs/d /etc/dnf/dnf.conf && dnf install -y {server} systemd procps-ng man-db sudo util-linux",
 }
 # Sometimes, a mirror of the distribution has a wrong file. Later, there can be another mirror.
 FORGET_MIRRORS = {
@@ -104,8 +114,12 @@ def setUpModule():
     # A test that was interrupted leaves them
     docker("rm", "-f", prepared, check=False)
     docker("rmi", "-f", prepared, check=False)
-    install = (f"for i in 1 2 3; do {{ {INSTALL_SYSTEMD[args.kind]}; }} && break; "
-               f"{FORGET_MIRRORS[args.kind]}; sleep 20; done; [ -x /sbin/init ]")
+    again = f"{FORGET_MIRRORS[args.kind]}; sleep 20"
+    # The last time, without the mirrors
+    attempts = [INSTALL_SYSTEMD[args.kind].replace("{server}", server)
+                for server in ("", "", MAIN_SERVER[args.kind])]
+    install = " || ".join(
+        [f"{{ {attempts[0]}; }}", *(f"{{ {again}; {attempt}; }}" for attempt in attempts[1:])])
     try:
         docker("run", "--name", prepared,
                *platform(), image, "sh", "-c", install)

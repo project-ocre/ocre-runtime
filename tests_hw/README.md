@@ -56,7 +56,7 @@ bash beginTests.sh mini
 cat /tmp/mini.log
 ```
 
-The command prints if the group passed, and fails if a test case failed. The output of the scripts is in
+The command prints if the group passed, and fails if a test case, the setup or the cleanup failed. The output of the scripts is in
 `/tmp/<group>.log`.
 
 This needs `jq`, and Python with the packages `pyserial`, `pexpect` and `requests`. The test cases use the serial port
@@ -68,8 +68,8 @@ To add a test group, you must create a new directory under the /tests_hw/groups/
 add a config.json file in the directory according to the format given below. Finally, add a step to the
 /.github/workflows/hardware-bu585.yml file which runs the beginTests.sh against your new test group.
 
-To add a new testcase, the only requirement is that the testcase script file be placed under a testgroup dir, and
-that it exits with 0 on success and 1 on failure.
+To add a new testcase, place its script file under a testgroup dir, and add an entry to `test_cases` in the config.json
+of this group. Without the entry, it never runs. The script must exit with 0 on success and 1 on failure.
 
 ```json
 {

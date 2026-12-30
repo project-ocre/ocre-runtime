@@ -16,7 +16,8 @@ def main():
 
     print("Creating container on board off of hello-world")
     pex.write(b'ocre create -n hello-world hello-world\n')
-    expect_index = pex.expect(["ocre:~$", pexpect.TIMEOUT], 30)
+    expect_index = pex.expect(
+        [testlib.shell_prompt_pattern, pexpect.TIMEOUT], 30)
     runtime_output = bytes(pex.before).decode(errors='ignore')
 
     if (expect_index == 1):

@@ -104,10 +104,10 @@ class ImageTest(unittest.TestCase):
         self.assertTrue(output.endswith(
             f"Loaded {file.removesuffix('.tar')}:latest\n"), output)
 
-    def start_container(self, name, *options, commands=("wait",)):
-        """Start a container of Ocre, and wait until it runs"""
+    def start_container(self, name, *options, on_stop=(), commands=("wait",)):
+        """Start a container of Ocre, and wait until it runs, and knows what to do with a signal"""
         self.ocre("run", "-d", "-n", name, *options,
-                  "cli", "out", "ready", *commands)
+                  "cli", *on_stop, "out", "ready", *commands)
         self.wait_for_runs(name, 1)
 
     def wait_for_runs(self, name, count):
@@ -180,8 +180,8 @@ class ImageTest(unittest.TestCase):
     def test_stop(self):
         self.run_image("-v", f"{self.name}:/var/lib/ocre")
         self.load("cli.tar")
-        self.start_container("clean", commands=[
-                             "on-stop", "continue", "wait", "out", "goodbye", "exit", "3"])
+        self.start_container("clean", on_stop=("on-stop", "continue"),
+                             commands=("wait", "out", "goodbye", "exit", "3"))
         start = time.monotonic()
         docker("stop", self.name)
         self.assertLess(time.monotonic() - start, 8)
@@ -193,8 +193,8 @@ class ImageTest(unittest.TestCase):
                          self.ocre("logs", "clean"))
 
         # This one does not end by itself. The daemon kills it before Docker or Podman kills the daemon.
-        self.start_container("slow", "--restart", "always",
-                             commands=["on-stop", "ignore", "wait"])
+        self.start_container(
+            "slow", "--restart", "always", on_stop=("on-stop", "ignore"))
         start = time.monotonic()
         docker("stop", self.name)
         self.assertGreater(time.monotonic() - start, 9)
@@ -204,6 +204,9 @@ class ImageTest(unittest.TestCase):
 
         # The other way around. Nothing is lost.
         self.ocre("start", "clean")
+        # Without a policy for restarts, only the last run is in the log
+        self.wait_for(lambda: self.ocre("logs", "clean") == "ready\n",
+                      "'clean' did not start again")
         docker("stop", "-t", "1", self.name)
         self.assertEqual("137", self.exit_code())
         docker("start", self.name)
@@ -262,9 +265,12 @@ class ImageTest(unittest.TestCase):
         self.ocre("run", "-d", "-n", "web", "-k",
                   "networking", "server")
 
+        # The computer can have a proxy, which does not know this address
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
         def answers():
             try:
-                with urllib.request.urlopen(f"http://{port}/", timeout=5) as response:
+                with opener.open(f"http://{port}/", timeout=5) as response:
                     return response.read() == b"hello\n"
             except OSError:
                 return False
