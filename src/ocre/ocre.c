@@ -112,6 +112,7 @@ static bool is_saved_container(const char *path)
 int ocre_delete_container_workdirs(const char *working_directory)
 {
 	int ret = -1;
+	bool failed = false;
 	DIR *d = NULL;
 	const struct dirent *dir = NULL;
 
@@ -145,16 +146,17 @@ int ocre_delete_container_workdirs(const char *working_directory)
 			continue;
 		}
 
+		/* The others still have to be removed */
+
 		if (ocre_util_rm_rf(container_workdir_path)) {
 			LOG_ERR("Failed to remove container workdir '%s': errno=%d", container_workdir_path, errno);
-			free(container_workdir_path);
-			goto finish;
+			failed = true;
 		}
 
 		free(container_workdir_path);
 	}
 
-	ret = 0;
+	ret = failed ? -1 : 0;
 
 finish:
 	if (d) {

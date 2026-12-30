@@ -15,7 +15,8 @@
  * files.
  *
  * @param path The path to the directory of the container
- * @return 0 if there is nothing with this name anymore, -1 on error
+ * @return 0 on success, 1 if there is nothing with this name anymore, but some of the files are still there with
+ * another name, and -1 if it is still in the same place
  */
 int ocre_container_directory_remove(const char *path);
 

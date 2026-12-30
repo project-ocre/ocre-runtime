@@ -11,8 +11,8 @@
 /**
  * Remove a file or directory recursively.
  *
- * This function removes the specified path and all its contents recursively.
- * It uses a stack-based approach to traverse directories without function recursion.
+ * It is not important how deep the tree is: directories are first moved to the top of it, with other names. So if
+ * something cannot be removed, what is left can be in another place.
  *
  * @param path The path to the file or directory to remove
  * @return 0 on success, -1 on error (errno is set appropriately)

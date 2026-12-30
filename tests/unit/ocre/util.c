@@ -7,8 +7,12 @@
 
 /* Helpers of the Ocre Library, and ocre_is_valid_name() */
 
+#define _GNU_SOURCE
+
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -214,11 +218,12 @@ static void test_create_directory(void)
 /* Recursive removal */
 
 static int removed_while_open;
-static const char *fail_rmdir; /* The name of a directory that cannot be removed, or NULL */
+static const char *fail_remove; /* The name of a directory that cannot be removed, or NULL */
 static int open_directories;
 static int max_open_directories;
 
 int __real_rmdir(const char *path);
+int __real_rename(const char *from, const char *to);
 DIR *__real_opendir(const char *path);
 int __real_closedir(DIR *dir);
 
@@ -255,7 +260,7 @@ int __wrap_rmdir(const char *path)
 
 	const char *name = strrchr(path, '/');
 
-	if (fail_rmdir && name && !strcmp(name + 1, fail_rmdir)) {
+	if (fail_remove && name && !strcmp(name + 1, fail_remove)) {
 		errno = EACCES;
 		return -1;
 	}
@@ -263,10 +268,22 @@ int __wrap_rmdir(const char *path)
 	return __real_rmdir(path);
 }
 
+int __wrap_rename(const char *from, const char *to)
+{
+	const char *name = strrchr(from, '/');
+
+	if (fail_remove && name && !strcmp(name + 1, fail_remove)) {
+		errno = EACCES;
+		return -1;
+	}
+
+	return __real_rename(from, to);
+}
+
 static void reset_wrappers(void)
 {
 	removed_while_open = 0;
-	fail_rmdir = NULL;
+	fail_remove = NULL;
 	open_directories = 0;
 	max_open_directories = 0;
 }
@@ -324,32 +341,99 @@ static void test_rm_rf_deep_tree(void)
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
+/* The path of the last directory is longer than any path can be. Only openat() and mkdirat() can reach it. */
+static void test_rm_rf_long_path(void)
+{
+	char name[201] = {0};
+
+	memset(name, 'n', sizeof(name) - 1);
+	tmp_mkdir("tree");
+
+	int dir = open(tmp_path("tree"), O_RDONLY | O_DIRECTORY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, dir);
+
+	/* The first name is one that is also used while it is removed */
+
+	for (int i = 0; i < 2 * PATH_MAX / 200; i++) {
+		const char *next = i ? name : "0";
+
+		TEST_ASSERT_EQUAL_INT(0, mkdirat(dir, next, 0755));
+
+		const int next_dir = openat(dir, next, O_RDONLY | O_DIRECTORY);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, next_dir);
+		close(dir);
+		dir = next_dir;
+
+		const int file = openat(dir, "file", O_WRONLY | O_CREAT, 0644);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, file);
+		close(file);
+	}
+
+	close(dir);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+/* Look for a name in a directory and in the ones below it. count is how many other entries there are. */
+static bool find_name(const char *path, const char *name, int *count)
+{
+	bool found = false;
+	const struct dirent *entry;
+
+	DIR *dir = opendir(path);
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while ((entry = readdir(dir))) {
+		char next[PATH_MAX];
+
+		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
+			continue;
+		}
+
+		found = found || !strcmp(entry->d_name, name);
+		*count += strcmp(entry->d_name, name) != 0;
+		TEST_ASSERT_LESS_THAN_INT(sizeof(next), snprintf(next, sizeof(next), "%s/%s", path, entry->d_name));
+
+		if (entry->d_type == DT_DIR) {
+			found = find_name(next, name, count) || found;
+		}
+	}
+
+	closedir(dir);
+
+	return found;
+}
+
 /* Everything else is still removed */
 static void test_rm_rf_directory_that_stays(void)
 {
-	static const char *const stays[] = {"a", "b", "d", "c"};
+	/* Where b and c are, their content could only be removed with a longer path. So it stays, and also what they
+	 * are in.
+	 */
+
+	static const struct {
+		const char *name;
+		int others;
+	} stays[] = {{"a", 0}, {"b", 3}, {"d", 0}, {"c", 2}};
 
 	for (size_t i = 0; i < sizeof(stays) / sizeof(stays[0]); i++) {
+		int others = 0;
+
 		create_tree();
 		tmp_mkdir("tree/a/z");
 		tmp_write("tree/a/z/file", "x", 1);
 
-		fail_rmdir = stays[i];
+		fail_remove = stays[i].name;
 		const int rc = ocre_util_rm_rf(tmp_path("tree"));
-		fail_rmdir = NULL;
+		const int error = errno;
+		fail_remove = NULL;
 
-		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, rc, stays[i]);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, rc, stays[i].name);
+		TEST_ASSERT_EQUAL_INT(EACCES, error);
 		TEST_ASSERT_EQUAL_INT(0, open_directories);
-		TEST_ASSERT_TRUE(tmp_exists("tree"));
-		TEST_ASSERT_FALSE(tmp_exists("tree/file"));
-		TEST_ASSERT_FALSE(tmp_exists("tree/.hidden"));
-		TEST_ASSERT_FALSE(tmp_exists("tree/a/file"));
-		TEST_ASSERT_FALSE(tmp_exists("tree/a/z"));
-		TEST_ASSERT_FALSE(tmp_exists("tree/a/b/c/file"));
-		TEST_ASSERT_EQUAL(i == 2, tmp_exists("tree/d"));
-		TEST_ASSERT_EQUAL(i != 2, tmp_exists("tree/a"));
-		TEST_ASSERT_EQUAL(i == 1 || i == 3, tmp_exists("tree/a/b"));
-		TEST_ASSERT_EQUAL(i == 3, tmp_exists("tree/a/b/c"));
+		TEST_ASSERT_TRUE_MESSAGE(find_name(tmp_path("tree"), stays[i].name, &others), stays[i].name);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(stays[i].others, others, stays[i].name);
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
 	}
@@ -396,6 +480,7 @@ static void test_rm_rf_does_not_follow_links(void)
 
 static void test_rm_rf_without_memory(void)
 {
+	int failures = 0;
 	int fds = count_open_fds();
 
 	create_tree();
@@ -410,12 +495,22 @@ static void test_rm_rf_without_memory(void)
 			break;
 		}
 
-		TEST_ASSERT_EQUAL_INT(-1, result);
-		TEST_ASSERT_EQUAL_INT(ENOMEM, errno);
 		TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
-		TEST_ASSERT_TRUE(tmp_exists("tree"));
+
+		/* If something else could still be removed, it was tried again */
+
+		if (result) {
+			TEST_ASSERT_EQUAL_INT(ENOMEM, errno);
+			TEST_ASSERT_TRUE(tmp_exists("tree"));
+			failures++;
+			TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+		}
+
+		TEST_ASSERT_FALSE(tmp_exists("tree"));
+		create_tree();
 	}
 
+	TEST_ASSERT_GREATER_THAN_INT(0, failures);
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
@@ -448,6 +543,19 @@ static void test_remove_container_directory_with_leftovers(void)
 	TEST_ASSERT_FALSE(tmp_exists(".removed-2"));
 }
 
+static void test_remove_container_directory_with_files_that_stay(void)
+{
+	create_tree();
+	fail_remove = "d";
+	const int rc = ocre_container_directory_remove(tmp_path("tree"));
+	fail_remove = NULL;
+
+	TEST_ASSERT_EQUAL_INT(1, rc);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+	TEST_ASSERT_TRUE(tmp_exists(".removed-0/d"));
+	TEST_ASSERT_FALSE(tmp_exists(".removed-0/a"));
+}
+
 static void test_remove_container_directory_errors(void)
 {
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_directory_remove(tmp_path("missing")));
@@ -477,6 +585,7 @@ int main(void)
 	RUN_TEST(test_create_directory);
 	RUN_TEST(test_rm_rf_tree);
 	RUN_TEST(test_rm_rf_deep_tree);
+	RUN_TEST(test_rm_rf_long_path);
 	RUN_TEST(test_rm_rf_directory_that_stays);
 	RUN_TEST(test_rm_rf_file);
 	RUN_TEST(test_rm_rf_errors);
@@ -484,6 +593,7 @@ int main(void)
 	RUN_TEST(test_rm_rf_without_memory);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);
+	RUN_TEST(test_remove_container_directory_with_files_that_stay);
 	RUN_TEST(test_remove_container_directory_errors);
 	return UNITY_END();
 }

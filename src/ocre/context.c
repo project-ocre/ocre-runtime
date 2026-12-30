@@ -143,9 +143,11 @@ static void unlock_context(struct ocre_context *context)
 	}
 }
 
+/* Returns 1 if the container is gone, but not all of its files. Then the error is set too. */
 static int ocre_context_remove_container_locked(struct ocre_context *context, struct ocre_container *container,
 						struct ocre_error *error)
 {
+	int ret = 0;
 	struct container_node *node = NULL;
 	struct container_node *elt = NULL;
 
@@ -158,19 +160,24 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 
 #if CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
+				/* If somebody else has removed the files, nothing is left, which is fine */
+
 				int rc = ocre_container_directory_remove(node->working_directory);
-				if (rc) {
+				if (rc && (rc > 0 || errno != ENOENT)) {
 					/* The container does not exist anymore, so we must not keep it in the list */
 
 					LOG_WRN("Failed to remove container working directory '%s': rc=%d",
 						node->working_directory, rc);
+					ocre_error_set(error, OCRE_ERROR_FAILED,
+						       "The container was removed, but not all of its files");
+					ret = 1;
 				}
 			}
 #endif
 
 			free_node(context, node);
 
-			return 0;
+			return ret;
 		}
 	}
 
@@ -962,7 +969,7 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 
 	unlock_context(context);
 
-	return rc;
+	return rc ? -1 : 0;
 }
 
 void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container)
@@ -971,9 +978,13 @@ void ocre_context_container_ended(struct ocre_context *context, struct ocre_cont
 
 	lock_context(context);
 
-	if (ocre_context_remove_container_locked(context, container, &error)) {
+	const int rc = ocre_context_remove_container_locked(context, container, &error);
+
+	if (rc) {
 		LOG_ERR("Failed to automatically remove container: %s", error.text);
-	} else {
+	}
+
+	if (rc >= 0) {
 		context->ended_thread = pthread_self();
 		context->has_ended_thread = true;
 	}
