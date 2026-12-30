@@ -283,8 +283,16 @@ static void test_links(void)
 	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "directory", "a", 0));
 	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "nothing", "missing", 0));
 	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "empty", "", 0));
+	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "a/empty", "", 0));
 	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "top", "/", 0));
+	ASSERT_WORKS(add_directory(0, "a"));
+	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "a/same", ".", 0));
+	ASSERT_WORKS(add_link(0, OCRE_OCI_LINK, "a/same2", "./", 0));
 	check_file("a/near", 1);
+	check_file("a/same/file", 1);
+	TEST_ASSERT_EQUAL_PTR(ocre_oci_files_find(&files, "a"), ocre_oci_files_find(&files, "a/same"));
+	TEST_ASSERT_EQUAL_PTR(ocre_oci_files_find(&files, "a"), ocre_oci_files_find(&files, "a/same2"));
+	TEST_ASSERT_NOT_NULL(ocre_oci_files_find(&files, "a/same"));
 	check_file("a/up", 2);
 	check_file("a/root", 2);
 	check_file("a/out", 2);
@@ -294,6 +302,7 @@ static void test_links(void)
 	check_missing("nothing");
 	check_missing("nothing/file");
 	check_missing("empty");
+	check_missing("a/empty");
 	check_missing("a/near/x");
 }
 
