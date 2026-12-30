@@ -1,0 +1,49 @@
+drivers/ioexpander: Forget a registration of GPIOC_REGISTER that failed.
+
+A pin counts who wants its interrupt, and only the first one attaches the
+handler. If this fails, for example because the I/O expander has too many
+interrupts, the pin was still counted. So the next GPIOC_REGISTER succeeded,
+but the handler was never attached, and no interrupt arrived.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/drivers/ioexpander/gpio.c b/drivers/ioexpander/gpio.c
+index edfb85ef..31d8ba81 100644
+--- a/drivers/ioexpander/gpio.c
++++ b/drivers/ioexpander/gpio.c
+@@ -838,6 +838,33 @@ static int gpio_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+ 
+                 DEBUGASSERT(dev->gp_ops->go_enable != NULL);
+                 ret = dev->gp_ops->go_enable(dev, true);
++                if (ret < 0)
++                  {
++                    dev->gp_ops->go_attach(dev, NULL);
++                  }
++              }
++
++            if (ret < 0)
++              {
++                /* Nobody is registered.  Otherwise, the next one would not
++                 * attach the handler, and would never get an event.
++                 */
++
++#if CONFIG_DEV_GPIO_NSIGNALS > 0
++                irqstate_t flags = spin_lock_irqsave(&dev->lock);
++                int i;
++
++                for (i = 0; i < CONFIG_DEV_GPIO_NSIGNALS; i++)
++                  {
++                    if (dev->gp_signals[i].gp_pid == nxsched_getpid())
++                      {
++                        dev->gp_signals[i].gp_pid = 0;
++                      }
++                  }
++
++                spin_unlock_irqrestore(&dev->lock, flags);
++#endif
++                atomic_sub(&dev->register_count, 1);
+               }
+           }
+         else

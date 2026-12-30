@@ -66,6 +66,14 @@ static int has_pull_up(int pin)
 	return (get_pin_setup(pin) & GPIO_PULL_UP) != 0;
 }
 
+/* Zephyr sets the level and the direction together */
+static bool was_low(int pin)
+{
+	(void)pin;
+
+	return false;
+}
+
 /* In the simulator, usleep() would need at least 10 ms */
 static void wait_1_ms(void)
 {
@@ -88,6 +96,9 @@ struct test_pin {
 	volatile bool enabled;
 	volatile pin_interrupt_t callback;
 	enum gpio_pull_e pull;
+	bool was_low;	   /* Since the last call of was_low(), as an output */
+	bool attach_fails; /* As if there were too many interrupts */
+	bool enable_fails;
 };
 
 static struct test_pin pins[7];
@@ -106,30 +117,45 @@ static int write_pin(struct gpio_dev_s *dev, bool value)
 	struct test_pin *pin = (struct test_pin *)dev;
 
 	pin->level = value != pin->active_low;
+	pin->was_low = pin->was_low || !pin->level;
 
 	return 0;
 }
 
 static int attach_pin(struct gpio_dev_s *dev, pin_interrupt_t callback)
 {
-	((struct test_pin *)dev)->callback = callback;
+	struct test_pin *pin = (struct test_pin *)dev;
+
+	if (callback && pin->attach_fails) {
+		return -EIO;
+	}
+
+	pin->callback = callback;
 
 	return 0;
 }
 
 static int enable_pin(struct gpio_dev_s *dev, bool enable)
 {
-	((struct test_pin *)dev)->enabled = enable;
+	struct test_pin *pin = (struct test_pin *)dev;
+
+	if (enable && pin->enable_fails) {
+		return -EIO;
+	}
+
+	pin->enabled = enable;
 
 	return 0;
 }
 
-/* As gpio_lower_half.c, an interrupt first has a resistor that pulls the pin down */
+/* As gpio_lower_half.c, an interrupt first has a resistor that pulls the pin down. An output first has its last level.
+ */
 static int set_pin_type(struct gpio_dev_s *dev, enum gpio_pintype_e type)
 {
 	struct test_pin *pin = (struct test_pin *)dev;
 
 	dev->gp_pintype = type;
+	pin->was_low = pin->was_low || (type == GPIO_OUTPUT_PIN && !pin->level);
 	pin->pull = type >= GPIO_INTERRUPT_PIN || type == GPIO_INPUT_PIN_PULLDOWN ? GPIO_PULL_DOWN
 		    : type == GPIO_INPUT_PIN_PULLUP				  ? GPIO_PULL_UP
 										  : GPIO_PULL_NONE;
@@ -144,6 +170,14 @@ static int set_pin_pull(struct gpio_dev_s *dev, enum gpio_pull_e pull)
 	return 0;
 }
 
+static int make_pin_output(struct gpio_dev_s *dev, bool value)
+{
+	dev->gp_pintype = GPIO_OUTPUT_PIN;
+	((struct test_pin *)dev)->pull = GPIO_PULL_NONE;
+
+	return write_pin(dev, value);
+}
+
 static int create_pins(void)
 {
 	static const struct gpio_operations_s operations = {
@@ -153,6 +187,7 @@ static int create_pins(void)
 		.go_enable = enable_pin,
 		.go_setpintype = set_pin_type,
 		.go_setpull = set_pin_pull,
+		.go_setoutput = make_pin_output,
 	};
 	char path[16];
 
@@ -213,6 +248,16 @@ static unsigned int get_pin_setup(int pin)
 static int has_pull_up(int pin)
 {
 	return pins[pin].pull == GPIO_PULL_UP;
+}
+
+/* Tells if an output had this level, also if it was only for a moment */
+static bool was_low(int pin)
+{
+	const bool ret = pins[pin].was_low;
+
+	pins[pin].was_low = false;
+
+	return ret;
 }
 
 static void wait_1_ms(void)

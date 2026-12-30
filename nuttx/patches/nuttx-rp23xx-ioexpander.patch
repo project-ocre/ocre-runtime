@@ -62,7 +62,7 @@ diff --git a/arch/arm/src/rp23xx/rp23xx_ioexpander.c b/arch/arm/src/rp23xx/rp23x
 new file mode 100644
 --- /dev/null
 +++ b/arch/arm/src/rp23xx/rp23xx_ioexpander.c
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,436 @@
 +/****************************************************************************
 + * arch/arm/src/rp23xx/rp23xx_ioexpander.c
 + *
@@ -135,6 +135,7 @@ new file mode 100644
 + * Private Function Prototypes
 + ****************************************************************************/
 +
++static void rp23xx_ioe_prepare(struct rp23xx_ioe_dev_s *priv, uint8_t pin);
 +static int rp23xx_ioe_direction(struct ioexpander_dev_s *dev, uint8_t pin,
 +                                int direction);
 +static int rp23xx_ioe_option(struct ioexpander_dev_s *dev, uint8_t pin,
@@ -180,6 +181,23 @@ new file mode 100644
 + ****************************************************************************/
 +
 +/****************************************************************************
++ * Name: rp23xx_ioe_prepare
++ *
++ * Description:
++ *   The first time that a pin is used, it becomes an input.
++ *
++ ****************************************************************************/
++
++static void rp23xx_ioe_prepare(struct rp23xx_ioe_dev_s *priv, uint8_t pin)
++{
++  if (!priv->pins[pin].ready)
++    {
++      rp23xx_gpio_init(pin);
++      priv->pins[pin].ready = true;
++    }
++}
++
++/****************************************************************************
 + * Name: rp23xx_ioe_direction
 + *
 + * Description:
@@ -213,12 +231,7 @@ new file mode 100644
 +      return -ENOTSUP;
 +    }
 +
-+  if (!priv->pins[pin].ready)
-+    {
-+      rp23xx_gpio_init(pin);
-+      priv->pins[pin].ready = true;
-+    }
-+
++  rp23xx_ioe_prepare(priv, pin);
 +  rp23xx_gpio_set_pulls(pin, direction == IOEXPANDER_DIRECTION_IN_PULLUP,
 +                        direction == IOEXPANDER_DIRECTION_IN_PULLDOWN);
 +  rp23xx_gpio_setdir(pin, direction == IOEXPANDER_DIRECTION_OUT);
@@ -282,7 +295,7 @@ new file mode 100644
 + * Name: rp23xx_ioe_writepin
 + *
 + * Description:
-+ *   Set the level of an output.
++ *   Set the level of an output, or the one that it has when it becomes one.
 + *
 + * Returned Value:
 + *   Zero (OK) on success; a negated errno value on failure.
@@ -299,6 +312,7 @@ new file mode 100644
 +      return -EINVAL;
 +    }
 +
++  rp23xx_ioe_prepare(priv, pin);
 +  rp23xx_gpio_put(pin, value != priv->pins[pin].invert);
 +
 +  return OK;

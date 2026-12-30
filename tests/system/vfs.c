@@ -2099,7 +2099,80 @@ void test_gpio_output(void)
 
 	TEST_ASSERT_EQUAL_INT(1, get_output(0));
 	TEST_ASSERT_EQUAL_INT(0, get_output(1));
+
+	/* What is active when the pin is low, does not even get a short pulse */
+
+	const struct ocre_container_args args = {
+		.devices = LIST("/dev/level=gpio,port=" GPIO_PORT ",pin=1"),
+	};
+	const struct ocre_container_args low_args = {
+		.devices = LIST("/dev/led-low=gpio,port=" GPIO_PORT ",pin=1,out,low"),
+	};
+	struct ocre_container *container = create("vfs", &args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+	(void)was_low(1);
+	container = create("vfs", &low_args);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(1, get_output(1));
+	TEST_ASSERT_FALSE(was_low(1));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
+
+/* The next container with "name" does not get what the one before has chosen for the same pin */
+void test_gpio_resistor(void)
+{
+	static const char *const devices[] = {
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,pull=up",
+		"/dev/x=gpio,port=" GPIO_PORT ",pin=0,pull=up,edge=both",
+	};
+	const struct ocre_container_args first_args = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=0")};
+	const struct ocre_container_args name_args = {.devices = LIST("/dev/x=gpio,name=" PIN_0_NAME)};
+	struct ocre_container *container = create("vfs", &first_args);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+	for (int i = 0; i < 2; i++) {
+		const struct ocre_container_args args = {.devices = LIST(devices[i])};
+
+		container = create("vfs", &args);
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_TRUE(has_pull_up(0));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+		container = create("vfs", &name_args);
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_FALSE(has_pull_up(0));
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+	}
+}
+
+#ifdef __NuttX__
+/* The next container has to get the interrupt. NuttX must not believe that somebody already has it. */
+void test_gpio_failed_interrupt(void)
+{
+	const struct ocre_container_args args = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=both")};
+
+	for (int i = 0; i < 2; i++) {
+		pins[2].attach_fails = i == 0;
+		pins[2].enable_fails = i == 1;
+		TEST_ASSERT_NULL(create("vfs", &args));
+		TEST_ASSERT_NULL(pins[2].callback);
+
+		pins[2].attach_fails = pins[2].enable_fails = false;
+
+		struct ocre_container *container = create("vfs", &args);
+
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_NOT_NULL(pins[2].callback);
+		TEST_ASSERT_TRUE(pins[2].enabled);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+		TEST_ASSERT_NULL(pins[2].callback);
+	}
+}
+#endif
 
 void test_gpio_input(void)
 {
@@ -2361,7 +2434,14 @@ void test_documentation_button(void)
 
 		expect_output(expected[i]);
 		usleep(50000);
-		set_input(4, 1);
+
+		/* The same when it is released. This is not another press. */
+
+		for (int level = 0; level < 5; level++) {
+			set_input(4, (level + 1) % 2);
+			wait_1_ms();
+		}
+
 		usleep(50000);
 	}
 
@@ -2572,64 +2652,6 @@ void test_bind_device(void)
 	close(slave);
 	close(master);
 }
-#endif
-
-#ifdef CONFIG_OCRE_VFS_MMIO
-/* The memory of the test is the device. The three files have different registers, which only touch each other. */
-void test_mmio(void)
-{
-	static uint32_t registers[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
-	char all[64], read_only[64], bytes[64];
-
-	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
-	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[9]);
-	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[17]);
-
-	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
-
-	uint32_t expected[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
-	expected[3] = 0x12345678;
-	expected[17] = 0x61000000;
-	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 19);
-}
-
-/* Each register belongs to one container, from when it is created until it is removed */
-void test_mmio_one_owner(void)
-{
-	static uint32_t registers[6];
-	static const struct {
-		int first, count;
-		const char *options;
-		bool allowed;
-	} others[] = {
-		{1, 4, "", false}, {1, 4, ",ro", false}, {0, 2, "", false}, {4, 2, "", false},
-		{2, 1, "", false}, {0, 6, "", false},	 {0, 1, "", true},  {5, 1, "", true},
-	};
-	char device[64], other_device[64];
-
-	snprintf(device, sizeof(device), "/dev/x=mmio,addr=%p,size=16,ro", (void *)&registers[1]);
-
-	for (int i = 0; i < 8; i++) {
-		const struct ocre_container_args args = {.devices = LIST(device)};
-		const struct ocre_container_args other_args = {.devices = LIST(other_device)};
-		struct ocre_container *owner = create("vfs", &args);
-
-		snprintf(other_device, sizeof(other_device), "/dev/x=mmio,addr=%p,size=%d%s",
-			 (void *)&registers[others[i].first], 4 * others[i].count, others[i].options);
-
-		struct ocre_container *other = create("vfs", &other_args);
-
-		TEST_ASSERT_NOT_NULL(owner);
-		TEST_ASSERT_TRUE_MESSAGE(others[i].allowed == (other != NULL), other_device);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner, NULL));
-
-		if (!other) {
-			other = create("vfs", &other_args);
-			TEST_ASSERT_NOT_NULL_MESSAGE(other, other_device);
-		}
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
-	}
-}
 
 /* A container writes without waiting, as here. If there is only place for one byte, the line end must not get a second
  * CR later, and if nobody can read anymore, the container has to know it.
@@ -2700,6 +2722,64 @@ void test_full_terminal(void)
 	TEST_ASSERT_EQUAL_INT(-1, write(slave, "\n", 1));
 	TEST_ASSERT_EQUAL_INT(EIO, errno);
 	close(slave);
+}
+#endif
+
+#ifdef CONFIG_OCRE_VFS_MMIO
+/* The memory of the test is the device. The three files have different registers, which only touch each other. */
+void test_mmio(void)
+{
+	static uint32_t registers[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
+	char all[64], read_only[64], bytes[64];
+
+	snprintf(all, sizeof(all), "/dev/regs=mmio,addr=%p,size=32", (void *)&registers[1]);
+	snprintf(read_only, sizeof(read_only), "/dev/regs-ro=mmio,ro,addr=%p,size=0x20", (void *)&registers[9]);
+	snprintf(bytes, sizeof(bytes), "/dev/bytes=mmio,addr=%p,size=4,width=1", (void *)&registers[17]);
+
+	run(LIST("mmio"), NULL, NULL, LIST(all, read_only, bytes));
+
+	uint32_t expected[19] = {0xaaaaaaaa, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0xbbbbbbbb};
+	expected[3] = 0x12345678;
+	expected[17] = 0x61000000;
+	TEST_ASSERT_EQUAL_HEX32_ARRAY(expected, registers, 19);
+}
+
+/* Each register belongs to one container, from when it is created until it is removed */
+void test_mmio_one_owner(void)
+{
+	static uint32_t registers[6];
+	static const struct {
+		int first, count;
+		const char *options;
+		bool allowed;
+	} others[] = {
+		{1, 4, "", false}, {1, 4, ",ro", false}, {0, 2, "", false}, {4, 2, "", false},
+		{2, 1, "", false}, {0, 6, "", false},	 {0, 1, "", true},  {5, 1, "", true},
+	};
+	char device[64], other_device[64];
+
+	snprintf(device, sizeof(device), "/dev/x=mmio,addr=%p,size=16,ro", (void *)&registers[1]);
+
+	for (int i = 0; i < 8; i++) {
+		const struct ocre_container_args args = {.devices = LIST(device)};
+		const struct ocre_container_args other_args = {.devices = LIST(other_device)};
+		struct ocre_container *owner = create("vfs", &args);
+
+		snprintf(other_device, sizeof(other_device), "/dev/x=mmio,addr=%p,size=%d%s",
+			 (void *)&registers[others[i].first], 4 * others[i].count, others[i].options);
+
+		struct ocre_container *other = create("vfs", &other_args);
+
+		TEST_ASSERT_NOT_NULL(owner);
+		TEST_ASSERT_TRUE_MESSAGE(others[i].allowed == (other != NULL), other_device);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, owner, NULL));
+
+		if (!other) {
+			other = create("vfs", &other_args);
+			TEST_ASSERT_NOT_NULL_MESSAGE(other, other_device);
+		}
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
+	}
 }
 #endif
 
@@ -2777,6 +2857,10 @@ int main(void)
 	RUN_TEST(test_start_function_of_thread);
 #ifdef HAS_TEST_PINS
 	RUN_TEST(test_gpio_output);
+	RUN_TEST(test_gpio_resistor);
+#ifdef __NuttX__
+	RUN_TEST(test_gpio_failed_interrupt);
+#endif
 	RUN_TEST(test_gpio_input);
 	RUN_TEST(test_gpio_one_owner);
 	RUN_TEST(test_gpio_name);

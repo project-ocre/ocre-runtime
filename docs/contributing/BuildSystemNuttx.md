@@ -59,7 +59,8 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-udp-unread.patch` ([24335](https://github.com/apache/nuttx/pull/24335)) | If a program does not read its UDP socket, the packets for it take all the network buffers. Then nothing else can use the network |
 | `nuttx-rp2-wifi-down.patch` | On the Pico Plus 2 W, `ifdown wlan0` stops the whole device, or the network does not work after the next `ifup wlan0` |
 | `nuttx-dirfd-type.patch` ([eae229c9](https://github.com/apache/nuttx/commit/eae229c9), [b3d2669e](https://github.com/apache/nuttx/commit/b3d2669e)) | `openat()` and the similar functions accept a file that is not a directory, and use a wrong path |
-| `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. This also adds the resistors to the pins of the simulator |
+| `nuttx-gpio-register.patch` | If the board has no interrupt left for a pin, the container is refused. But the next one that wants the same pin never gets a change, also if there is an interrupt again |
+| `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. An [output](../using/vfs/drivers/gpio.md#names-and-ports-on-nuttx) that is active when it is low gets a short pulse when the container is created. This also adds the resistors to the pins of the simulator |
 | `nuttx-rp23xx-ioexpander.patch` | On the Pico Plus 2 W, a container cannot choose if a pin is an input or an output |
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
