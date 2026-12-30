@@ -234,38 +234,60 @@ static bool wait_for_reader(int fd, const bool *ending)
 #define CAN_TYPE_INPUT
 #endif
 
+/* Where the output goes to, next to the log. Negative if it is only in the log. */
+static int get_reader(const struct logged_stream *stream)
+{
+	const struct ocre_container *container = stream->container;
+
+	/* It does not change while the container runs */
+
+	const int file = container->files[stream->number];
+
+	if (file >= 0 || container->detached) {
+		return file;
+	}
+
+	/* Somebody waits for the container, so they also want to see its output */
+
+	return __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
+}
+
+/* Without this, the runtime engine would think that there is always space */
+static bool wait_for_space(void *arg, int timeout_ms)
+{
+	struct pollfd pfd = {.fd = get_reader(arg), .events = POLLOUT};
+
+	return pfd.fd < 0 || poll(&pfd, 1, timeout_ms) != 0;
+}
+
 /* Called from the threads of the container. Returns false if who waits for the container does not read its output. */
 static bool log_output(void *arg, const void *data, size_t len)
 {
 	const struct logged_stream *stream = arg;
 	const struct ocre_container *container = stream->container;
 	const char *bytes = data;
+	int fd;
 
-	/* It does not change while the container runs. What goes there is not in the log. */
+	/* What goes to a file of the client is not in the log */
 
-	const int file = container->files[stream->number];
-
-	if (container->log && file < 0) {
+	if (container->log && container->files[stream->number] < 0) {
 		ocre_log_buffer_write(container->log, stream->number, data, len);
 	}
 
-	/* Somebody waits for the container, so they also want to see its output */
-
-	while ((file >= 0 || !container->detached) && len) {
-		const int fd = file >= 0
-				       ? file
-				       : __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
-		if (fd < 0) {
-			break;
-		}
-
+	while (len && (fd = get_reader(stream)) >= 0) {
 		ssize_t written = write(fd, bytes, len);
 		if (written < 0 && errno == EAGAIN && wait_for_reader(fd, &container->ending)) {
 			continue;
 		}
 
+		if (written < 0 && errno == EINTR && !__atomic_load_n(&container->ending, __ATOMIC_RELAXED)) {
+			continue;
+		}
+
+		/* The container gets the error, for example that there is no space left */
+
 		if (written <= 0) {
-			return written == 0 || errno != EPIPE;
+			return written == 0;
 		}
 
 		bytes += written;
@@ -277,7 +299,7 @@ static bool log_output(void *arg, const void *data, size_t len)
 
 static int open_logged_stream(struct logged_stream *stream)
 {
-	const struct ocre_platform_stream functions = {.write = log_output, .arg = stream};
+	const struct ocre_platform_stream functions = {.write = log_output, .wait = wait_for_space, .arg = stream};
 
 	stream->fd = ocre_platform_open_stream(&functions);
 	if (stream->fd < 0) {

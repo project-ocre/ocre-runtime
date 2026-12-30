@@ -28,4 +28,7 @@ void fake_stream_reset(void);
 /** @brief What happens when the container writes to its standard output (1) or error (2) */
 bool fake_stream_write(const struct fake_container *f, int number, const char *text);
 
+/** @brief What the runtime engine gets if it waits until there is space in the standard output (1) or error (2) */
+bool fake_stream_wait(const struct fake_container *f, int number, int timeout_ms);
+
 #endif /* OCRE_TEST_FAKE_STREAM_H */

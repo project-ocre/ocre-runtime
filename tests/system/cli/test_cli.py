@@ -2360,13 +2360,15 @@ class Containers(TestCase):
     @needs("has_network")
     def test_not_executed(self):
         self.pull("outside")
-        first.run("ocre run -n c outside")
+        reason = "The program of the image cannot be executed: "
+        self.assertIn(reason, first.run("ocre run -n c outside")[0])
         self.assertEqual("127\n", self.ok("ocre wait c"))
         self.ok("ocre rm c")
         # This succeeds, because it is only found out after the start
         self.ok("ocre create -d -n c outside")
         self.ok("ocre start c")
         self.assertEqual("127\n", self.ok("ocre wait c"))
+        self.assertIn(reason, self.ok("ocre logs c"))
         self.ok("ocre rm c")
         first.run("ocre run --rm -n c outside")
         self.assertEqual({}, self.containers())
@@ -2383,7 +2385,8 @@ class Containers(TestCase):
                 os.rmdir(path)
                 if starts:
                     # The runtime engine opens a directory, so this can be tried again with a restart policy
-                    first.run("ocre start c")
+                    self.assertIn(
+                        "The program of the image cannot be executed: ", first.run("ocre start c")[0])
                     self.assertEqual("127\n", self.ok("ocre wait c"))
                 else:
                     self.refuses("ocre start c",
@@ -3653,6 +3656,13 @@ class Stop(TestCase):
         self.ok("ocre kill c")
         self.assertEqual("137\n", self.ok("ocre wait c"))
         self.assertEqual("ready\n", self.ok("ocre logs c"))
+
+    def test_error_in_handler(self):
+        # This is not the same as a program without a handler
+        self.ok("ocre run -d -n c cli on-stop memory out ready wait")
+        self.wait_until_ready()
+        self.ok("ocre stop c")
+        self.assertEqual("134\n", self.ok("ocre wait c"))
 
     def test_error_after_handler(self):
         # The handler has worked. What goes wrong after it is an error, as at any other time.

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -901,6 +902,38 @@ void test_ocre_container_not_executed(void)
 	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+	/* Nobody reads the output, which has no space for the reason. The start must not wait for this forever. */
+
+	int output[2];
+	static const char filler[512];
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, output));
+
+	const int flags = fcntl(output[1], F_GETFL, 0);
+
+	TEST_ASSERT_EQUAL_INT(0, fcntl(output[1], F_SETFL, flags | O_NONBLOCK));
+
+	for (size_t size = sizeof(filler); size; size /= 2) {
+		while (write(output[1], filler, size) > 0) {
+		}
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, fcntl(output[1], F_SETFL, flags));
+	create_mount_source(directory, sizeof(directory));
+
+	const struct ocre_container_args full = {.mounts = args.mounts, .stderr_fd = output[1]};
+
+	snprintf(mount, sizeof(mount), "%s:/mnt", directory);
+	container = ocre_context_create_container(context, "hello-world", NULL, true, &full, NULL);
+	TEST_ASSERT_NOT_NULL(container);
+	remove_mount_source(directory);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(OCRE_EXIT_CODE_NOT_EXECUTED, OCRE_WEXITSTATUS(status));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+	close(output[0]);
+	close(output[1]);
 }
 
 void test_ocre_container_volume(void)

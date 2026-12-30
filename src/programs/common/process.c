@@ -240,13 +240,22 @@ static int run(const struct process_params *params, int messages)
 
 	__ocre_log_level = 1;
 
-	if (container && params->config->detached) {
+	/* A log that is removed together with the container does not help anyone */
+
+	const bool detached = params->config->detached;
+	const bool auto_remove = params->config->auto_remove;
+
+	if (container && detached && !auto_remove) {
 		redirect_messages(params);
 	}
 
 	if (!container || ocre_container_start(container, &error)) {
 		send_error(messages, &error);
 		goto finish;
+	}
+
+	if (detached && auto_remove) {
+		redirect_messages(params);
 	}
 
 	if (write(messages, &message, sizeof(message)) != sizeof(message)) {
