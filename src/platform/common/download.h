@@ -131,7 +131,7 @@ void ocre_platform_downloads_close(struct ocre_platform_downloads *downloads)
  * @param error Why it failed. This is what fail() has set, or write(). Check ocre_error_set().
  * @param download The function of the system. If it fails, it calls fail().
  *
- * @return 0 on success, negative on failure
+ * @return The same as ocre_platform_download()
  */
 static int download_one(const struct ocre_platform_request *request, struct ocre_error *error,
 			int (*download)(const char *url))
@@ -145,11 +145,17 @@ static int download_one(const struct ocre_platform_request *request, struct ocre
 
 	const int rc = download(wanted->url);
 
-	if (rc) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
+	if (!rc) {
+		return 0;
 	}
 
-	return rc ? -1 : 0;
+	ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
+
+	/* The systems have many places where they find this out, and one text for each problem */
+
+	return !strcmp(reason, ERROR_ANSWER)	 ? OCRE_PLATFORM_DOWNLOAD_LOST
+	       : !strcmp(reason, ERROR_TOO_SLOW) ? OCRE_PLATFORM_DOWNLOAD_TOO_SLOW
+						 : -1;
 }
 
 /** @brief Tell if this answer has the file, or a part of it. Any other one has a text that explains it. */

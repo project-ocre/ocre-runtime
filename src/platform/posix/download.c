@@ -437,6 +437,30 @@ static CURLcode perform(struct transfer *transfer, char *reason)
 	return rc;
 }
 
+/* What ocre_platform_download() returns */
+static int get_result(CURLcode rc)
+{
+	if (rc != CURLE_OK && interrupted) {
+		return OCRE_PLATFORM_DOWNLOAD_CANCELED;
+	}
+
+	switch (rc) {
+		case CURLE_OK:
+			return 0;
+		case CURLE_OPERATION_TIMEDOUT:
+			return OCRE_PLATFORM_DOWNLOAD_TOO_SLOW;
+		case CURLE_GOT_NOTHING:
+		case CURLE_PARTIAL_FILE:
+		case CURLE_RECV_ERROR:
+		case CURLE_SEND_ERROR:
+		case CURLE_HTTP2:
+		case CURLE_HTTP2_STREAM:
+			return OCRE_PLATFORM_DOWNLOAD_LOST;
+		default:
+			return -1;
+	}
+}
+
 static int download(CURL *curl, const struct ocre_platform_request *request, char *reason)
 {
 	struct transfer transfer = {.curl = curl, .request = request};
@@ -482,7 +506,7 @@ static int download(CURL *curl, const struct ocre_platform_request *request, cha
 
 	free(transfer.certificates);
 
-	return rc == CURLE_OK ? 0 : interrupted ? OCRE_PLATFORM_DOWNLOAD_CANCELED : -1;
+	return get_result(rc);
 }
 
 /* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
