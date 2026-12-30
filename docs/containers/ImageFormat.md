@@ -72,7 +72,7 @@ An [AOT program](WritingContainers.md#aot-images) is compiled for one processor.
 | `wasip1/arm64` | 64-bit Arm | A Raspberry Pi with Linux |
 | `wasip1/arm/v7` | 32-bit Arm Cortex-A | QEMU with NuttX |
 | `wasip1/arm/v8m` | Arm Cortex-M33 | Pico Plus 2 W, B-U585I-IOT02A |
-| `wasip1/xtensa/esp32s3` | The one of the ESP32-S3 | ESP32-S3-DevKitC-1 |
+| `wasip1/xtensa/esp32s3` | The one of the ESP32-S3 | ESP32-S3-DevKitC-1, but not with Zephyr |
 
 The config must also have the label `org.project-ocre.aot`, with the format of the compiled file: the name of the engine, `-`, and the version of its format, such as `wamr-6`. An update of the runtime engine can change this version. Ocre reads the label before it downloads the program.
 

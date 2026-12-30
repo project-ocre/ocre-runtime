@@ -47,7 +47,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP`. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
-| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
+| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. Not for the ESP32-S3 | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
 | `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()` and `ocre_context_download_image()`, to download images with http. Link the application to `OcrePull` | None |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |
@@ -212,6 +212,10 @@ If the application has other TLS connections at the same time, increase `CONFIG_
 If the network or the server is slow, increase the time to connect: `CONFIG_NET_SOCKETS_CONNECT_TIMEOUT`, which is 3000 ms by default, and `CONFIG_NET_SOCKETS_TLS_CONNECT_TIMEOUT`, 10000 ms, for the TLS handshake of https.
 
 ### AOT
+
+Such an image has [no protection](../../containers/WritingContainers.md#aot-images), so only enable this if you trust all your images.
+
+On the ESP32-S3, it is not possible: the code would be in memory that this chip cannot execute.
 
 On Arm boards, AOT images also need changes in the memory protection unit and the floating point unit. There is an [example](../boards/zephyr/b_u585i_iot02a.md#aot) for an Arm Cortex-M33.
 

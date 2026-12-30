@@ -228,6 +228,6 @@ To check that everything works on your board, run the [end-to-end tests](../../.
 ## Limitations
 
 - For Wi-Fi, only WPA2 was tested. For WPA3, Zephyr has `CONFIG_ESP32_WIFI_ENABLE_WPA3_SAE`.
-- [AOT](../../application/ZephyrConfiguration.md#aot) images were not tested on this board.
+- [AOT](../../application/ZephyrConfiguration.md#aot) programs do not work with this chip, so `CONFIG_OCRE_WAMR_AOT` cannot be enabled. If an image also has the normal program, Ocre takes that one.
 - When the chip starts, it writes `SHA-256 comparison failed` and `Attempting to boot anyway`. This is normal for a firmware of Zephyr without a bootloader.
 - The secure boot and the flash encryption of the ESP32-S3 are not used.
