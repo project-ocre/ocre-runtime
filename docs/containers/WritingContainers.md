@@ -314,7 +314,7 @@ The same image runs on Linux, NuttX and Zephyr. Linux has everything on this pag
 
 | Feature | On NuttX | On Zephyr |
 |---------|----------|-----------|
-| `time()`, `clock_gettime()` with `CLOCK_REALTIME` | Until something sets the clock of the board, the date is wrong: it begins with the one of `CONFIG_START_YEAR`, `CONFIG_START_MONTH` and `CONFIG_START_DAY`. In the simulator, it is the one of the computer | Count from the start of the board, so they do not give the date. If the timer of the board only has 32 bits, they also go back to 0 when it overflows |
+| `time()`, `clock_gettime()` with `CLOCK_REALTIME` | Until something sets the clock of the board, the date is wrong: it begins with the one of `CONFIG_START_YEAR`, `CONFIG_START_MONTH` and `CONFIG_START_DAY`. In the simulator, it is the one of the computer | Count from the start of the board, so they do not give the date. If the timer of the board only has 32 bits, they go back to 0 when it overflows, and so does `CLOCK_MONOTONIC` |
 | Links and symbolic links | Not supported with littlefs | Not supported |
 | Time of a file, `utimensat()`, `futimens()` | As on Linux | Not supported |
 | `rename()` and `unlink()` of a file that is open | As on Linux with littlefs | Fail with `EBUSY` |

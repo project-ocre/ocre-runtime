@@ -345,9 +345,9 @@ These numbers were measured with [our example](../boards/AddNuttxBoard.md#board-
 |------|--------|
 | `ocred`, without containers | 15 KB. 8 KB of this are its stack |
 | Each container that was created | About 3 to 4 times the size of the program. For example, 56 KB for a program of 17 KB, and 39 KB for one of 10 KB. `ocre image inspect` shows the size |
-| Each container that is running, in addition | The memory of the container, plus about 11 KB |
+| Each container that is running, in addition | The memory of the container, plus about 11 KB. 8 KB of this are `CONFIG_OCRE_INTERPRETER_STACK_SIZE` |
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` |
-| Each thread of a container that is running, in addition | `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
+| Each thread of a container that is running, in addition | `CONFIG_OCRE_CONTAINER_STACK_SIZE`. For each thread that the container creates, also `CONFIG_OCRE_INTERPRETER_STACK_SIZE` |
 | Each `ocre` command that is running, in addition | `CONFIG_SYSTEM_OCRE_STACKSIZE` and `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
 | The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_OCRE_COMMAND_STACK_SIZE` |
 
@@ -433,7 +433,7 @@ The file system needs directories. **We test it with littlefs, and recommend it,
 | `CONFIG_FS_LITTLEFS` | No | The file system |
 | `CONFIG_NAME_MAX`, `CONFIG_FS_LITTLEFS_NAME_MAX` | 32 | The longest name of a file. The files of an image have 71 characters, so the default is not enough. Our firmware has 128 |
 
-In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [copies the preloaded images](../../contributing/BuildSystemNuttx.md#storage) there.
+In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [loads the preloaded images](../../contributing/BuildSystemNuttx.md#storage) into it.
 
 [NuttX build system](../../contributing/BuildSystemNuttx.md) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
 

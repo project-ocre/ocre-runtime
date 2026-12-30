@@ -66,7 +66,7 @@ NuttX and Zephyr are also different from each other:
 NuttX and Zephyr always run the thread with the highest priority that does not wait. A container could so block everything else. This is why its program runs with a lower priority:
 
 - **On NuttX,** it is one less than the one of `ocred`. [Threads](../../building/application/NuttxConfiguration.md#threads) has the numbers.
-- **On Zephyr,** it is the lowest one of an application, `K_LOWEST_APPLICATION_THREAD_PRIO`. The shell has the same one, and both share the processor. [Threads](../../building/application/ZephyrConfiguration.md#threads) has more about it.
+- **On Zephyr,** it is the lowest one of an application, `K_LOWEST_APPLICATION_THREAD_PRIO`. By default, the shell of Zephyr has the same one, and then a busy container can stop it for a long time. So our firmware gives the shell a higher priority. Do the same in your own application: [Threads](../../building/application/ZephyrConfiguration.md#threads) has the options.
 
 The containers have the same priority as each other. This is also true for the threads that they create.
 
