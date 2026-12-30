@@ -541,7 +541,6 @@ int ocre_output_attach(struct ocre_output *output, const int fds[3])
 	}
 
 	if (!client) {
-		fprintf(stderr, "Too many clients are attached to the container\n");
 		return -1;
 	}
 

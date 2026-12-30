@@ -71,6 +71,9 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
  */
 int ocre_local_boot(struct local *local);
 
+/** How often to try again if ocre_local_shut_down() fails */
+#define OCRE_SHUTDOWN_FAILURES 20
+
 /**
  * @brief End the supervisors of all the containers, and the containers with them, because the system or the daemon is
  * stopping
@@ -79,7 +82,8 @@ int ocre_local_boot(struct local *local);
  *
  * @param force Do not let the supervisors save the exit status. Only if they do not end otherwise.
  *
- * @return How many supervisors there still were. Try again until there is none.
+ * @return How many supervisors there still were. Try again until there is none. Negative if they are not known, for
+ * example because there are too many open files. Then give up after OCRE_SHUTDOWN_FAILURES times.
  */
 int ocre_local_shut_down(struct local *local, bool force);
 

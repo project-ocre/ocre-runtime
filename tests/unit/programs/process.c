@@ -7,11 +7,16 @@
 
 /* What the process that checks a new container tells to who has started it. The Ocre Library in it is a fake. */
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <ocre/ocre.h>
@@ -59,6 +64,31 @@ pid_t __wrap_fork(void)
 	errno = EAGAIN;
 
 	return fork_fails ? -1 : __real_fork();
+}
+
+/* An old kernel does not have close_range(), and /proc can be missing */
+static bool kernel_is_old;
+static bool proc_is_missing;
+
+long __real_syscall(long number, long a, long b, long c, long d, long e, long f);
+
+long __wrap_syscall(long number, long a, long b, long c, long d, long e, long f)
+{
+	if (kernel_is_old && number == SYS_close_range) {
+		errno = ENOSYS;
+		return -1;
+	}
+
+	return __real_syscall(number, a, b, c, d, e, f);
+}
+
+DIR *__real_opendir(const char *path);
+
+DIR *__wrap_opendir(const char *path)
+{
+	errno = ENOENT;
+
+	return proc_is_missing ? NULL : __real_opendir(path);
 }
 
 int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
@@ -137,6 +167,8 @@ void setUp(void)
 {
 	pipe_fails = false;
 	fork_fails = false;
+	kernel_is_old = false;
+	proc_is_missing = false;
 	clean_up = NULL;
 	memset(devices, 0, sizeof(devices));
 	memset(warnings, 0, sizeof(warnings));
@@ -282,6 +314,54 @@ static void test_no_process(void)
 	ASSERT_FAILS(FAILED, "Failed to create a process: Resource temporarily unavailable", check(load_valid) == -1);
 }
 
+/* A supervisor must not keep what the daemon has open, for example its clients */
+static void check_open_files(void)
+{
+	int status;
+	const int keep[] = {fcntl(STDERR_FILENO, F_DUPFD, 50)};
+	const int others[] = {fcntl(STDERR_FILENO, F_DUPFD, 40), fcntl(STDERR_FILENO, F_DUPFD, 60)};
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(50, keep[0]);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(40, others[0]);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(60, others[1]);
+
+	const pid_t pid = ocre_process_fork(keep, 1);
+
+	if (!pid) {
+		/* Not _exit(), which would forget the coverage */
+
+		ocre_process_end((fcntl(keep[0], F_GETFD) < 0) | (fcntl(others[0], F_GETFD) >= 0) << 1 |
+				 (fcntl(others[1], F_GETFD) >= 0) << 2);
+	}
+
+	TEST_ASSERT_GREATER_THAN_INT(0, pid);
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
+	close(keep[0]);
+	close(others[0]);
+	close(others[1]);
+}
+
+static void test_open_files(void)
+{
+	struct rlimit limit, old_limit;
+
+	check_open_files();
+
+	kernel_is_old = true;
+	check_open_files();
+
+	/* This looks at all the possible ones, which can be more than a million */
+
+	TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &old_limit));
+	limit = old_limit;
+	limit.rlim_cur = 1024;
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &limit));
+	proc_is_missing = true;
+	check_open_files();
+	TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &old_limit));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -291,5 +371,6 @@ int main(void)
 	RUN_TEST(test_ended_by_a_signal);
 	RUN_TEST(test_ended_without_a_reason);
 	RUN_TEST(test_no_process);
+	RUN_TEST(test_open_files);
 	return UNITY_END();
 }

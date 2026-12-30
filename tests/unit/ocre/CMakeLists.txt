@@ -168,7 +168,7 @@ target_include_directories(test_container_config PRIVATE
 ocre_add_unit_test(container_store
     SOURCES container_store.c
     LIBRARIES OcreTestLibrary
-    WRAP fsync rename
+    WRAP fsync readdir rename
 )
 
 target_include_directories(test_container_store PRIVATE

@@ -23,11 +23,20 @@ static struct store_entry entry;
 /* What is in the directory, the last time that it was written to the disk */
 static bool on_disk;
 
+/* There is no space for a new file: how many of the next calls fail */
+static int failures;
+
 int __real_fsync(int fd);
 
 int __wrap_fsync(int fd)
 {
 	struct stat st;
+
+	if (failures > 0) {
+		failures--;
+		errno = ENOSPC;
+		return -1;
+	}
 
 	if (!fstat(fd, &st) && S_ISDIR(st.st_mode)) {
 		on_disk = tmp_exists("c/restart");
@@ -43,12 +52,54 @@ void setUp(void)
 	tmp_write("c/config", "image=a", 7);
 	TEST_ASSERT_EQUAL_INT(0, ocre_store_open(tmp_dir, "c", &entry));
 	on_disk = false;
+	failures = 0;
 }
 
 void tearDown(void)
 {
 	ocre_store_close(&entry);
 	tmp_dir_remove();
+}
+
+/* The container can have filled the disk. How it ended must not be lost. */
+static void test_status_on_full_disk(void)
+{
+	struct store_status status = {.exit_status = 137 << 8};
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_write_status(&entry, &status));
+
+	failures = 1;
+	status = (struct store_status){.exit_status = 1 << 8, .stopped = true};
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_write_status(&entry, &status));
+	status = (struct store_status){0};
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_read_status(&entry, &status));
+	TEST_ASSERT_EQUAL_INT(1 << 8, status.exit_status);
+	TEST_ASSERT_TRUE(status.stopped);
+
+	/* It is shorter, so nothing of the old one stays */
+
+	status = (struct store_status){0};
+	failures = 1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_write_status(&entry, &status));
+	TEST_ASSERT_TRUE(tmp_exists("c/status"));
+	TEST_ASSERT_FALSE(tmp_exists("c/.status"));
+	status.stopped = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_read_status(&entry, &status));
+	TEST_ASSERT_EQUAL_INT(0, status.exit_status);
+	TEST_ASSERT_FALSE(status.stopped);
+
+	/* Without a file, there is no space for it */
+
+	ocre_store_clear_status(&entry);
+	failures = 1;
+	TEST_ASSERT_EQUAL_INT(-1, ocre_store_write_status(&entry, &status));
+
+	/* It has to be on the disk, also if it goes into the old file */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_store_write_status(&entry, &status));
+	failures = 2;
+	TEST_ASSERT_EQUAL_INT(-1, ocre_store_write_status(&entry, &status));
+	TEST_ASSERT_EQUAL_INT(0, failures);
 }
 
 static void test_restart(void)
@@ -100,6 +151,7 @@ static void test_open_errors(void)
 int main(void)
 {
 	UNITY_BEGIN();
+	RUN_TEST(test_status_on_full_disk);
 	RUN_TEST(test_restart);
 	RUN_TEST(test_open_errors);
 	return UNITY_END();

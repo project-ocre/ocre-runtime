@@ -2271,6 +2271,21 @@ void test_containers_are_kept(void)
 	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
 }
 
+/* Somebody has removed their directory while the daemon was running. This is not a reason to wait at the end. */
+void test_end_without_containers(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run("rm -r " WORKDIR "/containers", output, sizeof(output)));
+
+	/* This waits for a shorter time than the daemon does if there are containers that do not end */
+
+	kill(daemon_pid, SIGTERM);
+	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
+	daemon_start();
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
+}
+
 void test_leftovers_are_removed(void)
 {
 	/* A crash can leave the directory of a container that was not completely created or removed */
@@ -3192,6 +3207,7 @@ int main(void)
 	RUN_TEST(test_boot_fails);
 	RUN_TEST(test_daemon_restart_after_crash);
 	RUN_TEST(test_containers_are_kept);
+	RUN_TEST(test_end_without_containers);
 	RUN_TEST(test_leftovers_are_removed);
 	RUN_TEST(test_socket_permissions);
 	RUN_TEST(test_socket_of_a_group);

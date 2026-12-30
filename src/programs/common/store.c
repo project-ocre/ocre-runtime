@@ -113,6 +113,7 @@ static int replace_file(int dir, const char *name, const void *data, size_t len)
 	int rc = fd < 0 || write(fd, data, len) != (ssize_t)len || fsync(fd) || renameat(dir, new_name, dir, name);
 	if (rc) {
 		fprintf(stderr, "Failed to write file '%s' of the container: %s\n", name, strerror(errno));
+		unlinkat(dir, new_name, 0);
 	}
 
 	if (fd >= 0) {
@@ -155,7 +156,20 @@ int ocre_store_write_status(const struct store_entry *entry, const struct store_
 
 	const int len = snprintf(buffer, sizeof(buffer), "%d%s\n", status->exit_status, status->stopped ? STOPPED : "");
 
-	return replace_file(entry->dir, STATUS_FILE, buffer, len);
+	if (!replace_file(entry->dir, STATUS_FILE, buffer, len)) {
+		return 0;
+	}
+
+	/* The container can have filled the disk. But since its start there is a file, which already has its space. */
+
+	const int fd = openat(entry->dir, STATUS_FILE, O_WRONLY | O_CLOEXEC);
+	const bool written = fd >= 0 && pwrite(fd, buffer, len, 0) == len && !ftruncate(fd, len) && !fsync(fd);
+
+	if (fd >= 0) {
+		close(fd);
+	}
+
+	return written ? 0 : -1;
 }
 
 int ocre_store_read_status(const struct store_entry *entry, struct store_status *status)
@@ -199,16 +213,21 @@ bool ocre_store_get_restart(const struct store_entry *entry)
 	return !faccessat(entry->dir, RESTART_FILE, F_OK, 0);
 }
 
-int ocre_store_remove(const char *containers_dir, const char *id)
+int ocre_store_remove(const char *containers_dir, const char *id, struct ocre_error *error)
 {
 	char *path = ocre_store_path(containers_dir, id);
 	if (!path) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return -1;
 	}
 
 	const int rc = ocre_container_directory_remove(path);
-	if (rc) {
-		fprintf(stderr, "Failed to remove %s'%s'\n", rc > 0 ? "all the files that were in " : "", path);
+	if (rc > 0) {
+		fprintf(stderr, "Failed to remove all the files that were in '%s'\n", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' was removed, but not all of its files", id);
+	} else if (rc) {
+		fprintf(stderr, "Failed to remove '%s'\n", path);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove the files of container '%s'", id);
 	}
 
 	free(path);

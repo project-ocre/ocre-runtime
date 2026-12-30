@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <pwd.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,30 +19,72 @@
 
 #include "user_directory.h"
 
-/* Check if a directory from the environment is really for this user. If it does not exist, the first of its parents
- * that does is what counts. Root can write everywhere, so the directory must also belong to root.
+/* In $XDG_DATA_HOME, and in $HOME */
+#define DATA_NAME "/ocre"
+#define HOME_NAME "/.local/share/ocre"
+
+#ifndef UID_MAP_FILE
+#define UID_MAP_FILE "/proc/self/uid_map"
+#endif
+
+/* In a user namespace, as the one of "podman unshare", root is only a user who has this name there. The files of the
+ * real root, such as / and /home, then belong to a user who does not exist. Outside of a namespace, this is an ordinary
+ * one.
  */
-static bool is_ours(const char *path)
+static bool is_real_root(uid_t uid)
 {
-	struct stat st = {0};
+	static const char *const files[] = {UID_MAP_FILE, "/proc/sys/kernel/overflowuid"};
+	unsigned long numbers[2][3] = {{0}, {65534}};
 
-	if (!path || path[0] != '/') {
+	for (int i = 0; i < 2; i++) {
+		FILE *file = fopen(files[i], "re");
+
+		if (file) {
+			/* The first user in the namespace, who this is outside, and how many follow */
+
+			(void)fscanf(file, "%lu %lu %lu", &numbers[i][0], &numbers[i][1], &numbers[i][2]);
+			fclose(file);
+		}
+	}
+
+	/* Without a map, or if it has all the users, there is no namespace */
+
+	return numbers[0][2] && numbers[0][2] != UINT32_MAX && uid == numbers[1][0];
+}
+
+/* Check if our directory in one from the environment is really for this user. If it does not exist, the first of its
+ * parents that does is what counts. Root can write everywhere, so for root, all of them must belong to root. Otherwise,
+ * root would use the settings of somebody else. In a namespace, what is above can also belong to the real root.
+ */
+static bool is_ours(const char *parent, const char *name)
+{
+	char *path;
+	bool ret = false;
+	bool found = false;
+	struct stat st;
+
+	if (!parent || parent[0] != '/' || asprintf(&path, "%s%s", parent, name) < 0) {
 		return false;
 	}
 
-	char *existing = strdup(path);
-	if (!existing) {
-		return false;
+	for (bool last = false; !last;) {
+		last = path[1] == '\0';
+
+		if (!stat(path, &st)) {
+			const bool good = geteuid() == 0 ? st.st_uid == 0 || (found && is_real_root(st.st_uid))
+							 : found || !access(path, W_OK | X_OK);
+
+			ret = found ? ret && good : good;
+			found = true;
+		}
+
+		if (!last) {
+			char *slash = strrchr(path, '/');
+			slash[slash == path ? 1 : 0] = '\0';
+		}
 	}
 
-	while (stat(existing, &st) && existing[1] != '\0') {
-		char *slash = strrchr(existing, '/');
-		slash[slash == existing ? 1 : 0] = '\0';
-	}
-
-	const bool ret = geteuid() == 0 ? st.st_uid == 0 : !access(existing, W_OK | X_OK);
-
-	free(existing);
+	free(path);
 
 	return ret;
 }
@@ -52,13 +95,13 @@ static char *choose(void)
 	const char *data = getenv("XDG_DATA_HOME");
 	const char *home = getenv("HOME");
 
-	if (is_ours(data)) {
-		return asprintf(&path, "%s/ocre", data) < 0 ? NULL : path;
+	if (is_ours(data, DATA_NAME)) {
+		return asprintf(&path, "%s" DATA_NAME, data) < 0 ? NULL : path;
 	}
 
 	/* This one must already be there. Otherwise root would create the home of somebody else. */
 
-	if (!home || access(home, F_OK) || !is_ours(home)) {
+	if (!home || access(home, F_OK) || !is_ours(home, HOME_NAME)) {
 		/* cppcheck-suppress getpwuidCalled ; there are no other threads */
 		const struct passwd *user = getpwuid(geteuid());
 
@@ -70,7 +113,7 @@ static char *choose(void)
 		return NULL;
 	}
 
-	return asprintf(&path, "%s/.local/share/ocre", home) < 0 ? NULL : path;
+	return asprintf(&path, "%s" HOME_NAME, home) < 0 ? NULL : path;
 }
 
 static int create_with_parents(char *path)

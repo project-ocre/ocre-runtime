@@ -46,11 +46,16 @@ static int boot(struct local *local)
 
 static int shut_down(struct local *local)
 {
-	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
-		if (!ocre_local_shut_down(local, false)) {
+	int failures = 0;
+
+	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS && failures < OCRE_SHUTDOWN_FAILURES; i++) {
+		const int running = ocre_local_shut_down(local, false);
+
+		if (!running) {
 			return 0;
 		}
 
+		failures += running < 0;
 		usleep(KILL_RETRY_MS * 1000);
 	}
 

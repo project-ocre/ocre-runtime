@@ -14,6 +14,10 @@ target_include_directories(test_user_directory PRIVATE
     ../../../src/programs/daemonless
 )
 
+target_compile_definitions(test_user_directory PRIVATE
+    UID_MAP_FILE="uid_map"
+)
+
 ocre_add_unit_test(store
     SOURCES
         store.c
@@ -49,7 +53,7 @@ ocre_add_unit_test(process
         ../../../src/platform/linux/process_name.c
         ../../../src/ocre/util/string_array.c
     LIBRARIES OcreIpc OcreCommon OcrePlatform
-    WRAP fork pipe2
+    WRAP fork pipe2 syscall opendir
 )
 
 target_include_directories(test_process PRIVATE
