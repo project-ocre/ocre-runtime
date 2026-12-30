@@ -8,6 +8,8 @@ Description=Ocre daemon
 Documentation=man:ocred(8)
 # It starts the containers, and they can use the network. Do not wait until there is one: they start again if they fail.
 After=network.target
+# Try again and again, for example until the network has the address of an option -H
+StartLimitIntervalSec=0
 
 [Service]
 # It is active when the clients can connect
@@ -16,6 +18,7 @@ User=ocre
 Group=ocre
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ocred -G ocre
 Restart=on-failure
+RestartSec=2
 
 # If the daemon crashes, the containers keep running, and the next daemon controls them. If it is stopped, it stops them.
 KillMode=process

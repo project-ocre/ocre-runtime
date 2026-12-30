@@ -76,6 +76,8 @@ function(ocre_add_scripts component)
     set(CPACK_RPM_${COMPONENT}_POST_UNINSTALL_SCRIPT_FILE ${rpm}/postun PARENT_SCOPE)
 endfunction()
 
+set(CPACK_RPM_CLIENT_PRE_INSTALL_SCRIPT_FILE ${OCRE_PACKAGES_DIR}/rpm/client/pre)
+
 ocre_add_package(client
     "Control WebAssembly containers on this computer or another one"
     "Ocre runs containers that are WebAssembly programs. This package has the ocre command, which controls the ones of a daemon: the package ocre-server on this computer or another one, or a device with NuttX or Zephyr."
