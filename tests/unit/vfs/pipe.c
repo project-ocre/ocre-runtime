@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -62,6 +63,34 @@ int __wrap_fchmod(int fd, mode_t mode)
 	}
 
 	return __real_fchmod(fd, mode);
+}
+
+/* What happens just before the driver asks the system, and just after it */
+static __thread void (*before_poll)(void);
+static __thread void (*after_poll)(void);
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+	void (*const function)(void) = before_poll;
+
+	before_poll = NULL;
+
+	if (function) {
+		function();
+	}
+
+	void (*const last_function)(void) = after_poll;
+	const int rc = __real_poll(fds, count, timeout);
+
+	after_poll = NULL;
+
+	if (last_function) {
+		last_function();
+	}
+
+	return rc;
 }
 #endif
 
@@ -882,6 +911,115 @@ static void test_second_side_only_reads(void)
 
 /* If who waits is not woken up, it only looks again after one second */
 
+#ifndef PIPE_IN_MEMORY
+static void write_and_leave(void)
+{
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs_file *file = open_file(vfs, "/a");
+
+	write_text(file, "last");
+	ocre_vfs_close(file);
+	ocre_vfs_destroy(vfs);
+}
+
+static void only_read(void)
+{
+	static struct ocre_vfs *vfs;
+	static struct ocre_vfs_file *file;
+
+	if (!vfs) {
+		vfs = create_files(tmp_dir);
+		TEST_ASSERT_EQUAL_INT(0, try_open(vfs, "/ro", R, false, &file));
+		return;
+	}
+
+	ocre_vfs_close(file);
+	ocre_vfs_destroy(vfs);
+	vfs = NULL;
+}
+
+/* The second side comes, and closes its end, just when the first side looks. The end must not get lost. */
+static void test_second_side_during_poll(void)
+{
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs_file *file = open_file(vfs, "/a");
+
+	before_poll = write_and_leave;
+	poll_now(file);
+	TEST_ASSERT_EQUAL_INT(ALL, poll_now(file));
+	expect_text(file, "last");
+	expect_end(file);
+	ocre_vfs_close(file);
+
+	file = open_file(vfs, "/a");
+	before_poll = only_read;
+	poll_now(file);
+	TEST_ASSERT_EQUAL_INT(RW, poll_now(file));
+	expect_read(0, file);
+	write_text(file, "text");
+	only_read();
+	TEST_ASSERT_EQUAL_INT(ALL, poll_now(file));
+	ocre_vfs_close(file);
+	ocre_vfs_destroy(vfs);
+}
+#endif
+
+#ifndef PIPE_IN_MEMORY
+/* Another side opens the end that the first side reads, and gives up */
+static void give_up(void)
+{
+	int count = 0;
+	const struct dirent *entry;
+	DIR *dir = opendir(tmp_path("buses/default"));
+
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while ((entry = readdir(dir))) {
+		const char *suffix = strrchr(entry->d_name, '.');
+
+		if (suffix && !strcmp(suffix, ".back")) {
+			const int fd = openat(dirfd(dir), entry->d_name, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+
+			TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+			close(fd);
+			count++;
+		}
+	}
+
+	closedir(dir);
+	TEST_ASSERT_EQUAL_INT(1, count);
+}
+
+static struct ocre_vfs *second_vfs;
+static struct ocre_vfs_file *second_file;
+
+static void come(void)
+{
+	second_vfs = create_files(tmp_dir);
+	second_file = open_file(second_vfs, "/a");
+}
+
+/* The first side sees the end of the one that gave up. But the next one is already there. */
+static void test_second_side_after_another_one(void)
+{
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs_file *file = open_file(vfs, "/a");
+
+	give_up();
+	after_poll = come;
+	TEST_ASSERT_EQUAL_INT(W, poll_now(file));
+	TEST_ASSERT_NULL(after_poll);
+	write_text(second_file, "text");
+	TEST_ASSERT_EQUAL_INT(RW, poll_now(file));
+	expect_text(file, "text");
+	ocre_vfs_close(second_file);
+	ocre_vfs_destroy(second_vfs);
+	TEST_ASSERT_EQUAL_INT(ALL, poll_now(file));
+	ocre_vfs_close(file);
+	ocre_vfs_destroy(vfs);
+}
+#endif
+
 static void test_wake_up(void)
 {
 	static char data[SIZE];
@@ -1401,6 +1539,8 @@ int main(int argc, char **argv)
 	RUN_TEST(test_second_side_only_reads);
 	RUN_TEST(test_no_memory);
 #ifndef PIPE_IN_MEMORY
+	RUN_TEST(test_second_side_during_poll);
+	RUN_TEST(test_second_side_after_another_one);
 	RUN_TEST(test_killed_process);
 	RUN_TEST(test_stopped_process);
 	RUN_TEST(test_long_directory);

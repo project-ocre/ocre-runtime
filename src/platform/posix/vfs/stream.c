@@ -748,6 +748,15 @@ static int poll_pipe(struct ocre_vfs_stream *stream, int64_t *timeout)
 			/* Somebody can still write */
 		} else if (stream->joined || !stream->first) {
 			in_ended = true;
+		} else if (is_joined(stream->member)) {
+			/* The second side can have come and gone since the start of this function. It sets its mark
+			 * before it closes its end. But the end can also be the one of another side that gave up, just
+			 * before the second side came. So ask again.
+			 */
+
+			poll(fds, 1, 0);
+			in_ended = fds[0].revents & POLLHUP;
+			events |= (fds[0].revents & POLLIN) ? OCRE_VFS_READ : 0;
 		} else {
 			/* The other side ended while it opened the pipe. A new descriptor forgets it. */
 
