@@ -462,6 +462,60 @@ static void test_no_platform(void)
 	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
 }
 
+/* The program of another runtime engine can be anything. Without one, the engine would read what comes after it. */
+static void test_program_of_another_engine(void)
+{
+	static const char *const script[] = {"sample/script", NULL};
+
+	for (size_t length = 0; length < 2; length++) {
+		struct bytes layer = {0};
+		struct bytes images = {0};
+		char text[1024];
+		char hex[65];
+
+		tar_header(&layer, '0', "run", length, "");
+		tar_content(&layer, "x", length);
+		tar_end(&layer);
+		add_part(&tar, layer.data, layer.size, hex);
+		snprintf(text, sizeof(text),
+			 "{\"os\":\"sample\",\"architecture\":\"script\",\"config\":{\"Entrypoint\":[\"/run\"]},"
+			 "\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"sha256:%s\"]}}",
+			 hex);
+
+		const size_t config_size = strlen(text);
+		char config[65];
+
+		add_part(&tar, text, config_size, config);
+		snprintf(text, sizeof(text),
+			 "{\"schemaVersion\":2,\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\","
+			 "\"digest\":\"sha256:%s\",\"size\":%zu},\"layers\":[{\"mediaType\":"
+			 "\"application/vnd.oci.image.layer.v1.tar\",\"digest\":\"sha256:%s\",\"size\":%zu}]}",
+			 config, config_size, hex, layer.size);
+
+		const size_t manifest_size = strlen(text);
+
+		add_part(&tar, text, manifest_size, hex);
+		snprintf(text, sizeof(text),
+			 "{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:%s\","
+			 "\"size\":%zu,\"annotations\":{\"io.containerd.image.name\":\"a:1\"}}",
+			 hex, manifest_size);
+		bytes_add_text(&images, text);
+		end_images(&tar, &images);
+		bytes_free(&layer);
+		options.platforms = script;
+
+		if (length) {
+			ASSERT_WORKS(load(4096));
+		} else {
+			ASSERT_FAILS("The file is not valid: its program is empty", load(4096));
+			TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+		}
+
+		tearDown();
+		setUp();
+	}
+}
+
 static void test_artifact(void)
 {
 	tar = read_archive("ocre-image-artifact.tar.gz");
@@ -1219,6 +1273,7 @@ int main(void)
 	RUN_TEST(test_only_needed_parts);
 	RUN_TEST(test_early_parts);
 	RUN_TEST(test_free_space);
+	RUN_TEST(test_program_of_another_engine);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);
 	RUN_TEST(test_share);
