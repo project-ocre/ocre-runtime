@@ -5563,7 +5563,11 @@ class Attach(TestCase):
     def test_streams(self):
         self.ok("ocre run -d -i -n c cli cat err problem")
         second.start_command("ocre attach c 2> errors.txt")
-        second.wait(0.5)
+        # What is typed before it is attached can get lost
+        for _ in range(100):
+            if "Ctrl-C kills it.\n" in self.ok("cat errors.txt"):
+                break
+            first.wait(0.1)
         second.type("hello\r")
         second.expect("hello\n")
         second.expect("hello\n")
