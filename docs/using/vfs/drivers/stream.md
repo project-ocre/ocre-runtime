@@ -236,7 +236,7 @@ ocre-image build -t sum:1.0 -o sum.tar sum.wasm
 ocre-image build -t add:1.0 -o add.tar add.wasm
 ```
 
-Then [load the images](../README.md#the-first-example).
+Then load `sum.tar` and `add.tar`, as in the [first example](../README.md#the-first-example).
 
 Without the server, nobody listens:
 

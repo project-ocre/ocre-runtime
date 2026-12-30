@@ -142,7 +142,7 @@ sequenceDiagram
     S-->>U: it has exited
 ```
 
-If the image is not here, `ocre` first asks for its download, with a separate request before `create`.
+The image must already be here: `create` fails if it is not. [Load it](../using/Images.md#load-an-image-from-a-file) first, which is a separate request.
 
 ### Why there are so many processes
 
@@ -158,7 +158,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it. The image can only [ask](../containers/ImageFormat.md#needs) for them.
+- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it. The image can only [ask](../containers/ImageFormat.md#needs) for them. There are two exceptions, which give access to nothing outside of the container: the [files of the image](../containers/ImageFormat.md#files-of-an-image), which are read-only, and the [automatic mounts](../containers/ImageFormat.md#automatic-mounts), such as random numbers.
 
 What this does not do:
 

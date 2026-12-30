@@ -76,7 +76,7 @@ int main(int argc, char *argv[])
 ocre-image build -t show:1.0 -o show.tar show.wasm
 ```
 
-Then [load the image](README.md#the-first-example).
+Then load `show.tar`, as in the [first example](README.md#the-first-example).
 
 <!-- only: nuttx, zephyr -->
 

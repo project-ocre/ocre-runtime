@@ -154,7 +154,7 @@ int main(void)
 ocre-image build -t counter:1.0 -o counter.tar counter.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `counter.tar`, as in the [first example](../README.md#the-first-example).
 
 On Linux, this would be a device whose UIO device has the address `0x50302000`:
 

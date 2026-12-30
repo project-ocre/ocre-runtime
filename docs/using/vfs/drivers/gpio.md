@@ -238,7 +238,7 @@ int main(void)
 ocre-image build -t blink:1.0 -o blink.tar blink.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `blink.tar`, as in the [first example](../README.md#the-first-example).
 
 On Linux, with a LED on the pin 17 of the first chip:
 
@@ -336,7 +336,7 @@ int main(void)
 ocre-image build -t button:1.0 -o button.tar button.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `button.tar`, as in the [first example](../README.md#the-first-example).
 
 On Linux, with a button that connects the pin 27 to the ground:
 

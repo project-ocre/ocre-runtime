@@ -219,9 +219,15 @@ int main(int argc, char *argv[])
 ocre-image build -t get:1.0 -o get.tar get.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `get.tar`, as in the [first example](../README.md#the-first-example).
 
-To try it, use the web server of the [first example](../README.md#the-first-example):
+To try it, a web server must run in the directory of `get.wasm`. If there is none yet, start it in another terminal:
+
+```sh
+python3 -m http.server 8000
+```
+
+For a board or for QEMU, replace `127.0.0.1` in the next command with the address of your computer. <!-- only: nuttx, zephyr -->
 
 <!-- run: linux, firmware, nuttx -->
 

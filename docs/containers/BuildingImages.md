@@ -51,6 +51,7 @@ Without the repository, download only this file:
 ```sh
 curl -LO https://raw.githubusercontent.com/project-ocre/ocre-sdk/main/tools/ocre-image
 chmod +x ocre-image
+export PATH="$PATH:$PWD"
 ```
 
 ### Build
@@ -151,13 +152,14 @@ LABEL org.opencontainers.image.version="1.0"
 Build it with Docker:
 
 ```sh
-docker buildx build --platform wasip1/wasm --provenance=false \
+docker buildx build -f Containerfile --platform wasip1/wasm --provenance=false \
     --output type=oci,dest=hello.tar,compression=uncompressed,name=ghcr.io/user/hello:1.0 .
 ocre load hello.tar
 ```
 
 | Part | Why |
 |---|---|
+| `-f Containerfile` | The name of the file. Without it, Docker only looks for a `Dockerfile` |
 | `--platform wasip1/wasm` | The [platform](ImageFormat.md#platform). Without it, the image would be for Linux, and Ocre refuses it |
 | `--provenance=false` | Without it, some builders add a record about the build, as one more entry of the image. Ocre ignores it, but it needs space |
 | `compression=uncompressed` | A board needs less memory to load the image, and can save it |

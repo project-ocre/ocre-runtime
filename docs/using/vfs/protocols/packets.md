@@ -39,4 +39,6 @@ It is the same as for a [`connection`](connection.md#what-the-program-can-rely-o
 | `EMSGSIZE` for `write()` | The packet has more than 1024 bytes |
 | `EMSGSIZE` for `read()` | The buffer is too small. The packet is still there, and the next read gets it |
 
-A buffer of 1024 bytes is always large enough. The differences [between `stream` and `pipe`](connection.md#what-is-different-with-each-driver) are the same as for a connection.
+So a buffer of 1024 bytes is large enough. On NuttX and Zephyr, this limit is an [option of the build](../drivers/stream.md#differences-between-the-systems), and 1024 is its default. If a firmware has another value, this is the largest packet there.
+
+The differences [between `stream` and `pipe`](connection.md#what-is-different-with-each-driver) are the same as for a connection.

@@ -130,7 +130,7 @@ int main(void)
 ocre-image build -t key:1.0 -o key.tar key.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `key.tar`, as in the [first example](../README.md#the-first-example).
 
 <!-- run: linux -->
 

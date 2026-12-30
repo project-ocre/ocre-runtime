@@ -284,7 +284,11 @@ An image does not name a driver. It says what it needs with a [protocol](../../u
 | `protocol()` | Which one it serves with these options, and its words, such as `connection,ro`. Ocre calls it after `mount()`. The text must be valid until `unmount()`. Without this function, it is always the first one of the list |
 | `flags` | `OCRE_VFS_READ_ONLY` if nothing in its files can ever be changed. Then a program that tries it gets the error `EROFS`. `OCRE_VFS_REACHES_NOTHING` if the file gives nothing from outside of the container. Then Ocre [mounts it by itself](../../containers/ImageFormat.md#automatic-mounts) for an image that needs the protocol |
 
-Without `protocols`, the driver has a protocol of its own, with the name of the driver. So an image for our example can have the need `/dev/room=temperature`, and nobody else serves it.
+Without `protocols`, the driver has a protocol of its own, with the name of the driver. But an image can only need a protocol of Ocre, or one with a dot in its name. Otherwise, the container is not created: `The image needs a newer Ocre: it does not know the protocol 'temperature' ('room')`. So if an image has to name our example, add this list, and `.protocols = temperature_protocols` in the structure. Then the need is `/dev/room=com.example.temperature`:
+
+```c
+static const char *const temperature_protocols[] = {"com.example.temperature", NULL};
+```
 
 There are two kinds of names:
 

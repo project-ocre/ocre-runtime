@@ -167,9 +167,9 @@ The drivers are in groups, by how the container uses the file:
 
 | Driver | What the file is | Protocol | Status |
 |--------|------------------|----------|--------|
-| [`pipe`](drivers/pipe.md) | A connection between exactly two containers | [`connection`](protocols/connection.md), [`packets`](protocols/packets.md) | Stable |
-| [`stream`](drivers/stream.md) | A connection to a server in another container | [`connection`](protocols/connection.md), [`packets`](protocols/packets.md) | Stable |
-| [`stream`](drivers/stream.md) with `server` | The server for it | [`server`](protocols/server.md), [`packet-server`](protocols/packet-server.md) | Stable |
+| [`pipe`](drivers/pipe.md) | A connection between exactly two containers | [`connection`](protocols/connection.md), or [`packets`](protocols/packets.md) with `packet` | Stable |
+| [`stream`](drivers/stream.md) | A connection to a server in another container | [`connection`](protocols/connection.md), or [`packets`](protocols/packets.md) with `packet` | Stable |
+| [`stream`](drivers/stream.md) with `server` | The server for it | [`server`](protocols/server.md), or [`packet-server`](protocols/packet-server.md) with `packet` | Stable |
 | [`tcp_client`](drivers/tcp_client.md) | A connection to one server | [`connection`](protocols/connection.md) | Stable |
 | [`tcp_server`](drivers/tcp_server.md) | A server on one port | [`server`](protocols/server.md) | Stable |
 | [`net`](drivers/net.md) | A directory with the whole network: TCP, UDP and names | [`network`](protocols/network.md) | Experimental |

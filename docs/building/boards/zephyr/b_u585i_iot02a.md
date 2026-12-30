@@ -222,7 +222,7 @@ A program can be compiled to native code before it is used, as [AOT images](../.
 wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello.aot hello.wasm
 ```
 
-Then make an image of both, and [load it](../../../using/Images.md#to-a-device). This board takes the compiled program, and the others the normal one:
+Then make an image of both, and [load it](../../../using/Images.md#to-a-device). This board takes the compiled program. Another board with an Arm Cortex-M33 also takes it if its firmware has `CONFIG_OCRE_WAMR_AOT=y`, such as our firmware for the Pico Plus 2 W, and then it needs the options below too. All the others take the normal one:
 
 ```sh
 ocre-image build -t hello:1.0 -o hello.tar \

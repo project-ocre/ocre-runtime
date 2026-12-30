@@ -127,10 +127,16 @@ An application gets its [images](../../using/Images.md) with these functions. Th
 | `ocre_context_remove_image()` | Removes a name, and with the last one the image |
 | `ocre_context_prune_images()` | Removes all the images that nobody uses, as [`ocre image prune`](../../using/cli/ocre.md#ocre-image-prune), and calls a function for each one |
 
-This is how to download an image if it is not there yet:
+This is how to download an image if it is not there yet. `ocre_context_get_images()` always needs a function, so this one does nothing:
 
 ```c
-if (ocre_context_get_images(ocre, "hello:1.0", NULL, NULL, NULL)) {
+static void ignore_image(void *arg, const struct ocre_image *image)
+{
+}
+```
+
+```c
+if (ocre_context_get_images(ocre, "hello:1.0", ignore_image, NULL, NULL)) {
 	if (ocre_context_download_image(ocre, "http://192.0.2.10/hello.tar", "hello:1.0", -1, NULL, &error)) {
 		fprintf(stderr, "Failed to download the image: %s\n", error.text);
 	}

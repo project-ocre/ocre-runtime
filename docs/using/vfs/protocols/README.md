@@ -31,7 +31,7 @@ LABEL org.project-ocre.need.log="/dev/log=connection"
 
 The user gives a driver for [each of them](../../Images.md#several-files-with-the-same-protocol).
 
-If the driver serves another protocol, the container is [not created](../../Images.md#what-an-image-needs).
+If the driver serves another protocol, the container is [not created](../../Images.md#what-an-image-needs). Only the drivers `bind` and `null` can give a [warning](../../Images.md#if-the-driver-does-not-fit) instead, because everything can be behind them.
 
 ## The protocols
 
