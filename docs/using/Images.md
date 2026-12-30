@@ -172,7 +172,7 @@ With the [remote control](RemoteControl.md#images), the file is on your computer
 
 **Docker only finds an image whose name has a registry.** It loads one with the name `hello:1.0`, but `docker run hello:1.0` then does not find it. So use a full name if the file is for Docker. Podman finds both.
 
-To send it to a registry, use [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `skopeo copy oci-archive:hello.tar docker://ghcr.io/user/hello:1.0`.
+To send it to a registry, use [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `skopeo copy oci-archive:hello.tar:1.0 docker://ghcr.io/user/hello:1.0`.
 
 ## See what is here
 

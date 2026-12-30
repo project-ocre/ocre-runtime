@@ -183,14 +183,14 @@ static void test_programs(void)
 	}
 }
 
-/* Docker reads one annotation with the name, and Podman and skopeo the other one. A tar file ends with two empty
+/* Docker reads the annotation with the name, and Podman and skopeo the one with the tag. A tar file ends with two empty
  * blocks.
  */
 
 static void test_format(void)
 {
 	static const char expected[] = "\"annotations\":{\"io.containerd.image.name\":\"" NAME "\","
-				       "\"org.opencontainers.image.ref.name\":\"" NAME "\"}}]}";
+				       "\"org.opencontainers.image.ref.name\":\"1.0\"}}]}";
 	static const char zeros[1024];
 
 	load_archive("ocre-image.tar.gz", NULL, true);
