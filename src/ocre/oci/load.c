@@ -1394,18 +1394,20 @@ static int add_signatures(struct ocre_oci_signatures *signatures, const struct o
 	return ret;
 }
 
-/* Look for the signatures of an image, and keep them. Another key can come later, or replace this one, and the image
- * can go to another device. With trusted keys, one of them has to be valid, and the valid ones are the first that are
- * kept.
+/* The signatures that do not count, and why. They are kept too: another key can come later, or replace this one, and
+ * the image can go to another device.
  */
-static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_index *index, const uint8_t *digest,
-			     struct ocre_error *error)
+struct other_signatures {
+	struct ocre_oci_signatures list;
+	enum ocre_oci_signature_result best;
+	struct ocre_error problem; /* Why one could not be read */
+};
+
+/* Look for the signatures of an image. The ones of a trusted key are the first that are kept. */
+static void search_signatures(struct ocre_oci_load *load, const struct ocre_oci_index *index, const uint8_t *digest,
+			      struct other_signatures *others)
 {
-	int ret = 0;
 	int searched = 0;
-	struct ocre_error problem = {0};
-	struct ocre_oci_signatures others = {0};
-	enum ocre_oci_signature_result best = OCRE_OCI_NOT_SIGNED;
 
 	for (size_t i = 0; i < index->count && searched < MAX_SEARCHED; i++) {
 		struct ocre_oci_signatures one = {0};
@@ -1414,7 +1416,7 @@ static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_i
 			continue;
 		}
 
-		if (load->signatures.count + others.count >= OCRE_OCI_MAX_SIGNATURES &&
+		if (load->signatures.count + others->list.count >= OCRE_OCI_MAX_SIGNATURES &&
 		    (load->signatures.count || !load->keys.count)) {
 			break;
 		}
@@ -1423,7 +1425,7 @@ static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_i
 
 		/* If one cannot be read, another one can still be right */
 
-		(void)read_signature(load, &index->entries[i], digest, &one, &problem);
+		(void)read_signature(load, &index->entries[i], digest, &one, &others->problem);
 
 		const enum ocre_oci_signature_result result =
 			load->keys.count ? ocre_oci_signatures_check(&one, digest, &load->keys, NULL)
@@ -1431,33 +1433,16 @@ static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_i
 
 		/* Without enough memory, it is not possible to tell more */
 
-		best = best == OCRE_OCI_NOT_CHECKED || (result != OCRE_OCI_NOT_CHECKED && result > best) ? best
-													 : result;
+		if (others->best != OCRE_OCI_NOT_CHECKED && (result == OCRE_OCI_NOT_CHECKED || result < others->best)) {
+			others->best = result;
+		}
 
-		if (add_signatures(result == OCRE_OCI_SIGNED ? &load->signatures : &others, &one)) {
-			no_memory(&problem);
+		if (add_signatures(result == OCRE_OCI_SIGNED ? &load->signatures : &others->list, &one)) {
+			no_memory(&others->problem);
 		}
 
 		ocre_oci_signatures_free(&one);
 	}
-
-	if (ocre_oci_keys_are_required() && !load->signatures.count) {
-		if (problem.text) {
-			ocre_error_set(error, problem.code, "%s", problem.text);
-			ret = -1;
-		} else {
-			ret = ocre_oci_signature_explain(best, error);
-		}
-	} else {
-		/* The image can be used without them */
-
-		(void)add_signatures(&load->signatures, &others);
-	}
-
-	ocre_oci_signatures_free(&others);
-	ocre_error_clear(&problem);
-
-	return ret;
 }
 
 static int read_stored_signatures(struct ocre_oci_load *load, const uint8_t *digest, struct ocre_error *error)
@@ -1477,8 +1462,8 @@ static int read_stored_signatures(struct ocre_oci_load *load, const uint8_t *dig
 /* Ask the registry. Each question takes a while on a small device, and "ocre save" is not for it, so there this is only
  * done if there is a key.
  */
-static int find_signatures(const struct ocre_oci_load *load, const uint8_t *digest, struct ocre_oci_index *index,
-			   struct ocre_error *error)
+static int find_signatures(const struct ocre_oci_load *load, const uint8_t *digest, size_t *next,
+			   struct ocre_oci_index *index, struct ocre_error *error)
 {
 	char *text = NULL;
 	size_t size = 0;
@@ -1486,10 +1471,11 @@ static int find_signatures(const struct ocre_oci_load *load, const uint8_t *dige
 	const bool needed = ocre_oci_keys_are_required();
 
 	if (needed) {
-		ret = load->options.find_signatures(load->options.fetch_context, digest, true, &text, &size, error);
+		ret = load->options.find_signatures(load->options.fetch_context, digest, true, next, &text, &size,
+						    error);
 	} else if (load->keys.count || load->options.keep_compressed) {
-		(void)load->options.find_signatures(load->options.fetch_context, digest, load->keys.count > 0, &text,
-						    &size, NULL);
+		(void)load->options.find_signatures(load->options.fetch_context, digest, load->keys.count > 0, next,
+						    &text, &size, NULL);
 	}
 
 	/* If somebody needs it, tell what is wrong with it, or that there is not enough memory */
@@ -1504,6 +1490,27 @@ static int find_signatures(const struct ocre_oci_load *load, const uint8_t *dige
 	return ret;
 }
 
+/* Without a valid signature, tell why the image is refused. Otherwise, keep also the ones that do not count. */
+static int finish_signatures(struct ocre_oci_load *load, const struct other_signatures *others, int ret,
+			     struct ocre_error *error)
+{
+	const struct ocre_error *problem = &others->problem;
+
+	if (load->signatures.count || !ocre_oci_keys_are_required()) {
+		/* The image can be used without them */
+
+		return add_signatures(&load->signatures, &others->list) ? 1 : 0;
+	}
+
+	if (!ret && !problem->text) {
+		return ocre_oci_signature_explain(others->best, error);
+	}
+
+	ocre_error_set(error, problem->code, "%s", problem->text ? problem->text : "There is not enough memory");
+
+	return -1;
+}
+
 /* Get the signatures of an image, and check them if this is required. The index is the one of the file, or NULL
  * for a registry.
  */
@@ -1511,8 +1518,9 @@ static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_inde
 			  const struct ocre_oci_index *index, struct ocre_error *error)
 {
 	const uint8_t *digest = entry->descriptor.digest;
-	struct ocre_oci_index found = {0};
-	int ret = 0;
+	struct other_signatures others = {.best = OCRE_OCI_NOT_SIGNED};
+	size_t next = 0;
+	int ret;
 
 	ocre_oci_signatures_free(&load->signatures);
 	load->has_new_signatures = false;
@@ -1524,25 +1532,45 @@ static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_inde
 			return -1;
 		}
 
-		if (load->keys.count
-			    ? ocre_oci_signatures_check(&load->signatures, digest, &load->keys, NULL) == OCRE_OCI_SIGNED
-			    : load->signatures.count > 0) {
+		const enum ocre_oci_signature_result result =
+			load->keys.count ? ocre_oci_signatures_check(&load->signatures, digest, &load->keys, NULL)
+			: load->signatures.count > 0 ? OCRE_OCI_SIGNED
+						     : OCRE_OCI_NOT_SIGNED;
+
+		if (result == OCRE_OCI_SIGNED) {
 			return 0;
 		}
 
-		ocre_oci_signatures_free(&load->signatures);
+		others.best = result;
+		others.list = load->signatures;
+		load->signatures = (struct ocre_oci_signatures){0};
 	}
 
-	if (!index) {
-		ret = find_signatures(load, digest, &found, error);
-		index = &found;
-	}
+	const size_t stored_size = others.list.size;
 
-	ret = ret ? ret : search_signatures(load, index, digest, error);
-	load->has_new_signatures = load->signatures.count > 0;
-	ocre_oci_index_free(&found);
+	/* The registry can have a signature that its mirror does not have */
 
-	return ret;
+	do {
+		struct ocre_oci_index found = {0};
+
+		ocre_error_clear(&others.problem);
+		ret = index ? 0 : find_signatures(load, digest, &next, &found, &others.problem);
+
+		if (!ret) {
+			search_signatures(load, index ? index : &found, digest, &others);
+		}
+
+		ocre_oci_index_free(&found);
+	} while (load->keys.count && !load->signatures.count && next);
+
+	const bool is_new = load->signatures.count || others.list.size > stored_size;
+
+	ret = finish_signatures(load, &others, ret, error);
+	load->has_new_signatures = is_new && !ret;
+	ocre_oci_signatures_free(&others.list);
+	ocre_error_clear(&others.problem);
+
+	return ret < 0 ? -1 : 0;
 }
 
 /* The memory of a small device can be in many pieces, so only an allocation tells if the program fits. It is loaded

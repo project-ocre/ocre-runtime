@@ -927,27 +927,66 @@ static enum ocre_oci_media get_media(const char *text, size_t size)
 		       : OCRE_OCI_MEDIA_MANIFEST;
 }
 
+/* Tell if it can work the next time. A layer can be large, so it goes on after the connection was lost. A new
+ * connection can also fail, because the network is still away. But a server that is too slow has already had enough
+ * time.
+ */
+static bool can_retry(int ret, const struct sink *sink, int retry)
+{
+	return ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && ret != OCRE_PLATFORM_DOWNLOAD_TOO_SLOW && !sink->failed &&
+	       retry < MAX_RETRIES && (ret == OCRE_PLATFORM_DOWNLOAD_LOST || sink->size || retry);
+}
+
+/* Get a document with an unknown size. It is small, so after a lost connection it starts at the beginning. The error
+ * must not be NULL, and only tells why the last request failed.
+ */
+static int get_document(struct ocre_registry *registry, struct server *server, const char *url, struct sink *sink,
+			struct ocre_error *error)
+{
+	const struct demand demand = {.accept = accept_documents, .messages = -1};
+
+	for (int retry = 0;; retry++) {
+		*sink = (struct sink){.is_text = true, .max_size = OCRE_OCI_MAX_DOCUMENT_SIZE};
+
+		const int ret = get_file(registry, server, url, &demand, sink, error);
+
+		if (!ret || !can_retry(ret, sink, retry)) {
+			return ret;
+		}
+
+		free(sink->text);
+		free(sink->next);
+		ocre_error_clear(error);
+		sleep(RETRY_DELAY_SECONDS);
+	}
+}
+
+static int hash_text(const struct sink *sink, uint8_t digest[OCRE_OCI_DIGEST_SIZE])
+{
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+	const int ret = !hash || (sink->size && ocre_platform_sha256_update(hash, sink->text, sink->size)) ||
+					ocre_platform_sha256_finish(hash, digest)
+				? -1
+				: 0;
+
+	ocre_platform_sha256_destroy(hash);
+
+	return ret;
+}
+
 static int get_image_from(struct ocre_registry *registry, struct server *server, struct ocre_oci_descriptor *descriptor,
 			  char **text, struct ocre_error *error)
 {
-	int ret = -1;
+	int ret;
 	const struct ocre_oci_reference *reference = registry->reference;
-	const struct demand demand = {.accept = accept_documents, .messages = -1};
 	char *url =
 		ocre_util_path("%smanifests/%s", server->url, reference->digest ? reference->digest : reference->tag);
-	struct sink sink = {
-		.is_text = true,
-		.max_size = OCRE_OCI_MAX_DOCUMENT_SIZE,
-		.hash = ocre_platform_sha256_create(),
-	};
+	struct sink sink = {0};
 
-	if (!url || !sink.hash) {
-		no_memory(error);
-	} else {
-		ret = get_file(registry, server, url, &demand, &sink, error);
-	}
+	*text = NULL;
+	ret = url ? get_document(registry, server, url, &sink, error) : no_memory(error);
 
-	if (!ret && ocre_platform_sha256_finish(sink.hash, descriptor->digest)) {
+	if (!ret && hash_text(&sink, descriptor->digest)) {
 		ret = no_memory(error);
 	}
 
@@ -960,7 +999,6 @@ static int get_image_from(struct ocre_registry *registry, struct server *server,
 			      : 0;
 	}
 
-	ocre_platform_sha256_destroy(sink.hash);
 	free(url);
 	free(sink.next);
 
@@ -1017,7 +1055,7 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 		/* If the registry itself sends something else, whoever reads it tells what is wrong */
 
 		if (!ret && i + 1 < registry->count && !is_image(descriptor, *text)) {
-			free(*text);
+			replace_text(text, NULL);
 			continue;
 		}
 
@@ -1105,9 +1143,8 @@ static char *make_page_url(const struct server *server, const char *next)
 static int get_page(struct ocre_registry *registry, struct server *server, char **url, struct list *list, int *status,
 		    struct ocre_error *error)
 {
-	const struct demand demand = {.accept = accept_documents, .messages = -1};
-	struct sink sink = {.is_text = true, .max_size = OCRE_OCI_MAX_DOCUMENT_SIZE};
-	int ret = *url ? get_file(registry, server, *url, &demand, &sink, error) : no_memory(error);
+	struct sink sink = {0};
+	int ret = *url ? get_document(registry, server, *url, &sink, error) : no_memory(error);
 
 	*status = sink.status == 200 ? 0 : sink.status;
 
@@ -1175,24 +1212,25 @@ static int find_signatures_at(struct ocre_registry *registry, struct server *ser
 }
 
 int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t digest[OCRE_OCI_DIGEST_SIZE],
-				  bool needed, char **text, size_t *size, struct ocre_error *error)
+				  bool needed, size_t *next, char **text, size_t *size, struct ocre_error *error)
 {
 	int ret = 0;
+	bool other = true;
 	char hex[HEX_SIZE + 1];
 	struct list list = {0};
 
 	to_hex(digest, hex);
 
-	for (size_t i = 0; i < registry->count; i++) {
+	for (size_t i = *next; other; i++) {
 		struct ocre_error problem = {0};
 
 		ret = find_signatures_at(registry, &registry->servers[i], hex, needed, &list, &problem);
 
 		/* A mirror can have the image without its signatures */
 
-		if (ret ? !try_next(registry, i, ret, &problem, error) : list.count || !needed) {
-			break;
-		}
+		other = ret ? try_next(registry, i, ret, &problem, error)
+			    : !list.count && needed && i + 1 < registry->count;
+		*next = ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && i + 1 < registry->count ? i + 1 : 0;
 	}
 
 	if (!ret && list.count && add_text(&list, "]}", strlen("]}"))) {
@@ -1208,16 +1246,6 @@ int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t 
 	*size = list.size;
 
 	return ret;
-}
-
-/* Tell if it can work the next time. A layer can be large, so it goes on after the connection was lost. A new
- * connection can also fail, because the network is still away. But a server that is too slow has already had enough
- * time.
- */
-static bool can_retry(int ret, const struct sink *sink, int retry)
-{
-	return ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && ret != OCRE_PLATFORM_DOWNLOAD_TOO_SLOW && !sink->failed &&
-	       retry < MAX_RETRIES && (ret == OCRE_PLATFORM_DOWNLOAD_LOST || sink->size || retry);
 }
 
 /* Get all of a part, if necessary with several requests */

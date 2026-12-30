@@ -51,12 +51,12 @@ static int fetch(void *arg, const struct ocre_oci_descriptor *part, int fd, stru
 	return 0;
 }
 
-static int find_signatures(void *arg, const uint8_t *digest, bool needed, char **text, size_t *size,
+static int find_signatures(void *arg, const uint8_t *digest, bool needed, size_t *next, char **text, size_t *size,
 			   struct ocre_error *error)
 {
 	const struct ocre_image_pull *pull = arg;
 
-	return ocre_registry_find_signatures(pull->registry, digest, needed, text, size, error);
+	return ocre_registry_find_signatures(pull->registry, digest, needed, next, text, size, error);
 }
 
 static int parse_name(const char *name, struct ocre_oci_reference *reference, struct ocre_error *error)

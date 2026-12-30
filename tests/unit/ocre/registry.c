@@ -482,6 +482,26 @@ static void test_redirection_loop(void)
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "/v2/again/blobs/8ef1 (Bearer good-token)\n"), registry.log);
 }
 
+/* Sign the image, and trust this key. "trusted.pem" is the right one. */
+static void use_signed_image(const char *key)
+{
+	bytes_free(&tar);
+	tar = read_archive("signed.tar.gz");
+	registry.data = (const char *)tar.data;
+	registry.size = tar.size;
+
+	if (key) {
+		ocre_oci_keys_require(true);
+
+		struct bytes text = read_data(key);
+
+		mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/trust", 0755);
+		tmp_write("key", text.data, text.size);
+		TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("key"), CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
+		bytes_free(&text);
+	}
+}
+
 static void test_lost_connection(void)
 {
 	registry.cut = "a67f";
@@ -531,6 +551,35 @@ static void test_lost_before_the_first_byte(void)
 	ASSERT_PULLED(name);
 	TEST_ASSERT_EQUAL_INT(3, pauses);
 	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "bytes="), registry.log);
+}
+
+/* The documents are asked for with their name, and not in parts. So they start again. */
+static void test_lost_documents(void)
+{
+	registry.cut = "3834";
+	registry.cuts = 1;
+	registry.cut_size = 100;
+	registry.hang_ups = 1;
+	registry.lost_lists = 2;
+	use_signed_image("trusted.pem");
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/blobs/" BUNDLE "\n"
+		   "/v2/user/hello/blobs/a67f\n");
+	TEST_ASSERT_EQUAL_INT(4, pauses);
+
+	/* Not forever */
+
+	registry.hang_ups = 100;
+	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
+	TEST_ASSERT_EQUAL_INT(9, pauses);
 }
 
 /* All of the data is here, so it does not matter how the connection has ended */
@@ -743,6 +792,12 @@ static void test_damaged_mirror(void)
 	registry.web_page = "/hub/user/hello/manifests/1.0";
 	ASSERT_PULLED(name);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/manifests/1.0\n"), registry.log);
+
+	/* The page of the mirror is not used if the real one does not work */
+
+	registry.status = "500 Error";
+	ASSERT_REFUSED("The server answered with the status 500", name);
+	registry.status = NULL;
 	registry.web_page = NULL;
 
 	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
@@ -778,26 +833,6 @@ static void test_damaged_mirror(void)
 	registry.web_page = "/manifests/1.0";
 	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "is not JSON"), error.text);
-}
-
-/* Sign the image, and trust this key. "trusted.pem" is the right one. */
-static void use_signed_image(const char *key)
-{
-	bytes_free(&tar);
-	tar = read_archive("signed.tar.gz");
-	registry.data = (const char *)tar.data;
-	registry.size = tar.size;
-
-	if (key) {
-		ocre_oci_keys_require(true);
-
-		struct bytes text = read_data(key);
-
-		mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/trust", 0755);
-		tmp_write("key", text.data, text.size);
-		TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("key"), CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
-		bytes_free(&text);
-	}
 }
 
 #define NOT_SIGNED "The image is not signed, and this Ocre only accepts signed images"
@@ -961,6 +996,77 @@ static void test_signature_not_in_mirror(void)
 	use_signed_image("trusted.pem");
 	ASSERT_PULLED(name);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/referrers"), registry.log);
+}
+
+/* The one that signed.tar.gz has is from the first key, and the registry itself also has one from the other key */
+static void use_second_signature(void)
+{
+	more = read_archive("cosign.tar.gz");
+	registry.more = (const char *)more.data;
+	registry.more_size = more.size;
+	registry.without_more = "/hub/";
+}
+
+/* The mirror is older than the signature with the new key */
+static void test_signature_of_other_key_in_mirror(void)
+{
+	use_signed_image("other.pem");
+	use_second_signature();
+	write_settings("127.0.0.1:%d=mirror=localhost:%d/hub\n");
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "localhost/v2/hub/user/hello/referrers/3834\n"),
+				     registry.log);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/referrers/3834\n"), registry.log);
+
+	/* Both were kept */
+
+	use_signed_image("trusted.pem");
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+
+	/* If the one of the mirror is right, nobody else is asked */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	registry.log[0] = '\0';
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/"), registry.log);
+
+	/* Neither of them has one with the right key */
+
+	use_signed_image("other.pem");
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	registry.without_more = "/";
+	ASSERT_REFUSED("The image is signed with a key that this Ocre does not trust", name);
+}
+
+/* The key was replaced, and the registry only has the new signature. The old one is still here. */
+static void test_stored_signature_stays(void)
+{
+	for (int i = 0; i < 2; i++) {
+		use_signed_image("trusted.pem");
+		ASSERT_PULLED(name);
+
+		/* The same image, only with the signature of the other key */
+
+		use_signed_image("other.pem");
+		bytes_free(&tar);
+		tar = read_archive("cosign.tar.gz");
+		registry.data = (const char *)tar.data;
+		registry.size = tar.size;
+		ocre_oci_keys_require(i);
+		ASSERT_PULLED(name);
+
+		for (int key = 0; key < 2; key++) {
+			use_signed_image(key ? "trusted.pem" : "other.pem");
+			TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);
+			TEST_ASSERT_EQUAL_INT(
+				0, ocre_context_remove_container(
+					   context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	}
 }
 
 /* Then every image is accepted. The signature is also downloaded, to tell who has made it. */
@@ -1332,6 +1438,7 @@ int main(void)
 	RUN_TEST(test_lost_connection_without_range);
 	RUN_TEST(test_connection_is_always_lost);
 	RUN_TEST(test_lost_before_the_first_byte);
+	RUN_TEST(test_lost_documents);
 	RUN_TEST(test_lost_after_the_last_byte);
 	RUN_TEST(test_too_slow);
 	RUN_TEST(test_wrong_size);
@@ -1351,6 +1458,8 @@ int main(void)
 	RUN_TEST(test_wrong_signature);
 	RUN_TEST(test_later_signature);
 	RUN_TEST(test_signature_not_in_mirror);
+	RUN_TEST(test_signature_of_other_key_in_mirror);
+	RUN_TEST(test_stored_signature_stays);
 	RUN_TEST(test_signature_not_required);
 	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_settings);

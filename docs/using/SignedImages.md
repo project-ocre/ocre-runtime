@@ -124,7 +124,7 @@ Then:
 
 - **An image without a valid signature is refused,** by `ocre pull`, `ocre load`, `ocre create` and `ocre run`. This is also so for images that were already here: pull or load them again to get their signature.
 - **If there is no key, or if one is not valid or cannot be read, every image is refused.** The daemon and the firmware write a warning into their log when they start, such as `All images are refused. Only signed images are accepted, but there is no key in '/etc/ocre/trust'`.
-- A container that already exists still starts, because its image was accepted when it was created.
+- **A container that already exists still starts.** Its image is only checked when it is created. If this was before you turned on the option, nobody has checked it, so look at `ocre ps -a` and remove the ones that you do not trust.
 
 The messages:
 
@@ -141,7 +141,7 @@ The messages:
 2. Add the new public key to the devices.
 3. When all the devices have the new key and these images, remove the old one from them.
 
-Ocre keeps up to 8 signatures of an image, so it is still accepted without the old key. A signature that is added later is only downloaded if none of the ones that are here is valid.
+Ocre keeps up to 8 signatures of an image, so it is still accepted without the old key. A signature that is added later is only downloaded if none of the ones that are here is valid. If a [mirror](Images.md#certificates-mirrors-and-http) has none that is valid, Ocre also asks the registry itself.
 
 If somebody has stolen a private key, remove its public key at once. Then no new container is created from the images that only this key has signed. The containers that exist still start, so remove the ones that you do not trust. A key in a firmware needs a new firmware.
 
@@ -157,5 +157,6 @@ NuttX and Zephyr only ask a registry for the signature if they have a key. So wi
 
 - The signature says nothing about the name and the version. Somebody who controls the registry can give you an older image with a valid signature. If this matters, use a [digest](Images.md#names).
 - Whoever can write in the directory of the keys can add one. On Linux, this is root. On a board, it is everybody who can use the shell. So for a product, put the keys in the firmware: these ones cannot be removed, but others can still be added.
+- The signature is for the download. Whoever can write in the directory where Ocre stores the images can replace the program of a signed one, and Ocre does not notice it. This is root or the user `ocre` for the daemon, the user for daemonless, and everybody who can use the shell on a board.
 - With daemonless, a user can run WebAssembly programs without Ocre too, or leave out the option. So the keys protect this user from wrong images, and not the computer from this user.
 - An application with the [Ocre Library](../building/application/OcreLibrary.md) on Linux has no option to refuse the images without a signature. On NuttX and Zephyr, it is the option of the build.
