@@ -83,7 +83,7 @@ ocre_add_unit_test(oci_without_gzip
 ocre_add_unit_test(oci_load
     SOURCES load.c
     LIBRARIES OcreTestOci
-    WRAP write ocre_platform_get_free_space
+    WRAP write fsync rename ocre_platform_get_free_space
 )
 
 ocre_add_unit_test(oci_save
@@ -95,6 +95,7 @@ ocre_add_unit_test(oci_save
 ocre_add_unit_test(oci_store
     SOURCES store.c
     LIBRARIES OcreTestOci
+    WRAP readdir
 )
 
 ocre_add_unit_test(oci_images
@@ -124,6 +125,7 @@ if(CMAKE_C_COMPILER_ID MATCHES Clang)
     target_link_libraries(fuzz_oci
         OcreCore
         OcrePlatform
+        OcreVfs
     )
 
     target_compile_options(fuzz_oci PRIVATE -fsanitize=fuzzer)

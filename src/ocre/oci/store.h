@@ -42,9 +42,10 @@ int ocre_oci_store_read_info(const char *images_dir, const char *dir, struct ocr
 
 /** What ocre_oci_store_list() tells about an image */
 struct ocre_oci_image {
-	const char *name;      /**< The complete name, or NULL if the image has lost it */
-	const uint8_t *digest; /**< Its OCRE_OCI_DIGEST_SIZE bytes */
-	const struct ocre_oci_info *info;
+	const char *name;		  /**< The complete name, or NULL if the image has lost it */
+	const uint8_t *digest;		  /**< Its OCRE_OCI_DIGEST_SIZE bytes */
+	const struct ocre_oci_info *info; /**< NULL if it cannot be read */
+	int error;			  /**< Then this is the reason, as in errno. If it is damaged, it is EINVAL */
 };
 
 /**
@@ -54,8 +55,8 @@ struct ocre_oci_image {
  * @param callback Gets each one. If it does not return 0, this is the end.
  * @param arg For the callback
  *
- * @return 0 on success, -1 on error, or what the callback returned. An image that cannot be read is left out, and does
- * not hide the others. Then this is an error too.
+ * @return 0 on success, -1 on error, or what the callback returned. It is not an error if an image cannot be read: the
+ * callback finds out.
  */
 int ocre_oci_store_list(const char *images_dir, int (*callback)(void *arg, const struct ocre_oci_image *image),
 			void *arg);
@@ -102,7 +103,8 @@ int ocre_oci_store_remove(const char *images_dir, const uint8_t *digest, const c
 /**
  * @brief Remove what belongs to no image: directories that are not complete, and layers
  *
- * If an image cannot be read, all the layers stay, because it is not known which ones it needs.
+ * If an image cannot be read, all the layers stay, because it is not known which ones it needs. It is not an error if
+ * the image is damaged.
  *
  * @param images_dir The directory of the images
  * @param hidden Also remove the hidden files, which somebody could be writing now. This is for the start.

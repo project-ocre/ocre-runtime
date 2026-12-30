@@ -181,7 +181,7 @@ static void test_index(void)
 		{"sha256:a", "sha256:/", "a digest has to be 'sha256:'"},
 		{"sha256:a", "sha256:\\u0000", "a digest has to be 'sha256:'"},
 		{"\"os\":\"wasip1\"", "\"os\":1", "'os' has the wrong type"},
-		{"\"os\":\"wasip1\"", "\"os\":\"a/b\"", "'os' has a '/' in it"},
+		{"\"os\":\"wasip1\"", "\"os\":\"a/b\"", "'os' can only have letters, digits"},
 		{"\"os\":\"wasip1\"", "\"os\":\"a\\u0000b\"", "'os' has a zero in it"},
 		{"\"platform\":", "\"platform\":1,\"x\":", "'platform' has the wrong type"},
 		{"\"platform\":", "\"artifactType\":1,\"platform\":", "'artifactType' has the wrong type"},
@@ -799,6 +799,46 @@ static void test_without_memory(void)
 	bytes_free(&index_text);
 }
 
+/* The date is shown to the user. One that is not valid is left out, and the image works. */
+
+static void test_dates(void)
+{
+	static const struct {
+		const char *text;
+		bool valid;
+	} dates[] = {
+		{"2026-12-30T09:15:00Z", true},
+		{"2026-12-30T09:15:00.123456789Z", true},
+		{"2026-12-30T09:15:00+01:00", true},
+		{"2026-12-30T09:15:00.1-01:30", true},
+		{"", false},
+		{"2026-12-30", false},
+		{"2026-12-30T09:15:00", false},
+		{"2026-12-30T09:15:00.Z", false},
+		{"2026-12-30 09:15:00Z", false},
+		{"2026-12-30T09:15:00Z ", false},
+		{"2026-12-30T09:15:00+0100", false},
+		{"2026-12-30T09:15:00+01:00Z", false},
+		{"\\u001b[31m", false},
+		{"2026-12-30T09:15:0\\u00e9Z", false},
+	};
+
+	for (size_t i = 0; i < sizeof(dates) / sizeof(dates[0]); i++) {
+		const struct change change = {"1970-01-01T00:00:00Z", dates[i].text, NULL};
+		struct ocre_oci_config config;
+
+		ASSERT_WORKS(parse_config(make_change(config_json, &change), &one_layer, NULL, &config));
+
+		if (dates[i].valid) {
+			TEST_ASSERT_EQUAL_STRING(dates[i].text, config.created);
+		} else {
+			TEST_ASSERT_NULL_MESSAGE(config.created, dates[i].text);
+		}
+
+		ocre_oci_config_free(&config);
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -820,5 +860,6 @@ int main(void)
 	RUN_TEST(test_config_limits);
 	RUN_TEST(test_without_memory);
 
+	RUN_TEST(test_dates);
 	return UNITY_END();
 }

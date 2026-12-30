@@ -264,7 +264,10 @@ struct ocre_image_options {
 	 */
 	const char *platform;
 
-	/** @brief Called with the name of each image that is stored */
+	/** @brief Called with the name of each image that is stored
+	 *
+	 * It must not use the context. To give an image another name, wait until the function returns.
+	 */
 	void (*loaded)(void *arg, const char *name);
 
 	/** @brief Passed to loaded() */
@@ -472,7 +475,8 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
  * @param context A pointer to the context with the images
  * @param names The names of the images, ending with NULL. An image that is given with its digest has no name in the
  * file.
- * @param fd The file descriptor to write to. It can be a pipe.
+ * @param fd The file descriptor to write to. It can be a pipe. If nobody reads the pipe anymore, the application gets
+ * SIGPIPE, as for each write(). If it ignores this signal, this function fails.
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such image. In
  * this case, nothing was written.
  *
@@ -537,7 +541,7 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name, st
  * @param all Also the ones that have a name
  * @param dry_run Remove nothing, and only call the callback
  * @param callback Called once for each image, after it was removed. It only has the digest, the size, and the first
- * name if it had one. It is only valid until it returns.
+ * name if it had one. It is only valid until it returns. It must not use the context.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1
  *

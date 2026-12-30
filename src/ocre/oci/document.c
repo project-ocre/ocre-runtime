@@ -283,6 +283,12 @@ static void *create_array(const struct document *document, const struct ocre_oci
 
 /* Reads OS/ARCHITECTURE[/VARIANT] with the names that Ocre has for them. NULL if it is not there. */
 
+/* These are shown to the user, and compared. No real one has other characters. */
+static bool is_platform_part(const char *text)
+{
+	return text[strspn(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")] == '\0';
+}
+
 static int read_platform(const struct document *document, const struct ocre_oci_json *object, char **platform)
 {
 	static const char *const keys[] = {"os", "architecture", "variant"};
@@ -297,8 +303,8 @@ static int read_platform(const struct document *document, const struct ocre_oci_
 			goto finish;
 		}
 
-		if (parts[i] && strchr(parts[i], '/')) {
-			invalid(document, keys[i], "has a '/' in it");
+		if (parts[i] && !is_platform_part(parts[i])) {
+			invalid(document, keys[i], "can only have letters, digits, '.', '_' and '-'");
 			goto finish;
 		}
 
@@ -933,6 +939,40 @@ static int read_diff_ids(const struct document *document, size_t layers_count, s
 	return 0;
 }
 
+/* Compare with a form that has a 0 for each digit. Returns the rest of the text, or NULL. */
+static const char *skip_form(const char *text, const char *form)
+{
+	for (; *form; form++, text++) {
+		if (*form == '0' ? *text < '0' || *text > '9' : *text != *form) {
+			return NULL;
+		}
+	}
+
+	return text;
+}
+
+/* As in RFC 3339, such as 2026-12-30T09:15:00.123Z */
+static bool is_date(const char *text)
+{
+	text = skip_form(text, "0000-00-00T00:00:00");
+
+	if (text && *text == '.') {
+		text = skip_form(text, ".0");
+
+		if (text) {
+			text += strspn(text, "0123456789");
+		}
+	}
+
+	if (text && (*text == '+' || *text == '-')) {
+		text = skip_form(text + 1, "00:00");
+
+		return text && !*text;
+	}
+
+	return text && !strcmp(text, "Z");
+}
+
 static int read_config(struct document *document, const char *text, size_t size,
 		       const struct ocre_oci_manifest *manifest, const char *platform, struct ocre_oci_config *config)
 {
@@ -941,6 +981,13 @@ static int read_config(struct document *document, const char *text, size_t size,
 	if (open_document(document, text, size) || read_platform(document, &document->root, &config->platform) ||
 	    get_text(document, &document->root, "created", &config->created)) {
 		return -1;
+	}
+
+	/* It is only shown to the user, so without it the image still works */
+
+	if (config->created && !is_date(config->created)) {
+		free(config->created);
+		config->created = NULL;
 	}
 
 	/* An artifact has no settings, also if somebody writes them there */

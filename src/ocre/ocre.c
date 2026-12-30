@@ -24,6 +24,7 @@
 
 #include "context.h"
 #include "oci/document.h"
+#include "oci/store.h"
 #include "ocre.h"
 #include "util/directory.h"
 #include "util/rm_rf.h"
@@ -233,6 +234,18 @@ static int ocre_destroy_context_locked(struct ocre_context *context)
 	return -1;
 }
 
+/* If the power was lost while an image was loaded, a part of it is still there. Without it, everything works too. */
+static void clean_images(const char *workdir)
+{
+	char *path = ocre_util_path("%s/" OCRE_IMAGES_DIR, workdir);
+
+	if (!path || ocre_oci_store_clean(path, true)) {
+		LOG_WRN("Failed to clean the images: errno=%d", errno);
+	}
+
+	free(path);
+}
+
 struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error *error)
 {
 	struct context_node *add = NULL;
@@ -297,6 +310,8 @@ struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error 
 	ocre_delete_container_workdirs(workdir);
 	ocre_volume_clean(workdir);
 #endif
+
+	clean_images(workdir);
 
 	context = ocre_context_create(workdir, NULL, 0, true, error);
 	if (!context) {

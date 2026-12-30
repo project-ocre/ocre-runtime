@@ -60,6 +60,51 @@ ssize_t __wrap_write(int fd, const void *data, size_t len)
 	return __real_write(fd, data, len);
 }
 
+/* After a loss of the power, a file can only have its new name if its content and its directory were on the disk. The
+ * first file of an image comes after all the layers.
+ */
+
+static int synced_files;
+static bool layers_are_synced;
+
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+
+int __wrap_fsync(int fd)
+{
+	struct stat st;
+	struct stat layers;
+	char path[128];
+
+	snprintf(path, sizeof(path), "%s/layers", dir);
+	TEST_ASSERT_EQUAL_INT(0, fstat(fd, &st));
+
+	if (S_ISREG(st.st_mode)) {
+		synced_files++;
+	} else if (!stat(path, &layers) && st.st_ino == layers.st_ino) {
+		layers_are_synced = true;
+	}
+
+	return __real_fsync(fd);
+}
+
+int __real_rename(const char *path, const char *new_path);
+int __wrap_rename(const char *path, const char *new_path);
+
+int __wrap_rename(const char *path, const char *new_path)
+{
+	TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, synced_files, new_path);
+	synced_files--;
+
+	if (strstr(new_path, "/layers/")) {
+		layers_are_synced = false;
+	} else {
+		TEST_ASSERT_TRUE_MESSAGE(layers_are_synced, new_path);
+	}
+
+	return __real_rename(path, new_path);
+}
+
 int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size);
 
 int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size)
@@ -83,6 +128,8 @@ void setUp(void)
 	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
 	fail_write = 0;
 	free_space = 0;
+	synced_files = 0;
+	layers_are_synced = false;
 	loaded[0] = '\0';
 	options = (struct ocre_oci_load_options){
 		.images_dir = dir,
@@ -711,6 +758,136 @@ static void test_free_space(void)
 	ASSERT_WORKS(load(4096));
 }
 
+/* Several images have the same layer, and one has it twice. It is only once in the file, as ocre save writes it. */
+
+static void test_same_layer(void)
+{
+	static const char *const names[] = {"a:1", "b:1", "c:1"};
+
+	for (int compressed = 0; compressed < 3; compressed++) {
+		struct bytes entries = {0};
+		struct bytes base = make_layer("hello.wasm");
+		struct bytes other = make_layer("other");
+		struct bytes base_gzip = make_gzip(&base, 0);
+		struct bytes other_gzip = make_gzip(&other, 0);
+		const struct bytes *const layers[][2] = {{&base}, {&other, &base}, {&base, &base}};
+		const struct bytes *const gzip[][2] = {
+			{&base_gzip}, {&other_gzip, &base_gzip}, {&base_gzip, &base_gzip}};
+		char hex[65];
+
+		add_part(&tar, compressed ? base_gzip.data : base.data, compressed ? base_gzip.size : base.size, hex);
+		add_part(&tar, compressed ? other_gzip.data : other.data, compressed ? other_gzip.size : other.size,
+			 hex);
+
+		for (int i = 0; i < 3; i++) {
+			add_image_documents(&tar, &entries, names[i], layers[i], compressed ? gzip[i] : NULL,
+					    i ? 2 : 1);
+		}
+
+		end_images(&tar, &entries);
+		options.keep_compressed = compressed == 2;
+		ASSERT_WORKS(load(4096));
+		TEST_ASSERT_EQUAL_STRING("a:1 b:1 c:1 ", loaded);
+
+		for (int i = 0; i < 3; i++) {
+			check_stored(names[i], false, "\0asm\1\0\0\0");
+		}
+
+		/* The names, three files of each image, and the layers */
+
+		TEST_ASSERT_EQUAL_INT(1 + 9 + (compressed == 2 ? 4 : 2), count_files(dir));
+		bytes_free(&base);
+		bytes_free(&other);
+		bytes_free(&base_gzip);
+		bytes_free(&other_gzip);
+		tearDown();
+		setUp();
+	}
+}
+
+static void run(const char *format, const char *file)
+{
+	char command[512];
+
+	snprintf(command, sizeof(command), format, dir, file);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, system(command), command);
+}
+
+/* Something is wrong with the image that is here. The same file repairs it. */
+
+static void test_repair(void)
+{
+	static const char *const damages[] = {"rm %s/layers/%s", "echo x >> %s/layers/%s",
+					      "for f in %s/sha256-*/info; do echo x > $f; done # %s",
+					      "rm %s/layers/*.gz # %s"};
+
+	tar = read_archive("podman-gzip.tar.gz");
+	options.keep_compressed = true;
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+
+	const int files = count_files(dir);
+	char layer[65];
+
+	snprintf(layer, sizeof(layer), "%s", info.layers[0]);
+
+	for (size_t i = 0; i < sizeof(damages) / sizeof(damages[0]); i++) {
+		run(damages[i], layer);
+		ASSERT_WORKS(load(4096));
+		check_stored(NAME, false, "\0asm\1\0\0\0");
+		TEST_ASSERT_EQUAL_INT_MESSAGE(files, count_files(dir), damages[i]);
+	}
+
+	/* Another image has the same layer, and a byte of it has changed. The image that needs it has to be new,
+	 * because nobody reads all the layers only to find out that everything is right.
+	 */
+
+	run("rm -r %s/sha256-* # %s", "");
+	run("printf x | dd of=%s/layers/%s conv=notrunc 2> /dev/null", layer);
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+/* The image was here at the start of the file, so its parts are left out. At the end it is gone. */
+
+static void test_removed_meanwhile(void)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	struct ocre_error error = {0};
+
+	tar = read_archive("ocre-image.tar.gz");
+	ASSERT_WORKS(load(4096));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_names_find(dir, NAME, digest));
+
+	struct ocre_oci_load *again = ocre_oci_load_create(&options, &error);
+
+	TEST_ASSERT_NOT_NULL(again);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_write(again, tar.data, tar.size, &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_remove(dir, digest, NULL));
+
+	const int rc = ocre_oci_load_finish(again, &error);
+
+	ocre_oci_load_destroy(again);
+	ASSERT_FAILS("Somebody has removed the image in the meantime. Load it again", check_error(rc, &error));
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, false, "\0asm\1\0\0\0");
+}
+
+/* The settings can have secrets, and other users could read them before they are stored */
+
+static void test_private(void)
+{
+	struct ocre_oci_load *load = ocre_oci_load_create(&options, NULL);
+	char path[128];
+	struct stat st;
+
+	TEST_ASSERT_NOT_NULL(load);
+	snprintf(path, sizeof(path), "%s/.load-0", dir);
+	TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+	TEST_ASSERT_EQUAL_HEX(0700, st.st_mode & 0777);
+	ocre_oci_load_destroy(load);
+}
+
 /* A byte is wrong somewhere: either it is in something that nobody needs, or there is no image */
 
 static void test_damaged(void)
@@ -911,8 +1088,7 @@ static void test_clean_damaged(void)
 	make_stored_dir("sha256-" HEX_1);
 	write_stored("sha256-" HEX_1 "/info", "damaged");
 	write_stored("layers/" HEX_1, "x");
-	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_clean(dir, true));
-	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
 	TEST_ASSERT_EQUAL_INT(2, count_files(dir));
 }
 
@@ -947,6 +1123,10 @@ int main(void)
 	RUN_TEST(test_damaged);
 	RUN_TEST(test_no_space);
 	RUN_TEST(test_two_at_once);
+	RUN_TEST(test_same_layer);
+	RUN_TEST(test_repair);
+	RUN_TEST(test_removed_meanwhile);
+	RUN_TEST(test_private);
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_clean);
 	RUN_TEST(test_clean_damaged);
