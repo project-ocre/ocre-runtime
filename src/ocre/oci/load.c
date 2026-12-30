@@ -41,12 +41,14 @@
 #define LABEL_PREFIX	 "org.project-ocre."
 #define NEED_PREFIX	 LABEL_PREFIX "need."
 #define READ_SIZE	 4096
-#define DEFAULT_PLATFORM "wasip1/wasm"
+#define DEFAULT_SYSTEM	 "wasip1/"
+#define DEFAULT_PLATFORM DEFAULT_SYSTEM "wasm"
 
 struct ocre_oci_load {
 	struct ocre_oci_load_options options; /* Its texts are the next ones */
 	char *images_dir;
 	char **platforms;
+	char **formats;
 	char *name; /* Complete, or NULL */
 	char *temporary_dir;
 	struct ocre_oci_tar *tar;
@@ -273,9 +275,11 @@ struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *o
 	load->options.images_dir = load->images_dir = strdup(options->images_dir);
 	load->platforms = ocre_util_string_array_deep_dup((const char **)options->platforms);
 	load->options.platforms = (const char *const *)load->platforms;
+	load->formats = options->formats ? ocre_util_string_array_deep_dup((const char **)options->formats) : NULL;
+	load->options.formats = (const char *const *)load->formats;
 	load->fd = -1;
 
-	if (!load->images_dir || !load->platforms) {
+	if (!load->images_dir || !load->platforms || (options->formats && !load->formats)) {
 		no_memory(error);
 		ocre_oci_load_destroy(load);
 		return NULL;
@@ -517,13 +521,6 @@ static int store_layer(const struct ocre_oci_load *load, struct image *image, un
 	return ret;
 }
 
-static bool is_compiled(const char *platform)
-{
-	const char *processor = strchr(platform, '/');
-
-	return !processor || (strcmp(processor, "/wasm") && strncmp(processor, "/wasm/", strlen("/wasm/")));
-}
-
 static bool has_ending(const char *path, const char *ending)
 {
 	const size_t len = strlen(path);
@@ -599,8 +596,14 @@ static int find_program(const struct ocre_oci_load *load, struct image *image, s
 		return -1;
 	}
 
+	/* What another runtime engine runs can be anything */
+
+	if (strncmp(info->platform, DEFAULT_SYSTEM, strlen(DEFAULT_SYSTEM))) {
+		return 0;
+	}
+
 	return ocre_oci_program_check(image->config.program ? image->config.program : "", head, (size_t)count,
-				      is_compiled(info->platform), error);
+				      ocre_oci_is_compiled(info->platform), error);
 }
 
 static int copy_text(char **target, const char *text)
@@ -717,7 +720,19 @@ static int write_directory(const char *dir, const struct image *image, struct oc
 	return ret;
 }
 
-static int store_image(const struct ocre_oci_load *load, struct image *image, const char *dir, struct ocre_error *error)
+static void free_image(struct image *image)
+{
+	free(image->index);
+	free(image->manifest_text);
+	free(image->config_text);
+	free(image->platform);
+	ocre_oci_manifest_free(&image->manifest);
+	ocre_oci_config_free(&image->config);
+	ocre_oci_files_free(&image->files);
+	ocre_oci_info_clear(&image->info);
+}
+
+static int read_config(const struct ocre_oci_load *load, struct image *image, struct ocre_error *error)
 {
 	image->manifest_text = read_document(load, &image->descriptor, error);
 	if (!image->manifest_text ||
@@ -731,14 +746,31 @@ static int store_image(const struct ocre_oci_load *load, struct image *image, co
 		return -1;
 	}
 
+	return 0;
+}
+
+static int check_platform(const struct ocre_oci_load *load, const struct image *image, struct ocre_error *error)
+{
+	const struct ocre_oci_config *config = &image->config;
+
 	/* An artifact is decided by its file, because some tools write a wrong platform */
 
-	if (!image->manifest.is_artifact &&
-	    ocre_oci_platform_check(image->config.platform, load->options.platforms, error)) {
+	if (image->manifest.is_artifact) {
+		return 0;
+	}
+
+	if (ocre_oci_platform_check(config->platform, load->options.platforms, error)) {
 		return -1;
 	}
 
-	if (make_info(image, error)) {
+	return load->options.formats && ocre_oci_is_compiled(config->platform)
+		       ? ocre_oci_format_check(config->aot, load->options.formats, error)
+		       : 0;
+}
+
+static int store_image(const struct ocre_oci_load *load, struct image *image, const char *dir, struct ocre_error *error)
+{
+	if (read_config(load, image, error) || check_platform(load, image, error) || make_info(image, error)) {
 		return -1;
 	}
 
@@ -749,6 +781,35 @@ static int store_image(const struct ocre_oci_load *load, struct image *image, co
 	}
 
 	return find_program(load, image, error) ? -1 : write_directory(dir, image, error);
+}
+
+/* Only the config has the format of a compiled program. If something is not valid, this is found out later. */
+static bool has_right_format(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
+{
+	struct image image = {.descriptor = entry->descriptor};
+	const bool right = !read_config(load, &image, NULL) && !check_platform(load, &image, NULL);
+
+	free_image(&image);
+
+	return right;
+}
+
+/* If the compiled program is for another version of the runtime engine, there can be a portable one */
+static const struct ocre_oci_index_entry *select_entry(const struct ocre_oci_load *load,
+						       const struct ocre_oci_index *index, struct ocre_error *error)
+{
+	for (const char *const *platform = load->options.platforms; *platform; platform++) {
+		const char *const one[] = {*platform, NULL};
+		const struct ocre_oci_index_entry *entry = ocre_oci_index_select(index, one, NULL);
+
+		if (entry && (!ocre_oci_is_compiled(*platform) || has_right_format(load, entry))) {
+			return entry;
+		}
+	}
+
+	/* None is right, so this one gives the reason */
+
+	return ocre_oci_index_select(index, load->options.platforms, error);
 }
 
 /* Go from an entry of index.json to the manifest, if there is another index between them */
@@ -771,7 +832,7 @@ static int find_manifest(const struct ocre_oci_load *load, const struct ocre_oci
 		return -1;
 	}
 
-	const struct ocre_oci_index_entry *selected = ocre_oci_index_select(&index, load->options.platforms, error);
+	const struct ocre_oci_index_entry *selected = select_entry(load, &index, error);
 
 	if (selected && selected->descriptor.media == OCRE_OCI_MEDIA_INDEX) {
 		invalid(error, "an index has another index in it");
@@ -783,18 +844,6 @@ static int find_manifest(const struct ocre_oci_load *load, const struct ocre_oci
 	ocre_oci_index_free(&index);
 
 	return ret;
-}
-
-static void free_image(struct image *image)
-{
-	free(image->index);
-	free(image->manifest_text);
-	free(image->config_text);
-	free(image->platform);
-	ocre_oci_manifest_free(&image->manifest);
-	ocre_oci_config_free(&image->config);
-	ocre_oci_files_free(&image->files);
-	ocre_oci_info_clear(&image->info);
 }
 
 /* Some programs only write the tag into the file */
@@ -814,7 +863,9 @@ static int check_stored(const struct ocre_oci_load *load, const char *dir, struc
 	if (ocre_oci_store_read_info(load->options.images_dir, dir, &info)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The image that is here cannot be read: %s", strerror(errno));
 	} else if (info.program && info.platform &&
-		   ocre_oci_platform_check(info.platform, load->options.platforms, NULL)) {
+		   (ocre_oci_platform_check(info.platform, load->options.platforms, NULL) ||
+		    (load->options.formats && ocre_oci_is_compiled(info.platform) &&
+		     ocre_oci_format_check(info.aot, load->options.formats, NULL)))) {
 		ocre_error_set(error, OCRE_ERROR_EXISTS,
 			       "This image is already here, with the program for '%s'. Remove it first", info.platform);
 	} else {
@@ -967,6 +1018,7 @@ void ocre_oci_load_destroy(struct ocre_oci_load *load)
 	free(load->index);
 	free(load->images_dir);
 	ocre_util_string_array_free(load->platforms);
+	ocre_util_string_array_free(load->formats);
 	free(load->name);
 	free(load);
 }

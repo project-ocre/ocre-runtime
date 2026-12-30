@@ -19,9 +19,6 @@
 /** Where the images are, in the working directory */
 #define OCRE_IMAGES_DIR		   "images"
 
-/** The runtime engine of a container, if neither the user nor the image asks for another one */
-#define OCRE_DEFAULT_RUNTIME	   "wamr/wasip1"
-
 /** The settings of a container, in its directory. With them, it can be loaded by another process. */
 #define OCRE_CONTAINER_CONFIG_FILE "config"
 
@@ -42,9 +39,33 @@ static inline int64_t ocre_now_ms(void)
 /**
  * @brief Find a runtime engine by its name
  *
- * @return The runtime engine, or NULL if ocre_initialize() did not register one with this name, or if the name is NULL
+ * This and the next two functions also work before ocre_initialize(). Then they only know the included runtime engine,
+ * which cannot run anything yet.
+ *
+ * @return The runtime engine, or NULL if none has this name, or if the name is NULL
  */
 const struct ocre_runtime_vtable *ocre_get_runtime(const char *name);
+
+/**
+ * @brief Choose the runtime engine for a program: the first one that runs it
+ *
+ * @param platform The platform of the program
+ * @param aot The format of a compiled program, or NULL
+ * @param error Which ones there are. Can be NULL. This does not empty it. Check ocre_error_set().
+ *
+ * @return The runtime engine, or NULL if there is none
+ */
+const struct ocre_runtime_vtable *ocre_choose_runtime(const char *platform, const char *aot, struct ocre_error *error);
+
+/**
+ * @brief Get the platforms and the formats of compiled programs of all the runtime engines, in their order
+ *
+ * @param[out] platforms Ends with NULL. Free it with ocre_util_string_array_free(), also after a failure.
+ * @param[out] formats The same
+ *
+ * @return 0 on success, negative if there is no memory
+ */
+int ocre_get_platforms(char ***platforms, char ***formats);
 
 /**
  * @brief Create the working directory, and the directories of the images and of the containers in it, if they do not

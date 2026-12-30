@@ -58,8 +58,15 @@ static struct ocre_context *context;
 
 void setUp(void)
 {
+	static bool has_image;
+
 	context = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(context);
+
+	if (!has_image) {
+		write_image(context, SLEEP_IMAGE, sleep_wasm, sizeof(sleep_wasm));
+		has_image = true;
+	}
 }
 
 void tearDown(void)
@@ -250,8 +257,9 @@ void test_error_reasons(void)
 
 	/* This does not tell if there is another file */
 
-	assert_error(raw_request("ocre 1 images\nname=../containers\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
-	assert_error(raw_request("ocre 1 remove_image\nname=../containers\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
+	assert_error(raw_request("ocre 1 images\nname=../containers\n\n"), OCRE_IPC_ERROR_FAILED);
+	assert_error(raw_request("ocre 1 images\nname=../missing\n\n"), OCRE_IPC_ERROR_FAILED);
+	assert_error(raw_request("ocre 1 remove_image\nname=../containers\n\n"), OCRE_IPC_ERROR_FAILED);
 	assert_error(raw_request("ocre 1 remove_volume\nname=../containers\n\n"), OCRE_IPC_ERROR_NOT_FOUND);
 }
 
@@ -485,10 +493,10 @@ void test_another_daemon(void)
 		get_error_from("ocre 2 error version\nmessage=text\n\n"));
 }
 
-/* The messages of the daemon go to the terminal of the user */
+/* The messages of the daemon go to the terminal of the user. There can be several lines. */
 void test_messages_of_the_daemon(void)
 {
-	TEST_ASSERT_EQUAL_STRING("first ?[2J; second?line",
+	TEST_ASSERT_EQUAL_STRING("first ?[2J\nsecond?line",
 				 get_error_from("ocre 1 error something_new\nmessage=first \033[2J\n"
 						"other=x\nmessage=second\\nline\n\n"));
 }
@@ -536,12 +544,13 @@ void test_invalid_lists(void)
 {
 	static const char *const invalid[] = {
 		"name=good\n",
-		"name=\033[2J\nsize=1\nsha256=\n",
-		"name=good\nsize=\nsha256=\n",
-		"name=good\nsize=-1\nsha256=\n",
-		"name=good\nsize=1\\n\nsha256=\n",
-		"name=good\nsize=1\nsha256=\033[2J\n",
-		"name=good\nsize=1\n",
+		"name=\033[2J\nsize=1\ndigest=a\n",
+		"name=good\nsize=\ndigest=a\n",
+		"name=good\nsize=-1\ndigest=a\n",
+		"name=good\nsize=1\\n\ndigest=a\n",
+		"name=good\nsize=1\ndigest=\033[2J\n",
+		"name=good\nsize=1\ndigest=a\nplatform=\033[2J\n",
+		"name=good\nsize=1\ndigest=a\ncreated=\033[2J\n",
 	};
 
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
@@ -550,8 +559,8 @@ void test_invalid_lists(void)
 
 	/* The order in an entry does not matter, except for the first one. There can be new fields. */
 
-	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nsha256=\nname=good\nnew=1\nsha256=0a\nsize=20\n", 2, true);
-	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nsha256=\nname=good\nsize=1\n", 1, false);
+	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nname=good\nnew=1\ndigest=0a\nsize=20\n", 2, true);
+	check_list(OCRE_IPC_IMAGES, "name=good\nsize=1\nname=good\n", 1, false);
 	check_list(OCRE_IPC_IMAGES, "", 0, true);
 	check_list(OCRE_IPC_VOLUMES, "name=good\n", 1, true);
 	check_list(OCRE_IPC_VOLUMES, "name=good\nname=../good\n", 1, false);
@@ -694,7 +703,7 @@ void test_messages_of_the_cli(void)
 	char output[1024];
 
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls other 2>&1", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_STRING("Failed to get image: Image 'other' does not exist\n", output);
+	TEST_ASSERT_EQUAL_STRING("Failed to get image: Image 'other:latest' does not exist\n", output);
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " wait other 2>&1", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("Failed to get container: Container 'other' does not exist\n", output);
 }
@@ -1416,9 +1425,9 @@ void test_cli_without_daemon(void)
 {
 	/* They must fail, but not crash. The shell reports a crash as 128 or more, so use it to get the status. */
 
-	const char *const commands[] = {
-		"ps",	   "images", "image ls x", "image rm x", "pull http://x/y", "create x.wasm", "run x.wasm",
-		"start x", "wait x", "kill x",	   "rm x"};
+	const char *const commands[] = {"ps",	    "images", "image ls x", "image rm x", "load http://x/y",
+					"create x", "run x",  "start x",    "wait x",	  "kill x",
+					"rm x"};
 	char command[256];
 	char output[1024];
 
@@ -1819,18 +1828,18 @@ void test_image_is_not_a_file(void)
 {
 	/* If the daemon tried to open it, it would block, and also all the other clients */
 
-	const char *path = "./src/ocre/var/lib/ocre/images/fifo.wasm";
+	const char *path = "./src/ocre/var/lib/ocre/images/fifo";
 	unlink(path);
 	TEST_ASSERT_EQUAL_INT(0, mkfifo(path, 0600));
 
-	int s = raw_request("ocre 1 create\nimage=fifo.wasm\n\n");
+	int s = raw_request("ocre 1 create\nimage=fifo\n\n");
 
 	struct pollfd pfd = {.fd = s, .events = POLLIN};
 	int answered = poll(&pfd, 1, 5000);
 	unlink(path);
 
 	TEST_ASSERT_EQUAL_INT(1, answered);
-	assert_error(s, OCRE_IPC_ERROR_FAILED);
+	assert_error(s, OCRE_IPC_ERROR_NOT_FOUND);
 }
 
 #define OCRE_CLI OCRE_CLI_PATH
@@ -2042,14 +2051,23 @@ void test_restart_policy(void)
 void test_boot_fails(void)
 {
 	char output[1024];
+	char digest[65];
+	char layer[sizeof(WORKDIR "/images/layers/") + sizeof(digest)];
 
-	TEST_ASSERT_EQUAL_INT(
-		0, run("cp " WORKDIR "/images/" SLEEP_IMAGE " " WORKDIR "/images/copy.wasm", output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(
-		0, run(OCRE_CLI_PATH " run -d -n missing --restart always copy.wasm", output, sizeof(output)));
+	/* The same program with something at its end, so that it has its own file */
+
+	uint8_t program[sizeof(sleep_wasm) + 4];
+
+	memcpy(program, sleep_wasm, sizeof(sleep_wasm));
+	memcpy(program + sizeof(sleep_wasm), "\0\2\1x", 4);
+	write_image(context, "lost", program, sizeof(program));
+	get_digest(digest, NULL, program, sizeof(program));
+	snprintf(layer, sizeof(layer), "%s/images/layers/%s", WORKDIR, digest);
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d -n missing --restart always lost", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(
 		0, run(OCRE_CLI_PATH " run -d -n other --restart always " SLEEP_IMAGE, output, sizeof(output)));
-	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/copy.wasm"));
+	TEST_ASSERT_EQUAL_INT(0, rename(layer, WORKDIR "/moved"));
 
 	TEST_ASSERT_EQUAL_INT(0, kill(daemon_pid, SIGTERM));
 	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
@@ -2061,11 +2079,10 @@ void test_boot_fails(void)
 	/* It tries again until the image is there, and tells why in the log */
 
 	usleep(500000);
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " logs missing 2>&1 | grep -c copy.wasm", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_INT(
-		0, run("cp " WORKDIR "/images/" SLEEP_IMAGE " " WORKDIR "/images/copy.wasm", output, sizeof(output)));
+		0, run(OCRE_CLI_PATH " logs missing 2>&1 | grep -c \"Image 'lost\"", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/moved", layer));
 	wait_for_status("missing", OCRE_CONTAINER_STATUS_RUNNING);
-	TEST_ASSERT_EQUAL_INT(0, unlink(WORKDIR "/images/copy.wasm"));
 }
 
 void test_daemon_restart_after_crash(void)
@@ -2348,55 +2365,86 @@ void test_auto_remove_short_containers(void)
 	}
 }
 
-/* The daemon downloads the images, and not the client */
-void test_pull(void)
+/* The unfinished files of an image that somebody loads */
+static bool is_loading(void)
 {
-	static const char data[] = "\0asm";
+	bool found = false;
+	const struct dirent *entry;
+	DIR *dir = opendir(WORKDIR "/images");
+
+	TEST_ASSERT_NOT_NULL(dir);
+
+	while (!found && (entry = readdir(dir))) {
+		found = !strncmp(entry->d_name, ".load-", 6);
+	}
+
+	closedir(dir);
+
+	return found;
+}
+
+static void wait_for_loading(bool expected)
+{
+	for (int i = 0; i < POLL_COUNT && is_loading() != expected; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(expected, is_loading());
+}
+
+/* The file of an image, for the web server. Free it. */
+static uint8_t *make_image_file(size_t *size)
+{
+	FILE *f = tmpfile();
+	TEST_ASSERT_NOT_NULL(f);
+	write_image_file(fileno(f), sleep_wasm, sizeof(sleep_wasm));
+	*size = lseek(fileno(f), 0, SEEK_CUR);
+
+	uint8_t *data = malloc(*size);
+	TEST_ASSERT_NOT_NULL(data);
+	TEST_ASSERT_EQUAL_INT(*size, pread(fileno(f), data, *size, 0));
+	fclose(f);
+
+	return data;
+}
+
+/* The daemon downloads the images, and not the client */
+void test_download(void)
+{
+	size_t size;
 	char command[256];
 	char output[1024];
-	const char *const path = WORKDIR "/images/pulled.wasm";
-	const char *const temporary = WORKDIR "/images/.pulled.wasm";
-
-	const int port = http_server_start(data, sizeof(data));
-	unlink(path);
-	unlink(temporary);
+	uint8_t *data = make_image_file(&size);
+	const int port = http_server_start(data, size);
 
 	/* The files of the client do not matter. Also without anywhere to write the messages to. */
 
 	snprintf(command, sizeof(command), "http://127.0.0.1:%d/file", port);
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, command, "pulled.wasm", -1, NULL));
-	TEST_ASSERT_EQUAL_INT(0, access(path, F_OK));
-	TEST_ASSERT_EQUAL_INT(1, ocre_context_pull_image(context, command, "pulled.wasm", -1, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "pulled.wasm", NULL));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_context_pull_image(context, command, "../pulled.wasm", -1, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_download_image(context, command, "downloaded", -1, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls downloaded", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_download_image(context, command, "downloaded", -1, NULL, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "downloaded", NULL));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_context_download_image(context, command, "../downloaded", -1, NULL, NULL));
 
 	/* If the client is interrupted, nothing is left */
 
 	snprintf(command, sizeof(command), "http://127.0.0.1:%d/stall", port);
-	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "pull", command, "pulled.wasm", NULL});
-
-	for (int i = 0; i < POLL_COUNT && access(temporary, F_OK); i++) {
-		usleep(POLL_INTERVAL_US);
-	}
-
-	TEST_ASSERT_EQUAL_INT(0, access(temporary, F_OK));
+	TEST_ASSERT_FALSE(is_loading());
+	pid_t cli = spawn_cli((char *[]){OCRE_CLI_PATH, "load", "-t", "downloaded", command, NULL});
+	wait_for_loading(true);
 	kill(cli, SIGINT);
 	TEST_ASSERT_LESS_THAN_INT(0, daemon_wait(cli));
-
-	for (int i = 0; i < POLL_COUNT && !access(temporary, F_OK); i++) {
-		usleep(POLL_INTERVAL_US);
-	}
-
-	TEST_ASSERT_NOT_EQUAL_INT(0, access(temporary, F_OK));
-	TEST_ASSERT_NOT_EQUAL_INT(0, access(path, F_OK));
+	wait_for_loading(false);
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_CLI_PATH " image ls downloaded 2>&1", output, sizeof(output)));
 
 	/* The user still gets the reason */
 
-	snprintf(command, sizeof(command), OCRE_CLI_PATH " pull http://127.0.0.1:%d/missing 2>&1", port);
+	snprintf(command, sizeof(command), OCRE_CLI_PATH " load http://127.0.0.1:%d/missing 2>&1", port);
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "/missing': The server answered with the status 404\n"), output);
+	TEST_ASSERT_EQUAL_STRING("Failed to load image: The server answered with the status 404\n", output);
 
 	http_server_stop();
+	free(data);
 }
 
 static int count_daemon_children(void)
@@ -2566,15 +2614,15 @@ void test_attach_client_gone_with_a_full_terminal(void)
 }
 
 /* A download writes the progress, and there is no space for it */
-void test_pull_client_gone_with_a_full_terminal(void)
+void test_download_client_gone_with_a_full_terminal(void)
 {
 	int fds[2];
 	char request[128];
-	const char *const temporary = WORKDIR "/images/.pulled.wasm";
-	const int port = http_server_start("\0asm", 5);
+	size_t size;
+	uint8_t *data = make_image_file(&size);
+	const int port = http_server_start(data, size);
 	struct pollfd pfd = {.events = POLLOUT};
 
-	unlink(temporary);
 	open_full_terminal(fds);
 	pfd.fd = fds[1];
 
@@ -2582,17 +2630,14 @@ void test_pull_client_gone_with_a_full_terminal(void)
 		TEST_ASSERT_EQUAL_INT(1, write(fds[1], "x", 1));
 	}
 
-	snprintf(request, sizeof(request), "ocre 1 pull\nname=pulled.wasm\nurl=http://127.0.0.1:%d/stall\n\n", port);
+	snprintf(request, sizeof(request), "ocre 1 load\nname=downloaded\nurl=http://127.0.0.1:%d/stall\n\n", port);
 	int s = raw_connect();
 	TEST_ASSERT_EQUAL_INT(
 		0, ocre_platform_local_send(s, request, strlen(request), (const int[]){fds[1], fds[1], fds[1]}, 3));
 
-	for (int i = 0; i < POLL_COUNT && access(temporary, F_OK); i++) {
-		usleep(POLL_INTERVAL_US);
-	}
-
+	wait_for_loading(true);
 	usleep(1500000);
-	TEST_ASSERT_EQUAL_INT(0, access(temporary, F_OK));
+	TEST_ASSERT_TRUE(is_loading());
 	close(s);
 
 	for (int i = 0; i < POLL_COUNT && count_daemon_children(); i++) {
@@ -2600,8 +2645,9 @@ void test_pull_client_gone_with_a_full_terminal(void)
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, count_daemon_children());
-	TEST_ASSERT_NOT_EQUAL_INT(0, access(temporary, F_OK));
+	wait_for_loading(false);
 	http_server_stop();
+	free(data);
 	close(fds[0]);
 	close(fds[1]);
 }
@@ -2618,7 +2664,7 @@ static void start_daemon_without_permissions(const char *workdir)
 	TEST_ASSERT_EQUAL_INT(0, daemon_wait(daemon_pid));
 
 	snprintf(command, sizeof(command),
-		 "rm -rf %s && mkdir -p %s/images && cp " WORKDIR "/images/cat %s/images && "
+		 "rm -rf %s && mkdir -p %s && cp -r " WORKDIR "/images %s && "
 		 "if [ $(id -u) = 0 ]; then chown -R 65534:65534 %s; fi",
 		 workdir, workdir, workdir, workdir);
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(command, output, sizeof(output)), output);
@@ -2941,12 +2987,6 @@ void test_slow_terminal(void)
 
 int main(void)
 {
-	FILE *f = fopen(WORKDIR "/images/" SLEEP_IMAGE, "w");
-	if (!f || fwrite(sleep_wasm, 1, sizeof(sleep_wasm), f) != sizeof(sleep_wasm) || fclose(f)) {
-		perror("Failed to create the image '" SLEEP_IMAGE "'");
-		return 1;
-	}
-
 	UNITY_BEGIN();
 	RUN_TEST(test_error_not_found);
 	RUN_TEST(test_error_reasons);
@@ -3023,10 +3063,10 @@ int main(void)
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
-	RUN_TEST(test_pull);
+	RUN_TEST(test_download);
 	RUN_TEST(test_logs_client_gone);
 	RUN_TEST(test_attach_client_gone_with_a_full_terminal);
-	RUN_TEST(test_pull_client_gone_with_a_full_terminal);
+	RUN_TEST(test_download_client_gone_with_a_full_terminal);
 	RUN_TEST(test_streams_in_the_connection);
 	RUN_TEST(test_streams_client_gone);
 	RUN_TEST(test_output_that_nobody_reads);

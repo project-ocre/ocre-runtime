@@ -431,6 +431,30 @@ static void test_platform_check(void)
 	TEST_ASSERT_EQUAL_STRING("The image has linux/amd64. Ocre runs: wasip1/wasm/lime1, wasip1/wasm", error_text);
 }
 
+static void test_format_check(void)
+{
+	static const char *const formats[] = {"wamr-6", "other-1", NULL};
+	struct ocre_error error = {0};
+
+	TEST_ASSERT_TRUE(ocre_oci_is_compiled("wasip1/arm64"));
+	TEST_ASSERT_TRUE(ocre_oci_is_compiled("wasip1/arm/v8m"));
+	TEST_ASSERT_TRUE(ocre_oci_is_compiled("wasip1/wasm64"));
+	TEST_ASSERT_FALSE(ocre_oci_is_compiled("wasip1/wasm"));
+	TEST_ASSERT_FALSE(ocre_oci_is_compiled("wasip1/wasm/lime1"));
+	TEST_ASSERT_FALSE(ocre_oci_is_compiled("sample/script"));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_format_check("other-1", formats, &error));
+	ASSERT_FAILS("The program is compiled for 'wamr-7', and this Ocre runs 'wamr-6, other-1'. Compile it again "
+		     "with the compiler of this version",
+		     check_error(ocre_oci_format_check("wamr-7", formats, &error), &error));
+	error = (struct ocre_error){0};
+	ASSERT_FAILS("the image has no label 'org.project-ocre.aot'",
+		     check_error(ocre_oci_format_check(NULL, formats, &error), &error));
+	error = (struct ocre_error){0};
+	ASSERT_FAILS("this Ocre runs only WebAssembly",
+		     check_error(ocre_oci_format_check("wamr-6", formats + 2, &error), &error));
+}
+
 static void test_manifest(void)
 {
 	static const struct change changes[] = {
@@ -781,6 +805,7 @@ int main(void)
 	RUN_TEST(test_select);
 	RUN_TEST(test_select_long_list);
 	RUN_TEST(test_platform_check);
+	RUN_TEST(test_format_check);
 	RUN_TEST(test_manifest);
 	RUN_TEST(test_manifest_limits);
 	RUN_TEST(test_artifact);

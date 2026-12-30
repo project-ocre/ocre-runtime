@@ -34,9 +34,6 @@
 
 LOG_MODULE_REGISTER(image, CONFIG_OCRE_LOG_LEVEL);
 
-/* What the runtime engine can run, the best one first */
-static const char *const platforms[] = {"wasip1/wasm/lime1", "wasip1/wasm", NULL};
-
 /* The tar file of a layer. This is only against files that never end. */
 #define MAX_LAYER_SIZE ((uint64_t)1 << 30)
 
@@ -276,14 +273,17 @@ int ocre_image_inspect(const char *workdir, const char *name,
 		goto finish;
 	}
 
-	const char *runtime = info.runtime ? info.runtime : OCRE_DEFAULT_RUNTIME;
+	/* An artifact has a platform too */
+
+	const struct ocre_runtime_vtable *runtime =
+		info.runtime ? ocre_get_runtime(info.runtime) : ocre_choose_runtime(info.platform, info.aot, NULL);
 
 	get_digest(digest, dir);
 	show(&inspection, "digest", dir);
 	show(&inspection, "platform", info.platform);
 
-	if (!strcmp(runtime, OCRE_DEFAULT_RUNTIME) || ocre_get_runtime(runtime)) {
-		show(&inspection, "runtime", runtime);
+	if (runtime) {
+		show(&inspection, "runtime", runtime->runtime_name);
 	}
 
 	show_number(&inspection, "size", info.size);
@@ -543,17 +543,27 @@ int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct o
 struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, const struct ocre_image_options *options,
 				      struct ocre_error *error)
 {
+	char **platforms = NULL;
+	char **formats = NULL;
+	struct ocre_oci_load *load = NULL;
 	char *images_dir = get_images_dir(workdir, error);
 
 	if (!images_dir) {
 		return NULL;
 	}
 
+	if (ocre_get_platforms(&platforms, &formats)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		goto finish;
+	}
+
 	const char *const chosen[] = {options ? options->platform : NULL, NULL};
 	const struct ocre_oci_load_options all = {
 		.images_dir = images_dir,
 		.name = name,
-		.platforms = chosen[0] ? chosen : platforms,
+		.platforms = chosen[0] ? chosen : (const char *const *)platforms,
+		/* The one that the user has chosen can be for another device, with another version */
+		.formats = chosen[0] ? NULL : (const char *const *)formats,
 		.max_size = MAX_LAYER_SIZE,
 #ifdef __linux__
 		.keep_compressed = true,
@@ -561,8 +571,12 @@ struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, con
 		.loaded = options ? options->loaded : NULL,
 		.context = options ? options->loaded_arg : NULL,
 	};
-	struct ocre_oci_load *load = ocre_oci_load_create(&all, error);
 
+	load = ocre_oci_load_create(&all, error);
+
+finish:
+	ocre_util_string_array_free(platforms);
+	ocre_util_string_array_free(formats);
 	free(images_dir);
 
 	return load;

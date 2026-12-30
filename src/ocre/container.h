@@ -103,6 +103,9 @@ void ocre_container_set_auto_remove(struct ocre_container *container, struct ocr
  */
 int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error);
 
+/** @brief Get the name of the runtime engine of a container. NULL if the container cannot be used. */
+const char *ocre_container_get_runtime(const struct ocre_container *container);
+
 /**
  * @brief Keep the structure of a container, also if the container is removed
  *
@@ -119,7 +122,8 @@ struct ocre_container_files {
 	 * container has its own copies, so the caller can close them, and still has to do this. NULL for none.
 	 *
 	 * The ones for the output have no effect if the container was created with its own standard output or error,
-	 * because then the runtime engine writes to these files itself.
+	 * because then the runtime engine writes to these files itself. The same if CONFIG_OCRE_CONTAINER_LOG_SIZE is
+	 * 0: then all the containers write directly to the output of this program.
 	 */
 	const int *own;
 

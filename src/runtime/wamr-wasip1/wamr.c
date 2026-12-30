@@ -26,6 +26,9 @@
 
 #include <wasm_export.h>
 
+/* The version of the format of the compiled programs */
+#include "../../../wasm-micro-runtime/core/config.h"
+
 #include "wasi_vfs.h"
 
 #if CONFIG_OCRE_VFS
@@ -1007,8 +1010,39 @@ static int instance_destroy(void *runtime_context)
 	return 0;
 }
 
+/* What wamrc calls the processor is in docs/containers/ImageFormat.md */
+#if !WASM_ENABLE_AOT
+#elif defined(__x86_64__)
+#define AOT_PLATFORM "wasip1/amd64"
+#elif defined(__aarch64__)
+#define AOT_PLATFORM "wasip1/arm64"
+#elif defined(__ARM_ARCH_7A__)
+#define AOT_PLATFORM "wasip1/arm/v7"
+#elif defined(__ARM_ARCH_8M_MAIN__)
+#define AOT_PLATFORM "wasip1/arm/v8m"
+#elif defined(CONFIG_SOC_SERIES_ESP32S3) || defined(CONFIG_ARCH_CHIP_ESP32S3)
+#define AOT_PLATFORM "wasip1/xtensa/esp32s3"
+#endif
+
+/* The compiled programs are faster, so they are the best ones */
+static const char *const platforms[] = {
+#ifdef AOT_PLATFORM
+	AOT_PLATFORM,
+#endif
+	"wasip1/wasm/lime1",
+	"wasip1/wasm",
+	NULL,
+};
+
+#define TO_TEXT(value)	     #value
+#define VALUE_TO_TEXT(value) TO_TEXT(value)
+
 const struct ocre_runtime_vtable ocre_wamr_vtable = {
 	.runtime_name = "wamr/wasip1",
+	.platforms = platforms,
+#ifdef AOT_PLATFORM
+	.aot = "wamr-" VALUE_TO_TEXT(AOT_CURRENT_VERSION),
+#endif
 	.init = runtime_init,
 	.deinit = runtime_deinit,
 	.create = instance_create,

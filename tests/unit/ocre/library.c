@@ -14,6 +14,9 @@
 #include <ocre/platform/config.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
+#include "ocre.h"
+#include "util/string_array.h"
+
 #include "capture.h"
 #include "ocre_fixture.h"
 
@@ -113,6 +116,65 @@ static void test_initialize_additional_runtimes(void)
 	ocre_deinitialize();
 	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
 	TEST_ASSERT_EQUAL_INT(1, extra_deinit_count);
+}
+
+/* Which one runs a program, if nobody has given a name */
+static void test_choose_runtime(void)
+{
+	static const char *const second_platforms[] = {"wasip1/arm64", "wasip1/wasm", NULL};
+	static const char *const third_platforms[] = {"wasip1/arm64", "test/script", NULL};
+	const struct ocre_runtime_vtable second = {
+		.runtime_name = "second", .platforms = second_platforms, .aot = "second-1"};
+	const struct ocre_runtime_vtable third = {
+		.runtime_name = "third", .platforms = third_platforms, .aot = "third-1"};
+	const struct ocre_runtime_vtable script = {.runtime_name = "script", .platforms = third_platforms};
+	const struct ocre_runtime_vtable *const runtimes[] = {&fake_minimal_vtable, &second, &third, &script, NULL};
+	struct ocre_error error = {0};
+	char **platforms;
+	char **formats;
+
+	deinitialize();
+
+	/* The included one is always there. A process that only loads images does not start it. */
+
+	TEST_ASSERT_EQUAL_PTR(&ocre_wamr_vtable, ocre_get_runtime("wamr/wasip1"));
+	TEST_ASSERT_EQUAL_PTR(&ocre_wamr_vtable, ocre_choose_runtime("wasip1/wasm", NULL, &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_get_platforms(&platforms, &formats));
+	TEST_ASSERT_EQUAL_STRING("wasip1/wasm/lime1", platforms[0]);
+	ocre_util_string_array_free(platforms);
+	ocre_util_string_array_free(formats);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(runtimes));
+
+	/* The first one that has it. The one without a list only runs what is for its name. */
+
+	TEST_ASSERT_EQUAL_PTR(&ocre_wamr_vtable, ocre_choose_runtime("wasip1/wasm", NULL, &error));
+	TEST_ASSERT_EQUAL_PTR(&second, ocre_choose_runtime("wasip1/arm64", "second-1", &error));
+	TEST_ASSERT_EQUAL_PTR(&third, ocre_choose_runtime("wasip1/arm64", "third-1", &error));
+	TEST_ASSERT_EQUAL_PTR(&third, ocre_choose_runtime("test/script", NULL, &error));
+	TEST_ASSERT_NULL(error.text);
+
+	TEST_ASSERT_NULL(ocre_choose_runtime("wasip1/arm64", "third-2", &error));
+	TEST_ASSERT_EQUAL_STRING("The program is compiled for 'third-2', and this Ocre runs 'second-1, third-1'. "
+				 "Compile it again with the compiler of this version",
+				 error.text);
+	ocre_error_clear(&error);
+	TEST_ASSERT_NULL(ocre_choose_runtime("linux/arm64", NULL, &error));
+	TEST_ASSERT_EQUAL_STRING("The image has linux/arm64. Ocre runs: wasip1/wasm/lime1, wasip1/wasm, "
+				 "wasip1/arm64, wasip1/wasm, wasip1/arm64, test/script, wasip1/arm64, test/script",
+				 error.text);
+	ocre_error_clear(&error);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_get_platforms(&platforms, &formats));
+	TEST_ASSERT_EQUAL_STRING("wasip1/wasm/lime1", platforms[0]);
+	TEST_ASSERT_EQUAL_STRING("test/script", platforms[7]);
+	TEST_ASSERT_NULL(platforms[8]);
+	TEST_ASSERT_EQUAL_STRING("third-1", formats[1]);
+	TEST_ASSERT_NULL(formats[2]);
+	ocre_util_string_array_free(platforms);
+	ocre_util_string_array_free(formats);
+
+	ocre_deinitialize();
 }
 
 static void test_initialize_again(void)
@@ -484,6 +546,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_initialize_default_runtime);
 	RUN_TEST(test_initialize_additional_runtimes);
+	RUN_TEST(test_choose_runtime);
 	RUN_TEST(test_initialize_again);
 	RUN_TEST(test_initialize_repeated_name_fails);
 	RUN_TEST(test_initialize_failure_in_a_runtime);

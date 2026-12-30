@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -13,23 +14,6 @@
 #include <ocre/ocre.h>
 
 #include "script_runtime.h"
-
-static bool create_image(struct ocre_context *context, const char *name, const char *script)
-{
-	char path[PATH_MAX];
-
-	snprintf(path, sizeof(path), "%s/images/%s", ocre_context_get_working_directory(context), name);
-
-	FILE *file = fopen(path, "w");
-	if (!file) {
-		perror(path);
-		return false;
-	}
-
-	bool ok = fputs(script, file) >= 0;
-
-	return !fclose(file) && ok;
-}
 
 /* Print the reason of a failure. This returns false, so that the caller can too. */
 static bool fail(struct ocre_error *error)
@@ -40,15 +24,34 @@ static bool fail(struct ocre_error *error)
 	return false;
 }
 
+/* The files in the directory "images" are made with the Containerfile there */
+static bool load_image(struct ocre_context *context, const char *name)
+{
+	char path[PATH_MAX];
+	struct ocre_error error;
+
+	snprintf(path, sizeof(path), "%s/%s.tar", IMAGES_DIRECTORY, name);
+
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		perror(path);
+		return false;
+	}
+
+	const int rc = ocre_context_load_image(context, fd, name, NULL, &error);
+
+	close(fd);
+
+	return rc ? fail(&error) : true;
+}
+
 static struct ocre_container *start(struct ocre_context *context, const char *image)
 {
-	/* Without the name of the runtime engine, Ocre uses the one for WebAssembly */
-
-	const struct ocre_container_args arguments = {.runtime = ocre_sample_script_vtable.runtime_name};
+	/* The label of the image has the name of the runtime engine. For an image without it, add it to the arguments.
+	 */
 
 	struct ocre_error error;
-	struct ocre_container *container =
-		ocre_context_create_container(context, image, NULL, true, &arguments, &error);
+	struct ocre_container *container = ocre_context_create_container(context, image, NULL, true, NULL, &error);
 
 	if (!container || ocre_container_start(container, &error)) {
 		fail(&error);
@@ -78,21 +81,20 @@ static bool print_exit_status(struct ocre_container *container)
 
 static bool run(struct ocre_context *context)
 {
-	if (!create_image(context, "hello.script", "echo Hello from a script!\nsleep 1\nexit 3\n") ||
-	    !create_image(context, "forever.script", "echo Sleeping...\nsleep 999999\necho This is never printed\n")) {
+	if (!load_image(context, "hello") || !load_image(context, "forever")) {
 		return false;
 	}
 
 	/* This one ends by itself */
 
-	struct ocre_container *container = start(context, "hello.script");
+	struct ocre_container *container = start(context, "hello");
 	if (!container || !print_exit_status(container)) {
 		return false;
 	}
 
 	/* And this one does not */
 
-	container = start(context, "forever.script");
+	container = start(context, "forever");
 	if (!container) {
 		return false;
 	}

@@ -15,6 +15,15 @@ MODULE = $(CONFIG_OCRE_FIRMWARE)
 MAINSRC = main.c
 CSRCS = preload.c images.c
 
+OCRE = ../../system/ocre
+
+CFLAGS += ${INCDIR_PREFIX}$(OCRE)/ocre/src/common/include ${INCDIR_PREFIX}$(OCRE)/ocre/src/ocre/include
+
+# With ocred, the images go through it
+ifeq ($(CONFIG_SYSTEM_OCRE_DAEMON),y)
+preload.c_CFLAGS = -include $(OCRE)/generated/client_names.h
+endif
+
 ifeq ($(CONFIG_DEV_GPIO),y)
 CSRCS += pins.c
 endif

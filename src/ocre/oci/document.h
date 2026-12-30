@@ -167,4 +167,18 @@ void ocre_oci_config_free(struct ocre_oci_config *config);
  */
 int ocre_oci_platform_check(const char *platform, const char *const *platforms, struct ocre_error *error);
 
+/** @brief Find out if this is a platform for compiled programs (AOT). These have the name of a processor. */
+bool ocre_oci_is_compiled(const char *platform);
+
+/**
+ * @brief Check if Ocre runs the format of a compiled program
+ *
+ * @param format The label org.project-ocre.aot of the image, or NULL if there is none
+ * @param formats The ones that Ocre runs, ending with NULL
+ * @param error What to do, if it does not fit. Can be NULL.
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_oci_format_check(const char *format, const char *const *formats, struct ocre_error *error);
+
 #endif /* OCRE_OCI_DOCUMENT_H */

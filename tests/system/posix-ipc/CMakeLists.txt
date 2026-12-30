@@ -69,6 +69,8 @@ foreach(source ${OCRE_TESTS})
         OcreClient
         OcreIpc
         OcrePlatform
+        # The hash, for the images that the tests make
+        OcreOci
         Unity
     )
 

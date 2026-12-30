@@ -27,6 +27,7 @@ struct ocre_oci_load_options {
 	const char *images_dir;	      /**< The directory of the images. It must exist. */
 	const char *name;	      /**< The name for the image, instead of the one in the file. NULL for that one */
 	const char *const *platforms; /**< The ones that Ocre runs, the best first, ending with NULL */
+	const char *const *formats;   /**< The ones of compiled programs that Ocre runs. NULL to accept all of them. */
 	uint64_t max_size;	      /**< How large the tar file of a layer can be */
 	bool keep_compressed;	      /**< Also keep the layers as they came. ocre save needs them. */
 	void (*loaded)(void *context, const char *name); /**< An image is stored now. Can be NULL. */

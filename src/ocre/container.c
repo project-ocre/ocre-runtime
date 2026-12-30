@@ -1339,12 +1339,14 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 	image.arguments = NULL;
 	image.environment = NULL;
 
-	const char *runtime = config->runtime	   ? config->runtime
-			      : image.info.runtime ? image.info.runtime
-						   : OCRE_DEFAULT_RUNTIME;
+	const char *runtime = config->runtime ? config->runtime : image.info.runtime;
 
-	container->runtime = usable ? ocre_get_runtime(runtime) : NULL;
-	if (usable && !container->runtime) {
+	if (usable && !runtime) {
+		container->runtime = ocre_choose_runtime(image.info.platform, image.info.aot, error);
+		if (!container->runtime) {
+			goto error_free;
+		}
+	} else if (usable && !(container->runtime = ocre_get_runtime(runtime))) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no runtime engine '%s'", runtime);
 		goto error_free;
 	}
@@ -1468,7 +1470,8 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 	container->status = OCRE_CONTAINER_STATUS_CREATED;
 
-	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id, runtime, image.path);
+	LOG_INF("Created container '%s' with runtime engine '%s' (path '%s')", container->id,
+		usable ? container->runtime->runtime_name : "none", image.path);
 
 	ocre_util_string_array_free(devices);
 	ocre_oci_requirements_clear(&requirements);
@@ -2224,6 +2227,11 @@ int ocre_container_wait(struct ocre_container *container, int *status, int cance
 	release_locked(container);
 
 	return ret;
+}
+
+const char *ocre_container_get_runtime(const struct ocre_container *container)
+{
+	return container->runtime ? container->runtime->runtime_name : NULL;
 }
 
 const char *ocre_container_get_id(const struct ocre_container *container)
