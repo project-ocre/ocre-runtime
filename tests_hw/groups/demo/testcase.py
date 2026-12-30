@@ -19,11 +19,11 @@ the strings from each section of a successful run appears in the output of that 
 
 lines_to_check = [
     "powered by Ocre",
-    "hello-world.wasm exited with code 0",
-    "filesystem.wasm exited with code 0",
+    "hello-world exited with code 0",
+    "filesystem exited with code 0",
     "buffer read = Hello World",
-    "shared-filesystem-reader.wasm exited with code 0",
-    "sleep5_return0.wasm terminated by signal 9",
+    "shared-filesystem-reader exited with code 0",
+    "sleep5_return0 terminated by signal 9",
     "Demo completed successfully",
 ]
 

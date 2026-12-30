@@ -59,8 +59,8 @@ ENGINE = os.environ.get("CONTAINER_ENGINE") or (
     "docker" if shutil.which("docker") else "podman")
 
 
-def docker(*arguments, check=True):
-    result = subprocess.run([ENGINE, *arguments], text=True, stdin=subprocess.DEVNULL,
+def docker(*arguments, check=True, stdin=subprocess.DEVNULL):
+    result = subprocess.run([ENGINE, *arguments], text=True, stdin=stdin,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if check and result.returncode:
         raise AssertionError(f"docker {' '.join(arguments)}:\n{result.stdout}")
@@ -69,7 +69,7 @@ def docker(*arguments, check=True):
 
 def url():
     """The image, for the containers"""
-    return f"http://host.docker.internal:{server.server_address[1]}/cli.wasm"
+    return f"http://host.docker.internal:{server.server_address[1]}/cli.tar"
 
 
 class PackageTest:
@@ -267,7 +267,7 @@ class PackageTest:
         for policy in ("no", "on-failure", "always", "unless-stopped"):
             for name in (policy, f"killed-{policy}"):
                 self.as_alice(f"ocre run -d -n {name} --restart {policy} -v data:/data "
-                              "cli.wasm out hello wait")
+                              "cli out hello wait")
                 self.wait_for(lambda name=name: self.count_runs(
                     name) == 1, "There is no output")
         self.kill_containers()
@@ -300,7 +300,7 @@ class PackageTest:
         self.install_as_documented(self.section)
         self.check_installed()
         self.check_service()
-        self.as_alice(f"ocre pull {url()}")
+        self.as_alice(f"ocre load {url()}")
         self.check_users()
         self.create_containers()
 
@@ -368,7 +368,7 @@ class PackageTest:
                          self.run_command("command -v ocred || true") != "")
         self.assertEqual({}, self.statuses())
         self.assertEqual("NAME\n", self.as_alice("ocre volume ls"))
-        self.as_alice(f"ocre pull {url()} && ocre run -d -n always -v data:/data cli.wasm wait && "
+        self.as_alice(f"ocre load {url()} && ocre run -d -n always -v data:/data cli wait && "
                       "ocre kill always && ocre wait always && ocre rm always && ocre volume rm data")
         self.assertEqual(before, self.list_state())
         # Everything is still there
@@ -409,7 +409,7 @@ class Daemon(PackageTest, unittest.TestCase):
             "gpasswd -a bob ocre > /dev/null && echo ocre ps | su bob -c 'newgrp ocre' && gpasswd -d bob ocre > /dev/null"))
 
     def check_not_allowed(self, user):
-        for command in ("ocre ps", "ocre run cli.wasm", "ocre pull http://localhost/a.wasm", "ocre logs no"):
+        for command in ("ocre ps", "ocre run cli", "ocre load http://localhost/a.tar", "ocre logs no"):
             self.fails(command, "Failed to connect to the daemon at '/run/ocre/ocre.sock': Permission denied. Only the "
                        "members of the group 'ocre' can use it. To join it, run 'sudo usermod -aG ocre \"$USER\"' and log "
                        "in again\n", user)
@@ -433,13 +433,13 @@ class Daemon(PackageTest, unittest.TestCase):
 
     def check_commands(self):
         """A member of the group can do everything, and the files of the command are the ones of this user"""
-        self.assertIn("cli.wasm\n", self.as_alice("ocre images"))
+        self.assertIn("\ncli:latest ", self.as_alice("ocre images"))
         self.assertEqual("hello\n", self.as_alice(
-            "ocre run --rm cli.wasm out hello > out.txt; cat out.txt"))
+            "ocre run --rm cli out hello > out.txt; cat out.txt"))
         self.assertEqual("one\n", self.as_alice(
-            "echo one > in.txt; ocre run --rm cli.wasm cat < in.txt | cat"))
+            "echo one > in.txt; ocre run --rm cli cat < in.txt | cat"))
         self.as_alice(
-            "ocre run -d -n c -v other:/data cli.wasm out hello wait")
+            "ocre run -d -n c -v other:/data cli out hello wait")
         self.assertEqual("ocre", self.stat(
             "/var/lib/ocre/containers/c/config").split()[1].split(":")[0])
         self.assertEqual("NAME\nother\n", self.as_alice("ocre volume ls"))
@@ -448,7 +448,7 @@ class Daemon(PackageTest, unittest.TestCase):
             "ocre logs c > log.txt; cat log.txt"))
         self.as_alice("ocre rm c && ocre volume rm other")
         self.as_alice(
-            f"ocre pull {url()} other.wasm && ocre image rm other.wasm")
+            f"ocre load -t other {url()} && ocre image rm other")
 
     def check_mounts(self):
         # The home directory is only for Alice
@@ -456,21 +456,21 @@ class Daemon(PackageTest, unittest.TestCase):
         message = "The user 'ocre' cannot read '/home/alice/data'\n"
         for command in ("create", "run", "run -d"):
             self.fails(
-                f"ocre {command} -n c -v /home/alice/data:/data cli.wasm", message, "alice")
+                f"ocre {command} -n c -v /home/alice/data:/data cli", message, "alice")
         self.assertEqual({}, self.statuses())
         # The service does not hide any directory
         self.as_alice("chmod o+x .")
         self.assertEqual("hello\n", self.as_alice(
-            "ocre run --rm -v /home/alice/data:/data cli.wasm read /data/a.txt"))
+            "ocre run --rm -v /home/alice/data:/data cli read /data/a.txt"))
         self.run_command(
             "for i in /srv/data /opt/data /tmp/data; do install -d -o ocre -g ocre $i; done")
-        self.as_alice("ocre run --rm -v /srv/data:/srv -v /opt/data:/opt -v /tmp/data:/tmp cli.wasm "
+        self.as_alice("ocre run --rm -v /srv/data:/srv -v /opt/data:/opt -v /tmp/data:/tmp cli "
                       "write /srv/a.txt 1 write /opt/a.txt 2 write /tmp/a.txt 3")
         self.assertEqual("1\n2\n3\nocre\n", self.run_command(
             "cat /srv/data/a.txt /opt/data/a.txt /tmp/data/a.txt; stat -c %U /srv/data/a.txt"))
         # The permission is checked again when it starts
         self.as_alice(
-            "ocre create -n c -v /home/alice/data:/data cli.wasm && chmod o-x .")
+            "ocre create -n c -v /home/alice/data:/data cli && chmod o-x .")
         self.fails("ocre start c", message, "alice")
         self.as_alice("ocre rm c")
 
@@ -564,7 +564,7 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.as_alice("OCRE_WORKDIR=/home/alice/third sudo ocre ps && [ ! -e third ] && "
                       "OCRE_WORKDIR=/home/alice/third ocre ps && [ -d third/images ] && rm -r third")
         for user in ("root", "bob"):
-            self.run_command(f"ocre pull {url()} && ocre run -d -n {user} --restart always cli.wasm out hello wait",
+            self.run_command(f"ocre load {url()} && ocre run -d -n {user} --restart always cli out hello wait",
                              user=user)
             self.assertIn(f"{user}\tRUNNING", self.run_command(
                 "ocre ps", user=user))
@@ -583,7 +583,7 @@ class Daemonless(PackageTest, unittest.TestCase):
 
         # A container that fails to start does not stop the others
         directory = f"{self.directory}/containers/broken"
-        self.as_alice("ocre run -d -n broken --restart always cli.wasm wait && ocre shutdown && "
+        self.as_alice("ocre run -d -n broken --restart always cli wait && ocre shutdown && "
                       f"mkdir {directory}/ctl")
         self.run_command(f"systemctl restart {self.service}")
         self.assertIn("Failed to start the supervisor of container 'broken'\n", self.run_command(
@@ -604,7 +604,7 @@ class Daemonless(PackageTest, unittest.TestCase):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        data = (pathlib.Path(images.name) / "cli.wasm").read_bytes()
+        data = (pathlib.Path(images.name) / "cli.tar").read_bytes()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -631,7 +631,7 @@ def main():
 
     images = tempfile.TemporaryDirectory()
     subprocess.run([sys.executable, ROOT / "tests/system/cli/test_cli.py",
-                   "image", f"{images.name}/cli.wasm"], check=True)
+                   "image", f"{images.name}/cli.tar"], check=True)
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 

@@ -27,9 +27,9 @@ def main():
             runtime_output = bytes(pex.before).decode(errors='ignore')
         print('\nBoard obtained IP address')
 
-    print("Creating container on board off of webserver-complex.wasm")
+    print("Creating container on board off of webserver-complex")
     pex.write(
-        b'ocre run -n webserver-complex -k networking webserver-complex.wasm\n')
+        b'ocre run -n webserver-complex -k networking webserver-complex\n')
     pex.expect([pexpect.TIMEOUT, pexpect.EOF], 30)
     runtime_output = bytes(pex.before).decode(errors='ignore')
 
