@@ -41,6 +41,11 @@ static pthread_mutex_t signals_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int downloads;
 static struct sigaction old_int, old_term;
 
+/* The handle of libcurl stays the same, so that it can use the connections again */
+struct ocre_platform_downloads {
+	CURL *curl;
+};
+
 static void handle_signal(int signal)
 {
 	interrupted = signal;
@@ -67,6 +72,46 @@ static int show_progress(void *arg, curl_off_t total, curl_off_t received, curl_
 	return interrupted;
 }
 
+struct transfer {
+	CURL *curl;
+	const struct ocre_platform_request *request;
+	bool has_chunks;
+	char *certificates; /* NULL if there are no special ones */
+};
+
+/* The status of the last answer. It can also be the one of the proxy, or of a redirection. */
+static int get_status(CURL *curl)
+{
+	long status = 0;
+
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+
+	return (int)status;
+}
+
+/* Only the line of a header has a name, and there can be one at the end of the data */
+static void tell_header(const struct ocre_platform_request *request, const char *line, size_t len)
+{
+	const char *colon = memchr(line, ':', len);
+
+	/* The complete URL of a redirection comes later */
+
+	if (!request->header || !colon ||
+	    (request->keep_redirection && !strncasecmp(line, "Location:", strlen("Location:")))) {
+		return;
+	}
+
+	char *copy = strndup(line, len);
+
+	if (copy) {
+		char *value = copy + (colon - line);
+
+		*value++ = '\0';
+		request->header(request->arg, copy, value + strspn(value, " \t"));
+		free(copy);
+	}
+}
+
 /* libcurl calls this for each line of the headers, also of the answers that redirect */
 static size_t check_header(char *line, size_t size, size_t count, void *arg)
 {
@@ -74,42 +119,50 @@ static size_t check_header(char *line, size_t size, size_t count, void *arg)
 	const char encoding[] = "Transfer-Encoding:";
 	const char chunked[] = "chunked";
 	size_t len = size * count;
-	bool *has_chunks = arg;
+	struct transfer *transfer = arg;
+	const struct ocre_platform_request *request = transfer->request;
+
+	while (len && strchr(" \t\r\n", line[len - 1])) {
+		len--;
+	}
 
 	if (len >= strlen(status) && !strncasecmp(line, status, strlen(status))) {
-		*has_chunks = false;
-	} else if (len > strlen(encoding) && !strncasecmp(line, encoding, strlen(encoding))) {
-		while (len && strchr(" \t\r\n", line[len - 1])) {
-			len--;
+		transfer->has_chunks = false;
+
+		if (request->status) {
+			*request->status = get_status(transfer->curl);
 		}
 
-		*has_chunks = len >= strlen(encoding) + strlen(chunked) &&
-			      !strncasecmp(line + len - strlen(chunked), chunked, strlen(chunked));
+		return size * count;
 	}
+
+	if (len > strlen(encoding) && !strncasecmp(line, encoding, strlen(encoding))) {
+		transfer->has_chunks = len >= strlen(encoding) + strlen(chunked) &&
+				       !strncasecmp(line + len - strlen(chunked), chunked, strlen(chunked));
+	}
+
+	tell_header(request, line, len);
 
 	return size * count;
 }
 
-struct output {
-	CURL *curl;
-	ocre_platform_download_write write;
-	void *arg;
-};
+static bool has_file(const struct ocre_platform_request *request, int status)
+{
+	return status == 200 || (request->status && status == 206);
+}
 
 static size_t write_data(char *data, size_t size, size_t count, void *arg)
 {
-	const struct output *output = arg;
-	long status = 0;
+	const struct transfer *transfer = arg;
 
 	/* Any other answer has a text that explains it, and not the file. The status is the reason, and not this text.
 	 */
 
-	curl_easy_getinfo(output->curl, CURLINFO_RESPONSE_CODE, &status);
-	if (status != 200) {
+	if (!has_file(transfer->request, get_status(transfer->curl))) {
 		return size * count;
 	}
 
-	return output->write(output->arg, data, size * count) ? 0 : size * count;
+	return transfer->request->write(transfer->request->arg, data, size * count) ? 0 : size * count;
 }
 
 /* Without a length, only the end of the connection tells that the file is complete. But anybody in the network can
@@ -249,28 +302,102 @@ static void explain_proxy(CURL *curl, long status, char *reason)
 	}
 }
 
-static int download(const char *url, struct output *output, int messages, char *reason)
+/* libcurl has only one place for the certificates, so the special ones and the usual ones have to be together there */
+static char *join_certificates(const char *special, const char *path)
 {
-	bool has_chunks = false;
-	struct progress progress = {.fd = isatty(messages) ? messages : -1};
+	long size = 0;
+	const size_t len = strlen(special);
+	FILE *file = path ? fopen(path, "re") : NULL;
 
-	CURL *curl = curl_easy_init();
-	if (!curl) {
-		strcpy(reason, "Failed to initialize libcurl");
-		return -1;
+	if (file && (fseek(file, 0, SEEK_END) || (size = ftell(file)) < 0 || fseek(file, 0, SEEK_SET))) {
+		size = 0;
 	}
 
-	output->curl = curl;
+	char *all = malloc(len + 1 + (size_t)size + 1);
+
+	if (all) {
+		memcpy(all, special, len);
+		all[len] = '\n';
+		all[len + 1 + (size ? fread(all + len + 1, 1, (size_t)size, file) : 0)] = '\0';
+	}
+
+	if (file) {
+		fclose(file);
+	}
+
+	return all;
+}
+
+/* The certificates to trust, instead of the file of the system. The curl program does the same, but not always
+ * libcurl.
+ */
+static CURLcode set_certificates(struct transfer *transfer)
+{
+	const char *file = getenv("SSL_CERT_FILE");
+	const char *special = transfer->request->certificates;
+
+	file = file && *file ? file : NULL;
+
+	if (!special) {
+		return file ? curl_easy_setopt(transfer->curl, CURLOPT_CAINFO, file) : CURLE_OK;
+	}
+
+	transfer->certificates = join_certificates(special, file ? file : curl_version_info(CURLVERSION_NOW)->cainfo);
+
+	if (!transfer->certificates) {
+		return CURLE_OUT_OF_MEMORY;
+	}
+
+	struct curl_blob blob = {
+		.data = transfer->certificates,
+		.len = strlen(transfer->certificates),
+		.flags = CURL_BLOB_NOCOPY,
+	};
+
+	return curl_easy_setopt(transfer->curl, CURLOPT_CAINFO_BLOB, &blob);
+}
+
+static struct curl_slist *make_headers(const char *const *headers)
+{
+	struct curl_slist *list = NULL;
+
+	for (; headers && *headers; headers++) {
+		struct curl_slist *longer = curl_slist_append(list, *headers);
+
+		if (!longer) {
+			curl_slist_free_all(list);
+			return NULL;
+		}
+
+		list = longer;
+	}
+
+	return list;
+}
+
+static CURLcode perform(struct transfer *transfer, char *reason)
+{
+	CURL *curl = transfer->curl;
+	const struct ocre_platform_request *request = transfer->request;
+	const char *url = request->url;
+	struct progress progress = {.fd = isatty(request->messages) ? request->messages : -1};
+	struct curl_slist *headers = make_headers(request->headers);
+
+	if (request->headers && *request->headers && !headers) {
+		return CURLE_OUT_OF_MEMORY;
+	}
 
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");
+	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_data);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, output);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, transfer);
 	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, check_header);
-	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &has_chunks);
+	curl_easy_setopt(curl, CURLOPT_HEADERDATA, transfer);
+	curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
 	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, reason);
-	curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(curl, CURLOPT_FAILONERROR, request->status ? 0L : 1L);
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, request->keep_redirection ? 0L : 1L);
 	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)OCRE_PLATFORM_DOWNLOAD_MAX_REDIRECTIONS);
 	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, TIMEOUT_SECONDS);
 	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
@@ -292,28 +419,41 @@ static int download(const char *url, struct output *output, int messages, char *
 				       (long)(https ? CURLPROTO_HTTPS : CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #endif
 
-	/* The certificates to trust, instead of the file of the system. The curl program does the same, but not always
-	 * libcurl.
-	 */
-
-	const char *ca_file = getenv("SSL_CERT_FILE");
-	if (rc == CURLE_OK && ca_file && *ca_file) {
-		rc = curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file);
-	}
+	rc = rc == CURLE_OK ? set_certificates(transfer) : rc;
 
 	if (rc == CURLE_OK) {
 		rc = curl_easy_perform(curl);
 
 		if (progress.shown) {
-			dprintf(messages, "\n");
+			dprintf(request->messages, "\n");
 		}
 	}
+
+	/* The handle must not use it again */
+
+	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, NULL);
+	curl_slist_free_all(headers);
+
+	return rc;
+}
+
+static int download(CURL *curl, const struct ocre_platform_request *request, char *reason)
+{
+	struct transfer transfer = {.curl = curl, .request = request};
+
+	/* This forgets the options of the last download, but not its connection */
+
+	curl_easy_reset(curl);
+
+	CURLcode rc = perform(&transfer, reason);
 
 	/* libcurl only fails if the status is an error. But a redirection without a new URL has no file either, only a
 	 * text that explains it.
 	 */
 
-	long status = 0;
+	const int status = get_status(curl);
+	const bool answered = rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR;
+	const char *location = NULL;
 	long proxy_status = 0;
 
 	/* With https, the proxy has its own answer. This one is zero without a proxy. */
@@ -324,25 +464,25 @@ static int download(const char *url, struct output *output, int messages, char *
 		strcpy(reason, "Interrupted");
 	} else if (rc != CURLE_OK && proxy_status && proxy_status / 100 != 2) {
 		explain_proxy(curl, proxy_status, reason);
-	} else if ((rc == CURLE_OK || rc == CURLE_HTTP_RETURNED_ERROR) &&
-		   !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) && status != 200) {
-		if (status == PROXY_STATUS_LOGIN) {
-			explain_proxy(curl, status, reason);
-		} else {
-			snprintf(reason, REASON_SIZE, ERROR_STATUS, (int)status);
-		}
-
+	} else if (answered && status == PROXY_STATUS_LOGIN) {
+		explain_proxy(curl, status, reason);
+		rc = CURLE_HTTP_RETURNED_ERROR;
+	} else if (answered && status != 200 && !request->status) {
+		snprintf(reason, REASON_SIZE, ERROR_STATUS, status);
 		rc = CURLE_HTTP_RETURNED_ERROR;
 	} else if (rc != CURLE_OK) {
-		explain_error(curl, rc, https, reason);
-	} else if (can_be_incomplete(curl, has_chunks)) {
+		explain_error(curl, rc, !strncasecmp(request->url, "https:", strlen("https:")), reason);
+	} else if (has_file(request, status) && can_be_incomplete(curl, transfer.has_chunks)) {
 		strcpy(reason, ERROR_UNKNOWN_LENGTH);
 		rc = CURLE_PARTIAL_FILE;
+	} else if (request->keep_redirection && request->header &&
+		   !curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &location) && location) {
+		request->header(request->arg, "Location", location);
 	}
 
-	curl_easy_cleanup(curl);
+	free(transfer.certificates);
 
-	return rc == CURLE_OK ? 0 : -1;
+	return rc == CURLE_OK ? 0 : interrupted ? OCRE_PLATFORM_DOWNLOAD_CANCELED : -1;
 }
 
 /* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
@@ -387,30 +527,60 @@ static void give_signals(void)
 	}
 }
 
-int ocre_platform_download(const char *url, ocre_platform_download_write write, void *arg, int messages,
-			   struct ocre_error *error)
+struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *error)
 {
-	int ret = -1;
-	char reason[REASON_SIZE] = "";
-	struct output output = {.write = write, .arg = arg};
+	struct ocre_platform_downloads *downloads = calloc(1, sizeof(*downloads));
 
-	take_signals();
+	if (!downloads) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, ERROR_NO_MEMORY);
+		return NULL;
+	}
 
-	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-		strcpy(reason, "Failed to initialize libcurl");
-	} else {
-		ret = download(url, &output, messages, reason);
+	if (!curl_global_init(CURL_GLOBAL_DEFAULT)) {
+		downloads->curl = curl_easy_init();
+
+		if (downloads->curl) {
+			take_signals();
+			return downloads;
+		}
+
 		curl_global_cleanup();
 	}
+
+	ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize libcurl");
+	free(downloads);
+
+	return NULL;
+}
+
+int ocre_platform_download(struct ocre_platform_downloads *downloads, const struct ocre_platform_request *request,
+			   struct ocre_error *error)
+{
+	char reason[REASON_SIZE] = "";
+
+	if (request->status) {
+		*request->status = 0;
+	}
+
+	const int ret = download(downloads->curl, request, reason);
 
 	if (ret) {
 		/* If it was write(), the reason is already there, and stays */
 
 		ocre_error_set(error, OCRE_ERROR_FAILED, "%s", reason);
-		(void)write(arg, NULL, 0);
 	}
 
-	give_signals();
-
 	return ret;
+}
+
+void ocre_platform_downloads_close(struct ocre_platform_downloads *downloads)
+{
+	if (!downloads) {
+		return;
+	}
+
+	curl_easy_cleanup(downloads->curl);
+	curl_global_cleanup();
+	free(downloads);
+	give_signals();
 }

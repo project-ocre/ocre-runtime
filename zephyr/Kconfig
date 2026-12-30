@@ -742,7 +742,7 @@ config OCRE_DOWNLOAD_HTTPS_SEC_TAG
     default 3151
     help
         An application can add its own certificates with this tag, with tls_credential_add(). Then the ones from the
-        build are not used.
+        build are not used. Ocre also needs the next tag, for the certificates of only one registry.
 
 config OCRE_TLS_EXTERNAL_RAM
     bool "Use the external RAM for TLS"

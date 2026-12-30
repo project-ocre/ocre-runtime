@@ -95,11 +95,6 @@ static int write_file(void *arg, const void *piece, size_t size)
 {
 	struct sink *sink = arg;
 
-	if (!piece) {
-		unlink(sink->path);
-		return 0;
-	}
-
 	if (size > sink->left) {
 		ocre_error_set(sink->error, OCRE_ERROR_FAILED, "No space left on device");
 		return -1;
@@ -121,7 +116,22 @@ static int download_file(const char *url, const char *path, size_t max, int mess
 
 	unlink(path);
 
-	return ocre_platform_download(url, write_file, &sink, messages, error);
+	const struct ocre_platform_request request = {
+		.url = url,
+		.write = write_file,
+		.arg = &sink,
+		.messages = messages,
+	};
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(error);
+	const int ret = downloads ? ocre_platform_download(downloads, &request, error) : -1;
+
+	if (downloads && ret) {
+		unlink(path);
+	}
+
+	ocre_platform_downloads_close(downloads);
+
+	return ret;
 }
 
 /* As the user sees it: there is only the progress before the reason */
@@ -500,6 +510,31 @@ static void run(const char *command)
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, system(text), command);
 }
 
+/* What a program gets that wants to know more than the file */
+struct answer {
+	int status;
+	size_t size;
+	char headers[1024];
+};
+
+static int count_data(void *arg, const void *piece, size_t size)
+{
+	struct answer *answer = arg;
+
+	(void)piece;
+	answer->size += size;
+
+	return 0;
+}
+
+static void add_header(void *arg, const char *name, const char *value)
+{
+	struct answer *answer = arg;
+	const size_t len = strlen(answer->headers);
+
+	snprintf(answer->headers + len, sizeof(answer->headers) - len, "%s=%s;", name, value);
+}
+
 /* A web server with a certificate for 127.0.0.1. It sends the files of the temporary directory as they are, so they
  * also have the headers of the response.
  */
@@ -585,6 +620,71 @@ static void test_download_https(void)
 	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/file"), captured_stderr);
 	assert_downloaded();
+}
+
+/* A registry can have its own authority. The other certificates are still trusted, and it is only for this download. */
+static void test_download_https_special_certificates(void)
+{
+	char url[256];
+	char pem[4096] = "";
+	char other[4096] = "";
+	struct answer answer = {.status = -1};
+	struct ocre_error error = {0};
+
+	NEEDS_PROCESSES();
+
+	tmp_write("file", "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nabc", 41);
+	https_server_start();
+	run("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout other.key -out other.pem"
+	    " -days 2 -subj /CN=other");
+	snprintf(url, sizeof(url), "https://127.0.0.1:%d/file", https_port);
+
+	FILE *file = fopen(tmp_path("server.pem"), "r");
+	TEST_ASSERT_NOT_NULL(file);
+	TEST_ASSERT_GREATER_THAN(0, fread(pem, 1, sizeof(pem) - 1, file));
+	fclose(file);
+	file = fopen(tmp_path("other.pem"), "r");
+	TEST_ASSERT_NOT_NULL(file);
+	TEST_ASSERT_GREATER_THAN(0, fread(other, 1, sizeof(other) - 1, file));
+	fclose(file);
+
+	const struct {
+		const char *certificates;
+		const char *file;
+		int expected;
+	} cases[] = {
+		{pem, "missing.pem", 0},
+		{NULL, "missing.pem", -1},
+		{other, "missing.pem", -1},
+		{other, "server.pem", 0},
+		{pem, "other.pem", 0},
+	};
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(&error);
+
+	TEST_ASSERT_NOT_NULL(downloads);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct ocre_platform_request request = {
+			.url = url,
+			.certificates = cases[i].certificates,
+			.status = &answer.status,
+			.write = count_data,
+			.arg = &answer,
+			.messages = -1,
+		};
+		char message[16];
+
+		snprintf(message, sizeof(message), "case %zu", i);
+		setenv("SSL_CERT_FILE", tmp_path(cases[i].file), 1);
+		answer.size = 0;
+		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].expected, ocre_platform_download(downloads, &request, &error),
+					      message);
+		TEST_ASSERT_EQUAL_size_t(cases[i].expected ? 0 : 3, answer.size);
+		TEST_ASSERT_EQUAL_INT(cases[i].expected ? 0 : 200, answer.status);
+		ocre_error_clear(&error);
+	}
+
+	ocre_platform_downloads_close(downloads);
 }
 
 /* Without encryption, anybody in the network could change the image */
@@ -689,9 +789,101 @@ static void test_download_proxy_fails(void)
 	close(proxy_socket);
 }
 
+/* With keep_redirection, and with one more header */
+static struct answer ask(const char *path, const char *header)
+{
+	char url[128];
+	struct answer answer = {.status = -1};
+	const char *const headers[] = {"X-Test: 1", header, NULL};
+	const struct ocre_platform_request request = {
+		.url = url,
+		.headers = headers,
+		.keep_redirection = true,
+		.status = &answer.status,
+		.write = count_data,
+		.header = add_header,
+		.arg = &answer,
+		.messages = -1,
+	};
+	struct ocre_error error = {0};
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(&error);
+
+	TEST_ASSERT_NOT_NULL(downloads);
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d%s", port, path);
+
+	/* The second one must not have anything of the first one */
+
+	for (int i = 0; i < 2; i++) {
+		answer = (struct answer){.status = -1};
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_platform_download(downloads, &request, &error), error.text);
+	}
+
+	ocre_platform_downloads_close(downloads);
+
+	return answer;
+}
+
+static void assert_has(const char *text, const char *part)
+{
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, part), text);
+}
+
+/* The status and the headers are the answer, and the text that comes with an error is not the file */
+static void test_status(void)
+{
+	struct answer answer = ask("/private", NULL);
+
+	TEST_ASSERT_EQUAL_INT(401, answer.status);
+	TEST_ASSERT_EQUAL_size_t(0, answer.size);
+	assert_has(answer.headers, "WWW-Authenticate=Bearer realm=\"x\";");
+
+	answer = ask("/private", "Authorization: Bearer abc");
+	TEST_ASSERT_EQUAL_INT(200, answer.status);
+	TEST_ASSERT_EQUAL_size_t(sizeof(data), answer.size);
+
+	answer = ask("/missing", NULL);
+	TEST_ASSERT_EQUAL_INT(404, answer.status);
+	TEST_ASSERT_EQUAL_size_t(0, answer.size);
+}
+
+static void test_part(void)
+{
+	struct answer answer = ask("/file", "Range: bytes=1000-");
+
+	TEST_ASSERT_EQUAL_INT(206, answer.status);
+	TEST_ASSERT_EQUAL_size_t(sizeof(data) - 1000, answer.size);
+	assert_has(answer.headers, "Content-Range=bytes 1000-");
+}
+
+static void test_kept_redirection(void)
+{
+	char location[128];
+
+	snprintf(location, sizeof(location), "Location=http://127.0.0.1:%d/private;", port);
+
+	const struct answer relative = ask("/redirect-private", NULL);
+
+	TEST_ASSERT_EQUAL_INT(307, relative.status);
+	TEST_ASSERT_EQUAL_size_t(0, relative.size);
+	assert_has(relative.headers, location);
+
+	/* The one of the server is not there too */
+
+	TEST_ASSERT_NULL(strstr(strstr(relative.headers, "Location=") + 1, "Location="));
+
+	const struct answer nowhere = ask("/redirect-nowhere", NULL);
+
+	TEST_ASSERT_EQUAL_INT(302, nowhere.status);
+	TEST_ASSERT_EQUAL_size_t(0, nowhere.size);
+	TEST_ASSERT_NULL(strstr(nowhere.headers, "Location="));
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
+	RUN_TEST(test_status);
+	RUN_TEST(test_part);
+	RUN_TEST(test_kept_redirection);
 	RUN_TEST(test_download);
 	RUN_TEST(test_download_redirect);
 	RUN_TEST(test_download_special_characters);
@@ -703,6 +895,7 @@ int main(void)
 	RUN_TEST(test_download_interrupted_in_threads);
 	RUN_TEST(test_download_interrupted_in_thread_without_signals);
 	RUN_TEST(test_download_https);
+	RUN_TEST(test_download_https_special_certificates);
 	RUN_TEST(test_download_https_redirect);
 	RUN_TEST(test_download_proxy_fails);
 	return UNITY_END();

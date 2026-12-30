@@ -19,5 +19,6 @@ enum tls_credential_type {
 };
 
 int tls_credential_add(sec_tag_t tag, enum tls_credential_type type, const void *cred, size_t credlen);
+int tls_credential_delete(sec_tag_t tag, enum tls_credential_type type);
 
 #endif /* FAKE_TLS_CREDENTIALS_H */

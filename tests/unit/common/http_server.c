@@ -25,6 +25,8 @@ static pthread_t thread;
 static const char *body;
 static size_t body_size;
 static char last_request[1024];
+static char *(*request_handler)(void *arg, const char *request, size_t *size);
+static void *handler_arg;
 
 static void check(bool condition, const char *what)
 {
@@ -58,6 +60,26 @@ static void respond(int s, const char *status, const char *header, size_t size, 
 	send_all(s, body, size);
 }
 
+static void respond_with_file(int s, const char *request)
+{
+	char head[256];
+	size_t start = 0;
+	const char *range = strstr(request, "\r\nRange: bytes=");
+
+	if (!range || sscanf(range, "\r\nRange: bytes=%zu-", &start) != 1 || start >= body_size) {
+		respond(s, "200 OK", "", body_size, body_size);
+		return;
+	}
+
+	const int len = snprintf(head, sizeof(head),
+				 "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %zu-%zu/%zu\r\n"
+				 "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+				 start, body_size - 1, body_size, body_size - start);
+
+	send_all(s, head, len);
+	send_all(s, body + start, body_size - start);
+}
+
 static bool starts_with(const char *s, const char *prefix)
 {
 	return !strncmp(s, prefix, strlen(prefix));
@@ -80,8 +102,25 @@ static void serve(int s)
 
 	snprintf(last_request, sizeof(last_request), "%.*s", (int)strcspn(request, "\r"), request);
 
-	if (starts_with(request, "GET /file")) {
-		respond(s, "200 OK", "", body_size, body_size);
+	if (request_handler) {
+		size_t size = 0;
+		char *response = request_handler(handler_arg, request, &size);
+
+		if (response) {
+			send_all(s, response, size);
+		}
+
+		free(response);
+	} else if (starts_with(request, "GET /file")) {
+		respond_with_file(s, request);
+	} else if (starts_with(request, "GET /private ")) {
+		if (strstr(request, "\r\nAuthorization: Bearer abc\r\n")) {
+			respond(s, "200 OK", "", body_size, body_size);
+		} else {
+			respond(s, "401 Unauthorized", "WWW-Authenticate: Bearer realm=\"x\"\r\n", 5, 5);
+		}
+	} else if (starts_with(request, "GET /redirect-private ")) {
+		respond(s, "307 Temporary Redirect", "Location: private\r\n", 5, 5);
 	} else if (starts_with(request, "GET /redirect ")) {
 		respond(s, "302 Found", "Location: /file\r\n", 0, 0);
 	} else if (starts_with(request, "GET /redirect-absolute ")) {
@@ -145,6 +184,15 @@ void http_server_stop(void)
 	shutdown(listener, SHUT_RDWR);
 	pthread_join(thread, NULL);
 	close(listener);
+	request_handler = NULL;
+}
+
+void http_server_set_handler(char *(*handler)(void *arg, const char *request, size_t *size), void *arg)
+{
+	/* The thread of the server only reads it after a client has connected */
+
+	handler_arg = arg;
+	request_handler = handler;
 }
 
 const char *http_server_last_request(void)
