@@ -97,7 +97,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 
 [^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
 
-Images are built, pushed and pulled as for Docker and Podman, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromPodman.md) are on one page.
+Images are built, pushed and pulled as for Docker and Podman, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromDocker.md) are on one page.
 
 ## Try it
 

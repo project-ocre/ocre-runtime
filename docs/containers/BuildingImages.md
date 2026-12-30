@@ -349,4 +349,4 @@ To load the file without a registry, a [web server](../using/Images.md#to-a-devi
 
 ## Run it in other programs
 
-Podman can run the same image, if `crun` has WebAssembly. For Docker, the name must have a registry: it loads an image with the name `hello:1.0`, but then does not find it. [Run the same image in both](../using/DifferencesFromPodman.md#run-the-same-image-in-both) has the commands. Docker and Podman ignore the needs of the image.
+Podman can run the same image, if `crun` has WebAssembly. For Docker, the name must have a registry: it loads an image with the name `hello:1.0`, but then does not find it. [Run the same image in both](../using/DifferencesFromDocker.md#run-the-same-image-in-both) has the commands. Docker and Podman ignore the needs of the image.

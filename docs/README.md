@@ -26,7 +26,7 @@ With Ocre, the firmware has the drivers and Ocre, and each application is a cont
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
 - **Develop on your computer.** The container that you tested on Linux is the one that runs on the device.
 
-On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre pull`. The images have the same format and come from the same registries, but the program in them is WebAssembly, and not one for Linux. [Differences from Podman and Docker](using/DifferencesFromPodman.md) has all the details.
+On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre pull`. The images have the same format and come from the same registries, but the program in them is WebAssembly, and not one for Linux. [Differences from Docker and Podman](using/DifferencesFromDocker.md) has all the details.
 
 ## Using Ocre
 
@@ -39,7 +39,7 @@ For users: install Ocre, configure it, and run containers.
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
 - [Images](using/Images.md): their names, how to get them, what they need, and what to do if one is refused
 - [Signed images](using/SignedImages.md): sign an image, and only run what a key of yours has signed
-- [Differences from Podman and Docker](using/DifferencesFromPodman.md): for anyone who knows one of them
+- [Differences from Docker and Podman](using/DifferencesFromDocker.md): for anyone who knows one of them
 - [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
 - [Remote control](using/RemoteControl.md): the `ocre` command on your computer, for the containers of another system
 
