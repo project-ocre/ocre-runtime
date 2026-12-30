@@ -3610,7 +3610,8 @@ class RandomNumbers(TestCase):
         output, success = terminal.run(
             f"ocre load https://{target.server}:{server.port}/cli.tar")
         self.assertFalse(success, output)
-        self.assertIn("Failed to load image: Failed to prepare https: ", output)
+        self.assertIn(
+            "Failed to load image: Failed to prepare https: ", output)
         # What does not need them still works
         output, success = terminal.run(f"ocre load {server.url('cli.tar')}")
         self.assertTrue(success, output)
