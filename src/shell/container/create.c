@@ -57,7 +57,7 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	ocre_shell_message(session,
 			   "                           Adds a virtual file, served by a driver, to the container\n");
 	ocre_shell_message(session, "  -k CAPABILITY            Adds a capability to the container\n");
-	ocre_shell_message(session, "  -e VAR=VALUE             Sets an environment variable in the container\n");
+	ocre_shell_message(session, "  -e VAR[=VALUE]           Sets an environment variable in the container\n");
 	ocre_shell_message(session, "  --rm                     Removes the container when it exits\n");
 	ocre_shell_message(session,
 			   "  --restart POLICY         Starts the container again when it exits: no (default),\n");
@@ -70,6 +70,40 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 			   "\nOptions '-v', '-D', '-e', '-k' and '--no-need' can be supplied multiple times.\n");
 
 	return -1;
+}
+
+/* A variable with the value that it has for this command */
+struct value {
+	struct value *next;
+	char text[];
+};
+
+/* The user can give only the name of a variable. If this command does not have it, the container does not get it
+ * either, and only the name stays. Returns negative if there is not enough memory.
+ */
+static int add_own_value(const char **variable, struct value **values)
+{
+	const char *own = strchr(*variable, '=') ? NULL : getenv(*variable);
+
+	if (!own) {
+		return 0;
+	}
+
+	const size_t len = strlen(*variable);
+	struct value *value = malloc(sizeof(*value) + len + strlen(own) + sizeof("="));
+
+	if (!value) {
+		return -1;
+	}
+
+	memcpy(value->text, *variable, len);
+	value->text[len] = '=';
+	strcpy(value->text + len + 1, own);
+	value->next = *values;
+	*values = value;
+	*variable = value->text;
+
+	return 0;
 }
 
 int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session, int argc, char **argv)
@@ -111,6 +145,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 
 	size_t capabilities_count = 0;
 	size_t environment_count = 0;
+	struct value *values = NULL;
 	size_t mounts_count = 0;
 	size_t devices_count = 0;
 	size_t no_needs_count = 0;
@@ -231,7 +266,13 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			case 'e': {
-				environment[environment_count++] = optarg;
+				environment[environment_count] = optarg;
+
+				if (add_own_value(&environment[environment_count++], &values)) {
+					ocre_shell_message(session, "Not enough memory for the options\n");
+					goto cleanup;
+				}
+
 				continue;
 			}
 			default: {
@@ -317,6 +358,13 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	ret = ocre_shell_exit_code(exit_status);
 
 cleanup:
+	while (values) {
+		struct value *next = values->next;
+
+		free(values);
+		values = next;
+	}
+
 	free(lists);
 
 	return ret;

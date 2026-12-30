@@ -190,6 +190,21 @@ static void test_environment(void)
 	check(LIST("PATH=", "A=x=y", "AB=2", "B=3"));
 }
 
+/* Without a value, the container does not have it. */
+
+static void test_environment_without_value(void)
+{
+	info.environment = LIST("A=1", "AB=2", "C=3");
+	environment(LIST("A"));
+	check(LIST("AB=2", "C=3"));
+
+	environment(LIST("C", "missing", "AB", "A"));
+	check((char *[]){NULL});
+
+	environment(LIST("B=1", "B", "C", "C=4"));
+	check(LIST("A=1", "AB=2", "C=4"));
+}
+
 /* The last one counts, also inside of one list. A name is compared completely. */
 
 static void test_environment_twice(void)
@@ -209,6 +224,7 @@ int main(void)
 	RUN_TEST(test_no_entrypoint);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_environment);
+	RUN_TEST(test_environment_without_value);
 	RUN_TEST(test_environment_twice);
 	return UNITY_END();
 }

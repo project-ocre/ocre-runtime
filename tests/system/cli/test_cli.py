@@ -2385,6 +2385,20 @@ class Containers(TestCase):
         self.assertEqual("A=1\nEMPTY=\nB=x=y\n", self.ok(
             "ocre run --rm -e A=1 -e EMPTY= -e B=x=y cli env"))
 
+    @needs("has_network")
+    def test_environment_without_value(self):
+        self.pull("needs")
+        # The command does not have it, so the one of the image is removed too
+        options = "--no-need all --entrypoint /needs.wasm -e LEVEL"
+        self.assertEqual("TEXT=a\nb\n", self.ok(
+            f"ocre run --rm {options} needs env"))
+        self.assertEqual("", self.ok("ocre run --rm -e MISSING cli env"))
+
+    @needs("variable")
+    def test_value_of_the_command(self):
+        self.assertEqual("A=x=y\nEMPTY=\nB=2\n", self.ok(
+            "A=x=y EMPTY= B=1 ocre run --rm -e A -e EMPTY -e B -e B=2 cli env"))
+
     @needs("variable")
     def test_environment_of_the_command(self):
         # The options have priority over these, and the container does not get them

@@ -44,7 +44,8 @@ char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, c
  * one counts.
  *
  * @param info The settings of the image
- * @param environment What the user gives, as NAME=VALUE, ending with NULL. Can be NULL.
+ * @param environment What the user gives, as NAME=VALUE, ending with NULL. Can be NULL. Only a NAME removes the
+ * variable.
  * @param error Why it failed. Can be NULL.
  *
  * @return The variables. Free them with ocre_util_string_array_free(). NULL on failure.
