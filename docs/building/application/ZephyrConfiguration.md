@@ -404,7 +404,7 @@ The commands say why they fail, and in your own application, the [last parameter
 | `Not enough memory to run the command` | There is no memory for the stack of its thread, or no thread left: increase `CONFIG_HEAP_MEM_POOL_SIZE` or `CONFIG_POSIX_THREAD_THREADS_MAX` |
 | `Failed to initialize the virtual files: ...` | Increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT` or `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `'...' needs the virtual files, which are not enabled. ...` | Enable [`CONFIG_OCRE_VFS`](../../using/vfs/README.md#zephyr). It is also needed for a mount of a file, or with `:ro` |
-| `Failed to instantiate module` in the log | Not enough memory for the container, or a directory of a mount does not exist anymore |
+| `Failed to instantiate module` in the log | Not enough memory for the container, or a directory of a mount does not exist anymore. Or there are too many open directories: `CONFIG_FS_LITTLEFS_NUM_DIRS`. Each running container with `filesystem` needs one for its root directory, and one for each mount |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |
 | Crash when the container is running | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` is too small, or `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` for a container with [threads](#threads). Enable `CONFIG_STACK_SENTINEL` or `CONFIG_HW_STACK_PROTECTION` to know it |
 | A long command on the serial console does nothing until you press Enter again, or its end is missing | It arrived faster than the shell reads, for example because you pasted it. Set `CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE=256`, as the `firmware` sample does |

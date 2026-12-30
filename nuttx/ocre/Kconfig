@@ -11,7 +11,7 @@ menuconfig SYSTEM_OCRE
 	depends on FS_LOCK_BUCKET_SIZE != 0
 	depends on NET_LOCAL_STREAM
 	depends on NET_IPv4 || NET_IPv6
-	depends on DEV_RANDOM || DEV_URANDOM
+	depends on DEV_URANDOM
 	depends on DEV_NULL
 	depends on !INTERPRETERS_WAMR
 	select FS_LINKS
