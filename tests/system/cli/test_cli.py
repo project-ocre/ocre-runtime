@@ -2436,14 +2436,20 @@ class Containers(TestCase):
         self.ok("ocre run --rm -v data:/data cli write /data/a.txt volume")
         self.ok(f"ocre run --rm -v {one}:/one cli write /one/a.txt hello")
         file = f"{one}/a.txt"
-        options = f"-v {one}:/one:ro -v data:/data:ro -v {file}:/file:ro -v {file}:/rw"
-        self.assertEqual("hello\nvolume\nhello\n", self.ok(
+        # The last one is the same file with another name
+        options = f"-v {one}:/one:ro -v data:/data:ro -v {file}:/file:ro " \
+            f"-v {one}//./a.txt:/rw"
+        warning = "".join(
+            f"Warning: The container can change {what}, "
+            "because it is also mounted at '/rw', which is not read-only\n"
+            for what in ("a part of '/one'", "'/file'"))
+        self.assertEqual(f"{warning}hello\nvolume\nhello\n", self.ok(
             f"ocre run --rm {options} cli read /one/a.txt read /data/a.txt read /file"))
         for path in ("/one/a.txt", "/one/b.txt", "/data/a.txt", "/data/b.txt", "/file"):
             with self.subTest(path):
-                self.assertEqual(("", "104\n"), self.run_and_wait(
+                self.assertEqual((warning, "104\n"), self.run_and_wait(
                     f"{options} cli write {path} changed"))
-        self.assertEqual("changed\n", self.ok(
+        self.assertEqual(f"{warning}changed\n", self.ok(
             f"ocre run --rm {options} cli write /rw changed read /one/a.txt"))
         # A volume is also in use if it is read-only
         self.ok("ocre create -n c -v data:/data:ro cli read /data/a.txt")
@@ -4568,24 +4574,27 @@ class Devices(TestCase):
             f"ocre run --rm -D /etc/app.conf={file},ro cli read /etc/app.conf"))
         self.assertEqual(("", "104\n"), self.run_and_wait(
             f"-D /etc/app.conf={file},ro cli write /etc/app.conf changed"))
-        self.assertEqual("changed\n", self.ok(
-            f"ocre run --rm -D /a={file} -D /b={file},ro cli write /a changed read /b"))
-        self.refuses(f"ocre create -D /a=bind,src={one}/missing.txt cli",
-                     f"Failed to create container: Cannot use '{one}/missing.txt': No such file or directory")
+        self.assertEqual("Warning: The container can change '/b', because it is also mounted at '/a', which is not "
+                         "read-only\nchanged\n", self.ok(
+                             f"ocre run --rm -D /a={file} -D /b={file},ro cli write /a changed read /b"))
+        for options in ("", "ro,"):
+            self.refuses(f"ocre create -D /a=bind,{options}src={one}/missing.txt cli",
+                         f"Failed to create container: Cannot use '{one}/missing.txt': No such file or directory")
 
     def test_bind_directory(self):
         one = target.make_directory(first, "one")
         options = (f"-D /rw=bind,src={one} -D /ro=bind,ro,src={one} "
                    "-D /ro/null=null")
-        self.assertEqual("hello\n", self.ok(f"ocre run --rm {options} cli write /rw/a.txt hello "
-                                            "write /ro/null nothing read /ro/a.txt"))
-        self.assertEqual(("", "104\n"), self.run_and_wait(
+        warning = "Warning: The container can change '/ro', because it is also mounted at '/rw', which is not read-only\n"
+        self.assertEqual(f"{warning}hello\n", self.ok(
+            f"ocre run --rm {options} cli write /rw/a.txt hello write /ro/null nothing read /ro/a.txt"))
+        self.assertEqual((warning, "104\n"), self.run_and_wait(
             f"{options} cli write /ro/a.txt changed"))
-        self.assertEqual(("", "104\n"), self.run_and_wait(
+        self.assertEqual((warning, "104\n"), self.run_and_wait(
             f"{options} cli write /ro/b.txt new"))
-        self.assertEqual(("", "104\n"), self.run_and_wait(
+        self.assertEqual((warning, "104\n"), self.run_and_wait(
             f"{options} cli read /ro/../../a.txt"))
-        self.assertEqual("hello\n", self.ok(
+        self.assertEqual(f"{warning}hello\n", self.ok(
             f"ocre run --rm {options} cli read /rw/a.txt"))
 
     @needs("has_network")

@@ -14,3 +14,8 @@ char *ocre_platform_absolute_path(const char *path)
 {
 	return *path == '/' ? strdup(path) : realpath(path, NULL);
 }
+
+char *ocre_platform_real_path(const char *path)
+{
+	return realpath(path, NULL);
+}

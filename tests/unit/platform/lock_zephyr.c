@@ -9,10 +9,12 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #include <unity.h>
 
 #include <ocre/platform/lock.h>
+#include <ocre/platform/path.h>
 
 #include "fail_alloc.h"
 
@@ -68,6 +70,22 @@ static void test_other_names_of_the_directory(void)
 	ocre_platform_unlock_directory(again);
 }
 
+/* This finds out if two mounts have the same file */
+static void test_real_path(void)
+{
+	static const char *const paths[][2] = {
+		{"/lfs/ocre", "/lfs/ocre"}, {"//lfs/./x/..//ocre/", "/lfs/ocre"}, {"/", "/"}, {"//", "/"},
+		{"/lfs/..", "/"},
+	};
+
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		char *real = ocre_platform_real_path(paths[i][0]);
+
+		TEST_ASSERT_EQUAL_STRING(paths[i][1], real);
+		free(real);
+	}
+}
+
 static void test_shared(void)
 {
 	const int first = ocre_platform_lock_directory("/lfs/ocre", true);
@@ -120,6 +138,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_other_names_of_the_directory);
+	RUN_TEST(test_real_path);
 	RUN_TEST(test_shared);
 	RUN_TEST(test_unlock_nothing);
 	RUN_TEST(test_without_memory);

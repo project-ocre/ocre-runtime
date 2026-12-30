@@ -266,6 +266,83 @@ static void test_volumes(void)
 	TEST_ASSERT_TRUE(tmp_exists("volumes/n"));
 }
 
+/* The container could change the files in another way */
+
+static void test_read_only_inside(void)
+{
+	char all[600], part[600], single[600], linked[600];
+
+	store_files((struct ocre_oci_info){0});
+	tmp_mkdir("host");
+	tmp_mkdir("host/conf");
+	tmp_mkdir("host2");
+	tmp_write("host/conf/a=b", "a", 1);
+	TEST_ASSERT_EQUAL_INT(0, symlink("host/conf", tmp_path("link")));
+	snprintf(all, sizeof(all), "%s:/all", tmp_path("host"));
+	snprintf(part, sizeof(part), "%s:/part:ro", tmp_path("host/conf"));
+	snprintf(single, sizeof(single), "%s:/file:ro", tmp_path("host/conf/a=b"));
+	snprintf(linked, sizeof(linked), "%s:/linked:ro", tmp_path("link"));
+
+	char other[600], read_only[600];
+
+	snprintf(other, sizeof(other), "%s:/other:ro", tmp_path("host2"));
+	snprintf(read_only, sizeof(read_only), "%s:/all:ro", tmp_path("host"));
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part, all, other, single, linked), NULL, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING(
+		"The container can change '/part', because it is also inside of '/all', which is not read-only\n"
+		"The container can change '/file', because it is also inside of '/all', which is not read-only\n"
+		"The container can change '/linked', because it is also inside of '/all', which is not read-only\n",
+		warnings);
+	remove_it();
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part, read_only, other), NULL, LIST("filesystem")), error.text);
+	TEST_ASSERT_EQUAL_STRING("", warnings);
+	remove_it();
+
+	/* The same directory twice */
+
+	snprintf(other, sizeof(other), "%s:/other:ro", tmp_path("host"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all, other), NULL, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING(
+		"The container can change '/other', because it is also mounted at '/all', which is not read-only\n",
+		warnings);
+	remove_it();
+
+	/* With the driver, and its options in another order */
+
+	char device[600];
+
+	snprintf(device, sizeof(device), "/device=bind,ro,src=%s", tmp_path("host"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all), LIST(device), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING(
+		"The container can change '/device', because it is also mounted at '/all', which is not read-only\n",
+		warnings);
+	remove_it();
+
+	/* A part of the read-only directory. If it is at its own place, this is what the user wants. */
+
+	snprintf(device, sizeof(device), "/device=bind,ro=,src=%s", tmp_path("host"));
+	snprintf(part, sizeof(part), "%s:/device/conf", tmp_path("host/conf"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part), LIST(device), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("", warnings);
+	remove_it();
+	snprintf(part, sizeof(part), "%s:/part", tmp_path("host/conf"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part), LIST(device), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("The container can change a part of '/device', because it is also mounted at '/part', "
+				 "which is not read-only\n",
+				 warnings);
+	remove_it();
+
+	/* A new volume */
+
+	snprintf(all, sizeof(all), "%s:/all", tmp_dir);
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all, "new:/data:ro"), NULL, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING(
+		"The container can change '/data', because it is also inside of '/all', which is not read-only\n",
+		warnings);
+}
+
 static void test_own_volumes(void)
 {
 	store_files((struct ocre_oci_info){
@@ -663,14 +740,16 @@ static void test_entrypoint_without_memory(void)
 static void test_no_memory(void)
 {
 	bool failed = true;
+	char device[600];
 
+	snprintf(device, sizeof(device), "/all=bind,ro,src=%s", tmp_dir);
 	store_files((struct ocre_oci_info){.volumes = LIST("/data", "/var/lib/app"),
 					   .needs = LIST("a=/web/index=file,ro")});
 
 	for (int i = 1; failed; i++) {
 		fail_alloc_start(i);
 
-		const struct ocre_container *container = create(LIST("v:/data"), NULL, LIST("filesystem"));
+		const struct ocre_container *container = create(LIST("v:/data"), LIST(device), LIST("filesystem"));
 
 		failed = fail_alloc_stop();
 
@@ -697,6 +776,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_devices);
 	RUN_TEST(test_volumes);
+	RUN_TEST(test_read_only_inside);
 	RUN_TEST(test_own_volumes);
 	RUN_TEST(test_needs);
 	RUN_TEST(test_protocols);

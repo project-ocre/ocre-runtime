@@ -163,6 +163,8 @@ hello
 
 ### A directory that is read-only
 
+The container can still change the files if they are also in a mount without `ro`. [Mounting](../Mounting.md#security) has an example.
+
 This program tries to change something. Save it as `change.c`:
 
 <!-- file: change.c -->
