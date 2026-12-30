@@ -591,6 +591,64 @@ void test_idle_client(void)
 	close(incomplete);
 }
 
+/* What systemd does with a service that has "Type=notify" */
+void test_daemon_tells_when_it_is_ready(void)
+{
+	char output[2048];
+	static const char script[] =
+		"import os, socket, subprocess, sys\n"
+		"for name in ('./other.notify', '\\0ocre-test-%d' % os.getpid(), 'x' * 200):\n"
+		"    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\n"
+		"    s.settimeout(20)\n"
+		"    if len(name) < 100: s.bind(name)\n"
+		"    daemon = subprocess.Popen(['" OCRED_PATH "', '-w', './other', '-H', './other.sock'],\n"
+		"        env={**os.environ, 'NOTIFY_SOCKET': name.replace('\\0', '@')}, stderr=subprocess.PIPE, "
+		"text=True)\n"
+		"    if len(name) < 100:\n"
+		"        print(s.recv(100).decode(), flush=True)\n"
+		"        subprocess.run(['" OCRE_CLI_PATH "', '-H', './other.sock', 'ps'], check=True)\n"
+		"    else:\n"
+		"        print(next(line for line in daemon.stderr if 'systemd' in line), end='', flush=True)\n"
+		"    daemon.terminate(); daemon.communicate(); print(daemon.returncode, flush=True)\n";
+
+	setenv("SCRIPT", script, 1);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0,
+		run("rm -rf ./other ./other.*; mkdir ./other && python3 -c \"$SCRIPT\" 2>&1", output, sizeof(output)),
+		output);
+	unsetenv("SCRIPT");
+	TEST_ASSERT_EQUAL_STRING("READY=1\nID\tSTATUS\tIMAGE\n0\nREADY=1\nID\tSTATUS\tIMAGE\n0\n"
+				 "Failed to tell systemd that the daemon is ready: the path is too long\n0\n",
+				 output);
+}
+
+/* The daemon ends while a client still has not sent its request. After it, nothing of the daemon is left that could
+ * start a container.
+ */
+void test_idle_client_when_the_daemon_ends(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0,
+		run("rm -rf ./other && mkdir ./other && { " OCRED_PATH
+		    " -w ./other -H ./other.sock > /dev/null 2>&1 & pid=$!; "
+		    "for i in $(seq 100); do " OCRE_CLI_PATH " -H ./other.sock ps > /dev/null 2>&1 && break; "
+		    "sleep 0.1; done; "
+		    "python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(\"./other.sock\"); "
+		    "s.sendall(b\"ocre 1 contai\"); print(\"connected\", flush=True); print(s.recv(100))' > "
+		    "./other.txt & "
+		    "client=$!; for i in $(seq 100); do grep -q connected ./other.txt && pgrep -P $pid > ./other.pids "
+		    "&& "
+		    "break; sleep 0.1; done; "
+		    "kill $pid; timeout 20 tail --pid=$pid -f /dev/null; wait $client; cat ./other.txt; "
+		    "for helper in $(cat ./other.pids); do kill -0 $helper 2> /dev/null && echo still there; done; "
+		    "true; }",
+		    output, sizeof(output)),
+		output);
+	TEST_ASSERT_EQUAL_STRING("connected\nb''\n", output);
+}
+
 void test_client_gone_before_response(void)
 {
 	for (int i = 0; i < 100; i++) {
@@ -3073,6 +3131,8 @@ int main(void)
 	RUN_TEST(test_invalid_lists);
 	RUN_TEST(test_partial_request);
 	RUN_TEST(test_idle_client);
+	RUN_TEST(test_idle_client_when_the_daemon_ends);
+	RUN_TEST(test_daemon_tells_when_it_is_ready);
 	RUN_TEST(test_client_gone_before_response);
 	RUN_TEST(test_many_clients);
 	RUN_TEST(test_long_id);

@@ -41,7 +41,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 | `--only-signed-images` | Only accepts images that a [trusted key](../SignedImages.md#trust-a-key) has signed. Without a valid key, it refuses all of them |
 | `-G GROUP` | The members of this group can also use the local sockets. By default, only the user that runs the daemon and root can |
 | `-P PID_FILE` | Writes the process ID of the daemon to this file, and removes it at the end. By default, there is none. This is for systems without systemd |
-| `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. If the daemon does not start, the reason is still in the standard error. To rotate the file, rename it and send a `SIGHUP`: then the daemon creates a new one. The output of the containers is not in it, but in [`ocre logs`](ocre.md#ocre-container-logs) |
+| `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. If the daemon does not start, the reason is still in the standard error. To rotate the file, rename it and send a `SIGHUP`: then the daemon creates a new one. The commands that are running at this moment, such as `ocre run` without `-d`, still use the old file until they end. So do not compress or delete it at once. The output of the containers is not in it, but in [`ocre logs`](ocre.md#ocre-container-logs) |
 | `-h` | Shows the options |
 
 ## Signals

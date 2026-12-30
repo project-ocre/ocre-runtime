@@ -10,7 +10,8 @@ Documentation=man:ocred(8)
 After=network.target
 
 [Service]
-Type=exec
+# It is active when the clients can connect
+Type=notify
 User=ocre
 Group=ocre
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ocred -G ocre
