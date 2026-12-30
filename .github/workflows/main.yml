@@ -17,10 +17,13 @@ on:
       - main
   workflow_dispatch:
   workflow_call: # From release.yml
+    outputs:
+      linux-devcontainer-tag:
+        value: ${{ jobs.linux-devcontainer.outputs.devcontainer-tag }}
 
 concurrency:
   group: ${{ github.repository }}-${{ github.workflow }}@main-${{ github.ref }}
-  # On main, a run can have to build the images of the Devcontainers. The next run would not do it again.
+  # On main, a run can have to build the images of the Devcontainers. The next run would have to begin again.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -137,6 +140,54 @@ jobs:
     secrets: inherit
     with:
       devcontainer-tag: ${{ needs.linux-devcontainer.outputs.devcontainer-tag }}
+
+  # The next runs use the images that somebody has built again by hand, but only after all the tests have passed with
+  # them. "latest" is for the people who use the images without the workflows. Nothing depends on this job.
+  devcontainer-tags:
+    name: Tags of the devcontainers
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - linux-devcontainer
+      - zephyr-devcontainer
+      - nuttx-devcontainer
+      - format-checks
+      - docs
+      - linux
+      - packages
+      - oci-image
+      - zephyr
+      - zephyr-systests
+      - nuttx
+      - nuttx-systests
+      - coverage
+    timeout-minutes: 10
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/devcontainer
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Login to Github Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          registry: ghcr.io
+
+      - name: Tag the images
+        run: |
+          scripts/devcontainer_publish.sh "$IMAGE-linux" \
+            ${{ needs.linux-devcontainer.outputs.devcontainer-tag }} ${{ needs.linux-devcontainer.outputs.files-tag }}
+          scripts/devcontainer_publish.sh "$IMAGE-zephyr" \
+            ${{ needs.zephyr-devcontainer.outputs.devcontainer-tag }} ${{ needs.zephyr-devcontainer.outputs.files-tag }}
+          scripts/devcontainer_publish.sh "$IMAGE-nuttx" \
+            ${{ needs.nuttx-devcontainer.outputs.devcontainer-tag }} ${{ needs.nuttx-devcontainer.outputs.files-tag }}
 
   # Disabled because the runner is offline
   # hardware-b_u585i_iot02a:

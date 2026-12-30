@@ -263,6 +263,145 @@ class SourceArchiveTest(Test):
         self.assertEqual(1, len(set(archives)))
 
 
+# It only knows the question for an image, and gives the answer of the registry
+DOCKER = """#!/bin/sh
+echo "$@" >> "$FAKE/calls"
+[ -f "$FAKE/answer" ] || exit 0
+cat "$FAKE/answer" >&2
+exit 1
+"""
+
+
+class DevcontainerTagTest(Test):
+    """scripts/devcontainer_tag.sh, for the images of CI"""
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.root / "bin/docker", DOCKER)
+        (self.root / "bin/docker").chmod(0o755)
+        self.registry = self.root / "registry"
+        self.registry.mkdir()
+        self.environment.update(PATH=f"{self.root}/bin:{os.environ['PATH']}", FAKE=str(self.registry),
+                                GITHUB_REF="refs/heads/main", GITHUB_SHA="abc", GITHUB_EVENT_NAME="push",
+                                GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="1")
+        self.write(self.source / "Dockerfile", "FROM something")
+        self.write(self.source / "west.yml", "version: 1")
+        self.git("init", "-q")
+        self.commit()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-q", "--allow-empty", "-m", "Something")
+
+    def tag(self, **environment):
+        before = self.environment
+        self.environment = {**before, **environment}
+        try:
+            output = self.run_script(
+                "devcontainer_tag.sh", "registry/image", "Dockerfile", "west.yml")
+        finally:
+            self.environment = before
+        return dict(line.split("=", 1) for line in output.splitlines())
+
+    def test_only_the_files_count(self):
+        first = self.tag()
+        self.assertRegex(first["tag"], "^files-[0-9a-f]+$")
+        self.assertEqual("false", first["build"])
+        self.assertIn(
+            f"registry/image:{first['tag']}", (self.registry / "calls").read_text())
+        self.write(self.source / "other", "x")
+        self.commit()
+        self.assertEqual(first, self.tag(
+            GITHUB_SHA="def", GITHUB_REF="refs/heads/other"))
+        for name in ("Dockerfile", "west.yml"):
+            self.write(self.source / name, f"changed {name}")
+            self.commit()
+            other = self.tag()
+            self.assertNotEqual(first["tag"], other["tag"])
+            first = other
+
+    def test_not_in_the_registry(self):
+        """Also after a run that was cancelled: the next one builds it"""
+        files = self.tag()["tag"]
+        (self.registry / "answer").write_text("manifest unknown\n")
+        for answer in ("manifest unknown", "no such manifest: registry/image", "name unknown: not there",
+                       "denied: denied"):
+            (self.registry / "answer").write_text(f"{answer}\n")
+            self.assertEqual({"tag": files, "files": files, "build": "true"}, self.tag())
+
+        # Another branch must never change what main uses
+        self.assertEqual({"tag": "def", "files": files, "build": "true"},
+                         self.tag(GITHUB_REF="refs/heads/other", GITHUB_SHA="def"))
+
+    def test_by_hand(self):
+        """It builds the image again, although there is one. The others use it only after the tests."""
+        files = self.tag()["tag"]
+        for ref in ("main", "other"):
+            self.assertEqual({"tag": "run-42", "files": files, "build": "true"}, self.tag(
+                GITHUB_REF=f"refs/heads/{ref}", GITHUB_EVENT_NAME="workflow_dispatch"))
+
+    def test_registry_does_not_answer(self):
+        for answer in ("connection refused", "permission denied while trying to connect to the Docker daemon socket",
+                       "docker-credential-desktop: executable file not found in $PATH"):
+            (self.registry / "answer").write_text(f"{answer}\n")
+            self.run_script("devcontainer_tag.sh", "registry/image",
+                            "Dockerfile", "west.yml", message=answer)
+
+    def publish(self, *tags, **environment):
+        (self.registry / "calls").write_text("")
+        self.write(self.root / "bin/gh", "#!/bin/sh\necho newest\n")
+        (self.root / "bin/gh").chmod(0o755)
+        before = self.environment
+        self.environment = {**before, "GITHUB_REPOSITORY": "o/r", **environment}
+        try:
+            self.run_script("devcontainer_publish.sh", "registry/image", *tags)
+        finally:
+            self.environment = before
+        return (self.registry / "calls").read_text()
+
+    def test_publish(self):
+        latest = "buildx imagetools create -t registry/image:latest"
+        self.assertEqual(f"{latest} registry/image:files-1\n",
+                         self.publish("files-1", "files-1"))
+        self.assertEqual(f"{latest} -t registry/image:files-1 registry/image:run-42\n",
+                         self.publish("run-42", "files-1"))
+        # An old run that somebody starts again
+        self.assertEqual("", self.publish("run-42", "files-1", GITHUB_RUN_ATTEMPT="2"))
+        self.assertIn(latest, self.publish("run-42", "files-1", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="newest"))
+
+    def test_missing_file(self):
+        self.run_script("devcontainer_tag.sh", "registry/image",
+                        "nothing", message="nothing")
+
+
+class StaticAnalysisTest(unittest.TestCase):
+    """scripts/cppcheck_filter.awk, which alone decides if a message of cppcheck is an error"""
+
+    def filter(self, *lines):
+        return subprocess.run(["awk", "-f", ROOT / "scripts/cppcheck_filter.awk"], check=True, text=True,
+                              input="".join(f"{line}\n" for line in lines), stdout=subprocess.PIPE).stdout
+
+    def test_ours(self):
+        for check in ("nullPointer", "invalidPrintfArgType_sint", "va_end_missing", "iterators1", "new-check"):
+            message = (f"cppcheck: /w/src/a.c:3:1: warning: Something [{check}]", "int a[] = {0}; // [x]", "    ^",
+                       "  /w/wasm-micro-runtime/a.h:1:1: note: here", "x", "^")
+            theirs = (f"cppcheck: /w/wasm-micro-runtime/b.c:3:1: error: Other [{check}]", "code;", "^",
+                      "  /w/src/a.c:1:1: note: here")
+            with self.subTest(check):
+                shown = "".join(f"{line}\n" for line in message)
+                self.assertEqual(shown, self.filter(*message))
+                self.assertEqual("", self.filter(*theirs))
+                self.assertEqual(shown, self.filter(*theirs, *message, *theirs))
+
+    def test_stopped(self):
+        self.assertIn("has not checked the complete file", self.filter(
+            "cppcheck: /w/wasm-micro-runtime/b.h:3:2: error: #error x [preprocessorErrorDirective]"))
+
+    def test_unknown(self):
+        for line in ("cppcheck: error: unrecognized command line option", "Segmentation fault"):
+            self.assertEqual(f"{line}\n", self.filter(line))
+
+
 class FilesTest(Test):
     def setUp(self):
         super().setUp()
