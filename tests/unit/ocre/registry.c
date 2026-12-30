@@ -447,6 +447,41 @@ static void test_redirection(void)
 		   "localhost/cdn/blobs/a67f\n");
 }
 
+/* The storage can have several servers, and the program must only arrive once */
+static void test_several_redirections(void)
+{
+	char address[64];
+
+	snprintf(address, sizeof(address), "http://localhost:%d/cdn", port);
+	registry.redirection = address;
+	registry.cdn_redirections = 2;
+	ASSERT_PULLED(name);
+	TEST_ASSERT_EQUAL_INT(0, registry.cdn_redirections);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "localhost/cdn/blobs/8ef1\nlocalhost/cdn/next/blobs/8ef1\n"
+							  "localhost/cdn/next/blobs/8ef1\n"),
+				     registry.log);
+}
+
+/* A registry on this computer needs no encryption, but the server that wants the password can be anywhere. Nothing
+ * may be sent there. The second one only looks like this computer.
+ */
+static void test_token_without_encryption(void)
+{
+	static const char *const servers[] = {"192.0.2.1", "localhost:80@192.0.2.1", "[::1]@192.0.2.1",
+					      "localhost.example"};
+	char challenge[256];
+
+	registry.access = FAKE_LOGIN;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, log_in("user", "pass"), error.text);
+	registry.challenge = challenge;
+
+	for (size_t i = 0; i < sizeof(servers) / sizeof(servers[0]); i++) {
+		snprintf(challenge, sizeof(challenge), "WWW-Authenticate: Bearer realm=\"http://%s/token\"",
+			 servers[i]);
+		ASSERT_REFUSED("The registry wants the login without encryption, which is not allowed", name);
+	}
+}
+
 /* The storage says where to send the password. Nobody does that, or every server to which a registry redirects could
  * get it.
  */
@@ -1432,6 +1467,8 @@ int main(void)
 	RUN_TEST(test_private_with_token);
 	RUN_TEST(test_private_with_password);
 	RUN_TEST(test_redirection);
+	RUN_TEST(test_several_redirections);
+	RUN_TEST(test_token_without_encryption);
 	RUN_TEST(test_storage_wants_password);
 	RUN_TEST(test_redirection_loop);
 	RUN_TEST(test_lost_connection);

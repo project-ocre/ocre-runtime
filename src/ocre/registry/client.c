@@ -67,6 +67,7 @@ struct server {
 	char *login;
 	char *authorization; /* The header for the next requests, or NULL */
 	struct ocre_registry_settings settings;
+	bool plain_http; /* The user allows http, also in the network */
 };
 
 struct ocre_registry {
@@ -440,7 +441,9 @@ static int request_from(struct exchange *exchange, const struct server *server, 
 		ret = send_request(exchange, current, same ? server->authorization : NULL,
 				   same ? server->settings.certificates : NULL, !same, demand, error);
 
-		if (ret || !exchange->location) {
+		/* From another server, all the redirections were already followed */
+
+		if (ret || !same || !exchange->location) {
 			break;
 		}
 
@@ -464,6 +467,46 @@ static int request_from(struct exchange *exchange, const struct server *server, 
 }
 
 /* Tokens */
+
+/* On the same computer, nobody can listen. There can be a port, and an address of IPv6 has brackets. */
+static bool is_local(const char *host)
+{
+	char name[OCRE_LOCAL_HOST_SIZE];
+	const bool brackets = *host == '[';
+	const char *start = host + (brackets ? 1 : 0);
+	const size_t len = strcspn(start, brackets ? "]" : ":");
+
+	if (len >= sizeof(name)) {
+		return false;
+	}
+
+	memcpy(name, start, len);
+	name[len] = '\0';
+
+	return ocre_is_local_host(name);
+}
+
+/* If nobody in the network can read what is sent to this URL, or the user has allowed it. That the registry itself is
+ * on this computer says nothing about another server.
+ */
+static bool is_private_url(const struct server *server, const char *url)
+{
+	const char *host = strstr(url, "://");
+
+	if (is_https(url)) {
+		return true;
+	}
+
+	if (is_https(server->url) || !host) {
+		return false;
+	}
+
+	host += strlen("://");
+
+	/* In "http://localhost:x@other/", the server is not localhost */
+
+	return server->plain_http || (is_local(host) && !memchr(host, '@', strcspn(host, "/?#")));
+}
 
 /* Get a parameter of WWW-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io". Returns a text to be
  * freed, or NULL if it is not there.
@@ -658,10 +701,13 @@ static int get_token(struct ocre_registry *registry, struct server *server, cons
 
 	if (server->login && !login) {
 		no_memory(error);
-	} else if (!url || (is_https(server->url) && !is_https(url))) {
+	} else if (!url) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The registry does not tell where to get a token");
+	} else if (!is_private_url(server, url)) {
 		/* The password would be visible in the network */
 
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The registry does not tell where to get a token");
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The registry wants the login without encryption, which is not allowed");
 	} else {
 		/* Many registries have another server for this. It still only gets the password, and nobody after it.
 		 */
@@ -745,24 +791,6 @@ static int get_file(struct ocre_registry *registry, struct server *server, const
 
 /* Open and close */
 
-/* On the same computer, nobody can listen. There can be a port, and an address of IPv6 has brackets. */
-static bool is_local(const char *host)
-{
-	char name[OCRE_LOCAL_HOST_SIZE];
-	const bool brackets = *host == '[';
-	const char *start = host + (brackets ? 1 : 0);
-	const size_t len = strcspn(start, brackets ? "]" : ":");
-
-	if (len >= sizeof(name)) {
-		return false;
-	}
-
-	memcpy(name, start, len);
-	name[len] = '\0';
-
-	return ocre_is_local_host(name);
-}
-
 /* A file with logins that is not valid is not used, and then the registry only says that there is no such image */
 static char *find_login(struct ocre_registry *registry, const char *host)
 {
@@ -790,8 +818,9 @@ static int add_server(struct ocre_registry *registry, const char *host, const ch
 
 	/* A certificate for this computer only makes sense with https */
 
-	const bool http = options->plain_http || server->settings.plain_http ||
-			  (is_local(host) && !server->settings.certificates);
+	server->plain_http = options->plain_http || server->settings.plain_http;
+
+	const bool http = server->plain_http || (is_local(host) && !server->settings.certificates);
 
 	server->host = strdup(host);
 	server->path = path ? strdup(path) : NULL;
