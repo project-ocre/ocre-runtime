@@ -15,6 +15,7 @@ target_sources(OcrePlatform
     lstat.c
     path.c
     empty_input.c
+    local.c
     lock.c
     random.c
     stream.c
@@ -83,14 +84,6 @@ add_dependencies(OcrePlatform zephyr_generated_headers)
 if(CONFIG_OCRE_GPIO_LED_STRIP)
     zephyr_library_named(ocre_gpio_led_strip)
     zephyr_library_sources(gpio_led_strip.c)
-endif()
-
-# The connection between the command line and the server
-if(CONFIG_OCRE_SHELL)
-    target_sources(OcrePlatform
-        PRIVATE
-        local.c
-    )
 endif()
 
 # The encryption of the remote control

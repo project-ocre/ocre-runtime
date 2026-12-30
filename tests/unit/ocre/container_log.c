@@ -1065,7 +1065,7 @@ static void test_input_of_detached_containers(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
-	TEST_ASSERT_TRUE(S_ISSOCK(input.st_mode));
+	TEST_ASSERT_TRUE(S_ISFIFO(input.st_mode));
 	finish_container(container, fake_last());
 	TEST_ASSERT_EQUAL_INT(stopped_fds, count_open_fds());
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
@@ -1272,12 +1272,13 @@ static void test_attach_container_does_not_read(void)
 	memset(data, 'x', sizeof(data));
 
 	for (int fd = 0; fd < 256; fd++) {
-		/* Only the end of Ocre does not block and is a socket */
+		/* Only the end of Ocre does not block and is for writing to a pipe */
 
-		int type;
-		socklen_t len = sizeof(type);
+		struct stat st;
+		const int flags = fcntl(fd, F_GETFL);
 
-		if (fd == f->fds[0] || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len)) {
+		if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || !(flags & O_NONBLOCK) || fstat(fd, &st) ||
+		    !S_ISFIFO(st.st_mode)) {
 			continue;
 		}
 

@@ -264,14 +264,14 @@ static void test_create(void)
 	TEST_ASSERT_NOT_EQUAL(f, fake_last());
 	TEST_ASSERT_EQUAL_INT(3, ocre_context_get_container_count(context));
 
-	/* The input is a socket, for "attach" */
+	/* The input is a pipe, for "attach" */
 
 	struct stat input;
 
 	ASSERT_ANSWER("ok\nid=in", "create\nimage=image.wasm\nid=in\ndetached=1\ninteractive=1");
 	ASSERT_ANSWER("ok", "start\nid=in");
 	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
-	TEST_ASSERT_TRUE(S_ISSOCK(input.st_mode));
+	TEST_ASSERT_TRUE(S_ISFIFO(input.st_mode));
 	finish_container(ocre_context_get_container_by_id(context, "in", NULL), fake_last());
 }
 

@@ -11,7 +11,6 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
@@ -26,6 +25,7 @@
 #include <ocre/platform/access.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/empty_input.h>
+#include <ocre/platform/local.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/path.h>
 #include <ocre/platform/stream.h>
@@ -168,19 +168,19 @@ static int open_empty_input(struct ocre_container *container)
 /* Create the input for who types it. If it fails, the container cannot run. */
 static void open_input_locked(struct ocre_container *container)
 {
-	int pair[2];
+	int ends[2];
 
-	if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+	if (ocre_platform_local_pipe(ends)) {
 		LOG_ERR("Failed to create the input of container '%s': errno=%d", container->id, errno);
 		return;
 	}
 
 	/* The user can type more than what the container reads */
 
-	fcntl(pair[0], F_SETFL, O_NONBLOCK);
+	fcntl(ends[1], F_SETFL, O_NONBLOCK);
 
-	container->input = pair[0];
-	container->run_input = pair[1];
+	container->input = ends[1];
+	container->run_input = ends[0];
 }
 
 /* What the container did not read is lost, as in a terminal of Linux. The next run gets a new input. */

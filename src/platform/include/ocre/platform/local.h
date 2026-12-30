@@ -74,9 +74,10 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
 ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, size_t *fd_count);
 
 /**
- * @brief Create a pipe whose ends can be sent along. This is only for the monolithic mode.
+ * @brief Create a pipe whose ends can be sent along
  *
- * Each end can be closed after it was sent, and has its own O_NONBLOCK.
+ * Each end can be closed after it was sent, and has its own O_NONBLOCK. On Zephyr, this is also the only pair of file
+ * descriptors where one end can be closed while the other one is in use.
  *
  * @param[out] ends The first one is for reading, and the second one for writing
  *

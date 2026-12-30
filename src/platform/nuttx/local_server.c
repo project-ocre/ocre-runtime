@@ -53,11 +53,6 @@ int ocre_platform_local_accept(int listener)
 	return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
 }
 
-int ocre_platform_local_pipe(int ends[2])
-{
-	return pipe2(ends, O_CLOEXEC);
-}
-
 void ocre_platform_local_discard(int fd)
 {
 	const int null_fd = ocre_platform_open_null();
