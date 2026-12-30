@@ -16,6 +16,8 @@ NAMES = {"daemon", "daemonless", "sdk", "nuttx", "zephyr", "website"}
 
 MARKER = re.compile(r"<!-- (?:only: ([^>]*?)|(end)) -->")
 END = "<!-- end -->"
+# Something that somebody wrote as a marker, but that is none, such as "<!-- only daemon -->". Everybody would get the text.
+ALMOST = re.compile(r"<!--\s*(only|end)\b", re.IGNORECASE)
 
 
 def select(text, reader):
@@ -42,7 +44,7 @@ def select(text, reader):
     for number, line in enumerate(lines, 1):
         if line.startswith("```"):
             is_code = not is_code
-        if "<!-- only" in line and not MARKER.search(line):
+        if not is_code and ALMOST.search(MARKER.sub("", line)):
             fail(number, "wrong marker")
 
         marker = MARKER.fullmatch(line.strip())

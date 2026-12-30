@@ -15,12 +15,15 @@ from xml.etree import ElementTree
 from docutils import nodes
 from sphinx import addnodes
 from sphinx.transforms import SphinxTransform
+from sphinx.util import logging
 from sphinx.writers.manpage import ManualPageTranslator
 
 DOCS = Path(__file__).resolve().parent
 sys.path.insert(0, str(DOCS))
 
 from guards import select  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 GITHUB = "https://github.com/project-ocre/ocre-runtime/blob/main"
 
@@ -34,6 +37,25 @@ extensions = ["breathe", "myst_parser", "sphinxcontrib.mermaid"]
 
 # README.md is included by index.rst
 exclude_patterns = ["README.md"]
+
+
+def heading_anchors(text):
+    """The names of the headings of a Markdown file in a link, as on GitHub"""
+    anchors = set()
+    # A line of a program can also begin with #
+    text = re.sub(r"(?ms)^ *```.*?^ *```", "", text)
+    for heading in re.findall(r"^#+ (.*?) *$", text, re.MULTILINE):
+        heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        name = anchor = re.sub(
+            r"[^\w -]", "", heading.lower()).replace(" ", "-")
+        # If there are several with the same text
+        number = 0
+        while anchor in anchors:
+            number += 1
+            anchor = f"{name}-{number}"
+        anchors.add(anchor)
+    return anchors
+
 
 # Pages of the Ocre SDK. It is in the submodule ocre-sdk, so each page describes the version that is there. The file in
 # this directory only tells the readers on GitHub where the page is.
@@ -118,9 +140,8 @@ if tags.has("man"):  # noqa: F821, Sphinx defines it
         return text
 
     manual_texts = {page: manual_text(page) for page in manual_names}
-    manual_anchors = {page: {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
-                             for heading in re.findall(r"^#+ (.*)$", text, re.MULTILINE)}
-                      for page, text in manual_texts.items()}
+    manual_anchors = {page: heading_anchors(
+        text) for page, text in manual_texts.items()}
 
     # Only these pages are read. The links to the other ones go to GitHub.
     extensions = ["myst_parser"]
@@ -185,8 +206,11 @@ def internal_headers(app):
     for project, xml in app.config.breathe_projects.items():
         if not project.startswith("internal"):
             continue
-        for file in Path(xml).glob("*_8h.xml"):
-            header = ElementTree.parse(file).find("compounddef")
+        # The name of the file with a header can be different, for example in upper case or in a directory
+        index = ElementTree.parse(Path(xml) / "index.xml")
+        for compound in index.iterfind("compound[@kind='file']"):
+            header = ElementTree.parse(
+                Path(xml) / f"{compound.get('refid')}.xml").find("compounddef")
             names = {n.text for n in header.iterfind("innerclass")}
             names |= {n.text for n in header.iterfind(".//memberdef/name")}
             yield header.find("location").get("file"), project, names
@@ -377,8 +401,12 @@ class LinkToGitHub(SphinxTransform):
 
         for node, path in links:
             url = f"{GITHUB}/{Path(path).relative_to(DOCS.parent).as_posix()}"
-            if node.get("reftargetid"):
-                url += f"#{node['reftargetid']}"
+            anchor = node.get("reftargetid")
+            if anchor:
+                url += f"#{anchor}"
+                if anchor not in heading_anchors(Path(path).read_text(encoding="utf-8")):
+                    logger.warning(
+                        "a link to a heading that does not exist: %s", url, location=node)
             link = nodes.reference("", "", *node[0].children, refuri=url)
             node.replace_self(link)
 

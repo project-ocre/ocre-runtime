@@ -39,7 +39,7 @@ make -C build/docs docs
 
 Open `build/docs/html/index.html` in a browser. The diagrams need access to the internet, because the page loads [Mermaid](https://mermaid.js.org) from there.
 
-Every warning is an error. For example, the build fails if a link goes to a page or a heading that does not exist. It does not check the links to other websites.
+Every warning is an error. For example, the build fails if a link goes to a page or a heading that does not exist, also in a file outside of `docs`. It does not check the links to other websites.
 
 CI does the same for each pull request. The website is in the `ocre-docs` artifact, in the page of the run.
 
@@ -56,7 +56,7 @@ Open `build/docs/html-internal/Internal.html`. The rest of the documentation is 
 
 The page has all the headers in `src` that are not public, in groups by directory. A new header is there by itself. `docs/internal.cmake` has the exceptions, which are the code of other projects.
 
-A function, a type, a macro or a variable without a comment is an error, and CI checks this for each pull request. Doxygen cannot see all of them, so check these yourself: the values of an `enum`, the members of a structure, and a structure that is only declared. They need a comment if the name is not enough.
+A function, a type, a macro or a variable without a comment is an error, and CI checks this for each pull request. Doxygen cannot see all of them, so check these yourself: the values of an `enum`, the members of a structure, and a structure that is only declared. They need a comment if the name is not enough. It also does not see what is only there with an option, such as `#ifdef CONFIG_OCRE_VFS`. Add a new option to `DOXYGEN_PREDEFINED` in `docs/internal.cmake`.
 
 To write a comment:
 
@@ -128,7 +128,7 @@ This works on Linux<!-- only: nuttx --> and NuttX<!-- end -->.
 
 In the first row of a table, the comment is for the column. In the other rows, it is at the end of the last cell, and for this row.
 
-The build of the manual pages fails if a name does not exist, if an end is missing, if one comment is inside of another one, or if a link goes to a section that is not in the same manual page anymore. `docs/guards.py` has the rules. The [end-to-end tests](tests/EndToEndTests.md#add-a-case) use it too, to know which commands and options each target has.
+The build of the manual pages fails if a name does not exist, if a comment looks like one of these but is not, such as `<!-- only daemon -->`, if an end is missing, if one comment is inside of another one, or if a link goes to a section that is not in the same manual page anymore. `docs/guards.py` has the rules, and `python3 tests/docs/test_guards.py` tests them. The [end-to-end tests](tests/EndToEndTests.md#add-a-case) use it too, to know which commands and options each target has.
 
 ## Change the documentation
 
