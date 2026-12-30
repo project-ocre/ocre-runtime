@@ -183,8 +183,15 @@ static void test_paths(void)
 	given.devices = NULL;
 	ASSERT_MISSING(MORE "  x   /a=b,c   connection\n"
 			    "For example:\n"
-			    "  ocre run -D /a\\=b\\,c=tcp_client,dst=HOST,port=PORT ghcr.io/user/hello:1.0",
+			    "  ocre run -D '/a\\=b\\,c=tcp_client,dst=HOST,port=PORT' ghcr.io/user/hello:1.0",
 		       "x=/a\\=b\\,c=connection");
+
+	/* For the shell too */
+
+	ASSERT_MISSING(MORE "  x   /it's my file   file\n"
+			    "For example:\n"
+			    "  ocre run -v '/FILE:/it'\\''s my file' ghcr.io/user/hello:1.0",
+		       "x=/it's my file=file");
 }
 
 /* These give nothing from outside, so nobody has to allow them */
@@ -198,6 +205,12 @@ static void test_automatic(void)
 		    requirements.devices);
 	assert_list(NONE, requirements.warnings);
 	TEST_ASSERT_EQUAL_size_t(4, requirements.count);
+
+	/* Twice the same file */
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, check(LIST("a=/dev/t=timer", "b=/dev/t=timer", "c=/dev/u=timer")), error.text);
+	assert_list(LIST("/dev/t=timer", "/dev/u=timer"), requirements.devices);
+	TEST_ASSERT_EQUAL_size_t(3, requirements.count);
 
 	/* The user has given another one, or does not want it */
 
