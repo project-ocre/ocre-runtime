@@ -75,6 +75,11 @@ What can be done with a file. These are used to open and to poll it:
 .. doxygenenumvalue:: OCRE_VFS_TRUNC
 .. doxygenenumvalue:: OCRE_VFS_APPEND
 
+What is special about a driver, for its member ``flags``:
+
+.. doxygenenumvalue:: OCRE_VFS_REACHES_NOTHING
+.. doxygenenumvalue:: OCRE_VFS_READ_ONLY
+
 .. doxygenfunction:: ocre_vfs_register_driver
 .. doxygenfunction:: ocre_vfs_option
 .. doxygenfunction:: ocre_vfs_option_number

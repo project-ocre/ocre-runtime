@@ -92,7 +92,7 @@ struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *
  * The complete download has no time limit. It fails when the server sends nothing, or less than one byte per second,
  * for OCRE_PLATFORM_DOWNLOAD_TIMEOUT_SECONDS. This is also the time to connect on Linux, and on NuttX with http. For
  * the others, the system decides it: CONFIG_NET_SOCKETS_CONNECT_TIMEOUT and CONFIG_NET_SOCKETS_TLS_CONNECT_TIMEOUT on
- * Zephyr.
+ * Zephyr. With https on Zephyr, each TLS record, of up to 16 KB, has to be complete within this time.
  *
  * @param downloads From ocre_platform_downloads_open(). On Linux, a connection is used again.
  * @param request What to download

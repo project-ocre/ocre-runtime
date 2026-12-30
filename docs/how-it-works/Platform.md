@@ -76,11 +76,12 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `free_space.h` | `ocre_platform_get_free_space()` | How much can still be written to a file system, to refuse an image that does not fit. This is `statvfs(3)` on Linux, `statfs()` on NuttX and `fs_statvfs()` on Zephyr. If the file system does not say it, the image is stored until the space ends |
 | `rename.h` | `ocre_platform_rename_new()` | Gives a new name to a file or directory, but only if nothing has this name yet. On Linux, this is one step for all the processes |
 | `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
-| `path.h` | `ocre_platform_absolute_path()` | The absolute path of a file or directory. On a system without a current directory, it only copies the path |
+| `path.h` | `ocre_platform_absolute_path()`, `ocre_platform_real_path()` | The absolute path of a file or directory. On a system without a current directory, the first one only copies the path. The second one is without links, so that two paths can be compared |
 | `empty_input.h` | `ocre_platform_open_empty_input()`, `ocre_platform_close_empty_input()` | The input of a detached container, which is always at its end. This is usually implemented as `open(2)` of `/dev/null`. On Zephyr, it is the standard input, because it never has anything to read |
-| `access.h` | `ocre_platform_may_read_directory()` | Tells if the user of this process can read the source of a mount. On a system without users, it is always true |
-| `download.h` | `ocre_platform_download()` | Downloads a file, for `ocre_context_download_image()`. It is in its own library, because not all the programs need it |
-| `stream.h` | `ocre_platform_open_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on NuttX and Zephyr |
+| `access.h` | `ocre_platform_may_read_directory()`, `ocre_platform_is_private()` | The first one tells if the user of this process can read the source of a mount, and the second one if nobody else can use a file with a key. On a system without users, both are always true |
+| `download.h` | `ocre_platform_downloads_open()`, `ocre_platform_download()`, `ocre_platform_downloads_close()` | Download files, for `ocre_context_download_image()` and `ocre_context_pull_image()`. They are in their own library, because not all the programs need it |
+| `stream.h` | `ocre_platform_open_stream()`, `ocre_platform_is_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on NuttX and Zephyr. The second function is only on Zephyr |
+| `tls.h` | `ocre_platform_tls_open()` and others | The encryption of the [remote control](../using/RemoteControl.md). `src/platform/posix/tls.c` uses OpenSSL, and `src/platform/common/tls_mbedtls.c` uses Mbed TLS. For a system without encryption, there is `src/platform/common/tls_none.c` |
 | `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end. Each platform has its own header, as for `event.h` |
 | `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
 | `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
@@ -163,7 +164,7 @@ The calls inside of an interpreted container do not use this stack, but the oper
 
 **Messages of Ocre.** `LOG_MODULE_REGISTER(module, ...)` and `LOG_MODULE_DECLARE(module, ...)` only define a `static const` variable with the name of the module. `CONFIG_OCRE_LOG_LEVEL` chooses the messages that are in the build, and `CONFIG_OCRE_LOG_LEVEL_DEFAULT` the ones that are shown.
 
-**Options.** `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is `src/ocre/var/lib/ocre`, or `/var/lib/ocre` for the [packages](../using/Packages.md). There, the daemonless program uses a directory of the user instead. The memory that the features need does not matter on Linux, so everything that works on Linux is enabled. The drivers `gpio` and `mmio` of the [virtual files](../using/vfs/README.md#the-drivers) are not.
+**Options.** `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` is `src/ocre/var/lib/ocre`, or `/var/lib/ocre` for the [packages](../using/Packages.md). There, the daemonless program uses a directory of the user instead. The memory that the features need does not matter on Linux, so everything that works on Linux is enabled.
 
 ### NuttX
 
