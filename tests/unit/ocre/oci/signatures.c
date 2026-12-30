@@ -111,9 +111,7 @@ static void test_no_keys(void)
 	/* These are no keys: an editor has left the first one */
 
 	write_file("trust/.a.pem", "x", 1);
-	write_file("trust/README", "x", 1);
 	write_file("trust/.pem", "x", 1);
-	write_file("trust/a.pem~", "x", 1);
 	ASSERT_WORKS(read_keys());
 	TEST_ASSERT_EQUAL_size_t(0, keys.count);
 
@@ -158,6 +156,28 @@ static void test_keys(void)
 	bytes_free(&all);
 	bytes_free(&one);
 	bytes_free(&other);
+}
+
+/* A name that is not the usual one must not mean that everything is accepted. cosign writes a cosign.pub. */
+static void test_names_of_keys(void)
+{
+	static const char *const names[] = {"cosign.pub", "A.PEM", "key", "a.pem~"};
+	char path[64];
+	char message[256];
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		snprintf(path, sizeof(path), "trust/%s", names[i]);
+		copy_key("trusted.pem", path);
+		ASSERT_WORKS(read_keys());
+		TEST_ASSERT_EQUAL_size_t_MESSAGE(1, keys.count, names[i]);
+		TEST_ASSERT_TRUE_MESSAGE(has_key(path), names[i]);
+
+		write_file(path, "x", 1);
+		snprintf(message, sizeof(message), "'%s/%s' is not a public key of the type ECDSA P-256", dir, path);
+		ASSERT_FAILS(message, read_keys());
+		snprintf(message, sizeof(message), "%s/%s", dir, path);
+		TEST_ASSERT_EQUAL_INT(0, remove(message));
+	}
 }
 
 static void test_wrong_keys(void)
@@ -540,6 +560,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_no_keys);
 	RUN_TEST(test_keys);
+	RUN_TEST(test_names_of_keys);
 	RUN_TEST(test_wrong_keys);
 	RUN_TEST(test_results);
 	RUN_TEST(test_several);

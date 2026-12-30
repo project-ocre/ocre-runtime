@@ -20,7 +20,6 @@
 
 #define BEGIN	     "-----BEGIN PUBLIC KEY-----"
 #define END	     "-----END PUBLIC KEY-----"
-#define PEM_ENDING   ".pem"
 
 /* In base64, with the ends of the lines. A key of the right type has 124 characters. */
 #define MAX_KEY_TEXT 256
@@ -153,13 +152,9 @@ static int add_file(struct ocre_oci_keys *keys, const char *dir, const char *nam
 	return ret;
 }
 
-static bool is_key_file(const char *name)
-{
-	const size_t len = strlen(name);
-
-	return *name != '.' && len > strlen(PEM_ENDING) && !strcmp(name + len - strlen(PEM_ENDING), PEM_ENDING);
-}
-
+/* A file with another ending, such as the cosign.pub of cosign, is a key too. If something is no key, somebody could
+ * think that it is one, and that Ocre refuses the images of others.
+ */
 static int add_directory(struct ocre_oci_keys *keys, const char *path, struct ocre_error *error)
 {
 	int ret = 0;
@@ -178,7 +173,7 @@ static int add_directory(struct ocre_oci_keys *keys, const char *path, struct oc
 			break;
 		}
 
-		ret = is_key_file(entry->d_name) ? add_file(keys, path, entry->d_name, error) : 0;
+		ret = *entry->d_name == '.' ? 0 : add_file(keys, path, entry->d_name, error);
 	}
 
 	/* A key that is missing here would make Ocre refuse an image, or accept all of them */

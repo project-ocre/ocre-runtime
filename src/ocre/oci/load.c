@@ -815,6 +815,17 @@ static int fetch_layers(const struct ocre_oci_load *load, const struct image *im
 	int ret = 0;
 	struct ocre_oci_wanted missing = {0};
 
+	/* The tar file has a maximum, and one that is compressed is smaller */
+
+	for (unsigned int i = 0; i < image->manifest.layers_count; i++) {
+		if (image->manifest.layers[i].size > load->options.max_size) {
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "The image is not valid: layer %u is larger than %llu bytes", i + 1,
+				       (unsigned long long)load->options.max_size);
+			return -1;
+		}
+	}
+
 	for (unsigned int i = 0; i < image->manifest.layers_count && !ret; i++) {
 		const struct ocre_oci_descriptor *layer = &image->manifest.layers[i];
 		char *stored = get_stored_path(load, layer);
@@ -1366,14 +1377,30 @@ static int read_signature(const struct ocre_oci_load *load, const struct ocre_oc
 	return ret;
 }
 
-/* Look for a valid signature. Without trusted keys, this keeps all of them, because a key can come later, and because
- * the image can go to another device.
+/* Add the ones of another list, as long as there is room. Returns 0 on success, -1 if there is not enough memory */
+static int add_signatures(struct ocre_oci_signatures *signatures, const struct ocre_oci_signatures *others)
+{
+	int ret = 0;
+
+	for (size_t i = 0; i < others->size && !ret && signatures->count < OCRE_OCI_MAX_SIGNATURES;
+	     i += strlen(others->text + i) + 1) {
+		ret = ocre_oci_signatures_add(signatures, others->text + i, strlen(others->text + i));
+	}
+
+	return ret;
+}
+
+/* Look for the signatures of an image, and keep them. Another key can come later, or replace this one, and the image
+ * can go to another device. With trusted keys, one of them has to be valid, and the valid ones are the first that are
+ * kept.
  */
 static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_index *index, const uint8_t *digest,
 			     struct ocre_error *error)
 {
+	int ret = 0;
 	int searched = 0;
 	struct ocre_error problem = {0};
+	struct ocre_oci_signatures others = {0};
 	enum ocre_oci_signature_result best = OCRE_OCI_NOT_SIGNED;
 
 	for (size_t i = 0; i < index->count && searched < MAX_SEARCHED; i++) {
@@ -1383,42 +1410,47 @@ static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_i
 			continue;
 		}
 
-		searched++;
-
-		if (!load->keys.count) {
-			if (load->signatures.count < OCRE_OCI_MAX_SIGNATURES) {
-				(void)read_signature(load, &index->entries[i], digest, &load->signatures, NULL);
-			}
-
-			continue;
+		if (load->signatures.count + others.count >= OCRE_OCI_MAX_SIGNATURES &&
+		    (load->signatures.count || !load->keys.count)) {
+			break;
 		}
+
+		searched++;
 
 		/* If one cannot be read, another one can still be right */
 
 		(void)read_signature(load, &index->entries[i], digest, &one, &problem);
 
 		const enum ocre_oci_signature_result result =
-			ocre_oci_signatures_check(&one, digest, &load->keys, NULL);
+			load->keys.count ? ocre_oci_signatures_check(&one, digest, &load->keys, NULL)
+					 : OCRE_OCI_NOT_SIGNED;
 
-		if (result == OCRE_OCI_SIGNED) {
-			load->signatures = one;
-			ocre_error_clear(&problem);
-			return 0;
+		/* Without enough memory, it is not possible to tell more */
+
+		best = best == OCRE_OCI_NOT_CHECKED || (result != OCRE_OCI_NOT_CHECKED && result > best) ? best
+													 : result;
+
+		if (add_signatures(result == OCRE_OCI_SIGNED ? &load->signatures : &others, &one)) {
+			no_memory(&problem);
 		}
 
-		best = result == OCRE_OCI_NOT_CHECKED || result < best ? result : best;
 		ocre_oci_signatures_free(&one);
 	}
 
-	int ret = 0;
+	if (load->keys.count && !load->signatures.count) {
+		if (problem.text) {
+			ocre_error_set(error, problem.code, "%s", problem.text);
+			ret = -1;
+		} else {
+			ret = ocre_oci_signature_explain(best, error);
+		}
+	} else {
+		/* The image can be used without them */
 
-	if (load->keys.count && problem.text) {
-		ocre_error_set(error, problem.code, "%s", problem.text);
-		ret = -1;
-	} else if (load->keys.count) {
-		ret = ocre_oci_signature_explain(best, error);
+		(void)add_signatures(&load->signatures, &others);
 	}
 
+	ocre_oci_signatures_free(&others);
 	ocre_error_clear(&problem);
 
 	return ret;
@@ -1454,10 +1486,11 @@ static int find_signatures(const struct ocre_oci_load *load, const uint8_t *dige
 		(void)load->options.find_signatures(load->options.fetch_context, digest, false, &text, &size, NULL);
 	}
 
-	/* Something that is not valid is the same as nothing */
+	/* If somebody needs it, tell what is wrong with it, or that there is not enough memory */
 
-	if (text && ocre_oci_index_parse(text, size, index, NULL)) {
+	if (text && ocre_oci_index_parse(text, size, index, load->keys.count ? error : NULL)) {
 		*index = (struct ocre_oci_index){0};
+		ret = load->keys.count ? -1 : 0;
 	}
 
 	free(text);
