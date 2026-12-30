@@ -299,6 +299,33 @@ static void test_output_closed(void)
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
 }
 
+/* Without space, a file is not complete. The daemon cannot know it, and says that everything is fine. */
+static void test_output_is_full(void)
+{
+	static const struct step script[] = {
+		{"\n\n", "ocre 1 ok\n\n"}, {"more 2", "data 1 3\nabc"}, {"end 1\n", "ocre 1 ok\n\n"}, {0}};
+	static const struct {
+		enum ocre_ipc_request request;
+		int result;
+	} cases[] = {{OCRE_IPC_SAVE, -1}, {OCRE_IPC_LOGS, -1}, {OCRE_IPC_START, 0}};
+
+	const int full = open("/dev/full", O_WRONLY | O_CLOEXEC);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, full);
+	TEST_ASSERT_EQUAL_INT(output[1], dup3(full, output[1], O_CLOEXEC));
+	close(full);
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		request.request = cases[i].request;
+		start_daemon(script);
+		TEST_ASSERT_EQUAL_INT(cases[i].result, call(true, NULL));
+		TEST_ASSERT_EQUAL_STRING(cases[i].result ? "Failed to write the output: No space left on device" : NULL,
+					 error.text);
+		TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+		ocre_error_clear(&error);
+		ocre_ipc_clear(&answer);
+	}
+}
+
 static void test_not_running(void)
 {
 	char expected[200];
@@ -384,6 +411,7 @@ int main(void)
 	RUN_TEST(test_cancelled);
 	RUN_TEST(test_output_closed_before);
 	RUN_TEST(test_output_closed);
+	RUN_TEST(test_output_is_full);
 	RUN_TEST(test_not_running);
 	RUN_TEST(test_listen_fails);
 	RUN_TEST(test_no_memory);

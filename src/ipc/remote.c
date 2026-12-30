@@ -328,7 +328,20 @@ static int exchange(struct call *call, const struct ocre_ipc_message *request, c
 		return -1;
 	}
 
-	return wait_for_message(call) || decode_answer(call, answer) ? -1 : 0;
+	const int rc = wait_for_message(call) || decode_answer(call, answer) ? -1 : 0;
+	const int reason = call->channel.write_error;
+
+	/* Without this, a file on a full disk looks complete. The daemon only knows that we do not take more. For the
+	 * others, the output is not the result of the command.
+	 */
+
+	if (reason && (request->request == OCRE_IPC_SAVE || request->request == OCRE_IPC_LOGS)) {
+		ocre_error_clear(call->error);
+		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Failed to write the output: %s", strerror(reason));
+		return -1;
+	}
+
+	return rc;
 }
 
 /* Prepare the encryption with the only key in the file */

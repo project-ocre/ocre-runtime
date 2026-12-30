@@ -865,15 +865,15 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 
 	ocre_ipc_add(&request, "name", name);
 
-	if (call(context, &request, NULL, NULL, &answer, error)) {
-		return -1;
-	}
+	const enum ocre_ipc_error rc = exchange(context, &request, NULL, NULL, &answer, error);
+
+	/* Also after a failure, because it is only about the image that is damaged */
 
 	const int ret = read_images(&answer, callback, arg, error);
 
 	ocre_ipc_clear(&answer);
 
-	return ret;
+	return rc ? -1 : ret;
 }
 
 int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_run,

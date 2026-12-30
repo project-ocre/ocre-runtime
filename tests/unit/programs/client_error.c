@@ -312,6 +312,13 @@ static void test_answers(void)
 	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1\nb:2 sha256:2\nx\n- sha256:4\n", answered);
 	ASSERT_SUCCEEDS(!ocre_context_pull_image(context, "a", 2, NULL, &error));
 
+	/* One is damaged, and the user still sees the others */
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 error failed\nname=a:1\ndigest=sha256:1\nsize=3\nmessage=It is damaged\n\n";
+	ASSERT_FAILS(FAILED, "It is damaged", ocre_context_get_images(context, NULL, add_image, NULL, &error) == -1);
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1 - - 3\n", answered);
+
 	/* The first one was stored before the failure */
 
 	answered[0] = '\0';

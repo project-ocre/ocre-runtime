@@ -66,6 +66,11 @@ struct ocre_ipc_channel {
 
 	int error; /**< Why ocre_ipc_channel_handle() failed. Zero if the other end has closed the connection. */
 
+	/** Why a part of what was received is not in the files, as in errno. Zero if it is all there, or if nobody
+	 * reads the file anymore.
+	 */
+	int write_error;
+
 	/** The last message, and whether it is complete. The owner can read it until ocre_ipc_channel_start(). On the
 	 * client, there can still be a part of the streams that is not in the files yet. Check
 	 * ocre_ipc_channel_is_written().
