@@ -42,6 +42,7 @@ import certificates
 import skips
 import targets
 from documented import Drivers, Page
+from registry import Registry
 from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -373,8 +374,9 @@ def setUpModule():
     images["riscv.tar"] = make_image(
         "riscv", b"\0aot\6\0\0\0" + bytes(100), architecture="riscv64")
     # Another program, so another digest
-    images["newer.tar"] = make_image("cli", read_app("cli"), [
-                                     ("version", b"2", 0o644)])
+    images["newer.tar"] = make_image("cli", read_app("cli"), [("version", b"2", 0o644)])
+    # The same, but nothing of it is there before a test downloads it from a registry
+    images["registry.tar"] = make_image("cli", read_app("cli"), [("version", b"3", 0o644)])
     images[URL_FOR_PROXY] = images["cli.tar"]
     # For the containers that are a client
     images["text.txt"] = INVALID_IMAGES["text"]
@@ -1249,6 +1251,195 @@ class Redirections(TestCase):
         self.assertRefused("old", "Failed to load image: ", 2)
 
 
+@needs("has_network")
+class Registries(TestCase):
+    """Images from a registry"""
+
+    def setUp(self):
+        super().setUp()
+        self.registry = self.serve()
+        self.name = f"{self.registry.host}/user/cli:1.0"
+        self.digest = self.registry.add("user/cli:1.0", images["registry.tar"])
+        self.addCleanup(first.run, f"ocre image rm {self.name}")
+
+    def serve(self, host=None):
+        registry = Registry(host or target.server)
+        self.addCleanup(registry.stop)
+        return registry
+
+    def write_settings(self, *lines):
+        self.addCleanup(target.write_configuration, "registries")
+        target.write_configuration("registries", *lines)
+
+    def use_http(self):
+        self.write_settings(f"{self.registry.host}=plain-http")
+
+    def assertDownloaded(self, digest, command):
+        output = self.ok(command, timeout=60)
+        # Only Linux shows the progress
+        self.assertEqual(f"{digest}\n", re.sub(r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+
+    def assertRefused(self, reason, name=None):
+        name = name or self.name
+        self.refuses(f"ocre pull --plain-http {name}", f"Failed to pull '{name}': {reason}")
+
+    def test_pull(self):
+        self.assertDownloaded(self.digest, f"ocre pull --plain-http {self.name}")
+        self.assertEqual(self.digest, self.images()[self.name][0])
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        # The name has moved, so only what is new is downloaded. The container still has the old one.
+        self.ok(f"ocre create -n c {self.name} out old")
+        self.registry.requests.clear()
+        self.assertDownloaded(self.digest, f"ocre image pull --plain-http {self.name}")
+        self.assertEqual(["user/cli:1.0"], self.registry.requests)
+        newer = self.registry.add("user/cli:1.0", images["newer.tar"])
+        self.assertDownloaded(newer, f"ocre pull --plain-http {self.name}")
+        self.assertEqual(newer, self.images()[self.name][0])
+        self.assertEqual("old\n", self.ok("ocre start c"))
+        self.ok("ocre rm c")
+        self.ok("ocre image prune")
+        self.assertNotIn(self.digest, [digest for digest, _ in self.images().values()])
+
+    def test_digest(self):
+        name = f"{self.registry.host}/user/cli@{self.digest}"
+        self.addCleanup(first.run, "ocre image prune")
+        self.assertDownloaded(self.digest, f"ocre pull --plain-http {name}")
+        self.assertNotIn(self.name, self.images())
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {name} out hello"))
+
+    def test_run(self):
+        self.use_http()
+        missing = f"Failed to create container: Image '{self.name}' does not exist"
+        self.refuses(f"ocre run --pull never --rm {self.name} out hello", missing)
+        self.assertEqual([], self.registry.requests)
+        for command in ("ocre run --rm", "ocre run --rm --pull missing"):
+            output = self.ok(f"{command} {self.name} out hello", timeout=60)
+            self.assertEqual("hello\n", re.sub(r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+        self.assertEqual(1, self.registry.requests.count("user/cli:1.0"))
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm --pull always {self.name} out hello"))
+        self.assertEqual(2, self.registry.requests.count("user/cli:1.0"))
+        # With "always", the registry has to answer
+        self.registry.status = 500
+        self.refuses(f"ocre create --pull always {self.name}",
+                     f"Failed to pull '{self.name}': The server answered with the status 500")
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        # A name without a registry is never downloaded
+        self.refuses("ocre run --rm --pull always user/missing:1.0",
+                     "Failed to create container: There is no local image 'user/missing:1.0'. To download one, give "
+                     "the full name, such as ghcr.io/user/missing:1.0")
+
+    def log_in(self, password):
+        """Type the password. Returns what the command tells, and if it was accepted."""
+        first.start_command(f"ocre login -u user {self.registry.host}")
+        first.expect("Password: ")
+        first.type(password + "\r")
+        return first.finish_command()
+
+    def test_login(self):
+        host = self.registry.host
+        self.use_http()
+        self.registry.login = ("user", "secret")
+        self.addCleanup(first.run, f"ocre logout {host}")
+        self.assertRefused(f"'{self.name}' does not exist, or it is private")
+        self.assertEqual((f"Failed to log in: '{host}' does not accept this user and password\n", False),
+                         self.log_in("wrong"))
+        self.assertRefused(f"'{self.name}' does not exist, or it is private")
+        # Nobody sees what is typed
+        self.assertEqual(("", True), self.log_in("secret"))
+        self.registry.authorizations.clear()
+        self.assertDownloaded(self.digest, f"ocre pull {self.name}")
+        self.assertEqual({f"Bearer {self.registry.token}"}, set(self.registry.authorizations))
+        self.registry.login = ("user", "changed")
+        self.assertRefused(f"'{host}' does not accept this user and password")
+        if target.has_redirection:
+            self.assertEqual("", self.ok(f"echo changed | ocre login {host} -u user --password-stdin"))
+            self.assertDownloaded(self.digest, f"ocre pull {self.name}")
+        self.assertEqual("", self.ok(f"ocre logout {host}"))
+        self.assertRefused(f"'{self.name}' does not exist, or it is private")
+        self.refuses(f"ocre logout {host}", f"Failed to log out: There is no login for '{host}'")
+
+    def test_storage(self):
+        # The large registries have the files in another place, which must not get the password or the token
+        self.registry.storage = self.serve()
+        self.registry.storage.add("user/cli:1.0", images["registry.tar"])
+        self.registry.login = ("user", "secret")
+        self.use_http()
+        self.addCleanup(first.run, f"ocre logout {self.registry.host}")
+        self.log_in("secret")
+        self.assertDownloaded(self.digest, f"ocre pull {self.name}")
+        self.assertEqual(2, len(self.registry.storage.requests))
+        self.assertEqual([], self.registry.storage.authorizations)
+
+    def test_lost_connection(self):
+        self.registry.lost_after = 3000
+        self.registry.lost_count = 2
+        self.assertDownloaded(self.digest, f"ocre pull --plain-http {self.name}")
+        self.assertEqual(0, self.registry.lost_count)
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {self.name} out hello"))
+        self.ok(f"ocre image rm {self.name}")
+        # It does not try it forever
+        self.registry.lost_after = 500
+        self.registry.lost_count = 100
+        before = self.images()
+        self.assertRefused("The answer of the server is not complete, or not valid")
+        self.assertEqual(94, self.registry.lost_count)
+        self.assertEqual(before, self.images())
+
+    def test_failures(self):
+        before = self.images()
+        missing = f"{self.registry.host}/user/cli:2.0"
+        self.assertRefused(f"'{missing}' does not exist, or it is private", missing)
+        self.assertRefused("There is no local image 'cli:2.0'. To download one, give the full name, such as "
+                           "ghcr.io/user/hello:1.0", "cli:2.0")
+        url = server.url("cli.tar")
+        self.assertRefused(f"'{url}' is a URL, not the name of an image. To load a file from there: ocre load {url}",
+                           url)
+        self.registry.status = 429
+        self.assertRefused("The registry allows no more downloads now. Try again later")
+        self.registry.headers = {"Retry-After": "60"}
+        self.assertRefused("The registry allows no more downloads now. Try again in 60 seconds")
+        self.registry.status = None
+        self.registry.headers = {}
+        blob = next(digest for digest, data in self.registry.blobs.items() if len(data) > 5000)
+        self.registry.damaged.add(blob)
+        self.assertRefused("The data does not match its digest")
+        self.registry.damaged.clear()
+        del self.registry.blobs[blob]
+        self.assertRefused("The registry has no image for this name anymore")
+        self.write_settings("# Comment", f"{self.registry.host}")
+        output, success = first.run(f"ocre pull {self.name}")
+        self.assertFalse(success)
+        self.assertRegex(output, f"^Failed to pull '{self.name}': Line 2 of '.*/registries' is not valid: "
+                                 f"'{self.registry.host}'\n$")
+        self.assertEqual(before, self.images())
+
+    def test_warning(self):
+        self.registry.headers = {"Warning": '299 - "This image is old"'}
+        output = self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+        self.assertIn("Warning: This image is old\n", output)
+
+    def test_mirror(self):
+        name = "registry.invalid/user/cli:1.0"
+        self.addCleanup(first.run, f"ocre image rm {name}")
+        self.registry.add("hub/user/cli:1.0", images["registry.tar"])
+        self.write_settings(f"{self.registry.host}=plain-http",
+                            f"registry.invalid=mirror={self.registry.host}/hub")
+        self.assertDownloaded(self.digest, f"ocre pull {name}")
+        self.assertEqual(self.digest, self.images()[name][0])
+        self.assertEqual("hub/user/cli:1.0", self.registry.requests[0])
+        # It does not have this one, so the real registry has to
+        other = self.serve()
+        other.add("user/cli:2.0", images["newer.tar"])
+        name = f"{other.host}/user/cli:2.0"
+        self.addCleanup(first.run, f"ocre image rm {name}")
+        self.write_settings(f"{self.registry.host}=plain-http",
+                            f"{other.host}=mirror={self.registry.host}/hub,plain-http")
+        self.registry.requests.clear()
+        self.ok(f"ocre pull {name}", timeout=60)
+        self.assertEqual("hub/user/cli:2.0", self.registry.requests[0])
+        self.assertEqual("user/cli:2.0", other.requests[0])
+
+
 class Https(TestCase):
     """Images from a server that has a certificate"""
 
@@ -1289,6 +1480,43 @@ class Https(TestCase):
                 self.assertPulled(https.url("kept-open.tar"))
                 self.fails(
                     f"ocre load {https.url('missing.tar')}", "404")
+
+    @needs("has_https")
+    def test_registry(self):
+        # Nobody trusts this authority, except for one registry
+        authority = self.enterContext(tempfile.TemporaryDirectory())
+        certificates.create_authority(authority, "ec")
+        registry = Registry(target.server, certificates.create_server(authority, "ec", f"IP:{target.server}"))
+        lines = pathlib.Path(authority, "ca.pem").read_text(encoding="utf-8").splitlines()
+        self.addCleanup(target.write_configuration, "registries")
+        path = target.write_configuration("other.pem", *lines)
+        target.write_configuration("registries", f"{registry.host}=ca={path}")
+        self.addCleanup(registry.stop)
+        name = f"{registry.host}/user/cli:1.0"
+        digest = registry.add("user/cli:1.0", images["registry.tar"])
+        self.addCleanup(first.run, f"ocre image rm {name}")
+        # The password never goes to a server without encryption
+        registry.login = ("user", "secret")
+        registry.storage = Registry(target.server)
+        self.addCleanup(registry.storage.stop)
+        self.addCleanup(first.run, f"ocre logout {registry.host}")
+        first.start_command(f"ocre login -u user {registry.host}")
+        first.expect("Password: ")
+        first.type("secret\r")
+        self.assertEqual(("", True), first.finish_command())
+        self.refuses(f"ocre pull {name}", f"Failed to pull '{name}': The server redirects from https to http, which "
+                                          "is not allowed")
+        registry.storage = None
+        self.assertIn(f"{digest}\n", self.ok(f"ocre pull {name}", timeout=60))
+        self.assertEqual("hello\n", self.ok(f"ocre run --rm {name} out hello"))
+        # The other way around, everybody could read it
+        registry.scheme = "http"
+        self.refuses(f"ocre pull {name}",
+                     f"Failed to pull '{name}': The registry does not tell where to get a token")
+        registry.scheme = "https"
+        # Another server does not get this trust
+        https = self.serve(authority)
+        self.fails(f"ocre load {https.url('cli.tar')}", "is not trusted")
 
     @needs("has_https")
     def test_large_pull(self):
