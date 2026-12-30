@@ -113,7 +113,8 @@ The driver `image`, in `src/vfs/drivers/image.c`, serves the [files of an image]
 - The driver has the flag `OCRE_VFS_READ_ONLY`, so everything that would change something fails with `EROFS`.
 - `read()` reads from the position in the tar file. So nothing is stored twice, and littlefs and FAT do not limit the names: `A` and `a` are two files.
 - A symbolic link is followed in the table. So it cannot lead out of the image, and `..` stops at the top.
-- A [volume](../containers/ImageFormat.md#volumes) gets its copy from the same table. The copy is made in a directory of `volumes` with the name `.ID`, where `ID` is the container. When it is complete, it gets the name of the volume, but only if nobody else has created it in the meantime. So a container never sees a part of the files.
+- A [volume](../containers/ImageFormat.md#volumes) gets its copy from the same table. The copy is made in a directory of `volumes` with the name `.ID`, where `ID` is the container. When it is complete, it gets the name of the volume, but only if nobody else has created it in the meantime. So a container never sees a part of the files. If the volume was already there, but empty, the files are moved into it one after the other.
+- For a read-only mount of an empty volume, nothing is copied. The driver serves the directory of the image in its place.
 - A path in the image cannot have `..`, so a copy never leaves its directory. Links are copied as the files to which they lead, and links that lead around in a circle end at the limit for the number of files.
 - With `-k filesystem`, the copy is in the root directory of the container. If the image has other files around the volume, as in `/var/lib/app`, the directory is mounted again on top of them.
 

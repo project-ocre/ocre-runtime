@@ -425,7 +425,9 @@ If the image has a volume, such as `/data`, its program wants to write there. Wi
 Warning: The container cannot write in '/data'. Use '-v NAME:/data', or '-k filesystem'
 ```
 
-If the image already has files there, for example an empty database, a new volume gets a copy of them. With `-v`, the files stay when the container is removed. With `-k filesystem`, they are deleted with it. Ocre never creates a volume without a name, as Docker does. [Volumes](../containers/ImageFormat.md#volumes) has the details.
+With `:ro`, it cannot write there either: `The container cannot write in '/data', because it is mounted with 'ro'`. This is only right for a container that never changes anything, such as a second one that reads the files of the first one.
+
+If the image already has files there, for example an empty database, a new or empty volume gets a copy of them. With `:ro`, nothing is copied: the container reads the files from the image, as long as the volume is empty. With `-v`, the files stay when the container is removed. With `-k filesystem`, they are deleted with it. Ocre never creates a volume without a name, as Docker does. [Volumes](../containers/ImageFormat.md#volumes) has the details.
 
 ## If an image is refused
 

@@ -61,7 +61,7 @@ ocre_add_unit_test(container
 ocre_add_unit_test(container_files
     SOURCES container_files.c
     LIBRARIES OcreTestOci OcreTestLibrary
-    WRAP ocre_platform_rename_new
+    WRAP ocre_platform_rename_new readdir
 )
 
 ocre_add_unit_test(error

@@ -340,18 +340,62 @@ static int add_warning(struct check *check, const struct ocre_oci_need *need)
 	return add_line(&check->requirements->warnings, &line);
 }
 
+/* Tell if the option "ro" of the driver "bind" is there, which can also be "ro=". In a path, each ',' has a '\\' before
+ * it. */
+static bool has_option_ro(const char *driver)
+{
+	static const char option[] = ",ro";
+
+	if (strncmp(driver, "=bind,", strlen("=bind,"))) {
+		return false;
+	}
+
+	for (const char *found = strstr(driver, option); found; found = strstr(found + 1, option)) {
+		const char *end = found + strlen(option);
+
+		end += *end == '=';
+
+		if (found[-1] != '\\' && (!*end || *end == ',')) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* Tell if what is mounted for this path is read-only. The mount with the longest path counts. */
+static bool is_read_only(const struct check *check, const char *path)
+{
+	size_t longest = 0;
+	bool read_only = false;
+
+	for (const char *const *device = check->given->devices; device && *device; device++) {
+		bool above;
+		const char *driver = compare_path(*device, path, &above);
+
+		if (driver && (size_t)(driver - *device) > longest) {
+			longest = driver - *device;
+			read_only = has_option_ro(driver);
+		}
+	}
+
+	return read_only;
+}
+
 /* A program that has a volume wants to write there */
 static int add_volume_warnings(struct check *check)
 {
 	for (const char *const *volume = check->given->volumes; volume && *volume; volume++) {
 		struct line line = {0};
 
-		if (has_path(check, *volume, true)) {
+		if (is_read_only(check, *volume)) {
+			add(&line, "The container cannot write in '%s', because it is mounted with 'ro'", *volume);
+		} else if (!has_path(check, *volume, true)) {
+			add(&line, "The container cannot write in '%s'. Use '-v NAME:%s', or '-k filesystem'", *volume,
+			    *volume);
+		} else {
 			continue;
 		}
-
-		add(&line, "The container cannot write in '%s'. Use '-v NAME:%s', or '-k filesystem'", *volume,
-		    *volume);
 
 		if (add_line(&check->requirements->warnings, &line)) {
 			return -1;

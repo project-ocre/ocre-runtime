@@ -1277,9 +1277,31 @@ static bool is_image_volume(const struct ocre_container_image *image, const char
 	return ocre_util_string_array_lookup((const char **)image->info.volumes, path);
 }
 
-/* Create the volume of a mount. Returns 1 if it is new. */
+/* Tell if the image has a directory at this path. Returns 1 if it is empty, 2 if not, and negative if there is not
+ * enough memory. */
+static int has_directory(const struct ocre_container_image *image, const char *path)
+{
+	const struct ocre_oci_files *files = ocre_container_files_get_table(image->files);
+
+	if (!files || !strcmp(path, "/")) {
+		return 0;
+	}
+
+	const struct ocre_oci_file *file = ocre_oci_files_find(files, path);
+
+	if (!file) {
+		return errno == ENOENT ? 0 : -1;
+	}
+
+	/* Not with the path of the user, which can have a link */
+
+	return file->type != OCRE_OCI_DIRECTORY ? 0 : ocre_oci_files_get_child(files, file->path, 0) ? 2 : 1;
+}
+
+/* Create the volume of a mount. Only a new container brings its files. Later, it could have removed them on purpose.
+ * Returns 1 if the volume is new. */
 static int create_volume(const char *workdir, const char *mount, const struct ocre_container_image *image,
-			 const char *container_id, struct ocre_error *error)
+			 bool is_new_container, const char *container_id, struct ocre_error *error)
 {
 	char *name = strdup(mount);
 
@@ -1291,12 +1313,18 @@ static int create_volume(const char *workdir, const char *mount, const struct oc
 	char *path = strchr(name, ':');
 
 	*path++ = '\0';
-	path[strcspn(path, ":")] = '\0';
 
-	/* It gets the files of the image only where the image says that its program writes */
+	const size_t len = strcspn(path, ":");
+	const bool read_only = path[len];
 
-	const bool copies = !normalize(path) && is_image_volume(image, path);
-	const int rc = ocre_volume_create(workdir, name, copies ? image->files : NULL, path, container_id, error);
+	path[len] = '\0';
+
+	/* Without a copy, the container reads the files directly from the image. Check use_image_files(). */
+
+	const int copies = is_new_container && !read_only && !normalize(path) ? has_directory(image, path) : 0;
+	const int rc =
+		copies < 0 ? -1
+			   : ocre_volume_create(workdir, name, copies ? image->files : NULL, path, container_id, error);
 
 	free(name);
 
@@ -1307,7 +1335,7 @@ static int create_volume(const char *workdir, const char *mount, const struct oc
  * on failure.
  */
 static char **create_volumes(const char *workdir, char *const *mounts, const struct ocre_container_image *image,
-			     const char *container_id, struct ocre_error *error)
+			     bool is_new_container, const char *container_id, struct ocre_error *error)
 {
 	size_t count = 0;
 	char **created = calloc(ocre_util_string_array_size((const char **)mounts) + 1, sizeof(char *));
@@ -1321,7 +1349,10 @@ static char **create_volumes(const char *workdir, char *const *mounts, const str
 	for (; mounts && *mounts; mounts++) {
 		bool is_volume;
 		char *path = get_source(workdir, *mounts, &is_volume, error);
-		const int rc = !path ? -1 : is_volume ? create_volume(workdir, *mounts, image, container_id, error) : 0;
+		const int rc = !path ? -1
+			       : is_volume
+				       ? create_volume(workdir, *mounts, image, is_new_container, container_id, error)
+				       : 0;
 
 		if (rc > 0) {
 			created[count++] = path;
@@ -1555,6 +1586,65 @@ static int add_image_files(const char *rootfs, const struct ocre_container_image
 		free(path);
 
 		if (rc) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+#endif
+
+#if CONFIG_OCRE_VFS
+
+/* A volume that is still empty shows the files that the image has at its place. They are only copied for a container
+ * that can change them. For the others, the directory of the image takes the place of the volume, until the container
+ * is loaded again. If the image has no files there, the container gets the volume, to see what others write into it.
+ */
+static int use_image_files(const char *workdir, char *const *mounts, const struct ocre_container_image *image,
+			   char **devices, struct ocre_error *error)
+{
+	for (; mounts && *mounts; mounts++) {
+		char *name = (*mounts)[0] == '/' ? NULL : strdup(*mounts);
+		char *path = name ? strchr(name, ':') : NULL;
+		char *mode = path ? strchr(path + 1, ':') : NULL;
+		int rc = (*mounts)[0] == '/' || name ? 0 : -1;
+
+		if (mode) {
+			*path++ = '\0';
+			*mode = '\0';
+		}
+
+		const int found = mode && !normalize(path) ? has_directory(image, path) : 0;
+
+		rc = found < 0 ? -1 : rc;
+
+		if (found > 1 && ocre_volume_is_empty(workdir, name)) {
+			for (char **device = devices; *device && !rc; device++) {
+				if (!is_covered((char *[]){*device, NULL}, path, false)) {
+					continue;
+				}
+
+				char *new = malloc(4 * strlen(path) + sizeof("=" OCRE_VFS_IMAGE_DRIVER ",src="));
+
+				if (!new) {
+					rc = -1;
+					break;
+				}
+
+				char *end = put_escaped(new, path, strlen(path));
+
+				end += sprintf(end, "=" OCRE_VFS_IMAGE_DRIVER ",src=");
+				put_escaped(end, path + 1, strlen(path + 1));
+				free(*device);
+				*device = new;
+			}
+		}
+
+		free(name);
+
+		if (rc) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 			return -1;
 		}
 	}
@@ -1831,10 +1921,19 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 	/* When everything else is fine, so a mistake in the settings does not leave volumes behind */
 
-	new_volumes = create_volumes(context_workdir, config->mounts, &image, container_id, error);
+	new_volumes = create_volumes(context_workdir, config->mounts, &image, additions, container_id, error);
 	if (!new_volumes) {
 		goto error_sem;
 	}
+
+#if CONFIG_OCRE_VFS
+	/* Another mount of the same volume can have filled it now */
+
+	if (use_image_files(context_workdir, config->mounts, &image, devices, error)) {
+		remove_volumes(new_volumes);
+		goto error_sem;
+	}
+#endif
 
 	/* Now the directories of the volumes exist too */
 

@@ -58,10 +58,10 @@ The tables say `Podman` for both, except where Docker does something else.
 | Files that are not in the image | The container can write everywhere | Nothing can be written | `-v`, or `-k filesystem` for its own directory |
 | Links in the image | Yes | Yes, at most 8 one after the other | |
 | Devices and named pipes in the image | Yes | Refused | [Drivers](vfs/README.md) |
-| `VOLUME /data` with `-v NAME:/data` | A new volume gets a copy of the files of the image | The same | |
+| `-v NAME:/data`, with or without `VOLUME /data` | A new or empty volume gets a copy of the files of the image | The same | |
 | `VOLUME /data` without `-v` | Creates a volume without a name | Creates nothing. There is a warning, and `/data` is read-only | `-v NAME:/data` |
 | `VOLUME /data` with `-k filesystem` | There is no such option | Its own copy for the container, which is deleted with it | |
-| `-v NAME:/web` without `VOLUME /web` | A new volume gets a copy of the files of the image | It stays empty | Add `VOLUME /web` to the image |
+| `-v NAME:/web:ro`, and the volume is empty | It gets a copy of the files of the image | Nothing is copied. The container reads the files directly from the image | |
 | `-v` on `/` | Not allowed | The same | [`-D /=bind,src=...`](vfs/drivers/bind.md) |
 | `-v /srv/data:/data`, and `/srv/data` does not exist | Podman: an error. Docker: creates it | An error | Create it first |
 | Options of `-v` | `ro`, `rw`, `z`, `Z`, `U` and others | Only `ro` | |
