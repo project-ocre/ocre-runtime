@@ -602,6 +602,9 @@ static int send_request(struct download *download, const char *url)
 		rc = 0;
 	} else if (download->next) {
 		rc = -1;
+	} else if (rc == -EPROTO && wanted->keep_redirection && context.http_status / 100 == 3) {
+		/* It does not say to where, but the status is an answer too */
+		rc = 0;
 	} else if (rc < 0) {
 		explain_error(download, -rc, context.http_status);
 	} else if (context.http_status == PROXY_STATUS_LOGIN && download->proxy.url && http) {
