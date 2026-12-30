@@ -48,6 +48,7 @@ static struct {
 	int inside;  /* Atomic */
 	bool broken; /* Atomic. The core did not keep a rule */
 	uint64_t offset;
+	uint64_t offsets; /* The sum of the ones to write */
 	size_t size;
 	int flags;
 	char path[64];
@@ -166,6 +167,7 @@ static ssize_t fake_write(struct ocre_vfs_file *file, const void *buffer, size_t
 	enter();
 	driver.offset = offset;
 	driver.size = size;
+	driver.offsets += offset;
 
 	return leave(__atomic_load_n(&driver.read_result, __ATOMIC_SEQ_CST));
 }
@@ -1265,6 +1267,89 @@ static int use_files(void *arg)
 	return 0;
 }
 
+static ssize_t write_there(struct ocre_vfs_file *file, uint64_t offset)
+{
+	return ocre_vfs_write(file, "data", 4, offset, false, NULL);
+}
+
+static int write_many(void *file)
+{
+	for (int i = 0; i < 1000; i++) {
+		expect(write_there(file, OCRE_VFS_POSITION) == 4);
+	}
+
+	return 0;
+}
+
+static void test_position(void)
+{
+	char buffer[4];
+	uint64_t position = 0;
+	struct worker workers[2];
+	struct ocre_vfs_file *file = open_started();
+
+	driver.read_result = 4;
+
+	TEST_ASSERT_EQUAL_INT(4, write_there(file, OCRE_VFS_POSITION));
+	TEST_ASSERT_EQUAL_UINT64(0, driver.offset);
+	TEST_ASSERT_EQUAL_INT(4, write_there(file, 100));
+	TEST_ASSERT_EQUAL_UINT64(100, driver.offset);
+	TEST_ASSERT_EQUAL_INT(4, ocre_vfs_read(file, buffer, 4, OCRE_VFS_POSITION, false, NULL));
+	TEST_ASSERT_EQUAL_UINT64(4, driver.offset);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, -3, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_UINT64(5, position);
+
+	/* These do not move it */
+
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_seek(file, -6, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_seek(file, INT64_MAX, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_seek(file, 0, 7, &position));
+	driver.read_result = -EIO;
+	TEST_ASSERT_EQUAL_INT(-EIO, write_there(file, OCRE_VFS_POSITION));
+	driver.read_result = 5;
+	TEST_ASSERT_EQUAL_INT(5, write_there(file, OCRE_VFS_POSITION));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 0, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_UINT64(5, position);
+
+	/* No two writes get the same position */
+
+	driver.read_result = 4;
+	driver.offsets = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 0, SEEK_SET, &position));
+	worker_start(&workers[0], write_many, file);
+	worker_start(&workers[1], write_many, file);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[0]));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[1]));
+	TEST_ASSERT_EQUAL_UINT64(4 * 1999 * 1000, driver.offsets);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 0, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_UINT64(8000, position);
+	ocre_vfs_close(file);
+}
+
+/* The size of the file of the driver is the length of its path */
+static void test_end(void)
+{
+	uint64_t position = 0;
+
+	vfs = create("/f=fake");
+	TEST_ASSERT_NOT_NULL(vfs);
+	ocre_vfs_start(vfs);
+
+	const uint64_t size = strlen("three");
+	struct ocre_vfs_file *file = open_file("/f/three", READ_WRITE, false);
+
+	driver.read_result = 4;
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 50, SEEK_SET, &position));
+	TEST_ASSERT_EQUAL_INT(4, write_there(file, OCRE_VFS_END));
+	TEST_ASSERT_EQUAL_UINT64(size, driver.offset);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 0, SEEK_CUR, &position));
+	TEST_ASSERT_EQUAL_UINT64(size + 4, position);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_seek(file, 7, SEEK_END, &position));
+	TEST_ASSERT_EQUAL_UINT64(size + 7, position);
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_seek(file, -(int64_t)size - 1, SEEK_END, &position));
+	ocre_vfs_close(file);
+}
+
 static void test_threads(void)
 {
 	struct worker workers[4];
@@ -1332,6 +1417,8 @@ int main(void)
 	RUN_TEST(test_interrupt);
 	RUN_TEST(test_not_started);
 	RUN_TEST(test_waker);
+	RUN_TEST(test_position);
+	RUN_TEST(test_end);
 	RUN_TEST(test_threads);
 	RUN_TEST(test_now);
 

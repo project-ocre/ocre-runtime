@@ -226,6 +226,13 @@ void ocre_vfs_get(struct ocre_vfs_file *file);
 /** The opposite of ocre_vfs_get() */
 void ocre_vfs_put(struct ocre_vfs_file *file);
 
+/** Instead of an offset: use the position of the file, and move it behind what was read or written. The same file in
+ * another thread cannot come in between. */
+#define OCRE_VFS_POSITION UINT64_MAX
+
+/** Instead of an offset, only to write: the same, but at the end of the file */
+#define OCRE_VFS_END	  (UINT64_MAX - 1)
+
 /** Read from a file. The offset is only for regular files. Returns the number of bytes. */
 ssize_t ocre_vfs_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset, bool nonblock,
 		      void *caller);
@@ -233,6 +240,16 @@ ssize_t ocre_vfs_read(struct ocre_vfs_file *file, void *buffer, size_t size, uin
 /** Write to a file. The offset is only for regular files. Returns the number of bytes. */
 ssize_t ocre_vfs_write(struct ocre_vfs_file *file, const void *buffer, size_t size, uint64_t offset, bool nonblock,
 		       void *caller);
+
+/**
+ * @brief Move the position of a regular file, as lseek() does
+ *
+ * @param file The file
+ * @param delta How far from the start, from the position or from the end
+ * @param whence SEEK_SET, SEEK_CUR or SEEK_END
+ * @param[out] position The new position
+ */
+int ocre_vfs_seek(struct ocre_vfs_file *file, int64_t delta, int whence, uint64_t *position);
 
 /** End one direction of a connection, or both, as shutdown() does */
 int ocre_vfs_shutdown(struct ocre_vfs_file *file, int how);

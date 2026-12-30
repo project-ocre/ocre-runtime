@@ -227,7 +227,7 @@ static void test_input(void)
 	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, buffer, 4, 1, false, NULL));
 	TEST_ASSERT_EQUAL_STRING("\n", buffer);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 4, 2, false, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 4, UINT64_MAX, false, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 4, UINT64_C(1) << 63, false, NULL));
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ, ocre_vfs_poll(file, &timeout));
 	fake_gpio.get_error = -EIO;
 	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_read(file, buffer, 4, 0, false, NULL));

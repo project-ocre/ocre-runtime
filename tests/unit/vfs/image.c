@@ -157,7 +157,7 @@ static void test_read(void)
 	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, buffer, sizeof(buffer), 4, false, NULL));
 	TEST_ASSERT_EQUAL_MEMORY("x", buffer, 1);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, sizeof(buffer), 5, false, NULL));
-	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, sizeof(buffer), UINT64_MAX, false, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, sizeof(buffer), UINT64_C(1) << 63, false, NULL));
 	ocre_vfs_close(other);
 	ocre_vfs_close(file);
 

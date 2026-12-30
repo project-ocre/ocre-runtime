@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -80,6 +81,7 @@ struct open_file {
 	struct ocre_vfs *vfs;
 	const struct ocre_vfs_mount *mount;
 	char *path;
+	uint64_t position; /* Protected by driver_lock */
 	unsigned int refs;
 	bool closed;
 };
@@ -1144,19 +1146,25 @@ int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount,
 	return rc;
 }
 
-int ocre_vfs_file_stat(struct ocre_vfs_file *public, struct ocre_vfs_stat *st)
+static int file_stat_locked(struct open_file *file, struct ocre_vfs_stat *st)
 {
-	struct open_file *file = (struct open_file *)public;
 	const struct ocre_vfs_driver *driver = file->mount->driver;
 
 	if (!driver->file_stat) {
-		return ocre_vfs_path_stat(file->vfs, file->mount, file->path, st);
+		return stat_locked(file->mount, file->path, st);
 	}
 
 	*st = (struct ocre_vfs_stat){.type = OCRE_VFS_CHARACTER_DEVICE};
 
+	return driver->file_stat(&file->public, st);
+}
+
+int ocre_vfs_file_stat(struct ocre_vfs_file *public, struct ocre_vfs_stat *st)
+{
+	struct open_file *file = (struct open_file *)public;
+
 	pthread_mutex_lock(&file->vfs->driver_lock);
-	int rc = driver->file_stat(public, st);
+	int rc = file_stat_locked(file, st);
 	pthread_mutex_unlock(&file->vfs->driver_lock);
 
 	return rc;
@@ -1274,6 +1282,36 @@ struct operation {
 	uint64_t offset;
 };
 
+/* Read or write, at the offset or at the position of the file */
+static ssize_t transfer_locked(struct open_file *file, const struct operation *op)
+{
+	const struct ocre_vfs_driver *driver = file->mount->driver;
+	const bool uses_position = op->offset == OCRE_VFS_POSITION || op->offset == OCRE_VFS_END;
+	uint64_t offset = uses_position ? file->position : op->offset;
+
+	if (op->offset == OCRE_VFS_END) {
+		struct ocre_vfs_stat st;
+		const int rc = file_stat_locked(file, &st);
+
+		if (rc) {
+			return rc;
+		}
+
+		offset = st.size;
+	}
+
+	const ssize_t rc = op->type == READ ? driver->read(&file->public, op->read_buffer, op->size, offset)
+					    : driver->write(&file->public, op->write_buffer, op->size, offset);
+
+	/* A driver with an error can return more */
+
+	if (uses_position && rc >= 0 && (size_t)rc <= op->size) {
+		file->position = offset + rc;
+	}
+
+	return rc;
+}
+
 static ssize_t try_locked(struct open_file *file, const struct operation *op)
 {
 	const struct ocre_vfs_driver *driver = file->mount->driver;
@@ -1284,9 +1322,8 @@ static ssize_t try_locked(struct open_file *file, const struct operation *op)
 		case ACCEPT:
 			return driver->accept(&file->public, &op->client->public);
 		case READ:
-			return driver->read(&file->public, op->read_buffer, op->size, op->offset);
 		case WRITE:
-			return driver->write(&file->public, op->write_buffer, op->size, op->offset);
+			return transfer_locked(file, op);
 	}
 
 	return -EINVAL;
@@ -1478,6 +1515,38 @@ ssize_t ocre_vfs_write(struct ocre_vfs_file *public, const void *buffer, size_t 
 	}
 
 	return run(file, &op, nonblock, caller, NULL);
+}
+
+int ocre_vfs_seek(struct ocre_vfs_file *public, int64_t delta, int whence, uint64_t *position)
+{
+	struct open_file *file = (struct open_file *)public;
+	struct ocre_vfs_stat st = {0};
+	int64_t base = 0;
+	int rc = 0;
+
+	pthread_mutex_lock(&file->vfs->driver_lock);
+
+	if (whence == SEEK_CUR) {
+		base = (int64_t)file->position;
+	} else if (whence == SEEK_END) {
+		rc = file_stat_locked(file, &st);
+		base = (int64_t)st.size;
+	} else if (whence != SEEK_SET) {
+		rc = -EINVAL;
+	}
+
+	if (!rc && (delta > 0 ? base > INT64_MAX - delta : base + delta < 0)) {
+		rc = -EINVAL;
+	}
+
+	if (!rc) {
+		file->position = (uint64_t)(base + delta);
+		*position = file->position;
+	}
+
+	pthread_mutex_unlock(&file->vfs->driver_lock);
+
+	return rc;
 }
 
 int ocre_vfs_shutdown(struct ocre_vfs_file *public, int how)
