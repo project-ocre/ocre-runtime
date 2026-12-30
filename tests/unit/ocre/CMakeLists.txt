@@ -15,6 +15,7 @@ target_include_directories(OcreRuntimeWamr PUBLIC
 
 target_link_libraries(OcreRuntimeWamr PUBLIC
     OcreRuntime
+    OcreVfs
     Threads::Threads
 )
 

@@ -498,6 +498,17 @@ static void test_read(void)
 	ASSERT_FAILS("Failed to read the files of the image", read_file("no", 0));
 	tmp_mkdir("directory");
 	ASSERT_FAILS("Failed to read the files of the image", read_file("directory", 0));
+
+	/* The end of this one is not a number that a computer can have */
+
+	struct bytes huge = {0};
+
+	tar_add_record(&huge, 'x', "size", "9223372036854775799");
+	tar_add(&huge, '0', "huge", "");
+	tar_end(&huge);
+	tmp_write("huge", huge.data, huge.size);
+	ASSERT_FAILS("The image is damaged: a layer is too large", read_file("huge", 0));
+	bytes_free(&huge);
 	tmp_write("low", tar.data, tar.size);
 
 	bool failed = true;

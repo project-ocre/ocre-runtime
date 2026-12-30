@@ -64,6 +64,7 @@ struct fake_runtime {
 
 	bool create_fails;
 	const char *create_error; /**< What create() tells if it fails, with the code NOT_FOUND. Can be NULL. */
+	bool checks_files;	  /**< create() compares the virtual files with what the image needs */
 	bool exit_at_once;	  /**< The containers exit with exit_code, without waiting for fake_exit() */
 	bool never_ready;	  /**< The containers start, but do not post to the semaphore until this is false */
 	bool ignores_kill; /**< kill() succeeds, but the containers continue, as code that only calculates can do */
