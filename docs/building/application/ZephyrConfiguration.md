@@ -83,11 +83,15 @@ These are its own options:
 | `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. For each one, `CONFIG_ZVFS_POLL_MAX` has to be 6 larger, and there are 2 more for all of them together. It also needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
 | `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
 
-The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same time. So while somebody uses the remote control, do not log in with SSH, and do not download an image with https at the same moment. One of them could fail.
+While somebody uses the remote control, do not log in with SSH, and do not download an image with https. One of them [could fail](#ssh).
 
 ### SSH
 
-The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr). In your own system, it needs a network, and these options:
+The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr).
+
+**Only use one of these at the same time: SSH, a download with https, and the remote control.** The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same moment, so one of the two could fail. With SSH, this is when somebody logs in, and once in each hour of a connection, when it changes its keys.
+
+In your own system, SSH needs a network, and these options:
 
 ```text
 CONFIG_SSH_SERVER=y
@@ -236,7 +240,7 @@ A container can create threads, if its image was [built for them](../../containe
 | `CONFIG_OCRE_CONTAINER_THREADS` | 4 | How many threads all the containers together can create, from 0 to 64. The thread that each container always has does not count |
 | `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` | 8192 with files, the network or virtual files, otherwise 4096 | The stack of each one, in bytes. At least 4096 |
 
-**Memory.** These threads use static RAM also when no container has threads: for each one, its stack and 184 bytes more on an Arm Cortex-M33. With the defaults, this is 33 KB with files, the network or virtual files, and 17 KB without them. If you need this memory for something else, use fewer threads, but not smaller stacks. With `CONFIG_OCRE_CONTAINER_THREADS=0`, nothing is reserved, and `pthread_create()` fails in the containers. While a thread runs, it also needs memory in the same area as its container, at least the 8 KB of its own [stack of the interpreter](../../containers/WritingContainers.md#limits).
+**Memory.** These threads use static RAM also when no container has threads: for each one, its stack and 184 bytes more on an Arm Cortex-M33. With the defaults, this is 33 KB with files, the network or virtual files, and 17 KB without them. If you need this memory for something else, use fewer threads, but not smaller stacks. With `CONFIG_OCRE_CONTAINER_THREADS=0`, nothing is reserved, and `pthread_create()` fails in the containers. While a thread runs, it also needs memory in the same area as its container, at least `CONFIG_OCRE_INTERPRETER_STACK_SIZE`, 8 KB by default, for its own [stack of the interpreter](../../containers/WritingContainers.md#limits).
 
 **Limits.** One container cannot create more than 4. When all of them are used, `pthread_create()` fails with `EAGAIN`, and the console shows `WAMR Zephyr thread create failed: worker pool exhausted`. A thread can be used again after it has ended, or after its container has ended.
 
@@ -283,7 +287,7 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 |------|--------|------|
 | Ocre, with one context and no containers | 1.8 KB | C library heap |
 | Each container that was created | About 3 to 4 times the size of the program. For example, 54 KB for a program of 17 KB, and 125 KB for one of 37 KB. `ocre image inspect` shows the size | C library heap |
-| Each container that is running, in addition | The memory of the container, plus about 18 KB | C library heap |
+| Each container that is running, in addition | The memory of the container, plus about 18 KB. 8 KB of this are `CONFIG_OCRE_INTERPRETER_STACK_SIZE` | C library heap |
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 | The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |

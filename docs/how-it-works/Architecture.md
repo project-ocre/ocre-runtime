@@ -82,7 +82,7 @@ flowchart LR
 - If a container has a [restart policy](../using/cli/ocre.md#ocre-container-create), it starts again by itself. There is no other thread that watches the containers.
 - The [logs](../using/cli/ocre.md#ocre-container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context, which is in the server. The `ocre` command only sends [requests](ControlProtocol.md) to it, as on Linux. So a container that was started in the console can be stopped in the one over the network, with SSH.
-- The containers have a lower [priority](../using/modes/monolithic.md#priority) than the server. So one that computes all the time does not block it. On NuttX, this is also true for the shell. On Zephyr, the shell and the containers have the same priority, and share the processor.
+- The containers have a lower [priority](../using/modes/monolithic.md#priority) than the server. So one that computes all the time does not block it. In our firmware, this is also true for the shell.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](../containers/WritingContainers.md#aot-images) for which they do not work.
 
 The difference is where the server is:
@@ -183,7 +183,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 What this does not do:
 
 - It does not protect from an [AOT program](../containers/WritingContainers.md#aot-images). This is native code, which could do everything that Ocre can do.
-- There is no limit for the time of the processor, or for the space in a volume. A container can make the others slow.
+- There is [no limit](../containers/WritingContainers.md#limits) for the time of the processor, for the memory, or for the space in a volume. So a container can make the others slow, and they can fail because nothing is left for them.
 - An error in the runtime engine could allow a container to leave it. On Linux it would then have the permissions of the user that runs Ocre, and on a microcontroller, access to everything. So only run images from somebody that you trust, and keep Ocre up to date. With [signatures](../using/SignedImages.md#only-run-signed-images), Ocre checks who has made an image.
 
 If you find a problem of this type, please [report it in private](../../.github/SECURITY.md).

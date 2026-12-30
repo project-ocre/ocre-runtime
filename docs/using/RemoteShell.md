@@ -95,8 +95,9 @@ ssh USER@ADDRESS
 ```
 
 - **Always give a password.** It has at most 31 characters, and the device does not save it. Everybody who can use the console can start the server with another one.
-- Only one user can be connected at a time.
+- Only one user can be connected at a time. If a connection was lost, it can [still have this place](#if-nobody-can-log-in-with-zephyr).
 - The key of the server must be an RSA key.
+- **Do not log in while the device downloads something with https,** such as with `ocre pull`. One of the two [could fail](../building/application/ZephyrConfiguration.md#ssh).
 - **On the ESP32-S3, connect the Wi-Fi before you create the key,** because the chip only has good random numbers while its radio is on.
 - It has a [cost](../building/application/ZephyrConfiguration.md#ssh): flash and memory, also if nobody starts it.
 - The key is in the flash, and it is not encrypted there.
@@ -106,7 +107,7 @@ ssh USER@ADDRESS
 
 ### If the connection is lost with Zephyr
 
-The command that is running ends, because the shell can only accept the next user after it:
+When the server notices it, the command that is running ends, because the shell can only accept the next user after it:
 
 | Command | What happens |
 |---------|--------------|
@@ -117,4 +118,17 @@ The command that is running ends, because the shell can only accept the next use
 
 To use a container for a long time over the network, start it with `-d`.
 
-If your computer does not take the output anymore, for example because `ssh` is suspended, the device waits for 5 seconds. Then it throws the output away until your computer takes it again. The container continues. `ocre logs` still has everything.
+If your computer does not take the output anymore, for example because `ssh` is suspended, the device waits for 5 seconds. Then it throws the output away. If your computer still takes nothing after about 10 seconds, the server usually ends the connection, and the same happens as in this table: a container that is not detached is killed. `ocre logs` only has the end of the output, [4 KB by default](../building/application/ZephyrConfiguration.md#logs-of-the-containers).
+
+### If nobody can log in with Zephyr
+
+The server only has place for one connection, and closes all the others at once. It has no time limit for a connection that does nothing:
+
+- **A computer that disappears,** for example because it lost its Wi-Fi, does not tell it to the server. If the command that is running writes nothing, such as `ocre wait`, the server only notices it when it changes the keys of the connection. This can take about one hour. Until then, the command continues.
+- **Somebody who connects and does not log in** keeps the place for as long as they want. So only start the server in a network that you trust.
+
+To end the connection, type this in the serial console:
+
+```text
+ocre:~$ net sshd kill -t 0
+```
