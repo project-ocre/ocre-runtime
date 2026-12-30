@@ -133,6 +133,6 @@ For Zephyr:
 west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE=/absolute/path/to/my_image.tar
 ```
 
-The path must be absolute. The sample gives the container no options. If something is missing that the image [needs](../../using/Images.md#what-an-image-needs), the container is not created, and the sample prints what it is. Add it to the source code of the sample.
+The path must be absolute. The sample gives the container no options. If something is missing that the image [needs](../../using/Images.md#what-an-image-needs), and it is not optional, the container is not created, and the sample prints what it is. Add it to the source code of the sample.
 
 For more options of the build, check the [Linux build system](../../contributing/BuildSystemLinux.md), the [NuttX build system](../../contributing/BuildSystemNuttx.md) or the [Zephyr build system](../../contributing/BuildSystemZephyr.md).

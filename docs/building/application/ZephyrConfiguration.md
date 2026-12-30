@@ -145,7 +145,7 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the [C library heap](#memory) while an image is loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
-While an image is loaded, Ocre also needs about 5 KB of memory, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be loaded.
+While an image is loaded, Ocre also needs about 5 KB of memory, and the size of its three JSON files: the index, the manifest and the config. Together they usually have less than 5 KB, and each one can have up to 64 KB. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be loaded.
 
 ```sh
 ```
