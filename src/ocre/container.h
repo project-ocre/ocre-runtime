@@ -136,6 +136,10 @@ struct ocre_container_files {
 	 * is not possible, the container keeps the one that it has.
 	 */
 	const int *input;
+
+	/** Called when it is certain that this run belongs to the caller, before the container runs. Can be NULL. */
+	void (*reserved)(void *arg);
+	void *arg; /**< For reserved() */
 };
 
 /**

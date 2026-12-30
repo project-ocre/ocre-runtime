@@ -72,6 +72,21 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 	}
 }
 
+/* The container that a client starts */
+struct start {
+	const struct ocred_execution *execution;
+	struct ocre_container *container;
+	bool keep;
+};
+
+/* Not before this. Otherwise, if two clients start it at the same time, one of them could kill the run of the other. */
+static void start_reserved(void *arg)
+{
+	const struct start *start = arg;
+
+	start->execution->set_foreground(start->execution->arg, start->container, start->keep);
+}
+
 static void start(const struct ocred_execution *execution, struct ocre_container *container,
 		  const struct ocre_ipc_message *request, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
@@ -104,7 +119,8 @@ static void start(const struct ocred_execution *execution, struct ocre_container
 
 	files.foreground = &execution->fds[STDOUT_FILENO];
 	files.input = &execution->fds[STDIN_FILENO];
-	execution->set_foreground(execution->arg, container, keep);
+	files.reserved = start_reserved;
+	files.arg = &(struct start){.execution = execution, .container = container, .keep = keep};
 
 	/* Without "keep", the container ends if the user is gone, so this always gets its exit status */
 

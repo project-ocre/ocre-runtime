@@ -183,8 +183,11 @@ static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ip
 
 	bridge->local = bridge->ops->connect(bridge->ops->arg);
 
+	/* If it was closed, there can still be an answer with the reason, such as too many commands */
+
 	if (bridge->local < 0 ||
-	    ocre_platform_local_send(bridge->local, data, len, files, files ? OCRE_PLATFORM_LOCAL_FILES : 0)) {
+	    (ocre_platform_local_send(bridge->local, data, len, files, files ? OCRE_PLATFORM_LOCAL_FILES : 0) &&
+	     errno != EPIPE && errno != ECONNRESET)) {
 		reason = "Failed to send the request to the server";
 	}
 
@@ -494,6 +497,10 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		bridge->state = CLOSING;
 		bridge->deadline = now + CLOSE_TIMEOUT_MS;
 		return true;
+	}
+
+	if (bridge->state == CHECKING && now >= bridge->deadline && bridge->ops->checked) {
+		bridge->ops->checked(bridge->ops->arg, channel->tls_status);
 	}
 
 	if (bridge->state != WAITING && now >= bridge->deadline) {

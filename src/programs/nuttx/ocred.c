@@ -31,6 +31,13 @@ static void terminate(int signum)
 	ocred_server_stop();
 }
 
+void ocred_interrupt_thread(pthread_t thread)
+{
+	/* The runtime engine uses this signal in the same way for the threads of the containers, so it has a handler */
+
+	pthread_kill(thread, SIGUSR1);
+}
+
 int ocred_create_thread(pthread_t *thread, void *(*run)(void *arg), void *arg)
 {
 	pthread_attr_t attr;

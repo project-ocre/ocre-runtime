@@ -624,6 +624,16 @@ config OCRE_MAX_COMMANDS
         Including the ones that wait for a container, in all the shells. Each one uses 8 file descriptors, and a thread
         with CONFIG_DYNAMIC_THREAD_STACK_SIZE bytes of stack from the system heap. The thread stays for the next command.
 
+# The server waits for all the commands together. The thread for the network waits for its clients in the same way, and
+# each one can need 6 of these.
+config ZVFS_POLL_MAX
+    default 14 if OCRE_REMOTE && OCRE_REMOTE_MAX_CLIENTS <= 2 && OCRE_MAX_COMMANDS <= 12
+    default 26 if OCRE_REMOTE && OCRE_REMOTE_MAX_CLIENTS <= 4 && OCRE_MAX_COMMANDS <= 24
+    default 98 if OCRE_REMOTE
+    default 6 if OCRE_MAX_COMMANDS <= 4
+    default 10 if OCRE_MAX_COMMANDS <= 8
+    default 34
+
 config OCRE_START_DELAY
     int "Seconds before the containers start after a reset"
     default 5
@@ -705,12 +715,6 @@ config ZVFS_OPEN_ADD_SIZE_OCRE_REMOTE
     default 21 if OCRE_REMOTE_MAX_CLIENTS <= 2
     default 41 if OCRE_REMOTE_MAX_CLIENTS <= 4
     default 161
-
-# The thread waits for all the clients together. Each one can need 6 of these.
-config ZVFS_POLL_MAX
-    default 14 if OCRE_REMOTE_MAX_CLIENTS <= 2
-    default 26 if OCRE_REMOTE_MAX_CLIENTS <= 4
-    default 98
 
 endif # OCRE_REMOTE
 

@@ -79,6 +79,7 @@ struct client {
 	bool received;
 	bool is_terminal;
 	bool reads_input; /* The thread reads it, for "attach" */
+	bool prints;	  /* It only copies output, so it can be interrupted if the user is gone */
 
 	bool gone;     /* Nobody waits for the answer anymore */
 	bool finished; /* The thread does not need this anymore */
@@ -211,6 +212,7 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 	} while (n > 0 && len < size && !ocre_ipc_find_end(data, len));
 
 	const bool too_many = n < 0 && errno == EPROTO;
+	const bool no_files = n < 0 && errno == EMFILE;
 
 	if (n > 0) {
 		ocre_ipc_decode(data, len, false, request);
@@ -220,6 +222,8 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 
 	if (!data) {
 		ocre_ipc_add(request, "message", "Not enough memory");
+	} else if (no_files) {
+		ocre_ipc_add(request, "message", strerror(EMFILE));
 	}
 
 	if (!request->error && ocre_ipc_get(request, "streams")) {
@@ -244,7 +248,7 @@ static enum ocre_ipc_error receive_request(struct client *client, struct ocre_ip
 
 	pthread_mutex_lock(&mutex);
 
-	client->received = !data || n > 0 || too_many;
+	client->received = !data || n > 0 || too_many || no_files;
 	client->is_terminal = ocre_platform_is_terminal(client->fds[STDIN_FILENO]);
 	client->reads_input = request->request == OCRE_IPC_ATTACH;
 
@@ -319,6 +323,10 @@ static void serve_client(struct client *client)
 	struct ocre_ipc_message *result = receive_request(client, &request) ? &request : &answer;
 
 	if (client->received && result == &answer) {
+		pthread_mutex_lock(&mutex);
+		client->prints = request.request == OCRE_IPC_LOGS || request.request == OCRE_IPC_ATTACH;
+		pthread_mutex_unlock(&mutex);
+
 		execute(client, &request, &answer);
 	}
 
@@ -388,11 +396,12 @@ static struct client *find_free_client(void)
 	return found;
 }
 
-static void accept_client(void)
+/* Returns false if we have to wait before the next try */
+static bool accept_client(void)
 {
 	const int s = ocre_platform_local_accept(listener);
 	if (s < 0) {
-		return;
+		return errno == EAGAIN || errno == EINTR || errno == ECONNABORTED;
 	}
 
 	pthread_mutex_lock(&mutex);
@@ -432,6 +441,24 @@ static void accept_client(void)
 		ocre_ipc_clear(&answer);
 		close(s);
 	}
+
+	return true;
+}
+
+/* Returns true if its thread possibly still writes to somebody who does not read. Then try it again later. */
+static bool interrupt_output(const struct client *client)
+{
+	pthread_mutex_lock(&mutex);
+
+	const bool blocked = client->used && client->gone && client->prints && !client->finished;
+
+	if (blocked) {
+		ocred_interrupt_thread(client->thread);
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	return blocked;
 }
 
 /* If the user is gone. Returns true if this has to be tried again later. */
@@ -473,10 +500,14 @@ static bool kill_foreground(struct client *client)
 /* Wait until something happens, and take care of it */
 static void process(int timeout_ms)
 {
-	struct pollfd pfds[2 + CONFIG_OCRE_MAX_COMMANDS] = {
-		/* While it stops, new clients have to wait */
+	static bool no_memory;
 
-		{.fd = stopping ? -1 : listener, .events = POLLIN},
+	struct pollfd pfds[2 + CONFIG_OCRE_MAX_COMMANDS] = {
+		/* While it stops, new clients have to wait. Without memory for one, the listener would always be ready,
+		 * and then no container could run and give memory back.
+		 */
+
+		{.fd = stopping || no_memory ? -1 : listener, .events = POLLIN},
 		{.fd = wake, .events = POLLIN},
 	};
 
@@ -494,14 +525,31 @@ static void process(int timeout_ms)
 
 	pthread_mutex_unlock(&mutex);
 
+	bool again = no_memory;
+
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
-		if (kill_foreground(&clients[i]) && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
-			timeout_ms = RETRY_INTERVAL_MS;
-		}
+		again = kill_foreground(&clients[i]) || again;
+		again = interrupt_output(&clients[i]) || again;
 	}
 
+	if (again && (timeout_ms < 0 || timeout_ms > RETRY_INTERVAL_MS)) {
+		timeout_ms = RETRY_INTERVAL_MS;
+	}
+
+	no_memory = false;
+
 	if (poll(pfds, 2 + CONFIG_OCRE_MAX_COMMANDS, timeout_ms) < 0) {
-		return;
+		if (errno == EINTR) {
+			return;
+		}
+
+		/* This has a high priority, so without a pause nothing else would run. The clients can still end. */
+
+		usleep(RETRY_INTERVAL_MS * 1000);
+
+		for (int i = 0; i < 2 + CONFIG_OCRE_MAX_COMMANDS; i++) {
+			pfds[i].revents = 0;
+		}
 	}
 
 	if (pfds[1].revents) {
@@ -535,7 +583,7 @@ static void process(int timeout_ms)
 	}
 
 	if (pfds[0].revents) {
-		accept_client();
+		no_memory = !accept_client();
 	}
 }
 
@@ -553,6 +601,18 @@ static bool has_clients(void)
 void ocred_server_finish(void)
 {
 	ocre_context_stop_containers(context, STOP_TIMEOUT_MS);
+
+	/* The ones who only show output could wait forever for somebody who reads it */
+
+	pthread_mutex_lock(&mutex);
+
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		if (clients[i].used && clients[i].prints && !clients[i].finished) {
+			forget_user(&clients[i]);
+		}
+	}
+
+	pthread_mutex_unlock(&mutex);
 
 	/* These clients have waited for a container, or they still wait for a download. If one of them has started
 	 * another container in the meantime, nobody waits for this one.

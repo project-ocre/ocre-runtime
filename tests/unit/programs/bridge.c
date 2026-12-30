@@ -80,6 +80,14 @@ static void close_fd(int *fd)
 	}
 }
 
+static void send_to(int fd, const char *text)
+{
+	TEST_ASSERT_EQUAL_INT(strlen(text), write(fd, text, strlen(text)));
+}
+
+/* What the server answers before it gets a request. NULL if it waits for one. */
+static const char *busy_answer;
+
 static int connect_server(void *arg)
 {
 	int ends[2];
@@ -92,6 +100,13 @@ static int connect_server(void *arg)
 
 	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
 	server = ends[0];
+
+	if (busy_answer) {
+		/* It does not read the request */
+
+		send_to(server, busy_answer);
+		close_fd(&server);
+	}
 
 	return ends[1];
 }
@@ -121,6 +136,7 @@ void setUp(void)
 	now = 1000000;
 	handling_time = 0;
 	fail_connect = false;
+	busy_answer = NULL;
 	pipes_before_failure = OCRE_IPC_STDIO_COUNT;
 	pipe_count = 0;
 	file_count = 0;
@@ -179,11 +195,6 @@ static bool run(void)
 	return false;
 }
 
-static void send_to(int fd, const char *text)
-{
-	TEST_ASSERT_EQUAL_INT(strlen(text), write(fd, text, strlen(text)));
-}
-
 static void assert_received(int fd, const char *expected)
 {
 	char text[4096];
@@ -233,6 +244,39 @@ static void answer(const char *text)
 
 	send_to(server, text);
 	close_fd(&server);
+}
+
+/* All the places for commands can be taken. The client has to know this reason. */
+static void test_server_is_busy(void)
+{
+	static const char *const requests[] = {"ocre 1 containers\n\n",
+					       "ocre 1 logs\nid=a\nstreams=inside\n\nmore 1 100\nmore 2 100\n"};
+
+	for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++) {
+		pipes_before_failure = OCRE_IPC_STDIO_COUNT;
+		busy_answer = "ocre 1 error busy\nmessage=Too many commands are running\n\n";
+		connect_client(NULL);
+		send_to(client, requests[i]);
+		TEST_ASSERT_TRUE(run());
+
+		/* With streams, their end comes first */
+
+		char text[400] = {0};
+		ssize_t len = read(client, text, sizeof(text) - 1);
+
+		TEST_ASSERT_GREATER_THAN_INT(0, len);
+
+		if (i) {
+			send_to(client, "end 1\nend 2\n");
+			TEST_ASSERT_TRUE(run());
+			fcntl(client, F_SETFL, O_NONBLOCK);
+			len += read(client, text + len, sizeof(text) - 1 - len);
+		}
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, busy_answer), text);
+		close_fd(&client);
+		TEST_ASSERT_FALSE(run());
+	}
 }
 
 static void test_without_streams(void)
@@ -735,6 +779,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_without_streams);
+	RUN_TEST(test_server_is_busy);
 	RUN_TEST(test_streams);
 	RUN_TEST(test_short_output);
 	RUN_TEST(test_files_stay_open);
