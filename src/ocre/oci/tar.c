@@ -362,13 +362,24 @@ static int read_type(struct ocre_oci_tar *tar, enum ocre_oci_file_type *type)
 	}
 }
 
+/* Everybody who has a .wasm file tries this once */
+static int check_wasm(struct ocre_oci_tar *tar)
+{
+	if (memcmp(&tar->header, "\0asm", 4)) {
+		return 0;
+	}
+
+	return invalid(tar, "it is a WebAssembly file, and not an image. To make one: "
+			    "ocre-image build -t hello -o hello.tar FILE.wasm");
+}
+
 static int read_header(struct ocre_oci_tar *tar)
 {
 	const char type = tar->header.fields.type;
 	uint64_t size;
 
 	if (!is_checksum_right(tar)) {
-		return invalid(tar, "it is not a tar file, or it is damaged");
+		return check_wasm(tar) ? -1 : invalid(tar, "it is not a tar file, or it is damaged");
 	}
 
 	if (read_field(tar->header.fields.size, sizeof(tar->header.fields.size), &size)) {
@@ -522,7 +533,11 @@ int ocre_oci_tar_finish(struct ocre_oci_tar *tar, struct ocre_error *error)
 	tar->error = error;
 
 	if (tar->state != TAR_END && (tar->state != TAR_HEADER || tar->header_size)) {
-		return invalid(tar, "the tar file is not complete");
+		/* It can be smaller than one header */
+
+		const bool is_wasm = tar->state == TAR_HEADER && tar->header_size >= 4 && check_wasm(tar);
+
+		return is_wasm ? -1 : invalid(tar, "the tar file is not complete");
 	}
 
 	return 0;

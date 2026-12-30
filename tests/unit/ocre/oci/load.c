@@ -436,6 +436,18 @@ static void test_not_an_image(void)
 	bytes_add(&tar, NULL, 600);
 	ASSERT_FAILS("The file is not valid: it is not a tar file", load(4096));
 
+	/* The program alone, also if it is smaller than one header of a tar file */
+
+	for (int size = 8; size <= 1032; size += 1024) {
+		bytes_free(&tar);
+		bytes_add(&tar, "\0asm\1\0\0\0", 8);
+		bytes_add(&tar, NULL, size - 8);
+		ASSERT_FAILS(
+			"The file is not valid: it is a WebAssembly file, and not an image. To make one: ocre-image",
+			load(4096));
+		ASSERT_FAILS("it is a WebAssembly file, and not an image", load(3));
+	}
+
 	make_file("[]");
 	TEST_ASSERT_EQUAL_INT(-1, load(4096));
 
