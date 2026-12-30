@@ -59,10 +59,17 @@ static size_t space = SIZE_MAX;
 /* What libcurl returns instead of its own result. Nobody has the time to wait for a server that is too slow. */
 static CURLcode fake_result = CURLE_OK;
 
+/* A connection was closed while something was written to it */
+static bool closed_connection;
+
 CURLcode __real_curl_easy_perform(CURL *curl);
 
 CURLcode __wrap_curl_easy_perform(CURL *curl)
 {
+	if (closed_connection) {
+		raise(SIGPIPE);
+	}
+
 	return fake_result == CURLE_OK ? __real_curl_easy_perform(curl) : fake_result;
 }
 
@@ -82,6 +89,7 @@ void setUp(void)
 	remove_proxies();
 	space = SIZE_MAX;
 	fake_result = CURLE_OK;
+	closed_connection = false;
 	tmp_dir_create();
 	tmp_mkdir("images");
 
@@ -503,6 +511,52 @@ static void test_download_interrupted_in_threads(void)
 
 	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGINT, NULL, &action));
 	TEST_ASSERT_TRUE(action.sa_handler == remember_signal);
+	signal(SIGINT, SIG_DFL);
+
+	/* Two downloads at the same time do not change what happens with this one */
+
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGPIPE, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == SIG_DFL);
+}
+
+/* It must not end the process, and nobody finds it later */
+static void test_download_from_closed_connection(void)
+{
+	struct sigaction action;
+	sigset_t signals;
+	int messages = open("/dev/null", O_WRONLY | O_CLOEXEC);
+	char url[64];
+
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
+	closed_connection = true;
+	download_file(url, tmp_path("images/a"), SIZE_MAX, messages, NULL);
+	close(messages);
+
+	TEST_ASSERT_EQUAL_INT(0, sigpending(&signals));
+	TEST_ASSERT_FALSE(sigismember(&signals, SIGPIPE));
+	TEST_ASSERT_EQUAL_INT(0, pthread_sigmask(SIG_BLOCK, NULL, &signals));
+	TEST_ASSERT_FALSE(sigismember(&signals, SIGPIPE));
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGPIPE, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == SIG_DFL);
+}
+
+/* As in a script that starts it in the background: Ctrl-C is for something else */
+static void test_ignored_signal(void)
+{
+	struct sigaction action;
+
+	signal(SIGINT, SIG_IGN);
+
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(NULL);
+
+	TEST_ASSERT_NOT_NULL(downloads);
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGINT, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == SIG_IGN);
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGTERM, NULL, &action));
+	TEST_ASSERT_FALSE(action.sa_handler == SIG_IGN || action.sa_handler == SIG_DFL);
+	ocre_platform_downloads_close(downloads);
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGINT, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == SIG_IGN);
 	signal(SIGINT, SIG_DFL);
 }
 
@@ -939,6 +993,8 @@ int main(void)
 	RUN_TEST(test_download_interrupted);
 	RUN_TEST(test_download_interrupted_in_threads);
 	RUN_TEST(test_download_interrupted_in_thread_without_signals);
+	RUN_TEST(test_download_from_closed_connection);
+	RUN_TEST(test_ignored_signal);
 	RUN_TEST(test_download_https);
 	RUN_TEST(test_download_https_special_certificates);
 	RUN_TEST(test_download_https_redirect);
