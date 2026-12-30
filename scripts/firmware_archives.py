@@ -25,8 +25,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/project-ocre/ocre-runtime"
 
 # board: as in the build. title and page: for people. files: what to flash. The first one is in the SBOM.
+# network: if the firmware can get images with it
 Firmware = collections.namedtuple(
-    "Firmware", "system board title page files instructions")
+    "Firmware", "system board title page files instructions network", defaults=(True,))
 
 ESPTOOL = "Connect the USB connector with the name UART, and use esptool (pip install esptool):"
 BOOT = """1. Hold the BOOT button while you connect the board to the computer. It appears as a USB disk.
@@ -41,7 +42,9 @@ file is for the external flash, so first select the external loader MX25LM51245G
 Then write merged.hex.
 
 This also replaces the storage of the board, so all the images, volumes and containers there are
-removed."""),
+removed.""",
+             # It needs a shield for Ethernet, and each one needs its own build
+             network=False),
     Firmware("zephyr", "pico_plus2_rp2350b_m33_0_w", "Pimoroni Pico Plus 2 W", "zephyr/pico_plus2_w.md",
              ("zephyr/zephyr.uf2",), BOOT.format(file="zephyr.uf2")),
     Firmware("zephyr", "esp32s3_devkitc_esp32s3_procpu",
@@ -69,16 +72,7 @@ How to flash it
 
 {instructions}
 
-Then open the serial console, with 115200 baud, and type "ocre". There are no images in the firmware,
-so load them with "ocre load". The page of the board explains the connection, Wi-Fi and everything else:
-
-{url}/docs/building/boards/{page}
-{ssh}
-For downloads with https, the firmware trusts the certificate authorities of GitHub and of other large
-services. For another one, build your own firmware. This is the list:
-
-{url}/src/samples/firmware/certificates.conf
-
+Then open the serial console, with 115200 baud, and type "ocre". {images}
 Other files
 -----------
 
@@ -86,12 +80,37 @@ LICENSES.txt     The licenses of everything in the firmware. If you give it to o
 sbom.spdx.json   The list of everything in the firmware (SBOM), in the format SPDX
 """
 
-# Only the firmware for NuttX has it
-SSH = """
-The firmware has an SSH server, for the shell over the network. There is no user in it, so nobody can
-log in until you create one with "useradd", in the serial console. This page explains it:
+NETWORK = """There are no images in the firmware,
+so load them with "ocre load". The page of the board explains the connection, Wi-Fi and everything else:
 
-{url}/docs/using/RemoteShell.md#nuttx
+{url}/docs/building/boards/{page}
+
+The firmware has an SSH server, for the shell over the network. {ssh}
+This page explains it:
+
+{url}/docs/using/RemoteShell.md#{system}
+
+For downloads with https, the firmware trusts the certificate authorities of GitHub and of other large
+services. For another one, build your own firmware. This is the list:
+
+{url}/src/samples/firmware/certificates.conf
+"""
+
+SSH = {
+    "nuttx": """There is no user in it, so nobody can
+log in until you create one with "useradd", in the serial console.""",
+    "zephyr": """Nobody can log in until you
+create its key and start it with a user and a password, in the serial console.""",
+}
+
+NO_NETWORK = """
+
+This firmware cannot run containers. There are no images in it, and it cannot get any, because the board
+only has a network with an Ethernet shield. So it only shows that Ocre starts on your board. To run
+containers, build your own firmware, with images in it or for your shield. The page of the board explains
+it, and everything else:
+
+{url}/docs/building/boards/{page}#build
 """
 
 
@@ -126,11 +145,12 @@ def create(firmware, artifacts, output, version):
     time = datetime.datetime.strptime(
         created, "%Y-%m-%dT%H:%M:%SZ").timetuple()[:6]
     url = f"{REPOSITORY}/blob/v{version}"
+    images = (NETWORK if firmware.network else NO_NETWORK).format(
+        url=url, page=firmware.page, system=firmware.system, ssh=SSH[firmware.system])
     readme = README.format(
         version=version, system={"zephyr": "Zephyr", "nuttx": "NuttX"}[
             firmware.system], title=firmware.title,
-        instructions=firmware.instructions, url=url, page=firmware.page,
-        ssh=SSH.format(url=url) if firmware.system == "nuttx" else "")
+        instructions=firmware.instructions, images=images)
 
     name = f"ocre-firmware-{version}-{firmware.system}-{firmware.board}"
     contents = {"README.txt": readme.encode()}

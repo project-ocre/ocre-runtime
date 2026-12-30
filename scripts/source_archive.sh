@@ -54,7 +54,9 @@ cat > "$TMP/$NAME/src/common/commit_id.h" << END
 #define GIT_COMMIT_ID "$(git rev-parse HEAD)"
 END
 
-tar -c -C "$TMP" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" "$NAME" |
-    gzip -n -9 > "$OUTPUT/$NAME.tar.gz"
+# The permissions depend on the user and on the umask, so set them too
+tar -c -C "$TMP" --sort=name --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+    --mtime="@$(git log -1 --format=%ct)" -f "$TMP/archive.tar" "$NAME"
+gzip -n -9 < "$TMP/archive.tar" > "$OUTPUT/$NAME.tar.gz"
 
 echo "$OUTPUT/$NAME.tar.gz"

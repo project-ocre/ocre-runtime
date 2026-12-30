@@ -26,6 +26,8 @@ On Linux, there is no firmware. Use the [daemon](../../using/modes/daemon.md) or
 
 Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.
 
+The one for the [B-U585I-IOT02A](../boards/zephyr/b_u585i_iot02a.md) cannot run containers. This board has no network without an Ethernet shield, so the firmware cannot get images. It only shows that Ocre starts on your board. [Build your own](../boards/zephyr/b_u585i_iot02a.md#build), with images in it or for your shield.
+
 It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with the usual registries:
 
 | Authority | Certificates | For example, who uses it |
