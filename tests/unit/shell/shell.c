@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -1413,6 +1414,26 @@ static void test_login(void)
 	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
 	TEST_ASSERT_EQUAL_STRING("Failed to read the password\n", captured_stderr);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+
+	/* A line with an end is enough, also if there is much more after it, or if nobody closes the input */
+
+	memcpy(large, "secret\n", 7);
+	tmp_write("password", large, sizeof(large));
+	TEST_ASSERT_EQUAL_INT(0, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret)", fake.calls);
+
+	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("pipe"), 0600));
+
+	const int writer = open(tmp_path("pipe"), O_RDWR);
+
+	TEST_ASSERT_EQUAL_INT(7, write(writer, "secret\n", 7));
+	TEST_ASSERT_EQUAL_INT(0, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("pipe")));
+	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret)", fake.calls);
+	close(writer);
+
+	tmp_write("password", "sec\0ret\n", 8);
+	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("Failed to read the password\n", captured_stderr);
 
 	/* Nobody can answer */
 

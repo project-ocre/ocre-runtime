@@ -177,25 +177,27 @@ static int ask_password(const struct ocre_shell_session *session, char *password
 	return ret > 0 ? 0 : -1;
 }
 
-/* Get the first line of the standard input */
+/* Get the first line of the standard input. What comes after it is not needed, and maybe the input stays open. */
 static int read_password(const struct ocre_shell_session *session, char *password)
 {
 	size_t len = 0;
+	size_t end;
 	ssize_t size;
 
-	while ((size = read(session->io->in, password + len, MAX_PASSWORD_SIZE - 1 - len)) > 0) {
-		len += (size_t)size;
-	}
+	do {
+		size = read(session->io->in, password + len, MAX_PASSWORD_SIZE - 1 - len);
+		len += size > 0 ? (size_t)size : 0;
+		password[len] = '\0';
+		end = strcspn(password, "\r\n");
+	} while (size > 0 && end == len);
 
-	password[len] = '\0';
+	/* If there is no end of the line and the buffer is full, there can be more. A zero byte is not the end. */
 
-	/* If the buffer is full, there can be more */
-
-	if (size < 0 || len == MAX_PASSWORD_SIZE - 1) {
+	if (size < 0 || end == MAX_PASSWORD_SIZE - 1 || (end < len && !password[end])) {
 		return -1;
 	}
 
-	password[strcspn(password, "\r\n")] = '\0';
+	password[end] = '\0';
 
 	return 0;
 }
