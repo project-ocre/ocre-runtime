@@ -17,7 +17,6 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <unistd.h>
 
 #define CHECK(condition)                                                                                               \
@@ -86,5 +85,7 @@ int main(void)
 	CHECK(!pthread_create(&thread, NULL, poll_thread, &last.fd));
 	usleep(100000);
 
-	exit(0);
+	/* As exit(0), but the runtime engine only sees that _start has returned */
+
+	return 0;
 }
