@@ -23,10 +23,10 @@ the container is able to process http requests and send back valid responses
 
 def send_get_request(url: str) -> requests.Response:
     print(f"Sending GET request to '{url}'")
-    http_response: requests.Response = requests.get(f'{url}')
+    http_response: requests.Response = requests.get(url, timeout=30)
     if (http_response.status_code != 200):
-        print(f"Unable to reach container webserver, got status code {
-            http_response.status_code}")
+        status = http_response.status_code
+        print(f"Unable to reach container webserver, got status code {status}")
         sys.exit(1)
 
     return http_response
@@ -41,9 +41,11 @@ def main():
     http_response2: requests.Response = send_get_request(
         f'{testlib.bu585_base_url}/api/counter')
 
-    if (http_response2.json().get('counter') < http_response1.json().get('counter')):
-        print(f"Remote server did not increment counter correctly, went from {
-            http_response1.json().get('counter')} to {http_response2.json().get('counter')}")
+    before = http_response1.json().get('counter')
+    after = http_response2.json().get('counter')
+    if (after <= before):
+        print(
+            f"Remote server did not increment counter correctly, went from {before} to {after}")
         sys.exit(1)
 
     sys.exit(0)

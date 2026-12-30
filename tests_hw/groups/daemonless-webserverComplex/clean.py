@@ -16,14 +16,14 @@ def main():
 
     print("Cleaning up container webserver-complex")
     serial_conn.send_break()
-    expect_index = pex.expect([testlib.shell_prompt, pexpect.TIMEOUT], 30)
-    runtime_output = bytes(pex.before).decode(errors='ignore')
+    expect_index = pex.expect(
+        [testlib.shell_prompt_pattern, pexpect.TIMEOUT], 30)
     if (expect_index == 1):
         print("Zephyr runtime failed to come back up after a break")
         testlib.full_exit(serial_conn, 1)
 
-    testlib.format_runtime_output(runtime_output, "Cleanup")
-    testlib.full_exit(serial_conn, 0)
+    removed = testlib.remove_container(pex, "webserver-complex")
+    testlib.full_exit(serial_conn, 0 if removed else 1)
 
 
 if __name__ == "__main__":

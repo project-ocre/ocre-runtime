@@ -13,6 +13,11 @@ clStr() {
 }
 
 CONF=groups/$TG/config.json
+if [ ! -f "$CONF" ]; then
+    echo "There is no $CONF"
+    exit 1
+fi
+
 NAME=$(clStr "$(cat $CONF | jq .name)")
 DESCRIPTION=$(clStr "$(cat $CONF | jq .description)")
 
@@ -52,6 +57,8 @@ printHeader() {
 
 CWD=$(pwd)
 
+TEST_GROUP_RESULT=0
+
 # Setup
 echo "Entering Setup..." >> $LOGFILE
 echo >> $LOGFILE
@@ -59,13 +66,16 @@ for RAW_ROW in $(parseJSONArray "setup"); do
     ROW=$(echo $RAW_ROW | base64 -di)
     printHeader "Script: $(clStr "$(parseJSON2 "$ROW" "name")")"
     cd groups/$TG
-    bash -c "bash -c $(parseJSON2 "$ROW" "exec")" &>> $LOGFILE
+    bash -c "bash -c $(parseJSON2 "$ROW" "exec")" &>> $LOGFILE || TEST_GROUP_RESULT=1
     cd $CWD
     echo >> $LOGFILE
 done
 
+if [ $TEST_GROUP_RESULT -ne 0 ]; then
+    echo $'SETUP FAILED\n' >> $LOGFILE
+fi
+
 # Tests
-TEST_GROUP_RESULT=0
 echo "Entering Testing..." >> $LOGFILE
 echo >> $LOGFILE
 for RAW_ROW in $(parseJSONArray "test_suites"); do
@@ -100,14 +110,17 @@ for RAW_ROW in $(parseJSONArray "test_suites"); do
     fi
 done
 
-# Setup
+# Cleanup
 echo "Entering Cleanup..." >> $LOGFILE
 echo >> $LOGFILE
 for RAW_ROW in $(parseJSONArray "cleanup"); do
     ROW=$(echo $RAW_ROW | base64 -di)
     printHeader "Script: $(clStr "$(parseJSON2 "$ROW" "name")")"
     cd groups/$TG
-    bash -c "bash -c $(parseJSON2 "$ROW" "exec")" &>> $LOGFILE
+    if ! bash -c "bash -c $(parseJSON2 "$ROW" "exec")" &>> $LOGFILE; then
+        echo $'CLEANUP FAILED\n' >> $LOGFILE
+        TEST_GROUP_RESULT=1
+    fi
     cd $CWD
     echo >> $LOGFILE
 done

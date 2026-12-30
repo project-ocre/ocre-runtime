@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import sys
+import time
 sys.path.append("../..")
 
 import testlib  # noqa: E402
@@ -14,17 +15,19 @@ import pexpect  # noqa: E402
 def main():
     serial_conn, pex = testlib.setup('/dev/ttyACM0')
 
-    pex.write(b'net iface\n')
-    pex.expect([testlib.shell_prompt, pexpect.TIMEOUT], 5)
-    runtime_output = bytes(pex.before).decode(errors='ignore')
+    _, runtime_output = testlib.run_command(pex, "net iface")
     if ("DHCP preferred" not in runtime_output):  # Listed under IPv4 address if one exists
         print("Board does not have an IP address, running DHCP client")
-        pex.write(b'net dhcpv4 client start 1\n')
+        testlib.run_command(pex, "net dhcpv4 client start 1")
+        deadline = time.monotonic() + 120
         while ("DHCP preferred" not in runtime_output):
+            if (time.monotonic() > deadline):
+                print("\nBoard did not obtain an IP address in given timeout")
+                testlib.format_runtime_output(runtime_output, "Failed")
+                testlib.full_exit(serial_conn, 1)
             print(".", end='')
-            pex.write(b'net iface\n')
-            pex.expect([testlib.shell_prompt, pexpect.TIMEOUT], 5)
-            runtime_output = bytes(pex.before).decode(errors='ignore')
+            time.sleep(5)
+            _, runtime_output = testlib.run_command(pex, "net iface")
         print('\nBoard obtained IP address')
 
     print("Creating container on board off of webserver-complex")
