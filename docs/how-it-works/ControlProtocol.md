@@ -115,7 +115,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
 | `tag_image`        | `name`, `new_name`           |       | When it is done                         |                                        |
 | `remove_image`     | `name`                       |       | When it is done                         |                                        |
-| `prune_images`     | `all`, `dry_run`, both optional |    | As for `images`, for each image that was removed | |
+| `prune_images`     | `all`, `dry_run`, both optional |    | As for `images`, for each image that was removed, also after a failure | |
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
 

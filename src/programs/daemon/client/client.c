@@ -822,17 +822,15 @@ int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_r
 	ocre_ipc_add(&request, "all", all ? "1" : NULL);
 	ocre_ipc_add(&request, "dry_run", dry_run ? "1" : NULL);
 
-	const enum ocre_ipc_error rc = call(context, &request, NULL, NULL, &answer, error);
+	const enum ocre_ipc_error rc = exchange(context, &request, NULL, NULL, &answer, error);
 
-	if (rc) {
-		return rc == OCRE_IPC_ERROR_IN_USE ? 1 : -1;
-	}
+	/* Also after a failure, because the ones before it are removed */
 
 	const int ret = read_images(&answer, callback, arg, error);
 
 	ocre_ipc_clear(&answer);
 
-	return ret;
+	return rc == OCRE_IPC_ERROR_IN_USE ? 1 : rc ? -1 : ret;
 }
 
 int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg,

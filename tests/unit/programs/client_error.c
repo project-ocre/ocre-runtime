@@ -302,6 +302,14 @@ static void test_answers(void)
 	ASSERT_FAILS(FAILED, "It is damaged", ocre_context_load_image(context, 0, NULL, &options, &error) == -1);
 	TEST_ASSERT_EQUAL_STRING("a:1\n", answered);
 
+	/* The same for what was removed */
+
+	answered[0] = '\0';
+	next_answer = "ocre 1 error failed\nname=a:1\ndigest=sha256:1\nsize=3\nmessage=It is damaged\n\n";
+	ASSERT_FAILS(FAILED, "It is damaged",
+		     ocre_context_prune_images(context, true, false, add_image, NULL, &error) == -1);
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1 - - 3\n", answered);
+
 	answered[0] = '\0';
 	next_answer = "ocre 1 ok\nname=a:1\nenv=A=1\\n2\na_name_that_is_longer_than_all_that_we_know=x\n\n";
 	ASSERT_SUCCEEDS(!ocre_context_inspect_image(context, "a", add_field, NULL, &error));
