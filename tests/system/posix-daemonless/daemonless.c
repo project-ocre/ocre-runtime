@@ -53,7 +53,10 @@
 #define POLL_INTERVAL_US 20000
 #define POLL_COUNT	 (TIMEOUT_S * 1000000 / POLL_INTERVAL_US)
 
-#define CONCURRENCY	 16
+#include "../shared_heap.h"
+#include "../supervisor.h"
+
+#define CONCURRENCY 16
 
 static struct ocre_context *context;
 
@@ -171,35 +174,6 @@ static pid_t run_foreground(const char *id, int ignored_signal)
 	TEST_ASSERT_TRUE(wait_for_status(id, OCRE_CONTAINER_STATUS_RUNNING));
 
 	return pid;
-}
-
-/* Connect to the control socket of a container */
-static int connect_control(const char *id)
-{
-	struct sockaddr_un address = {.sun_family = AF_UNIX};
-
-	int len = snprintf(address.sun_path, sizeof(address.sun_path), WORKDIR "/containers/%s/ctl", id);
-	TEST_ASSERT_LESS_THAN_INT(sizeof(address.sun_path), len);
-
-	int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
-	TEST_ASSERT_EQUAL_INT(0, connect(s, (const struct sockaddr *)&address, sizeof(address)));
-
-	return s;
-}
-
-/* Get the PID of the supervisor of the container, which owns the control socket */
-static pid_t get_supervisor(const char *id)
-{
-	struct ucred peer;
-	socklen_t len = sizeof(peer);
-	int s = connect_control(id);
-
-	TEST_ASSERT_EQUAL_INT(0, getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len));
-	TEST_ASSERT_GREATER_THAN_INT(1, peer.pid);
-	close(s);
-
-	return peer.pid;
 }
 
 /* A zombie is not alive */
@@ -622,18 +596,18 @@ void test_supervisor_killed_while_waiting(void)
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
-	pid_t supervisor = get_supervisor("id");
-	pid_t killer = fork();
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, killer);
+	int status;
+	const pid_t supervisor = get_supervisor("id");
+	const pid_t killer = fork_until_client_waits("id");
 
 	if (!killer) {
-		sleep(1);
 		_exit(kill(supervisor, SIGKILL) ? 1 : 0);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("137\n", output);
-	TEST_ASSERT_EQUAL_INT(killer, waitpid(killer, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(killer, waitpid(killer, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 }
 
 /* The command can be killed at any time. The process of the container must never wait for it forever. */
@@ -1144,6 +1118,10 @@ void test_shared_heap_of_each_working_directory(void)
 
 	TEST_ASSERT_EQUAL_INT((other + 2) % 256, use_shared_heap("./src/../other/."));
 
+	/* The memory stays until the system restarts */
+
+	TEST_ASSERT_EQUAL_INT(0, remove_shared_heap(WORKDIR));
+	TEST_ASSERT_EQUAL_INT(0, remove_shared_heap("./other"));
 	remove_image(context, "shared_heap");
 }
 
@@ -1237,8 +1215,14 @@ int64_t __wrap_ocred_server_now(void)
 	return stop && now > stop ? stop : now;
 }
 
+/* The processes that are started before the first call do not see it */
 static void stop_clock(bool stop)
 {
+	if (!clock_stop) {
+		clock_stop = mmap(NULL, sizeof(*clock_stop), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		TEST_ASSERT_TRUE(clock_stop != MAP_FAILED);
+	}
+
 	__atomic_store_n(clock_stop, stop ? __real_ocred_server_now() : 0, __ATOMIC_SEQ_CST);
 }
 
@@ -1252,8 +1236,6 @@ void test_restart_waiting(void)
 		.restart = "always",
 	};
 
-	clock_stop = mmap(NULL, sizeof(*clock_stop), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-	TEST_ASSERT_TRUE(clock_stop != MAP_FAILED);
 	stop_clock(true);
 
 	struct ocre_container *container = create("print_args", "id", true, &args);
@@ -1337,17 +1319,20 @@ void test_restart_after_crash(void)
 {
 	const struct ocre_container_args args = {.restart = "on-failure"};
 
+	stop_clock(false);
+
 	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	for (int i = 0; i < 3; i++) {
 		pid_t pid = get_process("id");
 
+		/* The time of the next start does not come before we have seen that it has ended */
+
+		stop_clock(true);
 		TEST_ASSERT_EQUAL_INT(0, kill(pid, SIGKILL));
-
-		/* There are at least 100 ms before it starts again */
-
 		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_EXITED));
+		stop_clock(false);
 		TEST_ASSERT_TRUE(wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING));
 		TEST_ASSERT_NOT_EQUAL_INT(pid, get_process("id"));
 	}
@@ -1445,6 +1430,7 @@ void test_restart_invalid(void)
 
 void test_cli_auto_remove(void)
 {
+	int status;
 	char output[1024];
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " run --rm print_args --rm", output, sizeof(output)));
@@ -1460,9 +1446,17 @@ void test_cli_auto_remove(void)
 
 	/* If someone is already waiting, it gets the exit code */
 
-	TEST_ASSERT_EQUAL_INT(
-		0, run("(sleep 1; " OCRE_PATH " kill id > /dev/null) & " OCRE_PATH " wait id", output, sizeof(output)));
+	const pid_t killer = fork_until_client_waits("id");
+
+	if (!killer) {
+		execl("/bin/sh", "sh", "-c", OCRE_PATH " kill id > /dev/null", NULL);
+		_exit(127);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("137\n", output);
+	TEST_ASSERT_EQUAL_INT(killer, waitpid(killer, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -1489,16 +1483,16 @@ void test_auto_remove_exit_code(void)
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
-	pid_t pid = fork();
+	pid_t pid = fork_until_client_waits("id");
 	if (!pid) {
-		usleep(500000);
 		_exit(write(in[1], "x", 1) != 1);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
-	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
 	close(in[0]);
 	close(in[1]);

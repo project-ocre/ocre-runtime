@@ -214,23 +214,24 @@ static int test_timer(void)
 	struct pollfd pfd = {.fd = fd, .events = POLLIN};
 
 	start = now_ms();
-	CHECK(write(fd, "once 200", 8) == 8);
+	CHECK(write(fd, "once 1000", 9) == 9);
 	CHECK(poll(&pfd, 1, 0) == 0);
 	CHECK(poll(&pfd, 1, 50) == 0);
 	CHECK(now_ms() - start >= 49);
 	CHECK(poll(&pfd, 1, 5000) == 1 && pfd.revents == POLLIN);
-	CHECK(now_ms() - start >= 199);
+	CHECK(now_ms() - start >= 999);
 	CHECK(!check_timer_read(fd, "1\n"));
 
-	/* Without waiting */
+	/* Without waiting. The computer can stop the container at any moment for longer than a short time. */
 
 	CHECK(!fcntl(fd, F_SETFL, O_NONBLOCK));
-	CHECK(write(fd, "every 20", 8) == 8);
+	CHECK(write(fd, "every 60000", 11) == 11);
 	char buffer[16] = "";
 	CHECK(FAILS(read(fd, buffer, sizeof(buffer)), EAGAIN));
 
 	/* It counts the times that nobody was reading */
 
+	CHECK(write(fd, "every 20", 8) == 8);
 	usleep(90000);
 	CHECK(read(fd, buffer, sizeof(buffer) - 1) > 0);
 	CHECK(atoi(buffer) >= 4);
@@ -249,12 +250,12 @@ static int test_timer(void)
 	CHECK(FAILS(write(fd, "every 99999999999999999999", 26), EINVAL));
 	CHECK(!close(fd));
 
-	/* Started by its options, and read with the C library */
+	/* Started by its options, and read with the C library. The time begins when the file is opened. */
 
+	start = now_ms();
 	FILE *file = fopen("/dev/every", "r");
 	CHECK(file);
 
-	start = now_ms();
 	for (int i = 0; i < 3; i++) {
 		char line[16];
 
@@ -1740,8 +1741,9 @@ static int test_bind_link(void)
 	return 0;
 }
 
-/* /shared: a directory of the host with "loop", a link to the same directory. So each directory that is opened from the
- * last one can have a longer path. The limit is for all of it: if not, the path that Ocre keeps would have no end. */
+/* /writable: an empty directory of the host. /shared: the same one, but read-only. This makes directories inside of
+ * each other in the first one, and opens each of them from the last one in the second one, so the paths get longer. The
+ * limit is for all of the path: if not, the one that Ocre keeps would have no end. */
 
 static int test_bind_long_path(void)
 {

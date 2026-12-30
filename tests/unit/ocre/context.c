@@ -801,15 +801,16 @@ static void test_create_same_id_keeps_files(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/same/rootfs/file"));
 }
 
-/* A reset leaves the directories of the containers, and the generator of random numbers starts again */
+/* A reset leaves the directories of the containers, and the random numbers can be the same as before it */
 static void test_create_random_id_ignores_old_directories(void)
 {
 	char old_id[16];
 	char old_file[64];
 
-	srand(1);
+	constant_random_calls = 1;
 	struct ocre_container *container = create_with_filesystem(NULL);
 	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, constant_random_calls);
 	snprintf(old_id, sizeof(old_id), "%s", ocre_container_get_id(container));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 
@@ -818,9 +819,12 @@ static void test_create_random_id_ignores_old_directories(void)
 	snprintf(old_file, sizeof(old_file), "containers/%s/file", old_id);
 	tmp_write(old_file, "x", 1);
 
-	srand(1);
+	/* The first ID is the same again */
+
+	constant_random_calls = 1;
 	container = create_with_filesystem(NULL);
 	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, constant_random_calls);
 	TEST_ASSERT_TRUE(strcmp(old_id, ocre_container_get_id(container)) != 0);
 	TEST_ASSERT_TRUE(tmp_exists(old_file));
 }

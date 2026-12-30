@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <signal.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -362,6 +363,12 @@ void test_ocre_container_closed_connection(void)
 {
 	/* It writes to sockets that are not connected. A signal must not end this process, or the daemon. */
 
+#ifdef __linux__
+	/* Whoever has started this program can ignore it. Then nothing would happen in any case. */
+
+	signal(SIGPIPE, SIG_DFL);
+#endif
+
 	const struct ocre_container_args args = {
 		.capabilities = (const char *[]){"filesystem", "networking", NULL},
 	};
@@ -631,7 +638,8 @@ void test_ocre_container_nested_calls(void)
 
 void test_ocre_container_resolve_name(void)
 {
-	/* This is what needs the largest stack in the host. The exit code is zero if there is at least one address:
+	/* This is what needs the largest stack in the host: check posix/getaddrinfo.c. The exit code is zero if there
+	 * is at least one address:
 	 *
 	 * (module
 	 *   (import "wasi_snapshot_preview1" "sock_addr_resolve" (func (param i32 i32 i32 i32 i32 i32) (result i32)))
@@ -953,7 +961,10 @@ void test_ocre_container_filesystem_isolated(void)
 	};
 	const struct ocre_container_args other_args = {.capabilities = capabilities};
 
+	/* It does not wait forever, so everything that needs much time, such as writing the images, comes before */
+
 	struct ocre_container *late = create_from_bytes("late", files_wasm, sizeof(files_wasm), &late_args);
+	struct ocre_container *other = create_from_bytes("other", files_wasm, sizeof(files_wasm), &other_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(late, NULL));
 
 	char late_directory[256];
@@ -965,7 +976,6 @@ void test_ocre_container_filesystem_isolated(void)
 
 	TEST_ASSERT_TRUE(host_exists(late_directory, "ready.txt"));
 
-	struct ocre_container *other = create_from_bytes("other", files_wasm, sizeof(files_wasm), &other_args);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other, NULL));
 
 	/* Nothing is mounted at /data, so the first five steps fail (see apps/files.c). The one in the root works. */

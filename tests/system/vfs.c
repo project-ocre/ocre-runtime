@@ -1204,11 +1204,7 @@ void test_end_waiting_for_network(void)
 	/* The same as for the driver stream */
 
 	static const char *const operations[] = {"accept-stream", "read-stream", "poll-stream", "poll-mixed-stream",
-#ifndef __ZEPHYR__
-						 /* Without a queue, the sockets of Zephyr do not wait here */
-						 "write-stream"
-#endif
-	};
+						 "write-stream"};
 	char server_device[32], client_device[64];
 	const int port = find_port();
 

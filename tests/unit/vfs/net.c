@@ -48,9 +48,11 @@ static pthread_mutex_t gate_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_changed = PTHREAD_COND_INITIALIZER;
 static bool gate_closed;
 static const char *gate_name;
-static int waiting; /* How many are in getaddrinfo() */
-static int most;    /* The largest number of them */
-static int finished;
+static int waiting;  /* How many are in getaddrinfo() */
+static int most;     /* The largest number of them */
+static int finished; /* The same, but how many have left it */
+static int started;  /* The threads that the driver and the tests have created */
+static int ended;    /* How many of them have returned, so nothing of them is in use anymore */
 
 static int fail_thread;
 static int fail_alloc_in_thread;
@@ -135,13 +137,31 @@ int __wrap_getaddrinfo(const char *host, const char *port, const struct addrinfo
 	return 0;
 }
 
-static void *(*thread_function)(void *);
+struct thread {
+	void *(*function)(void *);
+	void *arg;
+};
 
-static void *failing_thread(void *arg)
+/* In the order of their start. Not from malloc(), because the tests count its calls. */
+static struct thread thread_list[256];
+
+static void *run_thread(void *arg)
 {
-	fail_alloc_start(__atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST));
+	const struct thread *thread = arg;
+	const int fail_alloc = __atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST);
 
-	return thread_function(arg);
+	if (fail_alloc) {
+		fail_alloc_start(fail_alloc);
+	}
+
+	void *result = thread->function(thread->arg);
+
+	pthread_mutex_lock(&gate_lock);
+	ended++;
+	pthread_cond_broadcast(&gate_changed);
+	pthread_mutex_unlock(&gate_lock);
+
+	return result;
 }
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg)
@@ -150,12 +170,22 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 		return EAGAIN;
 	}
 
-	if (__atomic_load_n(&fail_alloc_in_thread, __ATOMIC_SEQ_CST)) {
-		thread_function = function;
-		function = failing_thread;
+	pthread_mutex_lock(&gate_lock);
+
+	if (started == sizeof(thread_list) / sizeof(thread_list[0])) {
+		abort();
 	}
 
-	return __real_pthread_create(thread, attr, function, arg);
+	struct thread *next = &thread_list[started];
+
+	*next = (struct thread){function, arg};
+
+	const int rc = __real_pthread_create(thread, attr, run_thread, next);
+
+	started += !rc;
+	pthread_mutex_unlock(&gate_lock);
+
+	return rc;
 }
 
 int __wrap_socket(int domain, int type, int protocol)
@@ -254,7 +284,7 @@ void setUp(void)
 {
 	set_answer(1, 0);
 	pthread_mutex_lock(&gate_lock);
-	waiting = most = finished = 0;
+	waiting = most = finished = started = ended = 0;
 	pthread_mutex_unlock(&gate_lock);
 	fds_before = count_open_fds();
 }
@@ -269,6 +299,10 @@ void tearDown(void)
 	gate_name = NULL;
 	wait_until(&waiting, 0);
 	mounted_destroy();
+
+	/* All of them, or they could disturb the next test, and the sanitizer could see their memory as lost */
+
+	wait_until(&ended, started);
 
 	/* The thread that watches the sockets closes its event a moment later */
 
@@ -638,14 +672,13 @@ static void test_close_while_resolving(void)
 	wait_until(&waiting, 1);
 	ocre_vfs_close(file);
 	set_gate(false);
-	wait_until(&finished, 1);
 
 	/* And while a thread waits in open(). First, the other one has to end, or it would give its answer to this one.
 	 */
 
 	struct worker worker;
 
-	usleep(50000);
+	wait_until(&ended, 1);
 	set_gate(true);
 	worker_start(&worker, open_waiting, NULL);
 	wait_until(&waiting, 1);
@@ -761,11 +794,7 @@ static void test_unmount_while_resolving(void)
 	}
 
 	set_gate(false);
-	wait_until(&finished, 2);
-
-	/* Let them end, or the sanitizer could see their memory as lost */
-
-	usleep(50000);
+	wait_until(&ended, 2);
 }
 
 static void check_type(const char *path, enum ocre_vfs_type type)
@@ -1614,6 +1643,37 @@ static void test_sockets(void)
 
 /* A server only for one address, or only for one family */
 
+/* Keeps a port of 127.0.0.1 or ::1 without listening, so nobody else can answer there. Returns -1 if it is in use. */
+
+static int keep_port(int family, int port)
+{
+	const struct sockaddr_in ip4 = {
+		.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	const struct sockaddr_in6 ip6 = {
+		.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = IN6ADDR_LOOPBACK_INIT};
+	const int fd = __real_socket(family, SOCK_STREAM, 0);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+	if (family == AF_INET ? bind(fd, (const struct sockaddr *)&ip4, sizeof(ip4))
+			      : bind(fd, (const struct sockaddr *)&ip6, sizeof(ip6))) {
+		TEST_ASSERT_EQUAL_INT(EADDRINUSE, errno);
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
+static void close_kept(const int fds[2])
+{
+	for (int i = 0; i < 2; i++) {
+		if (fds[i] >= 0) {
+			close(fds[i]);
+		}
+	}
+}
+
 static void test_own_address(void)
 {
 	static const struct {
@@ -1629,12 +1689,32 @@ static void test_own_address(void)
 	TEST_ASSERT_TRUE(mounted_create("net"));
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int port;
+		int kept[2] = {-1, -1};
+
 		snprintf(path, sizeof(path), "tcp-listen/%s0", cases[i].host);
-		server = path_file(path, OCRE_VFS_READ, false);
 
-		const int port = get_port(server);
+		/* The system chooses a port that is free for this address. For the other one, another program can have
+		 * a server there. Then try the next port.
+		 */
 
-		TEST_ASSERT_GREATER_THAN_INT(0, port);
+		for (int attempt = 0;; attempt++) {
+			TEST_ASSERT_LESS_THAN_INT_MESSAGE(20, attempt, path);
+
+			server = path_file(path, OCRE_VFS_READ, false);
+			port = get_port(server);
+			TEST_ASSERT_GREATER_THAN_INT(0, port);
+
+			kept[0] = cases[i].ip4 ? -1 : keep_port(AF_INET, port);
+			kept[1] = cases[i].ip6 ? -1 : keep_port(AF_INET6, port);
+
+			if ((cases[i].ip4 || kept[0] >= 0) && (cases[i].ip6 || kept[1] >= 0)) {
+				break;
+			}
+
+			close_kept(kept);
+			ocre_vfs_close(server);
+		}
 
 		if (cases[i].ip4) {
 			check_server(server, AF_INET, port);
@@ -1648,6 +1728,7 @@ static void test_own_address(void)
 			TEST_ASSERT_EQUAL_INT_MESSAGE(-1, connect_to(AF_INET6, port), path);
 		}
 
+		close_kept(kept);
 		ocre_vfs_close(server);
 	}
 

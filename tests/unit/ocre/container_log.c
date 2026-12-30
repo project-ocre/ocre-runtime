@@ -1264,6 +1264,12 @@ static void test_attach_container_does_not_read(void)
 	char data[4096];
 	size_t total = 0;
 	struct worker worker;
+	bool is_inherited[256];
+
+	for (int fd = 0; fd < 256; fd++) {
+		is_inherited[fd] = fcntl(fd, F_GETFD) >= 0;
+	}
+
 	struct ocre_container *container = start_interactive();
 	struct fake_container *f = fake_last();
 
@@ -1272,13 +1278,15 @@ static void test_attach_container_does_not_read(void)
 	memset(data, 'x', sizeof(data));
 
 	for (int fd = 0; fd < 256; fd++) {
-		/* Only the end of Ocre does not block and is for writing to a pipe */
+		/* Only the end of Ocre does not block and is for writing to a pipe. What this program has got from
+		 * others does not count.
+		 */
 
 		struct stat st;
 		const int flags = fcntl(fd, F_GETFL);
 
 		if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || !(flags & O_NONBLOCK) || fstat(fd, &st) ||
-		    !S_ISFIFO(st.st_mode)) {
+		    !S_ISFIFO(st.st_mode) || is_inherited[fd]) {
 			continue;
 		}
 
