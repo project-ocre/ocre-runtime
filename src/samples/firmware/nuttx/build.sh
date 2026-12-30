@@ -292,6 +292,17 @@ fi
 prepare_sources
 make -C nuttx -j "$JOBS" V=0
 
+# The files of the board are in the same flash, after the firmware. NuttX does not notice if the firmware is larger, and
+# then each of them destroys the other one.
+
+LIMIT="$(sed -n 's/^CONFIG_[A-Z0-9]*_[A-Z]*_MTD_OFFSET=//p' nuttx/.config)"
+SIZE="$([ -z "$LIMIT" ] || wc -c < nuttx/nuttx.bin | tr -d ' ')"
+if [ -n "$LIMIT" ] && [ "$SIZE" -gt "$((LIMIT))" ]; then
+    echo "The firmware has $SIZE bytes, but the files of the board begin at $((LIMIT)) in the flash. Use fewer or" \
+        "smaller images with -i, and load the others later"
+    exit 1
+fi
+
 rm -rf firmware
 mkdir firmware
 cp nuttx/nuttx nuttx/.config firmware/
