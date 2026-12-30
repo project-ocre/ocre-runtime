@@ -67,13 +67,16 @@ gh secret set IMAGE_KEY --env release < plain.key
 rm plain.key
 ```
 
-In the workflow, the job has to name the environment. Write the key to a file that only this job can read:
+In the workflow, the job has to name the environment. Write the key to a file that only this job can read. This job also [pushes the image](../containers/BuildingImages.md#in-github-actions):
 
 ```yaml
 jobs:
   image:
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -86,9 +89,10 @@ jobs:
           ./ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key "$RUNNER_TEMP/release.key" hello.wasm
         env:
           KEY: ${{ secrets.IMAGE_KEY }}
+      - run: echo "$TOKEN" | ./ocre-image push -u ${{ github.actor }} --password-stdin hello.tar
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
-
-Then [push the image](../containers/BuildingImages.md#in-github-actions).
 
 ### Check a signature
 

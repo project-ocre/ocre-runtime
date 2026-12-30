@@ -305,10 +305,11 @@ There is no option for the password itself, because everybody on the computer co
 
 #### In GitHub Actions
 
-Each workflow gets a token, so you do not have to create one. It needs the permission to write packages:
+Each workflow gets a token, so you do not have to create one. It needs the permission to write packages. A list of permissions replaces the usual ones, so it also needs the one to read the repository, for `actions/checkout`:
 
 ```yaml
 permissions:
+  contents: read
   packages: write
 steps:
   - run: echo "$TOKEN" | ocre-image push -u ${{ github.actor }} --password-stdin hello.tar
