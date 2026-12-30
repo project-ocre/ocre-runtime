@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
@@ -150,6 +151,13 @@ void ocre_platform_signals_release(const struct ocre_platform_signals *signals)
 	}
 
 	pthread_sigmask(SIG_SETMASK, &signals->old_mask, NULL);
+}
+
+ssize_t ocre_platform_terminal_read(const struct ocre_platform_terminal *terminal, void *data, size_t size)
+{
+	struct pollfd pfd = {.fd = terminal->input, .events = POLLIN};
+
+	return ppoll(&pfd, 1, NULL, &terminal->wait_mask) < 0 ? -1 : read(terminal->input, data, size);
 }
 
 void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)

@@ -115,8 +115,9 @@ int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size)
 	return free_space ? 0 : -1;
 }
 
-static void add_loaded(void *context, const char *name)
+static void add_loaded(void *context, const char *name, const char *digest)
 {
+	TEST_ASSERT_EQUAL_INT(0, strncmp(digest, "sha256:", 7));
 	TEST_ASSERT_EQUAL_PTR(dir, context);
 	strcat(loaded, name);
 	strcat(loaded, " ");

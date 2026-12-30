@@ -20,12 +20,14 @@ enum {
 	OPTION_RM = 256,
 	OPTION_RESTART,
 	OPTION_NO_NEED,
+	OPTION_PULL,
 };
 
 static const struct option long_options[] = {
 	{"rm", no_argument, NULL, OPTION_RM},
 	{"restart", required_argument, NULL, OPTION_RESTART},
 	{"no-need", required_argument, NULL, OPTION_NO_NEED},
+	{"pull", required_argument, NULL, OPTION_PULL},
 	{NULL, 0, NULL, 0},
 };
 
@@ -60,6 +62,8 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	ocre_shell_message(session, "                           Needs '-d', and cannot be used with '--rm'\n");
 	ocre_shell_message(session, "  --no-need NAME           Ignores something that the image needs, or 'all'\n");
 	ocre_shell_message(session,
+			   "  --pull POLICY            Downloads the image: missing (default), always or never\n");
+	ocre_shell_message(session,
 			   "\nOptions '-v', '-D', '-e', '-k' and '--no-need' can be supplied multiple times.\n");
 
 	return -1;
@@ -88,6 +92,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	bool interactive = false;
 	bool auto_remove = false;
 	const char *restart = NULL;
+	const char *policy = "missing";
 	const char *runtime = NULL;
 	const char *container_id = NULL;
 
@@ -153,6 +158,16 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				}
 
 				restart = optarg;
+				continue;
+			}
+			case OPTION_PULL: {
+				if (strcmp(optarg, "missing") && strcmp(optarg, "always") && strcmp(optarg, "never")) {
+					ocre_shell_message(session, "Invalid value of '--pull': '%s'\n\n", optarg);
+					usage(session, argv[0]);
+					goto cleanup;
+				}
+
+				policy = optarg;
 				continue;
 			}
 			case OPTION_NO_NEED: {
@@ -229,6 +244,10 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
 				   session->name, argv[0]);
 		usage(session, argv[0]);
+		goto cleanup;
+	}
+
+	if (ocre_shell_pull_for_container(session, policy, argv[optind])) {
 		goto cleanup;
 	}
 

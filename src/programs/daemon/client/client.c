@@ -335,6 +335,18 @@ static struct ocre_container *get_handle_locked(struct ocre_context *context, co
 
 /* Context functions, from context.h */
 
+/* It goes to the terminal, so do not trust it. An error replaces what does not belong there. */
+static void show_warning(const char *warning, void (*show)(void *arg, const char *text), void *arg)
+{
+	struct ocre_error text = {0};
+
+	if (warning) {
+		ocre_error_set(&text, OCRE_ERROR_FAILED, "%s", warning);
+		show(arg, text.text);
+		ocre_error_clear(&text);
+	}
+}
+
 struct ocre_container *ocre_context_create_container(struct ocre_context *context, const char *image,
 						     const char *container_id, bool detached,
 						     const struct ocre_container_args *arguments,
@@ -410,17 +422,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	const char *field = NULL;
 
 	while (container && arguments->warning && (field = ocre_ipc_next(&answer, field))) {
-		const char *warning = ocre_ipc_value(field, "warning");
-
-		if (warning) {
-			/* It goes to the terminal, so do not trust it. An error replaces what does not belong there. */
-
-			struct ocre_error text = {0};
-
-			ocre_error_set(&text, OCRE_ERROR_FAILED, "%s", warning);
-			arguments->warning(arguments->warning_arg, text.text);
-			ocre_error_clear(&text);
-		}
+		show_warning(ocre_ipc_value(field, "warning"), arguments->warning, arguments->warning_arg);
 	}
 
 finish:
@@ -611,29 +613,94 @@ static enum ocre_ipc_error call_with_files(const struct ocre_context *context, s
 	return rc;
 }
 
+/* Store images, and tell which ones. This clears the request. */
+static int store_images(const struct ocre_context *context, struct ocre_ipc_message *request,
+			const int fds[OCRE_IPC_STDIO_COUNT], const struct ocre_image_options *options,
+			struct ocre_error *error)
+{
+	const char *field = NULL;
+	const char *name = NULL;
+	struct ocre_ipc_message answer;
+
+	ocre_ipc_add(request, "platform", options ? options->platform : NULL);
+
+	const enum ocre_ipc_error rc = call_with_files(context, request, fds, NULL, &answer, error);
+
+	/* Also after a failure, because the ones before it are stored */
+
+	while (options && (field = ocre_ipc_next(&answer, field))) {
+		const char *digest = ocre_ipc_value(field, "digest");
+		const char *next = ocre_ipc_value(field, "name");
+
+		name = next ? next : name;
+
+		if (options->warning) {
+			show_warning(ocre_ipc_value(field, "warning"), options->warning, options->arg);
+		}
+
+		/* The digest is the last field of an image */
+
+		if (digest && options->loaded && is_printable(digest) && (!name || is_printable(name))) {
+			options->loaded(options->arg, name, digest);
+		}
+
+		name = digest ? NULL : name;
+	}
+
+	ocre_ipc_clear(&answer);
+
+	return rc ? -1 : 0;
+}
+
 /* Load images. Either the file or the URL is used. */
 static int load_images(const struct ocre_context *context, const char *url, const int fds[OCRE_IPC_STDIO_COUNT],
 		       const char *name, const struct ocre_image_options *options, struct ocre_error *error)
 {
-	const char *field = NULL;
-	struct ocre_ipc_message answer;
 	struct ocre_ipc_message request = {.request = OCRE_IPC_LOAD};
 
 	ocre_ipc_add(&request, "name", name);
 	ocre_ipc_add(&request, "url", url);
-	ocre_ipc_add(&request, "platform", options ? options->platform : NULL);
 
-	const enum ocre_ipc_error rc = call_with_files(context, &request, fds, NULL, &answer, error);
+	return store_images(context, &request, fds, options, error);
+}
 
-	/* Also after a failure, because the ones before it are stored */
+int ocre_context_pull_image(struct ocre_context *context, const char *name, int messages_fd,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	struct ocre_ipc_message request = {.request = OCRE_IPC_PULL};
+	const int fds[OCRE_IPC_STDIO_COUNT] = {-1, -1, messages_fd};
 
-	while (options && options->loaded && (field = ocre_ipc_next(&answer, field))) {
-		const char *loaded = ocre_ipc_value(field, "name");
-
-		if (is_printable(loaded)) {
-			options->loaded(options->loaded_arg, loaded);
-		}
+	if (check_arguments(context && name, "name", error)) {
+		return -1;
 	}
+
+	ocre_ipc_add(&request, "name", name);
+	ocre_ipc_add(&request, "plain_http", options && options->plain_http ? "1" : NULL);
+
+	return store_images(context, &request, fds, options, error);
+}
+
+int ocre_context_login(struct ocre_context *context, const char *registry, const char *user, const char *password,
+		       struct ocre_error *error)
+{
+	struct ocre_ipc_message answer;
+	struct ocre_ipc_message request = {.request = user ? OCRE_IPC_LOGIN : OCRE_IPC_LOGOUT};
+
+	if (check_arguments(context && registry && (!user || password), "registry or password", error)) {
+		return -1;
+	}
+
+	if (user && !ocre_connection_is_private(context->connection)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "Everybody in the network could read the password. Use a key for the connection");
+		return -1;
+	}
+
+	ocre_ipc_add(&request, "registry", registry);
+	ocre_ipc_add(&request, "user", user);
+	ocre_ipc_add(&request, "password", user ? password : NULL);
+
+	const enum ocre_ipc_error rc = call(context, &request, NULL, NULL, &answer, error);
 
 	ocre_ipc_clear(&answer);
 

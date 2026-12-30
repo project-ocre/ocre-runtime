@@ -49,6 +49,9 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
  */
 bool ocre_connection_is_local(const struct connection *connection);
 
+/** @brief Tell if nobody else in the network can read what goes through the connection, such as a password */
+bool ocre_connection_is_private(const struct connection *connection);
+
 /**
  * @brief From now on, write more messages to the standard error
  */

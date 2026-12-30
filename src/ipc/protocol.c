@@ -44,6 +44,8 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 	[OCRE_IPC_LOGS] = {"logs", {"id", "follow=1", "streams=inside"}, 1, true, true},
 	[OCRE_IPC_IMAGES] = {"images", {"name"}, 0, false, false},
 	[OCRE_IPC_INSPECT_IMAGE] = {"inspect_image", {"name"}, 1, false, false},
+	[OCRE_IPC_PULL] =
+		{"pull", {"name", "platform", "plain_http=1", "streams=inside", "terminal_stderr=1"}, 1, true, true},
 	[OCRE_IPC_LOAD] = {"load", {"name", "url", "platform", "streams=inside", "terminal_stderr=1"}, 0, true, true},
 	[OCRE_IPC_SAVE] = {"save", {"name*", "streams=inside"}, 1, true, true},
 	[OCRE_IPC_TAG_IMAGE] = {"tag_image", {"name", "new_name"}, 2, false, false},
@@ -51,6 +53,8 @@ static const struct ocre_ipc_info requests[OCRE_IPC_REQUEST_COUNT] = {
 	[OCRE_IPC_PRUNE_IMAGES] = {"prune_images", {"all=1", "dry_run=1"}, 0, false, false},
 	[OCRE_IPC_VOLUMES] = {"volumes", {NULL}, 0, false, false},
 	[OCRE_IPC_REMOVE_VOLUME] = {"remove_volume", {"name"}, 1, false, false},
+	[OCRE_IPC_LOGIN] = {"login", {"registry", "user", "password"}, 3, false, true},
+	[OCRE_IPC_LOGOUT] = {"logout", {"registry"}, 1, false, false},
 };
 
 /* What a program can use to know why a request was not served. They are also in the page. */

@@ -1186,7 +1186,7 @@ int ocre_context_load_image(struct ocre_context *context, int fd, const char *na
 		return -1;
 	}
 
-	struct ocre_oci_load *load = ocre_image_load(context->working_directory, name, options, error);
+	struct ocre_oci_load *load = ocre_image_load(context->working_directory, name, options, NULL, error);
 
 	if (load && !ocre_image_load_read(load, fd, error)) {
 		ret = ocre_context_store_images(context, load, error);

@@ -13,6 +13,7 @@ target_sources(OcreShell
     shell.c
     image.c
     image_file.c
+    registry.c
     volume.c
     container.c
     container/attach.c
@@ -33,4 +34,5 @@ target_include_directories(OcreShell
 target_link_libraries(OcreShell
     PUBLIC
     OcreCommon
+    OcrePlatform
 )

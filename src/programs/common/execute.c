@@ -19,11 +19,6 @@
 
 /* The next functions tell in the error if they have failed. It is empty before. */
 
-static void add_warning(void *answer, const char *text)
-{
-	ocre_ipc_add(answer, "warning", text);
-}
-
 static void create(struct ocre_context *context, const struct ocre_ipc_message *request,
 		   struct ocre_ipc_message *answer, struct ocre_error *error)
 {
@@ -44,7 +39,7 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 			.mounts = (const char **)config.mounts,
 			.devices = (const char **)config.devices,
 			.no_needs = (const char **)config.no_needs,
-			.warning = add_warning,
+			.warning = ocre_answer_add_warning,
 			.warning_arg = answer,
 			.restart = config.restart,
 			.auto_remove = config.auto_remove,
@@ -204,8 +199,8 @@ static void load(const struct ocred_execution *execution, const struct ocre_ipc_
 	const char *url = ocre_ipc_get(request, "url");
 	const struct ocre_image_options options = {
 		.platform = ocre_ipc_get(request, "platform"),
-		.loaded = ocre_answer_add_name,
-		.loaded_arg = answer,
+		.loaded = ocre_answer_add_loaded,
+		.arg = answer,
 	};
 
 	if (url) {
@@ -214,6 +209,21 @@ static void load(const struct ocred_execution *execution, const struct ocre_ipc_
 	} else {
 		ocre_context_load_image(execution->context, execution->fds[STDIN_FILENO], name, &options, error);
 	}
+}
+
+static void pull(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
+		 struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	const struct ocre_image_options options = {
+		.platform = ocre_ipc_get(request, "platform"),
+		.plain_http = ocre_ipc_get(request, "plain_http"),
+		.loaded = ocre_answer_add_loaded,
+		.warning = ocre_answer_add_warning,
+		.arg = answer,
+	};
+
+	ocre_context_pull_image(execution->context, ocre_ipc_get(request, "name"), execution->fds[STDERR_FILENO],
+				&options, error);
 }
 
 static void save(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
@@ -273,6 +283,14 @@ void ocred_execute(const struct ocred_execution *execution, const struct ocre_ip
 			ocre_context_prune_images(context, ocre_ipc_get(request, "all"),
 						  ocre_ipc_get(request, "dry_run"), ocre_answer_add_image, answer,
 						  &error);
+			break;
+		case OCRE_IPC_PULL:
+			pull(execution, request, answer, &error);
+			break;
+		case OCRE_IPC_LOGIN:
+		case OCRE_IPC_LOGOUT:
+			ocre_context_login(context, ocre_ipc_get(request, "registry"), ocre_ipc_get(request, "user"),
+					   ocre_ipc_get(request, "password"), &error);
 			break;
 		case OCRE_IPC_LOAD:
 			load(execution, request, answer, &error);

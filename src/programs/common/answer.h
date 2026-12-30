@@ -206,10 +206,19 @@ static inline void ocre_answer_add_image_field(void *answer, const char *field, 
 	ocre_ipc_add(answer, field, value);
 }
 
-/** @brief Add the name of an image that was stored. This can be the function in struct ocre_image_options. */
-static inline void ocre_answer_add_name(void *answer, const char *name)
+/** @brief Add an image that was stored. This can be the function in struct ocre_image_options. */
+static inline void ocre_answer_add_loaded(void *answer, const char *name, const char *digest)
 {
+	/* The digest is always there, so it ends the fields of each image */
+
 	ocre_ipc_add(answer, "name", name);
+	ocre_ipc_add(answer, "digest", digest);
+}
+
+/** @brief Add a warning for the user. The same. */
+static inline void ocre_answer_add_warning(void *answer, const char *text)
+{
+	ocre_ipc_add(answer, "warning", text);
 }
 
 /**

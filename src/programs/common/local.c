@@ -35,6 +35,8 @@
 #include "../../ocre/container_image.h"
 #include "../../ocre/image.h"
 #include "../../ocre/image_download.h"
+#include "../../ocre/image_pull.h"
+#include "../../ocre/registry/login.h"
 #include "../../ocre/oci/load.h"
 #include "../../ocre/oci/store.h"
 #include "../../ocre/ocre.h"
@@ -859,8 +861,8 @@ static int load_images(const struct local *local, const struct ocre_ipc_message 
 	int ret = -1;
 	const struct ocre_image_options options = {
 		.platform = ocre_ipc_get(request, "platform"),
-		.loaded = ocre_answer_add_name,
-		.loaded_arg = answer,
+		.loaded = ocre_answer_add_loaded,
+		.arg = answer,
 	};
 
 	int lock = clean_images(local, true, error);
@@ -868,7 +870,8 @@ static int load_images(const struct local *local, const struct ocre_ipc_message 
 		return -1;
 	}
 
-	struct ocre_oci_load *load = ocre_image_load(local->workdir, ocre_ipc_get(request, "name"), &options, error);
+	struct ocre_oci_load *load =
+		ocre_image_load(local->workdir, ocre_ipc_get(request, "name"), &options, NULL, error);
 
 	if (load && !read_images(&load, request, fds, client, error)) {
 		int images = lock_images(local, error);
@@ -881,6 +884,60 @@ static int load_images(const struct local *local, const struct ocre_ipc_message 
 
 	ocre_oci_load_destroy(load);
 	close(lock);
+
+	return ret;
+}
+
+static int pull_image(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
+		      struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	int ret = -1;
+	const struct ocre_image_options options = {
+		.platform = ocre_ipc_get(request, "platform"),
+		.plain_http = ocre_ipc_get(request, "plain_http"),
+		.loaded = ocre_answer_add_loaded,
+		.warning = ocre_answer_add_warning,
+		.arg = answer,
+	};
+
+	int lock = clean_images(local, true, error);
+	if (lock < 0) {
+		return -1;
+	}
+
+	struct ocre_image_pull *pull = client >= 0 && start_cancelling(fds, client, error)
+					       ? NULL
+					       : ocre_image_pull_start(local->workdir, ocre_ipc_get(request, "name"),
+								       fds[STDERR_FILENO], &options, error);
+
+	if (pull) {
+		int images = lock_images(local, error);
+
+		if (images >= 0) {
+			ret = ocre_oci_load_finish(ocre_image_pull_get_load(pull), error);
+			close(images);
+		}
+	}
+
+	ocre_image_pull_end(pull);
+	close(lock);
+
+	return ret;
+}
+
+static int log_in(const struct local *local, const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	char *login = NULL;
+	const char *user = ocre_ipc_get(request, "user");
+
+	if (user && !(login = ocre_registry_login_encode(user, ocre_ipc_get(request, "password")))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	const int ret = ocre_image_login(local->workdir, ocre_ipc_get(request, "registry"), login, error);
+
+	free(login);
 
 	return ret;
 }
@@ -1563,6 +1620,13 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 			break;
 		case OCRE_IPC_VOLUMES:
 			rc = ocre_volume_list(local->workdir, ocre_answer_add_volume, answer, &error);
+			break;
+		case OCRE_IPC_PULL:
+			rc = pull_image(local, request, fds, client, answer, &error);
+			break;
+		case OCRE_IPC_LOGIN:
+		case OCRE_IPC_LOGOUT:
+			rc = log_in(local, request, &error);
 			break;
 		case OCRE_IPC_LOAD:
 			rc = load_images(local, request, fds, client, answer, &error);

@@ -112,6 +112,11 @@ int ocre_connection_call(struct connection *connection, const struct ocre_ipc_me
 	return rc;
 }
 
+bool ocre_connection_is_private(const struct connection *connection)
+{
+	return connection->address.path || connection->key_file || ocre_ipc_address_is_loopback(&connection->address);
+}
+
 bool ocre_connection_is_local(const struct connection *connection)
 {
 	return connection->address.path != NULL;

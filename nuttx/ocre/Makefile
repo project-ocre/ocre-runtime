@@ -53,7 +53,7 @@ endif
 SRC = ocre/src
 
 CSRCS += $(SRC)/common/common.c $(SRC)/common/error.c
-CSRCS += $(filter-out %/pull.c %/image_download.c,$(wildcard $(SRC)/ocre/*.c $(SRC)/ocre/util/*.c))
+CSRCS += $(filter-out %/pull.c %/image_download.c %/image_pull.c,$(wildcard $(SRC)/ocre/*.c $(SRC)/ocre/util/*.c))
 CSRCS += $(SRC)/ocre/sha256/sha256.c
 CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
 
@@ -83,7 +83,8 @@ CSRCS += $(SRC)/platform/nuttx/blocking_op.c $(SRC)/platform/nuttx/thread.c
 CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/shared/platform/common/posix
 
 ifeq ($(CONFIG_NETUTILS_WEBCLIENT),y)
-CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_download.c
+CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_download.c $(SRC)/ocre/image_pull.c
+CSRCS += $(wildcard $(SRC)/ocre/registry/*.c)
 CSRCS += $(SRC)/platform/nuttx/download.c
 endif
 

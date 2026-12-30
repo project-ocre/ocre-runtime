@@ -34,6 +34,13 @@ bool ocre_connection_is_local(const struct connection *connection)
 	return true;
 }
 
+bool ocre_connection_is_private(const struct connection *connection)
+{
+	(void)connection;
+
+	return true;
+}
+
 void ocre_connection_close(struct connection *connection)
 {
 	(void)connection;

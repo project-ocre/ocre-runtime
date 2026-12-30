@@ -259,7 +259,7 @@ static int encode_request(struct call *call, const struct ocre_ipc_message *requ
 	const char *field = NULL;
 	struct ocre_ipc_message copy = {.request = request->request};
 	const bool shows_output = request->request == OCRE_IPC_START;
-	const bool shows_messages = shows_output || ocre_ipc_get(request, "url");
+	const bool shows_messages = shows_output || request->request == OCRE_IPC_PULL || ocre_ipc_get(request, "url");
 
 	while ((field = ocre_ipc_next(request, field))) {
 		char name[32] = {0};

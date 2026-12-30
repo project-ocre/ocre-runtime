@@ -59,11 +59,30 @@ int ocre_shell_cmd_container(const struct ocre_shell_session *session, int argc,
 /** The group 'ocre image'. Check ocre_shell_cmd_container(). */
 int ocre_shell_cmd_image(const struct ocre_shell_session *session, int argc, char **argv);
 
-/** The command 'ocre image load'. The commands of 'image' that are not here are in image.c. */
+/** The command 'ocre image pull'. The commands of 'image' that are not here are in image.c. */
+int ocre_shell_cmd_image_pull(const struct ocre_shell_session *session, int argc, char **argv);
+
+/** The command 'ocre image load' */
 int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc, char **argv);
 
 /** The command 'ocre image save' */
 int ocre_shell_cmd_image_save(const struct ocre_shell_session *session, int argc, char **argv);
+
+/** The command 'ocre login' */
+int ocre_shell_cmd_login(const struct ocre_shell_session *session, int argc, char **argv);
+
+/** The command 'ocre logout' */
+int ocre_shell_cmd_logout(const struct ocre_shell_session *session, int argc, char **argv);
+
+/**
+ * @brief Download the image for a new container, if this is necessary
+ *
+ * @param policy "missing", "always" or "never". An image without a registry in its name is never downloaded.
+ * @param name The name of the image
+ *
+ * @return 0 if the container can be created now, negative on failure, after telling the user
+ */
+int ocre_shell_pull_for_container(const struct ocre_shell_session *session, const char *policy, const char *name);
 
 /** The group 'ocre volume'. Check ocre_shell_cmd_container(). */
 int ocre_shell_cmd_volume(const struct ocre_shell_session *session, int argc, char **argv);

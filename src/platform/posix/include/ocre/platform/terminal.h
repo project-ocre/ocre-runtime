@@ -46,6 +46,13 @@ void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd
 void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal);
 
 /**
+ * @brief Wait for something that the user types, and read it
+ *
+ * @return Same as read(). If a signal has arrived that would end the process, -1, and errno is EINTR.
+ */
+ssize_t ocre_platform_terminal_read(const struct ocre_platform_terminal *terminal, void *data, size_t size);
+
+/**
  * @brief Find out if this is a terminal
  */
 bool ocre_platform_is_terminal(int fd);

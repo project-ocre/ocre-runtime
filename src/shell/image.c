@@ -423,6 +423,7 @@ static int print_usage(const struct ocre_shell_session *session)
 	ocre_shell_message(session, "  load      Load images from a file or a URL\n");
 	ocre_shell_message(session, "  ls        List images\n");
 	ocre_shell_message(session, "  prune     Remove images that nobody needs\n");
+	ocre_shell_message(session, "  pull      Download an image from a registry\n");
 	ocre_shell_message(session, "  rm        Remove images\n");
 	ocre_shell_message(session, "  save      Save images to a file\n");
 	ocre_shell_message(session, "  tag       Give another name to an image\n");
@@ -437,8 +438,15 @@ static int help(const struct ocre_shell_session *session, int argc, char **argv)
 }
 
 static const struct ocre_command commands[] = {
-	{"help", help},	      {"inspect", cmd_inspect}, {"load", ocre_shell_cmd_image_load}, {"ls", cmd_ls},
-	{"prune", cmd_prune}, {"rm", cmd_rm},		{"save", ocre_shell_cmd_image_save}, {"tag", cmd_tag},
+	{"help", help},
+	{"inspect", cmd_inspect},
+	{"load", ocre_shell_cmd_image_load},
+	{"ls", cmd_ls},
+	{"prune", cmd_prune},
+	{"pull", ocre_shell_cmd_image_pull},
+	{"rm", cmd_rm},
+	{"save", ocre_shell_cmd_image_save},
+	{"tag", cmd_tag},
 };
 
 int ocre_shell_cmd_image(const struct ocre_shell_session *session, int argc, char **argv)

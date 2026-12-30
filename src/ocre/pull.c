@@ -5,11 +5,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdlib.h>
+
 #include <ocre/ocre.h>
 
 #include "context.h"
 #include "image.h"
 #include "image_download.h"
+#include "image_pull.h"
+#include "registry/login.h"
 #include "oci/load.h"
 
 int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
@@ -26,13 +30,66 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
 		return -1;
 	}
 
-	struct ocre_oci_load *load = ocre_image_load(ocre_context_get_working_directory(context), name, options, error);
+	struct ocre_oci_load *load =
+		ocre_image_load(ocre_context_get_working_directory(context), name, options, NULL, error);
 
 	if (load && !ocre_image_download(&load, url, messages_fd, error)) {
 		ret = ocre_context_store_images(context, load, error);
 	}
 
 	ocre_oci_load_destroy(load);
+
+	return ret;
+}
+
+int ocre_context_pull_image(struct ocre_context *context, const char *name, int messages_fd,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	int ret = -1;
+
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!context || !name) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context or no name");
+		return -1;
+	}
+
+	struct ocre_image_pull *pull =
+		ocre_image_pull_start(ocre_context_get_working_directory(context), name, messages_fd, options, error);
+
+	if (pull) {
+		ret = ocre_context_store_images(context, ocre_image_pull_get_load(pull), error);
+	}
+
+	ocre_image_pull_end(pull);
+
+	return ret;
+}
+
+int ocre_context_login(struct ocre_context *context, const char *registry, const char *user, const char *password,
+		       struct ocre_error *error)
+{
+	char *login = NULL;
+
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!context || !registry || (user && !password)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no context, no registry or no password");
+		return -1;
+	}
+
+	if (user && !(login = ocre_registry_login_encode(user, password))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	const int ret = ocre_image_login(ocre_context_get_working_directory(context), registry, login, error);
+
+	free(login);
 
 	return ret;
 }

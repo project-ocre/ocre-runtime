@@ -54,16 +54,48 @@ int ocre_context_download_image(struct ocre_context *ctx, const char *url, const
 		return -1;
 	}
 
-	options->loaded(options->loaded_arg, "a:1");
+	options->loaded(options->arg, "a:1", "sha256:aa");
 
 	if (second_image_fails) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Problem with the second one");
 		return -1;
 	}
 
-	options->loaded(options->loaded_arg, "b:2");
+	options->loaded(options->arg, "b:2", "sha256:bb");
 
 	return 0;
+}
+
+int ocre_context_pull_image(struct ocre_context *ctx, const char *name, int messages_fd,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	TEST_ASSERT_EQUAL_PTR(context, ctx);
+	snprintf(downloaded, sizeof(downloaded), "%s %s %s", name, options->plain_http ? "http" : "https",
+		 options->platform ? options->platform : "-");
+	dprintf(messages_fd, "100%%");
+
+	if (download_fails) {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Problem with '%s'", name);
+		return -1;
+	}
+
+	options->warning(options->arg, "It is old");
+	options->loaded(options->arg, NULL, "sha256:aa");
+
+	return 0;
+}
+
+int ocre_context_login(struct ocre_context *ctx, const char *registry, const char *user, const char *password,
+		       struct ocre_error *error)
+{
+	TEST_ASSERT_EQUAL_PTR(context, ctx);
+	snprintf(downloaded, sizeof(downloaded), "%s %s %s", registry, user ? user : "-", password ? password : "-");
+
+	if (download_fails) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Problem with '%s'", registry);
+	}
+
+	return download_fails ? -1 : 0;
 }
 
 static void set_foreground(void *arg, struct ocre_container *container, bool keep)
@@ -650,6 +682,8 @@ static void test_inspect_image(void)
 	ASSERT_ERROR("not_found", "Image 'b:1' does not exist", "inspect_image\nname=b:1");
 }
 
+#define DIGEST "sha256:383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
+
 /* The files are the ones of the client */
 static void test_load_and_save(void)
 {
@@ -661,9 +695,9 @@ static void test_load_and_save(void)
 	TEST_ASSERT_EQUAL_size_t(tar.size, fwrite(tar.data, 1, tar.size, file));
 	bytes_free(&tar);
 	rewind(file);
-	ASSERT_ANSWER("ok\nname=ghcr.io/user/hello:1.0", "load");
+	ASSERT_ANSWER("ok\nname=ghcr.io/user/hello:1.0\ndigest=" DIGEST, "load");
 	rewind(file);
-	ASSERT_ANSWER("ok\nname=a:1", "load\nname=a:1\nplatform=wasip1/wasm");
+	ASSERT_ANSWER("ok\nname=a:1\ndigest=" DIGEST, "load\nname=a:1\nplatform=wasip1/wasm");
 	rewind(file);
 	ASSERT_ERROR("not_found", "Image 'missing:1' does not exist", "save\nname=a:1\nname=missing:1");
 	TEST_ASSERT_EQUAL_INT(0, ftruncate(fds[1], 0));
@@ -671,20 +705,45 @@ static void test_load_and_save(void)
 	fclose(file);
 }
 
+#define LOADED "ok\nname=a:1\ndigest=sha256:aa\nname=b:2\ndigest=sha256:bb"
+
 static void test_download(void)
 {
-	ASSERT_ANSWER("ok\nname=a:1\nname=b:2", "load\nname=c\nurl=http://host/file\nplatform=wasip1/arm");
+	ASSERT_ANSWER(LOADED, "load\nname=c\nurl=http://host/file\nplatform=wasip1/arm");
 	TEST_ASSERT_EQUAL_STRING("http://host/file c wasip1/arm", downloaded);
 	expect(errors[0], "100%");
-	ASSERT_ANSWER("ok\nname=a:1\nname=b:2", "load\nurl=http://host/file");
+	ASSERT_ANSWER(LOADED, "load\nurl=http://host/file");
 	TEST_ASSERT_EQUAL_STRING("http://host/file - -", downloaded);
 
 	/* The first one is stored */
 	second_image_fails = true;
-	ASSERT_ANSWER("error failed\nname=a:1\nmessage=Problem with the second one", "load\nurl=http://host/file");
+	ASSERT_ANSWER("error failed\nname=a:1\ndigest=sha256:aa\nmessage=Problem with the second one", "load\nurl=http://host/file");
 
 	download_fails = true;
 	ASSERT_ERROR("failed", "Problem with 'http://host/file'", "load\nurl=http://host/file");
+}
+
+static void test_pull(void)
+{
+	ASSERT_ANSWER("ok\nwarning=It is old\ndigest=sha256:aa", "pull\nname=a.b/c\nplain_http=1\nplatform=wasip1/arm");
+	TEST_ASSERT_EQUAL_STRING("a.b/c http wasip1/arm", downloaded);
+	expect(errors[0], "100%");
+	ASSERT_ANSWER("ok\nwarning=It is old\ndigest=sha256:aa", "pull\nname=a.b/c");
+	TEST_ASSERT_EQUAL_STRING("a.b/c https -", downloaded);
+
+	download_fails = true;
+	ASSERT_ERROR("not_found", "Problem with 'a.b/c'", "pull\nname=a.b/c");
+}
+
+static void test_login(void)
+{
+	ASSERT_ANSWER("ok", "login\nregistry=ghcr.io\nuser=me\npassword=secret");
+	TEST_ASSERT_EQUAL_STRING("ghcr.io me secret", downloaded);
+	ASSERT_ANSWER("ok", "logout\nregistry=ghcr.io");
+	TEST_ASSERT_EQUAL_STRING("ghcr.io - -", downloaded);
+
+	download_fails = true;
+	ASSERT_ERROR("failed", "Problem with 'ghcr.io'", "login\nregistry=ghcr.io\nuser=me\npassword=secret");
 }
 
 static void test_volumes(void)
@@ -749,6 +808,8 @@ int main(void)
 	RUN_TEST(test_inspect_image);
 	RUN_TEST(test_load_and_save);
 	RUN_TEST(test_download);
+	RUN_TEST(test_pull);
+	RUN_TEST(test_login);
 	RUN_TEST(test_without_memory);
 	return UNITY_END();
 }

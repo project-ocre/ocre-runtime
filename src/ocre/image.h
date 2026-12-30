@@ -74,14 +74,24 @@ int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct o
 
 /** A file with images that is being read. Check oci/load.h */
 struct ocre_oci_load;
+struct ocre_oci_descriptor;
+
+/** Where the images come from, if it is not a file. Check struct ocre_oci_load_options */
+struct ocre_image_source {
+	int (*fetch)(void *arg, const struct ocre_oci_descriptor *part, int fd, struct ocre_error *error);
+	void *arg;
+};
 
 /**
  * @brief Start to read a file with images. This and writing to it do not need any lock, but the end does.
  *
+ * @param name The name for the image. NULL for the one in the file. With a source, the image then gets no name.
+ * @param source NULL for a file
+ *
  * @return To be destroyed with ocre_oci_load_destroy(), or NULL on failure
  */
 struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, const struct ocre_image_options *options,
-				      struct ocre_error *error);
+				      const struct ocre_image_source *source, struct ocre_error *error);
 
 /**
  * @brief Read a file with images from a file descriptor, until its end

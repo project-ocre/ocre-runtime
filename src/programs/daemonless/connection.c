@@ -56,6 +56,13 @@ bool ocre_connection_is_local(const struct connection *connection)
 	return true;
 }
 
+bool ocre_connection_is_private(const struct connection *connection)
+{
+	(void)connection;
+
+	return true;
+}
+
 void ocre_connection_set_verbose(void)
 {
 	__ocre_log_level = CONFIG_OCRE_LOG_LEVEL_DEFAULT;
