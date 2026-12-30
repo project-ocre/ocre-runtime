@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -58,6 +59,12 @@ int __wrap_pthread_join(pthread_t thread, void **result)
 	return __real_pthread_join(thread, result);
 }
 
+int __real_pthread_mutex_unlock(pthread_mutex_t *mutex);
+
+/* A thread that waits only gets the mutex back when this is posted */
+static sem_t wake_up;
+static __thread bool late;
+
 int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 {
 	/* POSIX allows it to return at any time */
@@ -67,13 +74,20 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 		return 0;
 	}
 
-	return __real_pthread_cond_wait(cond, mutex);
+	const int rc = __real_pthread_cond_wait(cond, mutex);
+
+	if (late) {
+		late = false;
+		__real_pthread_mutex_unlock(mutex);
+		sem_wait(&wake_up);
+		pthread_mutex_lock(mutex);
+	}
+
+	return rc;
 }
 
 /* The others get the time to do something each time that this thread unlocks a mutex */
 static __thread bool slow_unlock = false;
-
-int __real_pthread_mutex_unlock(pthread_mutex_t *mutex);
 
 int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex)
 {
@@ -253,7 +267,7 @@ static void test_start_running_fails(void)
 	int result = ocre_container_start(container, NULL);
 	int executed = f->executed;
 
-	/* The status is not checked here: it is wrong until the container exits */
+	ASSERT_STATUS(RUNNING, container);
 
 	fake_exit(f, 0);
 	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
@@ -782,20 +796,32 @@ static void test_wait_many(void)
 	ASSERT_STATUS(EXITED, container);
 }
 
-/* All of them should get an exit code, even if somebody starts the container again right after it exits */
+static int late_wait_worker(void *container)
+{
+	late = true;
+
+	return wait_worker(container);
+}
+
+/* All of them should get the exit code of their run, even if the container already runs again when they continue */
 static void test_wait_many_and_start_again(void)
 {
 	struct ocre_container *container = create_container("c");
 
-	fake.exit_code = 3;
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&wake_up, 0, 0));
 
-	for (int i = 0; i < 100; i++) {
+	for (int i = 0; i < 20; i++) {
 		struct worker workers[4];
 
+		fake.exit_code = 3;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 		for (int j = 0; j < 4; j++) {
-			worker_start(&workers[j], wait_worker, container);
+			worker_start(&workers[j], i % 2 ? late_wait_worker : wait_worker, container);
+		}
+
+		for (int j = 0; j < 4; j++) {
+			TEST_ASSERT_TRUE(worker_wait_blocked(&workers[j]));
 		}
 
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
@@ -804,15 +830,23 @@ static void test_wait_many_and_start_again(void)
 			sched_yield();
 		}
 
+		/* The next run ends in another way. It has ended before the late ones look. */
+
+		fake.exit_code = 4;
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+		ASSERT_EXIT_CODE(4, container);
+
+		for (int j = 0; j < 4 && i % 2; j++) {
+			sem_post(&wake_up);
+		}
 
 		for (int j = 0; j < 4; j++) {
 			TEST_ASSERT_EQUAL_INT(3, worker_join(&workers[j]));
 		}
-
-		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 	}
+
+	sem_destroy(&wake_up);
 }
 
 static int spurious_wait_worker(void *container)

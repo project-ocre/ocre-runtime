@@ -45,6 +45,9 @@ void setUp(void)
 
 void tearDown(void)
 {
+	/* If a test has failed in between, nobody would see it, and also nothing of the next tests */
+
+	capture_stop();
 	fail_alloc_stop();
 	tmp_dir_remove();
 }
@@ -1598,9 +1601,9 @@ static void test_attach(void)
 		fake.containers[0].status = status;
 		optind = 0;
 		capture_start();
-		TEST_ASSERT_EQUAL_INT(active ? 0 : 1, ocre_shell(fake_context, &terminal_io, 3,
-								 (char *[]){"ocre", "attach", "c", NULL}));
+		const int result = ocre_shell(fake_context, &terminal_io, 3, (char *[]){"ocre", "attach", "c", NULL});
 		capture_stop();
+		TEST_ASSERT_EQUAL_INT(active ? 0 : 1, result);
 		TEST_ASSERT_EQUAL_STRING(active ? "Attached to 'c'. To leave it running, type Ctrl-X, then D. "
 						  "Ctrl-C kills it.\n"
 						: "Failed to attach to container: " FAKE_OCRE_REASON "\n",

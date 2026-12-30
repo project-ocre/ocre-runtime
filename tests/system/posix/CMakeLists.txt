@@ -82,6 +82,11 @@ foreach(test ${OCRE_TESTS})
     )
 endforeach()
 
+# Resolving a name in a container uses a large stack, on every computer. The daemon is another program, and the containers
+# of daemonless have the same size.
+target_sources(test_container PRIVATE getaddrinfo.c)
+target_link_options(test_container PRIVATE -Wl,--wrap=getaddrinfo)
+
 # With allocations that fail. All the code of Ocre and the runtime engine is in the program, so this is also for them.
 target_sources(test_vfs PRIVATE
     ../../unit/common/fail_alloc.c

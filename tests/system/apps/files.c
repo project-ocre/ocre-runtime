@@ -14,8 +14,8 @@
  *
  * With one argument, it creates ready.txt in its root directory, waits until the test writes "go" in go.txt there, and
  * then creates late.txt. It reads the content because some versions of the runtime engine open files that do not exist.
- * It gives up waiting after a few seconds, which can only happen if another container changed what its root
- * directory is.
+ * It gives up after 1000 attempts with 5 ms between them. This means that another container changed what its root
+ * directory is, or that the test needs more than these 5 seconds to run the other container.
  */
 
 #include <stdint.h>

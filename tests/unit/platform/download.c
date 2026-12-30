@@ -66,8 +66,20 @@ CURLcode __wrap_curl_easy_perform(CURL *curl)
 	return fake_result == CURLE_OK ? __real_curl_easy_perform(curl) : fake_result;
 }
 
+/* libcurl uses all of them, and whoever runs this can have them */
+static void remove_proxies(void)
+{
+	static const char *const names[] = {"http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy",
+					    "ALL_PROXY",  "no_proxy",	 "NO_PROXY"};
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		unsetenv(names[i]);
+	}
+}
+
 void setUp(void)
 {
+	remove_proxies();
 	space = SIZE_MAX;
 	fake_result = CURLE_OK;
 	tmp_dir_create();
@@ -89,8 +101,6 @@ void tearDown(void)
 	}
 
 	unsetenv("SSL_CERT_FILE");
-	unsetenv("http_proxy");
-	unsetenv("https_proxy");
 	fail_alloc_stop();
 	http_server_stop();
 	tmp_dir_remove();

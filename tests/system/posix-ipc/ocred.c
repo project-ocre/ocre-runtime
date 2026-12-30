@@ -56,6 +56,8 @@ static struct ocre_context *context;
 #define WORKDIR	    "./src/ocre/var/lib/ocre"
 #define SLEEP_IMAGE "sleep"
 
+#include "../supervisor.h"
+
 void setUp(void)
 {
 	static bool has_image;
@@ -198,25 +200,6 @@ static struct ocre_container *start_sleep(const char *id)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	return container;
-}
-
-static int count_daemon_fds(void)
-{
-	char path[64];
-	int count = 0;
-
-	snprintf(path, sizeof(path), "/proc/%d/fd", (int)daemon_pid);
-
-	DIR *d = opendir(path);
-	TEST_ASSERT_NOT_NULL(d);
-
-	while (readdir(d)) {
-		count++;
-	}
-
-	closedir(d);
-
-	return count;
 }
 
 /* Protocol */
@@ -769,14 +752,20 @@ void test_multiple_waiters(void)
 {
 	pid_t waiters[3];
 	struct ocre_container *container = start_sleep("id");
+	const pid_t supervisor = get_supervisor("id");
+
+	TEST_ASSERT_TRUE(wait_until_idle(supervisor, 0));
+
+	const int files = count_open_files(supervisor);
 
 	for (int i = 0; i < 3; i++) {
 		waiters[i] = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "id", NULL});
 	}
 
+	TEST_ASSERT_TRUE_MESSAGE(wait_until_idle(supervisor, files + 3), "Not all of them wait");
+
 	/* One of them gives up. It should not affect anybody else. */
 
-	usleep(300000);
 	kill(waiters[0], SIGKILL);
 	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(waiters[0]));
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
@@ -1007,7 +996,7 @@ void test_no_leaked_fds(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 
-	int before = count_daemon_fds();
+	int before = count_open_files(daemon_pid);
 
 	for (int i = 0; i < 10; i++) {
 		struct ocre_container *container =
@@ -1024,28 +1013,28 @@ void test_no_leaked_fds(void)
 	 * iterations.
 	 */
 
-	int after = count_daemon_fds();
+	int after = count_open_files(daemon_pid);
 
 	for (int i = 0; i < POLL_COUNT && after > before; i++) {
 		usleep(POLL_INTERVAL_US);
-		after = count_daemon_fds();
+		after = count_open_files(daemon_pid);
 	}
 
 	TEST_ASSERT_LESS_OR_EQUAL_INT(before, after);
 }
 
 #ifndef OCRE_TEST_SANITIZER
-/* It is about 0.3 MB, and more than 8 MB if the runtime engine uses the whole stack of the main thread */
+/* It is about 0.3 MB. The daemon does not start the runtime engine, so check the next test for its memory. */
 void test_memory_without_containers(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 	TEST_ASSERT_LESS_THAN_INT(4 * 1024, anonymous_memory_kb(daemon_pid));
 }
 
-/* The processes of the containers are adopted by the daemon */
-static int memory_of_children_kb(void)
+/* Add the children of these processes to an array, with at most this many. Returns the new number of processes in it.
+ */
+static int add_children(const pid_t *parents, int parent_count, pid_t *children, int count, int max)
 {
-	int total = 0;
 	const struct dirent *entry;
 
 	DIR *dir = opendir("/proc");
@@ -1063,23 +1052,46 @@ static int memory_of_children_kb(void)
 			continue;
 		}
 
-		if (fscanf(f, "%*d (%*[^)]) %c %d", &state, &ppid) == 2 && ppid == daemon_pid && state != 'Z') {
-			total += anonymous_memory_kb(atoi(entry->d_name));
-		}
+		const bool valid = fscanf(f, "%*d (%*[^)]) %c %d", &state, &ppid) == 2 && state != 'Z';
 
 		fclose(f);
+
+		for (int i = 0; valid && i < parent_count && count < max; i++) {
+			if (parents[i] == ppid) {
+				children[count++] = atoi(entry->d_name);
+			}
+		}
 	}
 
 	closedir(dir);
 
+	return count;
+}
+
+static int memory_of_processes_kb(const pid_t *processes, int count)
+{
+	int total = 0;
+
+	for (int i = 0; i < count; i++) {
+		total += anonymous_memory_kb(processes[i]);
+	}
+
 	return total;
 }
 
-/* More than 8 MB for each container if its stack has the default size of the system */
+/* More than 8 MB for each container if its stack has the default size of the system, or if the runtime engine uses the
+ * whole stack of the main thread
+ */
 void test_memory_of_containers(void)
 {
 	struct ocre_container *containers[8];
 	const int count = sizeof(containers) / sizeof(containers[0]);
+	pid_t supervisors[2 * sizeof(containers) / sizeof(containers[0])];
+	pid_t processes[2 * sizeof(containers) / sizeof(containers[0])];
+	pid_t others[2 * sizeof(containers) / sizeof(containers[0])];
+	int supervisor_count = 0;
+	int process_count = 0;
+	int other_count = 0;
 
 	for (int i = 0; i < count; i++) {
 		containers[i] = ocre_context_create_container(context, SLEEP_IMAGE, NULL, true, NULL, NULL);
@@ -1090,11 +1102,24 @@ void test_memory_of_containers(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(containers[i], NULL));
 	}
 
-	/* The helpers that started them are about to exit */
+	/* The helpers that started them are about to exit. Then the daemon adopts the supervisors, and each of these
+	 * has the process of its container. As long as there is a helper, it is in the place of its supervisor, and the
+	 * process of the container is one level below the others.
+	 */
 
-	usleep(300000);
+	for (int i = 0; i < POLL_COUNT && (supervisor_count != count || process_count != count || other_count); i++) {
+		usleep(POLL_INTERVAL_US);
+		supervisor_count = add_children(&daemon_pid, 1, supervisors, 0, 2 * count);
+		process_count = add_children(supervisors, supervisor_count, processes, 0, 2 * count);
+		other_count = add_children(processes, process_count, others, 0, 2 * count);
+	}
 
-	int memory = memory_of_children_kb();
+	TEST_ASSERT_EQUAL_INT(count, supervisor_count);
+	TEST_ASSERT_EQUAL_INT(count, process_count);
+	TEST_ASSERT_EQUAL_INT(0, other_count);
+
+	const int supervisor_memory = memory_of_processes_kb(supervisors, count);
+	const int memory = memory_of_processes_kb(processes, count);
 
 	for (int i = 0; i < count; i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(containers[i], NULL));
@@ -1102,9 +1127,10 @@ void test_memory_of_containers(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, containers[i], NULL));
 	}
 
-	printf("Memory of each container: %d kB\n", memory / count);
-	TEST_ASSERT_GREATER_THAN_INT(0, memory);
+	printf("Memory of each container: %d kB, and %d kB for its supervisor\n", memory / count,
+	       supervisor_memory / count);
 	TEST_ASSERT_LESS_THAN_INT(count * 4 * 1024, memory);
+	TEST_ASSERT_LESS_THAN_INT(count * 4 * 1024, supervisor_memory);
 }
 #endif
 
@@ -1784,7 +1810,7 @@ void test_daemon_without_stdio(void)
 void test_background_daemon_same_terminal(void)
 {
 	char command[1024];
-	char output[4096];
+	char output[4096] = {0};
 	size_t len = 0;
 	int terminal;
 
@@ -1794,7 +1820,7 @@ void test_background_daemon_same_terminal(void)
 	snprintf(command, sizeof(command),
 		 "set -m; " OCRED_PATH " -H %s -P %s & "
 		 "while ! " OCRE_CLI_PATH " ps > /dev/null 2>&1; do sleep 0.1; done; "
-		 "echo ready; " OCRE_CLI_PATH " run cat; echo exit=$?; kill %%1; wait",
+		 "echo ready; " OCRE_CLI_PATH " run cat; echo exit=$?; kill %%1; wait %%1; echo daemon=$?",
 		 daemon_socket, daemon_pid_file);
 
 	pid_t pid = forkpty(&terminal, NULL, NULL, NULL);
@@ -1838,11 +1864,15 @@ void test_background_daemon_same_terminal(void)
 	}
 
 	close(terminal);
-	daemon_wait(pid);
+
+	const int status = daemon_wait(pid);
+
 	daemon_start();
 
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "typed"), output);
-	TEST_ASSERT_NOT_NULL(strstr(output, "exit=0"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "exit=0"), output);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "daemon=0"), output);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, status, output);
 }
 
 void test_image_is_not_a_file(void)
@@ -2122,9 +2152,14 @@ void test_daemon_restart_after_crash(void)
 
 	/* Its client is not waiting for the daemon, but for the container */
 
-	pid_t waiter = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "running", NULL});
-	usleep(300000);
+	const pid_t supervisor = get_supervisor("running");
 
+	TEST_ASSERT_TRUE(wait_until_idle(supervisor, 0));
+
+	const int files = count_open_files(supervisor);
+	pid_t waiter = spawn_cli((char *[]){OCRE_CLI_PATH, "wait", "running", NULL});
+
+	TEST_ASSERT_TRUE_MESSAGE(wait_until_idle(supervisor, files + 1), "It does not wait");
 	kill(daemon_pid, SIGKILL);
 	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(daemon_pid));
 
@@ -2307,6 +2342,7 @@ void test_terminate_while_running(void)
 
 void test_cli_auto_remove(void)
 {
+	int status;
 	char output[1024];
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run --rm print_args --rm", output, sizeof(output)));
@@ -2316,15 +2352,23 @@ void test_cli_auto_remove(void)
 	TEST_ASSERT_EQUAL_STRING("id\n", output);
 	TEST_ASSERT_EQUAL_INT(1, run(OCRE_CLI_PATH " start id", output, sizeof(output)));
 
-	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d --rm -n id  sleep5_return0", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " run -d --rm -n id " SLEEP_IMAGE, output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("id\n", output);
 	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
 
 	/* If someone is already waiting, it gets the exit code */
 
-	TEST_ASSERT_EQUAL_INT(0, run("(sleep 1; " OCRE_CLI_PATH " kill id > /dev/null) & " OCRE_CLI_PATH " wait id",
-				     output, sizeof(output)));
+	const pid_t killer = fork_until_client_waits("id");
+
+	if (!killer) {
+		execl("/bin/sh", "sh", "-c", OCRE_CLI_PATH " kill id > /dev/null", NULL);
+		_exit(127);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " wait id", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("137\n", output);
+	TEST_ASSERT_EQUAL_INT(killer, waitpid(killer, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_CLI_PATH " ps", output, sizeof(output)));
 	TEST_ASSERT_EQUAL_STRING("ID\tSTATUS\tIMAGE\n", output);
@@ -2351,16 +2395,16 @@ void test_auto_remove_exit_code(void)
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
-	pid_t pid = fork();
+	pid_t pid = fork_until_client_waits("id");
 	if (!pid) {
-		usleep(500000);
 		_exit(write(in[1], "x", 1) != 1);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, &status, -1, NULL));
 	TEST_ASSERT_TRUE(OCRE_WIFEXITED(status));
 	TEST_ASSERT_EQUAL_INT(1, OCRE_WEXITSTATUS(status));
-	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, NULL, 0));
+	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+	TEST_ASSERT_EQUAL_INT(0, status);
 
 	close(in[0]);
 	close(in[1]);
@@ -2593,17 +2637,21 @@ void test_attach_client_gone_with_a_full_terminal(void)
 {
 	int terminals[3][2];
 	int sockets[3];
-	int children = 0;
 	static const char request[] = "ocre 1 attach\nid=id\n\n";
 
 	attach_run("(while sleep 0.02 && seq 1000 1999; do :; done | " OCRE_CLI " run -n id cat > /dev/null 2>&1 &)",
 		   "");
 	wait_for_status("id", OCRE_CONTAINER_STATUS_RUNNING);
 
-	/* The processes of the commands before this can still be ending */
+	/* The processes of the commands before this can still be ending. Then only the one for "ocre run" is left. */
 
-	usleep(500000);
-	children = count_daemon_children();
+	const int children = 1;
+
+	for (int i = 0; i < POLL_COUNT && count_daemon_children() != children; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(children, count_daemon_children());
 
 	for (int i = 0; i < 3; i++) {
 		TEST_ASSERT_EQUAL_INT(0, openpty(&terminals[i][0], &terminals[i][1], NULL, NULL, NULL));
