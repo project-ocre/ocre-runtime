@@ -64,6 +64,10 @@ LOG_MODULE_REGISTER(vfs_net, CONFIG_OCRE_LOG_LEVEL);
 
 #define ADDRESS_LINE	    64
 
+/* So long a datagram waits for a buffer. After this, it probably needs more buffers than the system has. */
+
+#define FULL_WAIT	    INT64_C(1000000000)
+
 union socket_address {
 	struct sockaddr any;
 	struct sockaddr_in ip4;
@@ -162,6 +166,8 @@ struct connection {
 	int fd;			     /* -1 if there is no socket */
 	int family;		     /* Of the socket */
 	bool both;		     /* The socket is for IPv6, and also for IPv4 */
+	int64_t full_since;	     /* When the system had no buffer for a datagram, or 0 */
+	int64_t full_last;	     /* When it was tried for the last time since then */
 	union socket_address remote; /* The other side. AF_UNSPEC if there is none */
 	struct addrinfo *next;	     /* The next address to try */
 	struct net_mount *mount;
@@ -516,24 +522,72 @@ static void free_mount(struct net_mount *mount)
 	free(mount);
 }
 
+/* The functions of a driver never wait, and a program that the host starts must not get a socket of a container: it
+ * would keep the connection, or the port, after the container has closed it. Another thread can start one at any time,
+ * so the socket has both flags from the beginning. Return the socket or a negative errno value. */
+
+#ifdef SOCK_CLOEXEC
+static int open_socket(int family, int type, int protocol)
+{
+	const int fd = socket(family, type | SOCK_NONBLOCK | SOCK_CLOEXEC, protocol);
+
+	return fd < 0 ? -errno : fd;
+}
+
+static int accept_client(int server, struct sockaddr *address, socklen_t *len)
+{
+	const int fd = accept4(server, address, len, SOCK_NONBLOCK | SOCK_CLOEXEC);
+
+	return fd < 0 ? -errno : fd;
+}
+#else
+/* A system without these flags cannot start other programs */
+
+static int set_nonblock(int fd)
+{
+	if (fd < 0) {
+		return -errno;
+	}
+
+	const int flags = fcntl(fd, F_GETFL, 0);
+
+	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK)) {
+		const int error = errno;
+
+		close(fd);
+		return -error;
+	}
+
+	return fd;
+}
+
+static int open_socket(int family, int type, int protocol)
+{
+	return set_nonblock(socket(family, type, protocol));
+}
+
+static int accept_client(int server, struct sockaddr *address, socklen_t *len)
+{
+	return set_nonblock(accept(server, address, len));
+}
+#endif
+
 /* The container is not created if the system cannot do it. But an interface can also appear later, for example if it is
  * for Wi-Fi or a VPN. */
 
 static int check_interface(const char *name, struct ocre_error *error)
 {
-	int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	int fd = open_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
 	if (fd < 0) {
-		fd = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+		fd = open_socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
 	}
 
 	if (fd < 0) {
-		const int saved_errno = errno;
-
-		LOG_ERR("Failed to create a socket to check the interface '%s': errno=%d", name, saved_errno);
+		LOG_ERR("Failed to create a socket to check the interface '%s': errno=%d", name, -fd);
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create a socket to check the interface '%s': %s",
-			       name, strerror(saved_errno));
-		return -saved_errno;
+			       name, strerror(-fd));
+		return fd;
 	}
 
 	int rc = ocre_platform_bind_to_interface(fd, name);
@@ -622,7 +676,21 @@ static int client_mount(const struct ocre_vfs_options *options, void **mnt, stru
 		return -EINVAL;
 	}
 
-	struct target *target = create_target(host, strlen(host), port);
+	size_t len = strlen(host);
+
+	/* An address for IPv6 can have the brackets that the driver net needs, and that its files of dns have */
+
+	if (host[0] == '[') {
+		if (len < 3 || host[len - 1] != ']') {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The address in dst='%s' is not complete", host);
+			return -EINVAL;
+		}
+
+		host++;
+		len -= 2;
+	}
+
+	struct target *target = create_target(host, len, port);
 
 	return target ? create_mount(options, ONE_CLIENT, target, 0, mnt, error) : -ENOMEM;
 }
@@ -1022,23 +1090,6 @@ static void fail(struct connection *connection, int error)
 	connection->error = error;
 }
 
-/* The functions of a driver never wait. Returns 0 or a negative errno value. */
-
-static int prepare_socket(int fd)
-{
-	int flags = fcntl(fd, F_GETFL, 0);
-
-	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK)) {
-		return -errno;
-	}
-
-#ifdef FD_CLOEXEC
-	fcntl(fd, F_SETFD, FD_CLOEXEC);
-#endif
-
-	return 0;
-}
-
 /* Only for a socket that is connected: a server that listens has no other side */
 
 static void set_connected(struct connection *connection)
@@ -1062,29 +1113,38 @@ static void set_connected(struct connection *connection)
 static int create_socket(struct connection *connection, int family)
 {
 	const char *interface = connection->mount->interface;
+	const int fd = is_udp(connection) ? open_socket(family, SOCK_DGRAM, IPPROTO_UDP)
+					  : open_socket(family, SOCK_STREAM, IPPROTO_TCP);
 
-	if (is_udp(connection)) {
-		connection->fd = socket(family, SOCK_DGRAM, IPPROTO_UDP);
-	} else {
-		connection->fd = socket(family, SOCK_STREAM, IPPROTO_TCP);
+	if (fd < 0) {
+		return fd;
 	}
 
-	if (connection->fd < 0) {
-		return -errno;
-	}
-
+	connection->fd = fd;
 	connection->family = family;
 
-	int rc = prepare_socket(connection->fd);
+	return interface ? ocre_platform_bind_to_interface(fd, interface) : 0;
+}
 
-	return !rc && interface ? ocre_platform_bind_to_interface(connection->fd, interface) : rc;
+/* The error of a connection with several addresses is the one of the last address, but one that could not even be tried
+ * does not hide what the others have said. For example, a computer without IPv6 has ENETUNREACH for these addresses. */
+
+static int choose_error(int before, int error)
+{
+	/* Linux has this for UDP if no port is free. For the caller of a driver, it would mean to wait. */
+
+	if (error == -EAGAIN) {
+		error = -EADDRNOTAVAIL;
+	}
+
+	return before && (error == -ENETUNREACH || error == -EADDRNOTAVAIL || error == -EAFNOSUPPORT) ? before : error;
 }
 
 /* Tries the addresses until one starts to connect */
 
 static void connect_next(struct connection *connection)
 {
-	int error = connection->error ? connection->error : -EHOSTUNREACH;
+	int error = connection->error;
 
 	close_socket(connection);
 
@@ -1101,9 +1161,9 @@ static void connect_next(struct connection *connection)
 			continue;
 		}
 
-		error = create_socket(connection, address->ai_family);
+		int rc = create_socket(connection, address->ai_family);
 
-		if (!error) {
+		if (!rc) {
 			if (!connect(connection->fd, address->ai_addr, address->ai_addrlen)) {
 				set_connected(connection);
 				return;
@@ -1111,16 +1171,18 @@ static void connect_next(struct connection *connection)
 
 			if (errno == EINPROGRESS) {
 				connection->state = CONNECTING;
+				connection->error = error;
 				return;
 			}
 
-			error = -errno;
+			rc = -errno;
 		}
 
+		error = choose_error(error, rc);
 		close_socket(connection);
 	}
 
-	fail(connection, error);
+	fail(connection, error ? error : -EHOSTUNREACH);
 }
 
 static int poll_socket(const struct connection *connection, short events)
@@ -1213,7 +1275,7 @@ static void advance(struct connection *connection)
 		if (!error) {
 			set_connected(connection);
 		} else {
-			connection->error = -error;
+			connection->error = choose_error(connection->error, -error);
 			connect_next(connection);
 
 			/* Another thread can wait for the socket that is closed now */
@@ -1479,11 +1541,16 @@ static int net_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 	return rc;
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 {
 	const struct connection *server = file->data;
 	struct connection *connection;
 	socklen_t len = sizeof(connection->remote);
+
+	if (is_text(server->type)) {
+		return -ENOTSOCK;
+	}
 
 	if (server->state != LISTENING) {
 		return -EINVAL;
@@ -1496,20 +1563,16 @@ static int net_accept(struct ocre_vfs_file *file, struct ocre_vfs_file *client)
 		return rc;
 	}
 
-	connection->fd = accept(server->fd, &connection->remote.any, &len);
-	if (connection->fd < 0) {
+	const int fd = accept_client(server->fd, &connection->remote.any, &len);
+	if (fd < 0) {
+		discard_connection(connection);
+
 		/* Or the client has already ended the connection */
 
-		rc = errno == ECONNABORTED || errno == EPROTO || errno == EINTR ? -EAGAIN : -errno;
-	} else {
-		rc = prepare_socket(connection->fd);
+		return fd == -ECONNABORTED || fd == -EPROTO || fd == -EINTR ? -EAGAIN : fd;
 	}
 
-	if (rc) {
-		discard_connection(connection);
-		return rc;
-	}
-
+	connection->fd = fd;
 	set_connected(connection);
 	client->data = connection;
 
@@ -1551,7 +1614,38 @@ static ssize_t read_datagram(const struct connection *connection, char *buffer, 
 	return (ssize_t)len + received;
 }
 
-static ssize_t write_datagram(const struct connection *connection, const char *buffer, size_t size)
+/* The result of a write to a socket for UDP. When a system has no buffer, it can say ENOBUFS at once instead of EAGAIN,
+ * which means that it is worth to try again. */
+
+static ssize_t check_sent(struct connection *connection, ssize_t sent)
+{
+	if (sent >= 0 || errno != ENOBUFS) {
+		const ssize_t rc = sent < 0 ? -errno : sent;
+
+		connection->full_since = 0;
+		return rc;
+	}
+
+	const int64_t now = ocre_vfs_now();
+
+	/* After a pause, it is about another datagram */
+
+	if (!connection->full_since || now - connection->full_last > FULL_WAIT) {
+		connection->full_since = now;
+	}
+
+	connection->full_last = now;
+
+	if (now - connection->full_since < FULL_WAIT) {
+		return -EAGAIN;
+	}
+
+	connection->full_since = 0;
+
+	return -ENOBUFS;
+}
+
+static ssize_t write_datagram(struct connection *connection, const char *buffer, size_t size)
 {
 	union socket_address address;
 	char line[ADDRESS_LINE + 1];
@@ -1585,10 +1679,11 @@ static ssize_t write_datagram(const struct connection *connection, const char *b
 		return -EAFNOSUPPORT;
 	}
 
-	const ssize_t sent = sendto(connection->fd, buffer + len, size - len, MSG_DONTWAIT | MSG_NOSIGNAL, &address.any,
-				    address.any.sa_family == AF_INET ? sizeof(address.ip4) : sizeof(address.ip6));
+	const ssize_t sent = check_sent(
+		connection, sendto(connection->fd, buffer + len, size - len, MSG_DONTWAIT | MSG_NOSIGNAL, &address.any,
+				   address.any.sa_family == AF_INET ? sizeof(address.ip4) : sizeof(address.ip6)));
 
-	return sent < 0 ? -errno : len + sent;
+	return sent < 0 ? sent : len + sent;
 }
 
 static ssize_t read_text(struct connection *connection, char *buffer, size_t size)
@@ -1638,6 +1733,10 @@ static ssize_t net_write(struct ocre_vfs_file *file, const void *buffer, size_t 
 	}
 
 	ssize_t sent = send(connection->fd, buffer, size, MSG_DONTWAIT | MSG_NOSIGNAL);
+
+	if (is_udp(connection)) {
+		return check_sent(connection, sent);
+	}
 
 	return sent < 0 ? -errno : sent;
 }
@@ -1701,11 +1800,15 @@ static int net_poll(struct ocre_vfs_file *file, int64_t *timeout)
 
 static int net_shutdown(struct ocre_vfs_file *file, int how)
 {
-	const struct connection *connection = file->data;
+	struct connection *connection = file->data;
 
 	if (is_text(connection->type)) {
 		return -ENOTSOCK;
 	}
+
+	/* After open() with O_NONBLOCK, it can be connected although nobody has looked yet */
+
+	advance(connection);
 
 	if (connection->state != CONNECTED || is_udp(connection)) {
 		return -ENOTCONN;

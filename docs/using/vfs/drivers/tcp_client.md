@@ -23,7 +23,7 @@ The [protocol](../protocols/README.md) of this file is [`connection`](../protoco
 
 | Option      | What it is                                     |
 |-------------|------------------------------------------------|
-| `dst=HOST`  | The server: a name, or an address. Needed      |
+| `dst=HOST`  | The server: a name, or an address. An address for IPv6 can have brackets, `[::1]` or `::1`. Needed |
 | `port=PORT` | The port, from 1 to 65535. Needed              |
 | `interface=NAME` | Only connect through this [network interface](tcp_server.md#one-network-interface). The name of the server is looked up by the system, which can use another interface for this |
 

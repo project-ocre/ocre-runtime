@@ -62,9 +62,11 @@ static int fail_ip6;	  /* If not 0, sockets for IPv6 fail with this */
 static int fail_both;	  /* A socket for IPv6 cannot be for IPv4 too */
 static int fail_bind_ip6; /* The same for bind() */
 static int fail_interface;
-static int fail_accept; /* The next accept() */
-static int keep_alive;	/* Atomic. How many connections have it */
-static int no_delay;	/* The same for TCP_NODELAY */
+static int fail_accept;	    /* The next accept() */
+static int fail_connect[3]; /* If not 0, the errors of the next calls of connect(), in this order */
+static int full_until_send; /* So many calls to send() and sendto() find no buffer. Negative: all of them */
+static int keep_alive;	    /* Atomic. How many connections have it */
+static int no_delay;	    /* The same for TCP_NODELAY */
 
 int __real_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **result);
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg);
@@ -190,6 +192,13 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 
 int __wrap_socket(int domain, int type, int protocol)
 {
+	/* Later is too late: another thread could start a program. The gate is only for the driver, not for the test.
+	 */
+
+	if (!(type & SOCK_NONBLOCK) || !(type & SOCK_CLOEXEC)) {
+		abort();
+	}
+
 	if (fail_sockets) {
 		fail_sockets--;
 		errno = EMFILE;
@@ -206,7 +215,11 @@ int __wrap_socket(int domain, int type, int protocol)
 
 int __real_setsockopt(int fd, int level, int name, const void *value, socklen_t len);
 int __real_bind(int fd, const struct sockaddr *address, socklen_t len);
-int __real_accept(int fd, struct sockaddr *address, socklen_t *len);
+int __real_accept4(int fd, struct sockaddr *address, socklen_t *len, int flags);
+int __real_connect(int fd, const struct sockaddr *address, socklen_t len);
+ssize_t __real_send(int fd, const void *buffer, size_t size, int flags);
+ssize_t __real_sendto(int fd, const void *buffer, size_t size, int flags, const struct sockaddr *address,
+		      socklen_t len);
 
 int __wrap_setsockopt(int fd, int level, int name, const void *value, socklen_t len)
 {
@@ -241,15 +254,57 @@ int __wrap_bind(int fd, const struct sockaddr *address, socklen_t len)
 	return __real_bind(fd, address, len);
 }
 
-int __wrap_accept(int fd, struct sockaddr *address, socklen_t *len)
+int __wrap_connect(int fd, const struct sockaddr *address, socklen_t len)
 {
+	const int error = fail_connect[0];
+
+	if (error) {
+		fail_connect[0] = fail_connect[1];
+		fail_connect[1] = fail_connect[2];
+		fail_connect[2] = 0;
+		errno = error;
+		return -1;
+	}
+
+	return __real_connect(fd, address, len);
+}
+
+static bool is_full(void)
+{
+	if (full_until_send > 0) {
+		full_until_send--;
+	} else if (!full_until_send) {
+		return false;
+	}
+
+	errno = ENOBUFS;
+
+	return true;
+}
+
+ssize_t __wrap_send(int fd, const void *buffer, size_t size, int flags)
+{
+	return is_full() ? -1 : __real_send(fd, buffer, size, flags);
+}
+
+ssize_t __wrap_sendto(int fd, const void *buffer, size_t size, int flags, const struct sockaddr *address, socklen_t len)
+{
+	return is_full() ? -1 : __real_sendto(fd, buffer, size, flags, address, len);
+}
+
+int __wrap_accept4(int fd, struct sockaddr *address, socklen_t *len, int flags)
+{
+	if (!(flags & SOCK_NONBLOCK) || !(flags & SOCK_CLOEXEC)) {
+		abort();
+	}
+
 	if (fail_accept) {
 		errno = fail_accept;
 		fail_accept = 0;
 		return -1;
 	}
 
-	return __real_accept(fd, address, len);
+	return __real_accept4(fd, address, len, flags);
 }
 
 static void set_gate(bool closed)
@@ -292,7 +347,8 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
-	fail_thread = fail_sockets = 0;
+	fail_thread = fail_sockets = full_until_send = 0;
+	memset(fail_connect, 0, sizeof(fail_connect));
 	fail_ip6 = fail_both = fail_bind_ip6 = fail_interface = fail_accept = 0;
 	__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
 	set_gate(false);
@@ -368,6 +424,9 @@ static void test_options(void)
 		"tcp_client,port=80",
 		"tcp_client,dst,port=80",
 		"tcp_client,dst=,port=80",
+		"tcp_client,dst=[],port=80",
+		"tcp_client,dst=[::1,port=80",
+		"tcp_client,dst=[,port=80",
 		"tcp_client,dst=name,port",
 		"tcp_client,dst=name,port=0",
 		"tcp_client,dst=name,port=65536",
@@ -579,6 +638,50 @@ static void test_errors(void)
 	TEST_ASSERT_EQUAL_INT(-EMFILE, open_waiting(NULL));
 	set_answer(0, 0);
 	TEST_ASSERT_EQUAL_INT(-EHOSTUNREACH, open_waiting(NULL));
+
+	/* But not if the last address could not even be tried. Nothing else hides an error. EAGAIN would mean to wait.
+	 */
+
+	static const struct {
+		int errors[3], expected;
+	} several[] = {
+		{{ECONNREFUSED, ENETUNREACH}, -ECONNREFUSED},
+		{{ECONNREFUSED, EAFNOSUPPORT, EADDRNOTAVAIL}, -ECONNREFUSED},
+		{{ENETUNREACH, ECONNREFUSED}, -ECONNREFUSED},
+		{{ENETUNREACH, ECONNREFUSED, ENETUNREACH}, -ECONNREFUSED},
+		{{ETIMEDOUT, ECONNREFUSED}, -ECONNREFUSED},
+		{{ENETUNREACH}, -ENETUNREACH},
+		{{EAGAIN}, -EADDRNOTAVAIL},
+		{{ETIMEDOUT, EAGAIN}, -ETIMEDOUT},
+	};
+
+	for (size_t i = 0; i < sizeof(several) / sizeof(several[0]); i++) {
+		int count = 0;
+
+		while (count < 3 && several[i].errors[count]) {
+			count++;
+		}
+
+		memcpy(fail_connect, several[i].errors, sizeof(fail_connect));
+		set_answer(count, 0);
+		TEST_ASSERT_EQUAL_INT(several[i].expected, open_waiting(NULL));
+		TEST_ASSERT_EQUAL_INT(0, fail_connect[0]);
+	}
+
+	/* The same if the real connection has failed first: 127.0.0.1 refuses it, and then there is no second socket */
+
+	int fd = bind_to(1, 0);
+	struct sockaddr_in address;
+	socklen_t len = sizeof(address);
+
+	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
+	mounted_destroy();
+	mount_client("name-other", ntohs(address.sin_port));
+	other_address = "::1";
+	fail_ip6 = EAFNOSUPPORT;
+	set_answer(1, 0);
+	TEST_ASSERT_EQUAL_INT(-ECONNREFUSED, open_waiting(NULL));
+	close(fd);
 }
 
 static void test_no_resources(void)
@@ -626,6 +729,15 @@ static void test_shutdown(void)
 	close(client);
 	client = accept(listener, NULL, NULL);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(file, OCRE_VFS_READ | OCRE_VFS_WRITE));
+	TEST_ASSERT_EQUAL_INT(0, recv(client, &byte, 1, 0));
+	ocre_vfs_close(file);
+	close(client);
+
+	/* It is connected as soon as accept() returns, also if the container has not looked yet */
+
+	file = open_client(true);
+	client = accept(listener, NULL, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(file, OCRE_VFS_WRITE));
 	TEST_ASSERT_EQUAL_INT(0, recv(client, &byte, 1, 0));
 	ocre_vfs_close(file);
 	close(client);
@@ -984,7 +1096,7 @@ static void test_slow_name(void)
 static void test_dns(void)
 {
 	static const char *const invalid[] = {"dns/", "dns/a/b", "dns/::1", "dns/name:80", "dns/[]", "dns/[::1"};
-	struct ocre_vfs_file *file;
+	struct ocre_vfs_file *file, *other;
 	struct ocre_vfs_stat st;
 	int64_t timeout;
 	char expected[1024] = "", text[1024];
@@ -1036,6 +1148,7 @@ static void test_dns(void)
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_CHARACTER_DEVICE, st.type);
 	TEST_ASSERT_EQUAL_UINT64(0, st.id);
 	TEST_ASSERT_EQUAL_INT(-ENOTSOCK, ocre_vfs_shutdown(file, OCRE_VFS_READ));
+	TEST_ASSERT_EQUAL_INT(-ENOTSOCK, ocre_vfs_accept(file, true, NULL, &other));
 	TEST_ASSERT_EQUAL_INT(-ENOENT, mounted_readdir("sockets", 0, text, sizeof(text)));
 	ocre_vfs_close(file);
 
@@ -2078,6 +2191,63 @@ static int read_waiting(void *arg)
 
 /* One thread waits for a datagram, and another one uses the same file */
 
+/* Zephyr tells at once that it has no buffer. This is the same as EAGAIN, but not forever. */
+
+static void test_udp_no_buffer(void)
+{
+	char path[64], line[64], buffer[16] = "";
+	int port;
+	int fd = udp_on(AF_INET, &port);
+
+	TEST_ASSERT_TRUE(mounted_create("net,udp"));
+	snprintf(path, sizeof(path), "udp/127.0.0.1:%d", port);
+
+	struct ocre_vfs_file *client = path_file(path, OCRE_VFS_READ | OCRE_VFS_WRITE, false);
+
+	struct ocre_vfs_file *server = path_file("udp-listen/127.0.0.1:0", OCRE_VFS_READ | OCRE_VFS_WRITE, false);
+
+	snprintf(line, sizeof(line), "127.0.0.1:%d\none", port);
+
+	for (int i = 0; i < 2; i++) {
+		full_until_send = 3;
+
+		if (i) {
+			TEST_ASSERT_EQUAL_INT(strlen(line), ocre_vfs_write(server, line, strlen(line), 0, false, NULL));
+		} else {
+			TEST_ASSERT_EQUAL_INT(3, ocre_vfs_write(client, "one", 3, 0, false, NULL));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, full_until_send);
+		TEST_ASSERT_EQUAL_INT(3, recv(fd, buffer, sizeof(buffer), 0));
+		TEST_ASSERT_EQUAL_STRING("one", buffer);
+	}
+
+	full_until_send = 1;
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_write(client, "x", 1, 0, true, NULL));
+
+	/* It is counted from the first one again */
+
+	for (int i = 0; i < 2; i++) {
+		full_until_send = -1;
+		TEST_ASSERT_EQUAL_INT(-ENOBUFS, ocre_vfs_write(client, "x", 1, 0, false, NULL));
+		TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_write(client, "x", 1, 0, true, NULL));
+		full_until_send = 0;
+		TEST_ASSERT_EQUAL_INT(1, mounted_write(client, "x"));
+	}
+
+	/* After a pause too, because it is another datagram */
+
+	full_until_send = -1;
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_write(client, "x", 1, 0, true, NULL));
+	usleep(1100000);
+	TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_write(client, "x", 1, 0, true, NULL));
+	full_until_send = 0;
+
+	ocre_vfs_close(client);
+	ocre_vfs_close(server);
+	close(fd);
+}
+
 static void test_udp_two_threads(void)
 {
 	struct worker worker;
@@ -2246,6 +2416,7 @@ int main(void)
 	RUN_TEST(test_udp_client);
 	RUN_TEST(test_udp_server);
 	RUN_TEST(test_udp_size);
+	RUN_TEST(test_udp_no_buffer);
 	RUN_TEST(test_udp_two_threads);
 	RUN_TEST(test_limit);
 	RUN_TEST(test_interface);

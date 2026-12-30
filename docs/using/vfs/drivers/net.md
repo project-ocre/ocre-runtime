@@ -551,7 +551,7 @@ The connections and the servers have the differences of [`tcp_client`](tcp_clien
 | `udp-listen/PORT` | IPv4 and IPv6 | Only IPv4, also if NuttX has IPv6 | IPv4 and IPv6 |
 | Largest datagram | 65507 bytes | What fits in one packet of the network, usually 1472 bytes | The same |
 | Error if a datagram is too large | `EMSGSIZE` | The same | `ENOMEM` |
-| Error if there is no buffer to send | `EAGAIN`, only with `O_NONBLOCK` | The same with `CONFIG_NET_UDP_WRITE_BUFFERS`, `ENOMEM` without it | `ENOBUFS`, after up to 1 second, also with `O_NONBLOCK` |
+| Error if there is no buffer to send | `EAGAIN`, only with `O_NONBLOCK` | The same with `CONFIG_NET_UDP_WRITE_BUFFERS`, `ENOMEM` without it | The same as on Linux. If there is no buffer for 1 second, `ENOBUFS`, also without `O_NONBLOCK` |
 | Datagrams that wait for `read()` | About 200 KB | [Check this](#udp-on-nuttx-and-zephyr) | [Check this](#udp-on-nuttx-and-zephyr) |
 | `ECONNREFUSED` for `udp` | Yes | No, there is only no answer | The same |
 | `local` of a file of `udp` | The address and the port | The same | Only the port: `0.0.0.0:49152` or `[::]:49152` |

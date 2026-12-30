@@ -71,7 +71,7 @@ ocre_add_unit_test(vfs_timerfd
 ocre_add_unit_test(vfs_net
     SOURCES net.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP getaddrinfo socket setsockopt bind accept pthread_create
+    WRAP getaddrinfo socket setsockopt bind accept4 connect send sendto pthread_create
 )
 
 ocre_add_unit_test(vfs_bind
